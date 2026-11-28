@@ -6,9 +6,11 @@
 # The tag is made at this commit and checked through GitHub before the
 # release is published; a draft is filled with exactly this run's files; a
 # published release is never changed and stops the run. Any lookup that
-# fails stops the run. A re-run therefore finishes what an earlier one left:
-# an existing tag at this commit is kept, and a draft is emptied and filled
-# again.
+# fails stops the run: only "release not found" is read as no release. Run
+# again after a partial failure, the script finishes what was left: an
+# existing tag at this commit is kept, and a draft is emptied and filled
+# again. (Whether the release job reaches it again is up to the workflow's
+# version check, in release.yml.)
 #
 # Needs `gh` (authenticated through GITHUB_TOKEN) and `jq` on PATH.
 #
@@ -38,6 +40,11 @@ tagged() {
     echo "$at"
 }
 expected="$(cd "$dist" && ls | sort)"
+# Checked before the tag is made, so nothing is left behind.
+if [ -z "$expected" ]; then
+    echo "$dist holds no files to attach" >&2
+    exit 1
+fi
 
 at="$(tagged)"
 if [ -z "$at" ]; then
@@ -49,7 +56,10 @@ if [ "$at" != "$sha" ]; then
     exit 1
 fi
 
-if gh release view "$tag" --json isDraft,assets > "$state" 2>/dev/null; then
+# Only "release not found" means there is none: any other failure of the
+# lookup (the network, the API) stops the run rather than creating a second
+# release for the tag.
+if looked="$(gh release view "$tag" --json isDraft,assets 2>&1 > "$state")"; then
     # Published already: never changed, and never taken for this run's work.
     # A run cannot get here after its own success (the tag then makes the
     # version check skip), so a person looks.
@@ -63,10 +73,13 @@ if gh release view "$tag" --json isDraft,assets > "$state" 2>/dev/null; then
     done
     gh release upload "$tag" "$dist"/*
     gh release edit "$tag" --notes-file "$notes" --title "$tag"
-else
+elif [[ "$looked" == *"release not found"* ]]; then
     gh release create "$tag" "$dist"/* --draft --verify-tag \
         --title "$tag" \
         --notes-file "$notes"
+else
+    echo "could not look up release $tag: $looked" >&2
+    exit 1
 fi
 
 have="$(gh release view "$tag" --json assets -q '.assets[].name' | sort)"

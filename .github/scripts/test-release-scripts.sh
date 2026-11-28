@@ -75,9 +75,11 @@ expect "an empty section fails" ":1" "$(section 0.0.9)"
 expect "a version is not matched by its prefix" ":1" "$(section 0.1)"
 
 # publish-release.sh, against a stub `gh` that answers from a state
-# directory per case and logs what it was asked to change. jq is required,
-# by the script and the stub alike: without it the section fails rather than
-# passing untested.
+# directory per case. The stub checks each call's arguments as the script
+# should give them, and logs every call that changes something in full, so
+# a dropped flag, a wrong tag or a missing notes file changes the log a case
+# expects. jq is required, by the script and the stub alike: without it the
+# section fails rather than passing untested.
 if ! command -v jq > /dev/null; then
     expect "jq is installed, to test publish-release.sh" "jq" "missing"
     exit 1
@@ -88,51 +90,56 @@ trap 'rm -f "$changelog"; rm -rf "$stubs"' EXIT
 cat > "$stubs/gh" <<'STUB'
 #!/usr/bin/env bash
 # A stand-in for gh: the calls publish-release.sh makes, answered from
-# $GH_STATE. Anything else fails, so a new call cannot go untested.
+# $GH_STATE. A call in any other form fails, so a new or changed call
+# cannot go untested. Markers in $GH_STATE make one call misbehave.
 set -euo pipefail
 s="$GH_STATE"
-log() { echo "$*" >> "$s/log"; }
-release() { cat "$s/release.json"; }
+args="$*"
+# Logged with the case's directory written as D, so a case can spell it.
+log() { echo "${args//$s/D}" >> "$s/log"; }
+bad() { echo "stub gh: unexpected call: $args" >&2; exit 2; }
 save() { jq "$1" "$s/release.json" > "$s/tmp" && mv "$s/tmp" "$s/release.json"; }
-names() { for f in "$@"; do case "$f" in --*) ;; *) basename "$f" ;; esac; done; }
+# Asset objects for the files given, and any stray one a case adds.
 assets() {
-    local list
-    list="$( (names "$@"; [ -f "$s/extra-asset" ] && cat "$s/extra-asset") | jq -R . | jq -s 'map({name: .})')"
-    echo "$list"
+    { for f in "$@"; do basename "$f"; done; [ -f "$s/extra-asset" ] && cat "$s/extra-asset"; } |
+        jq -R . | jq -s 'map({name: .})'
 }
-case "$1 $2" in
+refs_at() { printf '[{"ref":"refs/tags/v1.2.3","object":{"type":"commit","sha":"%s"}}]' "$1"; }
+case "$args" in
     "api repos/owner/repo/git/matching-refs/tags/v1.2.3")
         [ -f "$s/fail-refs" ] && { echo "HTTP 502" >&2; exit 1; }
         cat "$s/refs.json" 2>/dev/null || echo '[]' ;;
-    "api repos/owner/repo/git/tags/"*)
-        cat "$s/tag-${2##*/}" ;;
-    "api repos/owner/repo/git/refs")
-        sha="${6#sha=}"
-        log "create-tag $sha"
-        printf '[{"ref":"refs/tags/v1.2.3","object":{"type":"commit","sha":"%s"}}]' "$sha" > "$s/refs.json"
+    "api repos/owner/repo/git/tags/"*" -q .object.sha")
+        cat "$s/tag-$(basename "$2")" ;;
+    "api repos/owner/repo/git/refs -f ref=refs/tags/v1.2.3 -f sha="*)
+        log
+        [ -f "$s/create-tag-lost" ] || refs_at "${6#sha=}" > "$s/refs.json"
         echo '{}' ;;
-    "release view")
-        [ -f "$s/release.json" ] || exit 1
-        case " $* " in
-            *" -q "*) jq -r '.assets[].name' "$s/release.json" ;;
-            *) release ;;
-        esac ;;
-    "release create")
-        shift 3
-        files=(); while [ $# -gt 0 ] && [[ "$1" != --* ]]; do files+=("$1"); shift; done
-        log "create-release"
+    "release view v1.2.3 --json isDraft,assets")
+        [ -f "$s/fail-view" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        [ -f "$s/release.json" ] || { echo "release not found" >&2; exit 1; }
+        cat "$s/release.json" ;;
+    "release view v1.2.3 --json assets -q .assets[].name")
+        # Newest first, as a listing may give them: the script sorts.
+        jq -r '.assets[].name' "$s/release.json" | sort -r ;;
+    "release create v1.2.3 "*" --draft --verify-tag --title v1.2.3 --notes-file "*)
+        log
+        files=(); for a in "${@:4}"; do [[ "$a" == --* ]] && break; files+=("$a"); done
         printf '{"isDraft":true,"assets":%s}' "$(assets "${files[@]}")" > "$s/release.json" ;;
-    "release upload")
-        shift 3
-        log "upload"
-        save ".assets += $(assets "$@")" ;;
-    "release delete-asset")
-        log "delete-asset $4"
+    "release upload v1.2.3 "*)
+        log
+        save ".assets += $(assets "${@:4}")" ;;
+    "release delete-asset v1.2.3 "*" --yes")
+        log
         save "del(.assets[] | select(.name == \"$4\"))" ;;
-    "release edit")
-        if [ "$4" = "--draft=false" ]; then log "publish"; save '.isDraft = false'; else log "edit-notes"; fi ;;
-    *)
-        echo "stub gh: unexpected call: $*" >&2; exit 2 ;;
+    "release edit v1.2.3 --notes-file "*" --title v1.2.3")
+        log ;;
+    "release edit v1.2.3 --draft=false --latest")
+        log
+        save '.isDraft = false'
+        [ -f "$s/moved-after-publish" ] && refs_at "$(cat "$s/moved-after-publish")" > "$s/refs.json"
+        true ;;
+    *) bad ;;
 esac
 STUB
 chmod +x "$stubs/gh"
@@ -149,7 +156,7 @@ fresh() {
     echo "$d"
 }
 ref() { printf '[{"ref":"refs/tags/v1.2.3","object":{"type":"%s","sha":"%s"}}]' "$1" "$2"; }
-# The exit code, then the log, one call per line.
+# The exit code, then the log, one changing call per line.
 publish() {
     local d="$1"
     GH_STATE="$d" PATH="$stubs:$PATH" bash "$here/publish-release.sh" \
@@ -158,40 +165,79 @@ publish() {
     cat "$d/log"
 }
 final() { jq -c '{isDraft, assets: [.assets[].name] | sort}' "$1/release.json" 2>/dev/null || echo none; }
+files="D/dist/cuno.zip D/dist/cuno.zip.sha256 D/dist/install.ps1"
+tag_here="api repos/owner/repo/git/refs -f ref=refs/tags/v1.2.3 -f sha=$sha"
+create="release create v1.2.3 $files --draft --verify-tag --title v1.2.3 --notes-file D/notes.md"
+publish_it="release edit v1.2.3 --draft=false --latest"
 published='{"isDraft":false,"assets":["cuno.zip","cuno.zip.sha256","install.ps1"]}'
 
 d="$(fresh)"
-expect "no tag: tagged here, drafted with the files, published" \
-    "$(printf 'exit 0\ncreate-tag %s\ncreate-release\npublish' "$sha")" "$(publish "$d")"
+expect "no tag: tagged here, drafted with the files and notes, published" \
+    "$(printf 'exit 0\n%s\n%s\n%s' "$tag_here" "$create" "$publish_it")" "$(publish "$d")"
 expect "no tag: the release holds exactly the files" "$published" "$(final "$d")"
 
 d="$(fresh)"; ref commit "$sha" > "$d/refs.json"
-expect "a tag at this commit is kept" "$(printf 'exit 0\ncreate-release\npublish')" "$(publish "$d")"
+expect "a tag at this commit is kept" "$(printf 'exit 0\n%s\n%s' "$create" "$publish_it")" "$(publish "$d")"
 
 d="$(fresh)"; ref tag abcdef > "$d/refs.json"; echo "$sha" > "$d/tag-abcdef"
-expect "an annotated tag of this commit is accepted" "$(printf 'exit 0\ncreate-release\npublish')" "$(publish "$d")"
+expect "an annotated tag of this commit is accepted" \
+    "$(printf 'exit 0\n%s\n%s' "$create" "$publish_it")" "$(publish "$d")"
+
+d="$(fresh)"
+printf '[{"ref":"refs/tags/v1.2.30","object":{"type":"commit","sha":"%s"}}]' "$other" > "$d/refs.json"
+expect "a tag whose name only begins with this one's is not taken for it" \
+    "$(printf 'exit 0\napi repos/owner/repo/git/refs -f ref=refs/tags/v1.2.3 -f sha=%s\n%s\n%s' "$sha" "$create" "$publish_it")" \
+    "$(publish "$d")"
 
 d="$(fresh)"; ref commit "$other" > "$d/refs.json"
 expect "a tag at another commit stops the run, releasing nothing" "exit 1" "$(publish "$d")"
 expect "a tag at another commit is named" "v1.2.3 points at $other, not $sha" "$(cat "$d/err")"
 
+d="$(fresh)"; touch "$d/create-tag-lost"
+expect "a tag that does not take stops the run" "$(printf 'exit 1\n%s' "$tag_here")" "$(publish "$d")"
+expect "a tag that does not take is named" "v1.2.3 points at nothing, not $sha" "$(cat "$d/err")"
+
 d="$(fresh)"; ref commit "$sha" > "$d/refs.json"
-echo '{"isDraft":true,"assets":[{"name":"old.zip"}]}' > "$d/release.json"
+echo '{"isDraft":true,"assets":[{"name":"old.zip"},{"name":"old notes.txt"}]}' > "$d/release.json"
 expect "a draft is emptied, filled, given its notes and published" \
-    "$(printf 'exit 0\ndelete-asset old.zip\nupload\nedit-notes\npublish')" "$(publish "$d")"
+    "$(printf 'exit 0\n%s\n%s\n%s\n%s\n%s' \
+        "release delete-asset v1.2.3 old.zip --yes" \
+        "release delete-asset v1.2.3 old notes.txt --yes" \
+        "release upload v1.2.3 $files" \
+        "release edit v1.2.3 --notes-file D/notes.md --title v1.2.3" \
+        "$publish_it")" "$(publish "$d")"
 expect "a draft ends with exactly the files" "$published" "$(final "$d")"
 
 d="$(fresh)"; ref commit "$sha" > "$d/refs.json"
 echo '{"isDraft":false,"assets":[{"name":"old.zip"}]}' > "$d/release.json"
 expect "a published release stops the run and is not touched" "exit 1" "$(publish "$d")"
 expect "a published release stays as it was" '{"isDraft":false,"assets":["old.zip"]}' "$(final "$d")"
+expect "a published release is named" \
+    "v1.2.3 is already published; nothing is changed, look at it by hand" "$(cat "$d/err")"
 
 d="$(fresh)"; touch "$d/fail-refs"
 expect "a failed tag lookup stops the run before anything is made" "exit 1" "$(publish "$d")"
 
+d="$(fresh)"; ref commit "$sha" > "$d/refs.json"; touch "$d/fail-view"
+expect "a failed release lookup stops the run, creating nothing" "exit 1" "$(publish "$d")"
+expect "a failed release lookup is named" \
+    "could not look up release v1.2.3: HTTP 502: Bad Gateway" "$(cat "$d/err")"
+
+d="$(fresh)"; rm "$d/dist/"*
+expect "an empty dist/ stops the run before the tag is made" "exit 1" "$(publish "$d")"
+expect "an empty dist/ is named" "$d/dist holds no files to attach" "$(cat "$d/err")"
+
 d="$(fresh)"; echo stray.txt > "$d/extra-asset"
 expect "a draft holding a file not in dist/ is not published" \
-    "$(printf 'exit 1\ncreate-tag %s\ncreate-release' "$sha")" "$(publish "$d")"
+    "$(printf 'exit 1\n%s\n%s' "$tag_here" "$create")" "$(publish "$d")"
 expect "that draft stays a draft" "true" "$(jq -r .isDraft "$d/release.json")"
+expect "the files that differ are named" \
+    "draft v1.2.3 holds [$(printf 'cuno.zip\ncuno.zip.sha256\ninstall.ps1\nstray.txt')], not [$(printf 'cuno.zip\ncuno.zip.sha256\ninstall.ps1')]" \
+    "$(cat "$d/err")"
+
+d="$(fresh)"; echo "$other" > "$d/moved-after-publish"
+expect "a tag moved once the release is public fails the run" \
+    "$(printf 'exit 1\n%s\n%s\n%s' "$tag_here" "$create" "$publish_it")" "$(publish "$d")"
+expect "a tag moved once public is named" "v1.2.3 points at $other, not $sha" "$(cat "$d/err")"
 
 exit "$failed"
