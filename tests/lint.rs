@@ -224,6 +224,69 @@ fn no_checks_and_no_profile() {
     assert_eq!(run.code, Some(2), "{}", run.stderr);
 }
 
+/// lint takes the build commands' `--compiler`, `--target`, `--target-dir`
+/// and `-j`, and still not `--release` or `--profile`
+/// (`dev-tools.md`, "Target files").
+///
+/// Mutation: drop any of the three from `Command::Lint`, or give it
+/// `--release`; this test fails.
+#[test]
+fn lint_takes_the_build_commands_options() {
+    let run = Project::new().cuno(&["lint", "--help"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    for option in [
+        "--compiler <NAME>",
+        "--target <TRIPLE>",
+        "--target-dir <PATH>",
+        "-j, --jobs <N>",
+    ] {
+        assert!(run.stdout.contains(option), "{option}:\n{}", run.stdout);
+    }
+    for refused in ["--release", "--profile"] {
+        assert!(!run.stdout.contains(refused), "{refused}:\n{}", run.stdout);
+    }
+}
+
+/// `--target-dir` reaches the commands lint writes to compile_commands.json,
+/// as it does a build's, instead of the default `target/`; `-j` is taken and
+/// changes nothing in what is reported.
+///
+/// Mutation: leave `target_dir` out of the settings lint resolves; this
+/// test fails. How many clang-tidy processes `-j` runs at once cannot be
+/// seen from outside, so leaving `jobs` out fails nothing here.
+#[test]
+fn lint_writes_compile_commands_for_the_target_dir_it_is_given() {
+    let Some(name) = compilers().into_iter().next() else {
+        return;
+    };
+    let project = package("exclude = [\"src/third_party/**\"]\n");
+    let run = project.cuno(&["lint", "--compiler", name, "--target-dir", "out", "-j", "1"]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    let compdb = std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
+    assert!(compdb.contains(r"out\\debug"), "{name}: {compdb}");
+    assert!(!compdb.contains(r"target\\debug"), "{name}: {compdb}");
+    let parallel = project.cuno(&["lint", "--compiler", name, "--target-dir", "out", "-j", "2"]);
+    assert_eq!(
+        (parallel.code, parallel.stderr.as_str()),
+        (run.code, run.stderr.as_str()),
+        "{name}"
+    );
+}
+
+/// `--target` is reserved for lint as for the build commands: exit 3 with
+/// the same message, before anything is written.
+///
+/// Mutation: accept `--target` and ignore it, or refuse it as an unknown
+/// option (exit 2); this test fails.
+#[test]
+fn lint_refuses_target_as_the_build_commands_do() {
+    let project = package("");
+    project
+        .cuno(&["lint", "--target", "x86_64-pc-windows-msvc"])
+        .assert(3, "", "error: --target is not supported yet\n");
+    assert!(!project.path().join("compile_commands.json").exists());
+}
+
 /// A temporary directory that does not exist stops lint, at its first
 /// check (the compiler's or clang-tidy's), with the shared help, in a
 /// directory named for lint, and never says it was to compile: lint runs
