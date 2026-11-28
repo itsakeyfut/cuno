@@ -492,9 +492,6 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     })
 }
 
-/// The executable `cuno run` runs: the one `bin` names, compared as `case`
-/// compares the names classification found unique
-/// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one.
 /// The longest path over 259 characters (UTF-16 units) among `outputs` and
 /// the records kept beside each, the most Windows holds whatever
 /// `LongPathsEnabled` says (`build.md`, "Output directory"); `None` when
@@ -514,6 +511,9 @@ fn too_long<'a>(outputs: impl IntoIterator<Item = &'a Path>) -> Option<BuildErro
         .map(|(length, path)| BuildError::PathTooLong { path, length })
 }
 
+/// The executable `cuno run` runs: the one `bin` names, compared as `case`
+/// compares the names classification found unique
+/// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one.
 fn choose<'a>(bins: &'a [Bin], bin: Option<&str>, case: NameCase) -> Result<&'a Bin, BuildError> {
     let available = || {
         bins.iter()
