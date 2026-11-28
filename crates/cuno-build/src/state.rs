@@ -502,19 +502,28 @@ impl Records {
     }
 }
 
+/// The files kept beside `output`: its record, then what the step that
+/// writes it printed. The build measures them before it runs
+/// (`build.md`, "Output directory").
+pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
+    [".cuno-state", ".cuno-output"].map(|suffix| {
+        let mut path = output.as_os_str().to_owned();
+        path.push(suffix);
+        PathBuf::from(path)
+    })
+}
+
 /// Where `output`'s record is kept.
 fn state_path(output: &Path) -> PathBuf {
-    let mut path = output.as_os_str().to_owned();
-    path.push(".cuno-state");
-    PathBuf::from(path)
+    let [state, _] = kept_beside(output);
+    state
 }
 
 /// Where what the step that writes `output` printed is kept, beside its
 /// record.
 fn output_path(output: &Path) -> PathBuf {
-    let mut path = output.as_os_str().to_owned();
-    path.push(".cuno-output");
-    PathBuf::from(path)
+    let [_, printed] = kept_beside(output);
+    printed
 }
 
 /// The record at `path`, or `None` when there is none, another cuno wrote

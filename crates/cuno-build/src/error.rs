@@ -103,6 +103,14 @@ pub enum BuildError {
         /// The path.
         path: PathBuf,
     },
+    /// A path the build would write that Windows cannot hold (`build.md`,
+    /// "Output directory").
+    PathTooLong {
+        /// The longest path over the limit.
+        path: PathBuf,
+        /// Its length in UTF-16 units.
+        length: usize,
+    },
 }
 
 /// Which path a compiler's tools could not open, for
@@ -169,6 +177,11 @@ impl fmt::Display for BuildError {
                 let what = if *link { "link" } else { "compile" };
                 write!(f, "could not {what} `{package}`")
             }
+            BuildError::PathTooLong { path, length } => write!(
+                f,
+                "the build would write {}, which is {length} characters, longer than Windows allows",
+                path.display()
+            ),
             BuildError::NotAscii { what, path } => {
                 let path = path.display();
                 match what {
@@ -210,7 +223,8 @@ impl CunoError for BuildError {
             | BuildError::DuplicateName { .. }
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
-            | BuildError::NotAscii { .. } => ExitClass::Setup,
+            | BuildError::NotAscii { .. }
+            | BuildError::PathTooLong { .. } => ExitClass::Setup,
         }
     }
 
@@ -244,6 +258,10 @@ impl CunoError for BuildError {
             BuildError::SeveralBins { available } | BuildError::NoSuchBin { available, .. } => {
                 Some(format!("available: {available}"))
             }
+            BuildError::PathTooLong { .. } => Some(
+                "build into a directory with a shorter path (--target-dir, CUNO_TARGET_DIR or [build] target-dir)"
+                    .to_owned(),
+            ),
             BuildError::NotAscii { what, .. } => Some(
                 match what {
                     NotAscii::Target => "build into a directory whose path is ASCII (--target-dir, CUNO_TARGET_DIR or [build] target-dir)",
