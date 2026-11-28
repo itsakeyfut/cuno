@@ -180,6 +180,10 @@ enum Command {
         check: bool,
     },
     /// Analyse the package's code with clang-tidy
+    // The build commands' --target, --target-dir and -j are declared again
+    // here rather than through `BuildOpts`, which would bring --release and
+    // --profile, which lint refuses (docs/en/specs/dev-tools.md, "Target
+    // files"); the help text says what each does for lint.
     Lint {
         /// Fix what clang-tidy can, in the sources themselves
         #[arg(long)]
@@ -187,6 +191,15 @@ enum Command {
         /// The compiler whose commands are analysed (msvc / clang / clang-cl / gcc / safec)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
+        /// The target to analyse for (reserved: an error for now)
+        #[arg(long, value_name = "TRIPLE")]
+        target: Option<String>,
+        /// The build's output directory, which the analysed commands name
+        #[arg(long, value_name = "PATH")]
+        target_dir: Option<PathBuf>,
+        /// How many sources to analyse at once (default: the number of cores)
+        #[arg(short, long, value_name = "N")]
+        jobs: Option<NonZeroU32>,
     },
     /// Remove the build's output
     Clean {
@@ -643,11 +656,22 @@ fn dispatch(
             );
             return fmt::fmt(check, resolved, env, &cwd, given.host, given.temp, shell);
         }
-        Some(Command::Lint { fix, compiler }) => {
+        // --target-dir and -j reach lint through the settings, layered as the
+        // build commands' are; --target is refused as theirs is, after the
+        // settings are resolved and before anything is written
+        // (docs/en/specs/dev-tools.md, "Target files").
+        Some(Command::Lint {
+            fix,
+            compiler,
+            target,
+            target_dir,
+            jobs,
+        }) => {
             let cwd = given.cwd()?;
             let cli = CliSettings {
                 compiler,
-                ..CliSettings::default()
+                target_dir,
+                jobs,
             };
             let resolved = resolve_settings(
                 Inputs {
@@ -658,6 +682,9 @@ fn dispatch(
                 },
                 shell,
             );
+            if target.is_some() {
+                return Err(Box::new(build::CommandError::TargetNotSupported));
+            }
             return lint::lint(fix, resolved, env, &cwd, given.host, given.temp, shell);
         }
         Some(Command::Doctor { compiler }) => {

@@ -46,6 +46,8 @@
   - 理由: `fmt` は clang-format だけで動き、コンパイラが入っていない環境（整形だけを確かめる CI など）でも使えるべきため。compile_commands.json を `fmt` で生成しないのも同じ理由。
 - `cuno lint` は `--release` / `--profile` を受け付けない。指定すると不明なオプションとして終了コード 2。`--compiler` は受け付け、そのコンパイラ向けのコマンドで解析する。
   - 理由: compile_commands.json の内容は常に dev 固定なので（[build.md](build.md#出力)）、受け付けても効かない。受け付けて何もしないと、利用者は release の設定で解析したと思い込む。拒否すればすぐ気づく。
+- `cuno lint` は、ビルド系コマンドと同じく `--target`（予約。指定するとエラー、終了コード 3）、`--target-dir`、`-j` も受け付ける（[commands.md](commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
+  - 理由: `lint` は出力先（compile_commands.json に書くコマンドの出力パスと、ソースの走査から外す場所）と並列数（clang-tidy を並べて動かす数）をビルドと同じく使う。設定ファイルと環境変数でしか変えられないと、`cuno build --target-dir <パス>` の後の `cuno lint` が、compile_commands.json のコマンドを、ビルドの出力先ではなく既定の出力先を指すものに書き直してしまう。`-j` も、ビルドと同じく 1 回の実行だけ並列数を変えられるようにする。`--target` を不明なオプション（終了コード 2）にせず予約として拒む（終了コード 3）のは、ビルド系コマンドと同じ指定が lint でも同じ意味になるようにするため。
 
 ## `[fmt]` / `[lint]` の項目
 
