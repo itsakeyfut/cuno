@@ -1703,3 +1703,35 @@ fn a_build_too_long_for_windows_is_refused_before_it_starts() {
         assert!(!long.exists(), "{name}");
     }
 }
+
+/// `cuno test` counts the scratch files a run writes once the build is
+/// done, at the longest they can be: an output directory whose records
+/// fit but whose test results would not is refused before anything
+/// compiles, naming the scratch file (`build.md`, "Output directory").
+///
+/// Mutation: leave the scratch file out of the check; this test fails.
+#[test]
+fn a_test_run_too_long_for_its_scratch_files_is_refused() {
+    let Some((name, _)) = COMPILERS.iter().find(|(_, compiler)| here(*compiler)) else {
+        return;
+    };
+    let p = package("");
+    // The target directory at 204 characters puts the profile directory at
+    // 210 and the longest scratch file at 262, past the limit, while the
+    // longest record of the test build stays near 253.
+    let mut target = p.path().join("d".repeat(100));
+    let left = 204 - target.as_os_str().len() - 1;
+    target.push("e".repeat(left));
+    assert_eq!(target.as_os_str().len(), 204);
+    let out = target.to_string_lossy().into_owned();
+    let run = p.cuno(&["test", "--compiler", name, "--target-dir", &out]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            r"\debug\test\cuno-test-4294967295-99\result-99999-99999.txt, which is 262 characters"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!target.exists());
+}

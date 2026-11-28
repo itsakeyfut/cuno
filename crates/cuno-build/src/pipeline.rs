@@ -356,8 +356,19 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 
     // Every path the plan would write, measured before anything runs, so a
     // path Windows cannot hold stops every compiler the same way.
+    // `cuno test` also writes each run's results under the test directory,
+    // named once it runs; the longest those names can be stands in for them.
+    let scratch = test.then(|| {
+        layout
+            .test_dir()
+            .join(LONGEST_SCRATCH_DIR)
+            .join(LONGEST_SCRATCH_FILE)
+    });
     if host == HostOs::Windows
-        && let Some(error) = too_long(graph.steps.iter().map(|step| step.output.as_path()))
+        && let Some(error) = too_long(
+            graph.steps.iter().map(|step| step.output.as_path()),
+            scratch,
+        )
     {
         return Err(error);
     }
@@ -492,12 +503,23 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     })
 }
 
-/// The longest path over 259 characters (UTF-16 units) among `outputs` and
-/// the records kept beside each, the most Windows holds whatever
+/// The longest scratch directory a `cuno test` run makes: the largest
+/// process id and the last of the names it tries (`cuno_core::scratch`).
+const LONGEST_SCRATCH_DIR: &str = "cuno-test-4294967295-99";
+
+/// The longest result file a `cuno test` run writes there, counting on no
+/// more than 99999 test executables or tests in one (`cuno_test`).
+const LONGEST_SCRATCH_FILE: &str = "result-99999-99999.txt";
+
+/// The longest path over 259 characters (UTF-16 units) among `outputs`,
+/// the records kept beside each and a test run's longest `scratch` file, the most Windows holds whatever
 /// `LongPathsEnabled` says (`build.md`, "Output directory"); `None` when
 /// everything fits. A directory's own limit, 247, needs no check: each
 /// record is at least 14 characters longer than its directory.
-fn too_long<'a>(outputs: impl IntoIterator<Item = &'a Path>) -> Option<BuildError> {
+fn too_long<'a>(
+    outputs: impl IntoIterator<Item = &'a Path>,
+    scratch: Option<PathBuf>,
+) -> Option<BuildError> {
     const LIMIT: usize = 259;
     outputs
         .into_iter()
@@ -505,6 +527,7 @@ fn too_long<'a>(outputs: impl IntoIterator<Item = &'a Path>) -> Option<BuildErro
             let [state, printed] = crate::state::kept_beside(output);
             [output.to_owned(), state, printed]
         })
+        .chain(scratch)
         .map(|path| (path.to_string_lossy().encode_utf16().count(), path))
         .filter(|(length, _)| *length > LIMIT)
         .max_by_key(|(length, _)| *length)
@@ -1271,6 +1294,31 @@ defines = [\"X=1\"]
         PathBuf::from(format!(r"{dir}\{}.obj", "f".repeat(record - used)))
     }
 
+    /// [`too_long`] of `outputs` alone, as for a build that is not a test.
+    fn too_long_of<'a>(outputs: impl IntoIterator<Item = &'a Path>) -> Option<BuildError> {
+        too_long(outputs, None)
+    }
+
+    /// A test run's scratch file is measured as it is, with no records
+    /// beside it, and named when it is the longest over the limit
+    /// (`build.md`, "Output directory").
+    ///
+    /// Mutation: leave the scratch file out, or add records beside it; this
+    /// test fails.
+    #[test]
+    fn a_test_runs_scratch_file_is_measured_as_it_is() {
+        let output = sized(r"C:	", 200);
+        let fits = PathBuf::from(format!(r"C:\{}", "s".repeat(259 - 3)));
+        assert!(too_long([output.as_path()], Some(fits)).is_none());
+        let over = PathBuf::from(format!(r"C:\{}", "s".repeat(260 - 3)));
+        match too_long([output.as_path()], Some(over.clone())) {
+            Some(BuildError::PathTooLong { path, length }) => {
+                assert_eq!((path, length), (over, 260));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// A record of 259 characters fits and one of 260 does not, and the
     /// longest file over the limit is the one named: the `.cuno-output`
     /// beside the output, longer than the output itself (`build.md`,
@@ -1280,14 +1328,14 @@ defines = [\"X=1\"]
     /// or move the limit by one; this test fails.
     #[test]
     fn a_record_past_259_characters_is_too_long() {
-        assert!(too_long([sized(r"C:\t", 259).as_path()]).is_none());
+        assert!(too_long_of([sized(r"C:\t", 259).as_path()]).is_none());
         assert!(matches!(
-            too_long([sized(r"C:\t", 260).as_path()]),
+            too_long_of([sized(r"C:\t", 260).as_path()]),
             Some(BuildError::PathTooLong { length: 260, .. })
         ));
         let long = sized(r"C:\t", 265);
         let shorter = sized(r"C:\t", 261);
-        match too_long([
+        match too_long_of([
             shorter.as_path(),
             long.as_path(),
             sized(r"C:\t", 200).as_path(),
@@ -1325,6 +1373,6 @@ defines = [\"X=1\"]
     #[test]
     fn lengths_are_counted_in_utf16_units() {
         let dir = format!(r"C:\{}", "日".repeat(100));
-        assert!(too_long([sized(&dir, 259).as_path()]).is_none());
+        assert!(too_long_of([sized(&dir, 259).as_path()]).is_none());
     }
 }
