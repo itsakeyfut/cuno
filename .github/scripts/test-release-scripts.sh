@@ -34,6 +34,58 @@ expect "a lower patch fails" ":1" "$(version 0.2.1 0.2.10)"
 expect "a pre-release is not a release version" ":1" "$(version 0.2.0-rc.1 0.1.0)"
 expect "build metadata is not a release version" ":1" "$(version 0.2.0+b1 0.1.0)"
 
+expect "an unfinished equal version is released again" "release:0" "$(version 0.2.0 0.2.0 true)"
+expect "a finished equal version is skipped" "skip:0" "$(version 0.2.0 0.2.0 false)"
+expect "an unfinished release never allows a lower version" ":1" "$(version 0.1.0 0.2.0 true)"
+expect "0.0.0 is never released, unfinished or not" "skip:0" "$(version 0.0.0 0.0.0 true)"
+
+# release-unfinished.sh, in a scratch repository with a commit per case and a
+# stub gh answering `release view` from $GH_RELEASE: `none`, `draft`,
+# `published` or `fail`.
+repo="$(mktemp -d)"
+ghstub="$(mktemp -d)"
+trap 'rm -rf "$repo" "$ghstub"' EXIT
+cat > "$ghstub/gh" <<'STUB'
+#!/usr/bin/env bash
+[ "$*" = "release view v1.2.3 -R owner/repo --json isDraft -q .isDraft" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
+case "$GH_RELEASE" in
+    none) echo "release not found" >&2; exit 1 ;;
+    draft) echo true ;;
+    noisy-draft) echo "warning: a newer gh is available" >&2; echo true ;;
+    published) echo false ;;
+    fail) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$ghstub/gh"
+git -C "$repo" init -q
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+first="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+second="$(git -C "$repo" rev-parse HEAD)"
+
+unfinished() {
+    local release="$1" sha="$2" out
+    out="$(cd "$repo" && GH_RELEASE="$release" PATH="$ghstub:$PATH" \
+        bash "$here/release-unfinished.sh" v1.2.3 "$sha" owner/repo 2>/dev/null)"
+    echo "$out:$?"
+}
+
+expect "no tag: not unfinished" "false:0" "$(unfinished none "$second")"
+outside="$(cd "$ghstub" && GH_RELEASE=none PATH="$ghstub:$PATH" bash "$here/release-unfinished.sh" v1.2.3 "$second" owner/repo 2>/dev/null)"
+expect "outside a repository: stops rather than guessing" "stopped" "$outside$([ $? -ne 0 ] && echo stopped)"
+git -C "$repo" tag v1.2.3 "$first"
+expect "a tag at another commit: not unfinished" "false:0" "$(unfinished none "$second")"
+git -C "$repo" tag -d -q v1.2.3 2>/dev/null || git -C "$repo" tag -d v1.2.3 > /dev/null
+git -C "$repo" tag v1.2.3 "$second"
+expect "a tag here and no release: unfinished" "true:0" "$(unfinished none "$second")"
+expect "a tag here and a draft: unfinished" "true:0" "$(unfinished draft "$second")"
+expect "a warning on a successful lookup is not the answer" "true:0" "$(unfinished noisy-draft "$second")"
+expect "a tag here and a published release: finished" "false:0" "$(unfinished published "$second")"
+expect "a failed release lookup stops the run" ":1" "$(unfinished fail "$second")"
+git -C "$repo" tag -d v1.2.3 > /dev/null
+git -C "$repo" -c user.name=t -c user.email=t@t tag -a -m annotated v1.2.3 "$second"
+expect "an annotated tag here counts as here" "true:0" "$(unfinished none "$second")"
+
 last() {
     printf '%s\n' "$@" | bash "$here/last-release.sh"
 }
@@ -43,7 +95,7 @@ expect "tags that are not x.y.z are ignored" "0.1.0" "$(last vnext v1 v0.1.0 v0.
 expect "no release tag gives nothing" "" "$(last vnext other)"
 
 changelog="$(mktemp)"
-trap 'rm -f "$changelog"' EXIT
+trap 'rm -f "$changelog"; rm -rf "$repo" "$ghstub"' EXIT
 cat > "$changelog" <<'EOF'
 # Changelog
 
@@ -86,7 +138,7 @@ if ! command -v jq > /dev/null; then
 fi
 
 stubs="$(mktemp -d)"
-trap 'rm -f "$changelog"; rm -rf "$stubs"' EXIT
+trap 'rm -f "$changelog"; rm -rf "$stubs" "$repo" "$ghstub"' EXIT
 cat > "$stubs/gh" <<'STUB'
 #!/usr/bin/env bash
 # A stand-in for gh: the calls publish-release.sh makes, answered from

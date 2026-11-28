@@ -4,12 +4,15 @@
 # equals it or is 0.0.0 (not released yet), and fails when it is lower, so a
 # mistaken downgrade publishes nothing. Only `x.y.z` is a release version;
 # anything else fails (docs/en/specs/distribution.md, "Versioning policy").
+# An equal version is released again when the third argument is `true`:
+# its release is unfinished (release-unfinished.sh), and a re-run finishes it.
 #
-# Usage: release-version.sh <version> <last released version, or empty>
+# Usage: release-version.sh <version> <last released version, or empty> [<unfinished>]
 set -euo pipefail
 
 new="${1:?the workspace version}"
 last="${2:-}"
+unfinished="${3:-false}"
 plain='^[0-9]+\.[0-9]+\.[0-9]+$'
 
 if ! [[ "$new" =~ $plain ]]; then
@@ -21,8 +24,10 @@ if [ -n "$last" ] && ! [[ "$last" =~ $plain ]]; then
     exit 1
 fi
 
-if [ "$new" = 0.0.0 ] || [ "$new" = "$last" ]; then
+if [ "$new" = 0.0.0 ]; then
     echo skip
+elif [ "$new" = "$last" ]; then
+    if [ "$unfinished" = true ]; then echo release; else echo skip; fi
 elif [ -z "$last" ]; then
     echo release
 else

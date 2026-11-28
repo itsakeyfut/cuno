@@ -9,8 +9,8 @@
 # fails stops the run: only "release not found" is read as no release. Run
 # again after a partial failure, the script finishes what was left: an
 # existing tag at this commit is kept, and a draft is emptied and filled
-# again. (Whether the release job reaches it again is up to the workflow's
-# version check, in release.yml.)
+# again. The release job reaches it again on a re-run because the version
+# checks release an unfinished version once more (release-unfinished.sh).
 #
 # Needs `gh` (authenticated through GITHUB_TOKEN) and `jq` on PATH.
 #
