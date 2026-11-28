@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob f83704b09130d68bcc7c1e92dbadc17b0e531b06 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob b2e3d6babb5244fca564637d2dcf04fd416e0665 -->
 
 # Configuration Files
 
@@ -401,11 +401,14 @@ Values of `opt-level` (For the flags, see [build.md](build.md#settings-and-flags
 
 ### A project's settings and trust
 
-- The build commands, such as `cuno build`, `cuno doctor` and `cuno toolchain` trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
+- The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor` and `cuno toolchain`, trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
   - Rationale: the raw flags of `[build.<compiler>]` alone can make a compiler run arbitrary code, by loading a plugin for example. By the time it is built, a project is already trusted. Restricting tool paths alone would not make it safe, and would break projects that ship LLVM in their repository.
   - Checking `Cuno.toml` and `.cuno/config.toml` before building someone else's project is the user's responsibility.
   - `cuno doctor` and `cuno toolchain` also run the tools these settings name, to read their versions, so that they show what a build in that place would select. Leaving the project's layers out would make what they show differ from the real build. Check the settings before running them inside someone else's project too.
-- The exception is `target-dir` in a layer kept in the project, which is limited to the project ([build.md](build.md#output-directory)). `cuno clean` deletes the output directory without running anything, so it is treated apart from building.
+  - `cuno lint` analyzes with the same compiler as the build and the flags in `Cuno.toml` ([dev-tools.md](dev-tools.md)). Changing only the tool locations from the build's would show results analyzed with a compiler other than the build's, and passing the flags already means trusting the project either way.
+- `cuno fmt` (including `--check`) does not use `[toolchain.paths]` from the layers kept in the project. It chooses the tool from the user-level settings and auto-detection alone. If `[toolchain.paths]` in `.cuno/config.toml` names `clang-format` with a value other than the user-level setting's, it prints the warning `` warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there `` and leaves the exit code unchanged.
+  - Rationale: `fmt` uses neither the compiler nor the project's flags, so leaving out the tool locations means nothing at all is run from the project's settings. A format check is often run before reading someone else's changes. A user who wants the clang-format shipped in a repository writes its path in their own user-level settings as an absolute path (a relative path in the user-level settings is resolved from the cuno home directory).
+- The build commands' trust has an exception too: `target-dir` in a layer kept in the project is limited to the project ([build.md](build.md#output-directory)). `cuno clean` deletes the output directory without running anything, so it is treated apart from building.
 
 ### Items
 

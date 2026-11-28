@@ -399,11 +399,14 @@ MVP では使わない。項目名のみ予約。
 
 ### プロジェクトの設定と信用
 
-- `cuno build` などのビルド系コマンド、`cuno doctor`、`cuno toolchain` は、プロジェクトに置かれた設定（`Cuno.toml`、`.cuno/config.toml`）を信用する。`.cuno/config.toml` の `[toolchain.paths]` に書いたツールも、そのまま実行する。
+- `cuno build` などのビルド系コマンド、`cuno lint`、`cuno doctor`、`cuno toolchain` は、プロジェクトに置かれた設定（`Cuno.toml`、`.cuno/config.toml`）を信用する。`.cuno/config.toml` の `[toolchain.paths]` に書いたツールも、そのまま実行する。
   - 理由: `[build.<compiler>]` の生フラグだけでも、コンパイラにプラグインを読ませるなどして任意のコードを実行させられる。ビルドする時点で、そのプロジェクトはすでに信用されている。ツールのパスだけを制限しても安全にはならず、リポジトリに LLVM を同梱するプロジェクトが使えなくなる。
   - 他人のプロジェクトをビルドする前に、`Cuno.toml` と `.cuno/config.toml` を確かめるのは利用者の責任とする。
   - `cuno doctor` と `cuno toolchain` も、その場所のビルドが選ぶものを示すために、同じ設定でツールを実行して版を調べる。プロジェクトの層を外すと、示すものが実際のビルドと食い違うため。他人のプロジェクトの中でこれらを実行する前にも、設定を確かめる。
-- 例外として、プロジェクトに置かれた層の `target-dir` はプロジェクトの中に限る（[build.md](build.md#出力先ディレクトリ)）。`cuno clean` は何も実行せずに出力先を削除するため、ビルドとは別の扱いにする。
+  - `cuno lint` は、ビルドと同じコンパイラと `Cuno.toml` のフラグで解析する（[dev-tools.md](dev-tools.md)）。ツールの場所だけをビルドと変えると、ビルドとは別のコンパイラで解析した結果を示すことになり、フラグを渡す時点で信用していることも変わらないため。
+- `cuno fmt`（`--check` を含む）は、プロジェクトに置かれた層の `[toolchain.paths]` を使わない。ツールは、ユーザー単位の設定と自動検出だけで選ぶ。`.cuno/config.toml` の `[toolchain.paths]` に `clang-format` が書かれ、ユーザー単位の設定の値と違えば、警告 `` warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there `` を出し、終了コードは変えない。
+  - 理由: `fmt` はコンパイラもプロジェクトのフラグも使わないので、ツールの場所を外せば、プロジェクトの設定から何も実行されなくなる。整形の確認は、他人の変更を読む前に流すことが多い。リポジトリに同梱された clang-format を使いたい利用者は、そのパスを自分のユーザー単位の設定に絶対パスで書く（ユーザー単位の設定の相対パスは管理ディレクトリから解決される）。
+- ビルド系コマンドの信用にも例外があり、プロジェクトに置かれた層の `target-dir` はプロジェクトの中に限る（[build.md](build.md#出力先ディレクトリ)）。`cuno clean` は何も実行せずに出力先を削除するため、ビルドとは別の扱いにする。
 
 ### 項目
 
