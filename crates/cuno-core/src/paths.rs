@@ -16,25 +16,29 @@ use crate::env::fold;
 /// unchanged. `None` when the plain form would name another place: under
 /// `\\?\`, a `.` or `..` part, a name ending in `.` or a space, a `/` in a
 /// name and a device name (`CON`, `NUL`, `COM1`, ... with or without an
-/// extension) are taken literally, and a verbatim prefix that is neither a
-/// drive nor a share has no plain form. See docs/en/specs/build.md, "Output
-/// directory".
+/// extension) are taken literally. A verbatim prefix that is neither a
+/// drive with its root nor a share with a server and a name has no plain
+/// form either: `C:` alone is that drive's current directory, and `\\s\` a
+/// path on the current drive. See docs/en/specs/build.md, "Output
+/// directory". A `\\.\` path is not this rule's, and is left as it is.
 pub fn plain(path: &Path) -> Option<PathBuf> {
-    let mut parts = path.components();
+    let mut parts = path.components().peekable();
     let Some(Component::Prefix(prefix)) = parts.next() else {
         return Some(path.to_owned());
     };
     let mut out = match prefix.kind() {
-        Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:", char::from(drive))),
-        Prefix::VerbatimUNC(server, share) => {
+        Prefix::VerbatimDisk(drive) if parts.peek() == Some(&Component::RootDir) => {
+            PathBuf::from(format!("{}:", char::from(drive)))
+        }
+        Prefix::VerbatimUNC(server, share) if !server.is_empty() && !share.is_empty() => {
             let mut unc = OsString::from(r"\\");
             unc.push(server);
             unc.push(r"\");
             unc.push(share);
             PathBuf::from(unc)
         }
-        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => return None,
-        Prefix::Disk(_) | Prefix::UNC(..) => return Some(path.to_owned()),
+        Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(..) | Prefix::Verbatim(_) => return None,
+        Prefix::DeviceNS(_) | Prefix::Disk(_) | Prefix::UNC(..) => return Some(path.to_owned()),
     };
     for part in parts {
         match part {
@@ -400,6 +404,8 @@ mod tests {
             Some(r"\\srv\share\x")
         );
         assert_eq!(plain_of("out").as_deref(), Some("out"));
+        // A device-namespace path is not this rule's: left as it is.
+        assert_eq!(plain_of(r"\\.\C:\x").as_deref(), Some(r"\\.\C:\x"));
     }
 
     /// A `\\?\` path whose plain form would name another place has none:
@@ -420,7 +426,18 @@ mod tests {
             r"\\?\C:\Con.txt",
             r"\\?\C:\lpt9 .log",
             r"\\?\C:\COM1",
+            r"\\?\C:\com3",
+            r"\\?\C:\prn",
+            r"\\?\C:\Aux.c",
             r"\\?\GLOBALROOT\Device\x",
+            // A drive with no root is that drive's current directory, and
+            // a share with no name a path on the current drive: neither is
+            // the place the verbatim form names.
+            r"\\?\C:",
+            r"\\?\C:out",
+            r"\\?\UNC\srv",
+            r"\\?\UNC\srv\",
+            r"\\?\UNC\",
         ] {
             assert_eq!(plain(Path::new(path)), None, "{path}");
         }

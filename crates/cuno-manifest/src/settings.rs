@@ -203,7 +203,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         }
         let resolved = resolve_path(&dir, cwd)
             .map_err(|_| invalid("which depends on the current drive".to_owned()))?;
-        let resolved = plain_output_dir(&resolved, &dir, name, None)?;
+        let resolved = plain_output_dir(&resolved, name, None)?;
         check_output_dir(&resolved, name, None, guarded, project.is_some(), case)?;
         layers.push((resolved, name.to_owned()));
     }
@@ -228,7 +228,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 help: Some("write the output directory, such as \"target\"".to_owned()),
             });
         }
-        let resolved = plain_output_dir(&dir.path, &dir.written, &source, Some(&dir.location))?;
+        let resolved = plain_output_dir(&dir.path, &source, Some(&dir.location))?;
         check_output_dir(
             &resolved,
             &source,
@@ -305,20 +305,21 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     })
 }
 
-/// `dir`, an output directory resolved from `written` by `source`, without
+/// `dir`, the output directory `source` gives, without
 /// Windows' `\\?\` prefix, or the error when its plain form would name
 /// another place (build.md, "Output directory"): MSVC's link driver breaks
 /// `\\?\` object paths, so every compiler is given the plain form.
 fn plain_output_dir(
     dir: &Path,
-    written: &Path,
     source: &str,
     location: Option<&Location>,
 ) -> Result<PathBuf, ConfigError> {
     paths::plain(dir).ok_or_else(|| ConfigError {
         message: format!(
             r"{source} is `{}`, which cannot be written without \\?\",
-            written.display()
+            // A `\\?\` path is absolute, so it is shown as it was written:
+            // resolving it against a base leaves it as it is.
+            dir.display()
         ),
         location: location.cloned(),
         help: Some(r"write the output directory without \\?\".to_owned()),
@@ -973,6 +974,44 @@ mod tests {
         };
         let s = f.resolve(&f.root, &f.env(&[]), &cli).value;
         assert_eq!(s.target_dir, f.root.join("out"));
+
+        // Each file's value too, written with `\\?\`: used plain, and
+        // checked plain against the project.
+        f.write(
+            "project/Cuno.toml",
+            &format!(
+                "{MANIFEST}[build]\ntarget-dir = '{}'\n",
+                verbatim(&f.root.join("from-manifest")).display()
+            ),
+        );
+        let s = f
+            .resolve(&f.root, &f.env(&[]), &CliSettings::default())
+            .value;
+        assert_eq!(s.target_dir, f.root.join("from-manifest"));
+        f.write("project/Cuno.toml", MANIFEST);
+        f.write(
+            "home/config.toml",
+            &format!(
+                "[build]\ntarget-dir = '{}'\n",
+                verbatim(&f.outside.join("from-user")).display()
+            ),
+        );
+        let s = f
+            .resolve(&f.root, &f.env(&[]), &CliSettings::default())
+            .value;
+        assert_eq!(s.target_dir, f.outside.join("from-user"));
+        std::fs::remove_file(f.home.join("config.toml")).unwrap();
+
+        // The command line names itself in the refusal.
+        let shared = CliSettings {
+            target_dir: Some(PathBuf::from(r"\\?\UNC\server")),
+            ..Default::default()
+        };
+        let err = resolve_err(&f, &f.root, &f.env(&[]), &shared);
+        assert_eq!(
+            err.message,
+            r"--target-dir is `\\?\UNC\server`, which cannot be written without \\?\"
+        );
 
         let dotted = format!(r"\\?\{}\a\..\b", f.root.display());
         let err = resolve_err(
