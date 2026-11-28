@@ -14,6 +14,9 @@
 #
 # Usage: publish-release.sh <tag> <sha> <owner/repo> <dist-dir> <notes-file>
 set -euo pipefail
+# A failed `gh` inside `$(...)` stops the run too: bash otherwise clears -e
+# in command substitutions, and a lookup that failed would read as "no tag".
+shopt -s inherit_errexit
 
 tag="${1:?the tag, v<version>}"
 sha="${2:?the commit to tag}"
