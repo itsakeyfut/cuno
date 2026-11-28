@@ -1632,3 +1632,38 @@ fn an_msvc_test_run_after_a_test_check_compiles_nothing() {
         test.stderr
     );
 }
+
+/// An output directory written with `\\?\` builds and runs on every
+/// compiler, MSVC included, whose link driver breaks `\\?\` object paths:
+/// cuno uses the directory in its plain form (build.md, "Output
+/// directory").
+///
+/// Mutation: pass the target directory on as written (skip
+/// `paths::plain`); this test fails on MSVC with LNK1104.
+#[test]
+fn a_verbatim_output_directory_builds_and_runs() {
+    for (name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let p = package("");
+        let out = format!(r"\\?\{}", p.path().join("out").display());
+        let run = p.cuno(&[
+            "-q",
+            "run",
+            "--bin",
+            "app",
+            "--compiler",
+            name,
+            "--target-dir",
+            &out,
+        ]);
+        assert_eq!(
+            (run.code, run.stdout.replace("\r\n", "\n")),
+            (Some(0), "app 5\n".to_owned()),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(p.path().join(r"out\debug\app.exe").is_file(), "{name}");
+    }
+}
