@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 1af609bbe7f2d4a31b587735c4782acedb93d3e9 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob a4324eb7c47f8d5560011cd0d3fce262a42cddd3 -->
 
 # Commands
 
@@ -503,6 +503,8 @@ Follows cargo.
 ```
 
 - cuno's own errors are shown as `error: ...`, and fixes as `help: ...`.
+- When a cuno error quotes, as its reason, the output of a tool it started to check something (GCC not answering what cuno asked it (such as where its headers are), the MSVC standard library check giving no verdict, and so on), the error line ends with `:` and the quote starts on the next line, not indented. Trailing whitespace in the output, newlines included, is dropped first. If nothing is left (the output is empty or only whitespace), the error line does not end with `:` and nothing is quoted. If what is left runs past 20 lines, the first 20 lines are shown, followed on the next line by `(and <n> more lines)` (`(and 1 more line)` when `<n>` is 1); exactly 20 lines are shown whole. The output of a compile or link step follows the rule for compiler errors and warnings below, not this one.
+  - Rationale: an error line ending with `:` over empty output makes the blank line that follows look like the reason. When a tool prints thousands of lines, all of them land in one `error:` and the `help:` that matters is buried. GCC and Clang often print the fatal error first, so the start is kept.
 - Compiler errors and warnings are displayed as is. A step that is up to date and does not run shows the output of its last successful run (warnings, for example) as is ([build.md](build.md#deciding-what-changed)). When cuno does not color its output (the color rule below), the color escape sequences are removed from that output first. It is shown where a step that ran would be: after the `Compiling` line in a build that runs other steps, and before the `Finished` line in a build that runs none.
   - Rationale: the inputs and the command are the same, so the output is the same. If it were not shown, merely building again without changing anything would make the warnings disappear, leaving no way to see a missed warning again.
   - The exception is the source's file name (`main.cpp`, for example) that cl.exe prints as the first line of every compile, which is not shown. It is removed only when the first line of the output is the compiled source's file name. cl prints a name with non-ASCII characters in the console's code page (CP932 on Japanese Windows), so for such a name the line counts as the file name when the ASCII parts at its start and end match and it holds no `:` (no Windows file name has a `:`, and every cl diagnostic does).
