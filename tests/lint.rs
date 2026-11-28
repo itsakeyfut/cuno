@@ -210,8 +210,8 @@ fn fresh_package_lints_clean(name: &str, compiler: Compiler) {
 /// With no check enabled, nothing runs: a warning, exit 0. lint takes no
 /// profile.
 ///
-/// Mutation: run clang-tidy with no checks, or accept `--release`; this
-/// test fails.
+/// Mutation: run clang-tidy with no checks, or accept `--release` or
+/// `--profile`, even hidden from the help; this test fails.
 #[test]
 fn no_checks_and_no_profile() {
     let project = package("preset = \"none\"\n");
@@ -220,18 +220,20 @@ fn no_checks_and_no_profile() {
         "",
         "warning: no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed\n",
     );
-    let run = project.cuno(&["lint", "--release"]);
-    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    for refused in [&["--release"][..], &["--profile", "release"]] {
+        let run = project.cuno(&[&["lint"][..], refused].concat());
+        assert_eq!(run.code, Some(2), "{refused:?}: {}", run.stderr);
+    }
 }
 
-/// lint takes the build commands' `--compiler`, `--target`, `--target-dir`
-/// and `-j`, and still not `--release` or `--profile`
-/// (`dev-tools.md`, "Target files").
+/// lint's help lists the build commands' `--compiler`, `--target`,
+/// `--target-dir` and `-j`, and not `--release` or `--profile`
+/// (`dev-tools.md`, "Target files"); the tests below run each.
 ///
-/// Mutation: drop any of the three from `Command::Lint`, or give it
-/// `--release`; this test fails.
+/// Mutation: drop any of the four from `Command::Lint`, or give it a
+/// visible `--release`; this test fails.
 #[test]
-fn lint_takes_the_build_commands_options() {
+fn lint_help_lists_the_build_commands_options() {
     let run = Project::new().cuno(&["lint", "--help"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     for option in [
@@ -263,6 +265,7 @@ fn lint_writes_compile_commands_for_the_target_dir_it_is_given() {
     let run = project.cuno(&["lint", "--compiler", name, "--target-dir", "out", "-j", "1"]);
     assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
     let compdb = std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
+    // A Windows path, its separators escaped in the JSON.
     assert!(compdb.contains(r"out\\debug"), "{name}: {compdb}");
     assert!(!compdb.contains(r"target\\debug"), "{name}: {compdb}");
     let parallel = project.cuno(&["lint", "--compiler", name, "--target-dir", "out", "-j", "2"]);
@@ -270,6 +273,34 @@ fn lint_writes_compile_commands_for_the_target_dir_it_is_given() {
         (parallel.code, parallel.stderr.as_str()),
         (run.code, run.stderr.as_str()),
         "{name}"
+    );
+}
+
+/// The `--target-dir` lint is given is left out of what it analyses, as a
+/// build leaves it out of what it compiles: an output directory inside
+/// `src/` holding a C++ file with a finding is not analysed.
+///
+/// Mutation: leave `target_dir` out of the settings lint resolves; this
+/// test fails. lint analyses only the sources compile_commands.json has
+/// commands for, so its own walk leaving out the default directory instead
+/// changes nothing observable, and fails nothing here.
+#[test]
+fn lint_does_not_analyse_the_target_dir_it_is_given() {
+    let Some(name) = compilers().into_iter().next() else {
+        return;
+    };
+    let project = package("exclude = [\"src/third_party/**\"]\n").file(
+        "src/out/stray.cpp",
+        "void stray() { int* p = 0; (void)p; }\n",
+    );
+    let run = project.cuno(&["lint", "--compiler", name, "--target-dir", "src/out"]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    assert!(!run.stderr.contains("stray.cpp"), "{name}: {}", run.stderr);
+    assert!(
+        run.stderr
+            .ends_with("      Linted 1 file: 2 warnings, 0 errors\n"),
+        "{name}: {}",
+        run.stderr
     );
 }
 

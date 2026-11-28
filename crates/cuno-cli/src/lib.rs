@@ -180,6 +180,10 @@ enum Command {
         check: bool,
     },
     /// Analyse the package's code with clang-tidy
+    // The build commands' --target, --target-dir and -j are declared again
+    // here rather than through `BuildOpts`, which would bring --release and
+    // --profile, which lint refuses (docs/en/specs/dev-tools.md, "Target
+    // files"); the help text says what each does for lint.
     Lint {
         /// Fix what clang-tidy can, in the sources themselves
         #[arg(long)]
@@ -187,13 +191,13 @@ enum Command {
         /// The compiler whose commands are analysed (msvc / clang / clang-cl / gcc / safec)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
-        /// Cross-compile for a target (reserved)
+        /// The target to analyse for (reserved: an error for now)
         #[arg(long, value_name = "TRIPLE")]
         target: Option<String>,
-        /// Where to put the build's output
+        /// The build's output directory, which the analysed commands name
         #[arg(long, value_name = "PATH")]
         target_dir: Option<PathBuf>,
-        /// How many steps to run at once (default: the number of cores)
+        /// How many sources to analyse at once (default: the number of cores)
         #[arg(short, long, value_name = "N")]
         jobs: Option<NonZeroU32>,
     },
@@ -652,8 +656,10 @@ fn dispatch(
             );
             return fmt::fmt(check, resolved, env, &cwd, given.host, given.temp, shell);
         }
-        // The build commands' --target, --target-dir and -j, which lint uses
-        // as they do (docs/en/specs/dev-tools.md, "Target files").
+        // --target-dir and -j reach lint through the settings, layered as the
+        // build commands' are; --target is refused as theirs is, after the
+        // settings are resolved and before anything is written
+        // (docs/en/specs/dev-tools.md, "Target files").
         Some(Command::Lint {
             fix,
             compiler,
