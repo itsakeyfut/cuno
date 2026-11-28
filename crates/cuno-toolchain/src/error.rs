@@ -208,15 +208,18 @@ impl fmt::Display for ToolchainError {
                 f,
                 "{compiler} {version} is not accepted by the MSVC standard library in use (STL1000)"
             ),
-            ToolchainError::ProbeFailed { compiler, output } => write!(
-                f,
-                "could not tell whether {compiler} works with the MSVC standard library:\n{output}"
-            ),
+            ToolchainError::ProbeFailed { compiler, output } => f.write_str(&with_output(
+                format!("could not tell whether {compiler} works with the MSVC standard library"),
+                output,
+            )),
             ToolchainError::GccUnreadable {
                 path,
                 asked,
                 output,
-            } => write!(f, "{} did not say {asked}:\n{output}", path.display()),
+            } => f.write_str(&with_output(
+                format!("{} did not say {asked}", path.display()),
+                output,
+            )),
             ToolchainError::EditionNotSupported {
                 compiler,
                 version,
@@ -321,6 +324,30 @@ impl CunoError for ToolchainError {
             ),
         }
     }
+}
+
+/// How many lines of a tool's output an error quotes before counting the
+/// rest (`docs/en/specs/commands.md`, "Format").
+const MAX_QUOTED_LINES: usize = 20;
+
+/// `line`, then `output` quoted below it (`docs/en/specs/commands.md`,
+/// "Format"): its trailing whitespace dropped; nothing, and no `:`, when
+/// nothing is left; its first [`MAX_QUOTED_LINES`] lines and a count of the
+/// rest when it is longer.
+fn with_output(line: String, output: &str) -> String {
+    let output = output.trim_end();
+    if output.is_empty() {
+        return line;
+    }
+    let lines: Vec<&str> = output.lines().collect();
+    let shown = lines.len().min(MAX_QUOTED_LINES);
+    let mut out = format!("{line}:\n{}", lines[..shown].join("\n"));
+    match lines.len() - shown {
+        0 => {}
+        1 => out.push_str("\n(and 1 more line)"),
+        rest => out.push_str(&format!("\n(and {rest} more lines)")),
+    }
+    out
 }
 
 #[cfg(test)]
@@ -561,5 +588,91 @@ mod tests {
             assert!(message.contains(in_message), "{message}");
             assert!(help.contains(in_help), "{help}");
         }
+    }
+
+    fn unreadable(output: &str) -> String {
+        ToolchainError::GccUnreadable {
+            path: PathBuf::from("gcc.exe"),
+            asked: "where its headers are",
+            output: output.to_owned(),
+        }
+        .to_string()
+    }
+
+    fn numbered(n: usize) -> String {
+        (1..=n).map(|i| format!("line {i}\n")).collect()
+    }
+
+    /// With nothing printed, or only whitespace, the error is one line with
+    /// no `:` and nothing quoted (commands.md, "Format").
+    ///
+    /// Mutation: keep the `:` and the newline when the output is empty, or
+    /// take trailing whitespace for output; this test fails.
+    #[test]
+    fn an_empty_output_quotes_nothing() {
+        for output in ["", "\n  \n", "\r\n"] {
+            assert_eq!(
+                unreadable(output),
+                "gcc.exe did not say where its headers are"
+            );
+        }
+    }
+
+    /// Up to 20 lines are quoted whole after a `:`, trailing whitespace
+    /// dropped; past 20, the first 20 and a count of the rest, singular for
+    /// one.
+    ///
+    /// Mutation: truncate below the limit, count the kept lines in the rest,
+    /// keep the last lines instead of the first, or always say "lines"; this
+    /// test fails.
+    #[test]
+    fn a_long_output_is_quoted_as_its_first_20_lines() {
+        assert_eq!(
+            unreadable("cc1: fatal\nsecond\n\n"),
+            "gcc.exe did not say where its headers are:\ncc1: fatal\nsecond"
+        );
+        let twenty = numbered(20);
+        assert_eq!(
+            unreadable(&twenty),
+            format!(
+                "gcc.exe did not say where its headers are:\n{}",
+                twenty.trim_end()
+            )
+        );
+        assert_eq!(
+            unreadable(&numbered(21)),
+            format!(
+                "gcc.exe did not say where its headers are:\n{}\n(and 1 more line)",
+                twenty.trim_end()
+            )
+        );
+        assert_eq!(
+            unreadable(&numbered(3000)),
+            format!(
+                "gcc.exe did not say where its headers are:\n{}\n(and 2980 more lines)",
+                twenty.trim_end()
+            )
+        );
+    }
+
+    /// The standard library probe's error quotes by the same rule.
+    ///
+    /// Mutation: write `ProbeFailed`'s output whole, or with its old `:`
+    /// when empty; this test fails.
+    #[test]
+    fn the_probe_failure_quotes_by_the_same_rule() {
+        let failed = |output: &str| {
+            ToolchainError::ProbeFailed {
+                compiler: "clang",
+                output: output.to_owned(),
+            }
+            .to_string()
+        };
+        let line = "could not tell whether clang works with the MSVC standard library";
+        assert_eq!(failed(""), line);
+        assert_eq!(
+            failed(&numbered(25)),
+            format!("{line}:\n{}\n(and 5 more lines)", numbered(20).trim_end())
+        );
     }
 }
