@@ -47,10 +47,11 @@ ghstub="$(mktemp -d)"
 trap 'rm -rf "$repo" "$ghstub"' EXIT
 cat > "$ghstub/gh" <<'STUB'
 #!/usr/bin/env bash
-[ "$*" = "release view v1.2.3 --json isDraft -q .isDraft" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
+[ "$*" = "release view v1.2.3 -R owner/repo --json isDraft -q .isDraft" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
 case "$GH_RELEASE" in
     none) echo "release not found" >&2; exit 1 ;;
     draft) echo true ;;
+    noisy-draft) echo "warning: a newer gh is available" >&2; echo true ;;
     published) echo false ;;
     fail) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
 esac
@@ -65,17 +66,20 @@ second="$(git -C "$repo" rev-parse HEAD)"
 unfinished() {
     local release="$1" sha="$2" out
     out="$(cd "$repo" && GH_RELEASE="$release" PATH="$ghstub:$PATH" \
-        bash "$here/release-unfinished.sh" v1.2.3 "$sha" 2>/dev/null)"
+        bash "$here/release-unfinished.sh" v1.2.3 "$sha" owner/repo 2>/dev/null)"
     echo "$out:$?"
 }
 
 expect "no tag: not unfinished" "false:0" "$(unfinished none "$second")"
+outside="$(cd "$ghstub" && GH_RELEASE=none PATH="$ghstub:$PATH" bash "$here/release-unfinished.sh" v1.2.3 "$second" owner/repo 2>/dev/null)"
+expect "outside a repository: stops rather than guessing" "stopped" "$outside$([ $? -ne 0 ] && echo stopped)"
 git -C "$repo" tag v1.2.3 "$first"
 expect "a tag at another commit: not unfinished" "false:0" "$(unfinished none "$second")"
 git -C "$repo" tag -d -q v1.2.3 2>/dev/null || git -C "$repo" tag -d v1.2.3 > /dev/null
 git -C "$repo" tag v1.2.3 "$second"
 expect "a tag here and no release: unfinished" "true:0" "$(unfinished none "$second")"
 expect "a tag here and a draft: unfinished" "true:0" "$(unfinished draft "$second")"
+expect "a warning on a successful lookup is not the answer" "true:0" "$(unfinished noisy-draft "$second")"
 expect "a tag here and a published release: finished" "false:0" "$(unfinished published "$second")"
 expect "a failed release lookup stops the run" ":1" "$(unfinished fail "$second")"
 git -C "$repo" tag -d v1.2.3 > /dev/null

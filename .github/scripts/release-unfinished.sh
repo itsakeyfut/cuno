@@ -9,14 +9,20 @@
 # Needs bash 4.4 or later, git (run in a checkout with the tags), and `gh`
 # (authenticated through GH_TOKEN) on PATH.
 #
-# Usage: release-unfinished.sh <tag> <sha>
+# Usage: release-unfinished.sh <tag> <sha> <owner/repo>
 set -euo pipefail
 shopt -s inherit_errexit
 
 tag="${1:?the tag, v<version>}"
 sha="${2:?the commit being released}"
+repo="${3:?owner/repo}"
+err="$(mktemp)"
+trap 'rm -f "$err"' EXIT
 
-# The commit the tag names, whether it is lightweight or annotated.
+# The commit the tag names, whether it is lightweight or annotated. Outside a
+# repository git fails, and that stops the run rather than reading as "no
+# tag"; inside one, a missing tag is the only failure left.
+git rev-parse --git-dir > /dev/null
 at="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)"
 if [ "$at" != "$sha" ]; then
     echo false
@@ -25,11 +31,13 @@ fi
 
 # `gh release view` finds a draft too, and fails with exactly
 # "release not found" when there is neither.
-if draft="$(gh release view "$tag" --json isDraft -q .isDraft 2>&1)"; then
+# Its stderr is kept apart, so a warning on a successful lookup cannot be
+# taken for the answer.
+if draft="$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft 2> "$err")"; then
     if [ "$draft" = true ]; then echo true; else echo false; fi
-elif [[ "$draft" == *"release not found"* ]]; then
+elif grep -q "release not found" "$err"; then
     echo true
 else
-    echo "could not look up release $tag: $draft" >&2
+    echo "could not look up release $tag: $(cat "$err")" >&2
     exit 1
 fi

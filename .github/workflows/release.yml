@@ -61,9 +61,9 @@ jobs:
           version="$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")"
           last="$(git tag -l | bash .github/scripts/last-release.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          unfinished="$(bash .github/scripts/release-unfinished.sh "v$version" "$GITHUB_SHA")"
+          unfinished="$(bash .github/scripts/release-unfinished.sh "v$version" "$GITHUB_SHA" "$GITHUB_REPOSITORY")"
           decision="$(bash .github/scripts/release-version.sh "$version" "$last" "$unfinished")"
-          echo "$version against ${last:-no release}: $decision"
+          echo "$version against ${last:-no release} (unfinished here: $unfinished): $decision"
           # A manual run only builds the binary.
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then decision=skip; fi
           # The notes are checked before anything is built or published: a
@@ -134,10 +134,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           last="$(git tag -l | bash .github/scripts/last-release.sh)"
-          unfinished="$(bash .github/scripts/release-unfinished.sh "v$VERSION" "$GITHUB_SHA")"
+          unfinished="$(bash .github/scripts/release-unfinished.sh "v$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY")"
           decision="$(bash .github/scripts/release-version.sh "$VERSION" "$last" "$unfinished")"
           if [ "$decision" != release ]; then
-            echo "$VERSION is no longer the next release (last: ${last:-none})" >&2
+            echo "$VERSION is no longer to be released (last: ${last:-none}; unfinished here: $unfinished): released already, or tagged at another commit" >&2
             exit 1
           fi
           bash .github/scripts/changelog-section.sh "$VERSION" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
