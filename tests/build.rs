@@ -1667,3 +1667,39 @@ fn a_verbatim_output_directory_builds_and_runs() {
         assert!(p.path().join(r"out\debug\app.exe").is_file(), "{name}");
     }
 }
+
+/// An output directory long enough that the build would write past
+/// Windows' 259 characters stops every compiler the same way, exit 3,
+/// before anything is compiled or the directory is made (`build.md`,
+/// "Output directory").
+///
+/// Mutation: skip the length check in the pipeline; this test fails (MSVC
+/// fails to compile, clang builds an executable it cannot start).
+#[test]
+fn a_build_too_long_for_windows_is_refused_before_it_starts() {
+    for (name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let p = package("");
+        let long = p
+            .path()
+            .join("d".repeat(90))
+            .join("d".repeat(90))
+            .join("d".repeat(90));
+        let out = long.to_string_lossy().into_owned();
+        let run = p.cuno(&["build", "--compiler", name, "--target-dir", &out]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr.starts_with("error: the build would write ")
+                && run.stderr.contains(", longer than Windows allows\n")
+                && run
+                    .stderr
+                    .contains("help: build into a directory with a shorter path"),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(!run.stderr.contains("Compiling"), "{name}: {}", run.stderr);
+        assert!(!long.exists(), "{name}");
+    }
+}

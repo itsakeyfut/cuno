@@ -354,6 +354,14 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             }));
     }
 
+    // Every path the plan would write, measured before anything runs, so a
+    // path Windows cannot hold stops every compiler the same way.
+    if host == HostOs::Windows
+        && let Some(error) = too_long(graph.steps.iter().map(|step| step.output.as_path()))
+    {
+        return Err(error);
+    }
+
     // Written before anything runs, so it is current even when a compile
     // fails.
     let include = &tool.include;
@@ -487,6 +495,25 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 /// The executable `cuno run` runs: the one `bin` names, compared as `case`
 /// compares the names classification found unique
 /// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one.
+/// The longest path over 259 characters (UTF-16 units) among `outputs` and
+/// the records kept beside each, the most Windows holds whatever
+/// `LongPathsEnabled` says (`build.md`, "Output directory"); `None` when
+/// everything fits. A directory's own limit, 247, needs no check: each
+/// record is at least 14 characters longer than its directory.
+fn too_long<'a>(outputs: impl IntoIterator<Item = &'a Path>) -> Option<BuildError> {
+    const LIMIT: usize = 259;
+    outputs
+        .into_iter()
+        .flat_map(|output| {
+            let [state, printed] = crate::state::kept_beside(output);
+            [output.to_owned(), state, printed]
+        })
+        .map(|path| (path.to_string_lossy().encode_utf16().count(), path))
+        .filter(|(length, _)| *length > LIMIT)
+        .max_by_key(|(length, _)| *length)
+        .map(|(length, path)| BuildError::PathTooLong { path, length })
+}
+
 fn choose<'a>(bins: &'a [Bin], bin: Option<&str>, case: NameCase) -> Result<&'a Bin, BuildError> {
     let available = || {
         bins.iter()
@@ -1235,5 +1262,69 @@ defines = [\"X=1\"]
         );
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
         assert!(!root.path().join(compdb::FILE).exists());
+    }
+
+    /// `dir` and a file `name` in it whose `.cuno-output` record is
+    /// exactly `record` characters long.
+    fn sized(dir: &str, record: usize) -> PathBuf {
+        let used = dir.chars().count() + 1 + ".obj.cuno-output".len();
+        PathBuf::from(format!(r"{dir}\{}.obj", "f".repeat(record - used)))
+    }
+
+    /// A record of 259 characters fits and one of 260 does not, and the
+    /// longest file over the limit is the one named: the `.cuno-output`
+    /// beside the output, longer than the output itself (`build.md`,
+    /// "Output directory").
+    ///
+    /// Mutation: leave the records out, take the shortest over the limit,
+    /// or move the limit by one; this test fails.
+    #[test]
+    fn a_record_past_259_characters_is_too_long() {
+        assert!(too_long([sized(r"C:\t", 259).as_path()]).is_none());
+        assert!(matches!(
+            too_long([sized(r"C:\t", 260).as_path()]),
+            Some(BuildError::PathTooLong { length: 260, .. })
+        ));
+        let long = sized(r"C:\t", 265);
+        let shorter = sized(r"C:\t", 261);
+        match too_long([
+            shorter.as_path(),
+            long.as_path(),
+            sized(r"C:\t", 200).as_path(),
+        ]) {
+            Some(BuildError::PathTooLong { path, length }) => {
+                assert_eq!(length, 265);
+                assert_eq!(path, crate::state::kept_beside(&long)[1]);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Why no directory limit is checked: every record is at least 14
+    /// characters longer than its directory (a separator, a one-character
+    /// name and `.cuno-output`), so a directory past 247 always has a
+    /// record past 259 (`build.md`, "Output directory").
+    ///
+    /// Mutation: shorten a record's suffix below 12 characters; this test
+    /// fails.
+    #[test]
+    fn a_record_is_always_14_characters_longer_than_its_directory() {
+        let output = Path::new(r"C:\dir\a");
+        let longest = crate::state::kept_beside(output)
+            .iter()
+            .map(|p| p.as_os_str().len())
+            .max()
+            .unwrap();
+        assert!(longest >= r"C:\dir".len() + 14, "{longest}");
+    }
+
+    /// Lengths are UTF-16 units, as Windows counts them, not bytes: a path
+    /// of 259 units in non-ASCII names fits though its UTF-8 is longer.
+    ///
+    /// Mutation: count bytes; this test fails.
+    #[test]
+    fn lengths_are_counted_in_utf16_units() {
+        let dir = format!(r"C:\{}", "日".repeat(100));
+        assert!(too_long([sized(&dir, 259).as_path()]).is_none());
     }
 }
