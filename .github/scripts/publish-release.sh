@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Tags <tag> at <sha> and publishes its GitHub release with the files in
+# <dist-dir> and the notes in <notes-file>, for the release job of
+# .github/workflows/release.yml.
+#
+# The tag is made at this commit and checked through GitHub before the
+# release is published; a draft is filled with exactly this run's files; a
+# published release is never changed and stops the run. Any lookup that
+# fails stops the run. A re-run therefore finishes what an earlier one left:
+# an existing tag at this commit is kept, and a draft is emptied and filled
+# again.
+#
+# Needs `gh` (authenticated through GITHUB_TOKEN) and `jq` on PATH.
+#
+# Usage: publish-release.sh <tag> <sha> <owner/repo> <dist-dir> <notes-file>
+set -euo pipefail
+
+tag="${1:?the tag, v<version>}"
+sha="${2:?the commit to tag}"
+repo="repos/${3:?owner/repo}"
+dist="${4:?the directory of files to attach}"
+notes="${5:?the release notes file}"
+state="$(mktemp)"
+trap 'rm -f "$state"' EXIT
+
+# The commit the tag points at, or nothing when there is no tag.
+tagged() {
+    local refs type at
+    refs="$(gh api "$repo/git/matching-refs/tags/$tag")"
+    type="$(jq -r --arg r "refs/tags/$tag" '.[] | select(.ref == $r) | .object.type' <<< "$refs")"
+    at="$(jq -r --arg r "refs/tags/$tag" '.[] | select(.ref == $r) | .object.sha' <<< "$refs")"
+    if [ "$type" = tag ]; then
+        at="$(gh api "$repo/git/tags/$at" -q .object.sha)"
+    fi
+    echo "$at"
+}
+expected="$(cd "$dist" && ls | sort)"
+
+at="$(tagged)"
+if [ -z "$at" ]; then
+    gh api "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" > /dev/null
+    at="$(tagged)"
+fi
+if [ "$at" != "$sha" ]; then
+    echo "$tag points at ${at:-nothing}, not $sha" >&2
+    exit 1
+fi
+
+if gh release view "$tag" --json isDraft,assets > "$state" 2>/dev/null; then
+    # Published already: never changed, and never taken for this run's work.
+    # A run cannot get here after its own success (the tag then makes the
+    # version check skip), so a person looks.
+    if [ "$(jq -r .isDraft "$state")" != true ]; then
+        echo "$tag is already published; nothing is changed, look at it by hand" >&2
+        exit 1
+    fi
+    # A draft: emptied, then filled with this run's files and notes.
+    jq -r '.assets[].name' "$state" | while read -r name; do
+        gh release delete-asset "$tag" "$name" --yes
+    done
+    gh release upload "$tag" "$dist"/*
+    gh release edit "$tag" --notes-file "$notes" --title "$tag"
+else
+    gh release create "$tag" "$dist"/* --draft --verify-tag \
+        --title "$tag" \
+        --notes-file "$notes"
+fi
+
+have="$(gh release view "$tag" --json assets -q '.assets[].name' | sort)"
+if [ "$have" != "$expected" ]; then
+    echo "draft $tag holds [$have], not [$expected]" >&2
+    exit 1
+fi
+gh release edit "$tag" --draft=false --latest
+# Public now: the tag must still be this commit.
+at="$(tagged)"
+if [ "$at" != "$sha" ]; then
+    echo "$tag points at ${at:-nothing}, not $sha" >&2
+    exit 1
+fi
