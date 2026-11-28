@@ -29,7 +29,18 @@ pub fn fmt(
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(resolved, cwd)?;
+    let mut settings = in_project(resolved, cwd)?;
+    // A formatting check runs on changes nobody has read yet, so fmt runs
+    // no tool the project names (manifest.md, "A project's settings and
+    // trust").
+    if settings.paths.get(&cuno_manifest::Tool::ClangFormat)
+        != settings.user_paths.get(&cuno_manifest::Tool::ClangFormat)
+    {
+        shell.warning(
+            "cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there",
+        );
+    }
+    settings.paths = settings.user_paths.clone();
     let (project, manifest) = settings
         .project
         .as_ref()
