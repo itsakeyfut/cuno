@@ -311,6 +311,24 @@ fn fmt_runs_no_clang_format_the_project_names() {
     assert_eq!(run.stderr.matches("warning:").count(), 1, "{}", run.stderr);
 }
 
+/// The project naming the user's own clang-format, spelled in another
+/// case, is not another clang-format: no warning, and that one runs.
+///
+/// Mutation: compare the two paths as written; this test fails.
+#[test]
+fn the_user_s_clang_format_spelled_otherwise_earns_no_warning() {
+    let Some(tool) = require_llvm_tool("clang-format") else {
+        return;
+    };
+    let toml = |path: &str| format!("[toolchain.paths]\nclang-format = '{path}'\n");
+    let written = tool.to_string_lossy().into_owned();
+    let project = package().file(".cuno/config.toml", &toml(&written.to_uppercase()));
+    std::fs::write(project.home().join("config.toml"), toml(&written)).unwrap();
+    let run = project.cuno(&["fmt", "--check"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(!run.stderr.contains("warning:"), "{}", run.stderr);
+}
+
 /// Another LLVM tool a project names is not run by fmt either, and only a
 /// clang-format earns the warning.
 ///

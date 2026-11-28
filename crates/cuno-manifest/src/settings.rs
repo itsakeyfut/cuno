@@ -290,7 +290,13 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         compiler,
         constraints: manifest.map(|m| m.constraints.clone()).unwrap_or_default(),
         paths,
-        user_paths: user.paths.clone(),
+        // One file serving both layers is the user's own config, read as
+        // the project's above: its tool paths are the user's too.
+        user_paths: if same_file {
+            local.map(|c| c.paths.clone()).unwrap_or_default()
+        } else {
+            user.paths.clone()
+        },
         target_dir,
         jobs: cli
             .jobs
@@ -1081,6 +1087,31 @@ mod tests {
         );
         let loaded = f.resolve(&f.root, &env, &CliSettings::default());
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    }
+
+    /// When the cuno home is the project's `.cuno`, its one file is the
+    /// user-level config, so its tool paths are the user's as well, which
+    /// is what `cuno fmt` uses.
+    ///
+    /// Mutation: take `user_paths` from the user layer that is not read in
+    /// that case; this test fails.
+    #[test]
+    fn one_file_serving_both_layers_gives_the_user_its_tool_paths() {
+        let f = Fixture::new();
+        f.write(
+            "project/.cuno/config.toml",
+            "[toolchain.paths]\nclang-format = \"C:/t/clang-format.exe\"\n",
+        );
+        let home = f.root.join(".cuno");
+        let env = Env::from_pairs(
+            [("CUNO_HOME".into(), home.into_os_string())],
+            NameCase::Insensitive,
+        );
+        let s = f.resolve(&f.root, &env, &CliSettings::default()).value;
+        assert_eq!(
+            s.user_paths.get(&Tool::ClangFormat),
+            Some(&PathBuf::from("C:/t/clang-format.exe"))
+        );
     }
 
     /// Mutation: lose why the cuno home cannot be used; this test fails.

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_build::sources;
 use cuno_build::toolchain;
-use cuno_core::{CunoError, Env, Shell};
+use cuno_core::{CunoError, Env, Shell, paths};
 use cuno_manifest::{ConfigError, Settings};
 use cuno_toolchain::llvm::Tool;
 use cuno_toolchain::select;
@@ -33,9 +33,16 @@ pub fn fmt(
     // A formatting check runs on changes nobody has read yet, so fmt runs
     // no tool the project names (manifest.md, "A project's settings and
     // trust").
-    if settings.paths.get(&cuno_manifest::Tool::ClangFormat)
-        != settings.user_paths.get(&cuno_manifest::Tool::ClangFormat)
-    {
+    // The same file spelled another way (case, on Windows) is not another
+    // clang-format.
+    let named = match (
+        settings.paths.get(&cuno_manifest::Tool::ClangFormat),
+        settings.user_paths.get(&cuno_manifest::Tool::ClangFormat),
+    ) {
+        (Some(project), Some(user)) => !paths::same(project, user, host.name_case()),
+        (project, user) => project.is_some() != user.is_some(),
+    };
+    if named {
         shell.warning(
             "cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there",
         );
