@@ -11,6 +11,61 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use crate::NameCase;
 use crate::env::fold;
 
+/// `path` written without Windows' `\\?\` prefix: `\\?\C:\a` as `C:\a`,
+/// `\\?\UNC\server\share\a` as `\\server\share\a`, and any other path
+/// unchanged. `None` when the plain form would name another place: under
+/// `\\?\`, a `.` or `..` part, a name ending in `.` or a space, a `/` in a
+/// name and a device name (`CON`, `NUL`, `COM1`, ... with or without an
+/// extension) are taken literally, and a verbatim prefix that is neither a
+/// drive nor a share has no plain form. See docs/en/specs/build.md, "Output
+/// directory".
+pub fn plain(path: &Path) -> Option<PathBuf> {
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return Some(path.to_owned());
+    };
+    let mut out = match prefix.kind() {
+        Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:", char::from(drive))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut unc = OsString::from(r"\\");
+            unc.push(server);
+            unc.push(r"\");
+            unc.push(share);
+            PathBuf::from(unc)
+        }
+        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => return None,
+        Prefix::Disk(_) | Prefix::UNC(..) => return Some(path.to_owned()),
+    };
+    for part in parts {
+        match part {
+            Component::RootDir => out.push(r"\"),
+            Component::Normal(name) if survives(name) => out.push(name),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Whether `name`, a part of a `\\?\` path, names the same thing without
+/// the prefix.
+fn survives(name: &OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    if bytes.contains(&b'/') || bytes.ends_with(b".") || bytes.ends_with(b" ") {
+        return false;
+    }
+    // The part before the first `.`, as Windows matches device names.
+    let stem = bytes.split(|b| *b == b'.').next().unwrap_or(bytes);
+    let stem = stem.trim_ascii_end();
+    let device = |prefix: &[u8]| {
+        stem.len() == 4 && stem[..3].eq_ignore_ascii_case(prefix) && matches!(stem[3], b'1'..=b'9')
+    };
+    !([b"CON", b"PRN", b"AUX", b"NUL"]
+        .iter()
+        .any(|d| stem.eq_ignore_ascii_case(*d))
+        || device(b"COM")
+        || device(b"LPT"))
+}
+
 /// `path` with `.` dropped and each `..` taking the part before it away.
 pub fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -322,5 +377,61 @@ mod tests {
         let src = Place::of(Path::new("/p/src"), case);
         assert!(file.parent().unwrap().same(&src));
         assert!(!file.same(&src));
+    }
+
+    /// A `\\?\` drive or share path is written in its plain form, and any
+    /// other path is left as it is (`build.md`, "Output directory").
+    ///
+    /// Mutation: return the path as given, or slice the prefix off as a
+    /// string; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_path_is_written_plain() {
+        let plain_of = |p: &str| plain(Path::new(p)).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(plain_of(r"\\?\C:\a\out").as_deref(), Some(r"C:\a\out"));
+        assert_eq!(plain_of(r"\\?\d:\x").as_deref(), Some(r"D:\x"));
+        assert_eq!(
+            plain_of(r"\\?\UNC\srv\share\out").as_deref(),
+            Some(r"\\srv\share\out")
+        );
+        assert_eq!(plain_of(r"C:\a\..\b").as_deref(), Some(r"C:\a\..\b"));
+        assert_eq!(
+            plain_of(r"\\srv\share\x").as_deref(),
+            Some(r"\\srv\share\x")
+        );
+        assert_eq!(plain_of("out").as_deref(), Some("out"));
+    }
+
+    /// A `\\?\` path whose plain form would name another place has none:
+    /// under the prefix each of these is a literal name.
+    ///
+    /// Mutation: drop any one of the rules in `plain` or `survives`; this
+    /// test fails, naming the path.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_path_that_means_something_else_plain_has_no_plain_form() {
+        for path in [
+            r"\\?\C:\a\..\b",
+            r"\\?\C:\a\.\b",
+            r"\\?\C:\out.",
+            r"\\?\C:\out ",
+            r"\\?\C:\a/b\out",
+            r"\\?\C:\nul",
+            r"\\?\C:\Con.txt",
+            r"\\?\C:\lpt9 .log",
+            r"\\?\C:\COM1",
+            r"\\?\GLOBALROOT\Device\x",
+        ] {
+            assert_eq!(plain(Path::new(path)), None, "{path}");
+        }
+        // Names that only look like those are plain.
+        for path in [
+            r"\\?\C:\console",
+            r"\\?\C:\com10",
+            r"\\?\C:\a.b\out",
+            r"\\?\C:\lpt0",
+        ] {
+            assert!(plain(Path::new(path)).is_some(), "{path}");
+        }
     }
 }
