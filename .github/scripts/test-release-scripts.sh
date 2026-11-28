@@ -113,7 +113,10 @@ case "$1 $2" in
         echo '{}' ;;
     "release view")
         [ -f "$s/release.json" ] || exit 1
-        if [ "${5:-}" = "-q" ]; then jq -r '.assets[].name' "$s/release.json"; else release; fi ;;
+        case " $* " in
+            *" -q "*) jq -r '.assets[].name' "$s/release.json" ;;
+            *) release ;;
+        esac ;;
     "release create")
         shift 3
         files=(); while [ $# -gt 0 ] && [[ "$1" != --* ]]; do files+=("$1"); shift; done
