@@ -203,6 +203,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         }
         let resolved = resolve_path(&dir, cwd)
             .map_err(|_| invalid("which depends on the current drive".to_owned()))?;
+        let resolved = plain_output_dir(&resolved, &dir, name, None)?;
         check_output_dir(&resolved, name, None, guarded, project.is_some(), case)?;
         layers.push((resolved, name.to_owned()));
     }
@@ -227,8 +228,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 help: Some("write the output directory, such as \"target\"".to_owned()),
             });
         }
+        let resolved = plain_output_dir(&dir.path, &dir.written, &source, Some(&dir.location))?;
         check_output_dir(
-            &dir.path,
+            &resolved,
             &source,
             Some(&dir.location),
             guarded,
@@ -238,11 +240,11 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         // A file a cloned project carries must not make `cuno clean`
         // delete what lies outside it (build.md, "Output directory"). The
         // user's own config, the environment and the command line may.
-        if carried_by_project && !paths::within(&dir.path, guarded, case) {
+        if carried_by_project && !paths::within(&resolved, guarded, case) {
             return Err(ConfigError {
                 message: format!(
                     "{source} points outside the project: {}",
-                    dir.path.display()
+                    resolved.display()
                 ),
                 location: Some(dir.location),
                 help: Some(
@@ -250,7 +252,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 ),
             });
         }
-        layers.push((dir.path, source));
+        layers.push((resolved, source));
     }
     // Normalized once, here, so the build's layout, the mark that claims the
     // directory and `cuno clean` all name the same one: where the system
@@ -300,6 +302,26 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     Ok(Loaded {
         value: settings,
         warnings,
+    })
+}
+
+/// `dir`, an output directory resolved from `written` by `source`, without
+/// Windows' `\\?\` prefix, or the error when its plain form would name
+/// another place (build.md, "Output directory"): MSVC's link driver breaks
+/// `\\?\` object paths, so every compiler is given the plain form.
+fn plain_output_dir(
+    dir: &Path,
+    written: &Path,
+    source: &str,
+    location: Option<&Location>,
+) -> Result<PathBuf, ConfigError> {
+    paths::plain(dir).ok_or_else(|| ConfigError {
+        message: format!(
+            r"{source} is `{}`, which cannot be written without \\?\",
+            written.display()
+        ),
+        location: location.cloned(),
+        help: Some(r"write the output directory without \\?\".to_owned()),
     })
 }
 
@@ -929,6 +951,71 @@ mod tests {
                 "CUNO_TARGET_DIR is `C:x`, which depends on the current drive"
             );
         }
+    }
+
+    /// An output directory written with `\\?\`, on the command line or in a
+    /// file, is used in its plain form; one whose plain form would name
+    /// another place is an error naming where it was written, even from a
+    /// layer that does not win; and the root check sees the plain form
+    /// (build.md, "Output directory").
+    ///
+    /// Mutation: skip `plain_output_dir` for either kind of layer, check
+    /// the root against the value as written, or resolve a verbatim `..`
+    /// lexically; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_output_directory_is_used_plain_or_refused() {
+        let f = Fixture::new();
+        let verbatim = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        let cli = CliSettings {
+            target_dir: Some(verbatim(&f.root.join("out"))),
+            ..Default::default()
+        };
+        let s = f.resolve(&f.root, &f.env(&[]), &cli).value;
+        assert_eq!(s.target_dir, f.root.join("out"));
+
+        let dotted = format!(r"\\?\{}\a\..\b", f.root.display());
+        let err = resolve_err(
+            &f,
+            &f.root,
+            &f.env(&[("CUNO_TARGET_DIR", &dotted)]),
+            &CliSettings::default(),
+        );
+        assert_eq!(
+            err.message,
+            format!(r"CUNO_TARGET_DIR is `{dotted}`, which cannot be written without \\?\")
+        );
+        assert_eq!(
+            err.help.as_deref(),
+            Some(r"write the output directory without \\?\")
+        );
+
+        // A file's value, in a layer the command line outranks.
+        f.write(
+            "project/.cuno/config.toml",
+            &format!(
+                "\n[build]\ntarget-dir = '{}'\n",
+                verbatim(&f.root.join("out.")).display()
+            ),
+        );
+        let err = resolve_err(&f, &f.root, &f.env(&[]), &cli);
+        assert!(
+            err.message.starts_with("`build.target-dir` in ")
+                && err
+                    .message
+                    .ends_with(r"which cannot be written without \\?\"),
+            "{err}"
+        );
+        assert_eq!(err.location.unwrap().line, 3);
+        std::fs::remove_file(f.root.join(".cuno/config.toml")).unwrap();
+
+        // The project root itself, written with `\\?\`, is still the root.
+        let root = CliSettings {
+            target_dir: Some(verbatim(&f.root)),
+            ..Default::default()
+        };
+        let err = resolve_err(&f, &f.root, &f.env(&[]), &root);
+        assert!(!err.message.contains(r"\\?\"), "{err}");
     }
 
     /// Mutation: read the project's `.cuno/config.toml` again as the user-level
