@@ -148,7 +148,7 @@ impl fmt::Display for ToolchainError {
                 write!(f, "vswhere.exe was not found at {}", path.display())
             }
             ToolchainError::VswhereFailed { detail } => {
-                write!(f, "vswhere.exe failed: {detail}")
+                f.write_str(&with_output("vswhere.exe failed".to_owned(), detail))
             }
             ToolchainError::NoVisualStudio => {
                 f.write_str("no Visual Studio or Build Tools with the C++ x64 tools was found")
@@ -673,6 +673,29 @@ mod tests {
         assert_eq!(
             failed(&numbered(25)),
             format!("{line}:\n{}\n(and 5 more lines)", numbered(20).trim_end())
+        );
+    }
+
+    /// vswhere's failure quotes what it printed by the same rule: a
+    /// silent failure is one line, and a long one is cut.
+    ///
+    /// Mutation: write vswhere's detail inline after `: ` again; this test
+    /// fails.
+    #[test]
+    fn the_vswhere_failure_quotes_by_the_same_rule() {
+        let failed = |detail: &str| {
+            ToolchainError::VswhereFailed {
+                detail: detail.to_owned(),
+            }
+            .to_string()
+        };
+        assert_eq!(failed(""), "vswhere.exe failed");
+        assert_eq!(
+            failed(&numbered(22)),
+            format!(
+                "vswhere.exe failed:\n{}\n(and 2 more lines)",
+                numbered(20).trim_end()
+            )
         );
     }
 }
