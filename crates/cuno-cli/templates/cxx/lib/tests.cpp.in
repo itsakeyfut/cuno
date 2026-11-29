@@ -1,0 +1,12 @@
+// An integration test: it uses the library as a package that depends on it
+// would, through its public header alone.
+#include <cuno/test.hpp>
+
+#include <@name@/@name@.h>
+
+static cuno::test::suite tests = [] {
+    cuno::test::test("add is public", [] {
+        const int sum = @ident@::add(2, 3);
+        cuno::test::expect(cuno::test::eq(sum, 5));
+    });
+};

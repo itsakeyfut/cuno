@@ -369,3 +369,83 @@ fn an_existing_gitignore_gains_only_the_missing_lines() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(read(&p.path().join(".gitignore")), complete);
 }
+
+/// With `--lib`: an empty directory in a repository gets the library
+/// package `cuno new --lib` makes and cuno's `.gitignore`; one holding
+/// library sources in `src/`, with no executable, gets only a `Cuno.toml`
+/// with `[lib]` and builds its library; one with an entry file beside them
+/// is a library with an executable; one whose `src/` holds only an entry
+/// file is refused as the build refuses a static library with no source,
+/// and one with sources only outside `src/` as without `--lib`, each
+/// writing nothing. (The build is checked with MSVC alone: which compiler
+/// builds the library is the build's own tests' concern.)
+///
+/// Mutation: drop `--lib` in `cuno init`, still require an executable,
+/// refuse an entry file beside the library, skip the `.gitignore` with
+/// `--lib`, or write the sample beside sources outside `src/`; this test
+/// fails.
+#[test]
+fn lib_makes_a_library_package_or_a_manifest_for_one() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    // A repository already: the `.gitignore` is made without `git init`.
+    let empty = Project::new().file(".git/HEAD", "");
+    let run = init(&empty, &["--lib", "--name", "calc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        files(empty.path()),
+        [
+            ".gitignore",
+            "Cuno.toml",
+            "include/calc/calc.h",
+            "src/calc.cpp",
+            "tests/calc.cpp"
+        ]
+    );
+
+    let sources = Project::new().file("src/add.c", "int add(int a, int b) { return a + b; }\n");
+    let run = init(&sources, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(files(sources.path()), ["Cuno.toml", "src/add.c"]);
+    let manifest = read(&sources.path().join("Cuno.toml"));
+    assert!(
+        manifest.ends_with("\n[lib]\nkind = \"static\"\n"),
+        "{manifest}"
+    );
+    let build = sources.cuno(&["-q", "build", "--compiler", "msvc"]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    assert!(sources.path().join("target/debug/lib/calc.lib").is_file());
+
+    let both = Project::new()
+        .file("src/add.c", "int add(int a, int b) { return a + b; }\n")
+        .file(
+            "src/main.c",
+            "int add(int, int);\nint main(void) { return add(1, 2) == 3 ? 0 : 1; }\n",
+        );
+    let run = init(&both, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let run = both.cuno(&["-q", "run", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(both.path().join("target/debug/lib/calc.lib").is_file());
+
+    let outside = Project::new().file("lib/a.c", "int a(void) { return 0; }\n");
+    let run = init(&outside, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("sources found outside src/: lib/a.c"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(files(outside.path()), ["lib/a.c"]);
+
+    let entry = Project::new().file("src/main.c", "int main(void) { return 0; }\n");
+    let run = init(&entry, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the package body has no source"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(files(entry.path()), ["src/main.c"]);
+}
