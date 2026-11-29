@@ -85,7 +85,8 @@ pub const MARKER: &str = ".cuno-target";
 /// Marks `target_dir` as cuno's when it is not there yet or is empty: it
 /// is created and [`MARKER`] written in it. A directory that already holds
 /// something unmarked is left as it is, since cuno cannot tell it made it.
-pub fn claim(target_dir: &Path) -> io::Result<()> {
+pub fn claim(target_dir: &cuno_manifest::OutputDir) -> io::Result<()> {
+    let target_dir = target_dir.as_path();
     if target_dir.join(MARKER).is_file() {
         return Ok(());
     }
@@ -102,8 +103,8 @@ pub fn claim(target_dir: &Path) -> io::Result<()> {
 }
 
 /// Whether `target_dir` carries [`MARKER`].
-pub fn is_claimed(target_dir: &Path) -> bool {
-    target_dir.join(MARKER).is_file()
+pub fn is_claimed(target_dir: &cuno_manifest::OutputDir) -> bool {
+    target_dir.as_path().join(MARKER).is_file()
 }
 
 /// The paths of one profile's build under a target directory.
@@ -138,12 +139,17 @@ fn profile_dir_name(profile: Profile) -> &'static str {
 impl Layout {
     /// The layout of `profile`'s build of the project at `root` in
     /// `target_dir`, for executables run on `host`.
-    pub fn new(target_dir: &Path, profile: Profile, root: &Path, host: HostOs) -> Layout {
+    pub fn new(
+        target_dir: &cuno_manifest::OutputDir,
+        profile: Profile,
+        root: &Path,
+        host: HostOs,
+    ) -> Layout {
         Layout {
             root: paths::lexical(root),
             // Normalized, so a `--target-dir` written with `..` gives the
             // executable a path `cuno run` can show (commands.md, "`cuno run`").
-            profile_dir: paths::lexical(target_dir).join(profile_dir_name(profile)),
+            profile_dir: paths::lexical(target_dir.as_path()).join(profile_dir_name(profile)),
             host,
             variant: Variant::Normal,
         }
@@ -307,7 +313,7 @@ mod tests {
 
     fn layout(profile: Profile) -> Layout {
         Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             profile,
             Path::new("C:/p"),
             HostOs::Windows,
@@ -353,7 +359,12 @@ mod tests {
     #[test]
     fn names_made_from_sources_are_ascii() {
         let root = Path::new("C:/日本/p");
-        let dev = Layout::new(&root.join("target"), Profile::Dev, root, HostOs::Windows);
+        let dev = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            Profile::Dev,
+            root,
+            HostOs::Windows,
+        );
         assert_eq!(
             dev.object("app", &root.join("src/日本語/a%b.c")),
             root.join("target/debug/obj/app/src/%E6%97%A5%E6%9C%AC%E8%AA%9E/a%25b.c.obj")
@@ -396,7 +407,7 @@ mod tests {
     #[test]
     fn objects_stay_in_the_target_directory() {
         let dev = Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p/x/.."),
             HostOs::Windows,
@@ -420,7 +431,7 @@ mod tests {
     #[test]
     fn a_target_directory_with_dot_dot_is_resolved() {
         let dev = Layout::new(
-            Path::new("C:/p/src/../out"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/src/../out")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
@@ -437,28 +448,28 @@ mod tests {
     fn only_a_new_or_empty_output_directory_is_claimed() {
         let root = tempfile::tempdir().unwrap();
         let new = root.path().join("new/target");
-        claim(&new).unwrap();
-        assert!(is_claimed(&new));
-        claim(&new).unwrap();
-        assert!(is_claimed(&new));
+        claim(&cuno_manifest::OutputDir::for_tests(&new)).unwrap();
+        assert!(is_claimed(&cuno_manifest::OutputDir::for_tests(&new)));
+        claim(&cuno_manifest::OutputDir::for_tests(&new)).unwrap();
+        assert!(is_claimed(&cuno_manifest::OutputDir::for_tests(&new)));
 
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
-        claim(&empty).unwrap();
-        assert!(is_claimed(&empty));
+        claim(&cuno_manifest::OutputDir::for_tests(&empty)).unwrap();
+        assert!(is_claimed(&cuno_manifest::OutputDir::for_tests(&empty)));
 
         let src = root.path().join("src");
         std::fs::create_dir(&src).unwrap();
         std::fs::write(src.join("main.cpp"), "").unwrap();
-        claim(&src).unwrap();
-        assert!(!is_claimed(&src));
+        claim(&cuno_manifest::OutputDir::for_tests(&src)).unwrap();
+        assert!(!is_claimed(&cuno_manifest::OutputDir::for_tests(&src)));
     }
 
     /// Mutation: give executables `.exe` on every host; this test fails.
     #[test]
     fn only_windows_executables_end_in_exe() {
         let other = Layout::new(
-            Path::new("/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("/p/target")),
             Profile::Dev,
             Path::new("/p"),
             HostOs::Other,
@@ -486,7 +497,12 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        let dev = Layout::new(&root.join("target"), Profile::Dev, &root, HostOs::Windows);
+        let dev = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            Profile::Dev,
+            &root,
+            HostOs::Windows,
+        );
         assert_eq!(
             dev.object("app", &alias.join("a.cpp")),
             root.join("target/debug/obj/app/src/a.cpp.obj")
@@ -513,7 +529,12 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        let dev = Layout::new(&root.join("target"), Profile::Dev, &root, HostOs::Windows);
+        let dev = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            Profile::Dev,
+            &root,
+            HostOs::Windows,
+        );
         assert_eq!(
             dev.object("app", &root.join("src").join("a.cpp")),
             root.join("target/debug/obj/app/src/a.cpp.obj")
@@ -564,7 +585,7 @@ mod tests {
             Path::new("C:/p/target/debug/test/app/tests/foo.cpp.obj")
         );
         let other = Layout::new(
-            Path::new("/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("/p/target")),
             Profile::Dev,
             Path::new("/p"),
             HostOs::Other,
@@ -620,8 +641,13 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        let test =
-            Layout::new(&root.join("target"), Profile::Dev, &root, HostOs::Windows).for_tests();
+        let test = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            Profile::Dev,
+            &root,
+            HostOs::Windows,
+        )
+        .for_tests();
         assert_eq!(
             test.object("app", &root.join("tests").join("t.cpp")),
             root.join("target/debug/test/app/tests/t.cpp.obj")

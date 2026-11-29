@@ -158,7 +158,7 @@ fn code_language(path: &Path, package: Lang) -> Option<Lang> {
 pub fn code_files(
     root: &Path,
     manifest: &Manifest,
-    target_dir: &Path,
+    target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
 ) -> Result<Code, BuildError> {
     let case = host.name_case();
@@ -210,7 +210,7 @@ pub fn code_files(
         }
         let mut walk = Walk {
             root: &root,
-            target_dir: Place::of(target_dir, case),
+            target_dir: Place::of(target_dir.as_path(), case),
             case,
             found: &mut found,
             warnings: &mut warnings,
@@ -259,7 +259,7 @@ pub fn language(path: &Path) -> Option<Lang> {
 pub fn classify(
     root: &Path,
     manifest: &Manifest,
-    target_dir: &Path,
+    target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
 ) -> Result<Sources, BuildError> {
     let case = host.name_case();
@@ -277,7 +277,7 @@ pub fn classify(
     if src.is_dir() {
         Walk {
             root: &root,
-            target_dir: Place::of(target_dir, case),
+            target_dir: Place::of(target_dir.as_path(), case),
             case,
             found: &mut found,
             warnings: &mut warnings,
@@ -290,7 +290,7 @@ pub fn classify(
     if tests_dir.is_dir() {
         Walk {
             root: &root,
-            target_dir: Place::of(target_dir, case),
+            target_dir: Place::of(target_dir.as_path(), case),
             case,
             found: &mut found_tests,
             warnings: &mut warnings,
@@ -722,7 +722,13 @@ mod tests {
                 "src/notes.txt",
             ],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(names(&s), ["app", "tool"]);
         assert_eq!(s.bins[0].entry.path, root.join("src/main.cpp"));
         assert_eq!(s.bins[1].entry.lang, Lang::Cxx);
@@ -743,7 +749,13 @@ mod tests {
     #[test]
     fn a_c_package_starts_at_main_c() {
         let (_d, root, m) = project("c", "", &["src/main.c", "src/util.c"]);
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(
             s.bins[0].entry,
             Source {
@@ -772,7 +784,13 @@ mod tests {
                 "src/util.cpp",
             ],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(names(&s), ["game"]);
         assert_eq!(s.bins[0].subsystem, Subsystem::Windows);
         assert_eq!(body(&root, &s), [("src/util.cpp".to_owned(), Lang::Cxx)]);
@@ -819,7 +837,13 @@ path = \"tools/tool.c\"
                 "docs/x.c",
             ],
         );
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<(String, Lang)> = code
             .files
             .iter()
@@ -859,7 +883,13 @@ path = \"tools/tool.c\"
                 "examples/other/src/main.cpp",
             ],
         );
-        let code = code_files(&root, &m, &root.join("SRC/OUT"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("SRC/OUT")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["src/main.cpp"]);
     }
@@ -880,7 +910,13 @@ path = \"../elsewhere/x.cpp\"
 ",
             &["src/main.cpp"],
         );
-        let err = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap_err();
+        let err = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap_err();
         assert!(matches!(err, BuildError::OutsideProject { .. }), "{err:?}");
     }
 
@@ -906,7 +942,13 @@ path = \"main.cpp\"
                 "src/a.cpp",
             ],
         );
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["main.cpp", "src/a.cpp", "util.hpp"]);
     }
@@ -934,7 +976,13 @@ path = \"main.cpp\"
         );
         // The project's own manifest is on disk, as it is in a real project.
         std::fs::write(root.join("Cuno.toml"), "").unwrap();
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["main.cpp", "src/a.cpp"]);
     }
@@ -953,7 +1001,13 @@ path = \"main.cpp\"
             &["main.cpp", "examples/cuno.toml", "examples/e.cpp"],
         );
         std::fs::write(root.join("Cuno.toml"), "").unwrap();
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Other).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Other,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["main.cpp"]);
     }
@@ -974,7 +1028,13 @@ path = \"tools/b.cpp\"
 ",
             &["tools/a.cpp", "tools/b.cpp"],
         );
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["tools/a.cpp", "tools/b.cpp"]);
     }
@@ -997,7 +1057,13 @@ path = \"tools/b.cpp\"
                 "tests/common/h.hpp",
             ],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
         assert!(s.test_helpers.is_empty(), "{:?}", s.test_helpers);
         assert_eq!(s.integration_tests.len(), 1);
@@ -1009,7 +1075,13 @@ path = \"tools/b.cpp\"
     #[test]
     fn the_target_directory_is_not_a_source() {
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/out/stale.cpp"]);
-        let s = classify(&root, &m, &root.join("src/out"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("src/out")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
     }
 
@@ -1019,7 +1091,13 @@ path = \"tools/b.cpp\"
     fn layouts_that_cannot_be_built_are_errors() {
         let message = |lang: &str, extra: &str, files: &[&str]| {
             let (_d, root, m) = project(lang, extra, files);
-            let error = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap_err();
+            let error = classify(
+                &root,
+                &m,
+                &cuno_manifest::OutputDir::for_tests(root.join("target")),
+                HostOs::Windows,
+            )
+            .unwrap_err();
             (error.to_string(), cuno_core::CunoError::help(&error))
         };
         assert_eq!(
@@ -1075,7 +1153,13 @@ path = \"tools/b.cpp\"
     #[test]
     fn one_file_is_one_source_in_any_case() {
         let (_d, root, m) = project("c++", "", &["src/Main.cpp", "src/util.cpp"]);
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(s.bins[0].entry.path, root.join("src/Main.cpp"));
         assert_eq!(body(&root, &s), [("src/util.cpp".to_owned(), Lang::Cxx)]);
 
@@ -1084,13 +1168,25 @@ path = \"tools/b.cpp\"
             "[[bin]]\nname = \"tool\"\npath = \"SRC/Tool.cpp\"\n[[bin]]\nname = \"app\"\npath = \"SRC/MAIN.cpp\"\n",
             &["src/tool.cpp", "src/main.cpp", "src/util.cpp"],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(s.bins[0].entry.path, root.join("src/tool.cpp"));
         assert_eq!(body(&root, &s), [("src/util.cpp".to_owned(), Lang::Cxx)]);
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
 
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/out/stale.cpp"]);
-        let s = classify(&root, &m, &root.join("SRC/OUT"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("SRC/OUT")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
     }
 
@@ -1102,20 +1198,38 @@ path = \"tools/b.cpp\"
     #[test]
     fn names_that_are_one_file_are_duplicates() {
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/bin/APP.cpp"]);
-        let error = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap_err();
+        let error = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "two executables are named `APP`: src/main.cpp and src/bin/APP.cpp"
         );
         // Elsewhere, `app` and `APP` are two executables.
-        let s = classify(&root, &m, &root.join("target"), HostOs::Other).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Other,
+        )
+        .unwrap();
         assert_eq!(names(&s), ["app", "APP"]);
         let (_d, root, m) = project(
             "c++",
             "[[bin]]\nname = \"x\"\npath = \"src/a.cpp\"\n[[bin]]\nname = \"x\"\npath = \"src/b.cpp\"\n",
             &["src/a.cpp", "src/b.cpp"],
         );
-        let error = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap_err();
+        let error = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "two executables are named `x`: src/a.cpp and src/b.cpp"
@@ -1131,7 +1245,13 @@ path = \"tools/b.cpp\"
     #[test]
     fn detected_and_unspecified_executables_are_console_programs() {
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/bin/tool.cpp"]);
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(
             s.bins.iter().all(|b| b.subsystem == Subsystem::Console),
             "{:?}",
@@ -1143,7 +1263,13 @@ path = \"tools/b.cpp\"
             "[[bin]]\nname = \"app\"\npath = \"src/main.cpp\"\n[[bin]]\nname = \"tool\"\npath = \"src/bin/tool.cpp\"\n",
             &["src/main.cpp", "src/bin/tool.cpp"],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(
             s.bins.iter().all(|b| b.subsystem == Subsystem::Console),
             "{:?}",
@@ -1169,7 +1295,13 @@ path = \"tools/b.cpp\"
                 "src/M.cpp",
             ],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let order: Vec<String> = body(&root, &s).into_iter().map(|(p, _)| p).collect();
         assert_eq!(
             order,
@@ -1187,7 +1319,13 @@ path = \"tools/b.cpp\"
             "[[bin]]\nname = \"x\"\npath = \"README.md\"\n",
             &["README.md"],
         );
-        let error = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap_err();
+        let error = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "[[bin]] `x` is README.md, which is not a C or C++ source"
@@ -1208,7 +1346,13 @@ path = \"tools/b.cpp\"
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
         let warned: Vec<String> = s.warnings.iter().map(ToString::to_string).collect();
         assert_eq!(warned, ["src/lib is not read: it is a link to a directory"]);
@@ -1299,7 +1443,13 @@ path = \"tools/b.cpp\"
         std::fs::write(outside.path().join("o.cpp"), "").unwrap();
         junction(&shared.path().join("inner").join("deep"), outside.path());
         junction(&root.join("examples"), shared.path());
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["examples/e.cpp", "src/main.cpp"]);
         assert_eq!(code.warnings.len(), 1, "{:?}", code.warnings);
@@ -1317,7 +1467,13 @@ path = \"tools/b.cpp\"
     fn the_target_directory_through_a_junction_is_not_a_source() {
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/out/stale.cpp"]);
         junction(&root.join("alias"), &root.join("src").join("out"));
-        let s = classify(&root, &m, &root.join("alias"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("alias")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
     }
 
@@ -1336,7 +1492,13 @@ path = \"src/game.cpp\"
 ",
             &["src/Main.cpp", "src/game.cpp"],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
         assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
     }
@@ -1355,7 +1517,13 @@ path = \"src/game.cpp\"
         std::fs::write(outside.path().join("util.cpp"), "").unwrap();
         let (_d, root, m) = project("c++", "", &[]);
         junction(&root.join("src"), outside.path());
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(names(&s), ["app"]);
         assert_eq!(body(&root, &s), [("src/util.cpp".to_owned(), Lang::Cxx)]);
         let (_e, root, m) = project(
@@ -1367,7 +1535,13 @@ path = \"src/main.cpp\"
             &[],
         );
         junction(&root.join("src"), outside.path());
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert_eq!(names(&s), ["x"]);
     }
 
@@ -1391,7 +1565,13 @@ path = \"src/main.cpp\"
                 "tests/common/deep/x.c",
             ],
         );
-        let sources = classify(&root, &manifest, &root.join("target"), HostOs::Windows).unwrap();
+        let sources = classify(
+            &root,
+            &manifest,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let shown_all = |list: &[Source]| -> Vec<(String, Lang)> {
             list.iter()
                 .map(|s| (shown(&root, &s.path), s.lang))
@@ -1496,7 +1676,13 @@ path = \"src/main.cpp\"
             "",
             &["src/main.cpp", "tests/B.c", "tests/a.cpp", "tests/c.cpp"],
         );
-        let sources = classify(&root, &manifest, &root.join("target"), HostOs::Windows).unwrap();
+        let sources = classify(
+            &root,
+            &manifest,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let order: Vec<String> = sources
             .integration_tests
             .iter()
@@ -1517,7 +1703,13 @@ path = \"src/main.cpp\"
         std::fs::write(outside.path().join("shared.cpp"), "").unwrap();
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "tests/t.cpp"]);
         junction(&root.join("tests").join("shared"), outside.path());
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(s.test_helpers.is_empty(), "{:?}", s.test_helpers);
         assert_eq!(
             s.warnings,
@@ -1548,7 +1740,13 @@ path = \"src/main.cpp\"
                 "tests/pkg/h.cpp",
             ],
         );
-        let s = classify(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         assert!(body(&root, &s).is_empty(), "{:?}", body(&root, &s));
         assert!(s.test_helpers.is_empty(), "{:?}", s.test_helpers);
         let warned = |path: &str| SourceWarning {
@@ -1581,7 +1779,13 @@ path = \"src/main.cpp\"
                 "examples/other/src/main.cpp",
             ],
         );
-        let code = code_files(&root, &m, &root.join("target"), HostOs::Windows).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["src/main.cpp"]);
         assert_eq!(
@@ -1611,8 +1815,20 @@ path = \"src/sub/deep/main.cpp\"
         );
         let target = root.join("target");
         let errors = [
-            classify(&root, &m, &target, HostOs::Windows).unwrap_err(),
-            code_files(&root, &m, &target, HostOs::Windows).unwrap_err(),
+            classify(
+                &root,
+                &m,
+                &cuno_manifest::OutputDir::for_tests(&target),
+                HostOs::Windows,
+            )
+            .unwrap_err(),
+            code_files(
+                &root,
+                &m,
+                &cuno_manifest::OutputDir::for_tests(&target),
+                HostOs::Windows,
+            )
+            .unwrap_err(),
         ];
         for err in errors {
             assert_eq!(
@@ -1639,8 +1855,20 @@ path = \"src/sub/deep/main.cpp\"
             let (_d, root, m) = project("c++", "", &["src/main.cpp", "tests/t.cpp", &manifest]);
             let target = root.join("target");
             let errors = [
-                classify(&root, &m, &target, HostOs::Windows).unwrap_err(),
-                code_files(&root, &m, &target, HostOs::Windows).unwrap_err(),
+                classify(
+                    &root,
+                    &m,
+                    &cuno_manifest::OutputDir::for_tests(&target),
+                    HostOs::Windows,
+                )
+                .unwrap_err(),
+                code_files(
+                    &root,
+                    &m,
+                    &cuno_manifest::OutputDir::for_tests(&target),
+                    HostOs::Windows,
+                )
+                .unwrap_err(),
             ];
             for err in errors {
                 assert_eq!(
@@ -1663,7 +1891,13 @@ path = \"src/sub/deep/main.cpp\"
     #[test]
     fn a_code_dir_package_is_named_by_its_file_as_it_is() {
         let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/cuno.toml"]);
-        let err = code_files(&root, &m, &root.join("target"), HostOs::Other).unwrap_err();
+        let err = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Other,
+        )
+        .unwrap_err();
         assert_eq!(
             err.to_string(),
             "src/ has its own cuno.toml, which would make it another package"

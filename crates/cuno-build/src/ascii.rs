@@ -41,7 +41,7 @@ pub struct Linking<'a> {
 pub fn check(
     kind: CompilerKind,
     layout: &Layout,
-    target_dir: &Path,
+    target_dir: &cuno_manifest::OutputDir,
     linking: Option<Linking<'_>>,
     env: &Env,
 ) -> Result<(), BuildError> {
@@ -52,8 +52,8 @@ pub fn check(
         what,
         path: path.to_owned(),
     };
-    if !is_ascii(&layout.from_root(target_dir)) {
-        return Err(refuse(NotAscii::Target, target_dir));
+    if !is_ascii(&layout.from_root(target_dir.as_path())) {
+        return Err(refuse(NotAscii::Target, target_dir.as_path()));
     }
     let Some(linking) = linking else {
         return Ok(());
@@ -91,7 +91,7 @@ mod tests {
 
     fn layout(root: &str) -> Layout {
         Layout::new(
-            &Path::new(root).join("target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new(root).join("target")),
             Profile::Dev,
             Path::new(root),
             HostOs::Windows,
@@ -154,17 +154,32 @@ mod tests {
             })
         };
 
-        assert!(check(gcc, &japanese, inside, linking(&libs, false, &bins), &ascii).is_ok());
+        assert!(
+            check(
+                gcc,
+                &japanese,
+                &cuno_manifest::OutputDir::for_tests(inside),
+                linking(&libs, false, &bins),
+                &ascii
+            )
+            .is_ok()
+        );
 
         assert_eq!(
-            what(check(gcc, &japanese, Path::new("D:/出力"), None, &ascii)),
+            what(check(
+                gcc,
+                &japanese,
+                &cuno_manifest::OutputDir::for_tests(Path::new("D:/出力")),
+                None,
+                &ascii
+            )),
             Some((NotAscii::Target, PathBuf::from("D:/出力")))
         );
         assert_eq!(
             what(check(
                 gcc,
                 &japanese,
-                Path::new("C:/日本語/p/出力"),
+                &cuno_manifest::OutputDir::for_tests(Path::new("C:/日本語/p/出力")),
                 None,
                 &ascii
             )),
@@ -176,7 +191,7 @@ mod tests {
             what(check(
                 gcc,
                 &japanese,
-                inside,
+                &cuno_manifest::OutputDir::for_tests(inside),
                 linking(&other_libs, false, &[]),
                 &ascii
             )),
@@ -187,7 +202,7 @@ mod tests {
             what(check(
                 gcc,
                 &japanese,
-                inside,
+                &cuno_manifest::OutputDir::for_tests(inside),
                 linking(&[], false, &japanese_bin),
                 &ascii
             )),
@@ -205,33 +220,55 @@ mod tests {
                 what(check(
                     gcc,
                     &japanese,
-                    inside,
+                    &cuno_manifest::OutputDir::for_tests(inside),
                     linking(&[], true, &[]),
                     &temp
                 )),
                 Some((NotAscii::Temp, PathBuf::from("C:/Users/山田/Temp")))
             );
             // A check links nothing.
-            assert!(check(gcc, &japanese, inside, None, &temp).is_ok());
+            assert!(
+                check(
+                    gcc,
+                    &japanese,
+                    &cuno_manifest::OutputDir::for_tests(inside),
+                    None,
+                    &temp
+                )
+                .is_ok()
+            );
         }
         assert_eq!(
             what(check(
                 gcc,
                 &japanese,
-                inside,
+                &cuno_manifest::OutputDir::for_tests(inside),
                 linking(&[], false, &[]),
                 &env(&[("TMP", unheld)])
             )),
             Some((NotAscii::Temp, PathBuf::from(unheld)))
         );
         let held = env(&[("TMP", "C:/Users/山田/Temp")]);
-        let plain = check(gcc, &japanese, inside, linking(&[], false, &[]), &held);
+        let plain = check(
+            gcc,
+            &japanese,
+            &cuno_manifest::OutputDir::for_tests(inside),
+            linking(&[], false, &[]),
+            &held,
+        );
         assert_eq!(
             plain.is_ok(),
             fits_ansi_code_page(Path::new("C:/Users/山田/Temp")),
             "a plain link is refused exactly when the code page cannot hold the path"
         );
-        let err = check(gcc, &japanese, Path::new("D:/出力"), None, &ascii).unwrap_err();
+        let err = check(
+            gcc,
+            &japanese,
+            &cuno_manifest::OutputDir::for_tests(Path::new("D:/出力")),
+            None,
+            &ascii,
+        )
+        .unwrap_err();
         assert_eq!(err.exit_class(), ExitClass::Setup);
         let japanese_temp = env(&[("TMP", "C:/Users/山田/Temp")]);
         for kind in [
@@ -243,7 +280,7 @@ mod tests {
                 check(
                     kind,
                     &japanese,
-                    Path::new("D:/出力"),
+                    &cuno_manifest::OutputDir::for_tests(Path::new("D:/出力")),
                     linking(&other_libs, false, &japanese_bin),
                     &japanese_temp
                 )

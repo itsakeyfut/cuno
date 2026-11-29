@@ -524,7 +524,7 @@ mod tests {
     fn planned(kind: CompilerKind, mode: Mode) -> Graph {
         let sources = sources();
         let layout = Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn gcc_s_paths_are_named_from_the_root() {
         let layout = Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn gcc_links_cxx_with_g_plus_plus_and_looks_for_every_name() {
         let layout = Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
@@ -955,7 +955,7 @@ mod tests {
     fn a_step_says_where_its_tool_searches() {
         let sources = sources();
         let layout = Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
@@ -1018,7 +1018,7 @@ mod tests {
         let colored = |kind, color| {
             let sources = sources();
             let layout = Layout::new(
-                Path::new("C:/p/target"),
+                &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
                 Profile::Dev,
                 Path::new("C:/p"),
                 HostOs::Windows,
@@ -1138,7 +1138,7 @@ mod tests {
 
     fn test_plan(products: Products<'_>, sources: &Sources) -> Graph {
         let layout = Layout::new(
-            Path::new("C:/p/target"),
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,

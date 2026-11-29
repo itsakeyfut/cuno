@@ -49,10 +49,12 @@ pub fn clean(
     let removed = if std::fs::symlink_metadata(&target_dir).is_err() {
         0
     } else if !is_claimed(&target_dir) {
-        return Err(Box::new(CleanError::NotMadeByCuno { dir: target_dir }));
+        return Err(Box::new(CleanError::NotMadeByCuno {
+            dir: target_dir.as_path().to_owned(),
+        }));
     } else {
         let dir = match profile {
-            None => target_dir,
+            None => target_dir.as_path().to_owned(),
             // The build's own layout names the directory, so clean removes
             // what the build wrote wherever the layout puts it.
             Some(profile) => Layout::new(&target_dir, profile, &root, host)

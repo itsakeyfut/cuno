@@ -625,7 +625,12 @@ pub fn init(
             cuno_manifest::parse_manifest(&written[0].1, &dir.join(cuno_manifest::MANIFEST), &dir)
                 .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
                 .value;
-        match cuno_build::sources::classify(&dir, &manifest, &dir.join("target"), host) {
+        match cuno_build::sources::classify(
+            &dir,
+            &manifest,
+            &cuno_manifest::OutputDir::default_in(&dir),
+            host,
+        ) {
             Ok(_) => {}
             Err(cuno_build::BuildError::NoExecutable { .. }) => {
                 return Err(boxed(InitError::NoExecutable));
