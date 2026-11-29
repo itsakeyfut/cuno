@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/project-layout.md @ blob 6a2203e38ae316290700c9727a891b2f07b9a400 -->
+<!-- translated-from: docs/ja/specs/project-layout.md @ blob de95685185d0e1f93bdb030d889b34c02d1e2a7c -->
 
 # Project Kinds and Layout
 
@@ -20,14 +20,14 @@ mygame/
 ├── include/mygame/   # public headers (libraries only)
 ├── src/
 │   ├── main.cpp      # executable (default)
-│   ├── lib.cpp       # library (once libraries are supported; in the MVP, treated as one file of the package body)
+│   ├── lib.cpp       # one file of the package body (with [lib], the body becomes the library)
 │   └── bin/*.cpp     # additional executables
 ├── tests/            # integration tests
 ├── examples/
 └── benches/
 ```
 
-- Every location can be overridden in `Cuno.toml` (overriding via the library's `sources` / `public-headers` comes "Later", together with library support; in the MVP, only `[[bin]] path` and `include-dirs` can be overridden). Example (Unreal Engine style):
+- Every location can be overridden in `Cuno.toml` (what can be overridden now is `[[bin]] path`, `include-dirs` and `[lib] public-headers`; `[lib] sources` comes "Later"). Example (Unreal Engine style):
 
 ```toml
 [lib]
@@ -42,7 +42,7 @@ sources = ["Private"]
 - If multiple libraries are needed, split them into multiple packages in a **workspace**.
   - Example (game): three packages, `engine` (library), `game`, and `editor`, in one workspace.
 - Creation: `cuno new` creates an executable (default); `cuno new --lib` creates a library.
-- **The MVP supports executables only.** Libraries (`[lib]`, `cuno new --lib`) come "Later". Thanks to "Source collection and linking" below, integration tests in `tests/` work even without a library.
+- Only a package that writes `[lib]` builds a library ([below](#libraries)). Without it, the package builds executables only, as before, and integration tests in `tests/` work by linking the package body ("Source collection and linking" below).
 
 ## Source collection and linking
 
@@ -95,6 +95,7 @@ sources = ["Private"]
 The places where the package's code (the C/C++ sources and headers the user writes) lives are the following directories. What `cuno fmt` / `cuno lint` act on is decided from these ([dev-tools.md](dev-tools.md#target-files)).
 
 - `src/`, `tests/`, `examples/`, `benches/`
+- The public header directories of `[lib]` ([below](#libraries))
 - For a file given by `[[bin]] path` that is in none of the above, the files directly in the directory that contains it (not the directories below it)
   - Rationale: when that directory is the project root, including everything below it would bring `.git/`, `vendor/` and even `build/` into formatting. The build uses only the entry file from there, so the headers placed beside it are enough.
 
@@ -125,6 +126,23 @@ The following are excluded:
   - Rationale: compiling the files in `tests/` and the body with different definitions makes a type or inline function whose shape changes under `#ifdef CUNO_TEST` exist two ways in one program, so tests of correct code fail or tests of wrong code pass. No compiler or linker detects this.
   - Helper functions written inside `#ifdef CUNO_TEST` can be used from files in `tests/` as well.
 - The library kind (static / shared / header-only) is specified with `[lib] kind` in `Cuno.toml`.
+
+## Libraries
+
+- A package that writes `[lib]` builds one library. Its contents are the package body (the sources in `src/` other than entry files). Its name is the package name.
+- The package's own executables and tests do not link the library: they link the body's objects directly, as before ("Linking rules" above is unchanged). The library is built for other packages that depend on it.
+  - Rationale: linking from a static library lets the linker drop objects nothing refers to (code that registers itself during static initialization, in-source tests and the like), so they silently stop working, with no error.
+- The public header directories (default `include/`, changeable with `[lib] public-headers`; in the order written) are added to the include path of the package's own compilation, after `src/`. As with `include-dirs`, a directory that does not exist is passed as is. Dependents are given these directories only (not `src/`). The public headers are also acted on by `cuno fmt` / `cuno lint` ([Where the package's code lives](#where-the-packages-code-lives)).
+- With `kind = "header-only"`, any source in the body (a `.c` / `.cpp` / `.cc` / `.cxx` that belongs to the body under [Entry files and package body](#entry-files-and-package-body); entry files and sources in `tests/` are not counted) is an error (exit code 3). cuno names the first one in path order, with ``error: [lib] kind is "header-only", but <file> is a source of the package body`` and `help: make the library "static", or move the file out of src/`.
+  - Rationale: no sources reach the dependents of a header-only library. The package's own build works, while its dependents get unresolved symbols.
+- The library's artifacts (the static library, the DLL and its import library, and the `.pdb` / `.exp` that the link makes alongside them) go in `lib/` in the profile directory of the output directory ([build.md](build.md#output-directory)). This is the same for every compiler.
+  - Rationale: linking an executable can also produce a `.lib` with the executable's name. The default executable has the package's name, so in the same directory as a shared library's import library the two would overwrite each other.
+- **Exported symbols**: in a `[lib]` package, cuno defines the macro `<NAME>_API` in every compilation of that package's sources and of `tests/` (and likewise for compile_commands.json and the analysis by `cuno lint`). A package without `[lib]` does not define it. `<NAME>` is the package name in upper case with `-` turned into `_` (`MY_LIB_API` for `my-lib`). Put it on the declarations of the functions and variables to export (`MY_LIB_API int add(int a, int b);`).
+  - In the compilation of a `kind = "shared"` package itself (the body, entry files, tests), it is the export marker (`__declspec(dllexport)` on Windows, for MSVC, clang-cl, clang and GCC alike; the value outside Windows is decided with multi-platform support).
+  - In the compilation of a package that depends on that library, it is the import marker (`__declspec(dllimport)`; for dependencies, see [dependencies.md](dependencies.md)).
+  - With `static` and `header-only`, it is empty in both.
+  - Rationale: a Windows DLL exports only what is marked, and the importing side needs a marker too. How to write it differs by compiler, so cuno defines it and the user writes a single name (design principle 4 in [concept.md](../concept.md)). The body is compiled once and shared with the executables and tests, so the value does not change within the package itself.
+- In a package with only `[lib]` and no executable, having no executable is not an error. `cuno build` compiles the body and builds the library; `cuno check` only checks the body (it does not build the library and, like every other `check`, does not link); `cuno test` builds and runs the tests (it does not build the library). Only `cuno run` gives the existing error for when there is no executable (exit code 3), before building anything. A package without `[lib]` is as before: no executable is an error.
 
 ## Open questions
 

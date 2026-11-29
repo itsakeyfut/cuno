@@ -68,7 +68,7 @@ name = "mygame"
 path = "src/main.cpp"
 subsystem = "console"      # 起動形態（console / windows）
 
-[lib]                      # ライブラリ（最大 1 つ）。MVP では未使用
+[lib]                      # ライブラリ（最大 1 つ）
 kind = "static"            # ライブラリの種類（static / shared / header-only）
 public-headers = ["include"]
 sources = ["src"]
@@ -105,7 +105,7 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 - `compiler = "safec"`（`--compiler`、`CUNO_COMPILER`、config.toml での指定を含む）。使うコンパイラとして選ばれたときだけエラーにする。上位の層で別のコンパイラに上書きされていればエラーにしない（`[toolchain.version]` が使うコンパイラの制約だけを見るのと同じ）。
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - 独自プロファイル（`inherits`、および `dev` / `release` 以外の `--profile`）
-- `[lib]`
+- `[lib] sources`
 - `[[build.rule]]`（カスタムルール。`[platform.<OS>.build]` / `[profile.<name>.build]` の下に書いた場合も同じ）
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]`
@@ -311,18 +311,18 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 
 ### `[lib]`
 
-MVP では使わない。項目名のみ予約。
+書くと、パッケージがライブラリを 1 つ作る（何を作り、どうリンクするかは [project-layout.md](project-layout.md#ライブラリ)）。`[lib]` だけを書けば、すべての項目が既定値になる。
 
 | 項目 | 既定値 | 説明 |
 |---|---|---|
 | `kind` | `"static"` | ライブラリの種類 |
-| `public-headers` | `["include"]` | 公開ヘッダのディレクトリ |
-| `sources` | `["src"]` | ソースのディレクトリ |
+| `public-headers` | `["include"]` | 公開ヘッダのディレクトリ。パッケージのルートからの相対パス |
+| `sources` | `["src"]` | ソースのディレクトリ。書くとエラー（まだ対応していない） |
 
 `kind` の値:
 
-- `static`: 静的ライブラリ（`.lib` / `.a`）。利用側の実行ファイルに取り込まれる。
-- `shared`: 動的ライブラリ（`.dll` / `.so` / `.dylib`）。実行時に読み込まれる。
+- `static`: 静的ライブラリ（`.lib` / `.a`）。利用側の実行ファイルに取り込まれる。既定値。
+- `shared`: 動的ライブラリ（Windows では `.dll` と、リンクに使う import ライブラリ）。実行時に読み込まれる。
 - `header-only`: ヘッダのみのライブラリ。コンパイル成果物を持たない。
 
 ### `[test]`

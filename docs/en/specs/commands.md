@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 073cba5ea8aeb9ac15212d79ca2df7ec54484d1a -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 565d0a2cf6c21b1f0e8eaf401cdd00f6b6efe150 -->
 
 # Commands
 
@@ -113,6 +113,7 @@ Values of `--color`:
 | `--edition <standard>` | Language standard. See `edition` in [manifest.md](manifest.md) for the values |
 | `--name <name>` | Package name. Defaults to the directory name |
 | `--vcs <kind>` | Version control (git / none). Default git |
+| `--lib` | Create a library package (`kind = "static"`; change the kind in `Cuno.toml` after creation) |
 
 - **Package name rules**: Only alphanumerics, `-`, and `_`. Must start with a letter. Violations are an error (exit code 2). If `--name` is omitted and the directory name does not satisfy the rules, it is also an error, and the user is directed to specify the name with `--name`.
   - Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
@@ -121,7 +122,7 @@ Values of `--color`:
 - On Windows, if `<path>` depends on the drive (`/x`, which starts with `\` or `/` without a drive, or `C:x`, which has no separator after the drive), it is an error (exit code 3) and nothing is created: ``error: the path is `<path>`, which depends on the current drive`` and `help: write an absolute path, or a path relative to the current directory`.
   - Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([manifest.md](manifest.md)).
 - If `--edition` and `--lang` do not match (e.g. `--lang c++ --edition c17`), it is an error. If only `--edition` is specified, the language is determined from that standard (`c11` / `c17` / `c23` mean C).
-- `--lib` (create as a library) will be added "Later", together with support for library projects ([project-layout.md](project-layout.md)).
+- `--lib` creates a library package ([project-layout.md](project-layout.md#libraries)). What it creates is listed in "Files generated with `--lib`" below.
 
 Values of `--vcs`:
 
@@ -141,6 +142,18 @@ Values of `--vcs`:
 
 - Empty `tests/` / `examples/` / `benches/` directories are not created.
 
+#### Files generated with `--lib`
+
+| File | Contents |
+|---|---|
+| `Cuno.toml` | The same `[package]` as above, and `kind = "static"` under `[lib]` |
+| `include/<name>/<name>.h` (`.h` for C too) | The declaration of the public function, marked with `<NAME>_API` |
+| `src/<name>.cpp` (`.c` for C) | That function's implementation, and its in-source tests |
+| `tests/<name>.cpp` (`.c` for C) | An integration test that reads only the public header, with `#include <name/name.h>`, and calls the function |
+| `.gitignore` | The same as above |
+
+- No `main` is created. Right after creation, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler.
+
 #### Output and errors
 
 - Once everything is created, ``     Created `<name>` package`` is printed (not under `-q`).
@@ -157,7 +170,7 @@ Values of `--vcs`:
 
 ### `cuno init [path]`
 
-Makes an existing directory (the current directory by default) into a package. The options are those of `cuno new` (`--lang`, `--edition`, `--name`, `--vcs`). The package name rules, the handling of `--lang` and `--edition`, and the rejection of a `[path]` that depends on the drive are also those of `cuno new`.
+Makes an existing directory (the current directory by default) into a package. The options are those of `cuno new` (`--lang`, `--edition`, `--name`, `--vcs`, `--lib`). The package name rules, the handling of `--lang` and `--edition`, and the rejection of a `[path]` that depends on the drive are also those of `cuno new`.
 
 What it writes depends on what the directory holds.
 
