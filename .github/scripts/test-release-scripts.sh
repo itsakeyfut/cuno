@@ -64,8 +64,12 @@ expect "0.0.0 is never released" ":1" "$(version release-0.0.0 0.0.0-rc.1 false)
 expect "a part of ten digits fails, before bash's arithmetic overflows" ":1" \
     "$(version release-0.2.0 0.2.0-rc.1234567890 false)"
 expect "a version part of ten digits fails" ":1" "$(version release-1234567890.0.0 1234567890.0.0-rc.1 false)"
-expect "a tag with a part of ten digits is not a release" "candidate:0" \
-    "$(version release-0.2.0 0.2.0-rc.1 false v0.2.0-rc.9999999999 v0.0.9999999999)"
+expect "a final tag with a part of ten digits stops the run" ":1" \
+    "$(version release-0.2.0 0.2.0-rc.1 false v0.0.9999999999)"
+expect "a candidate tag of ten digits stops the run" ":1" \
+    "$(version release-0.2.0 0.2.0-rc.1 false v0.2.0-rc.9999999999)"
+expect "a leading zero in a tag is another form, ignored" "candidate:0" \
+    "$(version release-0.2.0 0.2.0-rc.1 false v0.02.0 v0.2.0-rc.01)"
 expect "tags of other forms are ignored" "candidate:0" \
     "$(version release-0.2.0 0.2.0-rc.1 false vnext v1 v0.2.0-beta.1 v0.02.0 v0.3.0+b)"
 

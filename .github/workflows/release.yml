@@ -165,7 +165,9 @@ jobs:
             exit 1
           fi
           if [ "$KIND" != candidate ]; then
-            bash .github/scripts/release-same-as-candidate.sh "$VERSION" "$GITHUB_SHA"
+            last="$(bash .github/scripts/release-same-as-candidate.sh "$VERSION" "$GITHUB_SHA")"
+            published="$(gh release view "$last" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)"
+            [ "$published" = false ] || { echo "$last is not published: release it before its final" >&2; exit 1; }
           fi
           bash .github/scripts/changelog-section.sh "$VERSION" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
       - name: Install toolchain

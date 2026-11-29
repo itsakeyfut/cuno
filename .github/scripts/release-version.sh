@@ -53,12 +53,19 @@ fi
     fail "version $version is released from release-$release, not $branch"
 [ "$release" != 0.0.0 ] || fail "0.0.0 means not released yet, and is never released"
 
+# A tag of a release's form with a part too long to compare stops the run:
+# ignored, it could hide a release already made.
+long='[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?'
 finals=()
 last_candidate=0
 while IFS= read -r tag; do
     [ "$tag" = "v$version" ] && [ "$unfinished" = true ] && continue
     name="${tag#v}"
     [ "$name" != "$tag" ] || continue
+    if [[ "$name" =~ ^$long$ ]] && ! [[ "$name" =~ $plain || "$name" =~ $candidate ]] &&
+        [[ "$name" =~ [0-9]{10} ]]; then
+        fail "tag $tag has a part of more than nine digits, which cuno never releases; remove it"
+    fi
     if [[ "$name" =~ $plain ]]; then
         finals+=("$name")
     elif [[ "$name" =~ $candidate ]] && [ "${BASH_REMATCH[1]}" = "$release" ]; then
