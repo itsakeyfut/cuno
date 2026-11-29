@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob a4324eb7c47f8d5560011cd0d3fce262a42cddd3 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 48baab3bcdddae8b484395634462cf697d297149 -->
 
 # Commands
 
@@ -424,7 +424,7 @@ Updates cuno to the latest release.
 - Runs outside a project too. It does not ask first (installing again the same way undoes it).
 - By how cuno was installed ([distribution.md](distribution.md#self-update)):
   - By cuno's own installer: it finds the latest version, and when that is newer than the running cuno, downloads the zip and its `.sha256`, checks them, and replaces `cuno.exe`.
-  - By `cargo install`: it does nothing, with `error: cuno was installed by cargo install, so cargo updates it` and `help: run cargo install cuno` (exit code 3).
+  - By `cargo install`: it does nothing, with `error: cuno was installed by cargo install, so cargo updates it` and `help: run cargo install --locked cuno` (exit code 3).
   - Otherwise: it does nothing, with `error: <exe> was not installed by cuno's installer, so cuno cannot update it` (`<exe>` is where the running `cuno.exe` is) and `help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"` (exit code 3).
   - Reason: with exit code 0, a script left to update cuno would take it as updated.
 - The latest version is learnt from where `https://github.com/itsakeyfut/cuno/releases/latest` redirects to (`…/releases/tag/v<version>`), and compared with the running one as `x.y.z`. Anything not of the form `x.y.z` is an error (exit code 3).

@@ -417,7 +417,7 @@ cuno を最新のリリースに更新する。
 - プロジェクトの外でも実行できる。確認はしない（同じ手順で入れ直せば戻せるため）。
 - 入れ方（[distribution.md](distribution.md#自己更新)）ごとに次のようにする。
   - cuno 自身のインストーラで入れたもの: 最新の版を調べ、実行中の cuno より新しければ、zip と `.sha256` をダウンロードして照合し、`cuno.exe` を置き換える。
-  - `cargo install` で入れたもの: 何もせず、`error: cuno was installed by cargo install, so cargo updates it` と `help: run cargo install cuno`（終了コード 3）。
+  - `cargo install` で入れたもの: 何もせず、`error: cuno was installed by cargo install, so cargo updates it` と `help: run cargo install --locked cuno`（終了コード 3）。
   - それ以外: 何もせず、`error: <exe> was not installed by cuno's installer, so cuno cannot update it`（`<exe>` は実行中の `cuno.exe` の場所） と `help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"`（終了コード 3）。
   - 理由: 終了コード 0 にすると、更新を任せたスクリプトが、更新されたと受け取る。
 - 最新の版は、`https://github.com/itsakeyfut/cuno/releases/latest` の転送先（`…/releases/tag/v<version>`）から知り、`x.y.z` として実行中の版と比べる。`x.y.z` の形でなければエラー（終了コード 3）。

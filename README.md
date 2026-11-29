@@ -42,7 +42,7 @@ certutil -hashfile cuno-<version>-x86_64-pc-windows-msvc.zip SHA256
 **With Cargo.**
 
 ```sh
-cargo install cuno
+cargo install --locked cuno
 ```
 
 ## Concept
