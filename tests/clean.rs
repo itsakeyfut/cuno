@@ -265,9 +265,9 @@ fn clean_outside_a_project_colors_as_configured() {
     );
 }
 
-/// A default `target` that is a junction to a directory outside the project
-/// is used where it points, and `cuno clean` removes the junction alone,
-/// never what it points to (`docs/en/specs/build.md`, "Output directory").
+/// `cuno clean` removes a default `target` that is a junction to a
+/// directory outside the project by removing the junction alone, never what
+/// it points to (`docs/en/specs/build.md`, "Output directory").
 ///
 /// Mutation: follow the link when removing the output directory; this test
 /// fails (the files outside the project are gone).
