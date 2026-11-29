@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 69cba2e60a1224b539434714ddf1db4bf41d6e99 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 96edafad872b54bb6584d82cfab921fd42d8d816 -->
 
 # Build
 
@@ -252,6 +252,8 @@ Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write
   - Rationale: beyond Windows' MAX_PATH (260 including the terminator; a directory can be created only up to 248, the terminator included), MSVC and GCC fail to compile, while clang and clang-cl build but the executable they make cannot be started (checked on Windows with `LongPathsEnabled` at its default of 0). Each compiler fails differently, and only partway through, so the build is stopped before it starts, the same way for all. Enabling `LongPathsEnabled` does not mean a compiler handles long paths, so the setting does not change this.
 - A `target-dir` in a layer kept in the project (`Cuno.toml`, `.cuno/config.toml`) must point inside the project. Pointing outside it is an error (exit code 3), even in a layer that does not win. The error names the file and line where it was written, with ``error: `build.target-dir` in .cuno/config.toml points outside the project: <path>`` and `help: set it in the user-level config, CUNO_TARGET_DIR or --target-dir to put the output outside the project`. To put the output outside the project, set it in the user-level config, the `CUNO_TARGET_DIR` environment variable or `--target-dir`.
   - Rationale: these files can be distributed with a repository. `cuno clean` deletes the output directory without running anything, so a cloned project must not be able to make it delete a directory outside the project. On builds trusting a project's settings, see [manifest.md](manifest.md#a-projects-settings-and-trust).
+- If the default output directory (the project's `target`, used when no command line option, environment variable or configuration file sets `target-dir`) is a link (a junction or a symbolic link), it is used as is, and the output goes to where the link points. It is not an error even if it points outside the project. Where the link points is not checked (if it does not exist, creating the output directory fails). The path length above is measured on the path as written through the link. `cuno clean` removes only the link, whether or not the mark file is there, and not the contents of where it points. A written `target-dir` is handled as above, unchanged.
+  - Rationale: such a link is one the user makes to put the output on another disk. Because `cuno clean` does not delete where the link points, even a link committed to a cloned project cannot make it delete a directory outside.
 - `cuno new` adds the output directory to `.gitignore`.
 
 ## Profiles
