@@ -88,6 +88,37 @@ impl Package {
     }
 }
 
+/// The name `links` takes for the library file at `path`: its last
+/// component, without `.lib`, or without `lib` and `.a` / `.dll.a` (the
+/// names GCC's `ld` gives `-l<name>`), compared without case. `None` when
+/// nothing usable is left (`vendor/`, `a/.lib`, `/DEFAULTLIB:x`), so the help
+/// names no empty or odd library.
+fn library_name(path: &str) -> Option<&str> {
+    let last = path.rsplit(['/', '\\']).next()?;
+    let lower = last.to_ascii_lowercase();
+    let name = if let Some(stem) = lower.strip_suffix(".lib") {
+        &last[..stem.len()]
+    } else if let Some(stem) = lower
+        .strip_suffix(".dll.a")
+        .or_else(|| lower.strip_suffix(".a"))
+    {
+        let stem = &last[..stem.len()];
+        if stem.len() > 3 && stem[..3].eq_ignore_ascii_case("lib") {
+            &stem[3..]
+        } else {
+            stem
+        }
+    } else {
+        last
+    };
+    let plain = !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'));
+    plain.then_some(name)
+}
+
 /// The macro cuno defines for what the library of the package `name`
 /// exports: the name in upper case, `-` written `_`, then `_API` (`my-lib`
 /// gives `MY_LIB_API`; `docs/en/specs/project-layout.md`, "Libraries").
@@ -1094,21 +1125,27 @@ impl Check<'_> {
             .find(|lib| lib.contains(['/', '\\']))
         {
             let path = format!("{prefix}.links");
-            let last = lib.rsplit(['/', '\\']).next().unwrap_or(lib);
-            let name = if last.to_ascii_lowercase().ends_with(".lib") {
-                &last[..last.len() - 4]
+            // A linker flag with a path in it (`-L/x`) is no path to a
+            // library: it belongs in `link-flags`.
+            let (what, help) = if lib.starts_with('-') {
+                ("a flag", "put it in `link-flags`".to_owned())
             } else {
-                last
+                let help = match library_name(lib) {
+                    Some(name) => format!(
+                        "put its directory in `lib-dirs` and write the name alone, \"{name}\""
+                    ),
+                    None => "put its directory in `lib-dirs` and write the library's name alone"
+                        .to_owned(),
+                };
+                ("a path", help)
             };
             return Err(self.doc.error(
                 &path,
                 format!(
-                    "`{path}` names \"{lib}\" in {}, which is a path",
+                    "`{path}` names \"{lib}\" in {}, which is {what}",
                     self.doc.file.display()
                 ),
-                Some(format!(
-                    "put its directory in `lib-dirs` and write the name alone, \"{name}\""
-                )),
+                Some(help),
             ));
         }
         // A library is named without `.lib`: cl and clang-cl would look for
@@ -2146,6 +2183,30 @@ indent-width = 2
             (
                 with("[build]\nlinks = [\"D:/vendor/libs/v.LIB\"]\n"),
                 "put its directory in `lib-dirs` and write the name alone, \"v\"",
+            ),
+            (
+                with("[build]\nlinks = [\"D:/vendor/v\"]\n"),
+                "put its directory in `lib-dirs` and write the name alone, \"v\"",
+            ),
+            (
+                with("[build]\nlinks = [\"vendor\\\\libs\\\\v.lib\"]\n"),
+                "put its directory in `lib-dirs` and write the name alone, \"v\"",
+            ),
+            (
+                with("[build]\nlinks = [\"vendor/libfoo.a\"]\n"),
+                "put its directory in `lib-dirs` and write the name alone, \"foo\"",
+            ),
+            (
+                with("[build]\nlinks = [\"vendor/\"]\n"),
+                "put its directory in `lib-dirs` and write the library's name alone",
+            ),
+            (
+                with("[build]\nlinks = [\"/DEFAULTLIB:x\"]\n"),
+                "put its directory in `lib-dirs` and write the library's name alone",
+            ),
+            (
+                with("[build]\nlinks = [\"-L/x\"]\n"),
+                "put it in `link-flags`",
             ),
             (
                 with("[build]\nlinks = [\"user32.lib\"]\n"),
