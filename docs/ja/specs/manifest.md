@@ -108,7 +108,7 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 - `[lib] sources`
 - `[[build.rule]]`（カスタムルール。`[platform.<OS>.build]` / `[profile.<name>.build]` の下に書いた場合も同じ）
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
-- `[dependencies]`
+- `[dependencies]` の `link`・`features`・`system`、`version` だけの依存（段階 2）
 
 上記以外（`[platform.<OS>.build]`、`[toolchain.version]` の `msvc` / `clang` / `clang-cl` / `gcc` を含む）は実装する。`[toolchain.version]` / `[build.<compiler>]` の `safec` キーは、そのコンパイラを使わない限り無害なので、書かれていてもエラーにしない。
 
@@ -325,6 +325,25 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 - `shared`: 動的ライブラリ（Windows では `.dll` と、リンクに使う import ライブラリ）。実行時に読み込まれる。
 - `header-only`: ヘッダのみのライブラリ。コンパイル成果物を持たない。
 
+### `[dependencies]`
+
+依存のパッケージ。キーはパッケージの名前、値はインラインテーブル。取得、`Cuno.lock`、ビルドのされ方は [dependencies.md](dependencies.md#段階-1-cuno-形式のパッケージを-git--url--パスから使う)。
+
+| 項目 | 説明 |
+|---|---|
+| `git` | Git リポジトリの URL |
+| `tag` / `rev` / `branch` | `git` で取り出すもの。どれか 1 つ。なければ既定のブランチ |
+| `url` | 圧縮ファイル（.zip / .tar.gz）の URL |
+| `path` | ローカルのパッケージ。この `Cuno.toml` のディレクトリからの相対パスか、絶対パス |
+| `version` | 取得したパッケージの版が満たすべき条件 |
+
+- `git`・`url`・`path` のどれか 1 つが要る。
+
+```toml
+[dependencies]
+fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
+```
+
 ### `[test]`
 
 | 項目 | 既定値 | 説明 |
@@ -488,6 +507,5 @@ rr = "run --release"
 ## 未決
 
 - `[target.<ビルド対象環境>]` の全項目
-- `[dependencies]` の書式の詳細（方針は [dependencies.md](dependencies.md)）
 - カスタムルール `[[build.rule]]` の全項目（方針は [build.md](build.md)）
 - ワークスペースの記述方法

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 1d1e1319a087ec1188541bb5f9959f27b7a05255 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 8178f7a5e7324f4c1684767c5da6ed30a57e705e -->
 
 # Configuration Files
 
@@ -110,7 +110,7 @@ Items and values outside MVP fall into two categories by their behavior when spe
 - `[lib] sources`
 - `[[build.rule]]` (custom rules; the same when written under `[platform.<OS>.build]` / `[profile.<name>.build]`)
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
-- `[dependencies]`
+- `link`, `features` and `system` in `[dependencies]`, and dependencies with only `version` (stage 2)
 
 Everything else (including `[platform.<OS>.build]` and the `msvc` / `clang` / `clang-cl` / `gcc` keys of `[toolchain.version]`) is implemented. The `safec` keys of `[toolchain.version]` / `[build.<compiler>]` are harmless unless that compiler is used, so they do not cause an error if present.
 
@@ -327,6 +327,25 @@ Values of `kind`:
 - `shared`: Dynamic library (on Windows, a `.dll` and the import library used for linking). Loaded at run time.
 - `header-only`: Header-only library. Has no compiled artifacts.
 
+### `[dependencies]`
+
+Dependency packages. The key is the package's name and the value is an inline table. Fetching, `Cuno.lock` and how they are built are in [dependencies.md](dependencies.md#stage-1-using-cuno-format-packages-from-git--url--path).
+
+| Item | Description |
+|---|---|
+| `git` | URL of the Git repository |
+| `tag` / `rev` / `branch` | What to check out with `git`. One of these. With none, the default branch |
+| `url` | URL of an archive (.zip / .tar.gz) |
+| `path` | A local package. A path relative to the directory of this `Cuno.toml`, or an absolute path |
+| `version` | A condition the fetched package's version must satisfy |
+
+- Exactly one of `git`, `url` and `path` is required.
+
+```toml
+[dependencies]
+fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
+```
+
 ### `[test]`
 
 | Item | Default | Description |
@@ -490,6 +509,5 @@ Command aliases (same as Cargo). Written as `alias = "expanded command"`. Existi
 ## Open questions
 
 - All items of `[target.<target>]`
-- Details of the `[dependencies]` format (policy in [dependencies.md](dependencies.md))
 - All items of custom rules `[[build.rule]]` (policy in [build.md](build.md))
 - How to describe workspaces

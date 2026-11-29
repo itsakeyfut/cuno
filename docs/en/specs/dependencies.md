@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 7ed62f7b915414e53e8df1e4fbe7e6f302331b6d -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 4dc3ea94e47e83612b1c50fe25388eb53f205ea6 -->
 
 # Dependency Management
 
@@ -30,10 +30,132 @@
 - For libraries that do not follow Semantic Versioning, the recipe declares the compatible range.
 - Git dependencies are pinned by tag / commit.
 
-## Lockfile
+## Stage 1: using cuno-format packages from Git / URL / path
 
-- `Cuno.lock` (TOML). Records the resolved versions, sources, and hashes.
-- Committing it to Git is recommended.
+The only dependencies stage 1 can use are cuno-format packages, those with a `Cuno.toml` and a `[lib]` ([project-layout.md](project-layout.md#libraries)). Existing libraries (recipes) come in stage 2.
+
+### Writing `[dependencies]`
+
+```toml
+[dependencies]
+fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }   # Git. One of tag / rev / branch (the default branch if none)
+mylib = { url = "https://example.com/mylib-1.0.zip" }                   # Archive (.zip / .tar.gz)
+local = { path = "../local" }                                            # Local package (not locked)
+geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # version is a condition the fetched package's version is checked against
+```
+
+- The source is exactly one of `git`, `url` and `path`. Two or more, or none, is an error (exit code 3).
+- `git` can take one of `tag`, `rev` (a commit) and `branch`. Two or more is an error. With none, the remote's default branch is used.
+- `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
+- The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
+  - Rationale: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
+- Stage 2 keys such as `link`, `features` and `system` are an error (not available yet, exit code 3). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
+  - Rationale: using a shared package as static would need its package body compiled again with `<NAME>_API` empty, making a library with another name (on MSVC-style toolchains, a static library and an import library have the same file name). Stage 1 keeps to one form.
+- A dependency package must have a `[lib]`. If it does not, it is an error (exit code 3). A dependency's executables and tests are not built.
+- A relative path in `path` is resolved from the directory of the `Cuno.toml` it is written in. A `path` inside a Git or URL dependency can be used only when it points inside that fetched source; pointing outside it is an error (exit code 3).
+- `version` is checked for `path` dependencies too.
+- How a dependency's `Cuno.toml` is read:
+  - Errors are displayed and stop the command (as for the root). Warnings (unknown keys and so on) are not displayed, because the user cannot fix that file.
+  - The dependency's `Cuno.lock` is not used. The only record of the whole graph is the root's `Cuno.lock`.
+  - `[[bin]]` and `[test]` are not used (neither executables nor tests are built).
+  - `[toolchain.version]` is checked against the compiler the root selected; if it is not satisfied, it is an error (exit code 3).
+
+### Fetching and the cache
+
+- Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
+  - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`.
+  - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`.
+  - Rationale (short paths): large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
+- Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
+  - The Git operations (fetching, resolving a tag or branch to a commit, checking out) are kept in one place in `cuno-deps`, so that they can later be replaced by a Rust git library (open question).
+- URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
+- Fetched sources are never modified.
+- Fetching and extraction happen in a temporary directory in the same place, which is renamed into place once done. Anything left half-done is not used. If two cuno processes fetch the same thing at the same time, the one placed first is used.
+- While fetching, `    Fetching <name> (<source>)` is displayed for each dependency.
+
+### `Cuno.lock`
+
+- Placed at the package root (next to `Cuno.toml`) and committed to Git. cuno writes it; the user does not.
+- Format:
+  ```toml
+  # This file is generated by cuno. Do not edit it by hand.
+  version = 1
+
+  [[package]]
+  name = "app"
+  version = "0.1.0"
+  dependencies = ["fmt", "mylib"]
+
+  [[package]]
+  name = "fmt"
+  version = "1.2.0"
+  git = "https://github.com/example/fmt.git"
+  tag = "v1.2.0"
+  commit = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+  [[package]]
+  name = "mylib"
+  version = "1.0.0"
+  dependencies = ["fmt"]
+  url = "https://example.com/mylib-1.0.zip"
+  sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ```
+  - Every package, the root included, is listed in name order. `dependencies` holds the names of the dependencies that package uses directly (in name order), and is left out when there are none.
+  - Git: `git`, `tag`, `rev` or `branch` if written, and the resolved `commit`. URL: `url` and the `sha256` of the fetched archive. Path: `path` alone (a path relative to the root, separated by `/`), with no hash or commit recorded (the build follows the path's contents as sources).
+  - Not recorded: the compiler, the runtime, the profile, the build settings.
+    - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
+- Stage 2 adds the recipe's version and the selected features to the same entry.
+- A package with no dependencies gets no `Cuno.lock` (if one exists, it is rewritten to hold only the root).
+  - Rationale: existing projects that use no dependencies should not gain a file.
+- An unreadable `Cuno.lock` (not readable as TOML, or an unknown `version`) is an error (exit code 3). `help: remove Cuno.lock to have it written again`.
+
+### When sources are fetched and what is used
+
+- The build commands (`build`, `run`, `check`, `test`), `lint`, `fetch` and `tree` decide dependencies as follows.
+  - If a dependency as written in `Cuno.toml` (`git`, `url` and `path`, and `tag`, `rev` and `branch`, compared as the strings written; `version` is not compared, and is checked every time) is the same as recorded in `Cuno.lock`, what is recorded (`commit`, `sha256`) is used. A tag or branch that has moved is not followed.
+  - A dependency with no record, or written differently, is fetched, resolved and written to `Cuno.lock`. A dependency removed from `Cuno.toml` is removed from `Cuno.lock`.
+  - It is also rewritten when the `[package] version` of the root or of a `path` dependency changes.
+  - When it is rewritten, `     Locking <name> v<version>` (for a removed one, `    Removing <name> v<version>`) is displayed for each package that changed, before the build's output (`Compiling`).
+  - All of these are status lines, and are not shown with `-q`.
+- `--locked` (build commands, `lint`, `fetch`, `tree`): if `Cuno.lock` would need rewriting, it is an error (exit code 3). For CI.
+- `--offline` (the same commands): the network is not used. If something not in the cache is needed, it is an error (exit code 3).
+- `cuno doctor` does not fetch. It uses only what is in the cache and in `Cuno.lock`, and says so if something is missing.
+- A fetch failure (network, an error from `git`) is an error (exit code 3) naming the dependency and its source. `git`'s output is shown as it is, like the output of other tools.
+- Errors in how a dependency is written or in the graph (no source or two or more, a name mismatch, an unsatisfied `version`, no `[lib]`, no `Cuno.toml` in the fetched source, an unsupported archive) all have exit code 3, and name the dependency and the `Cuno.toml` it is written in. The wording is decided at implementation time and written here.
+- Anything that does not match the record is an error (exit code 3), and `Cuno.lock` is not rewritten.
+  - URL: the SHA-256 of the fetched archive differs from `sha256`. ``error: <url> no longer matches Cuno.lock (sha256 <recorded> expected, <fetched> found)`` and `help: run cuno update <name> if the change is expected`.
+  - Git: the recorded `commit` cannot be fetched (it is gone from the remote). ``error: commit <commit> of <url> is not in the repository any more`` with the same help.
+  - Rationale: silently using something other than what is recorded would report success with code different from the recorded version.
+
+### Resolution
+
+- The dependencies of dependencies are also read, each from its own `Cuno.toml`, to build the whole dependency graph.
+- One version per library ("Versions" above): dependencies with the same name in the graph must have the same source (for a URL, the string as written; for a path, what the file system treats as the same place) and the same resolution (`commit`, `sha256`). If they differ, it is an error (exit code 3) showing both, each with the package that requires it.
+- A dependency with the same name as the root is an error (exit code 3), whatever its source.
+  ``error: two different `fmt` are needed: app needs <source 1>, mylib needs <source 2>``
+- Two packages whose names become the same when lowercased with `-` replaced by `_` (`my-lib` and `my_lib`) cannot be in the graph together. It is an error (exit code 3).
+  - Rationale: their `<NAME>_API`, namespaces and Windows directory names would collide.
+- A cycle is an error (exit code 3) showing the cycle.
+
+### Building together with dependencies
+
+- Dependency packages are built in the same build as the root, inside the root's output directory (objects in `obj/<dependency name>/`, libraries as in [project-layout.md](project-layout.md#libraries)), dependencies of dependencies first.
+- Settings used to compile a dependency:
+  - From the dependency's own `Cuno.toml`: `lang` and `edition` of `[package]`; `defines`, `include-dirs`, `warnings`, `warnings-as-errors`, `flags`, `links`, `lib-dirs` and `link-flags` of `[build]`, `[platform.<OS>.build]` (the OS being the root's target) and `[build.<compiler>]` (the compiler the root selected); `[lib]`.
+  - From the root: the compiler, the profile (`opt-level`, `debug-info`, `debug-assertions`, `lto`), `runtime`, `exceptions` and `rtti`.
+    - Rationale: these decide binary compatibility. If they differed between dependencies, the result would either fail to link or silently misbehave (#419).
+  - The root's `defines`, `include-dirs`, `flags` and so on are not passed to dependencies.
+  - If a dependency sets `runtime`, `exceptions` or `rtti`, in any of the layers used, to a value different from the root's, a warning says it was ignored. ``warning: <dependency> sets `<key> = <value>`, which the build of <root> overrides with <value>``
+  - A dependency's `[profile.*]` (including `[profile.<name>.build]`) is not used; if it has one, ``warning: <dependency> has [profile.<name>], which a dependency's build does not use`` is shown.
+- Compiling a dependent:
+  - The public header directories of its dependencies (dependencies of dependencies included) are added to the include path, after `src/` and its own public headers, and before the bundled headers. A dependency's `src/` is not added.
+  - `<NAME>_API` is defined for each dependency (dependencies of dependencies included): `__declspec(dllimport)` for a shared dependency, empty for a static or header-only one.
+- Linking a dependent:
+  - A static dependency's library file, and a shared dependency's import library, are passed by path (not through `links`). The dependent comes first and the dependencies it uses after it (GCC's `ld` looks for unresolved symbols in what comes later).
+  - A dependency's `links` and `lib-dirs` are passed too (the system libraries a static library uses).
+  - These files are made by steps of the same build, so when they change the dependent is linked again (not through a path that goes untracked, as in #430).
+- A shared dependency's DLL is placed in the same profile directory of the output directory as the root's, so it sits next to the executable. `cuno test` adds this directory to the front of `PATH` when it runs a test executable (test executables are in another directory).
+- `compile_commands.json`, `cuno lint` and `cuno doctor` use the same dependency include paths and definitions as the build. Dependency sources are not acted on by `cuno fmt` / `cuno lint` (they are not the package's code).
 
 ## Linking
 
@@ -73,8 +195,7 @@
 
 ## Open questions
 
+- Whether to replace fetching Git sources with the `git` command by a Rust git library (the equivalent of Cargo's libgit2). To be decided when an environment without git, or a need for cuno to handle authentication, comes up
 - Recipe format (including how to split the declarative part from the Lua escape hatch)
-- Version resolution algorithm, and error display on conflicts
-- Concrete format of `Cuno.lock`
 - Rules for deciding license warnings
 - Binary cache storage location and cache key (compiler, version, flags, features, etc.)
