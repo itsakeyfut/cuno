@@ -7,6 +7,56 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+GCC joins MSVC, clang and clang-cl, and cuno installs, updates and removes
+itself from its own releases.
+
+### Added
+
+- GCC (MinGW UCRT64 on Windows): detected, selected with `--compiler gcc`,
+  and used by `cuno build`, `run`, `test`, `lint` and `doctor`, including
+  projects whose paths are not ASCII.
+- `cuno init`: makes the current directory a package.
+- `cuno toolchain list` and `cuno toolchain default`: the compilers cuno
+  finds, and the one to use by default on this machine.
+- A PowerShell one-liner that installs cuno from its GitHub release, checked
+  against the release's SHA-256.
+- `cuno self update` and `cuno self uninstall`.
+- Release candidates before each release, published as GitHub
+  pre-releases; the installer's `-Version` takes one (`x.y.z-rc.n`) to try
+  it, and neither the one-liner nor `cuno self update` installs one
+  otherwise.
+- `cuno new` writes a sample that prints as its C or C++ edition would.
+- Guides: one per supported compiler, a migration guide from the tools cuno
+  replaces, and the settings game projects choose; more examples, now split
+  into C and C++.
+
+### Changed
+
+- The manifest is named `Cuno.toml`. On Windows a `cuno.toml` still opens as
+  it; elsewhere a manifest named in another case is an error that says to
+  rename it.
+- `cuno fmt` no longer runs a tool that a project's `.cuno/config.toml`
+  names in `[toolchain.paths]`; it takes tool paths from the user-level
+  config and detection, and warns when the project names another
+  clang-format.
+- `cuno lint` takes `--target`, `--target-dir` and `-j`, as the build
+  commands do.
+- The install instructions say `cargo install --locked cuno`, so the
+  dependency versions cuno was tested with are the ones installed.
+
+### Fixed
+
+- A build whose paths Windows cannot hold is refused before anything
+  compiles, the same way for every compiler, instead of failing partway.
+- An output directory given as a `\\?\` path is used in its plain form.
+- A nested package is another package for `build`, `fmt` and `lint` alike.
+- The output directory is marked on the path it is filled at, so
+  `cuno clean` removes what the build wrote.
+- A test registered twice from one place in one translation unit is refused.
+- A tool's output quoted in an error is cut to a few lines by one rule.
+
 ## [0.1.0] - 2026-11-26
 
 The first release: the whole C/C++ workflow, `cuno new` → `cuno fmt` →
