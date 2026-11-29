@@ -45,8 +45,10 @@ default-members = [".", "crates/*"]
 resolver = "3"
 
 [workspace.package]
-# Raising it, with CHANGELOG.md's section for it, is what releases cuno
-# (.github/workflows/release.yml; docs/en/specs/distribution.md).
+# Written on a release branch, with CHANGELOG.md's section for it, and
+# released from there by hand (.github/workflows/release.yml;
+# docs/en/specs/distribution.md, "Release process"). main holds the highest
+# final release.
 version = "0.1.0"
 edition = "2024"
 # See docs/en/specs/architecture.md, "Rust".

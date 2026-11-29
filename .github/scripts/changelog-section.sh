@@ -16,7 +16,8 @@ body="$(awk -v v="$version" '
     inside { print }
 ' "$file" | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')"
 
-if [ -z "$body" ]; then
+# Blank lines and spaces alone are no notes either.
+if [ -z "${body//[[:space:]]/}" ]; then
     echo "CHANGELOG.md has no section for $version, or it is empty" >&2
     exit 1
 fi
