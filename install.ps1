@@ -181,7 +181,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         $ver = $Version
         if ($ver -eq '') {
             $ver = Get-LatestVersion
-        } elseif ($ver -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$') {
+        } elseif ($ver -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?\z') {
             throw "-Version must be x.y.z or x.y.z-rc.n: $ver"
         }
         $tmp = Join-Path ([IO.Path]::GetTempPath()) "cuno-install-$PID-$([guid]::NewGuid().ToString('N'))"

@@ -309,7 +309,8 @@ jobs:
             Set-Content (Join-Path $rcRel "$rcZip.sha256") "$hash  $rcZip"
             $r = Invoke-Installer @('-File', 'install.ps1', '-Version', $rc, '-Releases', $url)
             if ($r.Code -ne 0) { throw "the release candidate did not install: $($r.Out)" }
-            foreach ($bad in @('0.99.0-rc.0', '0.99.0-beta.1', '0.99.0-RC.1', '00.99.0')) {
+            # `$` would let a trailing newline through, into the URL.
+            foreach ($bad in @('0.99.0-rc.0', '0.99.0-beta.1', '0.99.0-RC.1', '00.99.0', "0.99.0`n")) {
               $r = Invoke-Installer @('-File', 'install.ps1', '-Version', $bad, '-Releases', $url)
               if ($r.Code -eq 0 -or $r.Out -notmatch '-Version must be x.y.z or x.y.z-rc.n') { throw "-Version $bad was not refused" }
             }
