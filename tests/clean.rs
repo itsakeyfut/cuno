@@ -264,3 +264,47 @@ fn clean_outside_a_project_colors_as_configured() {
         run.stderr
     );
 }
+
+/// A default `target` that is a junction to a directory outside the project
+/// is used where it points, and `cuno clean` removes the junction alone,
+/// never what it points to (`docs/en/specs/build.md`, "Output directory").
+///
+/// Mutation: follow the link when removing the output directory; this test
+/// fails (the files outside the project are gone).
+#[test]
+fn clean_removes_a_linked_target_and_not_what_it_points_to() {
+    let outside = Project::new()
+        .file(".cuno-target", "")
+        .file("debug/app.exe", "")
+        .file("debug/obj/app/src/main.cpp.obj", "");
+    let project = Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", "int main() {}\n");
+    let link = project.path().join("target");
+    let made = std::process::Command::new("cmd")
+        .arg("/c")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&link)
+        .arg(outside.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+
+    let run = project.cuno(&["clean"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "the junction is gone"
+    );
+    assert!(
+        outside.path().join("debug/app.exe").is_file(),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        outside.path().join(".cuno-target").is_file(),
+        "{}",
+        run.stderr
+    );
+}
