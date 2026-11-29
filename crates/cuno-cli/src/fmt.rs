@@ -48,11 +48,11 @@ pub fn fmt(
         );
     }
     settings.paths = settings.user_paths.clone();
-    let (project, manifest) = settings
+    let package = settings
         .project
         .as_ref()
         .expect("in_project found the project the settings were read from");
-    let root = project.root.as_path();
+    let (root, manifest) = (package.root(), &package.manifest);
 
     let code = sources::code_files(root, manifest, &settings.target_dir, host).map_err(boxed)?;
     for warning in &code.warnings {

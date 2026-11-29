@@ -23,4 +23,6 @@ pub use manifest::{
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,
 };
-pub use settings::{CliSettings, Inputs, OutputDir, Settings, Term, resolve, resolve_user};
+pub use settings::{
+    CliSettings, Inputs, OutputDir, ResolvedPackage, Settings, Term, resolve, resolve_user,
+};

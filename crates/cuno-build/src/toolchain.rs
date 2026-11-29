@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::scratch;
 use cuno_core::{CunoError, Env, Shell};
-use cuno_manifest::{Lang, Manifest, Profile, Settings};
+use cuno_manifest::{Lang, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Mode, ToolContext, check_edition};
 use cuno_toolchain::gcc::find_gcc;
@@ -98,17 +98,18 @@ pub struct ProbeCompile {
 pub fn probe_compile(
     selected: &Selected,
     prepared: &Prepared,
-    project: Option<(&Path, &Manifest)>,
+    package: Option<&ResolvedPackage>,
     profile: Profile,
     cwd: &Path,
     host: HostOs,
     bundled: &Path,
 ) -> Option<ProbeCompile> {
+    let project = package.map(|p| (p.root(), &p.manifest));
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C) {
         return None;
     }
     let settings = compile_settings(
-        project,
+        package,
         selected.kind,
         profile,
         Lang::Cxx,
@@ -154,11 +155,12 @@ impl TidyCompile {
 pub fn tidy_compile(
     selected: &Selected,
     prepared: &Prepared,
-    project: Option<(&Path, &Manifest)>,
+    package: Option<&ResolvedPackage>,
     cwd: &Path,
     host: HostOs,
     bundled: &Path,
 ) -> Option<TidyCompile> {
+    let project = package.map(|p| (p.root(), &p.manifest));
     // The check asks the MSVC standard library, which GCC does not use.
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C)
         || !selected.kind.uses_msvc_stl()
@@ -167,7 +169,7 @@ pub fn tidy_compile(
     }
     Some(TidyCompile {
         env: prepared.env.clone(),
-        settings: editor_settings(project, selected.kind, Lang::Cxx, host, bundled),
+        settings: editor_settings(package, selected.kind, Lang::Cxx, host, bundled),
         cwd: project.map_or_else(|| cwd.to_owned(), |(root, _)| root.to_owned()),
         selected: selected.clone(),
         include: prepared.include_dirs(),
@@ -366,7 +368,7 @@ pub fn steps(
     ready_for: ReadyFor,
     settings: Option<&Settings>,
     choices: &Choices,
-    project: Option<(&Path, &Manifest)>,
+    package: Option<&ResolvedPackage>,
     profile: Profile,
     cwd: &Path,
     env: &Env,
@@ -376,6 +378,7 @@ pub fn steps(
     registry: &dyn Registry,
     sink: &mut dyn Steps,
 ) -> Result<Surveyed, Box<dyn CunoError>> {
+    let project = package.map(|p| (p.root(), &p.manifest));
     // The compiler asked for decides what it needs: one with no MSVC
     // toolset builds without Visual Studio, and GCC is searched only when
     // it is wanted. A name cuno does not know is selection's error, below.
@@ -494,7 +497,7 @@ pub fn steps(
     if let Some(bundled) = bundled_include(settings, env)
         && stl::applies(&selected)
         && let Some(compile) =
-            probe_compile(&selected, &prepared, project, profile, cwd, host, &bundled)
+            probe_compile(&selected, &prepared, package, profile, cwd, host, &bundled)
     {
         match probe(&selected, &compile, temp, ready_for.command(), runner) {
             Ok(()) => sink.status("Accepted", "by the MSVC standard library".to_owned()),
@@ -529,7 +532,7 @@ pub fn steps(
 pub fn ready(
     ready_for: ReadyFor,
     settings: &Settings,
-    project: (&Path, &Manifest),
+    package: &ResolvedPackage,
     profile: Profile,
     env: &Env,
     host: HostOs,
@@ -538,11 +541,12 @@ pub fn ready(
     registry: &dyn Registry,
     shell: &mut Shell,
 ) -> Result<Ready, Box<dyn CunoError>> {
+    let project = (package.root(), &package.manifest);
     let surveyed = steps(
         ready_for,
         Some(settings),
         &settings.compiler,
-        Some(project),
+        Some(package),
         profile,
         project.0,
         env,
@@ -576,6 +580,7 @@ mod tests {
     use super::*;
     use cuno_core::ExitClass;
     use cuno_core::NameCase;
+    use cuno_manifest::Manifest;
     use cuno_toolchain::Version;
     use cuno_toolchain::msvc::MsvcToolset;
     use cuno_toolchain::select::Source;
@@ -631,7 +636,8 @@ mod tests {
         let cxx = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
         let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c\"\n");
         let root = Path::new("C:/p");
-        for (project, want) in [(None, cwd), (Some((root, &cxx)), root)] {
+        let cxx_package = ResolvedPackage::new(root, cxx.clone());
+        for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
             let stl = probe_compile(
                 &selected,
                 &prepared,
@@ -647,7 +653,8 @@ mod tests {
                 tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).unwrap();
             assert_eq!(tidy.cwd, want);
         }
-        let project = Some((root, &c));
+        let c_package = ResolvedPackage::new(root, c.clone());
+        let project = Some(&c_package);
         assert!(
             probe_compile(
                 &selected,
@@ -850,7 +857,7 @@ mod tests {
                 ReadyFor::Doctor,
                 None,
                 &choices,
-                Some((dir.path(), &cxx23)),
+                Some(&ResolvedPackage::new(dir.path(), cxx23.clone())),
                 Profile::Dev,
                 dir.path(),
                 &env,

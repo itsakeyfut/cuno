@@ -99,11 +99,11 @@ pub fn build(
     }
     let profile = profile_named(args.release, args.profile.as_deref())?;
     let settings = in_project(settings, cwd)?;
-    let (project, manifest) = settings
+    let package = settings
         .project
         .as_ref()
         .expect("in_project found the project the settings were read from");
-    let root = project.root.as_path();
+    let (root, manifest) = (package.root(), &package.manifest);
 
     // The compiler, its environment, and its pairing with the standard
     // library, checked before anything is built (toolchain.md).
@@ -113,7 +113,7 @@ pub fn build(
     } = toolchain::ready(
         toolchain::ReadyFor::Build,
         &settings,
-        (root, manifest),
+        package,
         profile,
         env,
         host,
@@ -145,8 +145,7 @@ pub fn build(
     };
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     let request = Request {
-        root,
-        manifest,
+        package,
         target_dir: &settings.target_dir,
         profile,
         goal: pipeline_goal,

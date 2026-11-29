@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cuno_manifest::{CompilerName, Manifest, Os, Profile};
+use cuno_manifest::{CompilerName, Manifest, Os, Profile, ResolvedPackage};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{BuildSettings, CompileInput, Edition, Lang, Mode, ProfileSettings};
@@ -57,14 +57,14 @@ impl CompileSettings {
 /// let drift apart (`docs/en/specs/toolchain.md`, "Minimum compiler
 /// versions").
 pub fn editor_settings(
-    project: Option<(&Path, &Manifest)>,
+    package: Option<&ResolvedPackage>,
     kind: CompilerKind,
     lang: Lang,
     host: HostOs,
     bundled: &Path,
 ) -> CompileSettings {
     compile_settings(
-        project,
+        package,
         kind,
         Profile::Dev,
         lang,
@@ -85,7 +85,7 @@ pub fn editor_settings(
 // Each argument answers its own question; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_settings(
-    project: Option<(&Path, &Manifest)>,
+    package: Option<&ResolvedPackage>,
     kind: CompilerKind,
     profile: Profile,
     lang: Lang,
@@ -94,6 +94,7 @@ pub fn compile_settings(
     test: bool,
     mode: Mode,
 ) -> CompileSettings {
+    let project = package.map(|p| (p.root(), &p.manifest));
     let defaults;
     let (root, manifest) = match project {
         Some((root, manifest)) => (Some(root), manifest),
@@ -188,7 +189,7 @@ defines = ["RELEASE_ONLY"]
 
     fn settings(m: &Manifest, kind: CompilerKind, profile: Profile, lang: Lang) -> CompileSettings {
         compile_settings(
-            Some((Path::new("C:/p"), m)),
+            Some(&ResolvedPackage::new("C:/p", m.clone())),
             kind,
             profile,
             lang,
@@ -285,7 +286,7 @@ defines = ["RELEASE_ONLY"]
         assert_eq!(target_os(HostOs::Windows), Os::Windows);
         let m = manifest(LAYERED);
         let other = compile_settings(
-            Some((Path::new("C:/p"), &m)),
+            Some(&ResolvedPackage::new("C:/p", m.clone())),
             CompilerKind::Clang,
             Profile::Dev,
             Lang::Cxx,
