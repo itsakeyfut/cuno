@@ -57,7 +57,7 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ runner.os }}-${{ github.job }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   doc:
     runs-on: windows-latest
@@ -85,7 +85,7 @@ jobs:
       # Private items too: most doc comments here are on them, and rustdoc
       # resolves an item's links only when it documents the item, so a
       # broken link in a private doc passes otherwise.
-      - run: cargo doc --workspace --no-deps --document-private-items
+      - run: cargo doc --locked --workspace --no-deps --document-private-items
 
   # What decides a release (.github/workflows/release.yml), tested here so
   # it is proven before a release depends on it.
@@ -94,6 +94,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bash .github/scripts/test-release-scripts.sh
+
+  # Every dependency in Cargo.lock against the RustSec advisories, and only
+  # from crates.io, so a pull request that bumps one into a known advisory,
+  # or onto a git source, fails by name (deny.toml). An advisory published
+  # against an unchanged lockfile fails the next run, whatever it changes.
+  # The action runs in a Linux container; the lockfile is the same on every
+  # host.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          # The graph Cargo.lock commits, never one resolved afresh.
+          arguments: --locked
+          command: check advisories bans sources
 
   # Every crate packaged as crates.io would receive it, and built from that
   # package alone, so a file embedded from outside its crate, or an internal
@@ -131,6 +147,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - if: steps.release.outputs.package == 'true'
+        # Not --locked: packaging writes each crate's own lockfile, and the
+        # other jobs already hold the workspace's Cargo.lock to its manifests.
         run: cargo package --workspace
 
   test:
@@ -164,7 +182,7 @@ jobs:
         run: |
           C:/msys64/usr/bin/bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc'
           C:/msys64/ucrt64/bin/gcc.exe -dumpfullversion
-      - run: cargo test --workspace --no-fail-fast
+      - run: cargo test --locked --workspace --no-fail-fast
 
   msrv:
     runs-on: windows-latest
@@ -195,7 +213,7 @@ jobs:
       # The MSRV is a promise about building, so every target is compiled
       # here and nothing is run: the integration tests, which start the
       # compilers, run once, in the test job.
-      - run: cargo check --workspace --all-targets
+      - run: cargo check --locked --workspace --all-targets
 
   # install.ps1 as a user runs it (`irm | iex`, here from the checkout),
   # then again over it, over a PATH that already names the directory in
