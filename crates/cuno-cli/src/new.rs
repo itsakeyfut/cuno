@@ -243,9 +243,6 @@ pub fn files(name: &str, lang: Lang, edition: Edition) -> Vec<(&'static str, Str
 /// The `.gitignore` of a package under Git.
 const GITIGNORE: &str = include_str!("../templates/gitignore");
 
-/// Makes the package `args` describe, `args.path` taken from `cwd`. Every
-/// refusal comes before anything is written; a file that cannot be written
-/// half way stops it there, leaving what was made for the user to see.
 /// `path` as `cuno new` and `cuno init` were given it, resolved against
 /// `cwd` the way every path the user writes is (`cuno_manifest`'s
 /// `resolve_path`): a path that depends on the current drive is refused.
@@ -255,6 +252,9 @@ fn destination(path: &Path, cwd: &Path) -> Result<PathBuf, NewError> {
     })
 }
 
+/// Makes the package `args` describe, `args.path` taken from `cwd`. Every
+/// refusal comes before anything is written; a file that cannot be written
+/// half way stops it there, leaving what was made for the user to see.
 pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError> {
     // `..` resolved, so the directories above it are the ones it will be in.
     let dir = cuno_core::paths::lexical(&destination(&args.path, cwd)?);
