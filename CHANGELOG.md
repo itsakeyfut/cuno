@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.2.1-rc.1] - 2026-11-29
+## [0.2.1] - 2026-11-29
 
 ### Fixed
 
