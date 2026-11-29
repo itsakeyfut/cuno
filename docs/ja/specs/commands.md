@@ -151,11 +151,20 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 | `.gitignore` | 上と同じ |
 
 - `main` は作らない。作った直後に、どのコンパイラ（MSVC・clang-cl・clang・GCC）と規格でも、`cuno build`・`cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
-- 公開する関数は、`cuno new` の見本と同じ `int add(int a, int b)`。ファイル名とディレクトリ名は、パッケージ名をそのまま使う（`my-lib` なら `include/my-lib/my-lib.h`）。
+- 公開する関数は、`cuno new` の見本と同じ `int add(int a, int b)`。ファイル名とディレクトリ名は、パッケージ名をそのまま使う（`my-lib` なら `include/my-lib/my-lib.h`）。コードの中では、パッケージ名の `-` を `_` にした識別子（`my-lib` なら `my_lib`）を使う。
+- `--lib` では、生成するコードがそのままでは壊れる名前をエラー（終了コード 2）にし、何も作らない。``error: `<名前>` cannot name a library: <理由>`` と `help: name the package with --name`。言語によらず、次の名前を拒む。
+  - C と C++ のキーワード（`int`、`class`、`and_eq` など）。`--edition` によらず、cuno が扱うどの規格（C23・C++23 まで）のキーワードも拒む。大文字・小文字を区別する。
+  - `std`（C++ の標準ライブラリの名前空間）。大文字・小文字を区別する。
+  - 次のマクロの名前（cuno と、見本とテストの実行時ライブラリが読む標準ヘッダが定義するもの）: `NDEBUG`、`assert`、`errno`、`NULL`、`EOF`、`stdin`、`stdout`、`stderr`、`offsetof`、`setjmp`、`va_arg`、`va_copy`、`va_end`、`va_start`。これだけで、大文字・小文字を区別する。
+  - 識別子に `__` を含む、または `_` で終わる名前（`a__b`、`a-_b`、`a_`、`a-` など）。C と C++ が予約する識別子になる。
+  - `cuno`、または `cuno_` か `cuno-` で始まる名前（大文字・小文字を問わない）。cuno 自身の名前（`CUNO_TEST`、`<cuno/...>`）とぶつからないようにする。
+  - `main`（大文字・小文字を問わない）。`src/main.*` はエントリファイルになり、ライブラリの本体に入らない。
+  - 理由: 名前は C++ の名前空間、C の接頭辞、ファイル名になる。これらの名前では、`cuno new` は成功と報告するのに、生成したパッケージがビルドできない（`std` では未定義動作のままビルドできる）。
 - 書き方は言語に合わせる。
-  - C++: ヘッダは `#pragma once`。`add` はパッケージ名の `-` を `_` にした名前空間に入れる（`my-lib` なら `my_lib::add`）。
+  - C++: ヘッダは `#pragma once`。`add` は識別子の名前空間に入れる（`my-lib` なら `my_lib::add`）。C++20 以降のモダン API のテストは `cuno::test::` を省略せずに書く（`using namespace` をすると、`test` などの名前のパッケージとぶつかる）。
     - 理由: 依存するパッケージどうしで、名前がぶつからないようにする。
-  - C: ヘッダはインクルードガード（`<NAME>_<NAME>_H`。`my-lib` なら `MY_LIB_MY_LIB_H`）。宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。
+  - C: ヘッダはインクルードガード（`<NAME>_<NAME>_H`。`my-lib` なら `MY_LIB_MY_LIB_H`）。関数名に識別子を接頭辞として付ける（`my-lib` なら `my_lib_add`）。宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。
+    - 理由（接頭辞）: C には名前空間がない。同じ名前の関数を持つライブラリを 2 つリンクすると、リンクの順でどちらかが黙って使われる。
     - 理由: C++ のパッケージがこのライブラリに依存したとき、名前の付け方（マングリング）が合わずにリンクで失敗しないようにする。
 - テストの書き方は `cuno new` と同じく規格で選ぶ（C++20 以降はモダン API、C++17 と C はマクロ API。[testing.md](testing.md)）。`main` は書かない（`cuno test` が用意する）。
 
@@ -187,11 +196,12 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 - 言語は、`--lang` / `--edition` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++、`.c` だけなら C、ソースがなければ C++（`cuno new` と同じ）。
 - `Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` / `lang` / `edition` のみ）。
-- `--lib` では、`Cuno.toml` に `cuno new --lib` と同じ `[lib]` を書き、上の表を次のように読み替える。
+- `--lib` では、`cuno new --lib` と同じく、ライブラリにできない名前をエラーにする。`Cuno.toml` に `cuno new --lib` と同じ `[lib]` を書き、上の表を次のように読み替える。
   - ソースが 1 つもない: `cuno new --lib` と同じファイルを書く。
-  - `src/` にソースがある: `Cuno.toml` だけを書く。エントリファイルがなくてもエラーにしない（3 行目の表の「エントリファイルがない」と、`src/ has no executable to build` は `--lib` では起きない）。エントリファイルがあれば、ライブラリと実行ファイルの両方を持つパッケージになる。
+  - `src/` にソースがある: `Cuno.toml` だけを書く。エントリファイルがなくてもエラーにしない（表の 3 行目の「エントリファイルがない」場合の、`src/ has no executable to build` のエラーは `--lib` では起きない）。エントリファイルがあれば、ライブラリと実行ファイルの両方を持つパッケージになる。
   - その `src/` がライブラリにならない（エントリファイルしかなく、`static` の本体のソースがない、など）: ビルドが出すのと同じエラー（終了コード 3。[project-layout.md](project-layout.md#ライブラリ)）にし、何も書かない。ビルドがソースを集めるときのエラーは、どれも同じように扱う。
   - ソースが `src/` の外にだけある: `--lib` なしと同じエラー。
+  - 既存のソースが `<NAME>_API` を自分で定義している（`#define <NAME>_API __declspec(dllexport)` など、Windows のライブラリによくある書き方）と、cuno の定義（コマンドラインの `<NAME>_API`）と重なり、ビルドで再定義の警告（`warnings-as-errors` ではエラー）になることがある。`cuno init --lib` はこれを調べない。利用者はその定義を消して、cuno の定義に任せる（[project-layout.md](project-layout.md#ライブラリ)）。
 - **既存のファイルは上書きしない。** 書くファイルのどれかがすでにあれば、何も書かずにエラーにする。ただし `.gitignore` は例外で、下のとおり足りない行を足す。
 - `--vcs git`（既定）では、`cuno new` の `.gitignore` の行（`target/` など）のうち、すでにある `.gitignore` に書かれていないものを末尾に足す（既存の行、改行の形、BOM はそのまま残す）。`.gitignore` がなければ作る。
   - 理由: 既存のプロジェクトをパッケージにすると、cuno の生成物（`target/` など）が新たにできる。足さないと誤ってコミットしやすい。

@@ -4,4 +4,4 @@
 
 #include <@name@/@name@.h>
 
-cuno_test(add_is_public) { cuno_check_eq(add(2, 3), 5); }
+cuno_test(add_is_public) { cuno_check_eq(@ident@_add(2, 3), 5); }

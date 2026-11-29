@@ -233,9 +233,11 @@ support::per_compiler! {
     /// settings a user may add (`commands.md`, "Files generated with
     /// `--lib`").
     ///
-    /// Mutation: put an unused variable in a template, or have the
-    /// integration test include the public header by a name it does not
-    /// have; a test here fails. (What the files hold is held by the unit
+    /// A package named `test` builds and tests too.
+    ///
+    /// Mutation: put an unused variable in a template, have the integration
+    /// test include the public header by a name it does not have, or bring
+    /// in `cuno::test` with `using namespace`; a test here fails. (What the files hold is held by the unit
     /// test `a_library_package_has_a_public_header_and_no_main`.)
     every_generated_library_builds_tests_and_lints = generated_library,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
@@ -278,12 +280,15 @@ fn generated_library(name: &str, compiler: Compiler) {
         assert_eq!(made.code, Some(0), "{at}: {}", made.stderr);
         let lib = p.path().join("my-lib");
         let manifest = std::fs::read_to_string(lib.join("Cuno.toml")).unwrap();
+        // As strict as a user may make it: C++ without exceptions or RTTI
+        // too, which neither the samples nor cuno's test runtime need.
         let strict = if edition.starts_with("c++") {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
         };
         std::fs::write(lib.join("Cuno.toml"), format!("{manifest}{strict}")).unwrap();
+        // Run in the package, a directory below the project's.
         let cuno = |args: &[&str]| {
             let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
             cmd.args(args).current_dir(&lib);
@@ -314,4 +319,15 @@ fn generated_library(name: &str, compiler: Compiler) {
             "{at}: no library was built"
         );
     }
+
+    // A package named as cuno's test API is: the samples name each part of
+    // it in full, so nothing collides.
+    let p = Project::new();
+    let made = p.cuno(&["new", "test", "--lib", "--vcs", "none"]);
+    assert_eq!(made.code, Some(0), "{name}: {}", made.stderr);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "test", "--compiler", name])
+        .current_dir(p.path().join("test"));
+    let test = p.run_command(cmd);
+    assert_eq!(test.code, Some(0), "{name} test:\n{}", test.stderr);
 }

@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 
-@API@ int add(int a, int b);
+@API@ int @ident@_add(int a, int b);
 
 #ifdef __cplusplus
 }

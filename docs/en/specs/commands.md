@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob e402f41de6662382a13eabbb4764c80c346d53b4 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 634d60069865151da91432b2443809613289206e -->
 
 # Commands
 
@@ -153,11 +153,20 @@ Values of `--vcs`:
 | `.gitignore` | The same as above |
 
 - No `main` is created. Right after creation, `cuno build`, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler (MSVC, clang-cl, clang, GCC) and every standard.
-- The public function is `int add(int a, int b)`, as in the `cuno new` sample. File and directory names use the package name as it is (`include/my-lib/my-lib.h` for `my-lib`).
+- The public function is `int add(int a, int b)`, as in the `cuno new` sample. File and directory names use the package name as it is (`include/my-lib/my-lib.h` for `my-lib`). Inside the code, the identifier made from the package name with `-` turned into `_` is used (`my_lib` for `my-lib`).
+- With `--lib`, a name the generated code would break on is an error (exit code 2), and nothing is created: ``error: `<name>` cannot name a library: <reason>`` and `help: name the package with --name`. Whatever the language, these names are refused.
+  - The keywords of C and C++ (`int`, `class`, `and_eq` and so on). Whatever `--edition` is, the keywords of every standard cuno handles (up to C23 and C++23) are refused. Compared with case.
+  - `std` (the C++ standard library's namespace), compared with case.
+  - The names of these macros (those cuno defines and those the standard headers read by the samples and the test runtime define): `NDEBUG`, `assert`, `errno`, `NULL`, `EOF`, `stdin`, `stdout`, `stderr`, `offsetof`, `setjmp`, `va_arg`, `va_copy`, `va_end`, `va_start`. Only these, compared with case.
+  - A name whose identifier contains `__` or ends with `_` (`a__b`, `a-_b`, `a_`, `a-` and so on): C and C++ reserve such identifiers.
+  - `cuno`, or a name beginning with `cuno_` or `cuno-` (in any case), so as not to collide with cuno's own names (`CUNO_TEST`, `<cuno/...>`).
+  - `main` (in any case): `src/main.*` would be an entry file, not part of the library's body.
+  - Rationale: the name becomes a C++ namespace, a C prefix and file names. With these names `cuno new` would report success while the generated package does not build (with `std` it builds, with undefined behaviour).
 - The code is written the way its language writes a library.
-  - C++: the header uses `#pragma once`. `add` is in the namespace named after the package, with `-` turned into `_` (`my_lib::add` for `my-lib`).
-    - Rationale: so that the names of packages a project depends on do not collide.
-  - C: the header uses an include guard (`<NAME>_<NAME>_H`; `MY_LIB_MY_LIB_H` for `my-lib`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
+  - C++: the header uses `#pragma once`. `add` is in the identifier's namespace (`my_lib::add` for `my-lib`). Tests in the modern API, from C++20, write `cuno::test::` in full (a `using namespace` would collide with a package named `test` and the like).
+    - Rationale: so that packages that depend on one another do not collide in their names.
+  - C: the header uses an include guard (`<NAME>_<NAME>_H`; `MY_LIB_MY_LIB_H` for `my-lib`). The function name has the identifier as its prefix (`my_lib_add` for `my-lib`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
+    - Rationale (prefix): C has no namespaces. When two libraries with a function of the same name are linked, one of them is used silently, by link order.
     - Rationale: so that a C++ package depending on this library does not fail to link because of how names are mangled.
 - The tests are written as `cuno new` chooses by standard (the modern API from C++20, the macro API for C++17 and C; [testing.md](testing.md)). No `main` is written (`cuno test` provides it).
 
@@ -192,11 +201,12 @@ What it writes depends on what the directory holds.
   - C if there are only `.c` files;
   - C++ when there are no sources, as for `cuno new`.
 - `Cuno.toml` holds what `cuno new` writes: only `name`, `version`, `lang` and `edition` of `[package]`.
-- With `--lib`, `Cuno.toml` also gets the `[lib]` that `cuno new --lib` writes, and the table above reads as follows.
+- With `--lib`, a name that cannot name a library is an error, as with `cuno new --lib`. `Cuno.toml` also gets the `[lib]` that `cuno new --lib` writes, and the table above reads as follows.
   - No source at all: the files `cuno new --lib` makes are written.
-  - Sources in `src/`: only `Cuno.toml` is written. Having no entry file is not an error (the table's third row, "no entry file", and `src/ has no executable to build` do not happen with `--lib`). With an entry file, the package has both a library and an executable.
+  - Sources in `src/`: only `Cuno.toml` is written. Having no entry file is not an error (the error `src/ has no executable to build`, for the table's third row when there is no entry file, does not happen with `--lib`). With an entry file, the package has both a library and an executable.
   - That `src/` cannot become a library (only entry files, so a `static` library has no body source, for example): the same error the build gives (exit code 3; [project-layout.md](project-layout.md#libraries)), and nothing is written. Every error the build gives when it collects the sources is treated this way.
   - Sources only outside `src/`: the same error as without `--lib`.
+  - When existing sources define `<NAME>_API` themselves (`#define <NAME>_API __declspec(dllexport)` and the like, common in Windows libraries), it overlaps cuno's definition (`<NAME>_API` on the command line), and the build may give a redefinition warning (an error with `warnings-as-errors`). `cuno init --lib` does not look for this. The user removes that definition and leaves it to cuno's ([project-layout.md](project-layout.md#libraries)).
 - **No existing file is overwritten.** If any file it would write is already there, it writes nothing and reports an error. `.gitignore` is the exception: missing lines are added, as below.
 - With `--vcs git` (the default), the `.gitignore` lines of `cuno new` (`target/` and the others) that an existing `.gitignore` lacks are added at its end. Its existing lines, line endings and BOM are kept. Without a `.gitignore`, one is created.
   - Rationale: making an existing project into a package creates new files that cuno generates (`target/` and the others). Without these lines they are easy to commit by mistake.

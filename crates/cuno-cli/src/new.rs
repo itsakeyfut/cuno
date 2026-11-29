@@ -45,6 +45,13 @@ pub enum NewError {
         /// The name.
         name: String,
     },
+    /// A name the code `--lib` writes cannot carry.
+    NotALibraryName {
+        /// The name.
+        name: String,
+        /// Why, as the message ends.
+        why: &'static str,
+    },
     /// A package name the rule does not allow.
     InvalidName {
         /// The name.
@@ -98,6 +105,9 @@ impl fmt::Display for NewError {
             NewError::ReservedName { name } => {
                 write!(f, "`{name}` is a reserved name on Windows")
             }
+            NewError::NotALibraryName { name, why } => {
+                write!(f, "`{name}` cannot name a library: {why}")
+            }
             NewError::DriveRelative { path } => write!(
                 f,
                 "the path is `{}`, which depends on the current drive",
@@ -124,6 +134,7 @@ impl CunoError for NewError {
         match self {
             NewError::InvalidName { .. }
             | NewError::ReservedName { .. }
+            | NewError::NotALibraryName { .. }
             | NewError::Exists { .. }
             | NewError::EditionMismatch { .. } => ExitClass::Usage,
             NewError::Write { .. } | NewError::DriveRelative { .. } => ExitClass::Setup,
@@ -155,6 +166,7 @@ impl CunoError for NewError {
                 ))
             }
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
+            NewError::NotALibraryName { .. } => Some("name the package with --name".to_owned()),
             NewError::DriveRelative { .. } => Some(
                 "write an absolute path, or a path relative to the current directory".to_owned(),
             ),
@@ -174,6 +186,135 @@ pub fn reserved_name(name: &str) -> bool {
             .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
     };
     ["con", "prn", "aux", "nul"].contains(&lower.as_str()) || numbered("com") || numbered("lpt")
+}
+
+/// Why `name` cannot name a library package, if it cannot: the code `--lib`
+/// writes uses it as a C++ namespace, a C prefix and a file name, so it must
+/// not be a keyword of C or C++, the standard library's namespace, a macro
+/// cuno or the standard library defines, cuno's own, `main`, which would
+/// make the source an entry file, or give an identifier C and C++ reserve (`commands.md`, "Files generated with
+/// `--lib`").
+pub fn not_a_library_name(name: &str) -> Option<&'static str> {
+    // C23 and C++23, the alternative operator names included.
+    const KEYWORDS: &[&str] = &[
+        "alignas",
+        "alignof",
+        "and",
+        "and_eq",
+        "asm",
+        "auto",
+        "bitand",
+        "bitor",
+        "bool",
+        "break",
+        "case",
+        "catch",
+        "char",
+        "char8_t",
+        "char16_t",
+        "char32_t",
+        "class",
+        "compl",
+        "concept",
+        "const",
+        "consteval",
+        "constexpr",
+        "constinit",
+        "const_cast",
+        "continue",
+        "co_await",
+        "co_return",
+        "co_yield",
+        "decltype",
+        "default",
+        "delete",
+        "do",
+        "double",
+        "dynamic_cast",
+        "else",
+        "enum",
+        "explicit",
+        "export",
+        "extern",
+        "false",
+        "float",
+        "for",
+        "friend",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "mutable",
+        "namespace",
+        "new",
+        "noexcept",
+        "not",
+        "not_eq",
+        "nullptr",
+        "operator",
+        "or",
+        "or_eq",
+        "private",
+        "protected",
+        "public",
+        "register",
+        "reinterpret_cast",
+        "requires",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "static_assert",
+        "static_cast",
+        "struct",
+        "switch",
+        "template",
+        "this",
+        "thread_local",
+        "throw",
+        "true",
+        "try",
+        "typedef",
+        "typeid",
+        "typename",
+        "typeof",
+        "typeof_unqual",
+        "union",
+        "unsigned",
+        "using",
+        "virtual",
+        "void",
+        "volatile",
+        "wchar_t",
+        "while",
+        "xor",
+        "xor_eq",
+    ];
+    // What a source sees defined: cuno's, and the standard headers' that
+    // the samples and the test runtime include.
+    const MACROS: &[&str] = &[
+        "NDEBUG", "assert", "errno", "NULL", "EOF", "stdin", "stdout", "stderr", "offsetof",
+        "setjmp", "va_arg", "va_copy", "va_end", "va_start",
+    ];
+    let lower = name.to_ascii_lowercase();
+    if KEYWORDS.contains(&name) {
+        Some("it is a keyword of C or C++")
+    } else if name == "std" {
+        Some("it is the C++ standard library's namespace")
+    } else if MACROS.contains(&name) {
+        Some("it is a macro the standard library or cuno defines")
+    } else if lower == "cuno" || lower.starts_with("cuno_") || lower.starts_with("cuno-") {
+        Some("names beginning with cuno are cuno's own")
+    } else if lower == "main" {
+        Some("src/main.* would be the program's entry file, not the library")
+    } else if name.replace('-', "_").contains("__") || name.ends_with(['_', '-']) {
+        Some("its identifier would be one C and C++ reserve")
+    } else {
+        None
+    }
 }
 
 /// The language and the edition: `--lang` (C++ by default) and its default
@@ -199,7 +340,8 @@ pub fn inside_repository(dir: &Path) -> bool {
 
 /// The files of a new package named `name` in `lang` and `edition`, by
 /// their path in the package (`commands.md`, "Generated files"), or of a
-/// library package with `lib` ("Generated by `--lib`"). The sample's tests
+/// library package with `lib` ("Files generated with `--lib`"). `edition`
+/// is one of `lang`'s, as [`resolve`] gives them. The sample's tests
 /// use the entry its standard selects (`testing.md`, "Writing tests: two
 /// entry points").
 pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String, String)> {
@@ -211,6 +353,7 @@ pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String
     if lib {
         manifest.push_str("\n[lib]\nkind = \"static\"\n");
     }
+    debug_assert_eq!(edition.lang(), lang, "an edition of another language");
     let mut files = vec![(cuno_manifest::MANIFEST.to_owned(), manifest)];
     let ext = match lang {
         Lang::Cxx => "cpp",
@@ -258,11 +401,11 @@ pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String
 /// package can link it.
 fn library_files(name: &str, edition: Edition, ext: &str) -> Vec<(String, String)> {
     let api = cuno_manifest::api_macro(name);
-    let stem = api.strip_suffix("_API").unwrap_or(&api);
-    // For `my-lib`: the namespace `my_lib`, and the guard `MY_LIB_MY_LIB_H`
-    // of `my-lib/my-lib.h`.
+    // For `my-lib`: the identifier `my_lib` (C++'s namespace, C's prefix),
+    // and the guard `MY_LIB_MY_LIB_H` of `my-lib/my-lib.h`.
     let ident = name.replace('-', "_");
-    let guard = format!("{stem}_{stem}_H");
+    let upper = ident.to_ascii_uppercase();
+    let guard = format!("{upper}_{upper}_H");
     let fill = |template: &str| {
         template
             .replace("@name@", name)
@@ -270,8 +413,7 @@ fn library_files(name: &str, edition: Edition, ext: &str) -> Vec<(String, String
             .replace("@API@", &api)
             .replace("@GUARD@", &guard)
     };
-    // Every edition named, so a new one has to choose its test API: the
-    // modern one needs C++20.
+    // As in `files`: the modern test API needs C++20.
     let (header, source, tests) = match edition {
         Edition::Cxx17 => (
             include_str!("../templates/cxx/lib/lib.h.in"),
@@ -331,6 +473,11 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
     }
     if reserved_name(&name) {
         return Err(NewError::ReservedName { name });
+    }
+    if args.lib
+        && let Some(why) = not_a_library_name(&name)
+    {
+        return Err(NewError::NotALibraryName { name, why });
     }
     let (lang, edition) = resolve(args.lang, args.edition)?;
     if dir.exists() {
@@ -654,6 +801,11 @@ pub fn init(
     if reserved_name(&name) {
         return Err(Box::new(NewError::ReservedName { name }));
     }
+    if args.lib
+        && let Some(why) = not_a_library_name(&name)
+    {
+        return Err(Box::new(NewError::NotALibraryName { name, why }));
+    }
 
     let (in_src, elsewhere) = sources_in(&dir, host.name_case());
     if in_src.is_empty() && !elsewhere.is_empty() {
@@ -863,14 +1015,16 @@ mod tests {
     /// A library package is `[lib] kind = "static"`, a public header under
     /// `include/<name>/` declaring with `<NAME>_API`, the sample's source
     /// reading it as `<name>/<name>.h`, and an integration test reading only
-    /// that header in the test API its standard selects; no `main`. C++
-    /// puts `add` in the namespace `my_lib`; C's header declares it
-    /// `extern "C"` for a C++ package that uses it.
+    /// that header in the test API its standard selects; no `main` (the file
+    /// list holds it). C++ puts `add` in the namespace `my_lib`; C names it
+    /// `my_lib_add` and declares it `extern "C"` for a C++ package that uses
+    /// it.
     ///
-    /// Mutation: leave out `[lib]`, write a `main`, put the header in
-    /// `src/`, leave `<NAME>_API` off the declaration, include the header by
-    /// another name, give C++17 the modern test API, or drop the namespace
-    /// or `extern "C"`; this test fails.
+    /// Mutation: leave out `[lib]` in either language, write a `main`, put
+    /// the header in `src/`, leave `<NAME>_API` off the declaration, include
+    /// the header by another name or not at all, give C++17 the modern test
+    /// API, or drop the namespace, the C prefix or `extern "C"`; this test
+    /// fails.
     #[test]
     fn a_library_package_has_a_public_header_and_no_main() {
         let cxx = files("my-lib", Lang::Cxx, Edition::Cxx20, true);
@@ -919,9 +1073,91 @@ mod tests {
         );
         assert_eq!(
             c[1].1,
-            "#ifndef MY_LIB_MY_LIB_H\n#define MY_LIB_MY_LIB_H\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\nMY_LIB_API int add(int a, int b);\n\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n"
+            "#ifndef MY_LIB_MY_LIB_H\n#define MY_LIB_MY_LIB_H\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\nMY_LIB_API int my_lib_add(int a, int b);\n\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n"
         );
-        assert!(c[3].1.contains("#include <my-lib/my-lib.h>\n"));
+        assert!(
+            c[0].1.ends_with("\n[lib]\nkind = \"static\"\n"),
+            "{}",
+            c[0].1
+        );
+        for (file, text) in &c[2..] {
+            assert!(
+                text.contains("#include <my-lib/my-lib.h>\n"),
+                "{file}: {text}"
+            );
+            assert!(text.contains("my_lib_add("), "{file}: {text}");
+        }
+    }
+
+    /// A name the code `--lib` writes cannot carry is refused, with why;
+    /// any other valid name is not, and without `--lib` none of these is
+    /// refused.
+    ///
+    /// Mutation: drop any of the six rules, compare `main` or the `cuno`
+    /// prefix with case, `std` without, or refuse without `--lib`; this
+    /// test fails.
+    #[test]
+    fn a_library_name_must_survive_the_code_it_names() {
+        for (name, why) in [
+            ("int", "it is a keyword of C or C++"),
+            ("class", "it is a keyword of C or C++"),
+            ("and_eq", "it is a keyword of C or C++"),
+            ("std", "it is the C++ standard library's namespace"),
+            (
+                "NDEBUG",
+                "it is a macro the standard library or cuno defines",
+            ),
+            (
+                "errno",
+                "it is a macro the standard library or cuno defines",
+            ),
+            ("cuno", "names beginning with cuno are cuno's own"),
+            ("CUNO_TEST", "names beginning with cuno are cuno's own"),
+            ("Cuno-x", "names beginning with cuno are cuno's own"),
+            (
+                "main",
+                "src/main.* would be the program's entry file, not the library",
+            ),
+            (
+                "MAIN",
+                "src/main.* would be the program's entry file, not the library",
+            ),
+            ("a__b", "its identifier would be one C and C++ reserve"),
+            ("a-_b", "its identifier would be one C and C++ reserve"),
+            ("a_", "its identifier would be one C and C++ reserve"),
+            ("a-", "its identifier would be one C and C++ reserve"),
+        ] {
+            assert_eq!(not_a_library_name(name), Some(why), "{name}");
+        }
+        for name in [
+            "my-lib", "my_lib", "a-b-c", "test", "eq", "mainly", "cunology", "Int", "Std",
+        ] {
+            assert_eq!(not_a_library_name(name), None, "{name}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let env = cuno_core::Env::from_pairs([], cuno_core::NameCase::host());
+        let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
+        let args = |lib| NewArgs {
+            path: PathBuf::from("int"),
+            lang: None,
+            edition: None,
+            name: None,
+            vcs: Vcs::None,
+            lib,
+        };
+        let refused = new(args(true), dir.path(), &mut shell).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`int` cannot name a library: it is a keyword of C or C++"
+        );
+        assert_eq!(refused.exit_class(), ExitClass::Usage);
+        assert_eq!(
+            refused.help().as_deref(),
+            Some("name the package with --name")
+        );
+        assert!(!dir.path().join("int").exists(), "written before refusing");
+        assert!(new(args(false), dir.path(), &mut shell).is_ok());
     }
 
     /// Mutation: look only in the directory itself, or not at all; this

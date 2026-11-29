@@ -338,3 +338,16 @@ fn a_broken_user_config_stops_it() {
     assert!(run.stderr.contains("config.toml"), "{}", run.stderr);
     assert!(!p.path().join("app").exists());
 }
+
+/// `--lib` keeps what `--vcs` does: inside a repository the library package
+/// gets cuno's `.gitignore`, as any package does.
+///
+/// Mutation: skip the `.gitignore` with `--lib`; this test fails.
+#[test]
+fn a_library_package_gets_the_gitignore() {
+    let p = Project::new().file(".git/HEAD", "");
+    let made = p.cuno(&["new", "my-lib", "--lib"]);
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    assert!(p.path().join("my-lib/.gitignore").is_file());
+    assert!(p.path().join("my-lib/include/my-lib/my-lib.h").is_file());
+}

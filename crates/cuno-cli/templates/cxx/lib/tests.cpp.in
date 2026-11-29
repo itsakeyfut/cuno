@@ -5,7 +5,8 @@
 #include <@name@/@name@.h>
 
 static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-
-    test("add is public", [] { expect(eq(@ident@::add(2, 3), 5)); });
+    cuno::test::test("add is public", [] {
+        const int sum = @ident@::add(2, 3);
+        cuno::test::expect(cuno::test::eq(sum, 5));
+    });
 };
