@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 48baab3bcdddae8b484395634462cf697d297149 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 566ab5a97ad280f9cc2cce187c380192f980f87c -->
 
 # Commands
 
@@ -427,7 +427,7 @@ Updates cuno to the latest release.
   - By `cargo install`: it does nothing, with `error: cuno was installed by cargo install, so cargo updates it` and `help: run cargo install --locked cuno` (exit code 3).
   - Otherwise: it does nothing, with `error: <exe> was not installed by cuno's installer, so cuno cannot update it` (`<exe>` is where the running `cuno.exe` is) and `help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"` (exit code 3).
   - Reason: with exit code 0, a script left to update cuno would take it as updated.
-- The latest version is learnt from where `https://github.com/itsakeyfut/cuno/releases/latest` redirects to (`…/releases/tag/v<version>`), and compared with the running one as `x.y.z`. Anything not of the form `x.y.z` is an error (exit code 3).
+- The latest version is learnt from where `https://github.com/itsakeyfut/cuno/releases/latest` redirects to (`…/releases/tag/v<version>`), and compared with the running one as `x.y.z`. Anything not of the form `x.y.z` is an error (exit code 3). When the running cuno is a release candidate (`x.y.z-rc.n`, [distribution.md](distribution.md#release-process)), a final release of `x.y.z` or later counts as newer. For a release candidate, the version shown includes `-rc.n` (`   Unchanged cuno 0.3.0-rc.1 is newer than the latest release, 0.2.0`).
   - When it is the running version, `   Unchanged cuno 0.2.0 is the latest release`; when the running one is newer (a build before a release, say), `   Unchanged cuno 0.3.0 is newer than the latest release, 0.2.0`; nothing is done (exit code 0). It never goes back to an older version.
 - Replacing: the new `cuno.exe` is written to `bin\cuno.exe.new`, then `bin\cuno.exe` is renamed aside to `bin\cuno.exe.old` (a running file cannot be deleted, but can be renamed) and `cuno.exe.new` renamed to `cuno.exe`. If that last rename fails, `cuno.exe.old` is renamed back, and if that fails too, the error says the previous cuno is at `cuno.exe.old`. The next `cuno self update` or `cuno self uninstall` deletes `cuno.exe.old`.
   - Reason: so that a run stopped part way leaves `cuno.exe` missing or half-written only between two renames.
