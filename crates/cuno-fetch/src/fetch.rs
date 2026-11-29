@@ -9,8 +9,8 @@ use cuno_core::Env;
 
 use crate::FetchError;
 
-/// What the update asks of the network. The binary always uses [`Curl`];
-/// tests answer from files.
+/// What cuno asks of the network, for its self-update and, later, its
+/// dependencies. The binary always uses [`Curl`]; tests answer from files.
 pub trait Fetch {
     /// Where `url` redirects to, without following it: `None` when it does
     /// not redirect.
@@ -22,18 +22,18 @@ pub trait Fetch {
 /// A `curl` to run, with the environment cuno was given.
 pub struct Curl {
     /// The program, by its location.
-    pub program: PathBuf,
+    pub(crate) program: PathBuf,
     /// The environment it runs with, `PATH` and the proxy variables among
     /// it.
-    pub env: Env,
+    pub(crate) env: Env,
     /// The protocols curl may use, as `--proto` takes them: `=https`, and
     /// more only in tests, which serve files and a local `http://`.
-    pub protocols: String,
+    pub(crate) protocols: String,
     /// How long a connection may take, and how long a transfer may stay
     /// below one byte a second, before curl gives up, in seconds: 30, and
     /// less only in tests, which would otherwise wait that long for a
     /// server that never answers.
-    pub stall_seconds: u32,
+    pub(crate) stall_seconds: u32,
 }
 
 /// The stall limit cuno runs curl with. The whole download has no limit,
