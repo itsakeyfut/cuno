@@ -308,8 +308,8 @@ mod tests {
     /// network.
     ///
     /// Mutation: invert or loosen the comparison (so a newer build would go
-    /// back), or look up the release before checking the method; this test
-    /// fails.
+    /// back), compare without the candidate part, or look up the release
+    /// before checking the method; this test fails.
     #[test]
     fn only_an_older_installed_cuno_is_updated() {
         let exe = Path::new(r"C:\h\bin\cuno.exe");
@@ -321,7 +321,14 @@ mod tests {
         assert_eq!(check("0.2.0"), Ok(Check::Unchanged { latest: v("0.2.0") }));
         assert_eq!(check("0.3.0"), Ok(Check::Unchanged { latest: v("0.2.0") }));
         assert_eq!(check("0.1.9"), Ok(Check::Newer { latest: v("0.2.0") }));
-        assert_eq!(*files.asked.borrow(), vec![format!("{RELEASES}/latest"); 3]);
+        // A release candidate goes on to its final release, and stays put
+        // for an older one (`commands.md`, "`cuno self update`").
+        assert_eq!(check("0.2.0-rc.2"), Ok(Check::Newer { latest: v("0.2.0") }));
+        assert_eq!(
+            check("0.3.0-rc.1"),
+            Ok(Check::Unchanged { latest: v("0.2.0") })
+        );
+        assert_eq!(*files.asked.borrow(), vec![format!("{RELEASES}/latest"); 5]);
 
         let quiet = Files::default();
         assert_eq!(
