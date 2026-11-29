@@ -10,3 +10,8 @@ semver_check = false
 # Time for the crates.io index to show one crate before the next that
 # depends on it is published.
 publish_timeout = "10m"
+# The crates are packaged and built by the release workflow's `verify` job,
+# which holds no credential; publishing does not build them again, so no
+# dependency's build script runs while the publishing token is held
+# (docs/en/specs/distribution.md, "Release process").
+publish_no_verify = true

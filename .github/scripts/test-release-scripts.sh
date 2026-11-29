@@ -18,26 +18,51 @@ expect() {
     fi
 }
 
+# release-version.sh: the branch, the version, whether its own tag is an
+# unfinished run, and the tags as stdin.
 version() {
-    out="$(bash "$here/release-version.sh" "$@" 2>/dev/null)"
+    local branch="$1" ver="$2" unfinished="$3"; shift 3
+    out="$(printf '%s\n' "$@" | bash "$here/release-version.sh" "$branch" "$ver" "$unfinished" 2>/dev/null)"
     echo "$out:$?"
 }
 
-expect "the first release is released" "release:0" "$(version 0.1.0 '')"
-expect "0.0.0 is never released" "skip:0" "$(version 0.0.0 '')"
-expect "an unchanged version is skipped" "skip:0" "$(version 0.1.0 0.1.0)"
-expect "a higher version is released" "release:0" "$(version 0.2.0 0.1.0)"
-expect "versions compare as numbers" "release:0" "$(version 0.10.0 0.9.0)"
-expect "a higher major beats a higher minor" "release:0" "$(version 1.0.0 0.99.0)"
-expect "a lower version fails" ":1" "$(version 0.1.0 0.2.0)"
-expect "a lower patch fails" ":1" "$(version 0.2.1 0.2.10)"
-expect "a pre-release is not a release version" ":1" "$(version 0.2.0-rc.1 0.1.0)"
-expect "build metadata is not a release version" ":1" "$(version 0.2.0+b1 0.1.0)"
-
-expect "an unfinished equal version is released again" "release:0" "$(version 0.2.0 0.2.0 true)"
-expect "a finished equal version is skipped" "skip:0" "$(version 0.2.0 0.2.0 false)"
-expect "an unfinished release never allows a lower version" ":1" "$(version 0.1.0 0.2.0 true)"
-expect "0.0.0 is never released, unfinished or not" "skip:0" "$(version 0.0.0 0.0.0 true)"
+expect "a first candidate" "candidate:0" "$(version release-0.2.0 0.2.0-rc.1 false v0.1.0)"
+expect "the next candidate" "candidate:0" "$(version release-0.2.0 0.2.0-rc.2 false v0.1.0 v0.2.0-rc.1)"
+expect "candidates compare as numbers" "candidate:0" \
+    "$(version release-0.2.0 0.2.0-rc.10 false v0.2.0-rc.9 v0.2.0-rc.2)"
+expect "a skipped candidate number fails" ":1" "$(version release-0.2.0 0.2.0-rc.3 false v0.2.0-rc.1)"
+expect "a first candidate other than rc.1 fails" ":1" "$(version release-0.2.0 0.2.0-rc.2 false v0.1.0)"
+expect "a candidate released again fails" ":1" "$(version release-0.2.0 0.2.0-rc.1 false v0.2.0-rc.1)"
+expect "an unfinished candidate is released again" "candidate:0" \
+    "$(version release-0.2.0 0.2.0-rc.1 true v0.2.0-rc.1)"
+expect "a candidate after its final fails" ":1" "$(version release-0.2.0 0.2.0-rc.3 false v0.2.0-rc.2 v0.2.0)"
+expect "a candidate below a final of its line fails" ":1" \
+    "$(version release-0.2.1 0.2.1-rc.1 false v0.2.2)"
+expect "a final after its candidates is the latest" "latest:0" \
+    "$(version release-0.2.0 0.2.0 false v0.1.0 v0.2.0-rc.1 v0.2.0-rc.2)"
+expect "a final with no candidate fails" ":1" "$(version release-0.2.0 0.2.0 false v0.1.0)"
+expect "another version's candidate does not count" ":1" "$(version release-0.2.0 0.2.0 false v0.2.1-rc.1)"
+expect "a final released again fails" ":1" "$(version release-0.2.0 0.2.0 false v0.2.0-rc.1 v0.2.0)"
+expect "an unfinished final is released again, still the latest" "latest:0" \
+    "$(version release-0.2.0 0.2.0 true v0.1.0 v0.2.0-rc.1 v0.2.0)"
+expect "an older line's patch is a final, not the latest" "final:0" \
+    "$(version release-0.2.1 0.2.1 false v0.2.0 v0.3.0 v0.2.1-rc.1)"
+expect "a patch above every final is the latest" "latest:0" \
+    "$(version release-0.3.1 0.3.1 false v0.2.0 v0.3.0 v0.3.1-rc.1)"
+expect "finals compare as numbers" "latest:0" \
+    "$(version release-0.10.0 0.10.0 false v0.9.0 v0.10.0-rc.1)"
+expect "a lower patch in its line fails" ":1" "$(version release-0.2.1 0.2.1 false v0.2.10 v0.2.1-rc.1)"
+expect "a version not of its branch fails" ":1" "$(version release-0.2.0 0.2.1-rc.1 false)"
+expect "a branch not named release-<x.y.z> fails" ":1" "$(version main 0.2.0-rc.1 false)"
+expect "a branch of a short version fails" ":1" "$(version release-0.2 0.2.0-rc.1 false)"
+expect "a branch with a suffix fails" ":1" "$(version release-0.2.0-hotfix 0.2.0-rc.1 false)"
+expect "a pre-release other than rc fails" ":1" "$(version release-0.2.0 0.2.0-beta.1 false)"
+expect "rc.0 fails" ":1" "$(version release-0.2.0 0.2.0-rc.0 false)"
+expect "a leading zero fails" ":1" "$(version release-0.2.0 0.2.0-rc.01 false)"
+expect "build metadata fails" ":1" "$(version release-0.2.0 0.2.0+b1 false)"
+expect "0.0.0 is never released" ":1" "$(version release-0.0.0 0.0.0-rc.1 false)"
+expect "tags of other forms are ignored" "candidate:0" \
+    "$(version release-0.2.0 0.2.0-rc.1 false vnext v1 v0.2.0-beta.1 v0.02.0 v0.3.0+b)"
 
 # release-unfinished.sh, in a scratch repository with a commit per case and a
 # stub gh answering `release view` from $GH_RELEASE: `none`, `draft`,
@@ -86,14 +111,6 @@ git -C "$repo" tag -d v1.2.3 > /dev/null
 git -C "$repo" -c user.name=t -c user.email=t@t tag -a -m annotated v1.2.3 "$second"
 expect "an annotated tag here counts as here" "true:0" "$(unfinished none "$second")"
 
-last() {
-    printf '%s\n' "$@" | bash "$here/last-release.sh"
-}
-
-expect "the newest x.y.z tag is the last release" "0.10.0" "$(last v0.1.0 v0.9.0 v0.10.0 v0.2.0)"
-expect "tags that are not x.y.z are ignored" "0.1.0" "$(last vnext v1 v0.1.0 v0.2.0-rc.1 v0.3.0+b)"
-expect "no release tag gives nothing" "" "$(last vnext other)"
-
 changelog="$(mktemp)"
 trap 'rm -f "$changelog"; rm -rf "$repo" "$ghstub"' EXIT
 cat > "$changelog" <<'EOF'
@@ -126,6 +143,28 @@ expect "a missing section fails" ":1" "$(section 0.3.0)"
 expect "an empty section fails" ":1" "$(section 0.0.9)"
 expect "a version is not matched by its prefix" ":1" "$(section 0.1)"
 
+# release-same-as-candidate.sh, in a scratch repository: the candidates
+# tagged, then a final commit changing what a case gives.
+same="$(mktemp -d)"
+trap 'rm -f "$changelog"; rm -rf "$repo" "$ghstub" "$same"' EXIT
+g() { git -C "$same" -c user.name=t -c user.email=t@t "$@"; }
+g init -q
+printf 'v\n' > "$same/Cargo.toml"; printf 'l\n' > "$same/Cargo.lock"
+printf 'c\n' > "$same/CHANGELOG.md"; printf 's\n' > "$same/src.rs"
+g add -A; g commit -q -m rc1; g tag v0.2.0-rc.2
+printf 's2\n' > "$same/src.rs"; g commit -q -am rc10; g tag v0.2.0-rc.10
+printf 'v2\n' > "$same/Cargo.toml"; printf 'l2\n' > "$same/Cargo.lock"; printf 'c2\n' > "$same/CHANGELOG.md"
+g commit -q -am final
+same_as() {
+    (cd "$same" && bash "$here/release-same-as-candidate.sh" "$1" "$(git rev-parse HEAD)" 2>/dev/null)
+    echo "exit $?"
+}
+expect "a final changing only the version and changelog passes, against the last candidate by number" \
+    "exit 0" "$(same_as 0.2.0)"
+printf 's3\n' > "$same/src.rs"; g commit -q -am late-fix
+expect "a final with a change after its last candidate fails" "exit 1" "$(same_as 0.2.0)"
+expect "a final with no candidate fails" "exit 1" "$(same_as 0.3.0)"
+
 # publish-release.sh, against a stub `gh` that answers from a state
 # directory per case. The stub checks each call's arguments as the script
 # should give them, and logs every call that changes something in full, so
@@ -138,7 +177,7 @@ if ! command -v jq > /dev/null; then
 fi
 
 stubs="$(mktemp -d)"
-trap 'rm -f "$changelog"; rm -rf "$stubs" "$repo" "$ghstub"' EXIT
+trap 'rm -f "$changelog"; rm -rf "$stubs" "$repo" "$ghstub" "$same"' EXIT
 cat > "$stubs/gh" <<'STUB'
 #!/usr/bin/env bash
 # A stand-in for gh: the calls publish-release.sh makes, answered from
@@ -186,7 +225,8 @@ case "$args" in
         save "del(.assets[] | select(.name == \"$4\"))" ;;
     "release edit v1.2.3 --notes-file "*" --title v1.2.3")
         log ;;
-    "release edit v1.2.3 --draft=false --latest")
+    "release edit v1.2.3 --draft=false --latest" | "release edit v1.2.3 --draft=false --latest=false" | \
+        "release edit v1.2.3 --draft=false --prerelease")
         log
         save '.isDraft = false'
         [ -f "$s/moved-after-publish" ] && refs_at "$(cat "$s/moved-after-publish")" > "$s/refs.json"
@@ -208,11 +248,12 @@ fresh() {
     echo "$d"
 }
 ref() { printf '[{"ref":"refs/tags/v1.2.3","object":{"type":"%s","sha":"%s"}}]' "$1" "$2"; }
-# The exit code, then the log, one changing call per line.
+# The exit code, then the log, one changing call per line. The kind is
+# `latest` unless given.
 publish() {
-    local d="$1"
+    local d="$1" kind="${2:-latest}"
     GH_STATE="$d" PATH="$stubs:$PATH" bash "$here/publish-release.sh" \
-        v1.2.3 "$sha" owner/repo "$d/dist" "$d/notes.md" > /dev/null 2> "$d/err"
+        v1.2.3 "$sha" owner/repo "$d/dist" "$d/notes.md" "$kind" > /dev/null 2> "$d/err"
     echo "exit $?"
     cat "$d/log"
 }
@@ -291,5 +332,18 @@ d="$(fresh)"; echo "$other" > "$d/moved-after-publish"
 expect "a tag moved once the release is public fails the run" \
     "$(printf 'exit 1\n%s\n%s\n%s' "$tag_here" "$create" "$publish_it")" "$(publish "$d")"
 expect "a tag moved once public is named" "v1.2.3 points at $other, not $sha" "$(cat "$d/err")"
+
+d="$(fresh)"
+expect "a candidate is published as a pre-release" \
+    "$(printf 'exit 0\n%s\n%s\n%s' "$tag_here" "$create" "release edit v1.2.3 --draft=false --prerelease")" \
+    "$(publish "$d" candidate)"
+
+d="$(fresh)"
+expect "an older line's final is published as not the latest" \
+    "$(printf 'exit 0\n%s\n%s\n%s' "$tag_here" "$create" "release edit v1.2.3 --draft=false --latest=false")" \
+    "$(publish "$d" final)"
+
+d="$(fresh)"
+expect "an unknown kind stops the run before the tag is made" "exit 1" "$(publish "$d" nightly)"
 
 exit "$failed"

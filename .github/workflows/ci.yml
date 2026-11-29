@@ -5,7 +5,10 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # A release branch is checked like main: its candidates and its final
+    # release are built from it (docs/en/specs/distribution.md, "Release
+    # process").
+    branches: [main, 'release-*']
   # Manual runs on any branch: `gh workflow run ci.yml --ref <branch>`.
   workflow_dispatch:
 
@@ -115,8 +118,8 @@ jobs:
   # package alone, so a file embedded from outside its crate, or an internal
   # dependency with no version, fails before a release publishes anything
   # (docs/en/specs/architecture.md, "Repository layout"). Only a release
-  # needs it: on the release pull request (the version above the last
-  # release, which crates.io does not have yet) and on manual runs. Other
+  # needs it: on a release branch, pushed or the base of a pull request,
+  # whose version crates.io does not have yet, and on manual runs. Other
   # runs skip the work but still report, so a required check is satisfied.
   # Run on main's own version, cargo would take crates.io's copies of the
   # internal crates in place of the ones just packaged.
@@ -124,22 +127,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          # The release tags, to compare the version with.
-          fetch-depth: 0
-      - name: Whether this is a release
+      - name: Whether this is a release branch
         id: release
         shell: bash
+        env:
+          REF: ${{ github.ref_name }}
+          BASE: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
         run: |
-          version="$(python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")"
-          last="$(git tag --list 'v*' | bash .github/scripts/last-release.sh)"
-          # Fails when the version is lower than the last release.
-          decision="$(bash .github/scripts/release-version.sh "$version" "$last")"
           package=false
-          if [ "$decision" = release ] || [ "${{ github.event_name }}" = workflow_dispatch ]; then
+          if [[ "$REF" == release-* || "$BASE" == release-* || "$EVENT" == workflow_dispatch ]]; then
             package=true
           fi
-          echo "$version against ${last:-no release}: $decision; package: $package"
+          echo "ref $REF, base ${BASE:-none}, $EVENT: package: $package"
           echo "package=$package" >> "$GITHUB_OUTPUT"
       - name: Install toolchain
         if: steps.release.outputs.package == 'true'
