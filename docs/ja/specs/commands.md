@@ -116,6 +116,8 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
   - Windows の予約名（`con`、`prn`、`aux`、`nul`、`com1`〜`com9`、`lpt1`〜`lpt9`。大文字・小文字を問わない）も、どの OS でもエラーにする。
     - 理由: パッケージ名はディレクトリ名と実行ファイル名になる。Windows ではこれらの名前のファイルやディレクトリを作れないか、作れても消しにくい。
 - **作成先のディレクトリが既にある場合**はエラー（終了コード 2）。既存ディレクトリのプロジェクト化は [`cuno init`](#cuno-init-パス) で扱う。
+- Windows で、`<パス>` がドライブに依存する形（ドライブを書かずに `\` や `/` で始まる `/x`、ドライブの後に区切りがない `C:x`）ならエラー（終了コード 3）にし、何も作らない。``error: the path is `<パス>`, which depends on the current drive`` と `help: write an absolute path, or a path relative to the current directory`。
+  - 理由: どこに作るかが、そのときのドライブやドライブごとのカレントディレクトリで変わる。`--target-dir` などのパスと同じ扱い（[manifest.md](manifest.md)）。
 - `--edition` と `--lang` が合わない場合（例: `--lang c++ --edition c17`）はエラー。`--edition` だけを指定した場合は、その規格から言語を決める（`c11` / `c17` / `c23` なら C）。
 - `--lib`（ライブラリとして作成）は、ライブラリプロジェクトの対応と合わせて「後」に追加する（[project-layout.md](project-layout.md)）。
 
@@ -153,7 +155,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 ### `cuno init [パス]`
 
-既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--lang`、`--edition`、`--name`、`--vcs`）。パッケージ名の規則と、`--lang` と `--edition` の扱いも `cuno new` と同じ。
+既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--lang`、`--edition`、`--name`、`--vcs`）。パッケージ名の規則、`--lang` と `--edition` の扱い、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
 
 ディレクトリの中身で、書くものを決める。
 
