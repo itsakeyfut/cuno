@@ -297,6 +297,23 @@ jobs:
             if ((Get-Item (Join-Path $bin 'cuno.exe')).LastWriteTimeUtc -ne $before) { throw 'a bad checksum replaced cuno.exe' }
             if (Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'cuno-install-*') { throw 'a temporary directory was left behind' }
 
+            # A release candidate named with -Version is installed from its
+            # own tag; a malformed one is refused before anything is fetched
+            # (docs/en/specs/distribution.md, "The PowerShell one-liner").
+            $rc = '0.99.0-rc.1'
+            $rcZip = "cuno-$rc-x86_64-pc-windows-msvc.zip"
+            $rcRel = Join-Path $root "rel\download\v$rc"
+            New-Item -ItemType Directory -Force $rcRel | Out-Null
+            Copy-Item (Join-Path $rel $zip) (Join-Path $rcRel $rcZip)
+            $hash = (Get-FileHash (Join-Path $rcRel $rcZip) -Algorithm SHA256).Hash.ToLower()
+            Set-Content (Join-Path $rcRel "$rcZip.sha256") "$hash  $rcZip"
+            $r = Invoke-Installer @('-File', 'install.ps1', '-Version', $rc, '-Releases', $url)
+            if ($r.Code -ne 0) { throw "the release candidate did not install: $($r.Out)" }
+            foreach ($bad in @('0.99.0-rc.0', '0.99.0-beta.1', '0.99.0-RC.1', '00.99.0')) {
+              $r = Invoke-Installer @('-File', 'install.ps1', '-Version', $bad, '-Releases', $url)
+              if ($r.Code -eq 0 -or $r.Out -notmatch '-Version must be x.y.z or x.y.z-rc.n') { throw "-Version $bad was not refused" }
+            }
+
             $env:CUNO_HOME = 'relative\home'
             $r = Invoke-Installer @('-Command', 'Get-Content -Raw install.ps1 | iex')
             if ($r.Code -eq 0 -or $r.Out -notmatch 'CUNO_HOME must be an absolute path') { throw 'a relative CUNO_HOME was not refused' }

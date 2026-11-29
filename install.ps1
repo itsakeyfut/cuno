@@ -6,7 +6,8 @@
 # See docs/en/specs/distribution.md, "The PowerShell one-liner". Runs on
 # Windows PowerShell 5.1 and later.
 param(
-    # The version to install, x.y.z. The latest release when not given.
+    # The version to install, x.y.z or a release candidate x.y.z-rc.n. The
+    # latest release when not given, which is never a candidate.
     [string]$Version = '',
     # Where releases are fetched from: a company mirror, or a test's files.
     [string]$Releases = 'https://github.com/itsakeyfut/cuno/releases'
@@ -180,8 +181,8 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         $ver = $Version
         if ($ver -eq '') {
             $ver = Get-LatestVersion
-        } elseif ($ver -notmatch '^\d+\.\d+\.\d+$') {
-            throw "-Version must be x.y.z: $ver"
+        } elseif ($ver -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$') {
+            throw "-Version must be x.y.z or x.y.z-rc.n: $ver"
         }
         $tmp = Join-Path ([IO.Path]::GetTempPath()) "cuno-install-$PID-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $tmp | Out-Null
