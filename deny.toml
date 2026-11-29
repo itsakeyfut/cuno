@@ -11,6 +11,7 @@ all-features = true
 [advisories]
 # Unmaintained and unsound crates are advisories like any other.
 unmaintained = "all"
+unsound = "all"
 yanked = "deny"
 
 [bans]

@@ -97,14 +97,18 @@ jobs:
 
   # Every dependency in Cargo.lock against the RustSec advisories, and only
   # from crates.io, so a pull request that bumps one into a known advisory,
-  # or onto a git source, fails by name (deny.toml). The action runs in a
-  # Linux container; the lockfile is the same on every host.
+  # or onto a git source, fails by name (deny.toml). An advisory published
+  # against an unchanged lockfile fails the next run, whatever it changes.
+  # The action runs in a Linux container; the lockfile is the same on every
+  # host.
   deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          # The graph Cargo.lock commits, never one resolved afresh.
+          arguments: --locked
           command: check advisories bans sources
 
   # Every crate packaged as crates.io would receive it, and built from that
@@ -143,6 +147,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - if: steps.release.outputs.package == 'true'
+        # Not --locked: packaging writes each crate's own lockfile, and the
+        # other jobs already hold the workspace's Cargo.lock to its manifests.
         run: cargo package --workspace
 
   test:
