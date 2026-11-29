@@ -272,6 +272,15 @@ impl Layout {
         self.profile_dir.join(self.executable(bin))
     }
 
+    /// `file` beside the program's executables, in the profile's directory:
+    /// where a DLL goes, so Windows finds it when they start
+    /// (`docs/en/specs/project-layout.md`, "Libraries"). Only a program's
+    /// layout has one.
+    pub fn beside_executables(&self, file: &str) -> PathBuf {
+        assert!(!self.is_test(), "a program's file from a test layout");
+        self.profile_dir.join(file)
+    }
+
     /// The library file `file` (`<name>.lib`, `lib<name>.a`):
     /// `lib/<file>` in the profile's directory, apart from the executables,
     /// whose links can write a `.lib` of their own name

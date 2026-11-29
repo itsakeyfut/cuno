@@ -36,6 +36,18 @@ pub fn static_library_file(kind: CompilerKind, name: &str) -> String {
     }
 }
 
+/// The files of the shared library `name` built with `kind`: the DLL, the
+/// import library and the program database (`docs/en/specs/build.md`,
+/// "Building a library"). GCC writes no PDB; its name is given all the same
+/// and never used.
+pub fn shared_library_files(kind: CompilerKind, name: &str) -> (String, String, String) {
+    let import = match kind {
+        CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => format!("{name}.lib"),
+        CompilerKind::Gcc => format!("lib{name}.dll.a"),
+    };
+    (format!("{name}.dll"), import, format!("{name}.pdb"))
+}
+
 /// The [`archiver`]'s arguments to make `library` from `objects`, in that
 /// order. `ar` adds to an archive that is already there: whoever runs this
 /// removes `library` first.
@@ -110,6 +122,29 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    /// A DLL is `<name>.dll` everywhere; its import library is `<name>.lib`
+    /// for the MSVC ABI and `lib<name>.dll.a` for GCC.
+    ///
+    /// Mutation: give GCC `<name>.lib` or the MSVC ABI `lib<name>.dll.a`;
+    /// this test fails.
+    #[test]
+    fn a_shared_library_is_a_dll_and_its_import_library() {
+        for kind in [
+            CompilerKind::Msvc,
+            CompilerKind::Clang,
+            CompilerKind::ClangCl,
+        ] {
+            assert_eq!(
+                shared_library_files(kind, "m"),
+                ("m.dll".into(), "m.lib".into(), "m.pdb".into())
+            );
+        }
+        assert_eq!(
+            shared_library_files(CompilerKind::Gcc, "m"),
+            ("m.dll".into(), "libm.dll.a".into(), "m.pdb".into())
+        );
     }
 
     /// A driver with no extension names a tool with none.

@@ -399,8 +399,7 @@ choices!(
     LibKind {
         /// A static library, linked into what uses it.
         Static = "static",
-        /// A shared library: a DLL and its import library. Refused when read
-        /// until it is built (#425).
+        /// A shared library: a DLL and its import library.
         Shared = "shared",
         /// Headers alone, with nothing compiled.
         HeaderOnly = "header-only",
@@ -933,11 +932,6 @@ impl Check<'_> {
         let kind = self
             .choice("lib.kind", raw.kind, LibKind::parse, LibKind::ALL)?
             .unwrap_or(LibKind::Static);
-        // Until shared libraries are built (#425): `compile_settings` and
-        // the build's plan in cuno-build treat it as unreachable.
-        if kind == LibKind::Shared {
-            return Err(self.not_yet("lib.kind", "a `shared` library"));
-        }
         let public_headers = match raw.public_headers {
             Some(dirs) => {
                 // Under the root, as written: the root itself would make fmt
@@ -1336,6 +1330,10 @@ mod tests {
             })
         );
         assert_eq!(
+            lib("[lib]\nkind = \"shared\"\n").map(|l| l.kind),
+            Some(LibKind::Shared)
+        );
+        assert_eq!(
             lib("[lib]\npublic-headers = []\n").map(|l| l.public_headers),
             Some(Vec::new())
         );
@@ -1636,11 +1634,6 @@ indent-width = 2
                 "[lib]\nkind = \"dynamic\"\n",
                 5,
                 "not one of static, shared, header-only",
-            ),
-            (
-                "[lib]\nkind = \"shared\"\n",
-                5,
-                "a `shared` library is not available yet",
             ),
             (
                 "[lib]\nsources = [\"lib\"]\n",

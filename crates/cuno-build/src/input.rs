@@ -120,9 +120,9 @@ pub fn compile_settings(
             // The package's own compiles export nothing from a static or
             // header-only library.
             LibKind::Static | LibKind::HeaderOnly => "",
-            // Refused when the manifest is read, until shared libraries
-            // are built (#425).
-            LibKind::Shared => unreachable!("a shared library is not read yet"),
+            // Throughout the package itself: its body is compiled once,
+            // for the DLL and its own executables and tests alike.
+            LibKind::Shared => "__declspec(dllexport)",
         };
         build
             .defines

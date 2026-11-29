@@ -271,7 +271,7 @@ fn perform(
     (output, Vec::new())
 }
 
-/// Runs one step, its output directory made first. A step that cannot
+/// Runs one step, the directories of what it writes made first. A step that cannot
 /// start fails with why on its standard error.
 fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     let failed = |message: String| Output {
@@ -279,25 +279,29 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         stdout: Vec::new(),
         stderr: format!("{message}\n").into_bytes(),
     };
-    if let Some(dir) = step.output.parent()
-        && let Err(e) = std::fs::create_dir_all(dir)
-    {
-        return failed(format!("could not create {}: {e}", dir.display()));
-    }
-    // A match, so a new kind of step has to say whether it starts from no
-    // output. An archive does, on every compiler: `ar` adds to the file that
-    // is there, so a removed source's object would stay in the library
-    // (`docs/en/specs/build.md`, "Building a library"); lib.exe and
-    // llvm-lib rewrite it anyway.
-    match step.kind {
-        StepKind::Archive { .. } => {
-            if let Err(e) = std::fs::remove_file(&step.output)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return failed(format!("could not remove {}: {e}", step.output.display()));
-            }
+    let written = std::iter::once(step.output.as_path()).chain(step.kind.also_writes());
+    for dir in written.filter_map(Path::parent) {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            return failed(format!("could not create {}: {e}", dir.display()));
         }
-        StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => {}
+    }
+    // A match, so a new kind of step has to say what it starts without
+    // (`docs/en/specs/build.md`, "Building a library"). An archive starts
+    // from none, on every compiler: `ar` adds to the file that is there, so a
+    // removed source's object would stay in the library; lib.exe and
+    // llvm-lib rewrite it anyway. A DLL's link starts with no import library:
+    // cl makes none for a DLL that exports nothing, and would leave the last
+    // one there as if it were this one's.
+    let stale = match &step.kind {
+        StepKind::Archive { .. } => Some(step.output.as_path()),
+        StepKind::LinkShared { import, .. } => Some(import.as_path()),
+        StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => None,
+    };
+    if let Some(stale) = stale
+        && let Err(e) = std::fs::remove_file(stale)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return failed(format!("could not remove {}: {e}", stale.display()));
     }
     let output = spawner
         .run(step, env, cwd)
@@ -312,10 +316,24 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
                 return failed(format!("could not write {}: {e}", step.output.display()));
             }
         }
+        // cl and clang-cl make no import library for a DLL that exports
+        // nothing, and say nothing about it (`project-layout.md`,
+        // "Libraries").
+        StepKind::LinkShared {
+            ref lib,
+            ref import,
+        } if output.success && !import.is_file() => {
+            return failed(format!(
+                "{} exports nothing, so no import library was made: mark what it exports with {}",
+                step.output.display(),
+                cuno_manifest::api_macro(lib)
+            ));
+        }
         StepKind::Check { .. }
         | StepKind::Compile { .. }
         | StepKind::Link { .. }
-        | StepKind::Archive { .. } => {}
+        | StepKind::Archive { .. }
+        | StepKind::LinkShared { .. } => {}
     }
     output
 }
@@ -343,7 +361,8 @@ fn without_color(bytes: &[u8]) -> Vec<u8> {
 
 /// `output` without cl.exe's first line, the source's file name, when it is
 /// exactly that line.
-fn without_echo(step: &Step, mut output: Output) -> Output {
+fn without_echo(step: &Step, output: Output) -> Output {
+    let mut output = without_import_notice(step, output);
     let Some(name) = &step.echo else {
         return output;
     };
@@ -358,6 +377,38 @@ fn without_echo(step: &Step, mut output: Output) -> Output {
     if is_echo(first, name) {
         output.stdout.drain(..end);
     }
+    output
+}
+
+/// `output` without the line link.exe prints on every DLL it links, that it
+/// made the import library and its `.exp`: the build's own bookkeeping,
+/// shown in the console's language. Known by the two file names in it,
+/// which are ASCII as package names are; only from a link that succeeded.
+fn without_import_notice(step: &Step, mut output: Output) -> Output {
+    let StepKind::LinkShared { import, .. } = &step.kind else {
+        return output;
+    };
+    let (Some(lib), Some(exp)) = (
+        import.file_name().map(|n| n.to_string_lossy().into_owned()),
+        import
+            .with_extension("exp")
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned()),
+    ) else {
+        return output;
+    };
+    if !output.success {
+        return output;
+    }
+    let holds = |line: &[u8], name: &str| line.windows(name.len()).any(|w| w == name.as_bytes());
+    let kept: Vec<u8> = output
+        .stdout
+        .split_inclusive(|&b| b == b'\n')
+        .filter(|line| !(holds(line, &lib) && holds(line, &exp)))
+        .flatten()
+        .copied()
+        .collect();
+    output.stdout = kept;
     output
 }
 
@@ -384,6 +435,50 @@ fn is_echo(line: &[u8], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// link.exe's line on the import library and `.exp` of a DLL it linked
+    /// is not shown, in any language; other lines are, and nothing is
+    /// hidden from a link that failed or from another kind of step.
+    ///
+    /// Mutation: hide nothing, hide every line, or hide it from a failed
+    /// link; this test fails.
+    #[test]
+    fn the_import_library_notice_is_not_shown() {
+        let step = |kind| Step {
+            kind,
+            program: PathBuf::from("cl"),
+            args: Vec::new(),
+            output: PathBuf::from("t/app.dll"),
+            after: Vec::new(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            dependency: Vec::new(),
+        };
+        let shared = step(StepKind::LinkShared {
+            lib: "app".into(),
+            import: PathBuf::from("t/lib/app.lib"),
+        });
+        let printed = "   Creating library t\\lib\\app.lib and object t\\lib\\app.exp\r\nLINK : warning LNK4000: kept\r\n";
+        let output = |success| Output {
+            success,
+            stdout: printed.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(
+            without_echo(&shared, output(true)).stdout,
+            b"LINK : warning LNK4000: kept\r\n"
+        );
+        assert_eq!(
+            without_echo(&shared, output(false)).stdout,
+            printed.as_bytes()
+        );
+        let link = step(StepKind::Link { bin: "app".into() });
+        assert_eq!(without_echo(&link, output(true)).stdout, printed.as_bytes());
+    }
 
     /// Color escapes are removed and everything else is kept, an escape at
     /// the very end included.

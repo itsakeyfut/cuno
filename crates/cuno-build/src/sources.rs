@@ -480,14 +480,16 @@ pub fn classify(
             source: shown(&root, &first.path),
         });
     }
-    // An archive of nothing is not made by lib.exe or llvm-lib and is made
-    // empty by `ar`, each reported as success (`project-layout.md`,
-    // "Libraries").
+    // A library of nothing: lib.exe and llvm-lib make no archive, `ar` an
+    // empty one, and cl makes no import library, each reported as success
+    // (`project-layout.md`, "Libraries").
     if let Some(lib) = &manifest.lib
-        && lib.kind == LibKind::Static
+        && matches!(lib.kind, LibKind::Static | LibKind::Shared)
         && body.is_empty()
     {
-        return Err(BuildError::EmptyStaticBody);
+        return Err(BuildError::EmptyBody {
+            kind: lib.kind.as_str(),
+        });
     }
     Ok(Sources {
         bins,
@@ -1123,7 +1125,7 @@ path = \"tools/b.cpp\"
     /// are not the body.
     ///
     /// Mutation: refuse `[lib]` with no executable, accept an empty static
-    /// body, accept a header-only body, or name the last source; this test
+    /// or shared body, accept a header-only body, or name the last source; this test
     /// fails.
     #[test]
     fn a_library_needs_no_executable_and_header_only_has_no_body() {
@@ -1139,6 +1141,10 @@ path = \"tools/b.cpp\"
             .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e)))
         };
         assert_eq!(classified("[lib]\n", &["src/util.cpp"]), Ok(1));
+        assert_eq!(
+            classified("[lib]\nkind = \"shared\"\n", &["src/main.cpp"]).map_err(|e| e.0),
+            Err("[lib] kind is \"shared\", but the package body has no source".to_owned())
+        );
         assert_eq!(
             classified("[lib]\n", &["src/main.cpp", "tests/t.cpp", "src/x.h"]),
             Err((
@@ -1517,7 +1523,7 @@ path = \"tools/b.cpp\"
             BuildError::HeaderOnlyBody {
                 source: "src/a.cpp".into(),
             },
-            BuildError::EmptyStaticBody,
+            BuildError::EmptyBody { kind: "shared" },
         ] {
             assert_eq!(error.exit_class(), ExitClass::Setup, "{error}");
         }

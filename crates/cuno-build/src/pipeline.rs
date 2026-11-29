@@ -18,7 +18,7 @@ use cuno_toolchain::select::Selected;
 use crate::BuildError;
 use crate::compdb;
 use crate::exec::{self, Event, Spawner};
-use crate::graph::{self, Graph, Plan, Products, Purpose, Step, StepKind};
+use crate::graph::{self, Graph, Library, Plan, Products, Purpose, Step, StepKind};
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
 use crate::sources::{self, Bin, Sources};
@@ -87,7 +87,9 @@ fn compile_commands(
         // cannot be left out of what lint analyses unnoticed.
         let source = match &step.kind {
             StepKind::Compile { source } | StepKind::Check { source } => source,
-            StepKind::Link { .. } | StepKind::Archive { .. } => continue,
+            StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
+                continue;
+            }
         };
         if !described.contains(source) {
             described.push(source.clone());
@@ -313,11 +315,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // (`project-layout.md`, "Libraries"). A match, so a new kind has to say
     // what it makes.
     let library = manifest.lib.as_ref().and_then(|lib| match lib.kind {
-        LibKind::Static => Some(package.as_str()),
+        LibKind::Static => Some(Library::Static(package)),
+        LibKind::Shared => Some(Library::Shared(package)),
         LibKind::HeaderOnly => None,
-        // Refused when the manifest is read, until shared libraries are
-        // built (#425).
-        LibKind::Shared => unreachable!("a shared library is not read yet"),
     });
     let program_products = Products::Programs { mode, library };
     let runtime = bundled.join("cuno").join("test_main.c");
@@ -513,7 +513,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             .is_some_and(|&i| match graph.steps[i].kind {
                 // Making a library is the library's link: its failure reads
                 // "could not link".
-                StepKind::Link { .. } | StepKind::Archive { .. } => true,
+                StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
+                    true
+                }
                 StepKind::Compile { .. } | StepKind::Check { .. } => false,
             });
         return Err(BuildError::Failed {

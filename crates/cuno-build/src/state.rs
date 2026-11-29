@@ -134,7 +134,10 @@ impl Records {
                 known.entry(path.clone()).or_insert(*stamp);
             }
         }
-        if record.command != self.command(step) || !step.output.is_file() {
+        if record.command != self.command(step)
+            || !step.output.is_file()
+            || step.kind.also_writes().is_some_and(|f| !f.is_file())
+        {
             return false;
         }
         let mut moved = false;
@@ -331,7 +334,7 @@ impl Records {
         match step.kind {
             // An archive searches nothing: it reads only the objects it
             // waits for.
-            StepKind::Link { .. } | StepKind::Archive { .. } => {
+            StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
                 for dir in &step.searched {
                     for name in &step.looked_for {
                         let candidate = dir.join(name);

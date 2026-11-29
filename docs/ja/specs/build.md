@@ -106,15 +106,17 @@
 |---|---|---|---|---|
 | `static` を作るツール | cl と同じディレクトリの `lib.exe`（`/NOLOGO /OUT:<ファイル>`） | clang-cl と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`） | clang と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`） | GCC と同じディレクトリの `ar`（`rcs <ファイル>`） |
 | `static` のファイル | `<名前>.lib` | `<名前>.lib` | `<名前>.lib` | `lib<名前>.a` |
-| `shared` のリンク | リンクと同じドライバに `/LD`、`/link /IMPLIB:<import>` | リンクと同じドライバに `/LD`、`/link /IMPLIB:<import>` | `-shared -Wl,/implib:<import>` | `-shared -Wl,--out-implib,<import>` |
-| `shared` のファイル | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `lib<名前>.dll.a` |
+| `shared` のリンク | リンクと同じドライバに `/LD`、`/Fe:<dll>`、`/link /IMPLIB:<import>`（`debug-info` では `/PDB:<pdb>` も） | リンクと同じドライバに `/LD`、`/Fe:<dll>`、`/link /IMPLIB:<import>`（`debug-info` では `/PDB:<pdb>` も） | `-shared`、`-o <dll>`、`-Xlinker /implib:<import>`（`debug-info` では `-Xlinker /pdb:<pdb>` も） | `-shared`、`-o <dll>`、`-Xlinker --out-implib -Xlinker <import>` |
+| `shared` のファイル | `<名前>.dll` と import `<名前>.lib`、`<名前>.pdb` | `<名前>.dll` と import `<名前>.lib`、`<名前>.pdb` | `<名前>.dll` と import `<名前>.lib`、`<名前>.pdb` | `<名前>.dll` と import `lib<名前>.dll.a` |
 | `<NAME>_API`（`shared` の公開） | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
 | `<NAME>_API`（`static`、`header-only`） | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
 - 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
-- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` は使わない。
-- ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルを消してから作る。
-  - 理由: `ar` は既にあるファイルに書き足すので、消したソースのオブジェクトがライブラリに残る。
+- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` と、下の「リンク」の「実行ファイルの import ライブラリ」の行は使わない。
+- ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルと、`shared` の import ライブラリを消してから作る。`shared` は、DLL と import ライブラリのどちらかがなければ作り直す。
+  - 理由: `ar` は既にあるファイルに書き足すので、消したソースのオブジェクトがライブラリに残る。cl は何も公開しない DLL には import ライブラリを作らないので、前のものが残ると、それを今の DLL のものと取り違える。
+- パスを含む引数は、GNU 形式のドライバには `-Wl,` ではなく `-Xlinker` で渡す（`-Wl,` はコンマで分ける）。
+- link.exe は DLL をリンクするたびに、import ライブラリと `.exp` を作ったことを、コンソールの言語で 1 行表示する。リンクが成功したときは、この行を表示しない（両方のファイル名を含む行として見分ける）。cuno の作業の記録で、利用者のコードのことではないため。
 - ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
 - `lto = true` でも、同じツールと引数で作る（MSVC・clang-cl・clang・GCC で、LTO のオブジェクトからライブラリを作り、それをリンクした実行ファイルが動くことを確認した）。
   - GCC で `gcc-ar` でなく `ar` で足りるのは、LTO のオブジェクトに `-ffat-lto-objects` で通常のコードも入れているため（上の「コンパイル」の `lto`）。
@@ -133,6 +135,7 @@
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
 | `subsystem = "console"` | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:CONSOLE` | `-Wl,/subsystem:console` | `-mconsole` |
+| 実行ファイルの import ライブラリ（`subsystem` の引数の直後） | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | なし（`ld` は求められなければ作らない） |
 | `subsystem = "windows"` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | なし（コンパイルで指定） | なし（コンパイルで指定） | なし（コンパイルで指定） | どちらも C では `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`、C++ では `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic`（GCC 14 以上は `-lstdc++` の前に `-lstdc++exp`） |
 | `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |
@@ -250,7 +253,7 @@ C/C++ のコンパイル以外の処理（シェーダのコンパイル、コ�
     - 2 つのテスト実行ファイルが同じ名前になる場合（`tests/foo.c` と `tests/foo.cpp`、パッケージ名 `tests-foo` と `tests/foo.cpp` など）はエラー（終了コード 3）にして、両方のファイルを示す（`` error: two test executables are named `tests-foo`: src/ and tests/foo.cpp ``。ソース内テストは `src/` と示す）。比べ方は実行ファイル名の重複（[project-layout.md](project-layout.md)）と同じく、Windows では大文字と小文字を区別しない。
       - 理由: 同じ名前のまま作ると、一方のリンクがもう一方を上書きし、そのテストが実行されないまま成功と報告されるため。
   - 中間ファイル（オブジェクト等）: `target/<プロファイル名>/obj/<パッケージ名>/`。出力先を複数プロジェクトで共有しても衝突しないようにする。
-  - ライブラリ（`[lib]`）: `target/<プロファイル名>/lib/`（[project-layout.md](project-layout.md#ライブラリ)。名前は上の「ライブラリの作成」）。
+  - ライブラリ（`[lib]`）: `target/<プロファイル名>/lib/`。DLL だけは `target/<プロファイル名>/`（[project-layout.md](project-layout.md#ライブラリ)。名前は上の「ライブラリの作成」）。
   - 出力先の中で、ソースやテストの名前から cuno が作るファイルとディレクトリの名前（オブジェクト、テスト実行ファイルなど）は、ASCII でない文字を、UTF-8 のバイトごとに `%` と 16 進の大文字 2 桁で書く（`日本語.c` は `%E6%97%A5%E6%9C%AC%E8%AA%9E.c.obj`）。`%` 自身も `%25` と書く。Unicode として読めない名前（対にならないサロゲートを含む名前）は、ASCII でない UTF-16 の単位と `%` を、`%u` と 16 進の大文字 4 桁で書く。どのコンパイラでも同じ。
     - 理由: MinGW の GCC のアセンブラとリンカは、ASCII でないパスを開けない（[toolchain.md](toolchain.md#mingwgcc)）。`%` も書き換えるので、2 つの名前が同じ名前になることはない。
 - `cuno clean`（指定なし）は、cargo と同じく出力先全体を削除する。

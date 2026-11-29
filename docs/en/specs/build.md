@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob eeaeca6e71b2a6566de984e7e7ff6352505126f0 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 79a19b038024acaa1399304cded386e117405d8b -->
 
 # Build
 
@@ -108,15 +108,17 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 |---|---|---|---|---|
 | Tool that makes `static` | `lib.exe` in the same directory as cl (`/NOLOGO /OUT:<file>`) | `llvm-lib` in the same directory as clang-cl (`/OUT:<file>`) | `llvm-lib` in the same directory as clang (`/OUT:<file>`) | `ar` in the same directory as GCC (`rcs <file>`) |
 | `static` file | `<name>.lib` | `<name>.lib` | `<name>.lib` | `lib<name>.a` |
-| `shared` link | `/LD` and `/link /IMPLIB:<import>` to the same driver as for linking | `/LD` and `/link /IMPLIB:<import>` to the same driver as for linking | `-shared -Wl,/implib:<import>` | `-shared -Wl,--out-implib,<import>` |
-| `shared` files | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `lib<name>.dll.a` |
+| `shared` link | `/LD`, `/Fe:<dll>` and `/link /IMPLIB:<import>` to the same driver as for linking (with `debug-info`, also `/PDB:<pdb>`) | `/LD`, `/Fe:<dll>` and `/link /IMPLIB:<import>` to the same driver as for linking (with `debug-info`, also `/PDB:<pdb>`) | `-shared`, `-o <dll>`, `-Xlinker /implib:<import>` (with `debug-info`, also `-Xlinker /pdb:<pdb>`) | `-shared`, `-o <dll>`, `-Xlinker --out-implib -Xlinker <import>` |
+| `shared` files | `<name>.dll`, the import library `<name>.lib`, and `<name>.pdb` | `<name>.dll`, the import library `<name>.lib`, and `<name>.pdb` | `<name>.dll`, the import library `<name>.lib`, and `<name>.pdb` | `<name>.dll` and the import library `lib<name>.dll.a` |
 | `<NAME>_API` (exported from `shared`) | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
 | `<NAME>_API` (`static`, `header-only`) | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
 - Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
-- Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). `subsystem` is not used.
-- The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file is removed first.
-  - Rationale: `ar` adds to a file that already exists, so the objects of a removed source would stay in the library.
+- Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). Neither `subsystem` nor the "An executable's import library" row of "Linking" below is used.
+- The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file, and a `shared` library's import library, are removed first. A `shared` library is made again when either the DLL or the import library is missing.
+  - Rationale: `ar` adds to a file that already exists, so the objects of a removed source would stay in the library. cl makes no import library for a DLL that exports nothing, so a previous one left there would be taken for this DLL's.
+- Arguments that carry a path go to the GNU-style drivers with `-Xlinker`, not `-Wl,` (`-Wl,` splits at commas).
+- link.exe reports, on every DLL it links, that it made the import library and the `.exp`, in one line in the console's language. When the link succeeds, that line is not shown (it is told by holding both file names): it records cuno's own bookkeeping, not anything about the user's code.
 - The tool used is the one in the same directory as the selected compiler's driver. When it is not there, the step fails and names the program it could not run (as any other step does).
 - With `lto = true` the library is made with the same tool and arguments (checked with MSVC, clang-cl, clang and GCC: a library made from LTO objects, and an executable linked with it that runs).
   - With GCC, `ar` suffices rather than `gcc-ar` because the LTO objects also hold ordinary code through `-ffat-lto-objects` (`lto` in "Compiling" above).
@@ -135,6 +137,7 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
 | `subsystem = "console"` | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:CONSOLE` | `-Wl,/subsystem:console` | `-mconsole` |
+| An executable's import library (right after the `subsystem` arguments) | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | None (`ld` makes one only when asked) |
 | `subsystem = "windows"` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | None (given when compiling) | None (given when compiling) | None (given when compiling) | Both: for C, `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`; for C++, `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic` (from GCC 14, `-lstdc++exp` before `-lstdc++`) |
 | `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |
@@ -252,7 +255,7 @@ Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write
     - When two test executables would have the same name (`tests/foo.c` and `tests/foo.cpp`, or a package named `tests-foo` and `tests/foo.cpp`, etc.), it is an error (exit code 3) that names both files (`` error: two test executables are named `tests-foo`: src/ and tests/foo.cpp ``; in-source tests are shown as `src/`). Names are compared the same way as for duplicate executable names ([project-layout.md](project-layout.md)): case-insensitively on Windows.
       - Reason: building them under the same name would let one link overwrite the other, and that test would never run while the run is still reported as a success.
   - Intermediate files (objects, etc.): `target/<profile name>/obj/<package name>/`. Prevents collisions when multiple projects share the output directory.
-  - Libraries (`[lib]`): `target/<profile name>/lib/` ([project-layout.md](project-layout.md#libraries); for their names, see "Building a library" above).
+  - Libraries (`[lib]`): `target/<profile name>/lib/`; the DLL alone in `target/<profile name>/` ([project-layout.md](project-layout.md#libraries); for their names, see "Building a library" above).
   - Within the output directory, the names of the files and directories that cuno makes from the names of sources and tests (objects, test executables, etc.) have each character that is not ASCII written as `%` followed by two uppercase hexadecimal digits for each of its UTF-8 bytes (`日本語.c` becomes `%E6%97%A5%E6%9C%AC%E8%AA%9E.c.obj`). `%` itself is also written as `%25`. A name that cannot be read as Unicode (one holding an unpaired surrogate) has each UTF-16 unit that is not ASCII, and `%`, written as `%u` followed by four uppercase hexadecimal digits. This is the same for every compiler.
     - Rationale: MinGW's GCC assembler and linker cannot open paths that are not ASCII ([toolchain.md](toolchain.md#mingw-gcc)). Because `%` is rewritten too, two different names never become the same name.
 - `cuno clean` (with no arguments) deletes the entire output directory, as in Cargo.
