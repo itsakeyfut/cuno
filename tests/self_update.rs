@@ -58,7 +58,7 @@ fn a_cargo_installed_cuno_is_pointed_to_cargo() {
     run.assert(
         3,
         "",
-        "error: cuno was installed by cargo install, so cargo updates it\nhelp: run cargo install cuno\n",
+        "error: cuno was installed by cargo install, so cargo updates it\nhelp: run cargo install --locked cuno\n",
     );
 }
 

@@ -200,7 +200,7 @@ impl CunoError for SelfError {
 
     fn help(&self) -> Option<String> {
         match self {
-            SelfError::Cargo => Some("run cargo install cuno".to_owned()),
+            SelfError::Cargo => Some("run cargo install --locked cuno".to_owned()),
             SelfError::NotInstaller { .. } => Some(format!("install cuno with: {INSTALL_COMMAND}")),
             SelfError::NoCurl { .. } => Some(
                 "curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL"
@@ -238,7 +238,7 @@ mod tests {
     fn refusals_say_what_to_run_instead() {
         assert_eq!(
             SelfError::Cargo.help().as_deref(),
-            Some("run cargo install cuno")
+            Some("run cargo install --locked cuno")
         );
         let other = SelfError::NotInstaller {
             exe: PathBuf::from(r"C:\tools\cuno.exe"),
