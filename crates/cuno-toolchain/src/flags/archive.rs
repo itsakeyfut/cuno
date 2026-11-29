@@ -37,18 +37,15 @@ pub fn static_library_file(kind: CompilerKind, name: &str) -> String {
 }
 
 /// The [`archiver`]'s arguments to make `library` from `objects`, in that
-/// order. `ar` adds to an archive that is already there, so the build
-/// removes the old one before this runs.
+/// order. `ar` adds to an archive that is already there: whoever runs this
+/// removes `library` first.
 pub fn archive_args(kind: CompilerKind, objects: &[PathBuf], library: &Path) -> Vec<OsString> {
+    let mut out = OsString::from("/OUT:");
+    out.push(library);
     let mut args: Vec<OsString> = match kind {
-        CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
-            let mut out = OsString::from("/OUT:");
-            out.push(library);
-            match kind {
-                CompilerKind::Msvc => vec!["/NOLOGO".into(), out],
-                CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::Gcc => vec![out],
-            }
-        }
+        // lib.exe prints its banner unless told not to; llvm-lib prints none.
+        CompilerKind::Msvc => vec!["/NOLOGO".into(), out],
+        CompilerKind::Clang | CompilerKind::ClangCl => vec![out],
         CompilerKind::Gcc => vec!["rcs".into(), library.into()],
     };
     args.extend(objects.iter().map(OsString::from));
@@ -62,7 +59,9 @@ mod tests {
     /// Each compiler's tool, file name and arguments, as the table in
     /// build.md, "Building a library", gives them.
     ///
-    /// Mutation: give clang `lib.exe`, or GCC `<name>.lib`; this test fails.
+    /// Mutation: give clang `lib.exe` or GCC `<name>.lib`, give llvm-lib
+    /// `/NOLOGO` or lib.exe none, or put the objects before the output; this
+    /// test fails.
     #[test]
     fn each_compiler_archives_with_the_tool_beside_it() {
         let objects = [PathBuf::from("a.obj"), PathBuf::from("b.obj")];
@@ -113,12 +112,14 @@ mod tests {
         }
     }
 
-    /// A driver with no extension, as off Windows, names a tool with none.
+    /// A driver with no extension names a tool with none.
+    ///
+    /// Mutation: always add `.exe`; this test fails.
     #[test]
     fn a_driver_without_an_extension_names_a_tool_without_one() {
         assert_eq!(
-            archiver(CompilerKind::Clang, Path::new("/usr/bin/clang")),
-            Path::new("/usr/bin/llvm-lib")
+            archiver(CompilerKind::Gcc, Path::new("/usr/bin/gcc")),
+            Path::new("/usr/bin/ar")
         );
     }
 }

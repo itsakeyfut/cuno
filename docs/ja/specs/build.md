@@ -111,6 +111,7 @@
 | `<NAME>_API`（`shared` の公開） | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
 | `<NAME>_API`（`static`、`header-only`） | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
+- 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
 - `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` は使わない。
 - ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルを消してから作る。
   - 理由: `ar` は既にあるファイルに書き足すので、消したソースのオブジェクトがライブラリに残る。
@@ -119,7 +120,6 @@
   - GCC で `gcc-ar` でなく `ar` で足りるのは、LTO のオブジェクトに `-ffat-lto-objects` で通常のコードも入れているため（上の「コンパイル」の `lto`）。
 - オブジェクトは、パッケージ本体のソースのパスの順に渡す。
 - `<NAME>_API` の定義は、`defines` の後に置く。
-- 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
 
 ### リンク
 

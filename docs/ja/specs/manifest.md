@@ -316,7 +316,7 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 | 項目 | 既定値 | 説明 |
 |---|---|---|
 | `kind` | `"static"` | ライブラリの種類 |
-| `public-headers` | `["include"]` | 公開ヘッダのディレクトリ。パッケージのルートからの相対パス |
+| `public-headers` | `["include"]` | 公開ヘッダのディレクトリ。パッケージのルートの下を、ルートからの相対パスで書く（[project-layout.md](project-layout.md#ライブラリ)） |
 | `sources` | `["src"]` | ソースのディレクトリ。書くとエラー（まだ対応していない） |
 
 `kind` の値:

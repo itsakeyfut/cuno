@@ -393,7 +393,8 @@ choices!(
     LibKind {
         /// A static library, linked into what uses it.
         Static = "static",
-        /// A shared library: a DLL and its import library.
+        /// A shared library: a DLL and its import library. Refused when read
+        /// until it is built (#425).
         Shared = "shared",
         /// Headers alone, with nothing compiled.
         HeaderOnly = "header-only",
@@ -543,6 +544,7 @@ struct RawBin {
 struct RawLib {
     kind: Option<String>,
     public_headers: Option<Vec<PathBuf>>,
+    // Read only to be refused as not yet available.
     sources: Option<toml::Value>,
 }
 
@@ -798,6 +800,41 @@ impl Check<'_> {
             .transpose()?;
 
         let lib = raw.lib.map(|lib| self.lib(lib)).transpose()?;
+        // cuno defines a library's macro itself; a second definition gives
+        // each compiler a different result (`docs/en/specs/project-layout.md`,
+        // "Libraries").
+        if lib.is_some() {
+            let api = package.api_macro();
+            let tables = std::iter::once(("build".to_owned(), &build))
+                .chain(
+                    platform
+                        .iter()
+                        .map(|(os, t)| (format!("platform.{}.build", os.as_str()), t)),
+                )
+                .chain(
+                    profile_build
+                        .iter()
+                        .map(|(p, t)| (format!("profile.{}.build", p.as_str()), t)),
+                );
+            for (table, build) in tables {
+                let defined = build
+                    .defines
+                    .iter()
+                    .flatten()
+                    .any(|d| d.split_once('=').map_or(d.as_str(), |(name, _)| name) == api);
+                if defined {
+                    let path = format!("{table}.defines");
+                    return Err(self.doc.error(
+                        &path,
+                        format!(
+                            "`{path}` in {} defines {api}, which cuno defines for `[lib]`",
+                            self.doc.file.display()
+                        ),
+                        Some(format!("remove {api} from `{path}`")),
+                    ));
+                }
+            }
+        }
 
         let test = match raw.test.and_then(|t| t.framework) {
             None => Test::default(),
@@ -890,13 +927,38 @@ impl Check<'_> {
         let kind = self
             .choice("lib.kind", raw.kind, LibKind::parse, LibKind::ALL)?
             .unwrap_or(LibKind::Static);
+        // Until shared libraries are built (#425): `compile_settings` and
+        // the build's plan in cuno-build treat it as unreachable.
         if kind == LibKind::Shared {
             return Err(self.not_yet("lib.kind", "a `shared` library"));
         }
         let public_headers = match raw.public_headers {
-            Some(dirs) => self
-                .paths("lib.public-headers", Some(dirs))?
-                .unwrap_or_default(),
+            Some(dirs) => {
+                // Under the root, as written: the root itself would make fmt
+                // rewrite `vendor/`, and a directory outside it would not
+                // reach a package that fetches this one
+                // (`docs/en/specs/project-layout.md`, "Libraries").
+                let root = cuno_core::paths::lexical(self.root);
+                if let Some(dir) = dirs.iter().find(|dir| {
+                    let path = cuno_core::paths::lexical(&self.root.join(dir));
+                    dir.is_absolute() || dir.has_root() || path == root || !path.starts_with(&root)
+                }) {
+                    return Err(self.doc.error(
+                        "lib.public-headers",
+                        format!(
+                            "`lib.public-headers` names \"{}\" in {}, which is not a directory under the package",
+                            dir.display(),
+                            self.doc.file.display()
+                        ),
+                        Some(
+                            "name a directory under the package, relative to it, such as \"include\""
+                                .to_owned(),
+                        ),
+                    ));
+                }
+                self.paths("lib.public-headers", Some(dirs))?
+                    .unwrap_or_default()
+            }
             None => vec![self.root.join(PUBLIC_HEADERS)],
         };
         Ok(Lib {
@@ -1250,8 +1312,12 @@ mod tests {
     /// headers; `public-headers` is resolved against the root, in the order
     /// written; no `[lib]` is no library.
     ///
-    /// Mutation: default `kind` to `header-only`, or leave `public-headers`
-    /// as written; this test fails.
+    /// An empty `public-headers` is none; `[lib]` is what reserves the
+    /// macro.
+    ///
+    /// Mutation: default `kind` to `header-only`, leave `public-headers` as
+    /// written, read `[]` as the default, or refuse the macro without
+    /// `[lib]`; this test fails.
     #[test]
     fn lib_reads_its_kind_and_public_headers() {
         let lib = |rest: &str| read(&with(rest)).unwrap().value.lib;
@@ -1264,10 +1330,16 @@ mod tests {
             })
         );
         assert_eq!(
-            lib("[lib]\nkind = \"header-only\"\npublic-headers = [\"b\", \"a\"]\n"),
+            lib("[lib]\npublic-headers = []\n").map(|l| l.public_headers),
+            Some(Vec::new())
+        );
+        // Without `[lib]`, the macro is anyone's to define.
+        assert!(read(&with("[build]\ndefines = [\"APP_API\"]\n")).is_ok());
+        assert_eq!(
+            lib("[lib]\nkind = \"header-only\"\npublic-headers = [\"b\", \"a/../c\"]\n"),
             Some(Lib {
                 kind: LibKind::HeaderOnly,
-                public_headers: vec![root().join("b"), root().join("a")],
+                public_headers: vec![root().join("b"), root().join("a/../c")],
             })
         );
     }
@@ -1568,6 +1640,41 @@ indent-width = 2
                 "[lib]\nsources = [\"lib\"]\n",
                 5,
                 "`[lib] sources` is not available yet",
+            ),
+            (
+                "[lib]\npublic-headers = [\".\"]\n",
+                5,
+                "names \".\" in Cuno.toml, which is not a directory under the package",
+            ),
+            (
+                "[lib]\npublic-headers = [\"include\", \"../x\"]\n",
+                5,
+                "names \"../x\"",
+            ),
+            (
+                "[lib]\npublic-headers = [\"C:/p/include\"]\n",
+                5,
+                "names \"C:/p/include\"",
+            ),
+            (
+                "[lib]\npublic-headers = [\"a/../..\"]\n",
+                5,
+                "names \"a/../..\"",
+            ),
+            (
+                "[lib]\n\n[build]\ndefines = [\"APP_API=1\"]\n",
+                7,
+                "`build.defines` in Cuno.toml defines APP_API, which cuno defines for `[lib]`",
+            ),
+            (
+                "[lib]\n\n[platform.windows.build]\ndefines = [\"APP_API\"]\n",
+                7,
+                "`platform.windows.build.defines` in Cuno.toml defines APP_API",
+            ),
+            (
+                "[lib]\n\n[profile.release.build]\ndefines = [\"X\", \"APP_API=\"]\n",
+                7,
+                "`profile.release.build.defines` in Cuno.toml defines APP_API",
             ),
             (
                 "[dependencies]\nfmt = \"10\"\n",
@@ -1981,6 +2088,14 @@ indent-width = 2
             (
                 with("[lib]\nsources = [\"lib\"]\n"),
                 "remove `lib.sources`; it comes in a later release",
+            ),
+            (
+                with("[lib]\npublic-headers = [\".\"]\n"),
+                "name a directory under the package, relative to it, such as \"include\"",
+            ),
+            (
+                with("[lib]\n\n[build]\ndefines = [\"APP_API\"]\n"),
+                "remove APP_API from `build.defines`",
             ),
             (
                 with("[toolchain.version]\nclang = \"17\"\n"),

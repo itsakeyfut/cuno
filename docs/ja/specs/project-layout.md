@@ -131,14 +131,20 @@ sources = ["Private"]
 - 同じパッケージの実行ファイルとテストは、ライブラリではなく、今までどおり本体のオブジェクトを直接リンクする（上の「リンクの規則」は変わらない）。ライブラリは、それに依存する別のパッケージのために作る。
   - 理由: 静的ライブラリからリンクすると、どこからも参照されないオブジェクト（静的初期化で自分を登録するコード、ソース内テストなど）をリンカが捨て、エラーも出さずに動かなくなる。
 - 公開ヘッダのディレクトリ（既定は `include/`、`[lib] public-headers` で変えられる。書いた順）は、パッケージ自身のコンパイルのインクルードパスに、`src/` の次に加える。`include-dirs` と同じく、ないディレクトリはそのまま渡す。依存する側には、これらのディレクトリだけを渡す（`src/` は渡さない）。公開ヘッダは `cuno fmt` / `cuno lint` の対象にもなる（[パッケージのコードの置き場](#パッケージのコードの置き場)）。
+  - `public-headers` には、パッケージのルートの下のディレクトリを、ルートからの相対パスで書く。書いたとおりのパスの `.` と `..` を解いた結果が、ルートそのもの（`.`、`""`、`include/..` など）、ルートの外（`../x`、`a/../..` など）、絶対パスなら、`Cuno.toml` を読むときにエラー（終了コード 3）。``error: `lib.public-headers` names "<パス>" in Cuno.toml, which is not a directory under the package`` と `help: name a directory under the package, relative to it, such as "include"`。リンクはたどらない。`[]` は公開ヘッダなし。
+    - 理由: ルートを書くと `cuno fmt` / `cuno lint` が `vendor/` などまで対象にし、ほかの人のコードを書き換える。ルートの外のディレクトリは、依存として取得した側には届かない。
 - `kind = "header-only"` のときは、本体のソース（[エントリファイルとパッケージ本体](#エントリファイルとパッケージ本体)で本体に入る `.c` / `.cpp` / `.cc` / `.cxx`。エントリファイルと `tests/` のソースは含めない）があればエラー（終了コード 3）。パスの順で最初の 1 つを示し、``error: [lib] kind is "header-only", but <ファイル> is a source of the package body`` と `help: make the library "static", or move the file out of src/`。
   - 理由: ヘッダだけのライブラリに依存する側には、ソースは届かない。自分のビルドでは動くのに、依存する側では未解決のシンボルになる。
+- `kind = "static"` のときは、本体のソース（上と同じ範囲）が 1 つもなければ、ソースを集める時点でエラー（終了コード 3）。`[lib]` だけを書いたパッケージは `static` なので、これに当たる。``error: [lib] kind is "static", but the package body has no source`` と `help: add a source to src/, or make the library "header-only"`。
+  - 理由: ソースのないライブラリは、コンパイラによって作られなかったり（MSVC・clang-cl・clang）、空のファイルになったり（GCC）し、どちらも成功と報告される。依存する側で初めて壊れる。
 - ライブラリの成果物（静的ライブラリ、DLL とその import ライブラリ、リンクが一緒に作る `.pdb` / `.exp`）は、出力先のプロファイルのディレクトリの `lib/` に置く（[build.md](build.md#出力先ディレクトリ)）。どのコンパイラでも同じ。
   - 理由: 実行ファイルのリンクも、実行ファイルと同じ名前の `.lib` を作ることがある。既定の実行ファイルはパッケージと同じ名前なので、shared の import ライブラリと同じディレクトリに置くと上書きし合う。
 - **公開するシンボル**: `[lib]` のパッケージでは、cuno はそのパッケージのソースと `tests/` のコンパイルのたびに（compile_commands.json と `cuno lint` の解析も同じ）マクロ `<NAME>_API` を定義する。`[lib]` のないパッケージでは定義しない。`<NAME>` はパッケージ名を大文字にし、`-` を `_` にしたもの（`my-lib` なら `MY_LIB_API`）。公開する関数や変数の宣言に付ける（`MY_LIB_API int add(int a, int b);`）。
   - `kind = "shared"` のパッケージ自身のコンパイル（本体、エントリファイル、テスト）では、公開する印（MSVC・clang-cl・clang・GCC とも Windows では `__declspec(dllexport)`。Windows 以外の値はマルチプラットフォーム対応のときに決める）。
   - そのライブラリに依存する側のコンパイルでは、取り込む印（`__declspec(dllimport)`。依存は [dependencies.md](dependencies.md)）。
   - `static` と `header-only` では、どちらでも空。
+  - `[lib]` のパッケージで、`Cuno.toml` のどの `defines`（`[build]`、すべての `[platform.<OS>.build]`、すべての `[profile.<name>.build]`。今のビルドで使わない層も含む）でも、`=` の前の名前が `<NAME>_API` と同じものは、`Cuno.toml` を読むときにエラー（終了コード 3）。``error: `<表>.defines` in Cuno.toml defines <NAME>_API, which cuno defines for `[lib]` `` と `help: remove <NAME>_API from `<表>.defines``。`[build.<compiler>] flags` は調べない（生フラグは利用者の責任）。
+    - 理由: cuno の定義と重なり、MSVC は黙って一方を使い、clang・GCC は警告し、`warnings-as-errors` では失敗する。同じ設定でコンパイラごとに結果が変わる。
   - 理由: Windows の DLL は、印を付けたものしか公開せず、取り込む側にも印が要る。書き方はコンパイラによって違うので、cuno が定義し、利用者は 1 つの名前を書くだけにする（[concept.md](../concept.md) の設計原則 4）。本体は 1 回だけコンパイルして実行ファイルとテストでも共有するので、パッケージ自身の中では値を変えない。
 - `[lib]` だけで実行ファイルのないパッケージでは、実行ファイルがないことはエラーにしない。`cuno build` は本体をコンパイルしてライブラリを作り、`cuno check` は本体を確かめるだけで（ライブラリは作らない。ほかの `check` と同じくリンクしない）、`cuno test` はテストを作って動かす（ライブラリは作らない）。`cuno run` だけは、何もビルドする前に、実行ファイルがないときの既存のエラー（終了コード 3）にする。`[lib]` のないパッケージは今までどおり、実行ファイルがなければエラー。
 

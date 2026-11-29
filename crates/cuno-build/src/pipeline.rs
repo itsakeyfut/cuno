@@ -315,6 +315,8 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let library = manifest.lib.as_ref().and_then(|lib| match lib.kind {
         LibKind::Static => Some(package.as_str()),
         LibKind::HeaderOnly => None,
+        // Refused when the manifest is read, until shared libraries are
+        // built (#425).
         LibKind::Shared => unreachable!("a shared library is not read yet"),
     });
     let program_products = Products::Programs { mode, library };
@@ -509,7 +511,8 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             // A match, so a new kind has to say whether its failure is a
             // link's (`architecture.md`, "Crate layout").
             .is_some_and(|&i| match graph.steps[i].kind {
-                // Making a library is the library's link.
+                // Making a library is the library's link: its failure reads
+                // "could not link".
                 StepKind::Link { .. } | StepKind::Archive { .. } => true,
                 StepKind::Compile { .. } | StepKind::Check { .. } => false,
             });
@@ -586,15 +589,16 @@ fn too_long<'a>(
 
 /// The executable `cuno run` runs: the one `bin` names, compared as `case`
 /// compares the names classification found unique
-/// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one.
+/// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one. A library
+/// with no executable builds, and has nothing to run: that is
+/// [`BuildError::NoExecutable`], naming `default`, the entry file looked
+/// for (`project-layout.md`, "Libraries").
 fn choose<'a>(
     bins: &'a [Bin],
     bin: Option<&str>,
     default: &str,
     case: NameCase,
 ) -> Result<&'a Bin, BuildError> {
-    // A library with no executable builds, and has nothing to run
-    // (`project-layout.md`, "Libraries").
     if bins.is_empty() {
         return Err(BuildError::NoExecutable {
             default: default.to_owned(),

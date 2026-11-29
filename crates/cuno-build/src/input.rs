@@ -111,12 +111,14 @@ pub fn compile_settings(
         lang.default_edition()
     };
     let mut build = manifest.build_settings(target_os(host), CompilerName::from(kind), profile);
-    // After the user's own, so a compile reads cuno's value last; the
-    // package's own compiles export nothing from a static or header-only
-    // library.
+    // Only a project's own `[lib]`: outside a project the defaults have
+    // none. After the user's own defines, which may not name it (the
+    // manifest refuses that).
     let lib = manifest.lib.as_ref().filter(|_| root.is_some());
     if let Some(lib) = lib {
         let value = match lib.kind {
+            // The package's own compiles export nothing from a static or
+            // header-only library.
             LibKind::Static | LibKind::HeaderOnly => "",
             // Refused when the manifest is read, until shared libraries
             // are built (#425).

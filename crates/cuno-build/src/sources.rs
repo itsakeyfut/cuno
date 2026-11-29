@@ -150,8 +150,8 @@ fn code_language(path: &Path, package: Lang) -> Option<Lang> {
 }
 
 /// The files of the package's code at `root`: every C or C++ file under
-/// [`CODE_DIRS`] and a library's public-header directories inside the
-/// project, and directly in the directory of each `[[bin]] path` outside
+/// [`CODE_DIRS`] and a library's public-header directories (which the
+/// manifest holds under the root), and directly in the directory of each `[[bin]] path` outside
 /// them, leaving out `target_dir` and any directory but the root
 /// holding its own `Cuno.toml` (another package), walked as [`classify`]
 /// walks (`docs/en/specs/project-layout.md`, "Where the package's code
@@ -166,14 +166,11 @@ pub fn code_files(
     let root = paths::lexical(root);
     code_dir_is_package(&root, case)?;
     let (root_place, src_place) = (Place::of(&root, case), Place::of(&root.join(SRC_DIR), case));
-    // A public-header directory outside the project is not the package's
-    // to rewrite.
     let public_headers = manifest
         .lib
         .iter()
         .flat_map(|lib| &lib.public_headers)
-        .map(|d| paths::lexical(d))
-        .filter(|d| Place::of(d, case).within(&root_place));
+        .map(|d| paths::lexical(d));
     let dirs: Vec<PathBuf> = CODE_DIRS
         .iter()
         .map(|d| root.join(d))
@@ -482,6 +479,15 @@ pub fn classify(
         return Err(BuildError::HeaderOnlyBody {
             source: shown(&root, &first.path),
         });
+    }
+    // An archive of nothing is not made by lib.exe or llvm-lib and is made
+    // empty by `ar`, each reported as success (`project-layout.md`,
+    // "Libraries").
+    if let Some(lib) = &manifest.lib
+        && lib.kind == LibKind::Static
+        && body.is_empty()
+    {
+        return Err(BuildError::EmptyStaticBody);
     }
     Ok(Sources {
         bins,
@@ -1111,12 +1117,14 @@ path = \"tools/b.cpp\"
         assert!(s.body.is_empty(), "{:?}", s.body);
     }
 
-    /// A `[lib]` with no executable builds; a header-only one with a source
-    /// in its body is refused, naming the first by path, while its entry
-    /// files and tests are not the body.
+    /// A `[lib]` with no executable builds; a static one with no source in
+    /// its body is refused; a header-only one with a source in its body is
+    /// refused, naming the first by path, while its entry files and tests
+    /// are not the body.
     ///
-    /// Mutation: refuse `[lib]` with no executable, accept a header-only
-    /// body, or name the last source; this test fails.
+    /// Mutation: refuse `[lib]` with no executable, accept an empty static
+    /// body, accept a header-only body, or name the last source; this test
+    /// fails.
     #[test]
     fn a_library_needs_no_executable_and_header_only_has_no_body() {
         let classified = |extra: &str, files: &[&str]| {
@@ -1131,6 +1139,13 @@ path = \"tools/b.cpp\"
             .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e)))
         };
         assert_eq!(classified("[lib]\n", &["src/util.cpp"]), Ok(1));
+        assert_eq!(
+            classified("[lib]\n", &["src/main.cpp", "tests/t.cpp", "src/x.h"]),
+            Err((
+                "[lib] kind is \"static\", but the package body has no source".to_owned(),
+                Some("add a source to src/, or make the library \"header-only\"".to_owned())
+            ))
+        );
         assert_eq!(
             classified(
                 "[lib]\nkind = \"header-only\"\n",
@@ -1151,22 +1166,15 @@ path = \"tools/b.cpp\"
         );
     }
 
-    /// A library's public headers inside the project are code, in the
-    /// order of the walk; one outside it is not.
+    /// A library's public headers are code.
     ///
-    /// Mutation: leave the public headers out, or take one outside the
-    /// project; this test fails.
+    /// Mutation: leave the public headers out; this test fails.
     #[test]
-    fn public_headers_inside_the_project_are_code() {
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("o.h"), "").unwrap();
+    fn public_headers_are_code() {
         let (_d, root, m) = project(
             "c++",
-            &format!(
-                "[lib]\npublic-headers = [\"include\", \"{}\"]\n",
-                outside.path().display().to_string().replace('\\', "/")
-            ),
-            &["include/app/app.h", "src/main.cpp"],
+            "[lib]\npublic-headers = [\"api\"]\n",
+            &["api/app/app.h", "src/main.cpp"],
         );
         let code = code_files(
             &root,
@@ -1176,7 +1184,7 @@ path = \"tools/b.cpp\"
         )
         .unwrap();
         let shown: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
-        assert_eq!(shown, ["include/app/app.h", "src/main.cpp"]);
+        assert_eq!(shown, ["api/app/app.h", "src/main.cpp"]);
     }
 
     /// Mutation: accept any of these layouts, or report them as another
@@ -1502,6 +1510,15 @@ path = \"tools/b.cpp\"
             ]
         );
         for error in &errors {
+            assert_eq!(error.exit_class(), ExitClass::Setup, "{error}");
+        }
+        // A library's layout; their helps are held where they are refused.
+        for error in [
+            BuildError::HeaderOnlyBody {
+                source: "src/a.cpp".into(),
+            },
+            BuildError::EmptyStaticBody,
+        ] {
             assert_eq!(error.exit_class(), ExitClass::Setup, "{error}");
         }
         assert_eq!(errors[5].to_string(), "cannot read src: denied");

@@ -610,6 +610,11 @@ mod tests {
     }
 
     fn planned(kind: CompilerKind, mode: Mode) -> Graph {
+        planned_with(kind, mode, None)
+    }
+
+    /// [`planned`], making the static library `library` too.
+    fn planned_with(kind: CompilerKind, mode: Mode, library: Option<&str>) -> Graph {
         let sources = sources();
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
@@ -633,10 +638,7 @@ mod tests {
         plan(&Plan {
             package: "app",
             sources: &sources,
-            products: Products::Programs {
-                mode,
-                library: None,
-            },
+            products: Products::Programs { mode, library },
             layout: &layout,
             kind,
             version: Version {
@@ -649,6 +651,68 @@ mod tests {
             link: (&link.build, &link.profile),
             color: false,
         })
+    }
+
+    /// A static library is one archive step after the body's compiles, of
+    /// their objects in the body's order and nothing else, run with the
+    /// archiver beside the driver into `lib/`; a check archives nothing.
+    ///
+    /// Mutation: wait for no compile, take the entry files' objects, reverse
+    /// the objects, run the driver, put the library beside the executables,
+    /// or archive in a check; this test fails.
+    #[test]
+    fn a_static_library_archives_the_body_after_it_compiles() {
+        let graph = planned_with(CompilerKind::Gcc, Mode::Compile, Some("app"));
+        let archives: Vec<&Step> = graph
+            .steps
+            .iter()
+            .filter(|s| matches!(s.kind, StepKind::Archive { .. }))
+            .collect();
+        let [archive] = archives[..] else {
+            panic!("{archives:?}")
+        };
+        assert_eq!(archive.kind, StepKind::Archive { lib: "app".into() });
+        assert_eq!(archive.program, Path::new("C:/ar.exe"));
+        assert_eq!(archive.output, Path::new("C:/p/target/debug/lib/libapp.a"));
+        let body: Vec<usize> = graph
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                matches!(&s.kind, StepKind::Compile { source }
+                    if source.ends_with("a.cpp") || source.ends_with("b.c"))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(archive.after, body);
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
+            Profile::Dev,
+            Path::new("C:/p"),
+            HostOs::Windows,
+        );
+        // GCC names what it opens from the root.
+        let objects: Vec<PathBuf> = body
+            .iter()
+            .map(|&i| layout.from_root(&graph.steps[i].output))
+            .collect();
+        assert_eq!(
+            archive.args,
+            archive_args(
+                CompilerKind::Gcc,
+                &objects,
+                &layout.from_root(&archive.output)
+            )
+        );
+
+        let check = planned_with(CompilerKind::Clang, Mode::Check, Some("app"));
+        assert!(
+            !check
+                .steps
+                .iter()
+                .any(|s| matches!(s.kind, StepKind::Archive { .. })),
+            "a check archives"
+        );
     }
 
     fn args(step: &Step) -> Vec<String> {

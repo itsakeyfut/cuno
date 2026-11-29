@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 90cf20321e2c57aa63f5883058862aee1d2248a7 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob eeaeca6e71b2a6566de984e7e7ff6352505126f0 -->
 
 # Build
 
@@ -113,6 +113,7 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 | `<NAME>_API` (exported from `shared`) | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
 | `<NAME>_API` (`static`, `header-only`) | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
+- Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
 - Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). `subsystem` is not used.
 - The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file is removed first.
   - Rationale: `ar` adds to a file that already exists, so the objects of a removed source would stay in the library.
@@ -121,7 +122,6 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
   - With GCC, `ar` suffices rather than `gcc-ar` because the LTO objects also hold ordinary code through `-ffat-lto-objects` (`lto` in "Compiling" above).
 - The objects are passed in the path order of the package body's sources.
 - The definition of `<NAME>_API` comes after `defines`.
-- Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
 
 ### Linking
 

@@ -58,6 +58,8 @@ fn library(p: &Project, compiler: Compiler) -> PathBuf {
 
 /// Whether the bytes of `archive` hold `name`: the name of a member's
 /// object, and of the symbol it defines.
+/// The package's names (`add`, `twice`) are chosen so that neither is
+/// part of the other.
 fn holds(archive: &Path, name: &str) -> bool {
     let bytes = std::fs::read(archive).unwrap();
     bytes.windows(name.len()).any(|w| w == name.as_bytes())
@@ -82,6 +84,8 @@ support::per_compiler! {
 /// [`a_static_library_builds_beside_its_program`] on one compiler, when it
 /// is here.
 fn static_library(name: &str, compiler: Compiler) {
+    // Whether the compiler is here; the language of the probe is not the
+    // point.
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
@@ -121,12 +125,27 @@ fn static_library(name: &str, compiler: Compiler) {
         "{name}: a removed source is still in the library"
     );
 
-    std::fs::remove_file(p.path().join("src/main.cpp")).unwrap();
+    // A library that cannot be written where it goes fails as a link.
     std::fs::remove_file(&lib).unwrap();
-    for command in ["build", "check", "test"] {
+    std::fs::create_dir(&lib).unwrap();
+    std::fs::write(lib.join("in-the-way"), "").unwrap();
+    let blocked = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(blocked.code, Some(1), "{name}: {}", blocked.stderr);
+    assert!(
+        blocked.stderr.contains("could not link `my-lib`"),
+        "{name}: {}",
+        blocked.stderr
+    );
+    std::fs::remove_dir_all(&lib).unwrap();
+
+    std::fs::remove_file(p.path().join("src/main.cpp")).unwrap();
+    for command in ["check", "test"] {
         let out = p.cuno(&["-q", command, "--compiler", name]);
         assert_eq!(out.code, Some(0), "{name} {command}: {}", out.stderr);
     }
+    assert!(!lib.exists(), "{name}: check or test made the library");
+    let build = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(build.code, Some(0), "{name}: {}", build.stderr);
     assert!(lib.is_file(), "{name}: no library without an executable");
     let run = p.cuno(&["-q", "run", "--compiler", name]);
     assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
@@ -134,5 +153,75 @@ fn static_library(name: &str, compiler: Compiler) {
         run.stderr.contains("no executable to build"),
         "{name}: {}",
         run.stderr
+    );
+}
+
+support::per_compiler! {
+    /// A header-only library builds and runs with nothing made in `lib/`
+    /// and an empty `<NAME>_API`; a body source in it is refused, as is a
+    /// static library with no body source (exit code 3).
+    ///
+    /// Mutation: archive a header-only library, give its macro a value,
+    /// accept a body source in it, or accept an empty static body; this
+    /// test fails.
+    a_header_only_library_makes_nothing = header_only,
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+}
+
+/// [`a_header_only_library_makes_nothing`] on one compiler, when it is
+/// here.
+fn header_only(name: &str, compiler: Compiler) {
+    if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+        )
+        .file(
+            "include/my-lib/three.h",
+            "#pragma once\n#define TEXT(x) #x\n#define SHOWN(x) TEXT(x)\ninline const char *api() { return \"[\" SHOWN(MY_LIB_API) \"]\"; }\n",
+        )
+        .file(
+            "src/main.cpp",
+            "#include <cstdio>\n\n#include <my-lib/three.h>\n\nint main() { std::puts(api()); }\n",
+        );
+    let run = p.cuno(&["-q", "run", "--compiler", name]);
+    assert_eq!(
+        (run.code, run.stdout.trim()),
+        (Some(0), "[]"),
+        "{name}: {}",
+        run.stderr
+    );
+    assert_compiled_with(p.path(), compiler, name);
+    assert!(
+        !p.path().join("target/debug/lib").exists(),
+        "{name}: a header-only library made a file"
+    );
+
+    std::fs::write(p.path().join("src/body.cpp"), "int body() { return 0; }\n").unwrap();
+    let refused = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(refused.code, Some(3), "{name}: {}", refused.stderr);
+    assert!(
+        refused
+            .stderr
+            .contains("but src/body.cpp is a source of the package body"),
+        "{name}: {}",
+        refused.stderr
+    );
+
+    std::fs::remove_file(p.path().join("src/body.cpp")).unwrap();
+    std::fs::write(
+        p.path().join("Cuno.toml"),
+        "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\n\n[lib]\n",
+    )
+    .unwrap();
+    let empty = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(empty.code, Some(3), "{name}: {}", empty.stderr);
+    assert!(
+        empty.stderr.contains("the package body has no source"),
+        "{name}: {}",
+        empty.stderr
     );
 }

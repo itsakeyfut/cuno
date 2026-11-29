@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 012a19df01bbc09086471bed49088235e0a6b719 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 3bf09024a1d62c99ab06195ff61423a9edbea3d2 -->
 
 # Configuration Files
 
@@ -318,7 +318,7 @@ When written, the package builds one library (what is built and how it is linked
 | Item | Default | Description |
 |---|---|---|
 | `kind` | `"static"` | Library kind |
-| `public-headers` | `["include"]` | Public header directories, relative to the package root |
+| `public-headers` | `["include"]` | Public header directories: directories under the package root, as paths relative to the root ([project-layout.md](project-layout.md#libraries)) |
 | `sources` | `["src"]` | Source directories. Writing it is an error (not supported yet) |
 
 Values of `kind`:

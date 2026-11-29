@@ -21,6 +21,9 @@ pub enum BuildError {
         /// The first such source, as shown.
         source: String,
     },
+    /// A `static` library with no source in its body (`project-layout.md`,
+    /// "Libraries").
+    EmptyStaticBody,
     /// A `[[bin]]` path with no file.
     BinPathMissing {
         /// The executable's name.
@@ -139,6 +142,9 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BuildError::NoExecutable { .. } => f.write_str("no executable to build"),
+            BuildError::EmptyStaticBody => {
+                f.write_str("[lib] kind is \"static\", but the package body has no source")
+            }
             BuildError::HeaderOnlyBody { source } => write!(
                 f,
                 "[lib] kind is \"header-only\", but {source} is a source of the package body"
@@ -226,6 +232,7 @@ impl CunoError for BuildError {
             BuildError::SeveralBins { .. } | BuildError::NoSuchBin { .. } => ExitClass::Usage,
             BuildError::NoExecutable { .. }
             | BuildError::HeaderOnlyBody { .. }
+            | BuildError::EmptyStaticBody
             | BuildError::BinPathMissing { .. }
             | BuildError::NotASource { .. }
             | BuildError::OutsideProject { .. }
@@ -243,6 +250,9 @@ impl CunoError for BuildError {
         match self {
             BuildError::NoExecutable { default } => {
                 Some(format!("add {default}, or list one in [[bin]]"))
+            }
+            BuildError::EmptyStaticBody => {
+                Some("add a source to src/, or make the library \"header-only\"".to_owned())
             }
             BuildError::HeaderOnlyBody { .. } => {
                 Some("make the library \"static\", or move the file out of src/".to_owned())
