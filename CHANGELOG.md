@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.2.0-rc.1] - 2026-11-29
+## [0.2.0] - 2026-11-29
 
 GCC joins MSVC, clang and clang-cl, and cuno installs, updates and removes
 itself from its own releases.
