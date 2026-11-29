@@ -45,6 +45,43 @@ pub struct CliSettings {
     pub jobs: Option<NonZeroU32>,
 }
 
+/// The output directory as `resolve` settled it: in its plain form, never
+/// the project root or above it, inside the project when the project's
+/// own files chose it, and lexical, so the build's layout, the mark that
+/// claims it and `cuno clean` name the same directory (`build.md`,
+/// "Output directory"). Only `resolve` makes one, so nothing downstream can
+/// be handed a path that skipped those checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputDir(PathBuf);
+
+impl OutputDir {
+    /// The output directory of the package at `root` when nothing sets
+    /// `target-dir`: its `target`. Always inside the package, so it needs
+    /// none of the checks a written one does.
+    pub fn default_in(root: &Path) -> OutputDir {
+        OutputDir(paths::lexical(&root.join("target")))
+    }
+
+    /// The directory.
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+
+    /// An output directory taken as it is, for other crates' tests, which
+    /// have no project to resolve. Never for production code: the checks
+    /// `resolve` makes are what the type stands for.
+    #[doc(hidden)]
+    pub fn for_tests(path: impl Into<PathBuf>) -> OutputDir {
+        OutputDir(path.into())
+    }
+}
+
+impl AsRef<Path> for OutputDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 /// Every setting, resolved once for the commands to share.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -65,7 +102,7 @@ pub struct Settings {
     /// The output directory, normalized with `paths::lexical`: every user of
     /// it (the build's layout, the mark claiming it, `cuno clean`) names the
     /// same directory.
-    pub target_dir: PathBuf,
+    pub target_dir: OutputDir,
     /// `-j`, then `[build] jobs` of the project's and the user's
     /// configuration, then the number of CPU cores.
     pub jobs: NonZeroU32,
@@ -263,11 +300,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     // resolves `..` after following a link (Unix, or a `\\?\` path on
     // Windows), `a/link/../out` is another directory than the lexical one the
     // layout fills.
-    let target_dir = paths::lexical(
-        &layers
-            .into_iter()
-            .next()
-            .map_or_else(|| guarded.join("target"), |(dir, _)| dir),
+    let target_dir = layers.into_iter().next().map_or_else(
+        || OutputDir::default_in(guarded),
+        |(dir, _)| OutputDir(paths::lexical(&dir)),
     );
 
     let mut paths = user.paths.clone();
@@ -572,7 +607,7 @@ mod tests {
                 Some(&"user") => f.home.join("user"),
                 _ => f.root.join("target"),
             };
-            assert_eq!(settings.target_dir, expected, "top level {top}");
+            assert_eq!(settings.target_dir.as_path(), expected, "top level {top}");
         }
     }
 
@@ -591,7 +626,7 @@ mod tests {
             ..Default::default()
         };
         let settings = f.resolve(&cwd, &f.env(&[]), &cli).value;
-        assert_eq!(settings.target_dir, f.root.join("out"));
+        assert_eq!(settings.target_dir.as_path(), f.root.join("out"));
     }
 
     /// Mutation: swap the precedence of `jobs`, `color`, `verbose` or a tool
@@ -716,7 +751,7 @@ mod tests {
         assert!(s.project.is_none());
         assert!(s.compiler.project.is_none());
         assert_eq!(s.compiler.user.as_deref(), Some("clang"));
-        assert_eq!(s.target_dir, f.outside.join("target"));
+        assert_eq!(s.target_dir.as_path(), f.outside.join("target"));
         assert_eq!(s.constraints, Constraints::default());
     }
 
@@ -906,7 +941,7 @@ mod tests {
 
         // Inside the project, below its root, is fine.
         let s = f.resolve(&src, &f.env(&[]), &cli("out")).value;
-        assert_eq!(s.target_dir, src.join("out"));
+        assert_eq!(s.target_dir.as_path(), src.join("out"));
     }
 
     /// Mutation: accept an empty output directory from the command line or a
@@ -947,7 +982,7 @@ mod tests {
                 &CliSettings::default(),
             )
             .value;
-        assert_eq!(s.target_dir, f.root.join("target"));
+        assert_eq!(s.target_dir.as_path(), f.root.join("target"));
 
         f.write(
             "project/Cuno.toml",
@@ -990,7 +1025,7 @@ mod tests {
             ..Default::default()
         };
         let s = f.resolve(&f.root, &f.env(&[]), &cli).value;
-        assert_eq!(s.target_dir, f.root.join("out"));
+        assert_eq!(s.target_dir.as_path(), f.root.join("out"));
 
         // Each file's value too, written with `\\?\`: used plain, and
         // checked plain against the project.
@@ -1004,7 +1039,7 @@ mod tests {
         let s = f
             .resolve(&f.root, &f.env(&[]), &CliSettings::default())
             .value;
-        assert_eq!(s.target_dir, f.root.join("from-manifest"));
+        assert_eq!(s.target_dir.as_path(), f.root.join("from-manifest"));
         f.write("project/Cuno.toml", MANIFEST);
         f.write(
             "home/config.toml",
@@ -1016,7 +1051,7 @@ mod tests {
         let s = f
             .resolve(&f.root, &f.env(&[]), &CliSettings::default())
             .value;
-        assert_eq!(s.target_dir, f.outside.join("from-user"));
+        assert_eq!(s.target_dir.as_path(), f.outside.join("from-user"));
         std::fs::remove_file(f.home.join("config.toml")).unwrap();
 
         // The command line names itself in the refusal.
@@ -1277,20 +1312,26 @@ mod tests {
             &format!("[build]\ntarget-dir = \"{written}\"\n"),
         );
         assert_eq!(
-            f.resolve(&f.root, &f.env(&[]), &none).value.target_dir,
+            f.resolve(&f.root, &f.env(&[]), &none)
+                .value
+                .target_dir
+                .as_path(),
             outside
         );
         std::fs::remove_file(f.home.join("config.toml")).unwrap();
         let s = f
             .resolve(&f.root, &f.env(&[("CUNO_TARGET_DIR", &written)]), &none)
             .value;
-        assert_eq!(s.target_dir, outside);
+        assert_eq!(s.target_dir.as_path(), outside);
         let cli = CliSettings {
             target_dir: Some(outside.clone()),
             ..Default::default()
         };
         assert_eq!(
-            f.resolve(&f.root, &f.env(&[]), &cli).value.target_dir,
+            f.resolve(&f.root, &f.env(&[]), &cli)
+                .value
+                .target_dir
+                .as_path(),
             outside
         );
     }
@@ -1364,9 +1405,13 @@ mod tests {
         let s = f.resolve(&f.root, &f.env(&[]), &CliSettings::default());
         assert!(!f.root.join("out").exists());
         assert!(
-            s.value.target_dir.to_string_lossy().ends_with("out"),
+            s.value
+                .target_dir
+                .as_path()
+                .to_string_lossy()
+                .ends_with("out"),
             "{}",
-            s.value.target_dir.display()
+            s.value.target_dir.as_path().display()
         );
     }
 

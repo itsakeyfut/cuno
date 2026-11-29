@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use cuno_core::{Env, NameCase, Shell, paths};
+use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{Lang, Manifest, OptLevel, Profile};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Mode, ToolContext};
@@ -33,7 +33,7 @@ use crate::state::Records;
 pub fn write_compile_commands(
     root: &Path,
     manifest: &Manifest,
-    target_dir: &Path,
+    target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     tool: &Toolchain<'_>,
     bundled: &Path,
@@ -49,7 +49,7 @@ pub fn write_compile_commands(
 fn compile_commands(
     root: &Path,
     manifest: &Manifest,
-    target_dir: &Path,
+    target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     tool: &Toolchain<'_>,
     bundled: &Path,
@@ -168,7 +168,7 @@ pub struct Request<'a> {
     /// Its `Cuno.toml`.
     pub manifest: &'a Manifest,
     /// The output directory, normalized as `Settings::target_dir` is.
-    pub target_dir: &'a Path,
+    pub target_dir: &'a cuno_manifest::OutputDir,
     /// The profile built.
     pub profile: Profile,
     /// What for.
@@ -384,7 +384,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     // cannot mark is only one `cuno clean` will refuse. Normalized again, as
     // the layout normalizes it, so a caller that hands a path as written
     // still marks the directory the layout fills.
-    let _ = layout::claim(&paths::lexical(target_dir));
+    let _ = layout::claim(target_dir);
     let records = Records::new(
         tool.identity.iter().map(OsString::as_os_str),
         include,
@@ -794,7 +794,7 @@ mod tests {
         let request = Request {
             root,
             manifest,
-            target_dir: &target,
+            target_dir: &cuno_manifest::OutputDir::for_tests(&target),
             profile: options.profile,
             goal: options.goal,
             host: HostOs::Windows,
@@ -1077,7 +1077,7 @@ mod tests {
         write_old(root.path(), "tests/t.cpp");
         let fake = Fake::default();
         let built = run(root.path(), &manifest, Goal::Test, &fake).unwrap();
-        let bin = paths::lexical(root.path()).join("target/debug/test/app/bin");
+        let bin = cuno_core::paths::lexical(root.path()).join("target/debug/test/app/bin");
         assert_eq!(
             built.test_executables,
             [
@@ -1199,7 +1199,7 @@ defines = [\"X=1\"]
             write_compile_commands(
                 root,
                 manifest,
-                &root.join("target"),
+                &cuno_manifest::OutputDir::for_tests(root.join("target")),
                 HostOs::Windows,
                 &tool,
                 Path::new(BUNDLED),
@@ -1239,7 +1239,7 @@ defines = [\"X=1\"]
         let returned = write_compile_commands(
             root.path(),
             &manifest,
-            &root.path().join("target"),
+            &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
             HostOs::Windows,
             &tool,
             Path::new(BUNDLED),
