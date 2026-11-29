@@ -36,6 +36,31 @@ pub fn static_library_file(kind: CompilerKind, name: &str) -> String {
     }
 }
 
+/// The file names of a shared library (`docs/en/specs/build.md`, "Building
+/// a library").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedLibraryFiles {
+    /// The DLL.
+    pub dll: String,
+    /// Its import library.
+    pub import: String,
+    /// Its program database. GCC writes none, and is never given it.
+    pub pdb: String,
+}
+
+/// The files of the shared library `name` built with `kind`.
+pub fn shared_library_files(kind: CompilerKind, name: &str) -> SharedLibraryFiles {
+    let import = match kind {
+        CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => format!("{name}.lib"),
+        CompilerKind::Gcc => format!("lib{name}.dll.a"),
+    };
+    SharedLibraryFiles {
+        dll: format!("{name}.dll"),
+        import,
+        pdb: format!("{name}.pdb"),
+    }
+}
+
 /// The [`archiver`]'s arguments to make `library` from `objects`, in that
 /// order. `ar` adds to an archive that is already there: whoever runs this
 /// removes `library` first.
@@ -110,6 +135,37 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    /// A DLL is `<name>.dll` everywhere; its import library is `<name>.lib`
+    /// for the MSVC ABI and `lib<name>.dll.a` for GCC.
+    ///
+    /// Mutation: give GCC `<name>.lib` or the MSVC ABI `lib<name>.dll.a`;
+    /// this test fails.
+    #[test]
+    fn a_shared_library_is_a_dll_and_its_import_library() {
+        for kind in [
+            CompilerKind::Msvc,
+            CompilerKind::Clang,
+            CompilerKind::ClangCl,
+        ] {
+            assert_eq!(
+                shared_library_files(kind, "m"),
+                SharedLibraryFiles {
+                    dll: "m.dll".into(),
+                    import: "m.lib".into(),
+                    pdb: "m.pdb".into(),
+                }
+            );
+        }
+        assert_eq!(
+            shared_library_files(CompilerKind::Gcc, "m"),
+            SharedLibraryFiles {
+                dll: "m.dll".into(),
+                import: "libm.dll.a".into(),
+                pdb: "m.pdb".into(),
+            }
+        );
     }
 
     /// A driver with no extension names a tool with none.

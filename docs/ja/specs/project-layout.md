@@ -135,10 +135,13 @@ sources = ["Private"]
     - 理由: ルートを書くと `cuno fmt` / `cuno lint` が `vendor/` などまで対象にし、ほかの人のコードを書き換える。ルートの外のディレクトリは、依存として取得した側には届かない。
 - `kind = "header-only"` のときは、本体のソース（[エントリファイルとパッケージ本体](#エントリファイルとパッケージ本体)で本体に入る `.c` / `.cpp` / `.cc` / `.cxx`。エントリファイルと `tests/` のソースは含めない）があればエラー（終了コード 3）。パスの順で最初の 1 つを示し、``error: [lib] kind is "header-only", but <ファイル> is a source of the package body`` と `help: make the library "static", or move the file out of src/`。
   - 理由: ヘッダだけのライブラリに依存する側には、ソースは届かない。自分のビルドでは動くのに、依存する側では未解決のシンボルになる。
-- `kind = "static"` のときは、本体のソース（上と同じ範囲）が 1 つもなければ、ソースを集める時点でエラー（終了コード 3）。`[lib]` だけを書いたパッケージは `static` なので、これに当たる。``error: [lib] kind is "static", but the package body has no source`` と `help: add a source to src/, or make the library "header-only"`。
+- `kind = "static"` と `kind = "shared"` のときは、本体のソース（上と同じ範囲）が 1 つもなければ、ソースを集める時点でエラー（終了コード 3。ソースを集めるコマンドのどれでも: `build`・`check`・`test`・`run`・`lint`）。`[lib]` だけを書いたパッケージは `static` なので、これに当たる。``error: [lib] kind is "<種類>", but the package body has no source`` と `help: add a source to src/, or make the library "header-only"`。
   - 理由: ソースのないライブラリは、コンパイラによって作られなかったり（MSVC・clang-cl・clang）、空のファイルになったり（GCC）し、どちらも成功と報告される。依存する側で初めて壊れる。
-- ライブラリの成果物（静的ライブラリ、DLL とその import ライブラリ、リンクが一緒に作る `.pdb` / `.exp`）は、出力先のプロファイルのディレクトリの `lib/` に置く（[build.md](build.md#出力先ディレクトリ)）。どのコンパイラでも同じ。
-  - 理由: 実行ファイルのリンクも、実行ファイルと同じ名前の `.lib` を作ることがある。既定の実行ファイルはパッケージと同じ名前なので、shared の import ライブラリと同じディレクトリに置くと上書きし合う。
+- `kind = "shared"` で、DLL が何も公開していない（`<NAME>_API` を付けた宣言がない）と、MSVC は import ライブラリを作らない。cuno は、リンクが成功しても import ライブラリがなければ、その手順を失敗にする（終了コード 1）。手順の出力（リンクが表示したものの後）に `<DLL のパス> exports nothing, so no import library was made: mark what it exports with <NAME>_API` を示し、ほかのリンクの失敗と同じく ``error: could not link `<名前>` `` で終わる。失敗した手順は記録しないので、次のビルドでもう一度リンクする。
+  - clang・clang-cl は空の import ライブラリを作り、依存する側のリンクで未解決になる。GCC（MinGW）は、何も印がなければすべてを公開する。どれも黙って壊れることはないので、cuno はこれ以上そろえない。
+- ライブラリの成果物のうち、静的ライブラリ、import ライブラリ、リンクが一緒に作る `.pdb` / `.exp` は、出力先のプロファイルのディレクトリの `lib/` に置く。DLL だけは、実行ファイルと同じプロファイルのディレクトリに置く（[build.md](build.md#出力先ディレクトリ)）。どのコンパイラでも同じ。
+  - 理由（`lib/`）: 既定の実行ファイルはパッケージと同じ名前なので、実行ファイルのリンクが作る `.pdb` と shared の `.pdb` が、同じディレクトリでは上書きし合う（`shared` のパッケージの実行ファイルの import ライブラリは、作らない。[build.md](build.md#リンク)）。
+  - 理由（DLL）: Windows は、実行ファイルと同じディレクトリから DLL を探す。`lib/` に置くと、DLL を使う実行ファイルが cuno の外（手で実行する、デバッガ、配布）で起動しない。
 - **公開するシンボル**: `[lib]` のパッケージでは、cuno はそのパッケージのソースと `tests/` のコンパイルのたびに（compile_commands.json と `cuno lint` の解析も同じ）マクロ `<NAME>_API` を定義する。`[lib]` のないパッケージでは定義しない。`<NAME>` はパッケージ名を大文字にし、`-` を `_` にしたもの（`my-lib` なら `MY_LIB_API`）。公開する関数や変数の宣言に付ける（`MY_LIB_API int add(int a, int b);`）。
   - `kind = "shared"` のパッケージ自身のコンパイル（本体、エントリファイル、テスト）では、公開する印（MSVC・clang-cl・clang・GCC とも Windows では `__declspec(dllexport)`。Windows 以外の値はマルチプラットフォーム対応のときに決める）。
   - そのライブラリに依存する側のコンパイルでは、取り込む印（`__declspec(dllimport)`。依存は [dependencies.md](dependencies.md)）。

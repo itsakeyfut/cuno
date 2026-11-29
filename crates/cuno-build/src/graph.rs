@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use cuno_toolchain::Version;
 use cuno_toolchain::compiler::{CompilerKind, Dependencies};
 use cuno_toolchain::flags::{
-    BuildSettings, Lang, LinkInput, Mode, ProfileSettings, Subsystem, archive_args, archiver,
-    color_args, compile_args, dependency_args, library_files, link_args, static_library_file,
+    BuildSettings, Lang, LinkInput, Linked, Mode, ProfileSettings, Subsystem, archive_args,
+    archiver, color_args, compile_args, dependency_args, library_files, link_args,
+    shared_library_files, static_library_file,
 };
 
 use crate::deps::Headers;
@@ -46,6 +47,39 @@ pub enum StepKind {
         /// The library's name: the package's.
         lib: String,
     },
+    /// Links the package's DLL from the body's objects; its output is the
+    /// DLL, and it writes `import` too, without which it is not done.
+    LinkShared {
+        /// The library's name: the package's.
+        lib: String,
+        /// The import library it writes.
+        import: PathBuf,
+    },
+}
+
+impl StepKind {
+    /// What a step of this kind writes besides its output and needs there
+    /// to count as done; its directory is made before the step runs, as the
+    /// output's is. A file it may write and not need (a PDB) is not one.
+    pub fn also_required(&self) -> Option<&Path> {
+        match self {
+            StepKind::LinkShared { import, .. } => Some(import),
+            StepKind::Compile { .. }
+            | StepKind::Check { .. }
+            | StepKind::Link { .. }
+            | StepKind::Archive { .. } => None,
+        }
+    }
+}
+
+/// The library a package makes besides its programs (`project-layout.md`,
+/// "Libraries"), by its name, which is the package's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Library<'a> {
+    /// A static library, archived from the body.
+    Static(&'a str),
+    /// A DLL and its import library, linked from the body.
+    Shared(&'a str),
 }
 
 /// One process the build runs.
@@ -148,8 +182,8 @@ pub enum Products<'a> {
     Programs {
         /// Compile, or check.
         mode: Mode,
-        /// The static library to make from the body, if any.
-        library: Option<&'a str>,
+        /// The library to make from the body, if any.
+        library: Option<Library<'a>>,
     },
     /// The test executables (`testing.md`, "Execution"): the body, the
     /// sources under `tests/` and cuno's bundled runtime, all compiled with
@@ -318,7 +352,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 Mode::Compile => {}
                 Mode::Check => return Graph { steps },
             }
-            library = lib.map(|name| (name, layout.library(&static_library_file(p.kind, name))));
+            library = lib;
             for (bin, entry) in p.sources.bins.iter().zip(entries) {
                 let after = std::iter::once(entry).chain(body.iter().copied()).collect();
                 links.push((
@@ -425,29 +459,82 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             path.to_owned()
         }
     };
-    if let Some((name, file)) = library {
-        let objects: Vec<PathBuf> = body.iter().map(|&i| from_root(&steps[i].output)).collect();
-        steps.push(Step {
-            kind: StepKind::Archive {
-                lib: name.to_owned(),
-            },
-            program: archiver(p.kind, p.program),
-            args: archive_args(p.kind, &objects, &from_root(&file)),
-            output: file,
-            after: body.clone(),
-            echo: None,
-            headers: None,
-            reads: Vec::new(),
-            searched: Vec::new(),
-            looked_for: Vec::new(),
-            color: Vec::new(),
-            dependency: Vec::new(),
-        });
-    }
     let link_build = BuildSettings {
         lib_dirs: p.link.0.lib_dirs.iter().map(|d| from_root(d)).collect(),
         ..p.link.0.clone()
     };
+    let objects: Vec<PathBuf> = body.iter().map(|&i| from_root(&steps[i].output)).collect();
+    match library {
+        None => {}
+        Some(Library::Static(name)) => {
+            let file = layout.library(&static_library_file(p.kind, name));
+            steps.push(Step {
+                kind: StepKind::Archive {
+                    lib: name.to_owned(),
+                },
+                program: archiver(p.kind, p.program),
+                args: archive_args(p.kind, &objects, &from_root(&file)),
+                output: file,
+                after: body.clone(),
+                echo: None,
+                headers: None,
+                reads: Vec::new(),
+                searched: Vec::new(),
+                looked_for: Vec::new(),
+                color: Vec::new(),
+                dependency: Vec::new(),
+            });
+        }
+        // The DLL beside the executables, where Windows looks for it; the
+        // import library and the PDB in `lib/`, apart from the PDB an
+        // executable of the same name writes (`project-layout.md`,
+        // "Libraries").
+        Some(Library::Shared(name)) => {
+            let files = shared_library_files(p.kind, name);
+            let (dll, import, pdb) = (
+                layout.beside_executables(&files.dll),
+                layout.library(&files.import),
+                layout.library(&files.pdb),
+            );
+            let cxx = body.iter().any(|&i| cxx[i]);
+            let (named_import, named_pdb) = (from_root(&import), from_root(&pdb));
+            let input = LinkInput {
+                kind: p.kind,
+                version: p.version,
+                build: &link_build,
+                profile: p.link.1,
+                output: Linked::Shared {
+                    import: &named_import,
+                    pdb: &named_pdb,
+                },
+                cxx,
+            };
+            steps.push(Step {
+                kind: StepKind::LinkShared {
+                    lib: name.to_owned(),
+                    import,
+                },
+                program: p.kind.link_driver(p.program, cxx),
+                args: link_args(&input, &objects, &from_root(&dll)),
+                output: dll,
+                after: body.clone(),
+                echo: None,
+                headers: None,
+                reads: libraries(p.kind, p.link.0),
+                searched: p.link.0.lib_dirs.clone(),
+                looked_for: p
+                    .link
+                    .0
+                    .links
+                    .iter()
+                    .flat_map(|lib| library_files(p.kind, lib))
+                    .map(PathBuf::from)
+                    .collect(),
+                color: Vec::new(),
+                dependency: Vec::new(),
+            });
+        }
+    }
     for (name, subsystem, exe, after) in links {
         let objects: Vec<PathBuf> = after.iter().map(|&i| from_root(&steps[i].output)).collect();
         let cxx = after.iter().any(|&i| cxx[i]);
@@ -456,7 +543,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             version: p.version,
             build: &link_build,
             profile: p.link.1,
-            subsystem,
+            output: Linked::Executable {
+                subsystem,
+                of_shared: matches!(library, Some(Library::Shared(_))),
+            },
             cxx,
         };
         steps.push(Step {
@@ -613,8 +703,8 @@ mod tests {
         planned_with(kind, mode, None)
     }
 
-    /// [`planned`], making the static library `library` too.
-    fn planned_with(kind: CompilerKind, mode: Mode, library: Option<&str>) -> Graph {
+    /// [`planned`], making the library `library` too.
+    fn planned_with(kind: CompilerKind, mode: Mode, library: Option<Library<'_>>) -> Graph {
         let sources = sources();
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
@@ -634,7 +724,12 @@ mod tests {
                 purpose.mode,
             )
         };
-        let link = compile(Lang::Cxx, PROGRAM);
+        let mut link = compile(Lang::Cxx, PROGRAM);
+        // A library and what its link reads: the library tests look for it.
+        if library.is_some() {
+            link.build.links = vec!["user32".into()];
+            link.build.lib_dirs = vec!["C:/p/libs".into()];
+        }
         plan(&Plan {
             package: "app",
             sources: &sources,
@@ -662,7 +757,11 @@ mod tests {
     /// or archive in a check; this test fails.
     #[test]
     fn a_static_library_archives_the_body_after_it_compiles() {
-        let graph = planned_with(CompilerKind::Gcc, Mode::Compile, Some("app"));
+        let graph = planned_with(
+            CompilerKind::Gcc,
+            Mode::Compile,
+            Some(Library::Static("app")),
+        );
         let archives: Vec<&Step> = graph
             .steps
             .iter()
@@ -705,13 +804,110 @@ mod tests {
             )
         );
 
-        let check = planned_with(CompilerKind::Clang, Mode::Check, Some("app"));
+        let check = planned_with(
+            CompilerKind::Clang,
+            Mode::Check,
+            Some(Library::Static("app")),
+        );
         assert!(
             !check
                 .steps
                 .iter()
                 .any(|s| matches!(s.kind, StepKind::Archive { .. })),
             "a check archives"
+        );
+    }
+
+    /// A shared library is one link after the body's compiles, of their
+    /// objects alone, with the link driver (GCC's `g++` for a C++ body):
+    /// the DLL beside the executables, its import library and PDB in
+    /// `lib/`, relinked when a library of `links` changes, as an
+    /// executable is; the package's executables write no import library.
+    ///
+    /// Mutation: wait for no compile, put the DLL in `lib/` or the import
+    /// library or PDB beside the executables, archive instead, link with
+    /// `gcc`, leave `links` out of what it reads and searches, or leave
+    /// the executables writing an import library; this test fails.
+    #[test]
+    fn a_shared_library_links_the_body_into_a_dll() {
+        let graph = planned_with(
+            CompilerKind::Msvc,
+            Mode::Compile,
+            Some(Library::Shared("app")),
+        );
+        let shared: Vec<&Step> = graph
+            .steps
+            .iter()
+            .filter(|s| matches!(s.kind, StepKind::LinkShared { .. }))
+            .collect();
+        let [dll] = shared[..] else {
+            panic!("{shared:?}")
+        };
+        assert!(
+            !graph
+                .steps
+                .iter()
+                .any(|s| matches!(s.kind, StepKind::Archive { .. })),
+            "a shared library archived"
+        );
+        assert_eq!(
+            dll.kind,
+            StepKind::LinkShared {
+                lib: "app".into(),
+                import: PathBuf::from("C:/p/target/debug/lib/app.lib"),
+            }
+        );
+        assert_eq!(dll.output, Path::new("C:/p/target/debug/app.dll"));
+        assert_eq!(dll.program, Path::new("C:/cl.exe"));
+        let body: Vec<usize> = graph
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                matches!(&s.kind, StepKind::Compile { source }
+                    if source.ends_with("a.cpp") || source.ends_with("b.c"))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(dll.after, body);
+        let args = args(dll);
+        assert!(args.contains(&"/LD".to_owned()), "{args:?}");
+        assert!(
+            args.iter().any(|a| a
+                .strip_prefix("/PDB:")
+                .is_some_and(|p| Path::new(p) == Path::new("C:/p/target/debug/lib/app.pdb"))),
+            "{args:?}"
+        );
+        assert_eq!(dll.searched, [PathBuf::from("C:/p/libs")]);
+        assert_eq!(dll.looked_for, [PathBuf::from("user32.lib")]);
+        for link in graph
+            .steps
+            .iter()
+            .filter(|s| matches!(s.kind, StepKind::Link { .. }))
+        {
+            assert!(
+                link.args.iter().any(|a| a == "/NOIMPLIB"),
+                "{:?}",
+                link.args
+            );
+        }
+
+        let gcc = planned_with(
+            CompilerKind::Gcc,
+            Mode::Compile,
+            Some(Library::Shared("app")),
+        );
+        let dll = gcc
+            .steps
+            .iter()
+            .find(|s| matches!(s.kind, StepKind::LinkShared { .. }))
+            .unwrap();
+        assert_eq!(dll.program, Path::new("C:/g++.exe"));
+        assert!(
+            args.iter().any(|a| a
+                .strip_prefix("/IMPLIB:")
+                .is_some_and(|p| Path::new(p) == Path::new("C:/p/target/debug/lib/app.lib"))),
+            "{args:?}"
         );
     }
 

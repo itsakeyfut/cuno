@@ -134,7 +134,12 @@ impl Records {
                 known.entry(path.clone()).or_insert(*stamp);
             }
         }
-        if record.command != self.command(step) || !step.output.is_file() {
+        // A DLL's import library too (`docs/en/specs/build.md`, "Building a
+        // library").
+        if record.command != self.command(step)
+            || !step.output.is_file()
+            || step.kind.also_required().is_some_and(|f| !f.is_file())
+        {
             return false;
         }
         let mut moved = false;
@@ -329,9 +334,9 @@ impl Records {
         // A match, so a new kind has to say how its search is checked
         // (`architecture.md`, "Crate layout").
         match step.kind {
-            // An archive searches nothing: it reads only the objects it
-            // waits for.
-            StepKind::Link { .. } | StepKind::Archive { .. } => {
+            // A link's `searched` is its `lib-dirs`; an archive's is empty,
+            // as it reads only the objects it waits for.
+            StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
                 for dir in &step.searched {
                     for name in &step.looked_for {
                         let candidate = dir.join(name);

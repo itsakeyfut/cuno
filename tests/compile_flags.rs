@@ -169,7 +169,10 @@ fn build(
         },
         build: input.build,
         profile: input.profile,
-        subsystem,
+        output: cuno_toolchain::flags::Linked::Executable {
+            subsystem,
+            of_shared: false,
+        },
         cxx,
     };
     run(
@@ -550,7 +553,10 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             },
             build: &lenient,
             profile: &profile,
-            subsystem: Subsystem::Console,
+            output: cuno_toolchain::flags::Linked::Executable {
+                subsystem: Subsystem::Console,
+                of_shared: false,
+            },
             cxx: true,
         };
         let exe = dir.path().join("main.exe");

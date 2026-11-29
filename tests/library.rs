@@ -9,7 +9,7 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
-use support::compilers::{Compiler, Language, require};
+use support::compilers::{Compiler, Language, require, require_llvm_tool};
 use support::{Project, assert_compiled_with};
 
 const COMPILERS: [(&str, Compiler); 4] = [
@@ -330,4 +330,156 @@ fn generated_library(name: &str, compiler: Compiler) {
         .current_dir(p.path().join("test"));
     let test = p.run_command(cmd);
     assert_eq!(test.code, Some(0), "{name} test:\n{}", test.stderr);
+}
+
+support::per_compiler! {
+    /// A shared library builds its DLL beside the package's executables,
+    /// exporting what `<NAME>_API` marks, and its import library in `lib/`;
+    /// the package's executable still runs from the body's objects; nothing
+    /// is made again when nothing changed, and both are made again when the
+    /// import library is gone. No line on the import library reaches the
+    /// output. With MSVC, a DLL that exports nothing fails its link.
+    ///
+    /// A link that fails shows its own error. A program package whose
+    /// `link-flags` ask for an import library gets it, on every compiler.
+    ///
+    /// Mutation: plan no DLL, put it in `lib/`, leave `<NAME>_API` empty for
+    /// shared, drop the import-library flag, judge the step by the DLL alone,
+    /// show link.exe's line, accept a DLL with no import library, call a
+    /// failed link one that exports nothing, drop what that link printed,
+    /// or tell every executable to write no import library; this test
+    /// fails.
+    a_shared_library_builds_a_dll_and_its_import_library = shared_library,
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+}
+
+/// [`a_shared_library_builds_a_dll_and_its_import_library`] on one
+/// compiler, when it is here.
+fn shared_library(name: &str, compiler: Compiler) {
+    if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let Some(readobj) = require_llvm_tool("llvm-readobj") else {
+        return;
+    };
+    let p = package();
+    let manifest = std::fs::read_to_string(p.path().join("Cuno.toml")).unwrap();
+    std::fs::write(
+        p.path().join("Cuno.toml"),
+        manifest.replace("[lib]\n", "[lib]\nkind = \"shared\"\n"),
+    )
+    .unwrap();
+    let run = p.cuno(&["run", "--compiler", name]);
+    assert_eq!(
+        (run.code, run.stdout.trim()),
+        (Some(0), "6"),
+        "{name}: {}",
+        run.stderr
+    );
+    assert_compiled_with(p.path(), compiler, name);
+    // What a step prints reaches stderr.
+    assert!(!run.stderr.contains("my-lib.exp"), "{name}: {}", run.stderr);
+
+    let debug = p.path().join("target").join("debug");
+    let dll = debug.join("my-lib.dll");
+    let import = debug.join("lib").join(match compiler {
+        Compiler::Msvc | Compiler::Clang | Compiler::ClangCl => "my-lib.lib",
+        Compiler::Gcc => "libmy-lib.dll.a",
+    });
+    assert!(import.is_file(), "{name}: {}", import.display());
+    let exports = std::process::Command::new(&readobj)
+        .arg("--coff-exports")
+        .arg(&dll)
+        .output()
+        .unwrap();
+    let exports = String::from_utf8_lossy(&exports.stdout);
+    assert!(
+        exports.contains("add") && exports.contains("twice"),
+        "{name}: {exports}"
+    );
+
+    let made = std::fs::metadata(&dll).unwrap().modified().unwrap();
+    let again = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(again.code, Some(0), "{name}: {}", again.stderr);
+    assert_eq!(
+        made,
+        std::fs::metadata(&dll).unwrap().modified().unwrap(),
+        "{name}"
+    );
+    std::fs::remove_file(&import).unwrap();
+    let back = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(back.code, Some(0), "{name}: {}", back.stderr);
+    assert!(
+        import.is_file(),
+        "{name}: the import library was not made again"
+    );
+
+    // A link that fails keeps its own error: here, a symbol no object
+    // defines.
+    let twice = p.path().join("src/twice.cpp");
+    let body = std::fs::read_to_string(&twice).unwrap();
+    std::fs::write(
+        &twice,
+        "#include <my-lib/add.h>\n\nint missing(int a);\n\nint twice(int a) { return missing(a); }\n",
+    )
+    .unwrap();
+    let broken = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(broken.code, Some(1), "{name}: {}", broken.stderr);
+    let said = format!("{}{}", broken.stdout, broken.stderr);
+    assert!(said.contains("missing"), "{name}: {said}");
+    assert!(!said.contains("exports nothing"), "{name}: {said}");
+    std::fs::write(&twice, body).unwrap();
+
+    if compiler == Compiler::Msvc {
+        let header = p.path().join("include/my-lib/add.h");
+        let text = std::fs::read_to_string(&header).unwrap();
+        std::fs::write(&header, text.replace("MY_LIB_API ", "")).unwrap();
+        // A flag link.exe warns about and ignores, so the link has
+        // something of its own to say (LNK4044); with no executable, only
+        // the DLL's link says it.
+        std::fs::remove_file(p.path().join("src/main.cpp")).unwrap();
+        let manifest = std::fs::read_to_string(p.path().join("Cuno.toml")).unwrap();
+        std::fs::write(
+            p.path().join("Cuno.toml"),
+            format!("{manifest}\n[build]\nlink-flags = [\"/CUNOUNKNOWN\"]\n"),
+        )
+        .unwrap();
+        let none = p.cuno(&["-q", "build", "--compiler", name]);
+        assert_eq!(none.code, Some(1), "{name}: {}", none.stderr);
+        let said = format!("{}{}", none.stdout, none.stderr);
+        assert!(
+            said.contains("exports nothing, so no import library was made: mark what it exports with MY_LIB_API"),
+            "{name}: {said}"
+        );
+        assert!(
+            said.contains("LNK4044"),
+            "{name}: the link's own warning is gone: {said}"
+        );
+    }
+
+    // `/IMPLIB` is link.exe's and lld-link's; GCC's `ld` takes another.
+    if compiler != Compiler::Gcc {
+        user_import_library(name);
+    }
+}
+
+/// [`a_shared_library_builds_a_dll_and_its_import_library`]'s last part: a
+/// program that exports for its plugins, without `[lib]`, gets the import
+/// library its `link-flags` ask for.
+fn user_import_library(name: &str) {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"host\"\nversion = \"0.1.0\"\n\n[build]\nlink-flags = [\"/IMPLIB:host-api.lib\"]\n",
+        )
+        .file(
+            "src/main.cpp",
+            "__declspec(dllexport) int host_api() { return 1; }\n\nint main() { return host_api() - 1; }\n",
+        );
+    let built = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+    assert!(
+        p.path().join("host-api.lib").is_file(),
+        "{name}: the import library link-flags ask for was not made"
+    );
 }
