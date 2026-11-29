@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Whether the final release <x.y.z> at <sha> is its last release candidate
-# with only the version and the changelog changed: fails, naming the other
-# files, when anything else differs, so a fix taken in after the last
-# candidate never reaches a final release untried (docs/en/specs/
-# distribution.md, "Release process"). Run in a checkout with the tags.
+# with only the version and the changelog changed: fails, naming what else
+# differs, so a fix or a dependency taken in after the last candidate never
+# reaches a final release untried (docs/en/specs/distribution.md, "Release
+# process"). CHANGELOG.md may differ freely. Cargo.toml and Cargo.lock must
+# be the candidate's with its version, `x.y.z-rc.n`, written as `x.y.z`
+# wherever it appears quoted, and nothing else changed. Run in a checkout
+# with the tags.
 #
 # Usage: release-same-as-candidate.sh <x.y.z> <sha>
 set -euo pipefail
@@ -15,11 +18,23 @@ sha="${2:?the commit being released}"
 last="$(git tag -l "v$release-rc.*" | grep -E "^v$release-rc\\.[1-9][0-9]*\$" |
     sed "s/^v$release-rc\\.//" | sort -n | tail -1 || true)"
 [ -n "$last" ] || { echo "the final release $release has no release candidate before it" >&2; exit 1; }
+candidate="v$release-rc.$last"
 
-others="$(git diff --name-only "v$release-rc.$last" "$sha" |
+others="$(git diff --name-only "$candidate" "$sha" |
     grep -v -x -e Cargo.toml -e Cargo.lock -e CHANGELOG.md || true)"
 if [ -n "$others" ]; then
-    echo "the final release $release differs from v$release-rc.$last beyond Cargo.toml, Cargo.lock and CHANGELOG.md:" >&2
+    echo "the final release $release differs from $candidate beyond Cargo.toml, Cargo.lock and CHANGELOG.md:" >&2
     echo "$others" >&2
     exit 1
 fi
+
+# The candidate's manifests, its version rewritten as the final's: equal to
+# the final's, or something besides the version changed.
+quoted="\"$(sed 's/\./\\./g' <<< "$release-rc.$last")\""
+for file in Cargo.toml Cargo.lock; do
+    if ! diff <(git show "$candidate:$file" | sed "s/$quoted/\"$release\"/g") \
+        <(git show "$sha:$file") > /dev/null; then
+        echo "the final release $release changes $file beyond its version since $candidate" >&2
+        exit 1
+    fi
+done

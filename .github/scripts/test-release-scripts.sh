@@ -144,23 +144,34 @@ expect "an empty section fails" ":1" "$(section 0.0.9)"
 expect "a version is not matched by its prefix" ":1" "$(section 0.1)"
 
 # release-same-as-candidate.sh, in a scratch repository: the candidates
-# tagged, then a final commit changing what a case gives.
+# tagged, then a final commit changing what a case gives. The manifests
+# carry the version as the real ones do, quoted, in more than one place.
 same="$(mktemp -d)"
 trap 'rm -f "$changelog"; rm -rf "$repo" "$ghstub" "$same"' EXIT
 g() { git -C "$same" -c user.name=t -c user.email=t@t "$@"; }
+manifests() {
+    # A longer version that merely begins with a candidate's stays as it is.
+    printf 'version = "%s"\nx = { version = "%s" }\ny = "0.2.0-rc.100"\n' "$1" "$1" > "$same/Cargo.toml"
+    printf 'name = "x"\nversion = "%s"\n' "$1" > "$same/Cargo.lock"
+}
 g init -q
-printf 'v\n' > "$same/Cargo.toml"; printf 'l\n' > "$same/Cargo.lock"
-printf 'c\n' > "$same/CHANGELOG.md"; printf 's\n' > "$same/src.rs"
-g add -A; g commit -q -m rc1; g tag v0.2.0-rc.2
-printf 's2\n' > "$same/src.rs"; g commit -q -am rc10; g tag v0.2.0-rc.10
-printf 'v2\n' > "$same/Cargo.toml"; printf 'l2\n' > "$same/Cargo.lock"; printf 'c2\n' > "$same/CHANGELOG.md"
+manifests 0.2.0-rc.2; printf 'c\n' > "$same/CHANGELOG.md"; printf 's\n' > "$same/src.rs"
+g add -A; g commit -q -m rc2; g tag v0.2.0-rc.2
+manifests 0.2.0-rc.10; printf 's2\n' > "$same/src.rs"; g commit -q -am rc10; g tag v0.2.0-rc.10
+manifests 0.2.0; printf 'c2\n' > "$same/CHANGELOG.md"
 g commit -q -am final
 same_as() {
     (cd "$same" && bash "$here/release-same-as-candidate.sh" "$1" "$(git rev-parse HEAD)" 2>/dev/null)
     echo "exit $?"
 }
-expect "a final changing only the version and changelog passes, against the last candidate by number" \
+expect "a final changing only the version and changelog passes, against the last candidate by number, its exact version rewritten" \
     "exit 0" "$(same_as 0.2.0)"
+printf 'dep = "1"\n' >> "$same/Cargo.toml"; g commit -q -am new-dependency
+expect "a final adding to Cargo.toml after its last candidate fails" "exit 1" "$(same_as 0.2.0)"
+g reset -q --hard HEAD~1
+printf 'checksum = "abc"\n' >> "$same/Cargo.lock"; g commit -q -am new-lock
+expect "a final changing Cargo.lock after its last candidate fails" "exit 1" "$(same_as 0.2.0)"
+g reset -q --hard HEAD~1
 printf 's3\n' > "$same/src.rs"; g commit -q -am late-fix
 expect "a final with a change after its last candidate fails" "exit 1" "$(same_as 0.2.0)"
 expect "a final with no candidate fails" "exit 1" "$(same_as 0.3.0)"

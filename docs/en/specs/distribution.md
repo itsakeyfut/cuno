@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 77e113a313dac28fae56ea8bcaecd9615089d83d -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 41d57cd312104c59d48451ebc79002d69f55cea4 -->
 
 # Distribution and Operation of cuno Itself
 
@@ -116,7 +116,7 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
   - A final release of that `x.y.z` or higher has already been released in the same release line. This holds whether a release candidate or a final release is being released.
   - The release candidate's number is not the one after the last release candidate released for that version (the first is `rc.1`).
   - It would release a final release before any release candidate of that version has been released.
-  - Files other than `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` differ between the final release's commit and the last release candidate's tag.
+  - A file other than `CHANGELOG.md` differs between the final release's commit and the last release candidate's tag, except that `Cargo.toml` and `Cargo.lock` may differ by the release candidate's version (`"x.y.z-rc.n"`) written as the final release's (`"x.y.z"`) and nothing else.
     - Reason: a fix taken in after the last release candidate must not reach a final release untried.
 - Tags starting with `v` that are not of the form `v<x.y.z>` or `v<x.y.z>-rc.<n>` are not counted as released versions.
 - A final release is made the latest release only when it is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
