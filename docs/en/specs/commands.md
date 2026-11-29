@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 634d60069865151da91432b2443809613289206e -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob ebfed9b83a0baba8c1731d593d3827dad4367a73 -->
 
 # Commands
 
@@ -74,6 +74,8 @@ See [dependencies.md](dependencies.md) for the stages of dependency management.
 | `--target <target>` | Cross-compilation. Reserved only in the MVP; specifying it is an error (exit code 3) ([toolchain.md](toolchain.md)) |
 | `--target-dir <path>` | Output directory ([build.md](build.md)). Relative paths are resolved against the current directory (the same applies to the `CUNO_TARGET_DIR` environment variable) |
 | `-j, --jobs <n>` | Number of parallel jobs. Defaults to the number of CPU cores |
+| `--locked` | Error (exit code 3) if `Cuno.lock` would need rewriting. For CI ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)). `fetch` and `tree` accept it too |
+| `--offline` | Do not use the network. Error (exit code 3) if a dependency is not in the cache. `add`, `remove`, `fetch` and `tree` accept it too |
 
 Values of `--color`:
 
@@ -514,6 +516,55 @@ Continue? [y/N] y
 ```
 
 - Anything it cannot remove (other than `cuno.exe`) is an error (exit code 3), naming the place and the reason.
+
+### `cuno add`
+
+Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it in `Cuno.lock` ([dependencies.md](dependencies.md#stage-1-using-cuno-format-packages-from-git--url--path)).
+
+| Option | Description |
+|---|---|
+| `--git <URL>` | From a Git repository |
+| `--tag <tag>` / `--rev <commit>` / `--branch <branch>` | What to check out with `--git`. One of these. With none, the default branch |
+| `--url <URL>` | From an archive (.zip / .tar.gz) |
+| `--path <path>` | From a local package |
+| `--version <condition>` | Writes down a condition the fetched package's version must satisfy |
+| `--offline` | As in the shared options above (`--locked` is not accepted, as `add` always rewrites `Cuno.lock`) |
+
+- Exactly one of `--git`, `--url` and `--path` is required. None, or two or more, is a usage error (exit code 2). So is giving two or more of `--tag`, `--rev` and `--branch`, or any of them without `--git`.
+- The name is the fetched package's `[package] name`. The key is that name, written as an inline table at the end of `[dependencies]`. If there is no `[dependencies]`, it is created.
+- A relative path given to `--path` is resolved from the current directory, and is written as a path relative to the directory of `Cuno.toml`, separated by `/`.
+- `cuno add <name>` with only a name is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
+- If a dependency with the same name already exists, its entry is replaced and `    Updating <name> in Cuno.toml` is displayed. Otherwise, `      Adding <name> v<version> (<source>)` is displayed. `<source>` is written as in `cuno tree`. The `Cuno.lock` lines follow ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
+- The other keys, comments and order in `Cuno.toml` are kept as they are.
+- If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten.
+
+### `cuno remove <name>...`
+
+- Removes each `<name>` from `[dependencies]` and updates `Cuno.lock` to match. Displays `    Removing <name> from Cuno.toml` for each name.
+- If any of the names is not a dependency, it is an error (exit code 3), and none is removed. `--locked` is not accepted (for the same reason as `add`).
+
+### `cuno update [name]`
+
+- With no name, every dependency, and with a name, only `<name>`, is fetched again and resolved without using the record, and `Cuno.lock` is rewritten. The current commit of a tag or branch, and the current contents of a URL, are recorded.
+- For each dependency that changed, `    Updating <name> <previous record> -> <new record>` is displayed. The record is the first 12 digits of the commit for Git, and the first 16 digits of the SHA-256 for a URL. If nothing changed, nothing is displayed.
+- If `<name>` is not a dependency written in the root's `Cuno.toml`, it is an error (exit code 3). Dependencies of dependencies are updated together with the dependency that writes them. A `path` dependency is not fetched, but its record is rewritten if its version changed (the `Updating` line shows the previous and new versions).
+- It cannot be used with `--offline` or `--locked` (it fetches again and rewrites): a usage error (exit code 2).
+
+### `cuno tree`
+
+- Displays the dependency graph, indented from the root (standard output). Children are in name order. When the same package appears a second time, it is marked `(*)` and what lies below it is omitted. The source is shown as `git <URL>#<first 12 digits of the commit>`, `url <URL>` or `path <path>`.
+- The fetching and `Cuno.lock` lines (status lines) go to standard error.
+  ```
+  app v0.1.0
+  ├── fmt v1.2.0 (git https://github.com/example/fmt.git#4b825dc642cb)
+  └── mylib v1.0.0 (url https://example.com/mylib-1.0.zip)
+      └── fmt v1.2.0 (*)
+  ```
+
+### `cuno fetch`
+
+- Fetches every dependency and writes `Cuno.lock`. Does not build. Use it before working offline.
+- Makes the same checks as the build (name, `version`, `[lib]`, conflicts). Only the fetching and `Cuno.lock` status lines are displayed, and if there is nothing to fetch, nothing is displayed.
 
 ## Output
 
