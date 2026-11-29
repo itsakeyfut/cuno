@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 566ab5a97ad280f9cc2cce187c380192f980f87c -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 073cba5ea8aeb9ac15212d79ca2df7ec54484d1a -->
 
 # Commands
 
@@ -118,6 +118,8 @@ Values of `--color`:
   - Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
     - Reason: a package name becomes a directory name and an executable name. On Windows, files or directories with these names cannot be created, or are hard to remove once created.
 - **If the target directory already exists**, it is an error (exit code 2). Turning an existing directory into a project is handled by [`cuno init`](#cuno-init-path).
+- On Windows, if `<path>` depends on the drive (`/x`, which starts with `\` or `/` without a drive, or `C:x`, which has no separator after the drive), it is an error (exit code 3) and nothing is created: ``error: the path is `<path>`, which depends on the current drive`` and `help: write an absolute path, or a path relative to the current directory`.
+  - Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([manifest.md](manifest.md)).
 - If `--edition` and `--lang` do not match (e.g. `--lang c++ --edition c17`), it is an error. If only `--edition` is specified, the language is determined from that standard (`c11` / `c17` / `c23` mean C).
 - `--lib` (create as a library) will be added "Later", together with support for library projects ([project-layout.md](project-layout.md)).
 
@@ -155,7 +157,7 @@ Values of `--vcs`:
 
 ### `cuno init [path]`
 
-Makes an existing directory (the current directory by default) into a package. The options are those of `cuno new` (`--lang`, `--edition`, `--name`, `--vcs`). The package name rules and the handling of `--lang` and `--edition` are also those of `cuno new`.
+Makes an existing directory (the current directory by default) into a package. The options are those of `cuno new` (`--lang`, `--edition`, `--name`, `--vcs`). The package name rules, the handling of `--lang` and `--edition`, and the rejection of a `[path]` that depends on the drive are also those of `cuno new`.
 
 What it writes depends on what the directory holds.
 
