@@ -3,9 +3,10 @@
 # Licenses are not checked here.
 
 [graph]
-# cuno ships for Windows x64 only; crates that no Windows build compiles
-# are not part of what users run.
-targets = ["x86_64-pc-windows-msvc"]
+# Every crate in Cargo.lock, for every target and with every feature: a
+# source or advisory that only another platform or feature would build
+# still fails, rather than waiting until one does.
+all-features = true
 
 [advisories]
 # Unmaintained and unsound crates are advisories like any other.
