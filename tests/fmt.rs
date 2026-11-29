@@ -267,15 +267,88 @@ fn a_refused_configuration_is_exit_3_before_formatting() {
 /// this test fails.
 #[test]
 fn fmt_without_clang_format_is_exit_3() {
-    let project = package().file(
-        ".cuno/config.toml",
+    let project = package();
+    std::fs::write(
+        project.home().join("config.toml"),
         "[toolchain.paths]\nclang-format = \"C:/nope/clang-format.exe\"\n",
-    );
+    )
+    .unwrap();
     let run = project.cuno(&["fmt"]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(run.stderr.contains("clang-format"), "{}", run.stderr);
     assert_eq!(
         std::fs::read_to_string(project.path().join("src/main.cpp")).unwrap(),
         UGLY
+    );
+}
+
+/// The clang-format a project's `.cuno/config.toml` names is never run,
+/// even by `--check`; fmt says so once and finds one as if the line were
+/// not there (`manifest.md`, "A project's settings and trust").
+///
+/// Mutation: keep the project's tool paths in fmt, or drop the warning;
+/// this test fails.
+#[test]
+fn fmt_runs_no_clang_format_the_project_names() {
+    if require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let project = package().file(
+        ".cuno/config.toml",
+        "[toolchain.paths]\nclang-format = \"tools/clang-format.exe\"\n",
+    );
+    let run = project.cuno(&["fmt", "--check"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(
+        run.stderr.starts_with(
+            "warning: cuno fmt does not run the clang-format .cuno/config.toml names; \
+             it is chosen as if that line were not there\n\
+             error: `src/main.cpp` is not formatted\n"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.stderr.matches("warning:").count(), 1, "{}", run.stderr);
+}
+
+/// The project naming the user's own clang-format, spelled in another
+/// case, is not another clang-format: no warning, and that one runs.
+///
+/// Mutation: compare the two paths as written; this test fails.
+#[test]
+fn the_user_s_clang_format_spelled_otherwise_earns_no_warning() {
+    let Some(tool) = require_llvm_tool("clang-format") else {
+        return;
+    };
+    let toml = |path: &str| format!("[toolchain.paths]\nclang-format = '{path}'\n");
+    let written = tool.to_string_lossy().into_owned();
+    let project = package().file(".cuno/config.toml", &toml(&written.to_uppercase()));
+    std::fs::write(project.home().join("config.toml"), toml(&written)).unwrap();
+    let run = project.cuno(&["fmt", "--check"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(!run.stderr.contains("warning:"), "{}", run.stderr);
+}
+
+/// Another LLVM tool a project names is not run by fmt either, and only a
+/// clang-format earns the warning.
+///
+/// Mutation: drop only the project's clang-format, or warn for any tool;
+/// this test fails.
+#[test]
+fn fmt_runs_no_llvm_tool_the_project_names_and_warns_only_for_clang_format() {
+    if require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let project = package().file(
+        ".cuno/config.toml",
+        "[toolchain.paths]\nclang = \"tools/clang.exe\"\n",
+    );
+    let run = project.cuno(&["fmt", "--check"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: `src/main.cpp` is not formatted\n"),
+        "{}",
+        run.stderr
     );
 }

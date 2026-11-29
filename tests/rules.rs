@@ -257,7 +257,9 @@ fn the_output_directory_is_judged_as_the_file_system_names_it() {
 /// A `[toolchain.paths]` copy with no file there is reported by every command
 /// that runs a tool, even when another compiler is selected
 /// (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl / clang-format /
-/// clang-tidy)").
+/// clang-tidy)"). It is written in the user-level config, which every one
+/// of them uses; `cuno fmt` does not use a project's (`manifest.md`, "A
+/// project's settings and trust").
 ///
 /// Mutation: skip the check that a configured copy is a file
 /// (`ConfiguredToolMissing` in `llvm::detect`); this test fails, naming
@@ -269,10 +271,11 @@ fn a_configured_copy_is_checked_by_every_command_that_runs_a_tool() {
         let p = package();
         let missing = p.path().join("nope").join("clang.exe");
         let missing = missing.to_str().unwrap().replace('\\', "/");
-        let p = p.file(
-            ".cuno/config.toml",
-            &format!("[toolchain.paths]\nclang = \"{missing}\"\n"),
-        );
+        std::fs::write(
+            p.home().join("config.toml"),
+            format!("[toolchain.paths]\nclang = \"{missing}\"\n"),
+        )
+        .unwrap();
         let run = cuno(&p, args, &[]);
         assert!(
             run.stderr.contains(&format!(

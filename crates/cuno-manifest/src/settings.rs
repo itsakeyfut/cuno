@@ -58,6 +58,10 @@ pub struct Settings {
     pub constraints: Constraints,
     /// `[toolchain.paths]`, merged per tool: the project's over the user's.
     pub paths: BTreeMap<Tool, PathBuf>,
+    /// `[toolchain.paths]` of the user-level config alone, for `cuno fmt`,
+    /// which does not run what a project names (`manifest.md`, "A
+    /// project's settings and trust").
+    pub user_paths: BTreeMap<Tool, PathBuf>,
     /// The output directory, normalized with `paths::lexical`: every user of
     /// it (the build's layout, the mark claiming it, `cuno clean`) names the
     /// same directory.
@@ -286,6 +290,13 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         compiler,
         constraints: manifest.map(|m| m.constraints.clone()).unwrap_or_default(),
         paths,
+        // One file serving both layers is the user's own config, read as
+        // the project's above: its tool paths are the user's too.
+        user_paths: if same_file {
+            local.map(|c| c.paths.clone()).unwrap_or_default()
+        } else {
+            user.paths.clone()
+        },
         target_dir,
         jobs: cli
             .jobs
@@ -585,8 +596,8 @@ mod tests {
 
     /// Mutation: swap the precedence of `jobs`, `color`, `verbose` or a tool
     /// path, merge `[toolchain.paths]` as a whole table instead of per tool,
-    /// change a default, or let the processors win over a layer's `jobs`;
-    /// this test fails.
+    /// change a default, let the processors win over a layer's `jobs`, or
+    /// set `user_paths` from the merged paths; this test fails.
     #[test]
     fn the_other_settings_follow_the_same_order() {
         let f = Fixture::new();
@@ -610,6 +621,12 @@ mod tests {
         assert_eq!(llvm.clang_cl, None);
         assert_eq!(s.msvc_path(), Some(f.home.join("vs").as_path()));
         assert_eq!(s.gcc_path(), Some(f.home.join("user-gcc").as_path()));
+        // What cuno fmt uses: the user's alone, the project's clang absent.
+        assert_eq!(
+            s.user_paths.get(&Tool::Clang),
+            Some(&f.home.join("user-clang"))
+        );
+        assert_eq!(s.user_paths.len(), 4);
 
         let cli = CliSettings {
             jobs: NonZeroU32::new(2),
@@ -1070,6 +1087,31 @@ mod tests {
         );
         let loaded = f.resolve(&f.root, &env, &CliSettings::default());
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    }
+
+    /// When the cuno home is the project's `.cuno`, its one file is the
+    /// user-level config, so its tool paths are the user's as well, which
+    /// is what `cuno fmt` uses.
+    ///
+    /// Mutation: take `user_paths` from the user layer that is not read in
+    /// that case; this test fails.
+    #[test]
+    fn one_file_serving_both_layers_gives_the_user_its_tool_paths() {
+        let f = Fixture::new();
+        f.write(
+            "project/.cuno/config.toml",
+            "[toolchain.paths]\nclang-format = \"C:/t/clang-format.exe\"\n",
+        );
+        let home = f.root.join(".cuno");
+        let env = Env::from_pairs(
+            [("CUNO_HOME".into(), home.into_os_string())],
+            NameCase::Insensitive,
+        );
+        let s = f.resolve(&f.root, &env, &CliSettings::default()).value;
+        assert_eq!(
+            s.user_paths.get(&Tool::ClangFormat),
+            Some(&PathBuf::from("C:/t/clang-format.exe"))
+        );
     }
 
     /// Mutation: lose why the cuno home cannot be used; this test fails.
