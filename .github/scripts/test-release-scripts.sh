@@ -61,6 +61,11 @@ expect "rc.0 fails" ":1" "$(version release-0.2.0 0.2.0-rc.0 false)"
 expect "a leading zero fails" ":1" "$(version release-0.2.0 0.2.0-rc.01 false)"
 expect "build metadata fails" ":1" "$(version release-0.2.0 0.2.0+b1 false)"
 expect "0.0.0 is never released" ":1" "$(version release-0.0.0 0.0.0-rc.1 false)"
+expect "a part of ten digits fails, before bash's arithmetic overflows" ":1" \
+    "$(version release-0.2.0 0.2.0-rc.1234567890 false)"
+expect "a version part of ten digits fails" ":1" "$(version release-1234567890.0.0 1234567890.0.0-rc.1 false)"
+expect "a tag with a part of ten digits is not a release" "candidate:0" \
+    "$(version release-0.2.0 0.2.0-rc.1 false v0.2.0-rc.9999999999 v0.0.9999999999)"
 expect "tags of other forms are ignored" "candidate:0" \
     "$(version release-0.2.0 0.2.0-rc.1 false vnext v1 v0.2.0-beta.1 v0.02.0 v0.3.0+b)"
 
@@ -130,6 +135,10 @@ cat > "$changelog" <<'EOF'
 
 ## [0.0.9] - 2026-11-01
 
+## [0.0.8] - 2026-10-01
+   
+	
+
 EOF
 
 section() {
@@ -141,6 +150,7 @@ expect "a section is printed whole and alone" "$(printf '### Added\n\n- Two.'):0
 expect "the last section stops at the next heading" "- One.:0" "$(section 0.1.0)"
 expect "a missing section fails" ":1" "$(section 0.3.0)"
 expect "an empty section fails" ":1" "$(section 0.0.9)"
+expect "a section of spaces and tabs is empty" ":1" "$(section 0.0.8)"
 expect "a version is not matched by its prefix" ":1" "$(section 0.1)"
 
 # release-same-as-candidate.sh, in a scratch repository: the candidates
@@ -164,8 +174,11 @@ same_as() {
     (cd "$same" && bash "$here/release-same-as-candidate.sh" "$1" "$(git rev-parse HEAD)" 2>/dev/null)
     echo "exit $?"
 }
-expect "a final changing only the version and changelog passes, against the last candidate by number, its exact version rewritten" \
-    "exit 0" "$(same_as 0.2.0)"
+expect "a final changing only the version and changelog passes, against the last candidate by number, its exact version rewritten; that candidate is named" \
+    "$(printf 'v0.2.0-rc.10\nexit 0')" "$(same_as 0.2.0)"
+same_bad="$(cd "$same" && bash "$here/release-same-as-candidate.sh" 0.2.0 0000000000000000000000000000000000000000 2>&1)"
+expect "a commit not in the repository is named, not read as no difference" \
+    "0000000000000000000000000000000000000000 is not a commit in this repository" "$same_bad"
 printf 'dep = "1"\n' >> "$same/Cargo.toml"; g commit -q -am new-dependency
 expect "a final adding to Cargo.toml after its last candidate fails" "exit 1" "$(same_as 0.2.0)"
 g reset -q --hard HEAD~1

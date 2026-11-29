@@ -72,8 +72,8 @@ fi
 # release for the tag.
 if looked="$(gh release view "$tag" --json isDraft,assets 2>&1 > "$state")"; then
     # Published already: never changed, and never taken for this run's work.
-    # A run cannot get here after its own success (the tag then makes the
-    # version check skip), so a person looks.
+    # A run cannot get here after its own success (the version check then
+    # refuses the version as released already), so a person looks.
     if [ "$(jq -r .isDraft "$state")" != true ]; then
         echo "$tag is already published; nothing is changed, look at it by hand" >&2
         exit 1

@@ -64,7 +64,9 @@ jobs:
           kind="$(git tag -l | bash .github/scripts/release-version.sh "$BRANCH" "$version" "$unfinished")"
           echo "$version on $BRANCH (unfinished here: $unfinished): $kind"
           if [ "$kind" != candidate ]; then
-            bash .github/scripts/release-same-as-candidate.sh "$version" "$GITHUB_SHA"
+            last="$(bash .github/scripts/release-same-as-candidate.sh "$version" "$GITHUB_SHA")"
+            published="$(gh release view "$last" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)"
+            [ "$published" = false ] || { echo "$last is not published: release it before its final" >&2; exit 1; }
           fi
           bash .github/scripts/changelog-section.sh "$version" CHANGELOG.md > /dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -126,7 +128,10 @@ jobs:
     # credentials are, so a change there cannot open publishing to one.
     if: ${{ startsWith(github.ref, 'refs/heads/release-') && github.repository_owner == 'itsakeyfut' }}
     environment: crates-io
-    # Never two at once, and never cancelled: publishing cannot be undone.
+    # Never two at once, and a running one never cancelled: publishing
+    # cannot be undone. A run still waiting here is replaced by a newer one
+    # (GitHub keeps one pending per group); the replaced one published
+    # nothing and is dispatched again.
     concurrency:
       group: release
       cancel-in-progress: false

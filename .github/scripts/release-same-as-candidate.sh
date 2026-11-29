@@ -6,7 +6,8 @@
 # process"). CHANGELOG.md may differ freely. Cargo.toml and Cargo.lock must
 # be the candidate's with its version, `x.y.z-rc.n`, written as `x.y.z`
 # wherever it appears quoted, and nothing else changed. Run in a checkout
-# with the tags.
+# with the tags. Prints the last candidate's tag, for the caller to check
+# that its release is published.
 #
 # Usage: release-same-as-candidate.sh <x.y.z> <sha>
 set -euo pipefail
@@ -14,8 +15,12 @@ shopt -s inherit_errexit
 
 release="${1:?the final version, x.y.z}"
 sha="${2:?the commit being released}"
+# A missing repository or commit stops here, in git's words, rather than
+# reading as "no candidate" or "nothing differs" below.
+git rev-parse --verify --quiet "$sha^{commit}" > /dev/null ||
+    { echo "$sha is not a commit in this repository" >&2; exit 1; }
 
-last="$(git tag -l "v$release-rc.*" | grep -E "^v$release-rc\\.[1-9][0-9]*\$" |
+last="$(git tag -l "v$release-rc.*" | grep -E "^v$release-rc\\.[1-9][0-9]{0,8}\$" |
     sed "s/^v$release-rc\\.//" | sort -n | tail -1 || true)"
 [ -n "$last" ] || { echo "the final release $release has no release candidate before it" >&2; exit 1; }
 candidate="v$release-rc.$last"
@@ -38,3 +43,4 @@ for file in Cargo.toml Cargo.lock; do
         exit 1
     fi
 done
+echo "$candidate"

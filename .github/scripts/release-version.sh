@@ -8,7 +8,7 @@
 #   final      any other final release (an older line's patch): not latest
 #
 # It fails, naming the rule, when the version is not x.y.z or x.y.z-rc.n (no
-# leading zero, n of 1 or more), the branch is not release-<its x.y.z>, the release line already has a final at or above it, a
+# leading zero, at most nine digits, n of 1 or more), the branch is not release-<its x.y.z>, the release line already has a final at or above it, a
 # candidate is not the next number after the last one, or a final has no
 # candidate before it. Tags of any other form are not releases and are
 # ignored. When <unfinished> is `true`, this version's own tag is this run's
@@ -20,9 +20,10 @@ set -euo pipefail
 branch="${1:?the release branch}"
 version="${2:?the workspace version}"
 unfinished="${3:-false}"
-n='(0|[1-9][0-9]*)'
+# At most nine digits a part, so no number overflows bash's arithmetic.
+n='(0|[1-9][0-9]{0,8})'
 plain="^$n\\.$n\\.$n\$"
-candidate="^($n\\.$n\\.$n)-rc\\.([1-9][0-9]*)\$"
+candidate="^($n\\.$n\\.$n)-rc\\.([1-9][0-9]{0,8})\$"
 
 fail() { echo "$*" >&2; exit 1; }
 # -1, 0 or 1 as x.y.z $1 is below, equal to or above x.y.z $2, by number.

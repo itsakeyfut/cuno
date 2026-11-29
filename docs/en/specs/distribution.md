@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 41d57cd312104c59d48451ebc79002d69f55cea4 -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 8e66a2976aa8f4b138f611cf6a6ca4da906f512b -->
 
 # Distribution and Operation of cuno Itself
 
@@ -111,11 +111,11 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
 - Publishing starts by running the release workflow by hand on the release branch (`gh workflow run release.yml --ref release-0.2.0`). Both release candidates and final releases wait for the owner's approval in the `crates-io` environment before publishing. After approval, a final release is first published to crates.io; then the tag is created, and last the GitHub release. A release candidate is tagged, then its GitHub release is created. If the workflow stops partway, running it again on the same commit of the same branch continues from what has not finished. A tag of the same version on this commit whose GitHub release is not yet published is taken as that unfinished run: it counts neither as an already released version below nor in the comparison for the latest release.
 - It fails without publishing anything if any of the following holds.
   - The branch's name is not of the form `release-<x.y.z>`.
-  - The version in `Cargo.toml` is neither `x.y.z` nor `x.y.z-rc.n`, or its `x.y.z` differs from the version in the branch name. Each part is a decimal number not starting with 0 (0 itself is allowed), and `n` is 1 or more.
+  - The version in `Cargo.toml` is neither `x.y.z` nor `x.y.z-rc.n`, or its `x.y.z` differs from the version in the branch name. Each part is a decimal number of at most nine digits not starting with 0 (0 itself is allowed), and `n` is 1 or more.
   - `CHANGELOG.md` has no section whose heading is the version in `Cargo.toml`, or that section is empty.
   - A final release of that `x.y.z` or higher has already been released in the same release line. This holds whether a release candidate or a final release is being released.
   - The release candidate's number is not the one after the last release candidate released for that version (the first is `rc.1`).
-  - It would release a final release before any release candidate of that version has been released.
+  - It would release a final release before any release candidate of that version has been released, or while the last release candidate's GitHub release is not published.
   - A file other than `CHANGELOG.md` differs between the final release's commit and the last release candidate's tag, except that `Cargo.toml` and `Cargo.lock` may differ by the release candidate's version (`"x.y.z-rc.n"`) written as the final release's (`"x.y.z"`) and nothing else.
     - Reason: a fix taken in after the last release candidate must not reach a final release untried.
 - Tags starting with `v` that are not of the form `v<x.y.z>` or `v<x.y.z>-rc.<n>` are not counted as released versions.
