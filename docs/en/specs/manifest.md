@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 3bf09024a1d62c99ab06195ff61423a9edbea3d2 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 1d1e1319a087ec1188541bb5f9959f27b7a05255 -->
 
 # Configuration Files
 
@@ -199,7 +199,7 @@ Values of `compiler`:
 | `warnings-as-errors` | `false` | Whether to treat warnings as errors |
 | `defines` | `[]` | Preprocessor definitions (e.g. `["GAME_DEBUG", "VERSION=3"]`) |
 | `include-dirs` | `[]` | Additional include paths |
-| `links` | `[]` | System libraries to link. Write just the name, and cuno converts it to each compiler's form ([build.md](build.md#settings-and-flags)). Writing it with `.lib` is an error (exit code 3) |
+| `links` | `[]` | System libraries to link. Write just the name, and cuno converts it to each compiler's form ([build.md](build.md#settings-and-flags)). Writing a path (anything holding `/` or `\`) or a name with `.lib` is an error (exit code 3: GCC cannot link a path, and on the other compilers a change to that file would not be followed). The library's directory goes in `lib-dirs` |
 | `lib-dirs` | `[]` | Library search paths |
 | `link-flags` | `[]` | Flags passed to the linker as-is (escape hatch) |
 | `runtime` | `"dynamic"` | How the C runtime is linked |

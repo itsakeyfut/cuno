@@ -1084,6 +1084,33 @@ impl Check<'_> {
     }
 
     fn build_table(&mut self, prefix: &str, raw: RawBuild) -> Result<BuildTable, ConfigError> {
+        // A library is named, never given as a path: GCC cannot link one,
+        // and the build would not follow a change to it (manifest.md,
+        // `links`).
+        if let Some(lib) = raw
+            .links
+            .iter()
+            .flatten()
+            .find(|lib| lib.contains(['/', '\\']))
+        {
+            let path = format!("{prefix}.links");
+            let last = lib.rsplit(['/', '\\']).next().unwrap_or(lib);
+            let name = if last.to_ascii_lowercase().ends_with(".lib") {
+                &last[..last.len() - 4]
+            } else {
+                last
+            };
+            return Err(self.doc.error(
+                &path,
+                format!(
+                    "`{path}` names \"{lib}\" in {}, which is a path",
+                    self.doc.file.display()
+                ),
+                Some(format!(
+                    "put its directory in `lib-dirs` and write the name alone, \"{name}\""
+                )),
+            ));
+        }
         // A library is named without `.lib`: cl and clang-cl would look for
         // `user32.lib.lib` (manifest.md, `links`).
         if let Some(lib) = raw
@@ -1615,6 +1642,26 @@ indent-width = 2
                 "`platform.windows.build.links` names",
             ),
             (
+                "[build]\nlinks = [\"D:/vendor/v\"]\n",
+                5,
+                "names \"D:/vendor/v\" in Cuno.toml, which is a path",
+            ),
+            (
+                "[build]\nlinks = [\"user32\", \"vendor\\\\v\"]\n",
+                5,
+                "which is a path",
+            ),
+            (
+                "[build]\nlinks = [\"vendor/v.lib\"]\n",
+                5,
+                "which is a path",
+            ),
+            (
+                "[platform.windows.build]\nlinks = [\"lib/v\"]\n",
+                5,
+                "`platform.windows.build.links` names \"lib/v\"",
+            ),
+            (
                 "[profile.dev]\nopt-level = 4\n",
                 5,
                 "not one of 0, 1, 2, 3, \"s\"",
@@ -2095,6 +2142,14 @@ indent-width = 2
             (
                 with("[lib]\n\n[build]\ndefines = [\"APP_API\"]\n"),
                 "remove APP_API from `build.defines`",
+            ),
+            (
+                with("[build]\nlinks = [\"D:/vendor/libs/v.LIB\"]\n"),
+                "put its directory in `lib-dirs` and write the name alone, \"v\"",
+            ),
+            (
+                with("[build]\nlinks = [\"user32.lib\"]\n"),
+                "write the name alone, \"user32\"; cuno adds what each compiler needs",
             ),
             (
                 with("[toolchain.version]\nclang = \"17\"\n"),
