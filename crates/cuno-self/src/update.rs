@@ -2,17 +2,15 @@
 //! in place of the running executable (`docs/en/specs/commands.md`, "`cuno
 //! self update`").
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cuno_core::scratch;
-use sha2::{Digest, Sha256};
 
 use crate::SelfError;
-use crate::fetch::Fetch;
 use crate::install::Method;
 use crate::release::{self, Version};
+use cuno_fetch::Fetch;
 
 /// What the latest release is to the running cuno.
 #[derive(Debug, PartialEq, Eq)]
@@ -97,30 +95,11 @@ pub fn install(
     fetch.download(&format!("{base}/{zip}.sha256"), &sum_path)?;
     let published = std::fs::read_to_string(&sum_path).map_err(|e| io(&sum_path, e))?;
     let want = published.split_whitespace().next().unwrap_or("");
-    if !sha256(&zip_path)?.eq_ignore_ascii_case(want) {
+    if !cuno_fetch::sha256(&zip_path)?.eq_ignore_ascii_case(want) {
         return Err(SelfError::Checksum { zip });
     }
     let new = unpack(tar, &zip_path, &zip, work.path())?;
     replace(exe, &new)
-}
-
-/// The SHA-256 of the file at `path`, in lowercase hex.
-fn sha256(path: &Path) -> Result<String, SelfError> {
-    let mut file = std::fs::File::open(path).map_err(|e| io(path, e))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let n = file.read(&mut buffer).map_err(|e| io(path, e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buffer[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 /// `cuno.exe` taken out of the zip at `zip_path` into `dir`, with the `tar`
@@ -210,6 +189,7 @@ fn io(path: &Path, e: std::io::Error) -> SelfError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
@@ -229,16 +209,19 @@ mod tests {
     }
 
     impl Fetch for Files {
-        fn redirect(&self, url: &str) -> Result<Option<String>, SelfError> {
+        fn redirect(&self, url: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
             self.asked.borrow_mut().push(url.to_owned());
             Ok(Some(format!("{RELEASES}/tag/v{}", self.latest)))
         }
-        fn download(&self, url: &str, to: &Path) -> Result<(), SelfError> {
+        fn download(&self, url: &str, to: &Path) -> Result<(), cuno_fetch::FetchError> {
             self.asked.borrow_mut().push(url.to_owned());
-            let bytes = self.served.get(url).ok_or_else(|| SelfError::Download {
-                url: url.to_owned(),
-                reason: "curl: (22) The requested URL returned error: 404".to_owned(),
-            })?;
+            let bytes = self
+                .served
+                .get(url)
+                .ok_or_else(|| cuno_fetch::FetchError::Download {
+                    url: url.to_owned(),
+                    reason: "curl: (22) The requested URL returned error: 404".to_owned(),
+                })?;
             std::fs::write(to, bytes).unwrap();
             Ok(())
         }

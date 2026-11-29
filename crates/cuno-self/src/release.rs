@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use crate::SelfError;
-use crate::fetch::Fetch;
+use cuno_fetch::Fetch;
 
 /// Where cuno's releases are published.
 pub const RELEASES: &str = "https://github.com/itsakeyfut/cuno/releases";
@@ -189,11 +189,11 @@ mod tests {
     struct Redirect(Option<String>);
 
     impl Fetch for Redirect {
-        fn redirect(&self, url: &str) -> Result<Option<String>, SelfError> {
+        fn redirect(&self, url: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
             assert_eq!(url, "https://r/latest");
             Ok(self.0.clone())
         }
-        fn download(&self, _: &str, _: &Path) -> Result<(), SelfError> {
+        fn download(&self, _: &str, _: &Path) -> Result<(), cuno_fetch::FetchError> {
             unreachable!("the lookup downloads nothing")
         }
     }

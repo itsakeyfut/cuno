@@ -176,6 +176,7 @@ dependencies = [
  "clap",
  "cuno-build",
  "cuno-core",
+ "cuno-fetch",
  "cuno-manifest",
  "cuno-self",
  "cuno-test",
@@ -189,6 +190,15 @@ dependencies = [
 name = "cuno-core"
 version = "0.2.1"
 dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "cuno-fetch"
+version = "0.2.1"
+dependencies = [
+ "cuno-core",
+ "sha2",
  "tempfile",
 ]
 
@@ -211,6 +221,7 @@ name = "cuno-self"
 version = "0.2.1"
 dependencies = [
  "cuno-core",
+ "cuno-fetch",
  "sha2",
  "tempfile",
 ]
