@@ -11,8 +11,9 @@ use crate::fetch::Fetch;
 /// Where cuno's releases are published.
 pub const RELEASES: &str = "https://github.com/itsakeyfut/cuno/releases";
 
-/// A released version: `x.y.z` and nothing else, since no other form is
-/// ever released.
+/// A released version: a final release `x.y.z`, or its release candidate
+/// `x.y.z-rc.n`, the only forms cuno releases (`distribution.md`,
+/// "Versioning policy").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Version {
     /// `x`.
@@ -21,32 +22,52 @@ pub struct Version {
     pub minor: u64,
     /// `z`.
     pub patch: u64,
+    /// `n` of a release candidate, 1 or more; `None` for a final release.
+    pub candidate: Option<u64>,
 }
 
 impl Version {
-    /// `text` as `x.y.z`, each part a decimal number; `None` for anything
-    /// else (`v1.2.3`, `1.2`, `1.2.3-rc.1`).
+    /// `text` as `x.y.z` or `x.y.z-rc.n`, each part a decimal number with
+    /// no leading zero and `n` 1 or more; `None` for anything else
+    /// (`v1.2.3`, `1.2`, `1.2.3-beta.1`, `1.2.3-rc.0`, `01.2.3`).
     pub fn parse(text: &str) -> Option<Version> {
-        let mut parts = text.split('.');
-        let mut next = || {
-            parts
-                .next()
-                .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))?
-                .parse()
-                .ok()
+        let number = |part: &str| -> Option<u64> {
+            let plain = !part.is_empty()
+                && part.bytes().all(|b| b.is_ascii_digit())
+                && (part == "0" || !part.starts_with('0'));
+            plain.then(|| part.parse().ok()).flatten()
         };
+        let (release, candidate) = match text.split_once('-') {
+            Some((release, tail)) => {
+                let n = number(tail.strip_prefix("rc.")?).filter(|&n| n >= 1)?;
+                (release, Some(n))
+            }
+            None => (text, None),
+        };
+        let mut parts = release.split('.');
+        let mut next = || parts.next().and_then(number);
         let version = Version {
             major: next()?,
             minor: next()?,
             patch: next()?,
+            candidate,
         };
         parts.next().is_none().then_some(version)
     }
 }
 
 impl Ord for Version {
+    /// By number, and a release candidate below its own final release.
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch))
+        let release = |v: &Version| (v.major, v.minor, v.patch);
+        release(self)
+            .cmp(&release(other))
+            .then_with(|| match (self.candidate, other.candidate) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(a), Some(b)) => a.cmp(&b),
+            })
     }
 }
 
@@ -58,7 +79,11 @@ impl PartialOrd for Version {
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        match self.candidate {
+            Some(n) => write!(f, "-rc.{n}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -74,7 +99,8 @@ pub fn download_base(releases: &str, version: Version) -> String {
 }
 
 /// The latest released version: `<releases>/latest` redirects to
-/// `…/releases/tag/v<x.y.z>`.
+/// `…/releases/tag/v<x.y.z>`. GitHub never makes a release candidate the
+/// latest, and one is refused here too, so an update never installs one.
 pub fn latest(fetch: &dyn Fetch, releases: &str) -> Result<Version, SelfError> {
     let url = format!("{releases}/latest");
     let Some(location) = fetch.redirect(&url)? else {
@@ -87,6 +113,7 @@ pub fn latest(fetch: &dyn Fetch, releases: &str) -> Result<Version, SelfError> {
         .unwrap_or("");
     tag.strip_prefix('v')
         .and_then(Version::parse)
+        .filter(|version| version.candidate.is_none())
         .ok_or_else(|| SelfError::Tag {
             tag: tag.to_owned(),
         })
@@ -115,23 +142,40 @@ mod tests {
         );
     }
 
-    /// Only `x.y.z`, ordered by number.
+    /// `x.y.z` and `x.y.z-rc.n`, ordered by number, a release candidate
+    /// below its own final release (`distribution.md`, "Versioning
+    /// policy").
     ///
-    /// Mutation: compare versions as strings, or accept a prefix or a
-    /// prerelease; this test fails.
+    /// Mutation: compare versions as strings, order a candidate above its
+    /// final, accept a prefix, another pre-release, `rc.0` or a leading
+    /// zero, or drop the `-rc` form; this test fails.
     #[test]
-    fn versions_are_x_y_z_ordered_by_number() {
+    fn versions_are_finals_and_candidates_ordered_by_number() {
         let v = |s| Version::parse(s).unwrap();
         assert!(v("0.10.0") > v("0.9.0"));
         assert!(v("1.0.0") > v("0.99.99"));
         assert!(v("0.2.1") > v("0.2.0"));
         assert_eq!(v("0.2.0"), v("0.2.0"));
-        assert_eq!(v("1.20.3").to_string(), "1.20.3");
+        assert!(v("0.2.0") > v("0.2.0-rc.2"));
+        assert!(v("0.2.0-rc.10") > v("0.2.0-rc.9"));
+        assert!(v("0.2.0-rc.1") > v("0.1.9"));
+        assert_eq!(v("0.2.0-rc.3").candidate, Some(3));
+        for text in ["1.20.3", "0.2.0-rc.1", "10.0.0-rc.12"] {
+            assert_eq!(v(text).to_string(), text);
+        }
         for bad in [
             "v0.2.0",
             "0.2",
             "0.2.0.1",
-            "0.2.0-rc.1",
+            "0.2.0-rc.0",
+            "0.2.0-rc",
+            "0.2.0-rc.",
+            "0.2.0-rc.01",
+            "0.2.0-rc.1.2",
+            "0.2.0-beta.1",
+            "0.2.0-RC.1",
+            "0.2-rc.1",
+            "02.0.0",
             "0.2.x",
             "",
             "0..1",
@@ -156,8 +200,8 @@ mod tests {
 
     /// The version is the tag the latest-release address redirects to.
     ///
-    /// Mutation: keep the `v`, read another segment, or accept no redirect;
-    /// this test fails.
+    /// Mutation: keep the `v`, read another segment, accept no redirect, or
+    /// accept a release candidate; this test fails.
     #[test]
     fn the_latest_version_is_the_redirects_tag() {
         let latest = |to: Option<&str>| latest(&Redirect(to.map(str::to_owned)), "https://r");
@@ -166,7 +210,8 @@ mod tests {
             Ok(Version {
                 major: 0,
                 minor: 12,
-                patch: 3
+                patch: 3,
+                candidate: None,
             })
         );
         assert_eq!(
@@ -180,10 +225,11 @@ mod tests {
             Ok(Version {
                 major: 0,
                 minor: 2,
-                patch: 0
+                patch: 0,
+                candidate: None,
             })
         );
-        for tag in ["0.2.0", "vv0.2.0"] {
+        for tag in ["0.2.0", "vv0.2.0", "v0.2.0-rc.1"] {
             assert_eq!(
                 latest(Some(&format!("https://r/tag/{tag}"))),
                 Err(SelfError::Tag {

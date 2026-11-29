@@ -18,7 +18,7 @@ use crate::Input;
 
 /// The version of the running cuno.
 fn current() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("cuno's own version is x.y.z")
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("cuno's own version is x.y.z or x.y.z-rc.n")
 }
 
 /// Windows' own `tar.exe`, which reads zips, under `SystemRoot`.
@@ -337,6 +337,24 @@ mod tests {
             (
                 0,
                 " Downloading cuno 0.2.0\n     Updated cuno 0.1.0 -> 0.2.0\n".to_owned(),
+                b"new".to_vec()
+            )
+        );
+        // A release candidate is shown with its `-rc.n`, and goes on to its
+        // final release (`commands.md`, "`cuno self update`").
+        assert_eq!(
+            run("0.2.0", "0.3.0-rc.1"),
+            (
+                0,
+                "   Unchanged cuno 0.3.0-rc.1 is newer than the latest release, 0.2.0\n".to_owned(),
+                b"old".to_vec()
+            )
+        );
+        assert_eq!(
+            run("0.2.0", "0.2.0-rc.2"),
+            (
+                0,
+                " Downloading cuno 0.2.0\n     Updated cuno 0.2.0-rc.2 -> 0.2.0\n".to_owned(),
                 b"new".to_vec()
             )
         );
