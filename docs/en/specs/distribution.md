@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 6465dc5ff48dce40f5697b2372eb43382206eec5 -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 336364eba98fcd817ba5cdb9704e15f4823e848e -->
 
 # Distribution and Operation of cuno Itself
 
@@ -18,9 +18,9 @@
   - The release attaches `cuno-<version>-x86_64-pc-windows-msvc.zip` (with `cuno.exe`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level) and `cuno-<version>-x86_64-pc-windows-msvc.zip.sha256`, which holds its SHA-256.
   - The binary is not code-signed. Windows SmartScreen may show a warning the first time it is run.
     - Reason: signing requires obtaining and managing a certificate, which would become a prerequisite for every release. It will be reconsidered when supporting winget and similar channels.
-  - In the same release, all crates are published to crates.io (installable with `cargo install cuno`).
+  - In the same release, all crates are published to crates.io (installable with `cargo install --locked cuno`).
 - Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
-- For Rust users: `cargo install cuno`.
+- For Rust users: `cargo install --locked cuno`. `--locked` installs with the dependency versions cuno was tested with (the `Cargo.lock` included in the published package). Without it, cargo picks the newest compatible versions at install time, which may be untested or include a malicious update.
 
 ## cuno home directory
 

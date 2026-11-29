@@ -16,9 +16,9 @@
   - 添付するのは `cuno-<バージョン>-x86_64-pc-windows-msvc.zip`（`cuno.exe`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、その SHA-256 を書いた `cuno-<バージョン>-x86_64-pc-windows-msvc.zip.sha256`。
   - バイナリにコード署名はしない。初めて実行するときに Windows の SmartScreen が警告することがある。
     - 理由: 証明書の取得と管理が要り、それがリリースの前提になる。winget などに対応するときにあらためて検討する。
-  - 同じリリースで、全クレートを crates.io に公開する（`cargo install cuno` で入る）。
+  - 同じリリースで、全クレートを crates.io に公開する（`cargo install --locked cuno` で入る）。
 - Windows: PowerShell のワンライナー（[下記](#powershell-のワンライナー)）。winget / Scoop は後で対応する。
-- Rust 利用者向け: `cargo install cuno`。
+- Rust 利用者向け: `cargo install --locked cuno`。`--locked` を付けるのは、cuno がテストした依存の版（公開するパッケージに含まれる `Cargo.lock`）で入れるため。付けなければ、cargo は入れる時点で最新の互換版を選び、試していない版や、悪意のある更新を含む版が入りうる。
 
 ## 管理ディレクトリ
 
