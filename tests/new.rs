@@ -74,6 +74,31 @@ fn every_refusal_says_what_to_do() {
     assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
 }
 
+/// A path that depends on the current drive (`C:np`) is refused by `cuno
+/// new` and `cuno init` alike, exit 3, with nothing created, as every path
+/// the user writes is (`commands.md`, "`cuno new <path>`").
+///
+/// Mutation: join the path to the current directory as written; this test
+/// fails (the package is created, and success reported).
+#[test]
+fn a_drive_relative_path_is_refused_by_new_and_init() {
+    let p = Project::new();
+    // The drive the project is on: its per-drive current directory is the
+    // project itself, so a path accepted by mistake lands here, not
+    // somewhere else on the machine.
+    let drive = p.path().to_string_lossy().chars().next().unwrap();
+    let path = format!("{drive}:np");
+    let expected = format!(
+        "error: the path is `{path}`, which depends on the current drive\n\
+         help: write an absolute path, or a path relative to the current directory\n"
+    );
+    p.cuno(&["new", &path, "--vcs", "none"])
+        .assert(3, "", &expected);
+    p.cuno(&["init", &path, "--vcs", "none"])
+        .assert(3, "", &expected);
+    assert!(!p.path().join("np").exists(), "a refusal made nothing");
+}
+
 support::per_compiler! {
     /// Every edition `cuno new` takes gives a package that builds, passes its
     /// tests and runs on every compiler, and with no warning even at the

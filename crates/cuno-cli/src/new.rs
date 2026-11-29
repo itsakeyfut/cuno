@@ -50,6 +50,13 @@ pub enum NewError {
         /// Whether it came from the directory's name rather than `--name`.
         from_directory: bool,
     },
+    /// A path that depends on the current drive on Windows (`/x`, `C:x`),
+    /// refused as every path the user writes is (`commands.md`, "`cuno
+    /// new <path>`").
+    DriveRelative {
+        /// The path as the user gave it.
+        path: PathBuf,
+    },
     /// The destination is already there.
     Exists {
         /// The destination as the user gave it, which the message shows.
@@ -89,6 +96,11 @@ impl fmt::Display for NewError {
             NewError::ReservedName { name } => {
                 write!(f, "`{name}` is a reserved name on Windows")
             }
+            NewError::DriveRelative { path } => write!(
+                f,
+                "the path is `{}`, which depends on the current drive",
+                path.display()
+            ),
             NewError::Exists { path } => write!(f, "`{}` already exists", path.display()),
             NewError::EditionMismatch { edition, lang } => write!(
                 f,
@@ -112,7 +124,7 @@ impl CunoError for NewError {
             | NewError::ReservedName { .. }
             | NewError::Exists { .. }
             | NewError::EditionMismatch { .. } => ExitClass::Usage,
-            NewError::Write { .. } => ExitClass::Setup,
+            NewError::Write { .. } | NewError::DriveRelative { .. } => ExitClass::Setup,
         }
     }
 
@@ -141,6 +153,9 @@ impl CunoError for NewError {
                 ))
             }
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
+            NewError::DriveRelative { .. } => Some(
+                "write an absolute path, or a path relative to the current directory".to_owned(),
+            ),
             NewError::Exists { .. } | NewError::Write { .. } => None,
         }
     }
@@ -231,9 +246,18 @@ const GITIGNORE: &str = include_str!("../templates/gitignore");
 /// Makes the package `args` describe, `args.path` taken from `cwd`. Every
 /// refusal comes before anything is written; a file that cannot be written
 /// half way stops it there, leaving what was made for the user to see.
+/// `path` as `cuno new` and `cuno init` were given it, resolved against
+/// `cwd` the way every path the user writes is (`cuno_manifest`'s
+/// `resolve_path`): a path that depends on the current drive is refused.
+fn destination(path: &Path, cwd: &Path) -> Result<PathBuf, NewError> {
+    cuno_manifest::resolve_path(path, cwd).map_err(|_| NewError::DriveRelative {
+        path: path.to_owned(),
+    })
+}
+
 pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError> {
     // `..` resolved, so the directories above it are the ones it will be in.
-    let dir = cuno_core::paths::lexical(&cwd.join(&args.path));
+    let dir = cuno_core::paths::lexical(&destination(&args.path, cwd)?);
     let (name, from_directory) = match &args.name {
         Some(name) => (name.clone(), false),
         None => (
@@ -536,7 +560,8 @@ pub fn init(
     shell: &mut Shell,
 ) -> Result<(), Box<dyn CunoError>> {
     let boxed = |e: InitError| Box::new(e) as Box<dyn CunoError>;
-    let dir = cuno_core::paths::lexical(&cwd.join(&args.path));
+    let dir = destination(&args.path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
+    let dir = cuno_core::paths::lexical(&dir);
     match std::fs::metadata(&dir) {
         Err(_) => return Err(boxed(InitError::NoDirectory { path: args.path })),
         Ok(meta) if !meta.is_dir() => {
