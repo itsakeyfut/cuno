@@ -1,0 +1,24 @@
+# What cargo-deny checks on every pull request (.github/workflows/ci.yml,
+# `deny`): known advisories, yanked versions, and where crates come from.
+# Licenses are not checked here.
+
+[graph]
+# cuno ships for Windows x64 only; crates that no Windows build compiles
+# are not part of what users run.
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# Unmaintained and unsound crates are advisories like any other.
+unmaintained = "all"
+yanked = "deny"
+
+[bans]
+# A `*` requirement takes any version a registry offers.
+wildcards = "deny"
+# Two versions of one crate are allowed, and shown.
+multiple-versions = "warn"
+
+[sources]
+# Only crates.io: a git dependency or another registry fails the check.
+unknown-registry = "deny"
+unknown-git = "deny"
