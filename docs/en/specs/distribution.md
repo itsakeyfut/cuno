@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 336364eba98fcd817ba5cdb9704e15f4823e848e -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 77e113a313dac28fae56ea8bcaecd9615089d83d -->
 
 # Distribution and Operation of cuno Itself
 
@@ -18,7 +18,7 @@
   - The release attaches `cuno-<version>-x86_64-pc-windows-msvc.zip` (with `cuno.exe`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level) and `cuno-<version>-x86_64-pc-windows-msvc.zip.sha256`, which holds its SHA-256.
   - The binary is not code-signed. Windows SmartScreen may show a warning the first time it is run.
     - Reason: signing requires obtaining and managing a certificate, which would become a prerequisite for every release. It will be reconsidered when supporting winget and similar channels.
-  - In the same release, all crates are published to crates.io (installable with `cargo install --locked cuno`).
+  - A final release also publishes all crates to crates.io (installable with `cargo install --locked cuno`). Release candidates are not published to crates.io ([Release process](#release-process)).
 - Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
 - For Rust users: `cargo install --locked cuno`. `--locked` installs with the dependency versions cuno was tested with (the `Cargo.lock` included in the published package). Without it, cargo picks the newest compatible versions at install time, which may be untested or include a malicious update.
 
@@ -58,7 +58,7 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
   6. Print the version installed and where, and say that `cuno` works in a newly opened terminal.
 - On failure, it removes the temporary directory, leaves any `cuno.exe` already there and `PATH` unchanged, prints the error and stops. A checksum that does not match puts nothing in place either.
 - A saved `install.ps1` takes arguments (`irm … | iex` cannot pass them).
-  - `-Version <x.y.z>`: the version to install, skipping step 2.
+  - `-Version <x.y.z>`: the version to install, skipping step 2. A release candidate (`x.y.z-rc.n`) can be given too; this is how to try one.
   - `-Releases <URL>`: where releases are fetched from, `https://github.com/itsakeyfut/cuno/releases` by default. The zip is fetched from `<URL>/download/v<version>/`. For a company mirror, or for testing the installer. Anything but `https://` or `file://` is an error (the SHA-256 checked against comes from the same place, so `http://`, which can be rewritten on the way, is not accepted).
 - It downloads with `curl.exe`, as cuno does ([Downloads](#downloads)), and unpacks the zip with `tar.exe`, both the ones Windows includes, run from `%SystemRoot%\System32`.
   - Reason: in PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`, and a `PATH` with Git for Windows' tools first finds a GNU tar that cannot read a zip.
@@ -91,10 +91,38 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
 ## Versioning policy
 
 - cuno itself uses semantic versioning.
-- Only versions of the form `x.y.z` are released. Pre-releases (such as `0.2.0-rc.1`) and versions with build metadata are not. `0.0.0` means "not released yet" and is never released.
-  - Reason: tools that compare versions disagree on where a pre-release sorts (`0.2.0-rc.1` comes before `0.2.0`). Keeping to the one form that every tool orders alike means a release is never misjudged.
+- The only versions released are final releases, `x.y.z`, and their release candidates, `x.y.z-rc.n` (`n` an integer from 1) ([Release process](#release-process)). Other pre-release forms and versions with build metadata are not released. `0.0.0` means "not released yet" and is never released.
+  - Reason: tools that compare versions disagree on where a pre-release sorts (`0.2.0-rc.1` comes before `0.2.0`). The form is narrowed to one, and only cuno's release scripts and cuno itself compare release candidates. Release candidates are not published to crates.io, and GitHub never makes a release candidate the latest release, so neither cargo nor the installer ever picks one.
 - From 1.0 onward, backward compatibility of `Cuno.toml` is guaranteed (an old `Cuno.toml` works as is with a newer cuno).
 - Whether to release 1.0 will be considered once production adoption is reported. Completing milestones alone does not make a 1.0 ([roadmap.md](../roadmap.md)).
+
+## Release process
+
+- The version is `[workspace.package].version` in `Cargo.toml`, and every crate has the same version. Which versions have already been released is told by the repository's `v*` tags.
+- Each version to be released gets a `release-<x.y.z>` branch. A new minor version (such as `0.3.0`) branches from `main`; a patch version branches from the branch of the last version released in the same release line (`x.y`) (`release-0.2.1` for `0.2.2`).
+- The version number and the `CHANGELOG.md` section are written on the release branch. Every other fix goes into `main` first through a PR, and the ones needed are cherry-picked onto the release branch.
+  - Reason: a fix that is only in a release and not in `main` disappears in the next version.
+- Before a final release, release candidates `<x.y.z>-rc.<n>` are released. Numbering starts at `rc.1` and goes up by 1. When a release candidate turns up something to fix, the fix is taken in and the next release candidate is released.
+  - The release branch's `CHANGELOG.md` holds a single section for the version, whose heading is rewritten as `## [<x.y.z>-rc.<n>]` to match the release candidate being released. When a fix is taken in, it is added to that section.
+  - When nothing is left to fix, the final release is the last release candidate's content with `-rc.<n>` taken off the version number and the section's heading changed to `## [<x.y.z>]`.
+- A release candidate is published on GitHub Releases as a pre-release, with the same attachments as a final release. The tag is `v<x.y.z>-rc.<n>`, and the attachments are `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip`, its `.sha256`, and `install.ps1`. The release notes are the section as it stands at that point. It is not published to crates.io.
+  - Reason: versions on crates.io cannot be withdrawn, and every candidate would leave a version of every crate behind.
+  - GitHub never makes a pre-release the latest release, so the PowerShell one-liner and `cuno self update` do not take a release candidate unless a version is given.
+- Publishing starts by running the release workflow by hand on the release branch (`gh workflow run release.yml --ref release-0.2.0`). Both release candidates and final releases wait for the owner's approval in the `crates-io` environment before publishing. After approval, a final release is first published to crates.io; then the tag is created, and last the GitHub release. A release candidate is tagged, then its GitHub release is created. If the workflow stops partway, running it again on the same commit of the same branch continues from what has not finished. A tag of the same version on this commit whose GitHub release is not yet published is taken as that unfinished run: it counts neither as an already released version below nor in the comparison for the latest release.
+- It fails without publishing anything if any of the following holds.
+  - The branch's name is not of the form `release-<x.y.z>`.
+  - The version in `Cargo.toml` is neither `x.y.z` nor `x.y.z-rc.n`, or its `x.y.z` differs from the version in the branch name. Each part is a decimal number not starting with 0 (0 itself is allowed), and `n` is 1 or more.
+  - `CHANGELOG.md` has no section whose heading is the version in `Cargo.toml`, or that section is empty.
+  - A final release of that `x.y.z` or higher has already been released in the same release line. This holds whether a release candidate or a final release is being released.
+  - The release candidate's number is not the one after the last release candidate released for that version (the first is `rc.1`).
+  - It would release a final release before any release candidate of that version has been released.
+  - Files other than `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` differ between the final release's commit and the last release candidate's tag.
+    - Reason: a fix taken in after the last release candidate must not reach a final release untried.
+- Tags starting with `v` that are not of the form `v<x.y.z>` or `v<x.y.z>-rc.<n>` are not counted as released versions.
+- A final release is made the latest release only when it is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
+  - Reason: the one-liner installs the latest release, so if a patch version of an older release line became the latest, new installs would get the older release line. Unless told otherwise, GitHub makes a newly created release the latest.
+- Publishing to crates.io does not run dependencies' build scripts or procedural macros while holding the publishing credentials. The build is checked first, in a separate job that holds no credentials.
+- After a final release, the owner brings its `CHANGELOG.md` section back to `main` through a PR. If the version is higher than every final release already released, the version number is brought back too. Release candidate numbers and release candidate headings do not go into `main`. Between releases, `main` holds the number of the highest final release released.
 
 ## Accepting contributions
 
