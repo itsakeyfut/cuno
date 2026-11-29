@@ -37,11 +37,11 @@ pub fn lint(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let settings = in_project(resolved, cwd)?;
-    let (project, manifest) = settings
+    let package = settings
         .project
         .as_ref()
         .expect("in_project found the project the settings were read from");
-    let root = project.root.as_path();
+    let (root, manifest) = (package.root(), &package.manifest);
 
     if !tidy::any_check(&tidy::clang_tidy_config(&manifest.lint)) {
         shell.warning(
@@ -60,7 +60,7 @@ pub fn lint(
     } = toolchain::ready(
         toolchain::ReadyFor::Lint,
         &settings,
-        (root, manifest),
+        package,
         Profile::Dev,
         env,
         host,
@@ -74,28 +74,17 @@ pub fn lint(
     }
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     let compiler = Toolchain::new(&selected, &prepared);
-    let described = pipeline::write_compile_commands(
-        root,
-        manifest,
-        &settings.target_dir,
-        host,
-        &compiler,
-        &bundled,
-    )
-    .map_err(boxed)?
-    .map_err(|e| boxed(CompdbError(e.to_string())))?;
+    let described =
+        pipeline::write_compile_commands(package, &settings.target_dir, host, &compiler, &bundled)
+            .map_err(boxed)?
+            .map_err(|e| boxed(CompdbError(e.to_string())))?;
 
     // clang-tidy, and its pairing with the standard library, before any
     // source is analysed (toolchain.md, "Minimum compiler versions").
     let clang_tidy = select::select_tool(Tool::ClangTidy, &llvm, host).map_err(boxed)?;
-    if let Some(tidy_compile) = toolchain::tidy_compile(
-        &selected,
-        &prepared,
-        Some((root, manifest)),
-        cwd,
-        host,
-        &bundled,
-    ) {
+    if let Some(tidy_compile) =
+        toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, host, &bundled)
+    {
         toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, "lint", &runner)?;
     }
     if let Ok(known) = tidy::known_checks(&clang_tidy.path, &prepared.env, &runner) {

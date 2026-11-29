@@ -71,7 +71,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
     })
     .expect("the settings")
     .value;
-    let (project, manifest) = settings.project.as_ref().expect("a project");
+    let package = settings.project.as_ref().expect("a project");
     let runner = SystemRunner::new();
     let detected = prepare::detect(&env, host, &settings.llvm_paths(), &runner);
     let installs = detected.installs.expect("Visual Studio");
@@ -88,8 +88,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         prepare::prepare(&selected, &env, host, &SystemRegistry, &runner).expect("its environment");
     let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-build/headers");
     let request = Request {
-        root: &project.root,
-        manifest,
+        package,
         target_dir: &settings.target_dir,
         profile: Profile::Dev,
         goal: Goal::Test,
@@ -443,13 +442,13 @@ fn ready_asks_the_registry_it_is_given() {
         })
         .expect("the settings")
         .value;
-        let (project, manifest) = settings.project.as_ref().expect("a project");
+        let package = settings.project.as_ref().expect("a project");
         let registry = Counting(std::cell::Cell::new(0));
         let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
         let ready = cuno_build::toolchain::ready(
             cuno_build::toolchain::ReadyFor::Build,
             &settings,
-            (&project.root, manifest),
+            package,
             Profile::Dev,
             &env,
             HostOs::Windows,

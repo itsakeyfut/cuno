@@ -45,6 +45,33 @@ pub struct CliSettings {
     pub jobs: Option<NonZeroU32>,
 }
 
+/// A package as the build and every command that reads one take it: where
+/// it is and its `Cuno.toml`. One value, so the build, compile_commands.json,
+/// doctor and lint are handed the same package, and the dependencies a later
+/// milestone adds reach all of them at once.
+#[derive(Clone, Debug)]
+pub struct ResolvedPackage {
+    /// Where the package is.
+    pub project: Project,
+    /// Its `Cuno.toml`.
+    pub manifest: Manifest,
+}
+
+impl ResolvedPackage {
+    /// The package at `root` whose `Cuno.toml` is `manifest`.
+    pub fn new(root: impl Into<PathBuf>, manifest: Manifest) -> ResolvedPackage {
+        ResolvedPackage {
+            project: Project { root: root.into() },
+            manifest,
+        }
+    }
+
+    /// The package root.
+    pub fn root(&self) -> &Path {
+        &self.project.root
+    }
+}
+
 /// The output directory as `resolve` settled it: in its plain form, never
 /// the project root or above it, inside the project when the project's
 /// own files chose it, and lexical, so the build's layout, the mark that
@@ -86,7 +113,7 @@ impl AsRef<Path> for OutputDir {
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// The project and its `Cuno.toml`; `None` outside a project.
-    pub project: Option<(Project, Manifest)>,
+    pub project: Option<ResolvedPackage>,
     /// The cuno home.
     pub home: PathBuf,
     /// The compiler named by each layer, for the selector to rank.
@@ -343,7 +370,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .and_then(|c| c.verbose)
             .or(user.verbose)
             .unwrap_or(false),
-        project: project.map(|(p, m, _)| (p, m)),
+        project: project.map(|(project, manifest, _)| ResolvedPackage { project, manifest }),
     };
     Ok(Loaded {
         value: settings,

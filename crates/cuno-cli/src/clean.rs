@@ -42,7 +42,7 @@ pub fn clean(
     let root = settings
         .project
         .as_ref()
-        .map_or_else(|| cwd.to_owned(), |(project, _)| project.root.clone());
+        .map_or_else(|| cwd.to_owned(), |package| package.root().to_owned());
     // Already normalized where the settings are resolved, so the directory
     // checked for cuno's mark is the one the build marked and filled.
     let target_dir = settings.target_dir.clone();

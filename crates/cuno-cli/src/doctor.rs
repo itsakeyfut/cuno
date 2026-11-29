@@ -66,9 +66,7 @@ pub fn doctor(
     };
     let settings = settings.as_ref();
     let choices = choices(settings, compiler, env);
-    let project = settings
-        .and_then(|s| s.project.as_ref())
-        .map(|(p, m)| (p.root.as_path(), m));
+    let project = settings.and_then(|s| s.project.as_ref());
 
     let surveyed = match toolchain::steps(
         ReadyFor::Doctor,

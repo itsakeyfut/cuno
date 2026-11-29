@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
-use cuno_manifest::{Lang, Manifest, OptLevel, Profile};
+use cuno_manifest::{Lang, OptLevel, Profile, ResolvedPackage};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Mode, ToolContext};
 use cuno_toolchain::prepare::Prepared;
@@ -31,39 +31,31 @@ use crate::state::Records;
 /// outer error is the package's layout, the inner one the write, which the
 /// caller reports as it decides.
 pub fn write_compile_commands(
-    root: &Path,
-    manifest: &Manifest,
+    package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     tool: &Toolchain<'_>,
     bundled: &Path,
 ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
-    let sources = sources::classify(root, manifest, target_dir, host)?;
+    let sources = sources::classify(package.root(), &package.manifest, target_dir, host)?;
     Ok(compile_commands(
-        root, manifest, target_dir, host, tool, bundled, &sources,
+        package, target_dir, host, tool, bundled, &sources,
     ))
 }
 
 /// compile_commands.json from sources already classified, with the same
 /// settings whatever is built (`editor_settings`); the sources it describes.
 fn compile_commands(
-    root: &Path,
-    manifest: &Manifest,
+    package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     tool: &Toolchain<'_>,
     bundled: &Path,
     sources: &Sources,
 ) -> std::io::Result<Vec<PathBuf>> {
-    let for_editors = |lang, _: Purpose| {
-        editor_settings(
-            Some((root, manifest)),
-            tool.selected.kind,
-            lang,
-            host,
-            bundled,
-        )
-    };
+    let (root, manifest) = (package.root(), &package.manifest);
+    let for_editors =
+        |lang, _: Purpose| editor_settings(Some(package), tool.selected.kind, lang, host, bundled);
     // Never linked; the plan takes link settings all the same.
     let link = for_editors(
         manifest.package.lang,
@@ -163,10 +155,8 @@ pub enum Goal<'a> {
 
 /// One build.
 pub struct Request<'a> {
-    /// The project's root, where every step runs.
-    pub root: &'a Path,
-    /// Its `Cuno.toml`.
-    pub manifest: &'a Manifest,
+    /// The package, whose root is where every step runs.
+    pub package: &'a ResolvedPackage,
     /// The output directory, normalized as `Settings::target_dir` is.
     pub target_dir: &'a cuno_manifest::OutputDir,
     /// The profile built.
@@ -215,8 +205,7 @@ pub struct BuiltTest {
 /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
 pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildError> {
     let Request {
-        root,
-        manifest,
+        package,
         target_dir,
         profile,
         goal,
@@ -224,6 +213,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         bundled,
         ..
     } = *request;
+    let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } => false,
@@ -238,7 +228,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     };
     let compile = |lang: Lang, purpose: Purpose| {
         compile_settings(
-            Some((root, manifest)),
+            Some(package),
             tool.selected.kind,
             profile,
             lang,
@@ -376,7 +366,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     // Written before anything runs, so it is current even when a compile
     // fails.
     let include = &tool.include;
-    if let Err(e) = compile_commands(root, manifest, target_dir, host, tool, bundled, &sources) {
+    if let Err(e) = compile_commands(request.package, target_dir, host, tool, bundled, &sources) {
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
 
@@ -647,6 +637,7 @@ mod tests {
 
     use cuno_core::NameCase;
     use cuno_core::paths;
+    use cuno_manifest::Manifest;
     use cuno_toolchain::Version;
     use cuno_toolchain::compiler::CompilerKind;
 
@@ -791,9 +782,9 @@ mod tests {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let version = Version::find_in("22.1.8").unwrap();
         let target = root.join("target");
+        let package = ResolvedPackage::new(root, manifest.clone());
         let request = Request {
-            root,
-            manifest,
+            package: &package,
             target_dir: &cuno_manifest::OutputDir::for_tests(&target),
             profile: options.profile,
             goal: options.goal,
@@ -1197,8 +1188,7 @@ defines = [\"X=1\"]
         };
         let write = |root: &Path, manifest: &Manifest| {
             write_compile_commands(
-                root,
-                manifest,
+                &ResolvedPackage::new(root, manifest.clone()),
                 &cuno_manifest::OutputDir::for_tests(root.join("target")),
                 HostOs::Windows,
                 &tool,
@@ -1237,8 +1227,7 @@ defines = [\"X=1\"]
             identity: vec![OsString::from("22.1.8")],
         };
         let returned = write_compile_commands(
-            root.path(),
-            &manifest,
+            &ResolvedPackage::new(root.path(), manifest.clone()),
             &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
             HostOs::Windows,
             &tool,
