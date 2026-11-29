@@ -7,6 +7,15 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+
+- `cuno new` and `cuno init` refuse a path that depends on the current
+  drive on Windows (`/x`, `C:x`), as every other path cuno takes does,
+  instead of creating the package in that drive's current directory and
+  reporting success.
+
 ## [0.2.0] - 2026-11-29
 
 GCC joins MSVC, clang and clang-cl, and cuno installs, updates and removes
