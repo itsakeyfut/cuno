@@ -95,6 +95,10 @@ impl Package {
 /// names no empty or odd library.
 fn library_name(path: &str) -> Option<&str> {
     let last = path.rsplit(['/', '\\']).next()?;
+    // Only an ASCII name is plain, and the cuts below are by byte.
+    if !last.is_ascii() {
+        return None;
+    }
     let lower = last.to_ascii_lowercase();
     let name = if let Some(stem) = lower.strip_suffix(".lib") {
         &last[..stem.len()]
@@ -2207,6 +2211,11 @@ indent-width = 2
             (
                 with("[build]\nlinks = [\"-L/x\"]\n"),
                 "put it in `link-flags`",
+            ),
+            // Not ASCII, where a cut by byte would split a character.
+            (
+                with("[build]\nlinks = [\"vendor/ab\u{e9}.a\"]\n"),
+                "put its directory in `lib-dirs` and write the library's name alone",
             ),
             (
                 with("[build]\nlinks = [\"user32.lib\"]\n"),
