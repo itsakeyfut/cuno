@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 3c958f104f345d86946b7037749eecffe57c3c53 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 90cf20321e2c57aa63f5883058862aee1d2248a7 -->
 
 # Build
 
@@ -106,7 +106,7 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| Tool that makes `static` | The toolset's `lib.exe` (`/NOLOGO /OUT:<file>`) | LLVM's `llvm-lib` (`/OUT:<file>`) | LLVM's `llvm-lib` (`/OUT:<file>`) | `ar` in the same directory as GCC (`rcs <file>`) |
+| Tool that makes `static` | `lib.exe` in the same directory as cl (`/NOLOGO /OUT:<file>`) | `llvm-lib` in the same directory as clang-cl (`/OUT:<file>`) | `llvm-lib` in the same directory as clang (`/OUT:<file>`) | `ar` in the same directory as GCC (`rcs <file>`) |
 | `static` file | `<name>.lib` | `<name>.lib` | `<name>.lib` | `lib<name>.a` |
 | `shared` link | `/LD` and `/link /IMPLIB:<import>` to the same driver as for linking | `/LD` and `/link /IMPLIB:<import>` to the same driver as for linking | `-shared -Wl,/implib:<import>` | `-shared -Wl,--out-implib,<import>` |
 | `shared` files | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `lib<name>.dll.a` |
@@ -114,7 +114,13 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 | `<NAME>_API` (`static`, `header-only`) | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
 - Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). `subsystem` is not used.
-- The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)).
+- The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file is removed first.
+  - Rationale: `ar` adds to a file that already exists, so the objects of a removed source would stay in the library.
+- The tool used is the one in the same directory as the selected compiler's driver. When it is not there, the step fails and names the program it could not run (as any other step does).
+- With `lto = true` the library is made with the same tool and arguments (checked with MSVC, clang-cl, clang and GCC: a library made from LTO objects, and an executable linked with it that runs).
+  - With GCC, `ar` suffices rather than `gcc-ar` because the LTO objects also hold ordinary code through `-ffat-lto-objects` (`lto` in "Compiling" above).
+- The objects are passed in the path order of the package body's sources.
+- The definition of `<NAME>_API` comes after `defines`.
 - Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
 
 ### Linking
