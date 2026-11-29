@@ -272,6 +272,16 @@ impl Layout {
         self.profile_dir.join(self.executable(bin))
     }
 
+    /// The library file `file` (`<name>.lib`, `lib<name>.a`):
+    /// `lib/<file>` in the profile's directory, apart from the executables,
+    /// whose links can write a `.lib` of their own name
+    /// (`docs/en/specs/project-layout.md`, "Libraries"). Only a program's
+    /// layout has one; asking a test layout is a bug in cuno.
+    pub fn library(&self, file: &str) -> PathBuf {
+        assert!(!self.is_test(), "a library from a test layout");
+        self.profile_dir.join("lib").join(file)
+    }
+
     /// The test executable `name` of `package`:
     /// `test/<package>/bin/<name>`, apart from both the objects and the
     /// program (`docs/en/specs/build.md`, "Output directory"). Only a test

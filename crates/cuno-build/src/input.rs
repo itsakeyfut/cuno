@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cuno_manifest::{CompilerName, Manifest, Os, Profile, ResolvedPackage};
+use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{BuildSettings, CompileInput, Edition, Lang, Mode, ProfileSettings};
@@ -80,8 +80,10 @@ pub fn editor_settings(
 /// for a host `host` building for itself: `[build]`, `[platform.<os>.build]`,
 /// `[build.<compiler>]` and the profile, layered as `manifest.md` says; the
 /// package's edition for its own language and the other language's default
-/// otherwise (`project-layout.md`, "Target files"); `src/` and then
-/// `bundled`, the directory of cuno's bundled headers, on the include path.
+/// otherwise (`project-layout.md`, "Target files"); `src/`, a library's
+/// public headers and then `bundled`, the directory of cuno's bundled
+/// headers, on the include path; and for a library, its `<NAME>_API`
+/// (`project-layout.md`, "Libraries").
 // Each argument answers its own question; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_settings(
@@ -108,15 +110,33 @@ pub fn compile_settings(
     } else {
         lang.default_edition()
     };
+    let mut build = manifest.build_settings(target_os(host), CompilerName::from(kind), profile);
+    // After the user's own, so a compile reads cuno's value last; the
+    // package's own compiles export nothing from a static or header-only
+    // library.
+    let lib = manifest.lib.as_ref().filter(|_| root.is_some());
+    if let Some(lib) = lib {
+        let value = match lib.kind {
+            LibKind::Static | LibKind::HeaderOnly => "",
+            // Refused when the manifest is read, until shared libraries
+            // are built (#425).
+            LibKind::Shared => unreachable!("a shared library is not read yet"),
+        };
+        build
+            .defines
+            .push(format!("{}={value}", manifest.package.api_macro()));
+    }
+    let public_headers = lib.map(|lib| &lib.public_headers[..]).unwrap_or_default();
     CompileSettings {
         kind,
         lang,
         edition,
-        build: manifest.build_settings(target_os(host), CompilerName::from(kind), profile),
+        build,
         profile: manifest.profile_settings(profile),
         include_dirs: root
             .map(|r| r.join(crate::sources::SRC_DIR))
             .into_iter()
+            .chain(public_headers.iter().cloned())
             .chain([bundled.to_owned()])
             .collect(),
         test,
@@ -223,6 +243,45 @@ defines = ["RELEASE_ONLY"]
         );
         assert_eq!(release.build.flags, ["/DMSVC_ONLY"]);
         assert_eq!(release.profile, m.profile_settings(Profile::Release));
+    }
+
+    /// A library's compiles define `<NAME>_API` empty, after the user's
+    /// defines, and put its public headers after `src/`, in the order
+    /// written; a package without `[lib]`, or no package, gets neither.
+    ///
+    /// Mutation: define the macro without `[lib]`, give it a value, put it
+    /// before the user's defines, or put the public headers anywhere but
+    /// after `src/`; this test fails.
+    #[test]
+    fn a_library_defines_its_api_and_reads_its_public_headers() {
+        let m = manifest(
+            "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\n\n[build]\ndefines = [\"USER\"]\n\n[lib]\npublic-headers = [\"b\", \"a\"]\n",
+        );
+        let lib = settings(&m, CompilerKind::Gcc, Profile::Dev, Lang::Cxx);
+        assert_eq!(lib.build.defines, ["USER", "MY_LIB_API="]);
+        assert_eq!(
+            lib.include_dirs,
+            ["C:/p/src", "C:/p/b", "C:/p/a", BUNDLED].map(PathBuf::from)
+        );
+
+        let program = manifest("[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\n");
+        let program = settings(&program, CompilerKind::Gcc, Profile::Dev, Lang::Cxx);
+        assert!(
+            program.build.defines.is_empty(),
+            "{:?}",
+            program.build.defines
+        );
+        let outside = compile_settings(
+            None,
+            CompilerKind::Gcc,
+            Profile::Dev,
+            Lang::Cxx,
+            HostOs::Windows,
+            Path::new(BUNDLED),
+            false,
+            Mode::Compile,
+        );
+        assert!(outside.build.defines.is_empty());
     }
 
     /// A source in the package's language gets the package's edition; one in

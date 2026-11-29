@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use cuno_core::paths::{self, Place};
 
 use cuno_core::NameCase;
-use cuno_manifest::Manifest;
+use cuno_manifest::{LibKind, Manifest};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Lang, Subsystem};
 
@@ -150,8 +150,9 @@ fn code_language(path: &Path, package: Lang) -> Option<Lang> {
 }
 
 /// The files of the package's code at `root`: every C or C++ file under
-/// [`CODE_DIRS`], and directly in the directory of each `[[bin]] path`
-/// outside them, leaving out `target_dir` and any directory but the root
+/// [`CODE_DIRS`] and a library's public-header directories inside the
+/// project, and directly in the directory of each `[[bin]] path` outside
+/// them, leaving out `target_dir` and any directory but the root
 /// holding its own `Cuno.toml` (another package), walked as [`classify`]
 /// walks (`docs/en/specs/project-layout.md`, "Where the package's code
 /// lives").
@@ -164,7 +165,20 @@ pub fn code_files(
     let case = host.name_case();
     let root = paths::lexical(root);
     code_dir_is_package(&root, case)?;
-    let dirs: Vec<PathBuf> = CODE_DIRS.iter().map(|d| root.join(d)).collect();
+    let (root_place, src_place) = (Place::of(&root, case), Place::of(&root.join(SRC_DIR), case));
+    // A public-header directory outside the project is not the package's
+    // to rewrite.
+    let public_headers = manifest
+        .lib
+        .iter()
+        .flat_map(|lib| &lib.public_headers)
+        .map(|d| paths::lexical(d))
+        .filter(|d| Place::of(d, case).within(&root_place));
+    let dirs: Vec<PathBuf> = CODE_DIRS
+        .iter()
+        .map(|d| root.join(d))
+        .chain(public_headers)
+        .collect();
     // The directory of a `[[bin]] path` outside them gives only the files
     // directly in it: at the root, the whole tree would be `.git/` and
     // `vendor/` too.
@@ -172,7 +186,6 @@ pub fn code_files(
     let code_places: Vec<Place> = dirs.iter().map(|d| Place::of(d, case)).collect();
     // As classification refuses it: an entry file outside the project
     // would have fmt rewrite files that are not the package's.
-    let (root_place, src_place) = (Place::of(&root, case), Place::of(&root.join(SRC_DIR), case));
     for bin in manifest.bins.iter().flatten() {
         let path = paths::lexical(&bin.path);
         let place = Place::of(&path, case);
@@ -430,7 +443,9 @@ pub fn classify(
             bins
         }
     };
-    if bins.is_empty() {
+    // A library is something to build without an executable
+    // (`project-layout.md`, "Libraries").
+    if bins.is_empty() && manifest.lib.is_none() {
         return Err(BuildError::NoExecutable {
             default: manifest.package.lang.default_entry().to_owned(),
         });
@@ -456,7 +471,18 @@ pub fn classify(
             let lang = language(&path)?;
             Some(Source { path, lang })
         })
-        .collect();
+        .collect::<Vec<_>>();
+    // Nothing of the body would reach a package that depends on a library
+    // of headers alone (`project-layout.md`, "Libraries"). The body is in
+    // path order, so the first is the first by path.
+    if let Some(lib) = &manifest.lib
+        && lib.kind == LibKind::HeaderOnly
+        && let Some(first) = body.first()
+    {
+        return Err(BuildError::HeaderOnlyBody {
+            source: shown(&root, &first.path),
+        });
+    }
     Ok(Sources {
         bins,
         body,
@@ -1083,6 +1109,74 @@ path = \"tools/b.cpp\"
         )
         .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
+    }
+
+    /// A `[lib]` with no executable builds; a header-only one with a source
+    /// in its body is refused, naming the first by path, while its entry
+    /// files and tests are not the body.
+    ///
+    /// Mutation: refuse `[lib]` with no executable, accept a header-only
+    /// body, or name the last source; this test fails.
+    #[test]
+    fn a_library_needs_no_executable_and_header_only_has_no_body() {
+        let classified = |extra: &str, files: &[&str]| {
+            let (_d, root, m) = project("c++", extra, files);
+            classify(
+                &root,
+                &m,
+                &cuno_manifest::OutputDir::for_tests(root.join("target")),
+                HostOs::Windows,
+            )
+            .map(|s| s.body.len())
+            .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e)))
+        };
+        assert_eq!(classified("[lib]\n", &["src/util.cpp"]), Ok(1));
+        assert_eq!(
+            classified(
+                "[lib]\nkind = \"header-only\"\n",
+                &["src/main.cpp", "tests/t.cpp", "src/x.h"]
+            ),
+            Ok(0)
+        );
+        assert_eq!(
+            classified(
+                "[lib]\nkind = \"header-only\"\n",
+                &["src/b.cpp", "src/a/z.c", "src/main.cpp"]
+            ),
+            Err((
+                "[lib] kind is \"header-only\", but src/a/z.c is a source of the package body"
+                    .to_owned(),
+                Some("make the library \"static\", or move the file out of src/".to_owned())
+            ))
+        );
+    }
+
+    /// A library's public headers inside the project are code, in the
+    /// order of the walk; one outside it is not.
+    ///
+    /// Mutation: leave the public headers out, or take one outside the
+    /// project; this test fails.
+    #[test]
+    fn public_headers_inside_the_project_are_code() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("o.h"), "").unwrap();
+        let (_d, root, m) = project(
+            "c++",
+            &format!(
+                "[lib]\npublic-headers = [\"include\", \"{}\"]\n",
+                outside.path().display().to_string().replace('\\', "/")
+            ),
+            &["include/app/app.h", "src/main.cpp"],
+        );
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
+        let shown: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
+        assert_eq!(shown, ["include/app/app.h", "src/main.cpp"]);
     }
 
     /// Mutation: accept any of these layouts, or report them as another

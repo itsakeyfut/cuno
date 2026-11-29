@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use cuno_toolchain::Version;
 use cuno_toolchain::compiler::{CompilerKind, Dependencies};
 use cuno_toolchain::flags::{
-    BuildSettings, Lang, LinkInput, Mode, ProfileSettings, Subsystem, color_args, compile_args,
-    dependency_args, library_files, link_args,
+    BuildSettings, Lang, LinkInput, Mode, ProfileSettings, Subsystem, archive_args, archiver,
+    color_args, compile_args, dependency_args, library_files, link_args, static_library_file,
 };
 
 use crate::deps::Headers;
@@ -37,6 +37,14 @@ pub enum StepKind {
     Link {
         /// The executable's name.
         bin: String,
+    },
+    /// Makes the package's static library from the body's objects
+    /// (`docs/en/specs/build.md`, "Building a library"). Its output is
+    /// removed before it runs, as `ar` would otherwise keep the members of
+    /// the old one.
+    Archive {
+        /// The library's name: the package's.
+        lib: String,
     },
 }
 
@@ -134,11 +142,14 @@ pub type SettingsFor<'a> = &'a dyn Fn(Lang, Purpose) -> CompileSettings;
 #[derive(Clone, Copy)]
 pub enum Products<'a> {
     /// The package's executables: each entry file and the body, one link
-    /// per executable (`project-layout.md`, "Linking rules"); in
-    /// [`Mode::Check`], checked and not linked.
+    /// per executable (`project-layout.md`, "Linking rules"), and its
+    /// static library when it has one (`project-layout.md`, "Libraries");
+    /// in [`Mode::Check`], checked and neither linked nor archived.
     Programs {
         /// Compile, or check.
         mode: Mode,
+        /// The static library to make from the body, if any.
+        library: Option<&'a str>,
     },
     /// The test executables (`testing.md`, "Execution"): the body, the
     /// sources under `tests/` and cuno's bundled runtime, all compiled with
@@ -200,11 +211,13 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         // A compiler that checks by compiling runs the build's own compile
         // steps, so a later build finds them done; the products' `Check`
         // still ends the plan before any link.
-        Products::Programs { mode: Mode::Check } if p.kind.checks_by_compiling() => Purpose {
+        Products::Programs {
+            mode: Mode::Check, ..
+        } if p.kind.checks_by_compiling() => Purpose {
             test: false,
             mode: Mode::Compile,
         },
-        Products::Programs { mode } => Purpose { test: false, mode },
+        Products::Programs { mode, .. } => Purpose { test: false, mode },
         Products::Tests {
             mode: Mode::Check, ..
         } if p.kind.checks_by_compiling() => Purpose {
@@ -289,8 +302,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     // What is linked: the executable's name, its subsystem, its path and
     // the steps whose objects it takes, in link order.
     let mut links: Vec<(String, Subsystem, PathBuf, Vec<usize>)> = Vec::new();
+    // The static library to make, if any, and where.
+    let mut library = None;
     match p.products {
-        Products::Programs { mode } => {
+        Products::Programs { mode, library: lib } => {
             let entries: Vec<usize> = p
                 .sources
                 .bins
@@ -303,6 +318,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 Mode::Compile => {}
                 Mode::Check => return Graph { steps },
             }
+            library = lib.map(|name| (name, layout.library(&static_library_file(p.kind, name))));
             for (bin, entry) in p.sources.bins.iter().zip(entries) {
                 let after = std::iter::once(entry).chain(body.iter().copied()).collect();
                 links.push((
@@ -409,6 +425,25 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             path.to_owned()
         }
     };
+    if let Some((name, file)) = library {
+        let objects: Vec<PathBuf> = body.iter().map(|&i| from_root(&steps[i].output)).collect();
+        steps.push(Step {
+            kind: StepKind::Archive {
+                lib: name.to_owned(),
+            },
+            program: archiver(p.kind, p.program),
+            args: archive_args(p.kind, &objects, &from_root(&file)),
+            output: file,
+            after: body.clone(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            dependency: Vec::new(),
+        });
+    }
     let link_build = BuildSettings {
         lib_dirs: p.link.0.lib_dirs.iter().map(|d| from_root(d)).collect(),
         ..p.link.0.clone()
@@ -598,7 +633,10 @@ mod tests {
         plan(&Plan {
             package: "app",
             sources: &sources,
-            products: Products::Programs { mode },
+            products: Products::Programs {
+                mode,
+                library: None,
+            },
             layout: &layout,
             kind,
             version: Version {
@@ -850,6 +888,7 @@ mod tests {
                 sources: &sources,
                 products: Products::Programs {
                     mode: Mode::Compile,
+                    library: None,
                 },
                 layout: &layout,
                 kind,
@@ -954,6 +993,7 @@ mod tests {
                 sources: &sources,
                 products: Products::Programs {
                     mode: Mode::Compile,
+                    library: None,
                 },
                 layout: &layout,
                 kind,
@@ -1037,6 +1077,7 @@ mod tests {
             sources: &sources,
             products: Products::Programs {
                 mode: Mode::Compile,
+                library: None,
             },
             layout: &layout,
             kind,
@@ -1094,6 +1135,7 @@ mod tests {
                 sources: &sources,
                 products: Products::Programs {
                     mode: Mode::Compile,
+                    library: None,
                 },
                 layout: &layout,
                 kind,

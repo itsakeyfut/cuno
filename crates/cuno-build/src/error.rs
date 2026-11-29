@@ -15,6 +15,12 @@ pub enum BuildError {
         /// The default entry file looked for, as shown (`src/main.cpp`).
         default: String,
     },
+    /// A source of the package body in a `header-only` library
+    /// (`project-layout.md`, "Libraries").
+    HeaderOnlyBody {
+        /// The first such source, as shown.
+        source: String,
+    },
     /// A `[[bin]]` path with no file.
     BinPathMissing {
         /// The executable's name.
@@ -133,6 +139,10 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BuildError::NoExecutable { .. } => f.write_str("no executable to build"),
+            BuildError::HeaderOnlyBody { source } => write!(
+                f,
+                "[lib] kind is \"header-only\", but {source} is a source of the package body"
+            ),
             BuildError::NotASource { name, path } => write!(
                 f,
                 "[[bin]] `{name}` is {path}, which is not a C or C++ source"
@@ -215,6 +225,7 @@ impl CunoError for BuildError {
             BuildError::Failed { .. } => ExitClass::Failure,
             BuildError::SeveralBins { .. } | BuildError::NoSuchBin { .. } => ExitClass::Usage,
             BuildError::NoExecutable { .. }
+            | BuildError::HeaderOnlyBody { .. }
             | BuildError::BinPathMissing { .. }
             | BuildError::NotASource { .. }
             | BuildError::OutsideProject { .. }
@@ -232,6 +243,9 @@ impl CunoError for BuildError {
         match self {
             BuildError::NoExecutable { default } => {
                 Some(format!("add {default}, or list one in [[bin]]"))
+            }
+            BuildError::HeaderOnlyBody { .. } => {
+                Some("make the library \"static\", or move the file out of src/".to_owned())
             }
             BuildError::BinPathMissing { name, .. } | BuildError::NotASource { name, .. } => {
                 Some(format!("correct the path of [[bin]] `{name}`"))

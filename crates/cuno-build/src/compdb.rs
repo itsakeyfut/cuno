@@ -48,7 +48,9 @@ fn entries(root: &Path, graph: &Graph, context: ToolContext<'_>) -> Value {
             // has no checks, and a link has no source to analyse.
             let source = match &step.kind {
                 StepKind::Compile { source } => source,
-                StepKind::Check { .. } | StepKind::Link { .. } => return None,
+                StepKind::Check { .. } | StepKind::Link { .. } | StepKind::Archive { .. } => {
+                    return None;
+                }
             };
             // `args` alone: the dependency arguments are the build's own
             // bookkeeping, not part of what a source means (`Step::dependency`).
