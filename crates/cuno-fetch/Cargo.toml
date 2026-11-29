@@ -1,0 +1,19 @@
+[package]
+name = "cuno-fetch"
+description = "Downloading with curl and computing a SHA-256, for cuno's self-update and its dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cuno-core.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

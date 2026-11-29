@@ -1,10 +1,9 @@
 //! Updating and uninstalling cuno itself: telling how it was installed, the
-//! latest release, downloading it with `curl`, checking it against its
-//! SHA-256, and replacing the running executable. See
+//! latest release, downloading it and checking it against its SHA-256 (with
+//! `cuno-fetch`), and replacing the running executable. See
 //! `docs/en/specs/distribution.md`, "Downloads" and "Self-update", and
 //! `docs/en/specs/commands.md`, "`cuno self update`".
 
-pub mod fetch;
 pub mod install;
 pub mod release;
 pub mod uninstall;
@@ -172,6 +171,18 @@ impl fmt::Display for SelfError {
     }
 }
 
+/// A failed download or hash, in the words `cuno self update` has always
+/// used for it: the variants match one for one.
+impl From<cuno_fetch::FetchError> for SelfError {
+    fn from(e: cuno_fetch::FetchError) -> Self {
+        match e {
+            cuno_fetch::FetchError::NoCurl { reason } => SelfError::NoCurl { reason },
+            cuno_fetch::FetchError::Download { url, reason } => SelfError::Download { url, reason },
+            cuno_fetch::FetchError::Io { path, reason } => SelfError::Io { path, reason },
+        }
+    }
+}
+
 impl std::error::Error for SelfError {}
 
 impl CunoError for SelfError {
@@ -228,6 +239,34 @@ impl CunoError for SelfError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed download or hash from `cuno-fetch` reads as it always has in
+    /// `cuno self update`: each maps to the variant that says the same, and
+    /// is a setup problem.
+    ///
+    /// Mutation: map a `FetchError` to another `SelfError`; this test fails.
+    #[test]
+    fn fetch_errors_keep_their_words() {
+        let cases = [
+            cuno_fetch::FetchError::NoCurl {
+                reason: "not found".into(),
+            },
+            cuno_fetch::FetchError::Download {
+                url: "https://r/x.zip".into(),
+                reason: "curl: (22) 404".into(),
+            },
+            cuno_fetch::FetchError::Io {
+                path: PathBuf::from(r"C:\t\x.zip"),
+                reason: "denied".into(),
+            },
+        ];
+        for fetch in cases {
+            let words = fetch.to_string();
+            let error = SelfError::from(fetch);
+            assert_eq!(error.to_string(), words);
+            assert_eq!(error.exit_class(), ExitClass::Setup, "{words}");
+        }
+    }
 
     /// The two refusals a script meets say what to run instead, as the spec
     /// words them, and every error is exit code 3.

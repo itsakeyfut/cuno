@@ -7,33 +7,33 @@ use std::process::Command;
 
 use cuno_core::Env;
 
-use crate::SelfError;
+use crate::FetchError;
 
-/// What the update asks of the network. The binary always uses [`Curl`];
-/// tests answer from files.
+/// What cuno asks of the network, for its self-update and, later, its
+/// dependencies. The binary always uses [`Curl`]; tests answer from files.
 pub trait Fetch {
     /// Where `url` redirects to, without following it: `None` when it does
     /// not redirect.
-    fn redirect(&self, url: &str) -> Result<Option<String>, SelfError>;
+    fn redirect(&self, url: &str) -> Result<Option<String>, FetchError>;
     /// Writes what `url` serves to `to`, following redirects.
-    fn download(&self, url: &str, to: &Path) -> Result<(), SelfError>;
+    fn download(&self, url: &str, to: &Path) -> Result<(), FetchError>;
 }
 
 /// A `curl` to run, with the environment cuno was given.
 pub struct Curl {
     /// The program, by its location.
-    pub program: PathBuf,
+    pub(crate) program: PathBuf,
     /// The environment it runs with, `PATH` and the proxy variables among
     /// it.
-    pub env: Env,
+    pub(crate) env: Env,
     /// The protocols curl may use, as `--proto` takes them: `=https`, and
     /// more only in tests, which serve files and a local `http://`.
-    pub protocols: String,
+    pub(crate) protocols: String,
     /// How long a connection may take, and how long a transfer may stay
     /// below one byte a second, before curl gives up, in seconds: 30, and
     /// less only in tests, which would otherwise wait that long for a
     /// server that never answers.
-    pub stall_seconds: u32,
+    pub(crate) stall_seconds: u32,
 }
 
 /// The stall limit cuno runs curl with. The whole download has no limit,
@@ -44,7 +44,7 @@ const STALL_SECONDS: u32 = 30;
 impl Curl {
     /// Windows' own `curl.exe` under `SystemRoot`, else the first `curl.exe`
     /// in an absolute directory of `PATH`.
-    pub fn find(env: &Env) -> Result<Curl, SelfError> {
+    pub fn find(env: &Env) -> Result<Curl, FetchError> {
         let system = env
             .set_value("SystemRoot")
             .map(|root| Path::new(root).join(r"System32\curl.exe"));
@@ -58,7 +58,7 @@ impl Curl {
             .into_iter()
             .chain(on_path)
             .find(|candidate| candidate.is_file())
-            .ok_or(SelfError::NoCurl {
+            .ok_or(FetchError::NoCurl {
                 reason: "no curl.exe in System32 or on PATH".to_owned(),
             })?;
         Ok(Curl {
@@ -72,7 +72,7 @@ impl Curl {
     /// Runs curl with `args`, ending in the URL, and returns its stdout.
     /// `-f` makes an HTTP error a failure rather than a page saved as the
     /// file; `-sS` keeps the progress meter out and the error in.
-    fn run(&self, args: &[&str], url: &str) -> Result<String, SelfError> {
+    fn run(&self, args: &[&str], url: &str) -> Result<String, FetchError> {
         let stall = self.stall_seconds.to_string();
         let output = Command::new(&self.program)
             .args([
@@ -89,7 +89,7 @@ impl Curl {
             .env_clear()
             .envs(self.env.vars())
             .output()
-            .map_err(|e| SelfError::NoCurl {
+            .map_err(|e| FetchError::NoCurl {
                 reason: format!("{}: {e}", self.program.display()),
             })?;
         if !output.status.success() {
@@ -108,7 +108,7 @@ impl Curl {
                 .copied()
                 .unwrap_or("curl failed with no message")
                 .to_owned();
-            return Err(SelfError::Download {
+            return Err(FetchError::Download {
                 url: url.to_owned(),
                 reason,
             });
@@ -121,12 +121,12 @@ impl Fetch for Curl {
     /// The `Location` of a `HEAD` request. It is read from the headers
     /// rather than with `-w '%{url_effective}'`, which some curl builds (Git
     /// for Windows' 8.8.0) fail with error 43.
-    fn redirect(&self, url: &str) -> Result<Option<String>, SelfError> {
+    fn redirect(&self, url: &str) -> Result<Option<String>, FetchError> {
         let headers = self.run(&["-I"], url)?;
         Ok(location(&headers))
     }
 
-    fn download(&self, url: &str, to: &Path) -> Result<(), SelfError> {
+    fn download(&self, url: &str, to: &Path) -> Result<(), FetchError> {
         let to = to.to_string_lossy();
         self.run(&["-L", "-o", &to], url).map(|_| ())
     }
@@ -261,7 +261,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("{base}/missing.zip");
         match local_curl().download(&url, &dir.path().join("got.zip")) {
-            Err(SelfError::Download { url: asked, reason }) => {
+            Err(FetchError::Download { url: asked, reason }) => {
                 assert_eq!(asked, url);
                 assert!(reason.starts_with("curl: (22)"), "{reason}");
             }
@@ -283,7 +283,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let result = curl.download(&format!("{base}/x"), &dir.path().join("x"));
         assert!(
-            matches!(result, Err(SelfError::Download { .. })),
+            matches!(result, Err(FetchError::Download { .. })),
             "{result:?}"
         );
         assert!(seen.lock().unwrap().is_empty());
@@ -313,7 +313,7 @@ mod tests {
         let got = result
             .recv_timeout(std::time::Duration::from_secs(15))
             .expect("curl still waiting after 15 s");
-        assert!(matches!(got, Err(SelfError::Download { .. })), "{got:?}");
+        assert!(matches!(got, Err(FetchError::Download { .. })), "{got:?}");
         drop(held);
     }
 
@@ -332,7 +332,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = file_url(&dir.path().join("missing.txt"));
         match local_curl().download(&missing, &dir.path().join("x")) {
-            Err(SelfError::Download { url, reason }) => {
+            Err(FetchError::Download { url, reason }) => {
                 assert_eq!(url, missing);
                 assert!(reason.starts_with("curl: (37)"), "{reason}");
             }
@@ -344,7 +344,7 @@ mod tests {
         };
         assert!(matches!(
             absent.download(&missing, &dir.path().join("x")),
-            Err(SelfError::NoCurl { .. })
+            Err(FetchError::NoCurl { .. })
         ));
     }
 
@@ -391,6 +391,6 @@ mod tests {
             ("SystemRoot", dir.path().join("nowhere").into()),
             ("PATH", ".".into()),
         ]);
-        assert!(matches!(found(&none), Err(SelfError::NoCurl { .. })));
+        assert!(matches!(found(&none), Err(FetchError::NoCurl { .. })));
     }
 }

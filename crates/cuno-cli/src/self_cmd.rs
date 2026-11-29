@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use cuno_core::{CunoError, Env, Shell};
+use cuno_fetch::{Curl, Fetch};
 use cuno_self::SelfError;
-use cuno_self::fetch::{Curl, Fetch};
 use cuno_self::install::{self, Method};
 use cuno_self::release::{self, Version};
 use cuno_self::uninstall::{self, RegistryPath, UserPath};
@@ -47,7 +47,7 @@ pub fn update(
     let exe = exe.clone().map_err(|e| boxed(SelfError::Exe(e)))?;
     let method = method_of(&exe, env)?;
     update::refuse(method, &exe).map_err(boxed)?;
-    let curl = Curl::find(env).map_err(boxed)?;
+    let curl = Curl::find(env).map_err(|e| boxed(SelfError::from(e)))?;
     updated(&exe, &curl, current(), temp, &system_tar(env), shell)
 }
 
@@ -240,10 +240,10 @@ mod tests {
     }
 
     impl Fetch for Release {
-        fn redirect(&self, _: &str) -> Result<Option<String>, SelfError> {
+        fn redirect(&self, _: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
             Ok(Some(format!("{}/tag/v{}", release::RELEASES, self.latest)))
         }
-        fn download(&self, url: &str, to: &Path) -> Result<(), SelfError> {
+        fn download(&self, url: &str, to: &Path) -> Result<(), cuno_fetch::FetchError> {
             let bytes = if url.ends_with(".sha256") {
                 use sha2::{Digest, Sha256};
                 let hex: String = Sha256::digest(&self.zip)
