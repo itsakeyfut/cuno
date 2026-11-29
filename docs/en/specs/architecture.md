@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/architecture.md @ blob 88938129f7afd2755895061e44001ceaaf7da854 -->
+<!-- translated-from: docs/ja/specs/architecture.md @ blob fca66d689e0c8cb92809cfcfaf1fbce36a9a6d5e -->
 
 # Internal Structure of cuno Itself
 
@@ -16,7 +16,8 @@ A Rust workspace, with crates split by role.
 | `cuno-build` | Building and executing the build graph, change detection, outputting compile_commands.json ([build.md](build.md)) | MVP |
 | `cuno-test` | Test discovery, execution, and result output ([testing.md](testing.md)) | MVP |
 | `cuno-tools` | fmt / lint (invoking clang-format / clang-tidy) ([dev-tools.md](dev-tools.md)) | MVP |
-| `cuno-self` | Updating and uninstalling cuno itself: telling how it was installed, the release's version and names, downloading with `curl`, checking the SHA-256, replacing the executable ([distribution.md](distribution.md#self-update)) | M5 |
+| `cuno-fetch` | Fetching from the network and computing the SHA-256: downloading with `curl` (with limits for stalls), computing the SHA-256 ([distribution.md](distribution.md#downloads)) | M6 |
+| `cuno-self` | Updating and uninstalling cuno itself: telling how it was installed, the release's version and names, replacing the executable. Downloading and computing the SHA-256 use `cuno-fetch` ([distribution.md](distribution.md#self-update)) | M5 |
 | `cuno-script` | Embedding Lua build scripts | Later |
 | `cuno-deps` | Dependency resolution, fetching, and the lock file ([dependencies.md](dependencies.md)) | Dependency management stage 1 |
 
@@ -86,8 +87,9 @@ The allowed directions of dependency are limited to the following. `tests/archit
 | `cuno-build` | `cuno-core`, `cuno-manifest`, `cuno-toolchain` |
 | `cuno-test` | `cuno-core` |
 | `cuno-tools` | `cuno-core`, `cuno-manifest`, `cuno-toolchain` |
-| `cuno-self` | `cuno-core` |
-| `cuno-deps` (later) | `cuno-core`, `cuno-manifest`, `cuno-toolchain` |
+| `cuno-fetch` | `cuno-core` |
+| `cuno-self` | `cuno-core`, `cuno-fetch` |
+| `cuno-deps` (later) | `cuno-core`, `cuno-manifest`, `cuno-toolchain`, `cuno-fetch` |
 | `cuno-script` (later) | `cuno-core`, `cuno-build` |
 | `cuno-cli` | all |
 | `cuno` (the binary) | `cuno-cli`, `cuno-core` |
@@ -101,6 +103,8 @@ The allowed directions of dependency are limited to the following. `tests/archit
 - `cuno-cli` gives `cuno-tools` the list of target files in "the places where the package's code lives" ([project-layout.md](project-layout.md#where-the-packages-code-lives)), and the path of compile_commands.json. `cuno-build` builds the list with the same walk as classifying sources (the output directory, links to directories, how upper and lower case are treated). What lint acts on is decided by the list; compile_commands.json only supplies each source's command. `cuno-tools` does not depend on `cuno-build`.
   - Rationale: with two walks, the handling of the output directory and of other spellings of the same name would diverge (the same kind of mistake has been fixed several times in classifying sources). The command module (`cuno-cli`) holds no rules, so the walk is placed where classifying sources is.
 - `cuno-build` does not depend on `cuno-deps` / `cuno-script`. Resolved dependencies and script results are passed by `cuno-cli` as data.
+- Downloading and computing the SHA-256 live in one place, `cuno-fetch` (the caller compares the computed value with the one it expects), which returns a failure as a `cuno-fetch` error carrying the URL and curl's explanation, used by cuno's self-update (`cuno-self`) and by fetching dependencies (`cuno-deps`).
+  - Rationale: with the limits for stalls and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only seven things several crates use in common", so the network and `sha2` do not go into it.
 - **Library crates do not read the process's environment variables, command-line arguments, current directory, the location of the temporary directory or the number of CPU cores directly.** The cuno binary (`main.rs`) collects them and passes them as values (for example, passing the list of environment variables to cuno home resolution and to compiler detection).
   - Likewise, the OS cuno runs on (the host) is received as a value rather than decided directly with `cfg!` and the like. The OS being built for (the target) is distinguished from the host, as in [manifest.md](manifest.md). In the MVP, the binary passes target = host.
   - Rationale: so that tests can construct any environment, and the behavior of a library does not depend on the environment of whatever process it happens to run in. Making the host a value lets branches for other OSes be tested on Windows CI as well.
@@ -148,7 +152,7 @@ cuno/
 | clap | Command-line argument parsing | MVP |
 | serde + toml | Loading configuration files | MVP |
 | toml_edit | Rewriting configuration files (`cuno toolchain default`, keeping comments and other keys) | M5 |
-| sha2 | Checking a downloaded release's SHA-256 (`cuno self update`) | M5 |
+| sha2 | Computing the SHA-256 of what is downloaded (`cuno-fetch`, used by `cuno self update` and by fetching dependencies) | M5 |
 | mlua | Embedding Lua | Later |
 
 ## Testing cuno itself

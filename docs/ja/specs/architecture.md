@@ -14,7 +14,8 @@ Rust のワークスペースで、役割ごとにクレートを分ける。
 | `cuno-build` | ビルドグラフの構築・実行、差分判定、compile_commands.json の出力（[build.md](build.md)） | MVP |
 | `cuno-test` | テストの検出・実行・結果表示（[testing.md](testing.md)） | MVP |
 | `cuno-tools` | fmt / lint（clang-format / clang-tidy の呼び出し）（[dev-tools.md](dev-tools.md)） | MVP |
-| `cuno-self` | cuno 自体の更新とアンインストール：入れ方の見分け、リリースの版と名前、`curl` によるダウンロード、SHA-256 の照合、実行ファイルの置き換え（[distribution.md](distribution.md#自己更新)） | M5 |
+| `cuno-fetch` | ネットワークからの取得と SHA-256 の計算：`curl` によるダウンロード（停止の上限つき）、SHA-256 の計算（[distribution.md](distribution.md#ダウンロード)） | M6 |
+| `cuno-self` | cuno 自体の更新とアンインストール：入れ方の見分け、リリースの版と名前、実行ファイルの置き換え。ダウンロードと SHA-256 の計算は `cuno-fetch` を使う（[distribution.md](distribution.md#自己更新)） | M5 |
 | `cuno-script` | Lua ビルドスクリプトの組み込み | 後 |
 | `cuno-deps` | 依存の解決・取得・ロックファイル（[dependencies.md](dependencies.md)） | 依存管理 段階 1 |
 
@@ -84,8 +85,9 @@ Rust のワークスペースで、役割ごとにクレートを分ける。
 | `cuno-build` | `cuno-core`、`cuno-manifest`、`cuno-toolchain` |
 | `cuno-test` | `cuno-core` |
 | `cuno-tools` | `cuno-core`、`cuno-manifest`、`cuno-toolchain` |
-| `cuno-self` | `cuno-core` |
-| `cuno-deps`（後） | `cuno-core`、`cuno-manifest`、`cuno-toolchain` |
+| `cuno-fetch` | `cuno-core` |
+| `cuno-self` | `cuno-core`、`cuno-fetch` |
+| `cuno-deps`（後） | `cuno-core`、`cuno-manifest`、`cuno-toolchain`、`cuno-fetch` |
 | `cuno-script`（後） | `cuno-core`、`cuno-build` |
 | `cuno-cli` | すべて |
 | `cuno`（本体） | `cuno-cli`、`cuno-core` |
@@ -99,6 +101,8 @@ Rust のワークスペースで、役割ごとにクレートを分ける。
 - `cuno-tools` には、「パッケージのコードの置き場」（[project-layout.md](project-layout.md#パッケージのコードの置き場)）にある対象ファイルの一覧と、compile_commands.json のパスを `cuno-cli` が渡す。一覧は `cuno-build` が、ソースの分類と同じ走査（出力先、ディレクトリのリンク、大文字・小文字の扱い）で作る。lint の対象は一覧で決まり、compile_commands.json は各ソースのコマンドを与えるだけ。`cuno-tools` は `cuno-build` には依存しない。
   - 理由: 走査を 2 つ持つと、出力先や別の名前の綴りの扱いが食い違う（ソースの分類で同じ誤りを何度か直している）。コマンドのモジュール（`cuno-cli`）は規則を持たないので、走査はソースの分類と同じ場所に置く。
 - `cuno-build` は `cuno-deps` / `cuno-script` に依存しない。解決済みの依存やスクリプトの結果は、`cuno-cli` がデータとして渡す。
+- ダウンロードと SHA-256 の計算は `cuno-fetch` の 1 か所に置き（計算した値と期待する値を比べるのは使う側）、失敗は URL と curl の説明を含む `cuno-fetch` のエラーで返し、cuno の自己更新（`cuno-self`）と依存の取得（`cuno-deps`）が使う。
+  - 理由: 停止の上限やエラーの読み方を 2 か所に書くと、片方だけ直ることになる（curl が止まった接続で待ち続ける不具合は、自己更新で一度直している）。`cuno-core` は「複数のクレートが共通で使う 7 つだけ」と決めているので、ネットワークと `sha2` は入れない。
 - **ライブラリのクレートは、プロセスの環境変数・コマンド引数・カレントディレクトリ・一時ディレクトリの場所・CPU コア数を直接読まない。** cuno 本体（`main.rs`）が集めて値として渡す（環境変数の一覧を cuno home の解決やコンパイラの検出に渡す、など）。
   - 動いている OS（ホスト）も同じく、`cfg!` などで直接判断せず値として受け取る。ビルド対象の OS（ターゲット）は、[manifest.md](manifest.md) のとおりホストと区別する。MVP ではターゲット＝ホストとして本体が渡す。
   - 理由: テストで任意の環境を作れるようにし、ライブラリの振る舞いがたまたま動いているプロセスの環境に左右されないようにするため。ホストを値にするのは、Windows の CI でもほかの OS 向けの分岐をテストできるようにするため。
@@ -146,7 +150,7 @@ cuno/
 | clap | コマンド引数の解析 | MVP |
 | serde + toml | 設定ファイルの読み込み | MVP |
 | toml_edit | 設定ファイルの書き換え（`cuno toolchain default`。コメントとほかのキーを残す） | M5 |
-| sha2 | ダウンロードしたリリースの SHA-256 の照合（`cuno self update`） | M5 |
+| sha2 | ダウンロードしたものの SHA-256 の計算（`cuno-fetch`。`cuno self update` と依存の取得が使う） | M5 |
 | mlua | Lua の組み込み | 後 |
 
 ## cuno 自体のテスト
