@@ -284,6 +284,21 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     {
         return failed(format!("could not create {}: {e}", dir.display()));
     }
+    // A match, so a new kind of step has to say whether it starts from no
+    // output. An archive does, on every compiler: `ar` adds to the file that
+    // is there, so a removed source's object would stay in the library
+    // (`docs/en/specs/build.md`, "Building a library"); lib.exe and
+    // llvm-lib rewrite it anyway.
+    match step.kind {
+        StepKind::Archive { .. } => {
+            if let Err(e) = std::fs::remove_file(&step.output)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return failed(format!("could not remove {}: {e}", step.output.display()));
+            }
+        }
+        StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => {}
+    }
     let output = spawner
         .run(step, env, cwd)
         .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
@@ -297,7 +312,10 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
                 return failed(format!("could not write {}: {e}", step.output.display()));
             }
         }
-        StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => {}
+        StepKind::Check { .. }
+        | StepKind::Compile { .. }
+        | StepKind::Link { .. }
+        | StepKind::Archive { .. } => {}
     }
     output
 }

@@ -329,7 +329,9 @@ impl Records {
         // A match, so a new kind has to say how its search is checked
         // (`architecture.md`, "Crate layout").
         match step.kind {
-            StepKind::Link { .. } => {
+            // An archive searches nothing: it reads only the objects it
+            // waits for.
+            StepKind::Link { .. } | StepKind::Archive { .. } => {
                 for dir in &step.searched {
                     for name in &step.looked_for {
                         let candidate = dir.join(name);

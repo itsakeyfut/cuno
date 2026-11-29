@@ -104,16 +104,22 @@
 
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| `static` を作るツール | ツールセットの `lib.exe`（`/NOLOGO /OUT:<ファイル>`） | LLVM の `llvm-lib`（`/OUT:<ファイル>`） | LLVM の `llvm-lib`（`/OUT:<ファイル>`） | GCC と同じディレクトリの `ar`（`rcs <ファイル>`） |
+| `static` を作るツール | cl と同じディレクトリの `lib.exe`（`/NOLOGO /OUT:<ファイル>`） | clang-cl と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`） | clang と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`） | GCC と同じディレクトリの `ar`（`rcs <ファイル>`） |
 | `static` のファイル | `<名前>.lib` | `<名前>.lib` | `<名前>.lib` | `lib<名前>.a` |
 | `shared` のリンク | リンクと同じドライバに `/LD`、`/link /IMPLIB:<import>` | リンクと同じドライバに `/LD`、`/link /IMPLIB:<import>` | `-shared -Wl,/implib:<import>` | `-shared -Wl,--out-implib,<import>` |
 | `shared` のファイル | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `lib<名前>.dll.a` |
 | `<NAME>_API`（`shared` の公開） | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
 | `<NAME>_API`（`static`、`header-only`） | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
-- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` は使わない。
-- ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。
 - 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
+- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` は使わない。
+- ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルを消してから作る。
+  - 理由: `ar` は既にあるファイルに書き足すので、消したソースのオブジェクトがライブラリに残る。
+- ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
+- `lto = true` でも、同じツールと引数で作る（MSVC・clang-cl・clang・GCC で、LTO のオブジェクトからライブラリを作り、それをリンクした実行ファイルが動くことを確認した）。
+  - GCC で `gcc-ar` でなく `ar` で足りるのは、LTO のオブジェクトに `-ffat-lto-objects` で通常のコードも入れているため（上の「コンパイル」の `lto`）。
+- オブジェクトは、パッケージ本体のソースのパスの順に渡す。
+- `<NAME>_API` の定義は、`defines` の後に置く。
 
 ### リンク
 

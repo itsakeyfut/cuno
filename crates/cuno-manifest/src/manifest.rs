@@ -52,6 +52,9 @@ pub struct Manifest {
     /// `[[bin]]`; `None` when none is written, so executables are found
     /// automatically (`build.md`).
     pub bins: Option<Vec<Bin>>,
+    /// `[lib]`; `None` when it is not written, so the package builds no
+    /// library (`docs/en/specs/project-layout.md`, "Libraries").
+    pub lib: Option<Lib>,
     /// `[test]`.
     pub test: Test,
     /// `[fmt]`.
@@ -75,6 +78,34 @@ pub struct Package {
     pub description: Option<String>,
     /// `license`.
     pub license: Option<String>,
+}
+
+impl Package {
+    /// The macro cuno defines for what a library exports: the name in upper
+    /// case, `-` written `_`, then `_API` (`my-lib` gives `MY_LIB_API`;
+    /// `docs/en/specs/project-layout.md`, "Libraries").
+    pub fn api_macro(&self) -> String {
+        let mut name: String = self
+            .name
+            .chars()
+            .map(|c| match c {
+                '-' => '_',
+                c => c.to_ascii_uppercase(),
+            })
+            .collect();
+        name.push_str("_API");
+        name
+    }
+}
+
+/// `[lib]` (`docs/en/specs/manifest.md`, "`[lib]`").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lib {
+    /// `kind`, `static` when not written.
+    pub kind: LibKind,
+    /// `public-headers`, each resolved against the package's root, in the
+    /// order written; `include/` when not written.
+    pub public_headers: Vec<PathBuf>,
 }
 
 /// The keys `[build]`, `[platform.<OS>.build]` and `[profile.<name>.build]`
@@ -358,6 +389,20 @@ choices!(
     }
 );
 choices!(
+    /// `[lib] kind` (`docs/en/specs/manifest.md`, "`[lib]`").
+    LibKind {
+        /// A static library, linked into what uses it.
+        Static = "static",
+        /// A shared library: a DLL and its import library. Refused when read
+        /// until it is built (#425).
+        Shared = "shared",
+        /// Headers alone, with nothing compiled.
+        HeaderOnly = "header-only",
+    }
+);
+/// The public-header directory of a `[lib]` that does not name one.
+pub const PUBLIC_HEADERS: &str = "include";
+choices!(
     /// `[test] framework`.
     Framework {
         /// cuno's own.
@@ -385,7 +430,7 @@ struct RawManifest {
     platform: Option<BTreeMap<String, RawPlatform>>,
     profile: Option<BTreeMap<String, RawProfile>>,
     bin: Option<Vec<RawBin>>,
-    lib: Option<toml::Value>,
+    lib: Option<RawLib>,
     dependencies: Option<toml::Value>,
     test: Option<RawTest>,
     fmt: Option<RawFmt>,
@@ -491,6 +536,16 @@ struct RawBin {
     name: Option<String>,
     path: Option<PathBuf>,
     subsystem: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+#[serde(expecting = "a table")]
+struct RawLib {
+    kind: Option<String>,
+    public_headers: Option<Vec<PathBuf>>,
+    // Read only to be refused as not yet available.
+    sources: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -652,9 +707,6 @@ impl Check<'_> {
     }
 
     fn manifest(&mut self, raw: RawManifest) -> Result<Manifest, ConfigError> {
-        if raw.lib.is_some() {
-            return Err(self.not_yet("lib", "`[lib]`"));
-        }
         if raw.dependencies.is_some() {
             return Err(self.not_yet("dependencies", "`[dependencies]`"));
         }
@@ -747,6 +799,43 @@ impl Check<'_> {
             })
             .transpose()?;
 
+        let lib = raw.lib.map(|lib| self.lib(lib)).transpose()?;
+        // cuno defines a library's macro itself; a second definition gives
+        // each compiler a different result (`docs/en/specs/project-layout.md`,
+        // "Libraries").
+        if lib.is_some() {
+            let api = package.api_macro();
+            let tables = std::iter::once(("build".to_owned(), &build))
+                .chain(
+                    platform
+                        .iter()
+                        .map(|(os, t)| (format!("platform.{}.build", os.as_str()), t)),
+                )
+                .chain(
+                    profile_build
+                        .iter()
+                        .map(|(p, t)| (format!("profile.{}.build", p.as_str()), t)),
+                );
+            for (table, build) in tables {
+                let defined = build
+                    .defines
+                    .iter()
+                    .flatten()
+                    .any(|d| d.split_once('=').map_or(d.as_str(), |(name, _)| name) == api);
+                if defined {
+                    let path = format!("{table}.defines");
+                    return Err(self.doc.error(
+                        &path,
+                        format!(
+                            "`{path}` in {} defines {api}, which cuno defines for `[lib]`",
+                            self.doc.file.display()
+                        ),
+                        Some(format!("remove {api} from `{path}`")),
+                    ));
+                }
+            }
+        }
+
         let test = match raw.test.and_then(|t| t.framework) {
             None => Test::default(),
             Some(name) if ["gtest", "catch2", "doctest"].contains(&name.as_str()) => {
@@ -824,9 +913,57 @@ impl Check<'_> {
             profile_build,
             profiles,
             bins,
+            lib,
             test,
             fmt,
             lint,
+        })
+    }
+
+    fn lib(&mut self, raw: RawLib) -> Result<Lib, ConfigError> {
+        if raw.sources.is_some() {
+            return Err(self.not_yet("lib.sources", "`[lib] sources`"));
+        }
+        let kind = self
+            .choice("lib.kind", raw.kind, LibKind::parse, LibKind::ALL)?
+            .unwrap_or(LibKind::Static);
+        // Until shared libraries are built (#425): `compile_settings` and
+        // the build's plan in cuno-build treat it as unreachable.
+        if kind == LibKind::Shared {
+            return Err(self.not_yet("lib.kind", "a `shared` library"));
+        }
+        let public_headers = match raw.public_headers {
+            Some(dirs) => {
+                // Under the root, as written: the root itself would make fmt
+                // rewrite `vendor/`, and a directory outside it would not
+                // reach a package that fetches this one
+                // (`docs/en/specs/project-layout.md`, "Libraries").
+                let root = cuno_core::paths::lexical(self.root);
+                if let Some(dir) = dirs.iter().find(|dir| {
+                    let path = cuno_core::paths::lexical(&self.root.join(dir));
+                    dir.is_absolute() || dir.has_root() || path == root || !path.starts_with(&root)
+                }) {
+                    return Err(self.doc.error(
+                        "lib.public-headers",
+                        format!(
+                            "`lib.public-headers` names \"{}\" in {}, which is not a directory under the package",
+                            dir.display(),
+                            self.doc.file.display()
+                        ),
+                        Some(
+                            "name a directory under the package, relative to it, such as \"include\""
+                                .to_owned(),
+                        ),
+                    ));
+                }
+                self.paths("lib.public-headers", Some(dirs))?
+                    .unwrap_or_default()
+            }
+            None => vec![self.root.join(PUBLIC_HEADERS)],
+        };
+        Ok(Lib {
+            kind,
+            public_headers,
         })
     }
 
@@ -1171,6 +1308,52 @@ mod tests {
         parse_manifest(text, Path::new("Cuno.toml"), &root())
     }
 
+    /// `[lib]` alone is a static library with `include/` for its public
+    /// headers; `public-headers` is resolved against the root, in the order
+    /// written; no `[lib]` is no library.
+    ///
+    /// An empty `public-headers` is none; `[lib]` is what reserves the
+    /// macro.
+    ///
+    /// Mutation: default `kind` to `header-only`, leave `public-headers` as
+    /// written, read `[]` as the default, or refuse the macro without
+    /// `[lib]`; this test fails.
+    #[test]
+    fn lib_reads_its_kind_and_public_headers() {
+        let lib = |rest: &str| read(&with(rest)).unwrap().value.lib;
+        assert_eq!(lib(""), None);
+        assert_eq!(
+            lib("[lib]\n"),
+            Some(Lib {
+                kind: LibKind::Static,
+                public_headers: vec![root().join("include")],
+            })
+        );
+        assert_eq!(
+            lib("[lib]\npublic-headers = []\n").map(|l| l.public_headers),
+            Some(Vec::new())
+        );
+        // Without `[lib]`, the macro is anyone's to define.
+        assert!(read(&with("[build]\ndefines = [\"APP_API\"]\n")).is_ok());
+        assert_eq!(
+            lib("[lib]\nkind = \"header-only\"\npublic-headers = [\"b\", \"a/../c\"]\n"),
+            Some(Lib {
+                kind: LibKind::HeaderOnly,
+                public_headers: vec![root().join("b"), root().join("a/../c")],
+            })
+        );
+    }
+
+    /// `my-lib` exports through `MY_LIB_API`.
+    ///
+    /// Mutation: leave `-` as it is; this test fails.
+    #[test]
+    fn the_api_macro_is_the_name_in_upper_case() {
+        let mut package = read(MINIMAL).unwrap().value.package;
+        package.name = "my-lib_2".into();
+        assert_eq!(package.api_macro(), "MY_LIB_2_API");
+    }
+
     /// `MINIMAL` and then `rest`.
     fn with(rest: &str) -> String {
         format!("{MINIMAL}{rest}")
@@ -1444,9 +1627,54 @@ indent-width = 2
             ),
             ("[test]\nframework = \"unity\"\n", 5, "not one of cuno"),
             (
-                "[lib]\nkind = \"static\"\n",
-                4,
-                "`[lib]` is not available yet",
+                "[lib]\nkind = \"dynamic\"\n",
+                5,
+                "not one of static, shared, header-only",
+            ),
+            (
+                "[lib]\nkind = \"shared\"\n",
+                5,
+                "a `shared` library is not available yet",
+            ),
+            (
+                "[lib]\nsources = [\"lib\"]\n",
+                5,
+                "`[lib] sources` is not available yet",
+            ),
+            (
+                "[lib]\npublic-headers = [\".\"]\n",
+                5,
+                "names \".\" in Cuno.toml, which is not a directory under the package",
+            ),
+            (
+                "[lib]\npublic-headers = [\"include\", \"../x\"]\n",
+                5,
+                "names \"../x\"",
+            ),
+            (
+                "[lib]\npublic-headers = [\"C:/p/include\"]\n",
+                5,
+                "names \"C:/p/include\"",
+            ),
+            (
+                "[lib]\npublic-headers = [\"a/../..\"]\n",
+                5,
+                "names \"a/../..\"",
+            ),
+            (
+                "[lib]\n\n[build]\ndefines = [\"APP_API=1\"]\n",
+                7,
+                "`build.defines` in Cuno.toml defines APP_API, which cuno defines for `[lib]`",
+            ),
+            (
+                "[lib]\n\n[platform.windows.build]\ndefines = [\"APP_API\"]\n",
+                7,
+                "`platform.windows.build.defines` in Cuno.toml defines APP_API",
+            ),
+            (
+                "[lib]\n\n[profile.release.build]\ndefines = [\"X\", \"APP_API=\"]\n",
+                7,
+                "`profile.release.build.defines` in Cuno.toml defines APP_API",
             ),
             (
                 "[dependencies]\nfmt = \"10\"\n",
@@ -1857,7 +2085,18 @@ indent-width = 2
                 "[package]\nname = \"a\"\nversion = \"1\"\n".to_owned(),
                 "write a Semantic Versioning version, such as \"0.1.0\"",
             ),
-            (with("[lib]\n"), "remove `lib`; it comes in a later release"),
+            (
+                with("[lib]\nsources = [\"lib\"]\n"),
+                "remove `lib.sources`; it comes in a later release",
+            ),
+            (
+                with("[lib]\npublic-headers = [\".\"]\n"),
+                "name a directory under the package, relative to it, such as \"include\"",
+            ),
+            (
+                with("[lib]\n\n[build]\ndefines = [\"APP_API\"]\n"),
+                "remove APP_API from `build.defines`",
+            ),
             (
                 with("[toolchain.version]\nclang = \"17\"\n"),
                 "write conditions such as \">=17\" or \">=19.29, <19.50\"",

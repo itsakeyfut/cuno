@@ -1,11 +1,13 @@
 //! Turning settings into compiler arguments. See `docs/en/specs/build.md`,
 //! "Settings and flags".
 
+mod archive;
 mod clang_tools;
 mod compile;
 mod link;
 mod settings;
 
+pub use archive::{archive_args, archiver, static_library_file};
 pub(crate) use clang_tools::include_dirs;
 pub use clang_tools::{ToolCommand, ToolContext, for_clang_tools};
 pub use compile::{

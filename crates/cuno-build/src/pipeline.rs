@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
-use cuno_manifest::{Lang, OptLevel, Profile, ResolvedPackage};
+use cuno_manifest::{Lang, LibKind, OptLevel, Profile, ResolvedPackage};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Mode, ToolContext};
 use cuno_toolchain::prepare::Prepared;
@@ -87,7 +87,7 @@ fn compile_commands(
         // cannot be left out of what lint analyses unnoticed.
         let source = match &step.kind {
             StepKind::Compile { source } | StepKind::Check { source } => source,
-            StepKind::Link { .. } => continue,
+            StepKind::Link { .. } | StepKind::Archive { .. } => continue,
         };
         if !described.contains(source) {
             described.push(source.clone());
@@ -299,7 +299,8 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Build | Goal::Test => (Mode::Compile, None),
         Goal::Check { .. } => (Mode::Check, None),
         Goal::Run { bin } => {
-            let exe = layout.exe(&choose(&sources.bins, bin, host.name_case())?.name);
+            let default = manifest.package.lang.default_entry();
+            let exe = layout.exe(&choose(&sources.bins, bin, default, host.name_case())?.name);
             (Mode::Compile, Some(exe))
         }
     };
@@ -308,6 +309,17 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } else {
         Vec::new()
     };
+    // The static library made from the body, named after the package
+    // (`project-layout.md`, "Libraries"). A match, so a new kind has to say
+    // what it makes.
+    let library = manifest.lib.as_ref().and_then(|lib| match lib.kind {
+        LibKind::Static => Some(package.as_str()),
+        LibKind::HeaderOnly => None,
+        // Refused when the manifest is read, until shared libraries are
+        // built (#425).
+        LibKind::Shared => unreachable!("a shared library is not read yet"),
+    });
+    let program_products = Products::Programs { mode, library };
     let runtime = bundled.join("cuno").join("test_main.c");
     let tests_products = Products::Tests {
         executables: &executables,
@@ -316,11 +328,11 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     };
     // A match, so a new goal has to say what it makes.
     let products: Vec<Products<'_>> = match goal {
-        Goal::Build | Goal::Run { .. } => vec![Products::Programs { mode }],
+        Goal::Build | Goal::Run { .. } => vec![program_products],
         Goal::Check { programs, tests } => {
             let mut products = Vec::new();
             if programs {
-                products.push(Products::Programs { mode });
+                products.push(program_products);
             }
             if tests {
                 products.push(tests_products);
@@ -499,7 +511,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             // A match, so a new kind has to say whether its failure is a
             // link's (`architecture.md`, "Crate layout").
             .is_some_and(|&i| match graph.steps[i].kind {
-                StepKind::Link { .. } => true,
+                // Making a library is the library's link: its failure reads
+                // "could not link".
+                StepKind::Link { .. } | StepKind::Archive { .. } => true,
                 StepKind::Compile { .. } | StepKind::Check { .. } => false,
             });
         return Err(BuildError::Failed {
@@ -575,8 +589,21 @@ fn too_long<'a>(
 
 /// The executable `cuno run` runs: the one `bin` names, compared as `case`
 /// compares the names classification found unique
-/// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one.
-fn choose<'a>(bins: &'a [Bin], bin: Option<&str>, case: NameCase) -> Result<&'a Bin, BuildError> {
+/// (`docs/en/specs/commands.md`, "`cuno run`"), or the only one. A library
+/// with no executable builds, and has nothing to run: that is
+/// [`BuildError::NoExecutable`], naming `default`, the entry file looked
+/// for (`project-layout.md`, "Libraries").
+fn choose<'a>(
+    bins: &'a [Bin],
+    bin: Option<&str>,
+    default: &str,
+    case: NameCase,
+) -> Result<&'a Bin, BuildError> {
+    if bins.is_empty() {
+        return Err(BuildError::NoExecutable {
+            default: default.to_owned(),
+        });
+    }
     let available = || {
         bins.iter()
             .map(|b| b.name.as_str())
@@ -595,8 +622,7 @@ fn choose<'a>(bins: &'a [Bin], bin: Option<&str>, case: NameCase) -> Result<&'a 
         (None, [_, _, ..]) => Err(BuildError::SeveralBins {
             available: available(),
         }),
-        // Classifying refuses a package with no executable before this.
-        (None, []) => unreachable!("a package to run has an executable"),
+        (None, []) => unreachable!("no executable is refused above"),
     }
 }
 
@@ -954,13 +980,13 @@ mod tests {
             subsystem: cuno_toolchain::flags::Subsystem::Console,
         }];
         assert_eq!(
-            choose(&bins, Some("APP"), NameCase::Insensitive)
+            choose(&bins, Some("APP"), "src/main.cpp", NameCase::Insensitive)
                 .unwrap()
                 .name,
             "app"
         );
         assert!(matches!(
-            choose(&bins, Some("APP"), NameCase::Sensitive),
+            choose(&bins, Some("APP"), "src/main.cpp", NameCase::Sensitive),
             Err(BuildError::NoSuchBin { .. })
         ));
     }
