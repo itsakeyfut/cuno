@@ -54,7 +54,7 @@
 | パス | 理由 |
 |---|---|
 | `src/` | パッケージ本体のヘッダを `#include "calc.h"` のように参照できるように |
-| `include/` | ライブラリ対応後（後）。公開ヘッダ用 |
+| `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[project-layout.md](project-layout.md#ライブラリ)） |
 | 同梱ヘッダの場所（`<管理ディレクトリ>/include/<cuno のバージョン>/`） | **通常ビルドでも常に追加**する。`#include <cuno/test.h>` を `#ifdef CUNO_TEST` で囲まずに書いても、通常ビルドがエラーにならないように |
 
 ## 設定とフラグの対応
@@ -88,7 +88,7 @@
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| インクルードパス（`src/`、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| インクルードパス（`src/`、`[lib]` の公開ヘッダのディレクトリ、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -97,6 +97,23 @@
 | `debug-assertions = false` | `/DNDEBUG` | `/DNDEBUG` | `-DNDEBUG` | `-DNDEBUG` |
 | `lto = true` | `/GL` | `-flto` | `-flto` | `-flto -ffat-lto-objects` |
 | `[build.<compiler>] flags` | 設定から作るフラグの後にそのまま | 設定から作るフラグの後にそのまま | 設定から作るフラグの後にそのまま | 設定から作るフラグの後にそのまま |
+
+### ライブラリの作成
+
+`[lib]` のパッケージ（[project-layout.md](project-layout.md#ライブラリ)）は、本体のオブジェクトから次のものを作る。`header-only` は何も作らない。
+
+| 設定 | MSVC | clang-cl | clang | GCC |
+|---|---|---|---|---|
+| `static` を作るツール | ツールセットの `lib.exe`（`/NOLOGO /OUT:<ファイル>`） | LLVM の `llvm-lib`（`/OUT:<ファイル>`） | LLVM の `llvm-lib`（`/OUT:<ファイル>`） | GCC と同じディレクトリの `ar`（`rcs <ファイル>`） |
+| `static` のファイル | `<名前>.lib` | `<名前>.lib` | `<名前>.lib` | `lib<名前>.a` |
+| `shared` のリンク | リンクと同じドライバに `/LD`、`/link /IMPLIB:<import>` | リンクと同じドライバに `/LD`、`/link /IMPLIB:<import>` | `-shared -Wl,/implib:<import>` | `-shared -Wl,--out-implib,<import>` |
+| `shared` のファイル | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `<名前>.lib` | `<名前>.dll` と import `lib<名前>.dll.a` |
+| `<NAME>_API`（`shared` の公開） | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
+| `<NAME>_API`（`static`、`header-only`） | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
+
+- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` は使わない。
+- ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。
+- 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
 
 ### リンク
 
@@ -227,6 +244,7 @@ C/C++ のコンパイル以外の処理（シェーダのコンパイル、コ�
     - 2 つのテスト実行ファイルが同じ名前になる場合（`tests/foo.c` と `tests/foo.cpp`、パッケージ名 `tests-foo` と `tests/foo.cpp` など）はエラー（終了コード 3）にして、両方のファイルを示す（`` error: two test executables are named `tests-foo`: src/ and tests/foo.cpp ``。ソース内テストは `src/` と示す）。比べ方は実行ファイル名の重複（[project-layout.md](project-layout.md)）と同じく、Windows では大文字と小文字を区別しない。
       - 理由: 同じ名前のまま作ると、一方のリンクがもう一方を上書きし、そのテストが実行されないまま成功と報告されるため。
   - 中間ファイル（オブジェクト等）: `target/<プロファイル名>/obj/<パッケージ名>/`。出力先を複数プロジェクトで共有しても衝突しないようにする。
+  - ライブラリ（`[lib]`）: `target/<プロファイル名>/lib/`（[project-layout.md](project-layout.md#ライブラリ)。名前は上の「ライブラリの作成」）。
   - 出力先の中で、ソースやテストの名前から cuno が作るファイルとディレクトリの名前（オブジェクト、テスト実行ファイルなど）は、ASCII でない文字を、UTF-8 のバイトごとに `%` と 16 進の大文字 2 桁で書く（`日本語.c` は `%E6%97%A5%E6%9C%AC%E8%AA%9E.c.obj`）。`%` 自身も `%25` と書く。Unicode として読めない名前（対にならないサロゲートを含む名前）は、ASCII でない UTF-16 の単位と `%` を、`%u` と 16 進の大文字 4 桁で書く。どのコンパイラでも同じ。
     - 理由: MinGW の GCC のアセンブラとリンカは、ASCII でないパスを開けない（[toolchain.md](toolchain.md#mingwgcc)）。`%` も書き換えるので、2 つの名前が同じ名前になることはない。
 - `cuno clean`（指定なし）は、cargo と同じく出力先全体を削除する。

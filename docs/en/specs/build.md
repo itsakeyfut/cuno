@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 96edafad872b54bb6584d82cfab921fd42d8d816 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 3c958f104f345d86946b7037749eecffe57c3c53 -->
 
 # Build
 
@@ -56,7 +56,7 @@ Include paths that cuno always adds, separately from `include-dirs` in `Cuno.tom
 | Path | Reason |
 |---|---|
 | `src/` | So that headers of the package body can be referenced like `#include "calc.h"` |
-| `include/` | After library support (Later). For public headers |
+| `include/` | The public headers of a `[lib]` package (`[lib] public-headers`; [project-layout.md](project-layout.md#libraries)) |
 | Bundled header location (`<cuno home>/include/<cuno version>/`) | **Always added, even in normal builds**, so that writing `#include <cuno/test.h>` without wrapping it in `#ifdef CUNO_TEST` does not break the normal build |
 
 ## Settings and flags
@@ -90,7 +90,7 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `warnings` `default` / `all` / `pedantic` | None / `/W4` / `/W4 /permissive-` | None / `/W4` / `/W4 -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| Include paths (`src/`, the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| Include paths (`src/`, the public header directories of `[lib]`, the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -99,6 +99,23 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `debug-assertions = false` | `/DNDEBUG` | `/DNDEBUG` | `-DNDEBUG` | `-DNDEBUG` |
 | `lto = true` | `/GL` | `-flto` | `-flto` | `-flto -ffat-lto-objects` |
 | `[build.<compiler>] flags` | After the flags made from settings, as given | After the flags made from settings, as given | After the flags made from settings, as given | After the flags made from settings, as given |
+
+### Building a library
+
+A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the following from the objects of its package body. `header-only` makes nothing.
+
+| Setting | MSVC | clang-cl | clang | GCC |
+|---|---|---|---|---|
+| Tool that makes `static` | The toolset's `lib.exe` (`/NOLOGO /OUT:<file>`) | LLVM's `llvm-lib` (`/OUT:<file>`) | LLVM's `llvm-lib` (`/OUT:<file>`) | `ar` in the same directory as GCC (`rcs <file>`) |
+| `static` file | `<name>.lib` | `<name>.lib` | `<name>.lib` | `lib<name>.a` |
+| `shared` link | `/LD` and `/link /IMPLIB:<import>` to the same driver as for linking | `/LD` and `/link /IMPLIB:<import>` to the same driver as for linking | `-shared -Wl,/implib:<import>` | `-shared -Wl,--out-implib,<import>` |
+| `shared` files | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `<name>.lib` | `<name>.dll` and the import library `lib<name>.dll.a` |
+| `<NAME>_API` (exported from `shared`) | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
+| `<NAME>_API` (`static`, `header-only`) | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
+
+- Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). `subsystem` is not used.
+- The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)).
+- Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
 
 ### Linking
 
@@ -229,6 +246,7 @@ Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write
     - When two test executables would have the same name (`tests/foo.c` and `tests/foo.cpp`, or a package named `tests-foo` and `tests/foo.cpp`, etc.), it is an error (exit code 3) that names both files (`` error: two test executables are named `tests-foo`: src/ and tests/foo.cpp ``; in-source tests are shown as `src/`). Names are compared the same way as for duplicate executable names ([project-layout.md](project-layout.md)): case-insensitively on Windows.
       - Reason: building them under the same name would let one link overwrite the other, and that test would never run while the run is still reported as a success.
   - Intermediate files (objects, etc.): `target/<profile name>/obj/<package name>/`. Prevents collisions when multiple projects share the output directory.
+  - Libraries (`[lib]`): `target/<profile name>/lib/` ([project-layout.md](project-layout.md#libraries); for their names, see "Building a library" above).
   - Within the output directory, the names of the files and directories that cuno makes from the names of sources and tests (objects, test executables, etc.) have each character that is not ASCII written as `%` followed by two uppercase hexadecimal digits for each of its UTF-8 bytes (`日本語.c` becomes `%E6%97%A5%E6%9C%AC%E8%AA%9E.c.obj`). `%` itself is also written as `%25`. A name that cannot be read as Unicode (one holding an unpaired surrogate) has each UTF-16 unit that is not ASCII, and `%`, written as `%u` followed by four uppercase hexadecimal digits. This is the same for every compiler.
     - Rationale: MinGW's GCC assembler and linker cannot open paths that are not ASCII ([toolchain.md](toolchain.md#mingw-gcc)). Because `%` is rewritten too, two different names never become the same name.
 - `cuno clean` (with no arguments) deletes the entire output directory, as in Cargo.

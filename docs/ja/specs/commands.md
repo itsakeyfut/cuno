@@ -111,6 +111,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 | `--edition <規格>` | 言語規格。値は [manifest.md](manifest.md) の `edition` |
 | `--name <名前>` | パッケージ名。既定はディレクトリ名 |
 | `--vcs <種類>` | バージョン管理（git / none）。既定 git |
+| `--lib` | ライブラリのパッケージを作る（`kind = "static"`。種類は作った後に `Cuno.toml` で変える） |
 
 - **パッケージ名の規則**: 英数字・`-`・`_` のみ。先頭は英字。違反すればエラー（終了コード 2）。`--name` を省略してディレクトリ名が規則に合わない場合もエラーにし、`--name` での指定を案内する。
   - Windows の予約名（`con`、`prn`、`aux`、`nul`、`com1`〜`com9`、`lpt1`〜`lpt9`。大文字・小文字を問わない）も、どの OS でもエラーにする。
@@ -119,7 +120,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 - Windows で、`<パス>` がドライブに依存する形（ドライブを書かずに `\` や `/` で始まる `/x`、ドライブの後に区切りがない `C:x`）ならエラー（終了コード 3）にし、何も作らない。``error: the path is `<パス>`, which depends on the current drive`` と `help: write an absolute path, or a path relative to the current directory`。
   - 理由: どこに作るかが、そのときのドライブやドライブごとのカレントディレクトリで変わる。`--target-dir` などのパスと同じ扱い（[manifest.md](manifest.md)）。
 - `--edition` と `--lang` が合わない場合（例: `--lang c++ --edition c17`）はエラー。`--edition` だけを指定した場合は、その規格から言語を決める（`c11` / `c17` / `c23` なら C）。
-- `--lib`（ライブラリとして作成）は、ライブラリプロジェクトの対応と合わせて「後」に追加する（[project-layout.md](project-layout.md)）。
+- `--lib` を付けると、ライブラリのパッケージを作る（[project-layout.md](project-layout.md#ライブラリ)）。作るものは下の「`--lib` で生成するもの」。
 
 `--vcs` の値:
 
@@ -139,6 +140,18 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 - 空の `tests/` / `examples/` / `benches/` は作らない。
 
+#### `--lib` で生成するもの
+
+| ファイル | 内容 |
+|---|---|
+| `Cuno.toml` | 上と同じ `[package]` と、`[lib]` の `kind = "static"` |
+| `include/<名前>/<名前>.h`（C も `.h`） | 公開する関数の宣言。`<NAME>_API` を付ける |
+| `src/<名前>.cpp`（C は `.c`） | その関数の実装と、ソース内テスト |
+| `tests/<名前>.cpp`（C は `.c`） | 公開ヘッダだけを `#include <名前/名前.h>` で読んで呼ぶ結合テスト |
+| `.gitignore` | 上と同じ |
+
+- `main` は作らない。作った直後に、どのコンパイラでも `cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
+
 #### 表示とエラー
 
 - 作り終えたら ``     Created `<名前>` package`` を表示する（`-q` では出さない）。
@@ -155,7 +168,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 ### `cuno init [パス]`
 
-既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--lang`、`--edition`、`--name`、`--vcs`）。パッケージ名の規則、`--lang` と `--edition` の扱い、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
+既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--lang`、`--edition`、`--name`、`--vcs`、`--lib`）。パッケージ名の規則、`--lang` と `--edition` の扱い、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
 
 ディレクトリの中身で、書くものを決める。
 

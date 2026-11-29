@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob b2e3d6babb5244fca564637d2dcf04fd416e0665 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 012a19df01bbc09086471bed49088235e0a6b719 -->
 
 # Configuration Files
 
@@ -70,7 +70,7 @@ name = "mygame"
 path = "src/main.cpp"
 subsystem = "console"      # Launch mode (console / windows)
 
-[lib]                      # Library (at most one). Unused in MVP
+[lib]                      # Library (at most one)
 kind = "static"            # Library kind (static / shared / header-only)
 public-headers = ["include"]
 sources = ["src"]
@@ -107,7 +107,7 @@ Items and values outside MVP fall into two categories by their behavior when spe
 - `compiler = "safec"` (including when specified via `--compiler`, `CUNO_COMPILER`, or config.toml). It is an error only when it is the compiler selected; if a higher layer overrides it with another compiler, it is not an error (just as `[toolchain.version]` checks only the constraint of the compiler used).
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
-- `[lib]`
+- `[lib] sources`
 - `[[build.rule]]` (custom rules; the same when written under `[platform.<OS>.build]` / `[profile.<name>.build]`)
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `[dependencies]`
@@ -313,18 +313,18 @@ Values of `subsystem`:
 
 ### `[lib]`
 
-Not used in MVP. Only the item names are reserved.
+When written, the package builds one library (what is built and how it is linked: [project-layout.md](project-layout.md#libraries)). Writing `[lib]` alone gives every item its default.
 
 | Item | Default | Description |
 |---|---|---|
 | `kind` | `"static"` | Library kind |
-| `public-headers` | `["include"]` | Public header directories |
-| `sources` | `["src"]` | Source directories |
+| `public-headers` | `["include"]` | Public header directories, relative to the package root |
+| `sources` | `["src"]` | Source directories. Writing it is an error (not supported yet) |
 
 Values of `kind`:
 
-- `static`: Static library (`.lib` / `.a`). Embedded into the consuming executable.
-- `shared`: Dynamic library (`.dll` / `.so` / `.dylib`). Loaded at run time.
+- `static`: Static library (`.lib` / `.a`). Embedded into the consuming executable. Default.
+- `shared`: Dynamic library (on Windows, a `.dll` and the import library used for linking). Loaded at run time.
 - `header-only`: Header-only library. Has no compiled artifacts.
 
 ### `[test]`
