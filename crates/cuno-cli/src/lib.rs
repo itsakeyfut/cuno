@@ -119,6 +119,9 @@ enum Command {
         /// Version control (git / none)
         #[arg(long, value_name = "VCS", value_parser = ["git", "none"], default_value = "git")]
         vcs: String,
+        /// Make a library package
+        #[arg(long)]
+        lib: bool,
     },
     /// Make an existing directory into a package
     Init {
@@ -137,6 +140,9 @@ enum Command {
         /// Version control (git / none)
         #[arg(long, value_name = "VCS", value_parser = ["git", "none"], default_value = "git")]
         vcs: String,
+        /// Make a library package
+        #[arg(long)]
+        lib: bool,
     },
     /// Compile the package
     Build(BuildOpts),
@@ -595,6 +601,7 @@ fn dispatch(
             edition,
             name,
             vcs,
+            lib,
         }) => {
             let cwd = given.cwd()?;
             resolve_user_settings(env, &cwd, shell).map_err(build::boxed)?;
@@ -612,6 +619,7 @@ fn dispatch(
                 } else {
                     new::Vcs::Git
                 },
+                lib,
             };
             new::new(args, &cwd, shell).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
             return Ok(0);
@@ -622,6 +630,7 @@ fn dispatch(
             edition,
             name,
             vcs,
+            lib,
         }) => {
             let cwd = given.cwd()?;
             resolve_user_settings(env, &cwd, shell).map_err(build::boxed)?;
@@ -639,6 +648,7 @@ fn dispatch(
                 } else {
                     new::Vcs::Git
                 },
+                lib,
             };
             new::init(args, &cwd, given.host, shell)?;
             return Ok(0);

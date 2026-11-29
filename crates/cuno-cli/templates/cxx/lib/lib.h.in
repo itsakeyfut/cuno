@@ -1,0 +1,7 @@
+#pragma once
+
+namespace @ident@ {
+
+@API@ int add(int a, int b);
+
+} // namespace @ident@

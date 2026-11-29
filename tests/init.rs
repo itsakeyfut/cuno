@@ -369,3 +369,53 @@ fn an_existing_gitignore_gains_only_the_missing_lines() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(read(&p.path().join(".gitignore")), complete);
 }
+
+/// With `--lib`: an empty directory gets the library package `cuno new
+/// --lib` makes; one holding library sources in `src/`, with no
+/// executable, gets only a `Cuno.toml` with `[lib]`, and builds its
+/// library; one whose `src/` holds only an entry file is refused as the
+/// build refuses a static library with no source, writing nothing.
+///
+/// Mutation: drop `--lib` in `cuno init`, or still require an executable;
+/// this test fails.
+#[test]
+fn lib_makes_a_library_package_or_a_manifest_for_one() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let empty = Project::new();
+    let run = init(&empty, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        files(empty.path()),
+        [
+            "Cuno.toml",
+            "include/calc/calc.h",
+            "src/calc.cpp",
+            "tests/calc.cpp"
+        ]
+    );
+
+    let sources = Project::new().file("src/add.c", "int add(int a, int b) { return a + b; }\n");
+    let run = init(&sources, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(files(sources.path()), ["Cuno.toml", "src/add.c"]);
+    let manifest = read(&sources.path().join("Cuno.toml"));
+    assert!(
+        manifest.ends_with("\n[lib]\nkind = \"static\"\n"),
+        "{manifest}"
+    );
+    let build = sources.cuno(&["-q", "build", "--compiler", "msvc"]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    assert!(sources.path().join("target/debug/lib/calc.lib").is_file());
+
+    let entry = Project::new().file("src/main.c", "int main(void) { return 0; }\n");
+    let run = init(&entry, &["--lib", "--vcs", "none", "--name", "calc"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the package body has no source"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(files(entry.path()), ["src/main.c"]);
+}

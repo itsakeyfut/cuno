@@ -225,3 +225,93 @@ fn header_only(name: &str, compiler: Compiler) {
         empty.stderr
     );
 }
+
+support::per_compiler! {
+    /// Every edition `cuno new --lib` takes gives a library that builds,
+    /// passes both its in-source test and its integration test, and is
+    /// formatted and clean under lint, with no warning even at the strictest
+    /// settings a user may add (`commands.md`, "Files generated with
+    /// `--lib`").
+    ///
+    /// Mutation: put an unused variable in a template, or have the
+    /// integration test include the public header by a name it does not
+    /// have; a test here fails. (What the files hold is held by the unit
+    /// test `a_library_package_has_a_public_header_and_no_main`.)
+    every_generated_library_builds_tests_and_lints = generated_library,
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+}
+
+/// [`every_generated_library_builds_tests_and_lints`] on one compiler, when
+/// it is here.
+fn generated_library(name: &str, compiler: Compiler) {
+    if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    for (edition, tests) in [
+        (
+            "c++20",
+            ["test add adds ... ok", "test add is public ... ok"],
+        ),
+        (
+            "c++23",
+            ["test add adds ... ok", "test add is public ... ok"],
+        ),
+        (
+            "c++17",
+            ["test add_adds ... ok", "test add_is_public ... ok"],
+        ),
+        ("c11", ["test add_adds ... ok", "test add_is_public ... ok"]),
+        ("c17", ["test add_adds ... ok", "test add_is_public ... ok"]),
+        ("c23", ["test add_adds ... ok", "test add_is_public ... ok"]),
+    ] {
+        let at = format!("{edition} {name}");
+        let p = Project::new();
+        let made = p.cuno(&[
+            "new",
+            "my-lib",
+            "--lib",
+            "--edition",
+            edition,
+            "--vcs",
+            "none",
+        ]);
+        assert_eq!(made.code, Some(0), "{at}: {}", made.stderr);
+        let lib = p.path().join("my-lib");
+        let manifest = std::fs::read_to_string(lib.join("Cuno.toml")).unwrap();
+        let strict = if edition.starts_with("c++") {
+            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
+        } else {
+            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
+        };
+        std::fs::write(lib.join("Cuno.toml"), format!("{manifest}{strict}")).unwrap();
+        let cuno = |args: &[&str]| {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+            cmd.args(args).current_dir(&lib);
+            p.run_command(cmd)
+        };
+        let test = cuno(&["-q", "test", "--compiler", name]);
+        assert_eq!(test.code, Some(0), "{at}:\n{}", test.stderr);
+        assert_compiled_with(&lib, compiler, &at);
+        let out = test.stderr.replace("\r\n", "\n");
+        for line in tests {
+            assert!(out.contains(line), "{at}: {line}\n{out}");
+        }
+        for args in [
+            &["-q", "build", "--compiler", name][..],
+            &["-q", "fmt", "--check"][..],
+            &["-q", "lint", "--compiler", name][..],
+        ] {
+            let run = cuno(args);
+            assert_eq!(run.code, Some(0), "{at} {args:?}:\n{}", run.stderr);
+            assert!(
+                !run.stderr.contains("warning"),
+                "{at} {args:?}:\n{}",
+                run.stderr
+            );
+        }
+        assert!(
+            lib.join("target/debug/lib").is_dir(),
+            "{at}: no library was built"
+        );
+    }
+}

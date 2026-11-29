@@ -150,7 +150,14 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 | `tests/<名前>.cpp`（C は `.c`） | 公開ヘッダだけを `#include <名前/名前.h>` で読んで呼ぶ結合テスト |
 | `.gitignore` | 上と同じ |
 
-- `main` は作らない。作った直後に、どのコンパイラでも `cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
+- `main` は作らない。作った直後に、どのコンパイラ（MSVC・clang-cl・clang・GCC）と規格でも、`cuno build`・`cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
+- 公開する関数は、`cuno new` の見本と同じ `int add(int a, int b)`。ファイル名とディレクトリ名は、パッケージ名をそのまま使う（`my-lib` なら `include/my-lib/my-lib.h`）。
+- 書き方は言語に合わせる。
+  - C++: ヘッダは `#pragma once`。`add` はパッケージ名の `-` を `_` にした名前空間に入れる（`my-lib` なら `my_lib::add`）。
+    - 理由: 依存するパッケージどうしで、名前がぶつからないようにする。
+  - C: ヘッダはインクルードガード（`<NAME>_<NAME>_H`。`my-lib` なら `MY_LIB_MY_LIB_H`）。宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。
+    - 理由: C++ のパッケージがこのライブラリに依存したとき、名前の付け方（マングリング）が合わずにリンクで失敗しないようにする。
+- テストの書き方は `cuno new` と同じく規格で選ぶ（C++20 以降はモダン API、C++17 と C はマクロ API。[testing.md](testing.md)）。`main` は書かない（`cuno test` が用意する）。
 
 #### 表示とエラー
 
@@ -180,6 +187,11 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 - 言語は、`--lang` / `--edition` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++、`.c` だけなら C、ソースがなければ C++（`cuno new` と同じ）。
 - `Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` / `lang` / `edition` のみ）。
+- `--lib` では、`Cuno.toml` に `cuno new --lib` と同じ `[lib]` を書き、上の表を次のように読み替える。
+  - ソースが 1 つもない: `cuno new --lib` と同じファイルを書く。
+  - `src/` にソースがある: `Cuno.toml` だけを書く。エントリファイルがなくてもエラーにしない（3 行目の表の「エントリファイルがない」と、`src/ has no executable to build` は `--lib` では起きない）。エントリファイルがあれば、ライブラリと実行ファイルの両方を持つパッケージになる。
+  - その `src/` がライブラリにならない（エントリファイルしかなく、`static` の本体のソースがない、など）: ビルドが出すのと同じエラー（終了コード 3。[project-layout.md](project-layout.md#ライブラリ)）にし、何も書かない。ビルドがソースを集めるときのエラーは、どれも同じように扱う。
+  - ソースが `src/` の外にだけある: `--lib` なしと同じエラー。
 - **既存のファイルは上書きしない。** 書くファイルのどれかがすでにあれば、何も書かずにエラーにする。ただし `.gitignore` は例外で、下のとおり足りない行を足す。
 - `--vcs git`（既定）では、`cuno new` の `.gitignore` の行（`target/` など）のうち、すでにある `.gitignore` に書かれていないものを末尾に足す（既存の行、改行の形、BOM はそのまま残す）。`.gitignore` がなければ作る。
   - 理由: 既存のプロジェクトをパッケージにすると、cuno の生成物（`target/` など）が新たにできる。足さないと誤ってコミットしやすい。

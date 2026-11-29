@@ -81,21 +81,27 @@ pub struct Package {
 }
 
 impl Package {
-    /// The macro cuno defines for what a library exports: the name in upper
-    /// case, `-` written `_`, then `_API` (`my-lib` gives `MY_LIB_API`;
-    /// `docs/en/specs/project-layout.md`, "Libraries").
+    /// The macro cuno defines for what this package's library exports:
+    /// [`api_macro`] of its name.
     pub fn api_macro(&self) -> String {
-        let mut name: String = self
-            .name
-            .chars()
-            .map(|c| match c {
-                '-' => '_',
-                c => c.to_ascii_uppercase(),
-            })
-            .collect();
-        name.push_str("_API");
-        name
+        api_macro(&self.name)
     }
+}
+
+/// The macro cuno defines for what the library of the package `name`
+/// exports: the name in upper case, `-` written `_`, then `_API` (`my-lib`
+/// gives `MY_LIB_API`; `docs/en/specs/project-layout.md`, "Libraries").
+/// `cuno new --lib` writes it into the header it makes.
+pub fn api_macro(name: &str) -> String {
+    let mut name: String = name
+        .chars()
+        .map(|c| match c {
+            '-' => '_',
+            c => c.to_ascii_uppercase(),
+        })
+        .collect();
+    name.push_str("_API");
+    name
 }
 
 /// `[lib]` (`docs/en/specs/manifest.md`, "`[lib]`").

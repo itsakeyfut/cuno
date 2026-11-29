@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 565d0a2cf6c21b1f0e8eaf401cdd00f6b6efe150 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob e402f41de6662382a13eabbb4764c80c346d53b4 -->
 
 # Commands
 
@@ -152,7 +152,14 @@ Values of `--vcs`:
 | `tests/<name>.cpp` (`.c` for C) | An integration test that reads only the public header, with `#include <name/name.h>`, and calls the function |
 | `.gitignore` | The same as above |
 
-- No `main` is created. Right after creation, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler.
+- No `main` is created. Right after creation, `cuno build`, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler (MSVC, clang-cl, clang, GCC) and every standard.
+- The public function is `int add(int a, int b)`, as in the `cuno new` sample. File and directory names use the package name as it is (`include/my-lib/my-lib.h` for `my-lib`).
+- The code is written the way its language writes a library.
+  - C++: the header uses `#pragma once`. `add` is in the namespace named after the package, with `-` turned into `_` (`my_lib::add` for `my-lib`).
+    - Rationale: so that the names of packages a project depends on do not collide.
+  - C: the header uses an include guard (`<NAME>_<NAME>_H`; `MY_LIB_MY_LIB_H` for `my-lib`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
+    - Rationale: so that a C++ package depending on this library does not fail to link because of how names are mangled.
+- The tests are written as `cuno new` chooses by standard (the modern API from C++20, the macro API for C++17 and C; [testing.md](testing.md)). No `main` is written (`cuno test` provides it).
 
 #### Output and errors
 
@@ -185,6 +192,11 @@ What it writes depends on what the directory holds.
   - C if there are only `.c` files;
   - C++ when there are no sources, as for `cuno new`.
 - `Cuno.toml` holds what `cuno new` writes: only `name`, `version`, `lang` and `edition` of `[package]`.
+- With `--lib`, `Cuno.toml` also gets the `[lib]` that `cuno new --lib` writes, and the table above reads as follows.
+  - No source at all: the files `cuno new --lib` makes are written.
+  - Sources in `src/`: only `Cuno.toml` is written. Having no entry file is not an error (the table's third row, "no entry file", and `src/ has no executable to build` do not happen with `--lib`). With an entry file, the package has both a library and an executable.
+  - That `src/` cannot become a library (only entry files, so a `static` library has no body source, for example): the same error the build gives (exit code 3; [project-layout.md](project-layout.md#libraries)), and nothing is written. Every error the build gives when it collects the sources is treated this way.
+  - Sources only outside `src/`: the same error as without `--lib`.
 - **No existing file is overwritten.** If any file it would write is already there, it writes nothing and reports an error. `.gitignore` is the exception: missing lines are added, as below.
 - With `--vcs git` (the default), the `.gitignore` lines of `cuno new` (`target/` and the others) that an existing `.gitignore` lacks are added at its end. Its existing lines, line endings and BOM are kept. Without a `.gitignore`, one is created.
   - Rationale: making an existing project into a package creates new files that cuno generates (`target/` and the others). Without these lines they are easy to commit by mistake.
