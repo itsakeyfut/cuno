@@ -100,6 +100,21 @@ pub struct Graph {
     pub steps: Vec<Step>,
 }
 
+impl Graph {
+    /// `other`'s steps after these, each step's `after` shifted so it still
+    /// names the steps it waited for: how one build joins the plans of its
+    /// product sets.
+    pub fn append(&mut self, other: Graph) {
+        let offset = self.steps.len();
+        self.steps.extend(other.steps.into_iter().map(|mut step| {
+            for after in &mut step.after {
+                *after += offset;
+            }
+            step
+        }));
+    }
+}
+
 /// What a plan compiles for, which [`plan`] decides from its [`Products`]
 /// and hands to the settings: whether it is the test build, compiled with
 /// `CUNO_TEST`, and whether it compiles or checks.
@@ -457,6 +472,44 @@ fn libraries(kind: CompilerKind, build: &BuildSettings) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A graph appended to another keeps each step waiting for the same
+    /// steps: every `after` of the appended part names, by its new index,
+    /// the step it named before.
+    ///
+    /// Mutation: append without shifting the indices; this test fails.
+    #[test]
+    fn an_appended_graph_waits_for_the_same_steps() {
+        let first = planned(CompilerKind::Msvc, Mode::Compile);
+        let second = planned(CompilerKind::Clang, Mode::Compile);
+        // Named by their arguments, which differ between the two compilers
+        // where the outputs may not.
+        let waits: Vec<Vec<Vec<OsString>>> = second
+            .steps
+            .iter()
+            .map(|step| {
+                step.after
+                    .iter()
+                    .map(|&i| second.steps[i].args.clone())
+                    .collect()
+            })
+            .collect();
+        assert!(
+            waits.iter().any(|w| !w.is_empty()),
+            "a link waits for compiles"
+        );
+        let offset = first.steps.len();
+        let mut joined = first;
+        joined.append(second);
+        for (i, want) in waits.iter().enumerate() {
+            let got: Vec<Vec<OsString>> = joined.steps[offset + i]
+                .after
+                .iter()
+                .map(|&j| joined.steps[j].args.clone())
+                .collect();
+            assert_eq!(&got, want, "step {i}");
+        }
+    }
 
     /// What a program's link is compiled for.
     const PROGRAM: Purpose = Purpose {

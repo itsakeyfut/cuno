@@ -201,9 +201,32 @@ pub struct BuiltTest {
     pub file: Option<PathBuf>,
 }
 
-/// Builds `request`, printing what a build prints to `shell`
-/// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
-pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildError> {
+/// What [`plan`] settled for a build, before anything runs: the graph to
+/// run and what the build reports and returns once it has run.
+struct Planned {
+    /// Every step, every product set joined.
+    graph: Graph,
+    /// The package's sources, as classified.
+    sources: Sources,
+    /// Where the build's outputs go: the test build's layout for a test.
+    layout: Layout,
+    /// Compiling or checking.
+    mode: Mode,
+    /// The executable `cuno run` runs.
+    exe: Option<PathBuf>,
+    /// The test executables planned, for `cuno test`.
+    executables: Vec<sources::TestExecutable>,
+    /// Whether this is the test build.
+    test: bool,
+}
+
+/// Plans `request` without running any of it: classifies the sources,
+/// refuses what the compiler's tools could not open, chooses `--bin`, plans
+/// every product set into one graph, and refuses a path Windows cannot
+/// hold. Only the sources' warnings reach `shell`. Kept apart from running,
+/// so the graph can be had without building (`architecture.md`, "Crate
+/// layout").
+fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError> {
     let Request {
         package,
         target_dir,
@@ -306,10 +329,6 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         }
         Goal::Test => vec![tests_products],
     };
-    let verb = match mode {
-        Mode::Compile => "Compiling",
-        Mode::Check => "Checking",
-    };
     let link = compile(
         manifest.package.lang,
         Purpose {
@@ -333,15 +352,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             link: (&link.build, &link.profile),
             color: shell.uses_color(),
         });
-        let offset = graph.steps.len();
-        graph
-            .steps
-            .extend(planned.steps.into_iter().map(|mut step| {
-                for after in &mut step.after {
-                    *after += offset;
-                }
-                step
-            }));
+        graph.append(planned);
     }
 
     // Every path the plan would write, measured before anything runs, so a
@@ -362,6 +373,44 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     {
         return Err(error);
     }
+    Ok(Planned {
+        graph,
+        sources,
+        layout,
+        mode,
+        exe,
+        executables,
+        test,
+    })
+}
+
+/// Builds `request`, printing what a build prints to `shell`
+/// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildError> {
+    let Request {
+        package,
+        target_dir,
+        profile,
+        host,
+        bundled,
+        ..
+    } = *request;
+    let (root, manifest) = (package.root(), &package.manifest);
+    let tool = &request.toolchain;
+    let Planned {
+        graph,
+        sources,
+        layout,
+        mode,
+        exe,
+        executables,
+        test,
+    } = plan(request, shell)?;
+    let package = &manifest.package.name;
+    let verb = match mode {
+        Mode::Compile => "Compiling",
+        Mode::Check => "Checking",
+    };
 
     // Written before anything runs, so it is current even when a compile
     // fails.
