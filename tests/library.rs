@@ -340,10 +340,15 @@ support::per_compiler! {
     /// import library is gone. No line on the import library reaches the
     /// output. With MSVC, a DLL that exports nothing fails its link.
     ///
+    /// A link that fails shows its own error. A program package whose
+    /// `link-flags` ask for an import library gets it, on every compiler.
+    ///
     /// Mutation: plan no DLL, put it in `lib/`, leave `<NAME>_API` empty for
     /// shared, drop the import-library flag, judge the step by the DLL alone,
-    /// show link.exe's line, or accept a DLL with no import library; this
-    /// test fails.
+    /// show link.exe's line, accept a DLL with no import library, call a
+    /// failed link one that exports nothing, drop what that link printed,
+    /// or tell every executable to write no import library; this test
+    /// fails.
     a_shared_library_builds_a_dll_and_its_import_library = shared_library,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
 }
@@ -372,7 +377,8 @@ fn shared_library(name: &str, compiler: Compiler) {
         run.stderr
     );
     assert_compiled_with(p.path(), compiler, name);
-    assert!(!run.stdout.contains(".exp"), "{name}: {}", run.stdout);
+    // What a step prints reaches stderr.
+    assert!(!run.stderr.contains("my-lib.exp"), "{name}: {}", run.stderr);
 
     let debug = p.path().join("target").join("debug");
     let dll = debug.join("my-lib.dll");
@@ -408,10 +414,36 @@ fn shared_library(name: &str, compiler: Compiler) {
         "{name}: the import library was not made again"
     );
 
+    // A link that fails keeps its own error: here, a symbol no object
+    // defines.
+    let twice = p.path().join("src/twice.cpp");
+    let body = std::fs::read_to_string(&twice).unwrap();
+    std::fs::write(
+        &twice,
+        "#include <my-lib/add.h>\n\nint missing(int a);\n\nint twice(int a) { return missing(a); }\n",
+    )
+    .unwrap();
+    let broken = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(broken.code, Some(1), "{name}: {}", broken.stderr);
+    let said = format!("{}{}", broken.stdout, broken.stderr);
+    assert!(said.contains("missing"), "{name}: {said}");
+    assert!(!said.contains("exports nothing"), "{name}: {said}");
+    std::fs::write(&twice, body).unwrap();
+
     if compiler == Compiler::Msvc {
         let header = p.path().join("include/my-lib/add.h");
         let text = std::fs::read_to_string(&header).unwrap();
         std::fs::write(&header, text.replace("MY_LIB_API ", "")).unwrap();
+        // A flag link.exe warns about and ignores, so the link has
+        // something of its own to say (LNK4044); with no executable, only
+        // the DLL's link says it.
+        std::fs::remove_file(p.path().join("src/main.cpp")).unwrap();
+        let manifest = std::fs::read_to_string(p.path().join("Cuno.toml")).unwrap();
+        std::fs::write(
+            p.path().join("Cuno.toml"),
+            format!("{manifest}\n[build]\nlink-flags = [\"/CUNOUNKNOWN\"]\n"),
+        )
+        .unwrap();
         let none = p.cuno(&["-q", "build", "--compiler", name]);
         assert_eq!(none.code, Some(1), "{name}: {}", none.stderr);
         let said = format!("{}{}", none.stdout, none.stderr);
@@ -419,5 +451,35 @@ fn shared_library(name: &str, compiler: Compiler) {
             said.contains("exports nothing, so no import library was made: mark what it exports with MY_LIB_API"),
             "{name}: {said}"
         );
+        assert!(
+            said.contains("LNK4044"),
+            "{name}: the link's own warning is gone: {said}"
+        );
     }
+
+    // `/IMPLIB` is link.exe's and lld-link's; GCC's `ld` takes another.
+    if compiler != Compiler::Gcc {
+        user_import_library(name);
+    }
+}
+
+/// [`a_shared_library_builds_a_dll_and_its_import_library`]'s last part: a
+/// program that exports for its plugins, without `[lib]`, gets the import
+/// library its `link-flags` ask for.
+fn user_import_library(name: &str) {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"host\"\nversion = \"0.1.0\"\n\n[build]\nlink-flags = [\"/IMPLIB:host-api.lib\"]\n",
+        )
+        .file(
+            "src/main.cpp",
+            "__declspec(dllexport) int host_api() { return 1; }\n\nint main() { return host_api() - 1; }\n",
+        );
+    let built = p.cuno(&["-q", "build", "--compiler", name]);
+    assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+    assert!(
+        p.path().join("host-api.lib").is_file(),
+        "{name}: the import library link-flags ask for was not made"
+    );
 }

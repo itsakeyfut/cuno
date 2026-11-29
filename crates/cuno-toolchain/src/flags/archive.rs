@@ -36,16 +36,29 @@ pub fn static_library_file(kind: CompilerKind, name: &str) -> String {
     }
 }
 
-/// The files of the shared library `name` built with `kind`: the DLL, the
-/// import library and the program database (`docs/en/specs/build.md`,
-/// "Building a library"). GCC writes no PDB; its name is given all the same
-/// and never used.
-pub fn shared_library_files(kind: CompilerKind, name: &str) -> (String, String, String) {
+/// The file names of a shared library (`docs/en/specs/build.md`, "Building
+/// a library").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedLibraryFiles {
+    /// The DLL.
+    pub dll: String,
+    /// Its import library.
+    pub import: String,
+    /// Its program database. GCC writes none, and is never given it.
+    pub pdb: String,
+}
+
+/// The files of the shared library `name` built with `kind`.
+pub fn shared_library_files(kind: CompilerKind, name: &str) -> SharedLibraryFiles {
     let import = match kind {
         CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => format!("{name}.lib"),
         CompilerKind::Gcc => format!("lib{name}.dll.a"),
     };
-    (format!("{name}.dll"), import, format!("{name}.pdb"))
+    SharedLibraryFiles {
+        dll: format!("{name}.dll"),
+        import,
+        pdb: format!("{name}.pdb"),
+    }
 }
 
 /// The [`archiver`]'s arguments to make `library` from `objects`, in that
@@ -138,12 +151,20 @@ mod tests {
         ] {
             assert_eq!(
                 shared_library_files(kind, "m"),
-                ("m.dll".into(), "m.lib".into(), "m.pdb".into())
+                SharedLibraryFiles {
+                    dll: "m.dll".into(),
+                    import: "m.lib".into(),
+                    pdb: "m.pdb".into(),
+                }
             );
         }
         assert_eq!(
             shared_library_files(CompilerKind::Gcc, "m"),
-            ("m.dll".into(), "libm.dll.a".into(), "m.pdb".into())
+            SharedLibraryFiles {
+                dll: "m.dll".into(),
+                import: "libm.dll.a".into(),
+                pdb: "m.pdb".into(),
+            }
         );
     }
 

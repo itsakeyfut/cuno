@@ -112,10 +112,12 @@
 | `<NAME>_API`（`static`、`header-only`） | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
 - 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
-- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` と、下の「リンク」の「実行ファイルの import ライブラリ」の行は使わない。
+- `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` と、下の「リンク」の import ライブラリの行は使わない。
 - ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルと、`shared` の import ライブラリを消してから作る。`shared` は、DLL と import ライブラリのどちらかがなければ作り直す。
   - 理由: `ar` は既にあるファイルに書き足すので、消したソースのオブジェクトがライブラリに残る。cl は何も公開しない DLL には import ライブラリを作らないので、前のものが残ると、それを今の DLL のものと取り違える。
 - パスを含む引数は、GNU 形式のドライバには `-Wl,` ではなく `-Xlinker` で渡す（`-Wl,` はコンマで分ける）。
+- `kind = "shared"` のパッケージの実行ファイルは、公開を持つ本体をリンクするので、そのままでは実行ファイルと同じ名前の import ライブラリ（link.exe では `.exp` も）を作り、link.exe はそれを毎回表示する。そのため、下の「リンク」の表の import ライブラリの行で作らせない。ほかのパッケージには付けない。
+  - 理由: lld（clang・clang-cl）は、`/NOIMPLIB` を後の `/IMPLIB:` より優先し、何も言わない。いつも付けると、プラグイン用に API を公開する実行ファイルが `link-flags` に書いた `/IMPLIB` が、clang 系だけ黙って効かなくなる。`shared` のパッケージの実行ファイルでは、clang 系でこれが起きる。
 - link.exe は DLL をリンクするたびに、import ライブラリと `.exp` を作ったことを、コンソールの言語で 1 行表示する。リンクが成功したときは、この行を表示しない（両方のファイル名を含む行として見分ける）。cuno の作業の記録で、利用者のコードのことではないため。
 - ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
 - `lto = true` でも、同じツールと引数で作る（MSVC・clang-cl・clang・GCC で、LTO のオブジェクトからライブラリを作り、それをリンクした実行ファイルが動くことを確認した）。
@@ -135,7 +137,7 @@
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
 | `subsystem = "console"` | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:CONSOLE` | `-Wl,/subsystem:console` | `-mconsole` |
-| 実行ファイルの import ライブラリ（`subsystem` の引数の直後） | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | なし（`ld` は求められなければ作らない） |
+| `kind = "shared"` のパッケージの実行ファイルの import ライブラリ（`subsystem` の引数の直後） | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | なし（`ld` は求められなければ作らない） |
 | `subsystem = "windows"` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | なし（コンパイルで指定） | なし（コンパイルで指定） | なし（コンパイルで指定） | どちらも C では `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`、C++ では `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic`（GCC 14 以上は `-lstdc++` の前に `-lstdc++exp`） |
 | `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |

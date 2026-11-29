@@ -279,7 +279,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         stdout: Vec::new(),
         stderr: format!("{message}\n").into_bytes(),
     };
-    let written = std::iter::once(step.output.as_path()).chain(step.kind.also_writes());
+    let written = std::iter::once(step.output.as_path()).chain(step.kind.also_required());
     for dir in written.filter_map(Path::parent) {
         if let Err(e) = std::fs::create_dir_all(dir) {
             return failed(format!("could not create {}: {e}", dir.display()));
@@ -316,18 +316,26 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
                 return failed(format!("could not write {}: {e}", step.output.display()));
             }
         }
-        // cl and clang-cl make no import library for a DLL that exports
-        // nothing, and say nothing about it (`project-layout.md`,
-        // "Libraries").
+        // cl's link makes no import library for a DLL that exports nothing,
+        // and says nothing about it; the one before was removed above, so
+        // none here is none from this link (`project-layout.md`,
+        // "Libraries"). What the link printed is kept. A link that failed
+        // keeps its own error.
         StepKind::LinkShared {
             ref lib,
             ref import,
         } if output.success && !import.is_file() => {
-            return failed(format!(
-                "{} exports nothing, so no import library was made: mark what it exports with {}",
-                step.output.display(),
-                cuno_manifest::api_macro(lib)
-            ));
+            let mut output = output;
+            output.success = false;
+            output.stderr.extend(
+                format!(
+                    "{} exports nothing, so no import library was made: mark what it exports with {}\n",
+                    step.output.display(),
+                    cuno_manifest::api_macro(lib)
+                )
+                .into_bytes(),
+            );
+            return output;
         }
         StepKind::Check { .. }
         | StepKind::Compile { .. }
@@ -359,8 +367,10 @@ fn without_color(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `output` without cl.exe's first line, the source's file name, when it is
-/// exactly that line.
+/// `output` without what a step prints on every run and the user has no use
+/// for: cl.exe's first line, the source's file name, when it is exactly that
+/// line; and link.exe's line on a DLL's import library
+/// ([`without_import_notice`]).
 fn without_echo(step: &Step, output: Output) -> Output {
     let mut output = without_import_notice(step, output);
     let Some(name) = &step.echo else {
@@ -437,11 +447,12 @@ mod tests {
     use super::*;
 
     /// link.exe's line on the import library and `.exp` of a DLL it linked
-    /// is not shown, in any language; other lines are, and nothing is
+    /// is not shown (told by both file names, whatever the language);
+    /// other lines are, one naming only one of them too, and nothing is
     /// hidden from a link that failed or from another kind of step.
     ///
-    /// Mutation: hide nothing, hide every line, or hide it from a failed
-    /// link; this test fails.
+    /// Mutation: hide nothing, hide every line, hide a line naming either
+    /// file, or hide it from a failed link; this test fails.
     #[test]
     fn the_import_library_notice_is_not_shown() {
         let step = |kind| Step {
@@ -462,7 +473,7 @@ mod tests {
             lib: "app".into(),
             import: PathBuf::from("t/lib/app.lib"),
         });
-        let printed = "   Creating library t\\lib\\app.lib and object t\\lib\\app.exp\r\nLINK : warning LNK4000: kept\r\n";
+        let printed = "   Creating library t\\lib\\app.lib and object t\\lib\\app.exp\r\nLINK : warning LNK4000: kept\r\nwarning: app.lib alone is kept\r\n";
         let output = |success| Output {
             success,
             stdout: printed.as_bytes().to_vec(),
@@ -470,7 +481,7 @@ mod tests {
         };
         assert_eq!(
             without_echo(&shared, output(true)).stdout,
-            b"LINK : warning LNK4000: kept\r\n"
+            b"LINK : warning LNK4000: kept\r\nwarning: app.lib alone is kept\r\n"
         );
         assert_eq!(
             without_echo(&shared, output(false)).stdout,

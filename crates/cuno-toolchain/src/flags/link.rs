@@ -33,7 +33,14 @@ pub struct LinkInput<'a> {
 #[derive(Clone, Copy, Debug)]
 pub enum Linked<'a> {
     /// An executable, started as its `[[bin]] subsystem` says.
-    Executable(Subsystem),
+    Executable {
+        /// Its `[[bin]] subsystem`.
+        subsystem: Subsystem,
+        /// Whether it links the body of a shared library's package, which
+        /// exports, so that it is told to write no import library of its
+        /// own (`docs/en/specs/build.md`, "Linking").
+        of_shared: bool,
+    },
     /// A DLL, with its import library at `import` and, with debug
     /// information, its PDB at `pdb`: both beside the static libraries
     /// rather than the DLL, where an executable of the same name would write
@@ -116,7 +123,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
     };
 
     let shared = match input.output {
-        Linked::Executable(_) => None,
+        Linked::Executable { .. } => None,
         Linked::Shared { import, pdb } => Some((import, pdb)),
     };
     match input.kind {
@@ -177,24 +184,31 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
             let gcc = input.kind == CompilerKind::Gcc;
             match (input.output, gcc) {
-                (Linked::Executable(subsystem), gcc) => push(
-                    &mut args,
-                    match (subsystem, gcc) {
-                        // `/noimplib`, as for clang-cl below.
-                        (Subsystem::Console, false) => {
-                            &["-Wl,/subsystem:console", "-Wl,/noimplib"][..]
-                        }
-                        (Subsystem::Windows, false) => &[
-                            "-Wl,/subsystem:windows",
-                            "-Wl,/entry:mainCRTStartup",
-                            "-Wl,/noimplib",
-                        ],
-                        // MinGW's start-up code calls `main` for either; `ld`
-                        // writes no import library unless asked.
-                        (Subsystem::Console, true) => &["-mconsole"],
-                        (Subsystem::Windows, true) => &["-mwindows"],
+                (
+                    Linked::Executable {
+                        subsystem,
+                        of_shared,
                     },
-                ),
+                    gcc,
+                ) => {
+                    push(
+                        &mut args,
+                        match (subsystem, gcc) {
+                            (Subsystem::Console, false) => &["-Wl,/subsystem:console"][..],
+                            (Subsystem::Windows, false) => {
+                                &["-Wl,/subsystem:windows", "-Wl,/entry:mainCRTStartup"]
+                            }
+                            // MinGW's start-up code calls `main` for either.
+                            (Subsystem::Console, true) => &["-mconsole"],
+                            (Subsystem::Windows, true) => &["-mwindows"],
+                        },
+                    );
+                    // lld would write an import library of the executable's
+                    // name; `ld` writes none unless asked.
+                    if of_shared && !gcc {
+                        push(&mut args, &["-Wl,/noimplib"]);
+                    }
+                }
                 (Linked::Shared { import, .. }, true) => {
                     args.extend(["-Xlinker".into(), "--out-implib".into()]);
                     args.extend(["-Xlinker".into(), import.into()]);
@@ -239,7 +253,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         args.push(arg);
     }
     match input.output {
-        Linked::Executable(subsystem) => {
+        Linked::Executable {
+            subsystem,
+            of_shared,
+        } => {
             // Stated for console too: otherwise a program with `WinMain` and
             // no `main` is silently linked as a GUI program.
             push(
@@ -251,15 +268,18 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             );
             // An executable of a shared library's package links the body,
             // which exports; the linker would write, and link.exe announce,
-            // an import library of the executable's name (build.md,
-            // "Linking").
-            push(
-                &mut args,
-                match input.kind.family() {
-                    Family::Msvc => &["/NOIMPLIB", "/NOEXP"][..],
-                    Family::Llvm | Family::Gnu => &["/NOIMPLIB"],
-                },
-            );
+            // an import library (and link.exe an `.exp`) of the executable's
+            // name. Only there: elsewhere a user's `/IMPLIB` must still work,
+            // and lld lets `/NOIMPLIB` win over it (build.md, "Linking").
+            if of_shared {
+                push(
+                    &mut args,
+                    match input.kind.family() {
+                        Family::Msvc => &["/NOIMPLIB", "/NOEXP"][..],
+                        Family::Llvm | Family::Gnu => &["/NOIMPLIB"],
+                    },
+                );
+            }
         }
         Linked::Shared { import, pdb } => {
             let mut arg = OsString::from("/IMPLIB:");
@@ -364,7 +384,16 @@ mod tests {
         subsystem: Subsystem,
         cxx: bool,
     ) -> Vec<String> {
-        args_linking(kind, build, profile, Linked::Executable(subsystem), cxx)
+        args_linking(
+            kind,
+            build,
+            profile,
+            Linked::Executable {
+                subsystem,
+                of_shared: false,
+            },
+            cxx,
+        )
     }
 
     fn args_linking(
@@ -413,8 +442,6 @@ mod tests {
                 "/Fe:app.exe",
                 "/link",
                 "/SUBSYSTEM:CONSOLE",
-                "/NOIMPLIB",
-                "/NOEXP",
             ]
         );
         assert_eq!(
@@ -427,7 +454,6 @@ mod tests {
                 "/Fe:app.exe",
                 "/link",
                 "/SUBSYSTEM:CONSOLE",
-                "/NOIMPLIB",
             ]
         );
         let static_runtime = BuildSettings {
@@ -445,7 +471,6 @@ mod tests {
                     "-o",
                     "app.exe",
                     "-Wl,/subsystem:console",
-                    "-Wl,/noimplib",
                 ]
             );
         }
@@ -579,8 +604,54 @@ mod tests {
             );
         }
         // Without debug information, no PDB is named.
-        let plain = args_linking(CompilerKind::Msvc, &b, &profile(), shared, false);
-        assert!(!plain.iter().any(|a| a.starts_with("/PDB")), "{plain:?}");
+        for kind in CompilerKind::ALL {
+            let plain = args_linking(kind, &b, &profile(), shared, false);
+            assert!(
+                !plain
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains("/pdb")),
+                "{kind:?}: {plain:?}"
+            );
+        }
+    }
+
+    /// An executable of a shared library's package is told to write no
+    /// import library (link.exe no `.exp` either), right after its
+    /// subsystem; any other executable is not, so a `/IMPLIB` in
+    /// `link-flags` still makes one.
+    ///
+    /// Mutation: tell every executable, or none; this test fails.
+    #[test]
+    fn only_a_shared_packages_executable_writes_no_import_library() {
+        let (b, p) = (build(), profile());
+        let of_shared = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: true,
+        };
+        let tail = |kind| {
+            let args = args_linking(kind, &b, &p, of_shared, false);
+            args[args.len() - 2..].to_vec()
+        };
+        assert_eq!(tail(CompilerKind::Msvc), ["/NOIMPLIB", "/NOEXP"]);
+        assert_eq!(
+            tail(CompilerKind::ClangCl),
+            ["/SUBSYSTEM:CONSOLE", "/NOIMPLIB"]
+        );
+        assert_eq!(
+            tail(CompilerKind::Clang),
+            ["-Wl,/subsystem:console", "-Wl,/noimplib"]
+        );
+        let gcc = args_linking(CompilerKind::Gcc, &b, &p, of_shared, false);
+        assert!(!gcc.iter().any(|a| a.contains("implib")), "{gcc:?}");
+        for kind in CompilerKind::ALL {
+            let plain = args(kind, &b, &p, Subsystem::Console);
+            assert!(
+                !plain
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains("noimplib")),
+                "{kind:?}: {plain:?}"
+            );
+        }
     }
 
     /// Mutation: change or drop any row's link arguments for one driver
@@ -616,8 +687,6 @@ mod tests {
                 "/LIBPATH:more",
                 "/SUBSYSTEM:WINDOWS",
                 "/ENTRY:mainCRTStartup",
-                "/NOIMPLIB",
-                "/NOEXP",
                 "/DEBUG",
                 "/INCREMENTAL:NO",
                 "/LTCG",
@@ -641,7 +710,6 @@ mod tests {
                 "/LIBPATH:more",
                 "/SUBSYSTEM:WINDOWS",
                 "/ENTRY:mainCRTStartup",
-                "/NOIMPLIB",
                 "/DEBUG",
                 "/opt:lldlto=3",
                 "/OPT:REF,ICF",
@@ -665,7 +733,6 @@ mod tests {
                 "-Lmore",
                 "-Wl,/subsystem:windows",
                 "-Wl,/entry:mainCRTStartup",
-                "-Wl,/noimplib",
                 "-Wl,/opt:lldlto=3",
                 "-Xlinker",
                 "/OPT:REF,ICF",

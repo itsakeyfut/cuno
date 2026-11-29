@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 79a19b038024acaa1399304cded386e117405d8b -->
+<!-- translated-from: docs/ja/specs/build.md @ blob ebfd41aa517ce176b0fa613e2d090d84d8118680 -->
 
 # Build
 
@@ -114,10 +114,12 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 | `<NAME>_API` (`static`, `header-only`) | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
 - Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
-- Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). Neither `subsystem` nor the "An executable's import library" row of "Linking" below is used.
+- Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). Neither `subsystem` nor the import-library row of "Linking" below is used.
 - The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file, and a `shared` library's import library, are removed first. A `shared` library is made again when either the DLL or the import library is missing.
   - Rationale: `ar` adds to a file that already exists, so the objects of a removed source would stay in the library. cl makes no import library for a DLL that exports nothing, so a previous one left there would be taken for this DLL's.
 - Arguments that carry a path go to the GNU-style drivers with `-Xlinker`, not `-Wl,` (`-Wl,` splits at commas).
+- An executable of a `kind = "shared"` package links a body that exports, so it would make an import library of the executable's name (with link.exe, an `.exp` too), which link.exe announces every time. The import-library row of the "Linking" table below stops it. Other packages do not get it.
+  - Rationale: lld (clang, clang-cl) lets `/NOIMPLIB` win over a later `/IMPLIB:`, silently. Always passing it would make a `/IMPLIB` in `link-flags`, written for an executable that exports an API for plugins, silently do nothing on the clang drivers alone. For a `shared` package's executables, this does happen on the clang drivers.
 - link.exe reports, on every DLL it links, that it made the import library and the `.exp`, in one line in the console's language. When the link succeeds, that line is not shown (it is told by holding both file names): it records cuno's own bookkeeping, not anything about the user's code.
 - The tool used is the one in the same directory as the selected compiler's driver. When it is not there, the step fails and names the program it could not run (as any other step does).
 - With `lto = true` the library is made with the same tool and arguments (checked with MSVC, clang-cl, clang and GCC: a library made from LTO objects, and an executable linked with it that runs).
@@ -137,7 +139,7 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
 | `subsystem = "console"` | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:CONSOLE` | `-Wl,/subsystem:console` | `-mconsole` |
-| An executable's import library (right after the `subsystem` arguments) | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | None (`ld` makes one only when asked) |
+| The import library of a `kind = "shared"` package's executable (right after the `subsystem` arguments) | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | None (`ld` makes one only when asked) |
 | `subsystem = "windows"` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | None (given when compiling) | None (given when compiling) | None (given when compiling) | Both: for C, `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`; for C++, `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic` (from GCC 14, `-lstdc++exp` before `-lstdc++`) |
 | `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |

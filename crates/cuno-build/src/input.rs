@@ -121,7 +121,9 @@ pub fn compile_settings(
             // header-only library.
             LibKind::Static | LibKind::HeaderOnly => "",
             // Throughout the package itself: its body is compiled once,
-            // for the DLL and its own executables and tests alike.
+            // for the DLL and its own executables and tests alike. The
+            // value off Windows waits for those platforms
+            // (`project-layout.md`, "Libraries").
             LibKind::Shared => "__declspec(dllexport)",
         };
         build

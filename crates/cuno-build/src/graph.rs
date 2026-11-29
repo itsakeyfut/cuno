@@ -58,9 +58,10 @@ pub enum StepKind {
 }
 
 impl StepKind {
-    /// What a step of this kind writes besides its output, which must be
-    /// there for the step to count as done.
-    pub fn also_writes(&self) -> Option<&Path> {
+    /// What a step of this kind writes besides its output and needs there
+    /// to count as done; its directory is made before the step runs, as the
+    /// output's is. A file it may write and not need (a PDB) is not one.
+    pub fn also_required(&self) -> Option<&Path> {
         match self {
             StepKind::LinkShared { import, .. } => Some(import),
             StepKind::Compile { .. }
@@ -71,8 +72,8 @@ impl StepKind {
     }
 }
 
-/// The library a package's programs come with (`project-layout.md`,
-/// "Libraries"), by its name.
+/// The library a package makes besides its programs (`project-layout.md`,
+/// "Libraries"), by its name, which is the package's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Library<'a> {
     /// A static library, archived from the body.
@@ -485,15 +486,15 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             });
         }
         // The DLL beside the executables, where Windows looks for it; the
-        // import library and the PDB in `lib/`, apart from those an
+        // import library and the PDB in `lib/`, apart from the PDB an
         // executable of the same name writes (`project-layout.md`,
         // "Libraries").
         Some(Library::Shared(name)) => {
-            let (dll, import, pdb) = shared_library_files(p.kind, name);
+            let files = shared_library_files(p.kind, name);
             let (dll, import, pdb) = (
-                layout.beside_executables(&dll),
-                layout.library(&import),
-                layout.library(&pdb),
+                layout.beside_executables(&files.dll),
+                layout.library(&files.import),
+                layout.library(&files.pdb),
             );
             let cxx = body.iter().any(|&i| cxx[i]);
             let (named_import, named_pdb) = (from_root(&import), from_root(&pdb));
@@ -542,7 +543,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             version: p.version,
             build: &link_build,
             profile: p.link.1,
-            output: Linked::Executable(subsystem),
+            output: Linked::Executable {
+                subsystem,
+                of_shared: matches!(library, Some(Library::Shared(_))),
+            },
             cxx,
         };
         steps.push(Step {
@@ -699,7 +703,7 @@ mod tests {
         planned_with(kind, mode, None)
     }
 
-    /// [`planned`], making the static library `library` too.
+    /// [`planned`], making the library `library` too.
     fn planned_with(kind: CompilerKind, mode: Mode, library: Option<Library<'_>>) -> Graph {
         let sources = sources();
         let layout = Layout::new(
@@ -720,7 +724,12 @@ mod tests {
                 purpose.mode,
             )
         };
-        let link = compile(Lang::Cxx, PROGRAM);
+        let mut link = compile(Lang::Cxx, PROGRAM);
+        // A library and what its link reads: the library tests look for it.
+        if library.is_some() {
+            link.build.links = vec!["user32".into()];
+            link.build.lib_dirs = vec!["C:/p/libs".into()];
+        }
         plan(&Plan {
             package: "app",
             sources: &sources,
@@ -810,11 +819,15 @@ mod tests {
     }
 
     /// A shared library is one link after the body's compiles, of their
-    /// objects alone, with the link driver: the DLL beside the executables,
-    /// its import library and PDB in `lib/`.
+    /// objects alone, with the link driver (GCC's `g++` for a C++ body):
+    /// the DLL beside the executables, its import library and PDB in
+    /// `lib/`, relinked when a library of `links` changes, as an
+    /// executable is; the package's executables write no import library.
     ///
     /// Mutation: wait for no compile, put the DLL in `lib/` or the import
-    /// library beside the executables, or archive instead; this test fails.
+    /// library or PDB beside the executables, archive instead, link with
+    /// `gcc`, leave `links` out of what it reads and searches, or leave
+    /// the executables writing an import library; this test fails.
     #[test]
     fn a_shared_library_links_the_body_into_a_dll() {
         let graph = planned_with(
@@ -859,6 +872,37 @@ mod tests {
         assert_eq!(dll.after, body);
         let args = args(dll);
         assert!(args.contains(&"/LD".to_owned()), "{args:?}");
+        assert!(
+            args.iter().any(|a| a
+                .strip_prefix("/PDB:")
+                .is_some_and(|p| Path::new(p) == Path::new("C:/p/target/debug/lib/app.pdb"))),
+            "{args:?}"
+        );
+        assert_eq!(dll.searched, [PathBuf::from("C:/p/libs")]);
+        assert_eq!(dll.looked_for, [PathBuf::from("user32.lib")]);
+        for link in graph
+            .steps
+            .iter()
+            .filter(|s| matches!(s.kind, StepKind::Link { .. }))
+        {
+            assert!(
+                link.args.iter().any(|a| a == "/NOIMPLIB"),
+                "{:?}",
+                link.args
+            );
+        }
+
+        let gcc = planned_with(
+            CompilerKind::Gcc,
+            Mode::Compile,
+            Some(Library::Shared("app")),
+        );
+        let dll = gcc
+            .steps
+            .iter()
+            .find(|s| matches!(s.kind, StepKind::LinkShared { .. }))
+            .unwrap();
+        assert_eq!(dll.program, Path::new("C:/g++.exe"));
         assert!(
             args.iter().any(|a| a
                 .strip_prefix("/IMPLIB:")

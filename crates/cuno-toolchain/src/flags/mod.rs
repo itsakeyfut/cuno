@@ -7,7 +7,9 @@ mod compile;
 mod link;
 mod settings;
 
-pub use archive::{archive_args, archiver, shared_library_files, static_library_file};
+pub use archive::{
+    SharedLibraryFiles, archive_args, archiver, shared_library_files, static_library_file,
+};
 pub(crate) use clang_tools::include_dirs;
 pub use clang_tools::{ToolCommand, ToolContext, for_clang_tools};
 pub use compile::{
