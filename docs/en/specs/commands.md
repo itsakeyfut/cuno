@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 136715100c5af21a0400c4da4cbde414f19fb2db -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 092af48e40bba03ddb1bdc2682d0299b0bbad98a -->
 
 # Commands
 
@@ -533,7 +533,7 @@ Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it 
 - Exactly one of `--git`, `--url` and `--path` is required. None (``error: give one of --git, --url and --path``), or two or more, is a usage error (exit code 2). So is giving two or more of `--tag`, `--rev` and `--branch`, or any of them without `--git`.
 - The name is the fetched package's `[package] name`. The key is that name, written as an inline table at the end of `[dependencies]`. If there is no `[dependencies]`, it is created.
 - A relative path given to `--path` is resolved from the current directory, and is written as a path relative to the directory of `Cuno.toml`, separated by `/`.
-- Each value goes through the same checks as a dependency written in `Cuno.toml` (the value rules in [dependencies.md](dependencies.md), the form of `url`, how `version` is written), before anything is fetched. If a check fails, it is an error (exit code 3): nothing is fetched and nothing is written. The error names the option typed, not a key that is not in `Cuno.toml` yet. The reason part is the same as in the `Cuno.toml` error.
+- Each value goes through the same checks as a dependency written in `Cuno.toml` (the value rules in [dependencies.md](dependencies.md), the form of `url`, how `version` is written), before anything is fetched. If a check fails, it is an error (exit code 3): nothing is fetched and nothing is written. The exit code is the one the same value written in `Cuno.toml` gives (as with an unknown name given to `--compiler`, the value is wrong, not the way the option is used). The error names the option typed, not a key that is not in `Cuno.toml` yet. The reason part is the same as in the `Cuno.toml` error.
   ``error: --tag is "a..b", which git cannot take as a reference name``, ``error: --url is "<value>", which is not an https:// or file:// URL``, ``error: --version "<value>" is not a version requirement: <reason>``
   - If `--path` depends on the drive (`/x`, `C:x`), it is the same error as `cuno new` (``error: the path is `<path>`, which depends on the current drive``).
 - `cuno add <name>` with only a name is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3). Giving a name together with `--git`, `--url` or `--path` is a usage error (exit code 2), because the name is determined by what is fetched.

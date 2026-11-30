@@ -19,10 +19,10 @@ pub use diagnostic::{ConfigError, ConfigWarning, Location, shown_path};
 pub use edit::{WrittenDependency, remove_dependencies, set_dependency};
 pub use glob::Glob;
 pub use manifest::{
-    Bin, BuildTable, CompilerName, Dependency, DependencySource, Fmt, FmtStyle, Framework,
-    GitReference, Lib, LibKind, Lint, LintPreset, Loaded, Manifest, Os, PUBLIC_HEADERS, Package,
-    Profile, ProfileTable, Refusal, Test, api_macro, load_manifest, parse_manifest,
-    refused_dependency_value, valid_package_name, version_requirement,
+    Bin, BuildTable, CompilerName, Dependency, DependencyKey, DependencyRefusal, DependencySource,
+    Fmt, FmtStyle, Framework, GitReference, Lib, LibKind, Lint, LintPreset, Loaded, Manifest, Os,
+    PUBLIC_HEADERS, Package, Profile, ProfileTable, Test, api_macro, dependency_value_refusal,
+    load_manifest, parse_manifest, valid_package_name, version_requirement,
 };
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,

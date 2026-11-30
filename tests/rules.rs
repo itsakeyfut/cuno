@@ -146,8 +146,7 @@ const CONFIGURED_COPY: &[(&str, Row)] = &[
     ("self", DoesNotApply("it runs no tool")),
 ];
 
-/// A path argument that depends on the current drive is refused, as a path
-/// written in a settings file is.
+/// A path argument that depends on the current drive is refused.
 const DRIVE_RELATIVE_PATH: &[(&str, Row)] = &[
     ("new", Runs(&["new", "/x"])),
     ("init", Runs(&["init", "/x"])),
@@ -168,8 +167,10 @@ const DRIVE_RELATIVE_PATH: &[(&str, Row)] = &[
     ("self", DoesNotApply("it takes no path")),
 ];
 
-/// A dependency value git or curl cannot take is refused before anything
-/// is fetched, as one written in `Cuno.toml` is.
+/// A dependency value is refused before anything is fetched, as one written
+/// in `Cuno.toml` is. Each row needs one value only: which values are
+/// refused, and how each is named, `add_refuses_a_value_before_fetching`
+/// in `tests/dependency_commands.rs` and the manifest's unit test hold.
 const DEPENDENCY_VALUE: &[(&str, Row)] = &[
     ("new", DoesNotApply("it takes no dependency")),
     ("init", DoesNotApply("it takes no dependency")),
@@ -421,8 +422,8 @@ fn a_drive_relative_path_argument_is_refused() {
 /// fetched, with the reason `Cuno.toml`'s error gives
 /// (`docs/en/specs/commands.md`, "`cuno add`").
 ///
-/// Mutation: skip the value check in any one command that takes a
-/// dependency value; this test fails, naming the command.
+/// Mutation: skip the value checks in a command that takes a dependency
+/// value (today `cuno add`); this test fails, naming the command.
 #[test]
 fn a_dependency_value_is_refused_before_fetching() {
     for (command, row) in DEPENDENCY_VALUE {

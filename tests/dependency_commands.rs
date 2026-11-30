@@ -719,8 +719,9 @@ fn an_archive_is_shown_by_its_record_and_place() {
 /// (`docs/en/specs/commands.md`, "`cuno add`"): nothing is fetched into the
 /// cache and nothing is written.
 ///
-/// Mutation: fetch before checking, or skip any one of the checks; this
-/// test fails, naming the arguments.
+/// Mutation: fetch before checking, skip any one of the checks, or name
+/// another option than the one given; this test fails, naming the
+/// arguments.
 #[test]
 fn add_refuses_a_value_before_fetching() {
     let p = Project::new();
@@ -732,12 +733,22 @@ fn add_refuses_a_value_before_fetching() {
         )
         .file("app/src/main.cpp", "int main() {}\n");
     let before = read(&p, "app/Cuno.toml");
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 12] = [
         (
             &["--git", &url, "--tag", "a..b"],
             "error: --tag is \"a..b\", which git cannot take as a reference name",
         ),
         (&["--git", &url, "--tag", ""], "error: --tag is empty"),
+        (
+            &["--git", &url, "--rev", "a..b"],
+            "error: --rev is \"a..b\", which git cannot take as a reference name",
+        ),
+        (
+            &["--git", &url, "--branch", "a b"],
+            "error: --branch is \"a b\", which git cannot take as a reference name",
+        ),
+        (&["--git", " "], "error: --git is empty"),
+        (&["--url", ""], "error: --url is empty"),
         (
             &["--git=-x"],
             "error: --git is \"-x\", which git cannot take as a repository",
@@ -753,6 +764,14 @@ fn add_refuses_a_value_before_fetching() {
         (
             &["--path", "/x"],
             "error: the path is `/x`, which depends on the current drive",
+        ),
+        (
+            &["--path", "C:x"],
+            "error: the path is `C:x`, which depends on the current drive",
+        ),
+        (
+            &["--git", &url, "--version", ""],
+            "error: --version \"\" is not a version requirement: ",
         ),
     ];
     for (given, said) in cases {

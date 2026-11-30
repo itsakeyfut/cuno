@@ -726,48 +726,82 @@ struct Check<'a> {
     warnings: Vec<ConfigWarning>,
 }
 
-/// Why a value written for a dependency's `git`, `tag`, `rev`, `branch` or
-/// `url` is refused, wherever it was written: in `Cuno.toml`, or as an
-/// option of `cuno add` (`docs/en/specs/dependencies.md`, "Writing
+/// A dependency key whose value is handed to git or curl, and so is
+/// checked wherever it was written: in `Cuno.toml`, or as an option of
+/// `cuno add` (`docs/en/specs/dependencies.md`, "Writing
 /// `[dependencies]`").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refusal {
-    /// Empty, or only white space.
-    Empty,
-    /// Something the tool that would take it cannot: the clause after
-    /// "which", such as "git cannot take as a reference name".
-    Unusable(&'static str),
+pub enum DependencyKey {
+    /// `git`: the repository.
+    Git,
+    /// `tag`.
+    Tag,
+    /// `rev`.
+    Rev,
+    /// `branch`.
+    Branch,
+    /// `url`: the archive.
+    Url,
 }
 
-impl Refusal {
-    /// What is said of `value` after the place it was written: `is empty`,
-    /// or `is "<value>", which <reason>`.
-    pub fn said_of(self, value: &str) -> String {
+impl DependencyKey {
+    /// The key as `Cuno.toml` writes it.
+    pub fn as_str(self) -> &'static str {
         match self {
-            Refusal::Empty => "is empty".to_owned(),
-            Refusal::Unusable(why) => format!("is \"{value}\", which {why}"),
+            DependencyKey::Git => "git",
+            DependencyKey::Tag => "tag",
+            DependencyKey::Rev => "rev",
+            DependencyKey::Branch => "branch",
+            DependencyKey::Url => "url",
         }
     }
 }
 
-/// `text`, a dependency's `version`, as a requirement, or why it is not
-/// one: written in `Cuno.toml` or given to `cuno add --version`
-/// (`docs/en/specs/dependencies.md`, "Versions").
-pub fn version_requirement(text: &str) -> Result<semver::VersionReq, String> {
-    semver::VersionReq::parse(text).map_err(|e| e.to_string())
+/// Why a value for a [`DependencyKey`] is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DependencyRefusal {
+    /// Empty, or only white space.
+    Empty,
+    /// What is said of it after "which": what the tool that would take it
+    /// cannot take, such as "git cannot take as a reference name", or the
+    /// form cuno allows, such as "is not an https:// or file:// URL".
+    Because(&'static str),
 }
 
-/// Why `value`, written for the dependency key `field` (`git`, `tag`,
-/// `rev`, `branch` or `url`), is refused, or `None`. What git would read as
-/// an option, or a reference name it would read as a pattern or a mapping,
-/// since a fetched package's own dependencies are written by somebody else;
-/// and a URL that is not `https://` or `file://`, since `http://` could be
-/// changed on the way.
-pub fn refused_dependency_value(field: &str, value: &str) -> Option<Refusal> {
-    if value.trim().is_empty() {
-        return Some(Refusal::Empty);
+impl DependencyRefusal {
+    /// What is said of `value` after the place it was written: `is empty`,
+    /// or `is "<value>", which <reason>`.
+    pub fn said_of(self, value: &str) -> String {
+        match self {
+            DependencyRefusal::Empty => "is empty".to_owned(),
+            DependencyRefusal::Because(why) => format!("is \"{value}\", which {why}"),
+        }
     }
-    let reference = !matches!(field, "git" | "url");
+}
+
+/// Why `value`, written for `key`, is refused, or `None`; checked in this
+/// order, the first that applies answering:
+/// - empty;
+/// - a leading `-`, which git would read as an option; and for a reference
+///   name (`tag`, `rev`, `branch`), `..`, white space or a character git
+///   reads as a pattern or a mapping (`:` `*` `?` `[` `\` `^` `~`). A
+///   repository may hold a `:` (`git@host:repo.git`);
+/// - for `url`, anything but `https://` or `file://`, since `http://` could
+///   be changed on the way.
+///
+/// A fetched package's own dependencies are written by somebody else, so
+/// none of these reaches git or curl.
+pub fn dependency_value_refusal(key: DependencyKey, value: &str) -> Option<DependencyRefusal> {
+    if value.trim().is_empty() {
+        return Some(DependencyRefusal::Empty);
+    }
+    let (reference, tool) = match key {
+        DependencyKey::Git => (false, "git cannot take as a repository"),
+        DependencyKey::Url => (false, "curl cannot take as a URL"),
+        DependencyKey::Tag | DependencyKey::Rev | DependencyKey::Branch => {
+            (true, "git cannot take as a reference name")
+        }
+    };
     let unusable = value.starts_with('-')
         || (reference
             && (value.contains("..")
@@ -775,16 +809,22 @@ pub fn refused_dependency_value(field: &str, value: &str) -> Option<Refusal> {
                     c.is_whitespace() || matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~')
                 })));
     if unusable {
-        return Some(Refusal::Unusable(match field {
-            "git" => "git cannot take as a repository",
-            "url" => "curl cannot take as a URL",
-            _ => "git cannot take as a reference name",
-        }));
+        return Some(DependencyRefusal::Because(tool));
     }
-    if field == "url" && !(value.starts_with("https://") || value.starts_with("file://")) {
-        return Some(Refusal::Unusable("is not an https:// or file:// URL"));
+    if key == DependencyKey::Url && !(value.starts_with("https://") || value.starts_with("file://"))
+    {
+        return Some(DependencyRefusal::Because(
+            "is not an https:// or file:// URL",
+        ));
     }
     None
+}
+
+/// `text`, a dependency's `version`, as a requirement, or why it is not
+/// one: written in `Cuno.toml` or given to `cuno add --version`
+/// (`docs/en/specs/dependencies.md`, "Versions").
+pub fn version_requirement(text: &str) -> Result<semver::VersionReq, String> {
+    semver::VersionReq::parse(text).map_err(|e| e.to_string())
 }
 
 impl Check<'_> {
@@ -1234,16 +1274,16 @@ impl Check<'_> {
                 })
             })
             .transpose()?;
-        for (field, value) in [
-            ("git", &table.git),
-            ("tag", &table.tag),
-            ("rev", &table.rev),
-            ("branch", &table.branch),
-            ("url", &table.url),
+        for (key, value) in [
+            (DependencyKey::Git, &table.git),
+            (DependencyKey::Tag, &table.tag),
+            (DependencyKey::Rev, &table.rev),
+            (DependencyKey::Branch, &table.branch),
+            (DependencyKey::Url, &table.url),
         ] {
             let Some(value) = value else { continue };
-            if let Some(refusal) = refused_dependency_value(field, value) {
-                let path = format!("{prefix}.{field}");
+            if let Some(refusal) = dependency_value_refusal(key, value) {
+                let path = format!("{prefix}.{}", key.as_str());
                 return Err(self.doc.error(
                     &path,
                     format!(
@@ -1271,7 +1311,8 @@ impl Check<'_> {
             };
             DependencySource::Git { url, reference }
         } else {
-            // Checked above, with the other values.
+            // Its form was checked with the other values, by
+            // `dependency_value_refusal` above.
             let url = table.url.expect("exactly one source is written");
             DependencySource::Url { url }
         };
@@ -1605,42 +1646,45 @@ pub fn valid_package_name(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    use cuno_core::ExitClass;
+
     /// The values a dependency's keys may not hold, with what is said of
     /// each, wherever it was written.
     ///
     /// Mutation: accept a leading `-`, `..` in a reference, an empty value
     /// or an `http://` URL, or change what is said of one; this test fails.
     #[test]
-    fn a_dependency_value_is_refused_for_one_reason() {
-        let said = |field: &str, value: &str| {
-            refused_dependency_value(field, value).map(|r| r.said_of(value))
+    fn a_dependency_value_is_refused_with_its_reason() {
+        use DependencyKey::{Branch, Git, Tag, Url};
+        let said = |key: DependencyKey, value: &str| {
+            dependency_value_refusal(key, value).map(|r| r.said_of(value))
         };
-        assert_eq!(said("tag", "v1"), None);
-        assert_eq!(said("url", "https://h/x.zip"), None);
-        assert_eq!(said("url", "file:///D:/x.zip"), None);
-        assert_eq!(said("git", "https://h/r.git"), None);
-        assert_eq!(said("tag", " ").as_deref(), Some("is empty"));
+        assert_eq!(said(Tag, "v1"), None);
+        assert_eq!(said(Url, "https://h/x.zip"), None);
+        assert_eq!(said(Url, "file:///D:/x.zip"), None);
+        assert_eq!(said(Git, "https://h/r.git"), None);
+        assert_eq!(said(Tag, " ").as_deref(), Some("is empty"));
         assert_eq!(
-            said("tag", "a..b").as_deref(),
+            said(Tag, "a..b").as_deref(),
             Some("is \"a..b\", which git cannot take as a reference name")
         );
         assert_eq!(
-            said("git", "-x").as_deref(),
+            said(Git, "-x").as_deref(),
             Some("is \"-x\", which git cannot take as a repository")
         );
         assert_eq!(
-            said("url", "-x").as_deref(),
+            said(Url, "-x").as_deref(),
             Some("is \"-x\", which curl cannot take as a URL")
         );
         assert_eq!(
-            said("url", "http://h/x.zip").as_deref(),
+            said(Url, "http://h/x.zip").as_deref(),
             Some("is \"http://h/x.zip\", which is not an https:// or file:// URL")
         );
-        // A reference may hold a `:` in no form; a repository may.
-        assert!(said("branch", "a:b").is_some());
-        assert_eq!(said("git", "git@host:r.git"), None);
+        // A `:` is refused in a reference name, and allowed in a
+        // repository written as `<user>@<host>:<path>`.
+        assert!(said(Branch, "a:b").is_some());
+        assert_eq!(said(Git, "git@host:r.git"), None);
     }
-    use cuno_core::ExitClass;
 
     /// Mutation: allow a leading digit, `-` or `_`, another character, or
     /// an empty name; or refuse `-` or `_` after the first; this test fails.

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use cuno_core::{CunoError, Env, Shell};
 use cuno_deps::{Forget, LockMode, LockedSource, Network, ResolveOptions, Resolved};
 use cuno_manifest::{
-    ConfigError, DependencySource, GitReference, MANIFEST, ResolvedPackage, Settings,
-    WrittenDependency,
+    ConfigError, DependencyKey, DependencySource, GitReference, MANIFEST, ResolvedPackage,
+    Settings, WrittenDependency,
 };
 use cuno_toolchain::HostOs;
 
@@ -29,14 +29,6 @@ pub(crate) struct NewDependency {
     pub(crate) path: Option<PathBuf>,
     /// `--version`.
     pub(crate) version: Option<String>,
-}
-
-/// The value of `reference` when it is written under `key`.
-fn reference_given<'r>(reference: &'r GitReference, key: &str) -> Option<&'r str> {
-    reference
-        .written()
-        .filter(|(written, _)| *written == key)
-        .map(|(_, value)| value)
 }
 
 /// A usage error of `cuno add` that clap does not give (exit code 2):
@@ -234,23 +226,28 @@ pub(crate) fn add(
     let settings = in_project(settings, cwd)?;
     let (package, file) = project(&settings);
     // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
-    // fetched, naming the option (`docs/en/specs/commands.md`, "`cuno
-    // add`").
+    // fetched, each value by its key and named by its option
+    // (`docs/en/specs/commands.md`, "`cuno add`"). The manifest's parser
+    // lists `Cuno.toml`'s values the same way.
+    let reference = match &added.reference {
+        GitReference::Tag(tag) => Some((DependencyKey::Tag, "--tag", tag.as_str())),
+        GitReference::Rev(rev) => Some((DependencyKey::Rev, "--rev", rev.as_str())),
+        GitReference::Branch(branch) => Some((DependencyKey::Branch, "--branch", branch.as_str())),
+        GitReference::DefaultBranch => None,
+    };
     let given = [
-        ("--git", "git", added.git.as_deref()),
-        ("--tag", "tag", reference_given(&added.reference, "tag")),
-        ("--rev", "rev", reference_given(&added.reference, "rev")),
-        (
-            "--branch",
-            "branch",
-            reference_given(&added.reference, "branch"),
-        ),
-        ("--url", "url", added.url.as_deref()),
+        added
+            .git
+            .as_deref()
+            .map(|v| (DependencyKey::Git, "--git", v)),
+        reference,
+        added
+            .url
+            .as_deref()
+            .map(|v| (DependencyKey::Url, "--url", v)),
     ];
-    for (option, field, value) in given {
-        if let Some(value) = value
-            && let Some(refusal) = cuno_manifest::refused_dependency_value(field, value)
-        {
+    for (key, option, value) in given.into_iter().flatten() {
+        if let Some(refusal) = cuno_manifest::dependency_value_refusal(key, value) {
             return Err(boxed(ConfigError {
                 message: format!("{option} {}", refusal.said_of(value)),
                 location: None,
@@ -268,9 +265,9 @@ pub(crate) fn add(
         }));
     }
     let path = match &added.path {
-        Some(path) => Some(
-            crate::new::argument_path(path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
-        ),
+        Some(path) => {
+            Some(crate::argument_path(path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?)
+        }
         None => None,
     };
     let (source, mut keys) = match (added.git, added.url, path) {
