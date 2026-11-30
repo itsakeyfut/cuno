@@ -256,6 +256,14 @@ fn src_that_the_build_would_refuse_stops_init() {
         assert!(out.status.success(), "{out:?}");
     };
     icacls(&["/deny", &format!("{user}:(RX)")]);
+    // An account that may read past a denial (an administrator with the
+    // backup privilege, as CI runners are) cannot make it unreadable: this
+    // half then proves nothing, and says so rather than failing.
+    if std::fs::read_dir(&dir).is_ok() {
+        icacls(&["/remove:d", &user]);
+        eprintln!("skipped: {} stays readable to this account", dir.display());
+        return;
+    }
     let run = init(&closed, &["--vcs", "none", "--name", "app"]);
     icacls(&["/remove:d", &user]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
