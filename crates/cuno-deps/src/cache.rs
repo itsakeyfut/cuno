@@ -105,7 +105,7 @@ impl<'a> Cache<'a> {
         let url_dir = self.sources.join("url");
         let dir_of = |sha256: &str| url_dir.join(&sha256[..16]);
         if let Some(sha256) = recorded
-            && dir_of(sha256).is_dir()
+            && holds(&dir_of(sha256), sha256)?
         {
             let dir = dir_of(sha256);
             return Ok((package_in(&dir), dir, sha256.to_owned()));
@@ -150,8 +150,8 @@ impl<'a> Cache<'a> {
                 });
             }
             let dir = dir_of(&sha256);
-            if !dir.is_dir() {
-                place(&dir, |tmp| self.extract(wanted, &file, tmp))?;
+            if !holds(&dir, &sha256)? {
+                place(&dir, &sha256, |tmp| self.extract(wanted, &file, tmp))?;
             }
             Ok((package_in(&dir), dir, sha256))
         })();
@@ -228,13 +228,15 @@ impl<'a> Cache<'a> {
     /// network may be used.
     fn database(&self, git: &Git<'_>, wanted: &Wanted<'_>) -> Result<PathBuf, ConfigError> {
         let db = self.repository_dir("db", wanted.url);
-        if db.is_dir() {
+        if holds(&db, wanted.url)? {
             return Ok(db);
         }
         if self.network == Network::Offline {
             return Err(not_cached(wanted));
         }
-        place(&db, |tmp| git.init_bare(tmp).map_err(|f| failed(wanted, f)))?;
+        place(&db, wanted.url, |tmp| {
+            git.init_bare(tmp).map_err(|f| failed(wanted, f))
+        })?;
         Ok(db)
     }
 
@@ -287,13 +289,13 @@ impl<'a> Cache<'a> {
         shell: &mut Shell,
     ) -> Result<PathBuf, ConfigError> {
         let dir = self.checkout_dir(wanted.url, commit);
-        if dir.is_dir() {
+        if holds(&dir, commit)? {
             return Ok(dir);
         }
         let git = self.git(wanted)?;
         let _only_us = self.exclusive(wanted)?;
         // Another process may have placed it while this one waited.
-        if dir.is_dir() {
+        if holds(&dir, commit)? {
             return Ok(dir);
         }
         let db = self.database(&git, wanted)?;
@@ -324,7 +326,7 @@ impl<'a> Cache<'a> {
                 });
             }
         }
-        place(&dir, |tmp| {
+        place(&dir, commit, |tmp| {
             git.checkout(&db, commit, tmp)
                 .map_err(|f| failed(wanted, f))
         })?;
@@ -417,11 +419,42 @@ fn describe(reference: &GitReference) -> String {
     }
 }
 
-/// Makes `dir` with `make`, in a temporary directory beside it renamed into
-/// place: a process that stops halfway leaves only the temporary one, and
-/// of two processes making the same directory, the first placed is kept.
+/// The file beside a cache directory holding the full id it was made for:
+/// its directory is named by a prefix only, which two ids can share
+/// (`dependencies.md`, "Fetching and the cache").
+fn id_file(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".id");
+    PathBuf::from(name)
+}
+
+/// Whether `dir` is in the cache, made for `id`. One made for another id
+/// whose prefix is the same, or with no id beside it, is an error: it is
+/// never used for this one.
+fn holds(dir: &Path, id: &str) -> Result<bool, ConfigError> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    match std::fs::read_to_string(id_file(dir)) {
+        Ok(made_for) if made_for == id => Ok(true),
+        _ => Err(ConfigError {
+            message: format!(
+                "the cache holds something other than {id} at {}",
+                dir.display()
+            ),
+            location: None,
+            help: Some(format!("remove {} and build again", dir.display())),
+        }),
+    }
+}
+
+/// Makes `dir` for `id` with `make`, in a temporary directory beside it
+/// renamed into place, with `id` written beside it first: a process that
+/// stops halfway leaves only the temporary one, and of two processes making
+/// the same directory, the first placed is kept.
 fn place(
     dir: &Path,
+    id: &str,
     make: impl FnOnce(&Path) -> Result<(), ConfigError>,
 ) -> Result<(), ConfigError> {
     let parent = dir.parent().expect("a cache directory has a parent");
@@ -435,6 +468,9 @@ fn place(
     if let Err(error) = make(&tmp) {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(error);
+    }
+    if !dir.is_dir() {
+        std::fs::write(id_file(dir), id).map_err(|e| unwritable(&id_file(dir), &e))?;
     }
     if let Err(e) = std::fs::rename(&tmp, dir) {
         let _ = std::fs::remove_dir_all(&tmp);
@@ -486,6 +522,34 @@ fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cache directory is used only for the full id it was made for: one
+    /// made for another id with the same prefix, or with no id beside it,
+    /// is an error, never what was asked for.
+    ///
+    /// Mutation: decide a hit by the directory alone, or write no id; this
+    /// test fails.
+    #[test]
+    fn a_cache_directory_holds_one_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let placed = dir.path().join("abcd");
+        assert!(!holds(&placed, "abcd1").unwrap());
+        place(&placed, "abcd1", |tmp| {
+            std::fs::create_dir_all(tmp).map_err(|e| unwritable(tmp, &e))
+        })
+        .unwrap();
+        assert!(holds(&placed, "abcd1").unwrap());
+        let other = holds(&placed, "abcd2").unwrap_err();
+        assert!(
+            other
+                .message
+                .starts_with("the cache holds something other than abcd2"),
+            "{}",
+            other.message
+        );
+        std::fs::remove_file(id_file(&placed)).unwrap();
+        assert!(holds(&placed, "abcd1").is_err());
+    }
 
     /// An archive's kind is the end of its URL's path, in any case, with a
     /// query or fragment after it; anything else is no kind cuno extracts.

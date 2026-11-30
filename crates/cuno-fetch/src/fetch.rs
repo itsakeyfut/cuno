@@ -29,6 +29,10 @@ pub struct Curl {
     /// The protocols curl may use, as `--proto` takes them: `=https`, and
     /// more only in tests, which serve files and a local `http://`.
     pub(crate) protocols: String,
+    /// The protocols a redirect may lead to, as `--proto-redir` takes them:
+    /// `=https` whatever a URL may start with, so that a server cannot
+    /// send curl to a file on this machine.
+    pub(crate) redirect_protocols: String,
     /// How long a connection may take, and how long a transfer may stay
     /// below one byte a second, before curl gives up, in seconds: 30, and
     /// less only in tests, which would otherwise wait that long for a
@@ -40,9 +44,10 @@ impl Curl {
     /// The same curl, also allowed `file://`: for a dependency's archive,
     /// which may be a local or shared file (`docs/en/specs/dependencies.md`,
     /// "Writing `[dependencies]`"). Its SHA-256 is checked either way.
+    /// A redirect still leads only where it did.
     pub fn allowing_files(self) -> Curl {
         Curl {
-            protocols: "=https,file".to_owned(),
+            protocols: format!("{},file", self.protocols),
             ..self
         }
     }
@@ -77,6 +82,7 @@ impl Curl {
             program,
             env: env.clone(),
             protocols: "=https".to_owned(),
+            redirect_protocols: "=https".to_owned(),
             stall_seconds: STALL_SECONDS,
         })
     }
@@ -92,7 +98,7 @@ impl Curl {
                 "--proto",
                 &self.protocols,
                 "--proto-redir",
-                &self.protocols,
+                &self.redirect_protocols,
             ])
             .args(["--connect-timeout", &stall])
             .args(["--speed-limit", "1", "--speed-time", &stall])
@@ -187,6 +193,7 @@ mod tests {
         let env = Env::from_process().with("NO_PROXY", "127.0.0.1".into());
         Curl {
             protocols: "=https,http,file".to_owned(),
+            redirect_protocols: "=https,http".to_owned(),
             stall_seconds: 1,
             ..Curl::find(&env).unwrap()
         }
@@ -327,6 +334,41 @@ mod tests {
             .expect("curl still waiting after 15 s");
         assert!(matches!(got, Err(FetchError::Download { .. })), "{got:?}");
         drop(held);
+    }
+
+    /// Allowed to start at a file, curl is still not allowed to be
+    /// redirected to one: a server cannot make cuno read this machine's
+    /// files.
+    ///
+    /// Mutation: give `--proto-redir` the protocols `allowing_files`
+    /// widens; this test fails.
+    #[test]
+    fn a_redirect_never_leads_to_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret.zip");
+        std::fs::write(&secret, "secret").unwrap();
+        // The server answers from a plain function, so the place it
+        // redirects to is read from a file this test alone writes.
+        let place = std::env::temp_dir().join("cuno-fetch-redirect-location");
+        std::fs::write(&place, format!("Location: {}\r\n", file_url(&secret))).unwrap();
+        let (base, _) = serve(|_| {
+            let place = std::env::temp_dir().join("cuno-fetch-redirect-location");
+            let location = std::fs::read_to_string(place).unwrap_or_default();
+            response("302 Found", &location, "")
+        });
+        let curl = Curl {
+            protocols: "=https,http".to_owned(),
+            ..local_curl()
+        }
+        .allowing_files();
+        let to = dir.path().join("got.zip");
+        let result = curl.download(&format!("{base}/asset.zip"), &to);
+        let _ = std::fs::remove_file(&place);
+        assert!(
+            matches!(result, Err(FetchError::Download { .. })),
+            "{result:?}"
+        );
+        assert_ne!(std::fs::read_to_string(&to).ok().as_deref(), Some("secret"));
     }
 
     fn file_url(path: &Path) -> String {

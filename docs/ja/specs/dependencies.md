@@ -47,6 +47,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `url` は `https://` か `file://` で始まるものだけ。それ以外（`http://` など）はエラー（終了コード 3）。
   ``error: `dependencies.<依存>.url` in <ファイル> is "<URL>", which is not an https:// or file:// URL``
   - 理由: `http://` は途中で中身を入れ替えられる。`file://` は手元や社内の配布物を使うためで、Git の依存と同じく受け付ける。
+  - `https://` の取得が別の場所へ転送されるとき、転送先も `https://` だけ（`file://` へは転送させない）。
+- 取得したパッケージの `Cuno.toml` は、`file://` の `url` や `git`、手元のパスとして読まれる `git`（`C:/repo`、`\\server\share`、`/repo`、`./repo`）を書けない。エラー（終了コード 3）。
+  ``error: `dependencies.<依存>` in <ファイル> is <取得元>, which a fetched package may not name``
+  - 理由: 取得したパッケージの依存は、ほかの人が書いたもの。共有フォルダを指されると、Windows はそこへ利用者の資格情報で接続する。手元や共有フォルダの取得元は、ルートとその手元のパスの依存だけが書ける。
 - `git`・`tag`・`rev`・`branch`・`url` の値は、空、`-` で始まるもの、`tag`・`rev`・`branch` では空白・`:`・`*`・`?`・`[`・`\`・`^`・`~`・`..` を含むものをエラー（終了コード 3）にする。
   - 理由: 取得したパッケージの依存は、ほかの人が書いたもの。git のオプションや、参照の型やマッピングとして読まれる値を渡さない。
 - `version` は、取得したパッケージの `[package] version` が満たすべき条件（書き方は上の「バージョン」）。満たさなければエラー（終了コード 3）。`version` だけの依存（取得元なし）は段階 2 のレシピインデックス用で、段階 1 ではエラー（まだ使えない、終了コード 3）。
@@ -69,6 +73,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 取得したソースは、cuno home の `sources/` に置き、すべてのプロジェクトで共有する（[distribution.md](distribution.md#管理ディレクトリ)）。
   - Git: `sources/git/db/<URL のハッシュ>/` にリポジトリ（bare）、`sources/git/co/<URL のハッシュ>/<コミットの先頭 12 桁>/` にそのコミットの中身。URL のハッシュは、書いたとおりの URL の SHA-256 の先頭 16 桁。
   - URL: `sources/url/<SHA-256 の先頭 16 桁>/` に展開したもの。SHA-256 は、取得した圧縮ファイルのもの（展開したものではない）。
+  - ディレクトリの名前は先頭の桁だけなので、それぞれの横に、作ったときの完全な値（URL、コミット、SHA-256）を `<ディレクトリ>.id` に書く。使う前に照らし合わせ、違う（または `.id` がない）ものは使わずにエラー（終了コード 3）。``error: the cache holds something other than <値> at <ディレクトリ>`` と `help: remove <ディレクトリ> and build again`
+    - 理由: 先頭の桁が同じものは作れる。別のものを、記録したものとして黙って使わない。
   - 理由（短いパス）: 大きなライブラリは深いディレクトリを持ち、長いパスの下では Windows の 260 文字の上限で展開に失敗する（#419 で OpenCV が失敗した）。
 - Git は、利用者の `git` コマンドで取得する。認証・プロキシ・証明書は、git の設定のとおり。`git` が見つからなければエラー（終了コード 3）で、git を入れるよう案内する。
   ``error: git is needed to fetch `<名前>` from <URL>, but it was not found``

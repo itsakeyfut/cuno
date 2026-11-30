@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 0e1e9524d6f42d53318577cbb2eec19701801180 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 4b84c52e915cb2aba1d31b25eda09af54e9f3cd7 -->
 
 # Dependency Management
 
@@ -49,6 +49,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `url` takes only values that start with `https://` or `file://`. Anything else (`http://` and so on) is an error (exit code 3).
   ``error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL``
   - Rationale: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
+  - When an `https://` download redirects, it may redirect only to `https://` (never to `file://`).
+- A fetched package's `Cuno.toml` cannot name a `file://` `url` or `git`, nor a `git` that git reads as a path on this machine (`C:/repo`, `\\server\share`, `/repo`, `./repo`). It is an error (exit code 3).
+  ``error: `dependencies.<dependency>` in <file> is <source>, which a fetched package may not name``
+  - Rationale: the dependencies of a fetched package are written by somebody else. Pointed at a shared folder, Windows would connect to it with the user's credentials. Only the root and its own path dependencies may name a source at hand or on a share.
 - A value of `git`, `tag`, `rev`, `branch` or `url` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
   - Rationale: the dependencies of a fetched package are written by somebody else. No value git would read as an option, or as a reference pattern or mapping, is passed to it.
 - `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
@@ -71,6 +75,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
   - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`. The URL hash is the first 16 digits of the SHA-256 of the URL as written.
   - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`. The SHA-256 is that of the downloaded archive (not of the extracted contents).
+  - A directory is named by the first digits only, so beside each, `<directory>.id` holds the full value it was made for (the URL, the commit, the SHA-256). It is compared before the directory is used; one that differs (or has no `.id`) is never used and is an error (exit code 3). ``error: the cache holds something other than <value> at <directory>`` and `help: remove <directory> and build again`
+    - Rationale: values sharing their first digits can be made. Something else is never silently used as what was recorded.
   - Rationale (short paths): large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
 - Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
   ``error: git is needed to fetch `<name>` from <URL>, but it was not found``

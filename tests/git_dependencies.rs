@@ -654,3 +654,42 @@ fn the_doctor_reads_and_builds_share_the_cache() {
         assert_eq!(run.code, Some(0), "{}", run.stderr);
     }
 }
+
+/// A fetched package's own `Cuno.toml` may name no `file://` source and no
+/// repository on this machine: it is somebody else's, and a share there
+/// would have Windows sign in to it.
+///
+/// Mutation: let a fetched package name a `file://` URL or a local
+/// repository; this test fails.
+#[test]
+fn a_fetched_package_names_nothing_on_this_machine() {
+    if !msvc() {
+        return;
+    }
+    for written in [
+        "local = { url = \"file:///C:/mirror/local.zip\" }",
+        "local = { git = \"C:/repos/local\" }",
+    ] {
+        let p = Project::new();
+        let url = repository(&p, "fmt", 1, false);
+        let repo = p.path().join("fmt");
+        std::fs::write(
+            repo.join("Cuno.toml"),
+            format!(
+                "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n\n[lib]\n\n[dependencies]\n{written}\n"
+            ),
+        )
+        .unwrap();
+        git(&repo, &["commit", "--quiet", "-am", "local"]);
+        git(&repo, &["tag", "--force", "v1"]);
+        let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
+        let run = cuno(&p, &["build", "--compiler", "msvc"]);
+        assert_eq!(run.code, Some(3), "{written}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("`dependencies.local` in ")
+                && run.stderr.contains("which a fetched package may not name"),
+            "{written}: {}",
+            run.stderr
+        );
+    }
+}

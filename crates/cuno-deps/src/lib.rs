@@ -249,6 +249,19 @@ impl Resolver<'_> {
                     "rename one of the packages",
                 ));
             }
+            // A fetched package's own Cuno.toml is somebody else's: it
+            // reaches no file of this machine, nor a share, which Windows
+            // would sign in to (`dependencies.md`, "Writing
+            // `[dependencies]`").
+            if origin.fetched.is_some() && names_this_machine(&dependency.source) {
+                return Err(entry.error(
+                    format!(
+                        "is {}, which a fetched package may not name",
+                        entry.shown
+                    ),
+                    "only the package being built, and its own path dependencies, may name a file:// source or a local repository",
+                ));
+            }
             if let Some(at) = chain.iter().position(|n| n == name) {
                 let mut cycle = chain[at..].to_vec();
                 cycle.push(name.clone());
@@ -701,6 +714,22 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     }
 }
 
+/// Whether `source` is on this machine or a share rather than a server: a
+/// `file://` URL, or a repository git would read as a path (`C:/repo`,
+/// `\\\\server\\share`, `/repo`, `./repo`).
+fn names_this_machine(source: &DependencySource) -> bool {
+    let url = match source {
+        DependencySource::Path(_) => return false,
+        DependencySource::Url { url } | DependencySource::Git { url, .. } => url,
+    };
+    let bytes = url.as_bytes();
+    let drive = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes[2], b'/' | b'\\'));
+    url.to_ascii_lowercase().starts_with("file:") || drive || url.starts_with(['/', '\\', '.'])
+}
+
 /// `source` as an error shows it: `path <directory>`, or `git <URL>` with
 /// the `tag`, `rev` or `branch` written.
 fn written(source: &DependencySource, cwd: &Path) -> String {
@@ -918,6 +947,36 @@ mod tests {
             .map(|p| p.manifest.package.name.as_str())
             .collect();
         assert_eq!(order, ["base", "geo"]);
+    }
+
+    /// A source on this machine or a share is told from one on a server: a
+    /// `file://` URL in any case, and a repository git reads as a path.
+    ///
+    /// Mutation: miss any one form, or take `host:path` for a drive; this
+    /// test fails.
+    #[test]
+    fn a_source_on_this_machine_is_told_apart() {
+        let git = |url: &str| DependencySource::Git {
+            url: url.into(),
+            reference: cuno_manifest::GitReference::DefaultBranch,
+        };
+        let url = |url: &str| DependencySource::Url { url: url.into() };
+        for (source, local) in [
+            (url("file:///C:/m/f.zip"), true),
+            (url("FILE:////server/share/f.zip"), true),
+            (url("https://x/f.zip"), false),
+            (git("file:///C:/repo"), true),
+            (git("C:/repo"), true),
+            (git("C:\\repo"), true),
+            (git("\\\\server\\share\\repo"), true),
+            (git("/srv/repo"), true),
+            (git("./repo"), true),
+            (git("git@github.com:x/y.git"), false),
+            (git("https://github.com/x/y.git"), false),
+            (git("ssh://git@host/x.git"), false),
+        ] {
+            assert_eq!(names_this_machine(&source), local, "{source:?}");
+        }
     }
 
     /// A path is recorded from the root, through `..` where it lies outside
