@@ -95,6 +95,18 @@ impl CompilerKind {
         }
     }
 
+    /// Whether finding it means running it, so that it is looked for only
+    /// when it is wanted (`docs/en/specs/toolchain.md`, "MinGW (GCC)"):
+    /// each GCC copy on `PATH` is run to learn what it is. The others are
+    /// found by their files. A new compiler must answer here before
+    /// detection can be asked for it.
+    pub fn found_by_running(self) -> bool {
+        match self {
+            CompilerKind::Gcc => true,
+            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => false,
+        }
+    }
+
     /// Whether it builds with an MSVC toolset (its standard library, the
     /// Windows SDK and its environment) on `host`, so selecting it needs
     /// Visual Studio (`docs/en/specs/toolchain.md`, "Environment resolution

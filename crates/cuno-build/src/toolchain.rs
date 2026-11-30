@@ -388,7 +388,7 @@ pub fn steps(
         env,
         host,
         runner,
-        ready_for.looks_for_every_compiler() || wanted == Some(CompilerKind::Gcc),
+        ready_for.looks_for_every_compiler() || wanted.is_some_and(CompilerKind::found_by_running),
     );
     if let Err(error) = &detected.installs
         && wanted.is_none_or(|kind| kind.uses_msvc_toolset(host))
