@@ -253,17 +253,6 @@ impl<'a> Cache<'a> {
         Ok(archived(&sha256))
     }
 
-    /// Windows' own `tar`, which reads both kinds: always it, by its
-    /// place under `SystemRoot`, never one on `PATH` (Git for Windows'
-    /// GNU `tar` reads no zip, and takes `C:` for a host).
-    fn tar(&self) -> PathBuf {
-        let root = self
-            .env
-            .set_value("SystemRoot")
-            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        root.join(r"System32\tar.exe")
-    }
-
     /// Runs `tar` with `args`, without the variables that change what it
     /// does, and returns its standard output.
     fn run_tar(
@@ -272,7 +261,7 @@ impl<'a> Cache<'a> {
         args: &[&std::ffi::OsStr],
         cwd: &Path,
     ) -> Result<Vec<u8>, ConfigError> {
-        let tar = self.tar();
+        let tar = cuno_fetch::system_tar(self.env);
         let env = self
             .env
             .without(&["TAR_READER_OPTIONS", "TAR_WRITER_OPTIONS", "TAR_OPTIONS"]);

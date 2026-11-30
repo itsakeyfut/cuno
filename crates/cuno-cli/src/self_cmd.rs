@@ -21,14 +21,6 @@ fn current() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("cuno's own version is x.y.z or x.y.z-rc.n")
 }
 
-/// Windows' own `tar.exe`, which reads zips, under `SystemRoot`.
-fn system_tar(env: &Env) -> PathBuf {
-    let root = env
-        .set_value("SystemRoot")
-        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    root.join(r"System32\tar.exe")
-}
-
 /// How `exe` was installed, from the cuno home and the cargo home in `env`.
 fn method_of(exe: &Path, env: &Env) -> Result<Method, Box<dyn CunoError>> {
     let home = cuno_core::cuno_home(env).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
@@ -48,7 +40,14 @@ pub fn update(
     let method = method_of(&exe, env)?;
     update::refuse(method, &exe).map_err(boxed)?;
     let curl = Curl::find(env).map_err(|e| boxed(SelfError::from(e)))?;
-    updated(&exe, &curl, current(), temp, &system_tar(env), shell)
+    updated(
+        &exe,
+        &curl,
+        current(),
+        temp,
+        &cuno_fetch::system_tar(env),
+        shell,
+    )
 }
 
 fn boxed(e: SelfError) -> Box<dyn CunoError> {
@@ -200,18 +199,6 @@ mod tests {
         assert_eq!(of(r"C:\u\.cuno\bin\cuno.exe"), Some(Method::Other));
     }
 
-    /// `SystemRoot` decides which tar, so a GNU tar first on `PATH` is not
-    /// the one run.
-    ///
-    /// Mutation: run `tar` from `PATH`; this test fails.
-    #[test]
-    fn tar_is_windows_own() {
-        assert_eq!(
-            system_tar(&env(&[("SystemRoot", r"C:\WINDOWS")])),
-            PathBuf::from(r"C:\WINDOWS\System32\tar.exe")
-        );
-    }
-
     /// The test's shell, and what was written to it.
     #[derive(Clone, Default)]
     struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -260,7 +247,7 @@ mod tests {
     }
 
     fn tar() -> PathBuf {
-        system_tar(&Env::from_process())
+        cuno_fetch::system_tar(&Env::from_process())
     }
 
     fn release(latest: &'static str) -> Release {
@@ -386,17 +373,6 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "cannot find where cuno itself is: denied"
-        );
-    }
-
-    /// With no `SystemRoot`, Windows' usual place.
-    ///
-    /// Mutation: change the default; this test fails.
-    #[test]
-    fn tar_defaults_to_the_usual_windows() {
-        assert_eq!(
-            system_tar(&env(&[])),
-            PathBuf::from(r"C:\Windows\System32\tar.exe")
         );
     }
 

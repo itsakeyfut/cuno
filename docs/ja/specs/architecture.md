@@ -14,7 +14,7 @@ Rust のワークスペースで、役割ごとにクレートを分ける。
 | `cuno-build` | ビルドグラフの構築・実行、差分判定、compile_commands.json の出力（[build.md](build.md)） | MVP |
 | `cuno-test` | テストの検出・実行・結果表示（[testing.md](testing.md)） | MVP |
 | `cuno-tools` | fmt / lint（clang-format / clang-tidy の呼び出し）（[dev-tools.md](dev-tools.md)） | MVP |
-| `cuno-fetch` | ネットワークからの取得と SHA-256 の計算：`curl` によるダウンロード（停止の上限つき）、SHA-256 の計算（[distribution.md](distribution.md#ダウンロード)） | M6 |
+| `cuno-fetch` | ネットワークからの取得と SHA-256 の計算：`curl` によるダウンロード（停止の上限つき）、SHA-256 の計算、取得したものを展開する `tar` の場所（Windows の `tar.exe`）（[distribution.md](distribution.md#ダウンロード)） | M6 |
 | `cuno-self` | cuno 自体の更新とアンインストール：入れ方の見分け、リリースの版と名前、実行ファイルの置き換え。ダウンロードと SHA-256 の計算は `cuno-fetch` を使う（[distribution.md](distribution.md#自己更新)） | M5 |
 | `cuno-script` | Lua ビルドスクリプトの組み込み | 後 |
 | `cuno-deps` | 依存の解決・取得・ロックファイル（[dependencies.md](dependencies.md)） | 依存管理 段階 1 |

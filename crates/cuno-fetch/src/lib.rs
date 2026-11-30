@@ -98,6 +98,18 @@ impl fmt::Display for Sha256Digest {
     }
 }
 
+/// Windows' own `tar.exe`, by its place under `SystemRoot` in `env`, which
+/// extracts what cuno downloads (`cuno self update`'s zip, a dependency's
+/// .zip or .tar.gz): never a `tar` on `PATH`, since Git for Windows' GNU
+/// `tar` reads no zip and takes `C:` for a host. On other systems the
+/// choice is M8's (`docs/en/roadmap.md`).
+pub fn system_tar(env: &cuno_core::Env) -> PathBuf {
+    let root = env
+        .set_value("SystemRoot")
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    root.join(r"System32\tar.exe")
+}
+
 /// The SHA-256 of `bytes`: for naming what is cached by where it comes
 /// from, such as a repository's directory by its URL.
 pub fn sha256_bytes(bytes: &[u8]) -> Sha256Digest {
@@ -128,6 +140,30 @@ pub fn sha256(path: &Path) -> Result<Sha256Digest, FetchError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> cuno_core::Env {
+        cuno_core::Env::from_pairs(
+            pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())),
+            cuno_core::NameCase::Insensitive,
+        )
+    }
+
+    /// `SystemRoot` decides which tar, so a GNU tar first on `PATH` is not
+    /// the one run; with no `SystemRoot`, Windows' usual place.
+    ///
+    /// Mutation: run `tar` from `PATH`, or change the default; this test
+    /// fails.
+    #[test]
+    fn tar_is_windows_own() {
+        assert_eq!(
+            system_tar(&env(&[("SystemRoot", r"C:\WINDOWS")])),
+            PathBuf::from(r"C:\WINDOWS\System32\tar.exe")
+        );
+        assert_eq!(
+            system_tar(&env(&[])),
+            PathBuf::from(r"C:\Windows\System32\tar.exe")
+        );
+    }
 
     /// The bytes' SHA-256, in lowercase hex with every byte two digits: the
     /// standard digest of "abc".
