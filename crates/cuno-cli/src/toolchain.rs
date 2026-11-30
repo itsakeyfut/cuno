@@ -251,13 +251,7 @@ pub fn default(
     // Whether this machine can build with it, as a build would judge;
     // GCC is run to be found, so only when it is the default.
     let runner = SystemRunner::new();
-    let detected = ready::detect(
-        Some(settings),
-        env,
-        host,
-        &runner,
-        kind == CompilerKind::Gcc,
-    );
+    let detected = ready::detect(Some(settings), env, host, &runner, kind.found_by_running());
     let found = detected.found(settings.msvc_path());
     if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
         shell.warning(&error);
