@@ -233,11 +233,7 @@ enum Command {
     #[command(group(clap::ArgGroup::new("reference").args(["tag", "rev", "branch"]).multiple(false).requires("git")))]
     Add {
         /// A dependency by its name alone (not available yet)
-        #[arg(
-            value_name = "NAME",
-            conflicts_with = "source",
-            required_unless_present = "source"
-        )]
+        #[arg(value_name = "NAME", conflicts_with = "source")]
         name: Option<String>,
         /// From a Git repository
         #[arg(long, value_name = "URL")]
@@ -634,7 +630,7 @@ pub(crate) fn with_dependencies(
     shell: &mut Shell,
 ) -> Result<Settings, ConfigError> {
     if let Some(package) = settings.project.take() {
-        let resolved = deps::with_options(
+        let resolved = deps::with_resolve_options(
             &settings,
             fetching,
             cuno_deps::Forget::Nothing,
@@ -650,7 +646,7 @@ pub(crate) fn with_dependencies(
         for warning in &resolved.warnings {
             shell.warning(warning);
         }
-        settings.project = Some(resolved.package);
+        settings.project = Some(resolved.root);
     }
     Ok(settings)
 }
@@ -919,7 +915,7 @@ fn dispatch(
                         (_, _, Some(branch)) => cuno_manifest::GitReference::Branch(branch),
                         (None, None, None) => cuno_manifest::GitReference::DefaultBranch,
                     };
-                    let added = deps::AddSource {
+                    let added = deps::NewDependency {
                         git,
                         reference,
                         url,

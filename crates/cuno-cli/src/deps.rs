@@ -17,8 +17,8 @@ use cuno_toolchain::HostOs;
 use crate::Fetching;
 use crate::build::{boxed, in_project};
 
-/// Where a dependency `cuno add` adds comes from, as its options say.
-pub(crate) struct AddSource {
+/// The dependency `cuno add` adds, as its options say.
+pub(crate) struct NewDependency {
     /// `--git`.
     pub(crate) git: Option<String>,
     /// `--tag`, `--rev` or `--branch`.
@@ -31,26 +31,36 @@ pub(crate) struct AddSource {
     pub(crate) version: Option<String>,
 }
 
-/// `--tag`, `--rev` or `--branch` without `--git`: a usage error (exit
-/// code 2), which clap's `requires` on the group did not give.
+/// A usage error of `cuno add` that clap does not give (exit code 2):
+/// `--tag`, `--rev` or `--branch` without `--git`, which clap's `requires`
+/// on the argument group lets through when another source is given; and
+/// no source and no name, which clap would report as a missing name.
 #[derive(Debug)]
-pub(crate) struct ReferenceWithoutGit;
+pub(crate) enum AddUsage {
+    ReferenceWithoutGit,
+    NothingToAdd,
+}
 
-impl std::fmt::Display for ReferenceWithoutGit {
+impl std::fmt::Display for AddUsage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("--tag, --rev and --branch can be given only with --git")
+        f.write_str(match self {
+            AddUsage::ReferenceWithoutGit => {
+                "--tag, --rev and --branch can be given only with --git"
+            }
+            AddUsage::NothingToAdd => "give one of --git, --url and --path",
+        })
     }
 }
 
-impl std::error::Error for ReferenceWithoutGit {}
+impl std::error::Error for AddUsage {}
 
-impl CunoError for ReferenceWithoutGit {
+impl CunoError for AddUsage {
     fn exit_class(&self) -> cuno_core::ExitClass {
         cuno_core::ExitClass::Usage
     }
 }
 
-/// Resolves `package` as `fetching` and `forget` allow, with `known`
+/// Resolves `package` as `fetching` and `forget` allow, with `prefetched`
 /// records used as if the lock held them.
 #[allow(clippy::too_many_arguments)]
 fn resolve(
@@ -58,17 +68,17 @@ fn resolve(
     settings: &Settings,
     fetching: Fetching,
     forget: Forget,
-    known: &[(String, LockedSource)],
+    prefetched: &[(String, LockedSource)],
     env: &Env,
     host: HostOs,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<Resolved, ConfigError> {
-    with_options(
+    with_resolve_options(
         settings,
         fetching,
         forget,
-        known,
+        prefetched,
         env,
         host,
         cwd,
@@ -79,11 +89,11 @@ fn resolve(
 /// Runs `body` with the options resolving takes, made from `settings` and
 /// the environment as every command makes them.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn with_options<T>(
+pub(crate) fn with_resolve_options<T>(
     settings: &Settings,
     fetching: Fetching,
     forget: Forget,
-    known: &[(String, LockedSource)],
+    prefetched: &[(String, LockedSource)],
     env: &Env,
     host: HostOs,
     cwd: &Path,
@@ -105,7 +115,7 @@ pub(crate) fn with_options<T>(
         network: fetching.network,
         lock: fetching.lock,
         forget,
-        known,
+        prefetched,
     };
     body(&options)
 }
@@ -147,6 +157,28 @@ fn write(file: &Path, text: &str) -> Result<(), ConfigError> {
     })
 }
 
+/// `Cuno.lock` as `resolved` decided it, once `Cuno.toml` is written: only
+/// when it changed.
+fn write_lock(
+    package: &ResolvedPackage,
+    resolved: &Resolved,
+    cwd: &Path,
+) -> Result<(), Box<dyn CunoError>> {
+    if resolved.changes.is_empty() {
+        return Ok(());
+    }
+    cuno_deps::write_lockfile(package.root(), &resolved.lock, cwd).map_err(boxed)
+}
+
+/// An error about the changed `Cuno.toml`, which is not on disk: without a
+/// place in it, which would name a line the user's file does not have.
+fn unlocated(error: ConfigError) -> Box<dyn CunoError> {
+    boxed(ConfigError {
+        location: None,
+        ..error
+    })
+}
+
 /// The root package as `text`, a changed `Cuno.toml`, says it is.
 fn reread(
     package: &ResolvedPackage,
@@ -160,7 +192,7 @@ fn reread(
 }
 
 /// Prints what changed in `Cuno.lock`, then what resolving warns about.
-fn report(resolved: &Resolved, warnings: bool, shell: &mut Shell) {
+fn print_resolved(resolved: &Resolved, warnings: bool, shell: &mut Shell) {
     for (verb, text) in &resolved.changes {
         shell.status(verb, text);
     }
@@ -177,7 +209,7 @@ fn report(resolved: &Resolved, warnings: bool, shell: &mut Shell) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add(
     name: Option<String>,
-    added: AddSource,
+    added: NewDependency,
     offline: bool,
     settings: Result<Settings, ConfigError>,
     env: &Env,
@@ -186,7 +218,10 @@ pub(crate) fn add(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     if added.git.is_none() && added.reference != GitReference::DefaultBranch {
-        return Err(Box::new(ReferenceWithoutGit));
+        return Err(Box::new(AddUsage::ReferenceWithoutGit));
+    }
+    if name.is_none() && added.git.is_none() && added.url.is_none() && added.path.is_none() {
+        return Err(Box::new(AddUsage::NothingToAdd));
     }
     let settings = in_project(settings, cwd)?;
     let (package, file) = project(&settings);
@@ -238,7 +273,7 @@ pub(crate) fn add(
         },
         lock: LockMode::Write,
     };
-    let identified = with_options(
+    let identified = with_resolve_options(
         &settings,
         fetching,
         Forget::Nothing,
@@ -246,7 +281,7 @@ pub(crate) fn add(
         env,
         host,
         cwd,
-        |options| cuno_deps::identify(&source, options, shell),
+        |options| cuno_deps::identify(&source, package.root(), options, shell),
     )
     .map_err(boxed)?;
     let text = read(&file).map_err(boxed)?;
@@ -254,27 +289,32 @@ pub(crate) fn add(
     let (changed, existed) =
         cuno_manifest::set_dependency(&text, &shown, &identified.name, &WrittenDependency { keys })
             .map_err(boxed)?;
-    let root = reread(package, &file, &changed, cwd).map_err(boxed)?;
-    let known: Vec<(String, LockedSource)> = identified
+    let root = reread(package, &file, &changed, cwd).map_err(unlocated)?;
+    let prefetched: Vec<(String, LockedSource)> = identified
         .record
         .iter()
         .map(|r| (identified.name.clone(), r.clone()))
         .collect();
+    let deferred = Fetching {
+        lock: LockMode::Deferred,
+        ..fetching
+    };
     let resolved = resolve(
         root,
         &settings,
-        fetching,
+        deferred,
         Forget::Nothing,
-        &known,
+        &prefetched,
         env,
         host,
         cwd,
         shell,
     )
-    .map_err(boxed)?;
+    .map_err(unlocated)?;
     write(&file, &changed).map_err(boxed)?;
+    write_lock(package, &resolved, cwd)?;
     if existed {
-        shell.status("Updating", format!("{} in Cuno.toml", identified.name));
+        shell.status("Replacing", format!("{} in Cuno.toml", identified.name));
     } else {
         let source = resolved
             .lock
@@ -286,7 +326,7 @@ pub(crate) fn add(
             format!("{} v{} ({source})", identified.name, identified.version),
         );
     }
-    report(&resolved, true, shell);
+    print_resolved(&resolved, true, shell);
     Ok(0)
 }
 
@@ -303,17 +343,21 @@ pub(crate) fn remove(
 ) -> Result<i32, Box<dyn CunoError>> {
     let settings = in_project(settings, cwd)?;
     let (package, file) = project(&settings);
+    // Each name once, in the order given.
+    let mut names = names.to_vec();
+    let mut seen = std::collections::BTreeSet::new();
+    names.retain(|n| seen.insert(n.clone()));
     let text = read(&file).map_err(boxed)?;
     let shown = cuno_manifest::shown_path(&file, cwd);
-    let changed = cuno_manifest::remove_dependencies(&text, &shown, names).map_err(boxed)?;
-    let root = reread(package, &file, &changed, cwd).map_err(boxed)?;
+    let changed = cuno_manifest::remove_dependencies(&text, &shown, &names).map_err(boxed)?;
+    let root = reread(package, &file, &changed, cwd).map_err(unlocated)?;
     let fetching = Fetching {
         network: if offline {
             Network::Offline
         } else {
             Network::Online
         },
-        lock: LockMode::Write,
+        lock: LockMode::Deferred,
     };
     let resolved = resolve(
         root,
@@ -326,12 +370,13 @@ pub(crate) fn remove(
         cwd,
         shell,
     )
-    .map_err(boxed)?;
+    .map_err(unlocated)?;
     write(&file, &changed).map_err(boxed)?;
-    for name in names {
+    write_lock(package, &resolved, cwd)?;
+    for name in &names {
         shell.status("Removing", format!("{name} from Cuno.toml"));
     }
-    report(&resolved, true, shell);
+    print_resolved(&resolved, true, shell);
     Ok(0)
 }
 
@@ -373,7 +418,7 @@ pub(crate) fn update(
         shell,
     )
     .map_err(boxed)?;
-    report(&resolved, true, shell);
+    print_resolved(&resolved, true, shell);
     Ok(0)
 }
 
@@ -401,7 +446,7 @@ pub(crate) fn fetch(
         shell,
     )
     .map_err(boxed)?;
-    report(&resolved, false, shell);
+    print_resolved(&resolved, false, shell);
     Ok(0)
 }
 
@@ -430,7 +475,7 @@ pub(crate) fn tree(
         shell,
     )
     .map_err(boxed)?;
-    report(&resolved, true, shell);
+    print_resolved(&resolved, true, shell);
     // A tree nobody reads (a closed pipe) is no failure of cuno's.
     let _ = out.write_all(render_tree(&resolved).as_bytes());
     let _ = out.flush();
@@ -474,7 +519,7 @@ fn render_tree(resolved: &Resolved) -> String {
             }
         }
     }
-    let root = &resolved.package;
+    let root = &resolved.root;
     let mut out = format!(
         "{} v{}\n",
         root.manifest.package.name, root.manifest.package.version

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob ca54b274d8f885ab8386390a576ab0ea0e10e768 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 86470196629bf7699b57d3a6e4ded2495021856c -->
 
 # Commands
 
@@ -530,18 +530,18 @@ Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it 
 | `--version <condition>` | Writes down a condition the fetched package's version must satisfy |
 | `--offline` | As in the shared options above (`--locked` is not accepted, as `add` always rewrites `Cuno.lock`) |
 
-- Exactly one of `--git`, `--url` and `--path` is required. None, or two or more, is a usage error (exit code 2). So is giving two or more of `--tag`, `--rev` and `--branch`, or any of them without `--git`.
+- Exactly one of `--git`, `--url` and `--path` is required. None (``error: give one of --git, --url and --path``), or two or more, is a usage error (exit code 2). So is giving two or more of `--tag`, `--rev` and `--branch`, or any of them without `--git`.
 - The name is the fetched package's `[package] name`. The key is that name, written as an inline table at the end of `[dependencies]`. If there is no `[dependencies]`, it is created.
 - A relative path given to `--path` is resolved from the current directory, and is written as a path relative to the directory of `Cuno.toml`, separated by `/`.
 - `cuno add <name>` with only a name is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3). Giving a name together with `--git`, `--url` or `--path` is a usage error (exit code 2), because the name is determined by what is fetched.
 - To learn the name, the source is fetched first. Since there is no name yet, the fetching line shows only the source (`    Fetching <source>`). Resolution uses what was fetched as is, without fetching it again.
-- If a dependency with the same name already exists, its entry is replaced and `    Updating <name> in Cuno.toml` is displayed. Otherwise, `      Adding <name> v<version> (<source>)` is displayed. `<source>` is written as in `cuno tree`. The `Cuno.lock` lines follow ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
-- The other keys, comments and order in `Cuno.toml` are kept as they are. The line endings (`\r\n` or `\n`) and the BOM also follow the original file.
-- If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten.
+- If a dependency with the same name already exists, only its source keys (`git`, `tag`, `rev`, `branch`, `url`, `path`) are replaced, keeping the way it is written (an inline table, a `[dependencies.<name>]` table, and so on), and the other keys (such as `version`) are kept. `version` is replaced only when `--version` is given. `    Replacing <name> in Cuno.toml` is displayed. Otherwise, `      Adding <name> v<version> (<source>)` is displayed. `<source>` is written as in `cuno tree`. The `Cuno.lock` lines follow ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
+- The other keys, comments and order in `Cuno.toml` are kept as they are. The line endings follow whichever (`\r\n` or `\n`) the original file mostly uses, and the BOM also follows the original. When the dependencies are written as an inline table, `dependencies = { … }`, a dependency is added and replaced in the same way (and `remove` removes one in the same way).
+- If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten. `Cuno.toml` is written first, and `Cuno.lock` only if that succeeded (if `Cuno.toml` cannot be written, both stay as they were). A resolution error does not point at lines of the `Cuno.toml` that has not been written yet.
 
 ### `cuno remove <name>...`
 
-- Removes each `<name>` from `[dependencies]` and updates `Cuno.lock` to match. Displays `    Removing <name> from Cuno.toml` for each name.
+- Removes each `<name>` from `[dependencies]` and updates `Cuno.lock` to match. Displays `    Removing <name> from Cuno.toml` for each name (once for a name given more than once). `Cuno.toml` and `Cuno.lock` are written as in `add`.
 - If any of the names is not a dependency, it is an error (exit code 3), and none is removed. The message is ``error: `<name>` is not a dependency in <file>`` with `help: cuno tree shows the dependencies`.
 - `--locked` is not accepted (for the same reason as `add`).
 - A comment on the line just before a removed dependency is not removed; it is kept before the next dependency.
@@ -549,14 +549,14 @@ Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it 
 
 ### `cuno update [name]`
 
-- With no name, every dependency, and with a name, only `<name>`, is fetched again and resolved without using the record, and `Cuno.lock` is rewritten. The current commit of a tag or branch, and the current contents of a URL, are recorded.
-- For each dependency that changed, `    Updating <name> <previous record> -> <new record>` is displayed. The record is the first 12 digits of the commit for Git, and the first 16 digits of the SHA-256 for a URL. If nothing changed, nothing is displayed (the fetching lines still appear). A newly added package is displayed with `Locking`, and a package that is gone with `Removing` ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
+- With no name, every dependency, and with a name, `<name>` and every package reachable from it through the records in `Cuno.lock` (including those shared with other dependencies), is fetched again and resolved without using the record, and `Cuno.lock` is rewritten. What is reachable is decided before resolution starts, and does not depend on the order in which dependencies are followed. The current commit of a tag or branch, and the current contents of a URL, are recorded.
+- For each dependency that changed, `    Updating <name> <previous record> -> <new record>` is displayed. The record is the first 12 digits of the commit for Git, and the first 16 digits of the SHA-256 for a URL. If nothing changed, nothing is displayed (the fetching lines still appear). `Updating` is displayed only when the record it shows changed (never `x -> x`). A package where only another part of the record changed, and a newly added package, are displayed with `Locking`, and a package that is gone with `Removing` ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
 - If `<name>` is not a dependency written in the root's `Cuno.toml`, it is an error (exit code 3). Dependencies of dependencies are updated together with the dependency that writes them. A `path` dependency is not fetched, but its record is rewritten if its version changed (the `Updating` line shows the previous and new versions).
 - It cannot be used with `--offline` or `--locked` (it fetches again and rewrites): a usage error (exit code 2).
 
 ### `cuno tree`
 
-- Displays the dependency graph, indented from the root (standard output). Children are in name order. When the same package appears a second time, it is marked `(*)` and what lies below it is omitted. The source is shown as `git <URL>#<first 12 digits of the commit>`, `url <URL>` or `path <path>`.
+- Displays the dependency graph, indented from the root (standard output). Children are in name order. When the same package appears a second time, it is marked `(*)` and what lies below it is omitted. The source is shown as `git <URL>#<first 12 digits of the commit>`, `url <URL>` or `path <path>`. For a package inside a source, `:<path inside the source>` follows it (to tell apart two packages in the same repository).
 - The fetching and `Cuno.lock` lines (status lines) go to standard error.
   ```
   app v0.1.0

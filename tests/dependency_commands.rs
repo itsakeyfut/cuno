@@ -154,7 +154,7 @@ fn a_git_library_is_added_and_built() {
     let again = cuno_in(&p, "app", &["add", "--git", &url]);
     assert_eq!(again.code, Some(0), "{}", again.stderr);
     assert!(
-        again.stderr.contains("Updating mylib in Cuno.toml"),
+        again.stderr.contains("Replacing mylib in Cuno.toml"),
         "{}",
         again.stderr
     );
@@ -371,4 +371,345 @@ fn the_commands_refuse_what_the_spec_refuses() {
         read(&p, "app/Cuno.toml"),
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
     );
+}
+
+/// Windows' own `tar`, which writes zips.
+fn tar(dir: &Path, args: &[&str]) {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let out = Command::new(Path::new(&root).join(r"System32\tar.exe"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("tar should run");
+    assert!(out.status.success(), "tar {args:?}");
+}
+
+/// What `cuno add` writes for each source and option: an archive by its
+/// URL, recorded by its SHA-256 and found offline once cached; `--rev` and
+/// `--branch` under their keys; `--version`, kept on a later add without
+/// one and replaced by one with it. A failed resolution, or a `Cuno.toml`
+/// that cannot be written, leaves both files as they were; a source is
+/// fetched once; no temporary file is left.
+///
+/// Mutation: write `--url` under another key or record another hash,
+/// ignore `--offline`, map `--rev` or `--branch` to another key, drop or
+/// keep `--version` wrongly, write either file before resolving, write
+/// `Cuno.lock` when `Cuno.toml` cannot be written, fetch twice, or leave
+/// the temporary file; this test fails.
+#[test]
+fn add_writes_what_it_is_given() {
+    let p = Project::new();
+    let url = library(&p, "lib", 1, "kind = \"header-only\"\n", true);
+    let repo = p.path().join("lib");
+    git(&repo, &["branch", "dev"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    tar(&repo, &["-a", "-cf", "../lib.zip", "Cuno.toml", "include"]);
+    let zip = format!(
+        "file:///{}",
+        p.path()
+            .join("lib.zip")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let toml = || read(&p, "app/Cuno.toml");
+
+    let added = cuno_in(&p, "app", &["add", "--url", &zip]);
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    assert_eq!(
+        added.stderr.matches("Fetching").count(),
+        1,
+        "{}",
+        added.stderr
+    );
+    assert!(
+        added
+            .stderr
+            .contains(&format!("Adding lib v1.0.0 (url {zip})")),
+        "{}",
+        added.stderr
+    );
+    assert!(
+        toml().contains(&format!("lib = {{ url = \"{zip}\" }}")),
+        "{}",
+        toml()
+    );
+    let offline = cuno_in(&p, "app", &["add", "--url", &zip, "--offline"]);
+    assert_eq!(offline.code, Some(0), "{}", offline.stderr);
+    assert!(
+        offline.stderr.contains("Replacing lib in Cuno.toml"),
+        "{}",
+        offline.stderr
+    );
+
+    let rev = cuno_in(
+        &p,
+        "app",
+        &["add", "--git", &url, "--rev", &commit, "--version", "1"],
+    );
+    assert_eq!(rev.code, Some(0), "{}", rev.stderr);
+    assert!(
+        toml().contains(&format!(
+            "lib = {{ git = \"{url}\", rev = \"{commit}\", version = \"1\" }}"
+        )),
+        "{}",
+        toml()
+    );
+    let branch = cuno_in(&p, "app", &["add", "--git", &url, "--branch", "dev"]);
+    assert_eq!(branch.code, Some(0), "{}", branch.stderr);
+    assert!(
+        toml().contains(&format!(
+            "lib = {{ git = \"{url}\", version = \"1\", branch = \"dev\" }}"
+        )),
+        "{}",
+        toml()
+    );
+
+    let (before, lock) = (toml(), read(&p, "app/Cuno.lock"));
+    let unmet = cuno_in(&p, "app", &["add", "--git", &url, "--version", ">=2"]);
+    assert_eq!(unmet.code, Some(3), "{}", unmet.stderr);
+    assert!(!unmet.stderr.contains("-->"), "{}", unmet.stderr);
+    assert_eq!(
+        (toml(), read(&p, "app/Cuno.lock")),
+        (before.clone(), lock.clone())
+    );
+
+    let file = p.path().join("app/Cuno.toml");
+    let original = std::fs::metadata(&file).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&file, read_only).unwrap();
+    library(
+        &p,
+        "other",
+        2,
+        "kind = \"header-only\"
+",
+        false,
+    );
+    let unwritable = cuno_in(&p, "app", &["add", "--path", "../other"]);
+    std::fs::set_permissions(&file, original).unwrap();
+    assert_eq!(unwritable.code, Some(3), "{}", unwritable.stderr);
+    assert_eq!(read(&p, "app/Cuno.lock"), lock);
+
+    let leftovers: Vec<String> = std::fs::read_dir(p.path().join("app"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    let missing = cuno_in(&p, "app", &["add", "--path", "src"]);
+    assert_eq!(missing.code, Some(3), "{}", missing.stderr);
+    assert!(
+        missing.stderr.contains("has no Cuno.toml"),
+        "{}",
+        missing.stderr
+    );
+    let nothing = cuno_in(&p, "app", &["add", "--offline"]);
+    assert_eq!(nothing.code, Some(2), "{}", nothing.stderr);
+    assert!(
+        nothing
+            .stderr
+            .contains("give one of --git, --url and --path"),
+        "{}",
+        nothing.stderr
+    );
+}
+
+/// `cuno update <name>` updates every package `Cuno.lock` says it reaches,
+/// one it shares with another dependency too, whatever the order of names;
+/// an archive's record is shown by 16 digits, a path's by its version, and
+/// a record that did not move is `Locking`, never `x -> x`. `cuno remove`
+/// takes several names, each once. `cuno tree` shows a package inside a
+/// source with its place there, and `├──` continues with `│`; `cuno fetch`
+/// keeps resolution's warnings to itself, which `cuno tree` shows.
+///
+/// Mutation: decide what to update while walking, show another number of
+/// digits or no `v`, print `Updating` for a record that did not move,
+/// remove only the first name or print a name twice, drop the place inside
+/// a source, draw the wrong continuation, or show warnings from `cuno
+/// fetch` or hide them from `cuno tree`; this test fails.
+#[test]
+fn update_tree_and_remove_follow_the_graph() {
+    let p = Project::new();
+    let fmt = library(&p, "fmt", 1, "kind = \"header-only\"\n", true);
+    let first = git(&p.path().join("fmt"), &["rev-parse", "v1"]);
+    let dependent = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[lib]\nkind = \"header-only\"\n\n[build]\nruntime = \"static\"\n\n[dependencies]\nfmt = {{ git = \"{fmt}\", tag = \"v1\" }}\n"
+        )
+    };
+    let p = p
+        .file("a/Cuno.toml", &dependent("a"))
+        .file("b/Cuno.toml", &dependent("b"))
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { path = \"../a\" }\nb = { path = \"../b\" }\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let fetched = cuno_in(&p, "app", &["fetch"]);
+    assert_eq!(fetched.code, Some(0), "{}", fetched.stderr);
+    assert!(!fetched.stderr.contains("warning"), "{}", fetched.stderr);
+    let second = move_tag(&p, "fmt", 2);
+
+    // `fmt` is reached first through `a`; updating `b` still updates it.
+    let updated = cuno_in(&p, "app", &["update", "b"]);
+    assert!(
+        updated.stderr.contains(&format!(
+            "Updating fmt {} -> {}",
+            &first[..12],
+            &second[..12]
+        )),
+        "{}",
+        updated.stderr
+    );
+
+    // A path dependency's version moves.
+    std::fs::write(
+        p.path().join("a/Cuno.toml"),
+        dependent("a").replace("1.0.0", "1.1.0"),
+    )
+    .unwrap();
+    let moved = cuno_in(&p, "app", &["update"]);
+    assert!(
+        moved.stderr.contains("Updating a v1.0.0 -> v1.1.0"),
+        "{}",
+        moved.stderr
+    );
+    assert!(!moved.stderr.contains("Updating fmt"), "{}", moved.stderr);
+
+    let tree = cuno_in(&p, "app", &["tree"]);
+    let short = &second[..12];
+    assert_eq!(
+        tree.stdout,
+        format!(
+            "app v0.1.0\n├── a v1.1.0 (path ../a)\n│   └── fmt v1.0.0 (git {fmt}#{short})\n└── b v1.0.0 (path ../b)\n    └── fmt v1.0.0 (git {fmt}#{short}) (*)\n"
+        )
+    );
+    assert!(
+        tree.stderr.contains("warning: a sets `runtime"),
+        "{}",
+        tree.stderr
+    );
+
+    // `b` drops its dependency and keeps its version: its record changes,
+    // what `Updating` would show does not.
+    std::fs::write(
+        p.path().join("b/Cuno.toml"),
+        "[package]
+name = \"b\"
+version = \"1.0.0\"
+
+[lib]
+kind = \"header-only\"
+",
+    )
+    .unwrap();
+    let relocked = cuno_in(&p, "app", &["update"]);
+    assert!(
+        relocked.stderr.contains("Locking b v1.0.0"),
+        "{}",
+        relocked.stderr
+    );
+    assert!(
+        !relocked.stderr.contains("Updating b"),
+        "{}",
+        relocked.stderr
+    );
+
+    let removed = cuno_in(&p, "app", &["remove", "a", "b", "a"]);
+    assert_eq!(removed.code, Some(0), "{}", removed.stderr);
+    assert_eq!(
+        removed.stderr.matches("Removing a from Cuno.toml").count(),
+        1
+    );
+    assert!(
+        removed.stderr.contains("Removing b from Cuno.toml"),
+        "{}",
+        removed.stderr
+    );
+    assert!(!read(&p, "app/Cuno.toml").contains("path"));
+}
+
+/// A package inside a fetched archive is shown with its place there, and
+/// an archive's record by the first 16 digits of its SHA-256.
+///
+/// Mutation: drop the place inside the source, or show another number of
+/// digits; this test fails.
+#[test]
+fn an_archive_is_shown_by_its_record_and_place() {
+    let p = Project::new();
+    library(&p, "inner", 1, "kind = \"header-only\"\n", false);
+    std::fs::write(
+        p.path().join("inner/Cuno.toml"),
+        "[package]\nname = \"outer\"\nversion = \"1.0.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\ninner = { path = \"libs/inner\" }\n",
+    )
+    .unwrap();
+    let inner = p.path().join("inner/libs/inner");
+    std::fs::create_dir_all(inner.join("include/inner")).unwrap();
+    std::fs::write(
+        inner.join("Cuno.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.2.0\"\n\n[lib]\nkind = \"header-only\"\n",
+    )
+    .unwrap();
+    std::fs::write(inner.join("include/inner/inner.h"), "#pragma once\n").unwrap();
+    tar(
+        &p.path().join("inner"),
+        &["-a", "-cf", "../outer.zip", "Cuno.toml", "include", "libs"],
+    );
+    let zip = format!(
+        "file:///{}",
+        p.path()
+            .join("outer.zip")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nouter = {{ url = \"{zip}\" }}\n"),
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let tree = cuno_in(&p, "app", &["-q", "tree"]);
+    assert_eq!(
+        tree.stdout,
+        format!(
+            "app v0.1.0\n└── outer v1.0.0 (url {zip})\n    └── inner v0.2.0 (url {zip}:libs/inner)\n"
+        ),
+        "{}",
+        tree.stderr
+    );
+    let sha = read(&p, "app/Cuno.lock")
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("sha256 = \"")
+                .map(|s| s.trim_end_matches('"').to_owned())
+        })
+        .unwrap();
+    // The archive changes; `cuno update` shows both records by 16 digits.
+    std::fs::write(
+        inner.join("include/inner/inner.h"),
+        "#pragma once\n// two\n",
+    )
+    .unwrap();
+    tar(
+        &p.path().join("inner"),
+        &["-a", "-cf", "../outer.zip", "Cuno.toml", "include", "libs"],
+    );
+    let updated = cuno_in(&p, "app", &["update"]);
+    let line = updated
+        .stderr
+        .lines()
+        .find(|l| l.contains("Updating outer"))
+        .unwrap_or_else(|| panic!("{}", updated.stderr));
+    assert!(line.contains(&format!("{} -> ", &sha[..16])), "{line}");
+    assert_eq!(line.split(" -> ").nth(1).unwrap().len(), 16, "{line}");
 }
