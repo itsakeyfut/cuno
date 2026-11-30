@@ -4,7 +4,6 @@
 //! a Rust git library can replace it. Authentication, proxies and
 //! certificates are git's own configuration.
 
-use crate::id::CommitId;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +11,8 @@ use std::time::Duration;
 use cuno_core::Env;
 use cuno_manifest::GitReference;
 use cuno_toolchain::Runner;
+
+use crate::id::CommitId;
 
 /// How long one git command may run (`dependencies.md`, "Fetching and the
 /// cache").
@@ -222,5 +223,93 @@ impl<'a> Git<'a> {
             command: format!("removing {}", into.join(".git").display()),
             output: e.to_string(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use cuno_toolchain::Output;
+
+    use super::*;
+
+    /// A runner that records each command line and answers as git would
+    /// for `rev-parse`.
+    #[derive(Default)]
+    struct Recording(RefCell<Vec<Vec<OsString>>>);
+
+    impl Runner for Recording {
+        fn run(&self, _: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<Output> {
+            self.0
+                .borrow_mut()
+                .push(args.iter().map(|a| a.to_os_string()).collect());
+            Ok(Output {
+                success: true,
+                stdout: b"4b825dc642cb6eb9a060e54bf8d69288fbee4904
+"
+                .to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    /// Whether `value` comes after `--` or `--end-of-options` in `args`, so
+    /// that git reads it as a value whatever it starts with.
+    fn after_the_options(args: &[OsString], value: &OsStr) -> bool {
+        let end = args
+            .iter()
+            .position(|a| a == "--" || a == "--end-of-options");
+        let at = args.iter().position(|a| a == value);
+        matches!((end, at), (Some(end), Some(at)) if end < at)
+    }
+
+    /// Every value git is handed, a URL, a revision, a commit or a
+    /// directory, comes after the end of its options, so one a fetched
+    /// package wrote is never read as an option such as `--upload-pack`
+    /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`"). The
+    /// values start with `-` to say so; `Cuno.toml`'s reader refuses such a
+    /// value before it gets here, which is why this is checked here and not
+    /// through it.
+    ///
+    /// Mutation: remove any one `--` or `--end-of-options` in this file;
+    /// this test fails, naming the command.
+    #[test]
+    fn every_value_comes_after_the_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Recording::default();
+        let git = Git {
+            program: PathBuf::from("git"),
+            env: Env::default(),
+            runner: &runner,
+        };
+        let db = dir.path().join("-db");
+        let into = dir.path().join("-into");
+        std::fs::create_dir_all(into.join(".git")).unwrap();
+        let commit = CommitId::parse("4b825dc642cb6eb9a060e54bf8d69288fbee4904").unwrap();
+
+        git.init_bare(Path::new("-bare")).unwrap();
+        git.fetch(
+            &db,
+            "--upload-pack=x",
+            &["+refs/tags/v1:refs/tags/v1".to_owned()],
+        )
+        .unwrap();
+        git.commit_of(&db, "-rev").unwrap();
+        git.checkout(Path::new("-db"), &commit, &into).unwrap();
+
+        let commands = runner.0.borrow();
+        let expected: [(&str, &OsStr); 5] = [
+            ("init", OsStr::new("-bare")),
+            ("fetch", OsStr::new("--upload-pack=x")),
+            ("rev-parse", OsStr::new("-rev^{commit}")),
+            ("clone", OsStr::new("-db")),
+            ("checkout", OsStr::new(commit.as_str())),
+        ];
+        assert_eq!(commands.len(), expected.len(), "{commands:?}");
+        for (args, (what, value)) in commands.iter().zip(expected) {
+            assert!(args.iter().any(|a| a == what), "{what}: {args:?}");
+            assert!(after_the_options(args, value), "{what}: {args:?}");
+        }
     }
 }
