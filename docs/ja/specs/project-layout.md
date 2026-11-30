@@ -87,6 +87,7 @@ sources = ["Private"]
   - 理由: 循環するリンクで探索が終わらなくなるのを防ぎ、プロジェクトの外のファイルを黙ってパッケージ本体に入れないため。
 - `src/` と `tests/` の中で自前の `Cuno.toml` を持つディレクトリは、別のパッケージとして中を読まず、`warning: src/sub is not built: it has its own Cuno.toml (another package)` を出す。ビルド、`cuno fmt`、`cuno lint` のどれも同じに扱う（[パッケージのコードの置き場](#パッケージのコードの置き場)）。
   - 理由: ビルドだけが中のソースをリンクし、`cuno fmt` / `cuno lint` が別のパッケージとして飛ばすと、整形も解析もされないコードが実行ファイルに入ったまま、両者は成功と報告する。
+  - そのディレクトリをパッケージ自身が `[dependencies]` に `path` で書いていれば、警告しない。中を本体のソースとして読まないのは同じで、依存としてビルドされる（[dependencies.md](dependencies.md)）。
 
 ### パッケージのコードの置き場
 

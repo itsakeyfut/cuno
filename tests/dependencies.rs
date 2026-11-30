@@ -290,3 +290,82 @@ fn a_graph_s_problems_reach_the_user() {
         failed.stderr
     );
 }
+
+/// A package under `src/` that the package names as a `path` dependency is
+/// built as that dependency, with no warning that it is not built, and
+/// neither the build nor `cuno fmt` reads it as the package's own code; a
+/// package under `src/` that is not a dependency is still warned about
+/// (`docs/en/specs/project-layout.md`, "Entry files and package body").
+///
+/// Mutation: warn about every package under `src/`, or treat every one as
+/// a dependency; this test fails.
+#[test]
+fn a_path_dependency_under_src_is_built_as_a_dependency() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]
+name = \"app\"
+version = \"0.1.0\"
+
+[dependencies]
+vend = { path = \"src/vend\" }
+",
+        )
+        .file(
+            "src/main.cpp",
+            "#include <vend/vend.h>
+
+int main() { return vend::value(); }
+",
+        )
+        .file(
+            "src/vend/Cuno.toml",
+            "[package]
+name = \"vend\"
+version = \"1.0.0\"
+
+[lib]
+kind = \"header-only\"
+",
+        )
+        // Not formatted as clang-format would: the package's fmt must not
+        // read it.
+        .file(
+            "src/vend/include/vend/vend.h",
+            "#pragma once
+namespace vend { inline int   value( ) { return 0 ; } }
+",
+        )
+        .file(
+            "src/other/Cuno.toml",
+            "[package]
+name = \"other\"
+version = \"1.0.0\"
+",
+        );
+    let build = p.cuno(&["build", "--compiler", "msvc"]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    assert!(
+        !build.stderr.contains("src/vend is not built"),
+        "{}",
+        build.stderr
+    );
+    assert!(
+        build
+            .stderr
+            .contains("src/other is not built: it has its own Cuno.toml"),
+        "{}",
+        build.stderr
+    );
+    let fmt = p.cuno(&["fmt", "--check"]);
+    assert!(!fmt.stderr.contains("vend.h"), "{}", fmt.stderr);
+    assert!(
+        !fmt.stderr.contains("src/vend is not built"),
+        "{}",
+        fmt.stderr
+    );
+}
