@@ -141,6 +141,15 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
     for p in raw.package {
         let source = match (p.git, p.commit, p.path) {
             (Some(url), Some(commit), path) => {
+                // A commit is a full hash, never a revision expression git
+                // would resolve to something else.
+                if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(unreadable(
+                        &file,
+                        cwd,
+                        &format!("the `commit` of `{}` is not a full commit hash", p.name),
+                    ));
+                }
                 let reference = match (p.tag, p.rev, p.branch) {
                     (Some(tag), None, None) => GitReference::Tag(tag),
                     (None, Some(rev), None) => GitReference::Rev(rev),
@@ -255,14 +264,16 @@ mod tests {
 
     /// A lock cuno cannot read is an error with the spec's help.
     ///
-    /// Mutation: accept another `version`, a lock that is not TOML, or a
-    /// `git` without its `commit`; this test fails.
+    /// Mutation: accept another `version`, a lock that is not TOML, a `git`
+    /// without its `commit`, or a `commit` that is not a full hash; this test
+    /// fails.
     #[test]
     fn a_lock_cuno_cannot_read_is_an_error() {
         for text in [
             "version = 2\n",
             "not toml",
             "version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\ngit = \"x\"\n",
+            "version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\ngit = \"x\"\ncommit = \"HEAD~1\"\n",
             "version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\ngit = \"x\"\ncommit = \"c\"\ntag = \"t\"\nrev = \"r\"\n",
         ] {
             let dir = tempfile::tempdir().unwrap();

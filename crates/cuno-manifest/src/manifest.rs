@@ -1182,6 +1182,34 @@ impl Check<'_> {
                     None,
                 ));
             }
+            // What git would read as an option, or a reference name it would
+            // read as a pattern or a mapping: a fetched package's own
+            // dependencies are written by somebody else.
+            let refused = |v: &str| {
+                v.starts_with('-')
+                    || (field != "git"
+                        && (v.contains("..")
+                            || v.chars().any(|c| {
+                                c.is_whitespace()
+                                    || matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~')
+                            })))
+            };
+            if let Some(v) = value.as_ref().filter(|v| refused(v)) {
+                let path = format!("{prefix}.{field}");
+                return Err(self.doc.error(
+                    &path,
+                    format!(
+                        "`{path}` in {} is \"{v}\", which git cannot take as a {}",
+                        self.doc.file.display(),
+                        if field == "git" {
+                            "repository"
+                        } else {
+                            "reference name"
+                        }
+                    ),
+                    None,
+                ));
+            }
         }
         // Exactly one source is written, as counted above.
         let source = if let Some(path) = &table.path {
@@ -2104,6 +2132,31 @@ indent-width = 2
                 "[dependencies]\nfmt = { git = \"\" }\n",
                 5,
                 "`dependencies.fmt.git` in Cuno.toml is empty",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"--upload-pack=x\" }\n",
+                5,
+                "which git cannot take as a repository",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", tag = \"a:refs/heads/b\" }\n",
+                5,
+                "which git cannot take as a reference name",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", tag = \"a..b\" }\n",
+                5,
+                "which git cannot take as a reference name",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", branch = \"*\" }\n",
+                5,
+                "which git cannot take as a reference name",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", rev = \"-x\" }\n",
+                5,
+                "which git cannot take as a reference name",
             ),
             (
                 "[dependencies]\nfmt = { url = \"https://x/f.zip\" }\n",

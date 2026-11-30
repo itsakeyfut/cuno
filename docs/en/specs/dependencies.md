@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob b37d901bff6198f75523f6e041291c98db89f799 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 6afd525332d9ecaf5998161672a72673811ad573 -->
 
 # Dependency Management
 
@@ -46,6 +46,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - The source is exactly one of `git`, `url` and `path`. Two or more, or none, is an error (exit code 3).
 - `git` can take one of `tag`, `rev` (a commit) and `branch`. Two or more is an error. With none, the remote's default branch is used.
+- A value of `git`, `tag`, `rev` or `branch` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
+  - Rationale: the dependencies of a fetched package are written by somebody else. No value git would read as an option, or as a reference pattern or mapping, is passed to it.
 - `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
 - The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
   - Rationale: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
@@ -114,7 +116,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Stage 2 adds the recipe's version and the selected features to the same entry.
 - A package with no dependencies gets no `Cuno.lock` (if one exists, it is rewritten to hold only the root).
   - Rationale: existing projects that use no dependencies should not gain a file.
-- An unreadable `Cuno.lock` (not readable as TOML, or an unknown `version`) is an error (exit code 3). `help: remove Cuno.lock to have it written again`.
+- An unreadable `Cuno.lock` (not readable as TOML, an unknown `version`, or a `commit` that is not 40 hexadecimal digits) is an error (exit code 3). `help: remove Cuno.lock to have it written again`.
 
 ### When sources are fetched and what is used
 

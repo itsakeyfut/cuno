@@ -89,11 +89,17 @@ impl<'a> Git<'a> {
 
     /// Fetches `refspecs` from `url` into the bare repository `db`.
     pub fn fetch(&self, db: &Path, url: &str, refspecs: &[&str]) -> Result<(), Failed> {
+        // `--` before the URL, so a URL a fetched package wrote can never be
+        // read as an option such as `--upload-pack`, and no `ext::` transport,
+        // which runs a command named in the URL.
         let mut args: Vec<&OsStr> = vec![
+            "-c".as_ref(),
+            "protocol.ext.allow=never".as_ref(),
             "fetch".as_ref(),
             "--quiet".as_ref(),
             "--force".as_ref(),
             "--no-tags".as_ref(),
+            "--".as_ref(),
             url.as_ref(),
         ];
         args.extend(refspecs.iter().map(|r| OsStr::new(*r)));
@@ -110,6 +116,7 @@ impl<'a> Git<'a> {
                     "rev-parse".as_ref(),
                     "--verify".as_ref(),
                     "--quiet".as_ref(),
+                    "--end-of-options".as_ref(),
                     spec.as_ref(),
                 ],
             )
@@ -141,6 +148,7 @@ impl<'a> Git<'a> {
                 "checkout".as_ref(),
                 "--quiet".as_ref(),
                 "--detach".as_ref(),
+                "--end-of-options".as_ref(),
                 commit.as_ref(),
             ],
         )?;
