@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/guides/migration.md @ blob 2ab1b426a0233ded78956254b041c127439094d1 -->
+<!-- translated-from: docs/ja/guides/migration.md @ blob be9521ebe335664f42df28a164a7fc075cc1af51 -->
 
 # Migrating from other tools
 
@@ -126,13 +126,13 @@ cuno tests are written with the bundled headers and run with `cuno test`. How to
 
 ## From vcpkg / Conan
 
-Dependency management arrives in M6 and M7. Until then, use a library by writing the locations of its headers and library files in `[build]`.
+Dependencies from Git, a URL or a path arrived in M6. Dependencies through recipes (libraries not in cuno's layout) arrive in M7. Until then, use such a library by writing the locations of its headers and library files in `[build]`.
 
 | In vcpkg / Conan | In cuno |
 |---|---|
-| Declare dependencies in `vcpkg.json` / `conanfile.txt` | Not yet supported (M6, `[dependencies]` in `Cuno.toml`) |
-| `vcpkg install sdl3` / `conan install` | Not yet supported (Git / URL in M6, `cuno add sdl3` in M7) |
-| The baseline in `vcpkg-configuration.json`, `conan.lock` | Not yet supported (M6, `Cuno.lock`) |
+| Declare dependencies in `vcpkg.json` / `conanfile.txt` | `[dependencies]` in `Cuno.toml` (Git, URL, path) |
+| `vcpkg install sdl3` / `conan install` | `cuno add --git <URL>` / `cuno add --url <URL>`. `cuno add sdl3` by name alone is not yet supported (M7) |
+| The baseline in `vcpkg-configuration.json`, `conan.lock` | `Cuno.lock` (updated by `cuno update`) |
 | features (vcpkg) / options (Conan) | Not yet supported (M7) |
 | Binary caching | Not yet supported. A cache on the machine comes with dependency management (no milestone yet); one shared across a team or CI is future |
 | Keep dependency sources in the repository | Not yet supported (M7, `cuno vendor`). In the meantime, sources placed under `src/` are built along with the package |
@@ -155,7 +155,9 @@ cuno takes Cargo as its model, so many things work the same way.
 | `cargo clean` | `cuno clean` |
 | `[package]`, `[[bin]]`, `[profile.release]` in `Cargo.toml` | The tables of the same name in `Cuno.toml` |
 | `.cargo/config.toml` | `.cuno/config.toml` |
-| `[dependencies]` | Not yet supported (M6) |
+| `[dependencies]` | `[dependencies]` (`git`, `url`, `path`; a registry like crates.io is M7's recipe index) |
+| `cargo add` / `cargo remove` | `cuno add --git <URL>` (`--url`, `--path`) / `cuno remove` |
+| `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
 | `build.rs` | Not yet supported (M7, `[[build.rule]]` and Lua build scripts) |
 | `rustup` | Not yet supported (M5, `cuno toolchain list`). Installing compilers comes later. For now, `cuno doctor` shows the compilers it found |
 | `rustup update` (updating the tool itself) | Not yet supported (M5, `cuno self update`) |

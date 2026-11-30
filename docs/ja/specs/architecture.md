@@ -61,6 +61,7 @@ Rust のワークスペースで、役割ごとにクレートを分ける。
 |---|---|
 | `build` | `build`、`check`、`run`、`test` |
 | `clean` | `clean` |
+| `deps` | `add`、`remove`、`update`、`tree`、`fetch` |
 | `doctor` | `doctor` |
 | `fmt` | `fmt` |
 | `lint` | `lint` |

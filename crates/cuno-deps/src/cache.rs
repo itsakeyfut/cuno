@@ -86,10 +86,43 @@ impl ArchiveKind {
 /// One dependency fetched from a URL, as the errors and the status lines
 /// name it.
 pub struct Wanted<'a> {
-    /// Its key in `[dependencies]`.
+    /// Its key in `[dependencies]`: empty while it is not known yet, when
+    /// `cuno add` fetches a source to learn the package in it.
     pub name: &'a str,
     /// Where it comes from, as written.
     pub url: &'a str,
+}
+
+impl Wanted<'_> {
+    /// As an error says what is fetched: `` `<name>` from <source> ``, or the
+    /// source alone while the name is not known yet.
+    fn what(&self) -> String {
+        if self.name.is_empty() {
+            self.url.to_owned()
+        } else {
+            format!("`{}` from {}", self.name, self.url)
+        }
+    }
+
+    /// As the not-in-the-cache error names it: `` `<name>` (<source>) ``,
+    /// or the source alone while the name is not known yet.
+    fn shown_quoted(&self) -> String {
+        if self.name.is_empty() {
+            self.url.to_owned()
+        } else {
+            format!("`{}` ({})", self.name, self.url)
+        }
+    }
+
+    /// As the `Fetching` line shows it: `<name> (<source>)`, or the source
+    /// alone while the name is not known yet.
+    pub fn shown(&self) -> String {
+        if self.name.is_empty() {
+            self.url.to_owned()
+        } else {
+            format!("{} ({})", self.name, self.url)
+        }
+    }
 }
 
 /// An archive in the cache.
@@ -156,7 +189,7 @@ impl<'a> Cache<'a> {
             return Err(not_cached(wanted));
         }
         let downloader = self.downloader.as_ref().map_err(|why| ConfigError {
-            message: format!("cannot fetch `{}` from {}: {why}", wanted.name, wanted.url),
+            message: format!("cannot fetch {}: {why}", wanted.what()),
             location: None,
             help: None,
         })?;
@@ -164,11 +197,11 @@ impl<'a> Cache<'a> {
         // A name of this download's own, so that no other download, in this
         // process or another, writes or removes it.
         let file = tempfile_in(&url_dir)?;
-        shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
+        shell.status("Fetching", wanted.shown());
         downloader
             .download(wanted.url, &file.path())
             .map_err(|e| ConfigError {
-                message: format!("could not fetch `{}` from {}: {e}", wanted.name, wanted.url),
+                message: format!("could not fetch {}: {e}", wanted.what()),
                 location: None,
                 help: Some("check the URL, and that it can be reached".to_owned()),
             })?;
@@ -242,9 +275,8 @@ impl<'a> Cache<'a> {
             Ok(out) if out.success => Ok(out.stdout),
             Ok(out) => Err(ConfigError {
                 message: format!(
-                    "could not extract `{}` from {}\n{}",
-                    wanted.name,
-                    wanted.url,
+                    "could not extract {}\n{}",
+                    wanted.what(),
                     String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).trim_end()
                 ),
                 location: None,
@@ -311,8 +343,8 @@ impl<'a> Cache<'a> {
     fn git(&self, wanted: &Wanted<'_>) -> Result<Git<'a>, ConfigError> {
         Git::find(self.env, self.runner).ok_or_else(|| ConfigError {
             message: format!(
-                "git is needed to fetch `{}` from {}, but it was not found",
-                wanted.name, wanted.url
+                "git is needed to fetch {}, but it was not found",
+                wanted.what()
             ),
             location: None,
             help: Some(
@@ -351,7 +383,7 @@ impl<'a> Cache<'a> {
         let db = self.database(&git, wanted)?;
         let (local, refspecs) = refspecs(reference);
         if self.network == Network::Online {
-            shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
+            shell.status("Fetching", wanted.shown());
             git.fetch(&db, wanted.url, &refspecs)
                 .map_err(|f| failed(wanted, f))?;
             // A commit on no branch or tag, which a server may still give
@@ -401,7 +433,7 @@ impl<'a> Cache<'a> {
             if self.network == Network::Offline {
                 return Err(not_cached(wanted));
             }
-            shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
+            shell.status("Fetching", wanted.shown());
             let branches_and_tags = every_branch_and_tag();
             git.fetch(&db, wanted.url, &branches_and_tags)
                 .map_err(|f| failed(wanted, f))?;
@@ -620,8 +652,8 @@ fn place(
 fn not_cached(wanted: &Wanted<'_>) -> ConfigError {
     ConfigError {
         message: format!(
-            "`{}` ({}) is not in the cache, and the network may not be used",
-            wanted.name, wanted.url
+            "{} is not in the cache, and the network may not be used",
+            wanted.shown_quoted()
         ),
         location: None,
         help: Some("build without --offline to fetch it".to_owned()),
@@ -633,8 +665,10 @@ fn not_cached(wanted: &Wanted<'_>) -> ConfigError {
 fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
     ConfigError {
         message: format!(
-            "could not fetch `{}` from {}: `{}` failed\n{}",
-            wanted.name, wanted.url, failed.command, failed.output
+            "could not fetch {}: `{}` failed\n{}",
+            wanted.what(),
+            failed.command,
+            failed.output
         ),
         location: None,
         help: Some("check the URL, and that git can reach it".to_owned()),

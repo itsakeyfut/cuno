@@ -4,6 +4,7 @@
 
 mod config;
 mod diagnostic;
+mod edit;
 mod glob;
 mod manifest;
 mod project;
@@ -15,6 +16,7 @@ pub use cuno_toolchain::flags::{
     BuildSettings, Edition, Lang, OptLevel, ProfileSettings, Runtime, Subsystem, Warnings,
 };
 pub use diagnostic::{ConfigError, ConfigWarning, Location, shown_path};
+pub use edit::{WrittenDependency, remove_dependencies, set_dependency};
 pub use glob::Glob;
 pub use manifest::{
     Bin, BuildTable, CompilerName, Dependency, DependencySource, Fmt, FmtStyle, Framework,
