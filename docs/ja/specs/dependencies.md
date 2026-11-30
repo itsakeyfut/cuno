@@ -70,12 +70,16 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Git は、利用者の `git` コマンドで取得する。認証・プロキシ・証明書は、git の設定のとおり。`git` が見つからなければエラー（終了コード 3）で、git を入れるよう案内する。
   ``error: git is needed to fetch `<名前>` from <URL>, but it was not found``
   - git には入力を求めさせない（`GIT_TERMINAL_PROMPT=0`）。認証の入力が要るときは、待たずに取得の失敗になる。
+  - 別のリポジトリを指す環境変数（`GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE` など）は git に渡さない。
+    - 理由: git はフックやエイリアスの中でこれらを設定する。そこから cuno を動かしたとき、取得が利用者自身のリポジトリを書き換えないようにする。
   - git の 1 つのコマンドは 1 時間で打ち切り、取得の失敗にする。
     - 理由: 大きなリポジトリの最初の取得はほかのツールの上限（30 秒）より長くかかる。一方、通信が止まったまま待ち続けないよう、上限は残す。
   - Git の操作（取得、tag・ブランチからコミットへの解決、取り出し）は `cuno-deps` の 1 か所にまとめ、後で Rust の git ライブラリに替えられるようにする（未決）。
 - URL は cuno の `curl`（[distribution.md](distribution.md)）で取得し、Windows の `tar` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
-- 取得したソースは書き換えない。
-- 取得と展開は、同じ場所の一時ディレクトリで行い、終わってから名前を変えて置く。途中で止まったものは使わない。2 つの cuno が同時に同じものを取得したら、先に置いたほうを使う。
+- 取得したソースは書き換えない。取り出すファイルは、利用者の改行の設定（`core.autocrlf`）によらず、コミットされたとおりのバイト列にする（リポジトリの `.gitattributes` には従う）。
+  - 理由: 同じコミットが、マシンや、キャッシュを先に作った設定によって、違うバイト列になる（`#embed` で読むデータが変わる）のを防ぐ。
+- 取得と展開は、同じ場所の一時ディレクトリで行い、終わってから名前を変えて置く。途中で止まったものは使わない。2 つの cuno が同時に同じものを取得したら、先に置いたほうを使う。1 つのリポジトリには、同時に 1 つの cuno だけが取得する（ほかの cuno は待つ）。止まった cuno が待たせ続けることはない。
+- キャッシュに書き込めなければエラー（終了コード 3）。``error: cannot write <パス> in the cuno home: <理由>`` と `help: make the cuno home writable, or set CUNO_HOME to a directory that is`
 - 取得するとき、依存ごとに `    Fetching <名前> (<取得元>)` を表示する。
 
 ### `Cuno.lock`
@@ -112,6 +116,9 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - 記録しないもの: コンパイラ、ランタイム、プロファイル、ビルドの設定。
     - 理由: ロックはソースを固定するもので、ビルドの設定ごとに別のロックを持つと、統合も更新も難しくなる（Conan 1 が同じ理由でやめた）。
 - 段階 2 は、レシピの版と、選んだ features を同じ項目に足す。
+- キーを足すときは `version` を上げる。知らないキーは、捨てずにエラーにする。
+  - `version` が cuno の知るものより新しければ ``error: Cuno.lock was written by a newer cuno (version <版> of the format)`` と `help: update cuno with cuno self update`（終了コード 3）。消すようには案内しない。
+  - 理由: 古い cuno が新しいキーを黙って捨てて書き直すと、記録が失われたまま成功と報告する。
 - 依存のないパッケージには `Cuno.lock` を作らない（あれば、ルートだけの内容に書き換える）。
   - 理由: 依存を使わない既存のプロジェクトに、ファイルが増えないようにする。
 - 読めない `Cuno.lock`（TOML として読めない、知らない `version`、40 桁の 16 進数でない `commit`）はエラー（終了コード 3）。`help: remove Cuno.lock to have it written again`。
@@ -125,9 +132,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - 書き換えたときは、変わったパッケージごとに `     Locking <名前> v<版>`（消したものは `    Removing <名前> v<版>`）を、ビルドの表示（`Compiling`）の前に表示する。
   - 表示はどれも状態の行で、`-q` では出さない。
 - `--locked`（ビルド系、`lint`、`fetch`、`tree`）: `Cuno.lock` を書き換える必要があればエラー（終了コード 3）。CI 用。記録のない依存は、取得する前にエラーにする。
-  ``error: Cuno.lock needs to be updated (<理由>), but --locked was given`` と `help: run the command without --locked to update it`
+  ``error: Cuno.lock needs to be updated (<理由>), but --locked was given`` と `help: run the command without --locked to update it`。`<理由>` は、加わる・変わる・消えるパッケージ（`` `fmt` changed `` など）。
+- `Cuno.lock` は、テキストではなく中身（パッケージとその記録）で比べる。改行コードの違いなど、中身が同じなら書き換えず、`--locked` でもエラーにしない。
 - `--offline`（同じ）: ネットワークを使わない。キャッシュにないものが要ればエラー（終了コード 3）。記録のない tag・ブランチは、キャッシュにあるリポジトリが最後に取得したときの値で解決する。
-  ``error: `<名前>` (<取得元>) is not in the cache, and the network may not be used`` と `help: run the command without --offline to fetch it`
+  ``error: `<名前>` (<取得元>) is not in the cache, and the network may not be used`` と `help: build without --offline to fetch it`
 - 依存の解決と取得は、コマンド自身の引数を確かめた後に行う。引数の誤りは、何かを取得する前に示す。
 - `cuno doctor` は取得しない。キャッシュと `Cuno.lock` にあるものだけを使い、足りなければそう示す。
 - 取得の失敗（ネットワーク、`git` のエラー）は、依存の名前と取得元を示すエラー（終了コード 3）。`git` の出力は、ほかのツールの出力と同じく、そのまま示す。
@@ -146,8 +154,9 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 ### 解決
 
 - 依存の依存も、それぞれの `Cuno.toml` から読み、依存グラフ全体を作る。
-- 1 ライブラリ 1 バージョン（上の「バージョン」）: グラフの中で同じ名前の依存は、同じ取得元（URL は書いたとおりの文字列、パスはファイルシステムが同じ場所とするもの）・同じ解決結果（`commit`、`sha256`）でなければならない。違えばエラー（終了コード 3）で、両方を、それを求めたパッケージとともに示す。
+- 1 ライブラリ 1 バージョン（上の「バージョン」）: グラフの中で同じ名前の依存は、同じ取得元（URL は書いたとおりの文字列、パスはファイルシステムが同じ場所とするもの）・同じ解決結果（`commit`、`sha256`）でなければならない。違えばエラー（終了コード 3）で、両方を、それを求めたパッケージとともに示す。Git は、URL に加えて `tag`・`rev`・`branch` も書いたとおりに同じでなければならない（同じコミットを指していても、`tag` と `rev` の書き分けはエラー）。比べるのは取得する前で、同じ依存は 1 度だけ取得する。
   ``error: two different `fmt` are needed: app needs <取得元 1>, mylib needs <取得元 2>``
+  - 理由: `Cuno.lock` は名前ごとに 1 つの書き方を記録する。書き分けを許すと、記録と合わない側が毎回取得し直し、`--locked` が常に失敗する。
 - ルートと同じ名前の依存は、取得元が何であってもエラー（終了コード 3）。ルートのディレクトリを指す `path` も同じ。
   ``error: `dependencies.<依存>` in <ファイル> names the package being built``、``error: `dependencies.<依存>` in <ファイル> points at <パス>, the package being built``
 - 名前を小文字にし `-` を `_` にすると同じになる 2 つのパッケージ（`my-lib` と `my_lib`）は、グラフに同時に置けない。片方がもう片方の依存でも同じ。エラー（終了コード 3）。

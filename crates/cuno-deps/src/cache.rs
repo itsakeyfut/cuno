@@ -2,7 +2,7 @@
 //! (`docs/en/specs/dependencies.md`, "Fetching and the cache"): a bare
 //! repository per Git URL and a directory per commit, each made in a
 //! temporary directory beside it and renamed into place, so that nothing
-//! half-made is ever used.
+//! half-made is ever used. One process at a time works on a repository.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ use cuno_core::{Env, Shell};
 use cuno_manifest::{ConfigError, GitReference};
 use cuno_toolchain::Runner;
 
-use crate::git::{Failed, Git};
+use crate::git::{Git, GitFailure, every_branch_and_tag, refspecs};
 
 /// Whether fetching may use the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum Network {
     Offline,
 }
 
-/// The cache, and how to fill it.
+/// The source cache, and how to fill it.
 pub struct Cache<'a> {
     sources: PathBuf,
     network: Network,
@@ -30,11 +30,12 @@ pub struct Cache<'a> {
     runner: &'a dyn Runner,
 }
 
-/// One Git dependency, as the errors and the status lines name it.
+/// One dependency fetched from a URL, as the errors and the status lines
+/// name it.
 pub struct Wanted<'a> {
     /// Its key in `[dependencies]`.
     pub name: &'a str,
-    /// Its repository, as written.
+    /// Where it comes from, as written.
     pub url: &'a str,
 }
 
@@ -51,12 +52,12 @@ impl<'a> Cache<'a> {
 
     /// `sources/git/<kind>/<first 16 digits of the SHA-256 of the URL>`.
     fn repository_dir(&self, kind: &str, url: &str) -> PathBuf {
-        let hash = cuno_fetch::sha256_of(url.as_bytes());
+        let hash = cuno_fetch::sha256_bytes(url.as_bytes());
         self.sources.join("git").join(kind).join(&hash[..16])
     }
 
-    /// The directory the files of `commit` of `url` are in, once checked
-    /// out.
+    /// The directory the files of `commit`, a full 40-digit hash, of `url`
+    /// are in once checked out.
     pub fn checkout_dir(&self, url: &str, commit: &str) -> PathBuf {
         self.repository_dir("co", url).join(&commit[..12])
     }
@@ -85,7 +86,7 @@ impl<'a> Cache<'a> {
         if self.network == Network::Offline {
             return Err(not_cached(wanted));
         }
-        place(&db, |tmp| git.init_bare(tmp)).map_err(|f| failed(wanted, f))?;
+        place(&db, |tmp| git.init_bare(tmp).map_err(|f| failed(wanted, f)))?;
         Ok(db)
     }
 
@@ -98,29 +99,20 @@ impl<'a> Cache<'a> {
         shell: &mut Shell,
     ) -> Result<String, ConfigError> {
         let git = self.git(wanted)?;
+        let _only_us = self.exclusive(wanted)?;
         let db = self.database(&git, wanted)?;
-        // Where each reference is kept in the bare repository, and what
-        // fetches it there.
-        let (local, refspecs): (String, Vec<String>) = match reference {
-            GitReference::Tag(tag) => (
-                format!("refs/tags/{tag}"),
-                vec![format!("+refs/tags/{tag}:refs/tags/{tag}")],
-            ),
-            GitReference::Branch(branch) => (
-                format!("refs/remotes/origin/{branch}"),
-                vec![format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")],
-            ),
-            GitReference::DefaultBranch => (
-                "refs/remotes/origin/HEAD".to_owned(),
-                vec!["+HEAD:refs/remotes/origin/HEAD".to_owned()],
-            ),
-            GitReference::Rev(rev) => (rev.clone(), everything()),
-        };
+        let (local, refspecs) = refspecs(reference);
         if self.network == Network::Online {
             shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
-            let refspecs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
             git.fetch(&db, wanted.url, &refspecs)
                 .map_err(|f| failed(wanted, f))?;
+            // A commit on no branch or tag, which a server may still give
+            // by its hash.
+            if let GitReference::Rev(rev) = reference
+                && git.commit_of(&db, rev).is_none()
+            {
+                let _ = git.fetch(&db, wanted.url, std::slice::from_ref(rev));
+            }
         }
         git.commit_of(&db, &local)
             .ok_or_else(|| match self.network {
@@ -151,20 +143,24 @@ impl<'a> Cache<'a> {
             return Ok(dir);
         }
         let git = self.git(wanted)?;
+        let _only_us = self.exclusive(wanted)?;
+        // Another process may have placed it while this one waited.
+        if dir.is_dir() {
+            return Ok(dir);
+        }
         let db = self.database(&git, wanted)?;
         if git.commit_of(&db, commit).is_none() {
             if self.network == Network::Offline {
                 return Err(not_cached(wanted));
             }
             shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
-            let mut refspecs = everything();
-            refspecs.push(commit.to_owned());
-            let refspecs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
-            // A server may refuse a commit asked for by its hash; the
-            // branches and tags may still hold it.
-            if git.fetch(&db, wanted.url, &refspecs).is_err() {
-                git.fetch(&db, wanted.url, &refspecs[..2])
-                    .map_err(|f| failed(wanted, f))?;
+            let branches_and_tags = every_branch_and_tag();
+            git.fetch(&db, wanted.url, &branches_and_tags)
+                .map_err(|f| failed(wanted, f))?;
+            // Not on any branch or tag: a server may still give it by its
+            // hash, or refuse to.
+            if git.commit_of(&db, commit).is_none() {
+                let _ = git.fetch(&db, wanted.url, &[commit.to_owned()]);
             }
             if git.commit_of(&db, commit).is_none() {
                 return Err(ConfigError {
@@ -180,17 +176,73 @@ impl<'a> Cache<'a> {
                 });
             }
         }
-        place(&dir, |tmp| git.checkout(&db, commit, tmp)).map_err(|f| failed(wanted, f))?;
+        place(&dir, |tmp| {
+            git.checkout(&db, commit, tmp)
+                .map_err(|f| failed(wanted, f))
+        })?;
         Ok(dir)
+    }
+
+    /// Holds the repository of `wanted` for this process until the guard
+    /// is dropped: two processes fetching into one repository at once make
+    /// git fail on Windows. The operating system lets go when a process
+    /// ends however it ends, so a stopped cuno never holds it.
+    fn exclusive(&self, wanted: &Wanted<'_>) -> Result<std::fs::File, ConfigError> {
+        let db = self.repository_dir("db", wanted.url);
+        // Offline, nothing is made: a repository not cached is the error.
+        if self.network == Network::Offline && !db.is_dir() {
+            return Err(not_cached(wanted));
+        }
+        let mut lock = db.clone().into_os_string();
+        lock.push(".lock");
+        let lock = PathBuf::from(lock);
+        if let Some(parent) = lock.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
+        }
+        let started = std::time::Instant::now();
+        loop {
+            match open_exclusively(&lock) {
+                Ok(file) => return Ok(file),
+                Err(e) if is_held(&e) && started.elapsed() < crate::GIT_TIMEOUT => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => return Err(unwritable(&lock, &e)),
+            }
+        }
     }
 }
 
-/// Every branch and tag of a remote.
-fn everything() -> Vec<String> {
-    vec![
-        "+refs/heads/*:refs/remotes/origin/*".to_owned(),
-        "+refs/tags/*:refs/tags/*".to_owned(),
-    ]
+/// `path` opened for this process alone: no other may open it until it is
+/// closed.
+#[cfg(windows)]
+fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(path)
+}
+
+/// Elsewhere, not yet exclusive: the hosts cuno builds on besides Windows
+/// come with M8.
+#[cfg(not(windows))]
+fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+}
+
+/// Whether `e` says another process holds the file: Windows' sharing
+/// violation.
+fn is_held(e: &std::io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
 }
 
 /// `reference` as an error names it.
@@ -204,29 +256,27 @@ fn describe(reference: &GitReference) -> String {
 /// Makes `dir` with `make`, in a temporary directory beside it renamed into
 /// place: a process that stops halfway leaves only the temporary one, and
 /// of two processes making the same directory, the first placed is kept.
-fn place(dir: &Path, make: impl FnOnce(&Path) -> Result<(), Failed>) -> Result<(), Failed> {
-    let io = |what: &str, e: std::io::Error| Failed {
-        command: format!("{what} {}", dir.display()),
-        output: e.to_string(),
-    };
+fn place(
+    dir: &Path,
+    make: impl FnOnce(&Path) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
     let parent = dir.parent().expect("a cache directory has a parent");
-    std::fs::create_dir_all(parent).map_err(|e| io("creating the parent of", e))?;
+    std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
     let name = dir.file_name().expect("a cache directory has a name");
     let mut tmp_name = name.to_owned();
     tmp_name.push(format!(".tmp-{}", std::process::id()));
     let tmp = parent.join(tmp_name);
     // What an earlier run of this process id left.
     let _ = std::fs::remove_dir_all(&tmp);
-    let made = make(&tmp);
-    if let Err(failed) = made {
+    if let Err(error) = make(&tmp) {
         let _ = std::fs::remove_dir_all(&tmp);
-        return Err(failed);
+        return Err(error);
     }
     if let Err(e) = std::fs::rename(&tmp, dir) {
         let _ = std::fs::remove_dir_all(&tmp);
         // Another process placed it first.
         if !dir.is_dir() {
-            return Err(io("placing", e));
+            return Err(unwritable(dir, &e));
         }
     }
     Ok(())
@@ -241,13 +291,13 @@ fn not_cached(wanted: &Wanted<'_>) -> ConfigError {
             wanted.name, wanted.url
         ),
         location: None,
-        help: Some("run the command without --offline to fetch it".to_owned()),
+        help: Some("build without --offline to fetch it".to_owned()),
     }
 }
 
 /// The error for a git command that failed while fetching `wanted`, with
 /// git's own output.
-fn failed(wanted: &Wanted<'_>, failed: Failed) -> ConfigError {
+fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
     ConfigError {
         message: format!(
             "could not fetch `{}` from {}: `{}` failed\n{}",
@@ -255,5 +305,16 @@ fn failed(wanted: &Wanted<'_>, failed: Failed) -> ConfigError {
         ),
         location: None,
         help: Some("check the URL, and that git can reach it".to_owned()),
+    }
+}
+
+/// The error for a place in the cache that cannot be written.
+fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
+    ConfigError {
+        message: format!("cannot write {} in the cuno home: {e}", path.display()),
+        location: None,
+        help: Some(
+            "make the cuno home writable, or set CUNO_HOME to a directory that is".to_owned(),
+        ),
     }
 }

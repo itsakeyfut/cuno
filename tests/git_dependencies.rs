@@ -392,3 +392,265 @@ fn a_missing_git_is_named() {
         run.stderr
     );
 }
+
+/// Each way of naming a commit resolves: a branch, the default branch, a
+/// short `rev`, and a `rev` on no branch or tag that the server gives by its
+/// hash; two repositories get two places in the cache.
+///
+/// Mutation: fetch the wrong refspec for a branch, the default branch or a
+/// `rev`, do not fetch a `rev` by its hash, or name every repository's cache
+/// alike; this test fails.
+#[test]
+fn every_reference_resolves() {
+    if !msvc() {
+        return;
+    }
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let repo = p.path().join("fmt");
+    let main = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "--quiet", "-b", "side"]);
+    move_tag(&p, "fmt", 2);
+    let side = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["update-ref", "refs/pull/1/head", &side]);
+    git(&repo, &["tag", "--force", "v1", &main]);
+    git(&repo, &["checkout", "--quiet", "main"]);
+    git(&repo, &["branch", "--quiet", "-D", "side"]);
+    git(&repo, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let other = repository(&p, "other", 3, false);
+    let home = p.home().display().to_string();
+    for (written, want) in [
+        (", branch = \"main\"".to_owned(), main.clone()),
+        (String::new(), main.clone()),
+        (format!(", rev = \"{}\"", &main[..7]), main.clone()),
+        (format!(", rev = \"{side}\""), side.clone()),
+    ] {
+        let b = app(
+            Project::new(),
+            &format!("fmt = {{ git = \"{url}\"{written} }}\n"),
+        );
+        let run = cuno(&b, &["-q", "build", "--compiler", "msvc"]);
+        assert_eq!(run.code, Some(0), "{written}: {}", run.stderr);
+        let locked = lock(&b).unwrap();
+        assert!(
+            locked.contains(&format!("commit = \"{want}\"")),
+            "{written}: {locked}"
+        );
+    }
+    // One home holding both repositories: two directories.
+    for url in [&url, &other] {
+        let b = app(Project::new(), &format!("fmt = {{ git = \"{url}\" }}\n"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["-q", "build", "--compiler", "msvc"])
+            .current_dir(b.path().join("app"));
+        let run = b.run_command_with(cmd, &[("CUNO_HOME", &home)]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+    }
+    let repositories = std::fs::read_dir(p.home().join("sources/git/db"))
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir())
+        .count();
+    assert_eq!(repositories, 2);
+}
+
+/// What the user's git would otherwise change does not reach cuno's: a
+/// `GIT_DIR` inherited from a hook leaves the user's repository alone, and
+/// `core.autocrlf` does not change a checkout's bytes. A lock git checked out
+/// with CRLF passes `--locked` and is not rewritten.
+///
+/// Mutation: pass `GIT_DIR` to git, check out with the user's line-ending
+/// settings, or compare the lock as text; this test fails.
+#[test]
+fn the_user_s_git_settings_do_not_reach_the_cache() {
+    if !msvc() {
+        return;
+    }
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let repo = p.path().join("fmt");
+    let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
+    let git_dir = repo.join(".git").display().to_string();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "run", "--compiler", "msvc"])
+        .current_dir(p.path().join("app"));
+    let run = p.run_command_with(
+        cmd,
+        &[
+            ("GIT_DIR", git_dir.as_str()),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "core.autocrlf"),
+            ("GIT_CONFIG_VALUE_0", "true"),
+        ],
+    );
+    assert_eq!(
+        (run.code, run.stdout.trim()),
+        (Some(0), "1"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(git(&repo, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    let checkout = std::fs::read_dir(p.home().join("sources/git/co"))
+        .unwrap()
+        .flat_map(|d| std::fs::read_dir(d.unwrap().path()).unwrap())
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    let source = std::fs::read(checkout.join("src/fmt.cpp")).unwrap();
+    assert!(!source.contains(&b'\r'), "a CRLF checkout");
+
+    let crlf = lock(&p).unwrap().replace('\n', "\r\n");
+    std::fs::write(p.path().join("app/Cuno.lock"), &crlf).unwrap();
+    let locked = cuno(&p, &["-q", "build", "--locked", "--compiler", "msvc"]);
+    assert_eq!(locked.code, Some(0), "{}", locked.stderr);
+    let plain = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    assert_eq!(plain.code, Some(0), "{}", plain.stderr);
+    assert_eq!(lock(&p).unwrap(), crlf, "an unchanged lock was rewritten");
+}
+
+/// One Git dependency used by two packages, written alike, is fetched once;
+/// written once by `tag` and once by `rev`, it is two different packages,
+/// even for one commit. `--locked` says what would change, only what changed
+/// is announced, and a changed `tag` is resolved anew.
+///
+/// Mutation: fetch before checking what was found, accept the same
+/// dependency written two ways, give `--locked` no reason, announce every
+/// package, or use the record for a changed reference; this test fails.
+#[test]
+fn one_dependency_is_written_one_way() {
+    if !msvc() {
+        return;
+    }
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let v1 = git(&p.path().join("fmt"), &["rev-parse", "v1"]);
+    let lib = |name: &str, written: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\nfmt = {{ git = \"{url}\", {written} }}\n"
+        )
+    };
+    let p = app(
+        p.file("a/Cuno.toml", &lib("a", "tag = \"v1\""))
+            .file("b/Cuno.toml", &lib("b", "tag = \"v1\""))
+            .file("c/Cuno.toml", &lib("c", &format!("rev = \"{v1}\""))),
+        "a = { path = \"../a\" }\nb = { path = \"../b\" }\n",
+    );
+    let run = cuno(&p, &["build", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        run.stderr.matches("Fetching fmt").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+
+    let manifest = |version: &str, second: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"{version}\"\n\n[dependencies]\na = {{ path = \"../a\" }}\n{second} = {{ path = \"../{second}\" }}\n"
+        )
+    };
+    std::fs::write(p.path().join("app/Cuno.toml"), manifest("0.1.0", "c")).unwrap();
+    let refused = cuno(&p, &["build", "--compiler", "msvc"]);
+    assert_eq!(refused.code, Some(3), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains(&format!(
+            "two different `fmt` are needed: a needs git {url} (tag `v1`), c needs git {url} (rev `{v1}`)"
+        )),
+        "{}",
+        refused.stderr
+    );
+
+    // The root's version changes: --locked says what, and a plain build
+    // announces the root alone.
+    std::fs::write(p.path().join("app/Cuno.toml"), manifest("0.2.0", "b")).unwrap();
+    let locked = cuno(&p, &["build", "--locked", "--compiler", "msvc"]);
+    assert!(
+        locked
+            .stderr
+            .contains("Cuno.lock needs to be updated (`app` changed), but --locked was given"),
+        "{}",
+        locked.stderr
+    );
+    let run = cuno(&p, &["build", "--compiler", "msvc"]);
+    assert!(run.stderr.contains("Locking app v0.2.0"), "{}", run.stderr);
+    assert!(!run.stderr.contains("Locking fmt"), "{}", run.stderr);
+
+    // A changed tag is resolved anew, though the lock records the old one.
+    let repo = p.path().join("fmt");
+    move_tag(&p, "fmt", 2);
+    git(&repo, &["tag", "v2"]);
+    let v2 = git(&repo, &["rev-parse", "v2"]);
+    git(&repo, &["tag", "--force", "v1", &v1]);
+    for dir in ["a", "b"] {
+        std::fs::write(
+            p.path().join(dir).join("Cuno.toml"),
+            lib(dir, "tag = \"v2\""),
+        )
+        .unwrap();
+    }
+    let run = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(lock(&p).unwrap().contains(&format!("commit = \"{v2}\"")));
+}
+
+/// `cuno doctor` neither fetches nor writes `Cuno.lock`, and says what the
+/// cache lacks; several builds fetching one repository at once all succeed.
+///
+/// Mutation: let the doctor use the network or write the lock, or let two
+/// processes fetch into one repository at once; this test fails.
+#[test]
+fn the_doctor_reads_and_builds_share_the_cache() {
+    if !msvc() {
+        return;
+    }
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
+    let doctor = cuno(&p, &["doctor", "--compiler", "msvc"]);
+    let said = format!("{}{}", doctor.stdout, doctor.stderr);
+    assert_eq!(doctor.code, Some(1), "{said}");
+    assert!(said.contains("is not in the cache"), "{said}");
+    assert!(lock(&p).is_none());
+    assert!(!p.home().join("sources").exists());
+
+    // Everything cached, and a lock that would change: the doctor leaves it.
+    let built = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
+    let locked = lock(&p).unwrap();
+    let manifest = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+    std::fs::write(
+        p.path().join("app/Cuno.toml"),
+        manifest.replace("0.1.0", "0.2.0"),
+    )
+    .unwrap();
+    cuno(&p, &["doctor", "--compiler", "msvc"]);
+    assert_eq!(lock(&p).as_deref(), Some(locked.as_str()));
+
+    let builds: Vec<Project> = (0..4)
+        .map(|_| {
+            app(
+                Project::new(),
+                &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"),
+            )
+        })
+        .collect();
+    let home = p.home().display().to_string();
+    let runs: Vec<Run> = std::thread::scope(|scope| {
+        let handles: Vec<_> = builds
+            .iter()
+            .map(|b| {
+                let home = home.clone();
+                scope.spawn(move || {
+                    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+                    cmd.args(["-q", "check", "--compiler", "msvc"])
+                        .current_dir(b.path().join("app"));
+                    b.run_command_with(cmd, &[("CUNO_HOME", home.as_str())])
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for run in runs {
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+    }
+}

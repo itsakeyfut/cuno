@@ -55,7 +55,7 @@ impl std::error::Error for FetchError {}
 
 /// The SHA-256 of `bytes`, in lowercase hex: for naming what is cached by
 /// where it comes from, such as a repository's directory by its URL.
-pub fn sha256_of(bytes: &[u8]) -> String {
+pub fn sha256_bytes(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))

@@ -207,7 +207,7 @@ enum Command {
         #[arg(short, long, value_name = "N")]
         jobs: Option<NonZeroU32>,
         #[command(flatten)]
-        lock: LockOpts,
+        fetch: FetchOpts,
     },
     /// Remove the build's output
     Clean {
@@ -289,14 +289,14 @@ struct BuildOpts {
     #[arg(short, long, value_name = "N")]
     jobs: Option<NonZeroU32>,
     #[command(flatten)]
-    lock: LockOpts,
+    fetch: FetchOpts,
 }
 
 /// `--locked` and `--offline` (docs/en/specs/commands.md, "Available for
 /// build commands and `lint` (`build` / `run` / `check` / `test` /
 /// `lint`)").
 #[derive(Args, Clone, Copy)]
-struct LockOpts {
+struct FetchOpts {
     /// Fail if Cuno.lock would need rewriting (for CI)
     #[arg(long)]
     locked: bool,
@@ -305,8 +305,8 @@ struct LockOpts {
     offline: bool,
 }
 
-impl From<LockOpts> for Fetching {
-    fn from(o: LockOpts) -> Fetching {
+impl From<FetchOpts> for Fetching {
+    fn from(o: FetchOpts) -> Fetching {
         Fetching {
             network: if o.offline {
                 cuno_deps::Network::Offline
@@ -316,7 +316,7 @@ impl From<LockOpts> for Fetching {
             lock: if o.locked {
                 cuno_deps::LockMode::Locked
             } else {
-                cuno_deps::LockMode::Update
+                cuno_deps::LockMode::Write
             },
         }
     }
@@ -328,7 +328,7 @@ impl From<BuildOpts> for build::BuildArgs {
             release: o.release,
             profile: o.profile,
             target: o.target,
-            fetching: o.lock.into(),
+            fetching: o.fetch.into(),
         }
     }
 }
@@ -543,12 +543,14 @@ pub(crate) struct Fetching {
     pub(crate) lock: cuno_deps::LockMode,
 }
 
+/// What `BuildArgs`, which derives `Default`, holds when no option is
+/// given.
 impl Default for Fetching {
-    /// A build's without `--locked` or `--offline`.
+    /// Fetch what is missing, and write `Cuno.lock`.
     fn default() -> Fetching {
         Fetching {
             network: cuno_deps::Network::Online,
-            lock: cuno_deps::LockMode::Update,
+            lock: cuno_deps::LockMode::Write,
         }
     }
 }
@@ -571,7 +573,7 @@ pub(crate) fn with_dependencies(
 ) -> Result<Settings, ConfigError> {
     if let Some(package) = settings.project.take() {
         let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
-        let options = cuno_deps::Options {
+        let options = cuno_deps::ResolveOptions {
             case: host.name_case(),
             os: cuno_build::target_os(host),
             cwd,
@@ -766,7 +768,7 @@ fn dispatch(
             target,
             target_dir,
             jobs,
-            lock,
+            fetch,
         }) => {
             let cwd = given.cwd()?;
             let cli = CliSettings {
@@ -787,7 +789,7 @@ fn dispatch(
                 return Err(Box::new(build::CommandError::TargetNotSupported));
             }
             let resolved = resolved
-                .and_then(|s| with_dependencies(s, lock.into(), env, given.host, &cwd, shell));
+                .and_then(|s| with_dependencies(s, fetch.into(), env, given.host, &cwd, shell));
             return lint::lint(fix, resolved, env, &cwd, given.host, given.temp, shell);
         }
         Some(Command::Doctor { compiler }) => {

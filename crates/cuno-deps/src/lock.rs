@@ -8,18 +8,18 @@ use cuno_manifest::{ConfigError, GitReference, shown_path};
 use serde::Deserialize;
 
 /// The file's name, beside `Cuno.toml`.
-pub const LOCK: &str = "Cuno.lock";
+pub const LOCKFILE: &str = "Cuno.lock";
 
 /// The packages of a graph, as `Cuno.lock` records them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lock {
     /// In name order.
-    pub packages: Vec<Locked>,
+    pub packages: Vec<LockedPackage>,
 }
 
 /// One package of the graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Locked {
+pub struct LockedPackage {
     /// Its name.
     pub name: String,
     /// Its `[package] version`.
@@ -53,7 +53,7 @@ pub enum LockedSource {
 
 impl Lock {
     /// The package named `name`.
-    pub fn get(&self, name: &str) -> Option<&Locked> {
+    pub fn get(&self, name: &str) -> Option<&LockedPackage> {
         self.packages.iter().find(|p| p.name == name)
     }
 
@@ -95,6 +95,8 @@ impl Lock {
     }
 }
 
+/// What the file holds. A key this cuno does not know is an error, never
+/// dropped: a new key comes with a new version.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawLock {
@@ -121,7 +123,7 @@ struct RawLocked {
 /// The lock beside `root`'s `Cuno.toml` and its text, or `None` when there
 /// is none. One cuno cannot read is an error (exit code 3).
 pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigError> {
-    let file = root.join(LOCK);
+    let file = root.join(LOCKFILE);
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -130,11 +132,25 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
         }
     };
     let raw: RawLock = toml::from_str(&text).map_err(|e| unreadable(&file, cwd, e.message()))?;
+    // A key added to the format raises its version (`dependencies.md`,
+    // "`Cuno.lock`"), so a newer lock is told apart from a broken one, and
+    // what it records is not thrown away.
+    if raw.version > 1 {
+        return Err(ConfigError {
+            message: format!(
+                "{} was written by a newer cuno (version {} of the format)",
+                shown_path(&file, cwd).display(),
+                raw.version
+            ),
+            location: None,
+            help: Some("update cuno with cuno self update".to_owned()),
+        });
+    }
     if raw.version != 1 {
         return Err(unreadable(
             &file,
             cwd,
-            &format!("version {} is not one this cuno knows", raw.version),
+            &format!("version {} is not one cuno has written", raw.version),
         ));
     }
     let mut packages = Vec::new();
@@ -186,7 +202,7 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
                 ));
             }
         };
-        packages.push(Locked {
+        packages.push(LockedPackage {
             name: p.name,
             version: p.version,
             dependencies: p.dependencies,
@@ -201,7 +217,7 @@ fn unreadable(file: &Path, cwd: &Path, why: &str) -> ConfigError {
     ConfigError {
         message: format!("cannot read {}: {why}", shown_path(file, cwd).display()),
         location: None,
-        help: Some(format!("remove {LOCK} to have it written again")),
+        help: Some(format!("remove {LOCKFILE} to have it written again")),
     }
 }
 
@@ -216,7 +232,7 @@ mod tests {
             commit: "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into(),
             path: path.map(str::to_owned),
         };
-        let package = |name: &str, dependencies: &[&str], source| Locked {
+        let package = |name: &str, dependencies: &[&str], source| LockedPackage {
             name: name.into(),
             version: "1.0.0".into(),
             dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
@@ -256,28 +272,37 @@ mod tests {
             text.ends_with("name = \"e\"\nversion = \"1.0.0\"\npath = \"../e\"\n"),
             "{text}"
         );
-        std::fs::write(dir.path().join(LOCK), &text).unwrap();
+        std::fs::write(dir.path().join(LOCKFILE), &text).unwrap();
         let (back, back_text) = read(dir.path(), dir.path()).unwrap().unwrap();
         assert_eq!((back, back_text), (lock(), text));
         assert_eq!(read(&dir.path().join("none"), dir.path()).unwrap(), None);
     }
 
-    /// A lock cuno cannot read is an error with the spec's help.
+    /// A lock cuno cannot read is an error with the spec's help; one a
+    /// newer cuno wrote says so, and does not say to remove it.
     ///
-    /// Mutation: accept another `version`, a lock that is not TOML, a `git`
-    /// without its `commit`, or a `commit` that is not a full hash; this test
-    /// fails.
+    /// Mutation: accept another `version`, a lock that is not TOML, a key
+    /// cuno does not know, a `git` without its `commit`, a `commit` of
+    /// another length or not hexadecimal, or two references; or treat a
+    /// newer lock as a broken one; this test fails.
     #[test]
     fn a_lock_cuno_cannot_read_is_an_error() {
+        let full = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let package =
+            |rest: &str| format!("version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\n{rest}");
         for text in [
-            "version = 2\n",
-            "not toml",
-            "version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\ngit = \"x\"\n",
-            "version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\ngit = \"x\"\ncommit = \"HEAD~1\"\n",
-            "version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\ngit = \"x\"\ncommit = \"c\"\ntag = \"t\"\nrev = \"r\"\n",
+            "version = 0\n".to_owned(),
+            "not toml".to_owned(),
+            package("features = []\n"),
+            package("git = \"x\"\n"),
+            package(&format!("git = \"x\"\ncommit = \"{}\"\n", &full[..39])),
+            package(&format!("git = \"x\"\ncommit = \"{}g\"\n", &full[..39])),
+            package(&format!(
+                "git = \"x\"\ncommit = \"{full}\"\ntag = \"t\"\nrev = \"r\"\n"
+            )),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join(LOCK), text).unwrap();
+            std::fs::write(dir.path().join(LOCKFILE), &text).unwrap();
             let error = read(dir.path(), dir.path()).unwrap_err();
             assert!(
                 error.message.starts_with("cannot read Cuno.lock: "),
@@ -289,5 +314,15 @@ mod tests {
                 Some("remove Cuno.lock to have it written again")
             );
         }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(LOCKFILE), "version = 2\n").unwrap();
+        let error = read(dir.path(), dir.path()).unwrap_err();
+        assert_eq!(
+            (error.message.as_str(), error.help.as_deref()),
+            (
+                "Cuno.lock was written by a newer cuno (version 2 of the format)",
+                Some("update cuno with cuno self update")
+            )
+        );
     }
 }

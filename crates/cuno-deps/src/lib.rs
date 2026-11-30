@@ -22,17 +22,17 @@ use cuno_toolchain::Runner;
 
 pub use cache::Network;
 pub use git::GIT_TIMEOUT;
-pub use lock::LOCK;
+pub use lock::LOCKFILE;
 
 use cache::{Cache, Wanted};
-use lock::{Lock, Locked, LockedSource};
+use lock::{Lock, LockedPackage, LockedSource};
 
 /// What resolving may do to `Cuno.lock` (`docs/en/specs/dependencies.md`,
 /// "When sources are fetched and what is used").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockMode {
     /// Write it when the graph differs from it.
-    Update,
+    Write,
     /// `--locked`: a graph that differs from it is an error.
     Locked,
     /// `cuno doctor`: read it, never write it.
@@ -40,7 +40,7 @@ pub enum LockMode {
 }
 
 /// How to resolve.
-pub struct Options<'a> {
+pub struct ResolveOptions<'a> {
     /// How the host compares file names, which decides whether two paths
     /// are one package.
     pub case: NameCase,
@@ -69,7 +69,7 @@ pub struct Options<'a> {
 /// package that changed in it.
 pub fn resolve(
     root: ResolvedPackage,
-    options: &Options<'_>,
+    options: &ResolveOptions<'_>,
     shell: &mut Shell,
 ) -> Result<Loaded<ResolvedPackage>, ConfigError> {
     let old = lock::read(root.root(), options.cwd)?;
@@ -108,28 +108,26 @@ fn write_lock(
     root: &ResolvedPackage,
     old: Option<(Lock, String)>,
     new: Lock,
-    options: &Options<'_>,
+    options: &ResolveOptions<'_>,
     shell: &mut Shell,
 ) -> Result<(), ConfigError> {
-    let text = new.render();
-    let (old, old_text) = match old {
-        Some((lock, text)) => (lock, Some(text)),
-        None => (Lock::default(), None),
-    };
-    let unchanged = match &old_text {
-        Some(old_text) => *old_text == text,
+    // Compared as packages, not as text: a lock git checked out with other
+    // line endings is the same lock.
+    let unchanged = match &old {
+        Some((lock, _)) => *lock == new,
         None => root.manifest.dependencies.is_empty(),
     };
     if unchanged {
         return Ok(());
     }
+    let old = old.map(|(lock, _)| lock).unwrap_or_default();
     match options.lock {
         LockMode::ReadOnly => return Ok(()),
-        LockMode::Locked => return Err(needs_update(LOCK)),
-        LockMode::Update => {}
+        LockMode::Locked => return Err(needs_update(&changes(&old, &new))),
+        LockMode::Write => {}
     }
-    let file = root.root().join(LOCK);
-    std::fs::write(&file, &text).map_err(|e| ConfigError {
+    let file = root.root().join(LOCKFILE);
+    std::fs::write(&file, new.render()).map_err(|e| ConfigError {
         message: format!(
             "cannot write {}: {e}",
             shown_path(&file, options.cwd).display()
@@ -150,17 +148,38 @@ fn write_lock(
     Ok(())
 }
 
-/// The error for a `Cuno.lock` that would change under `--locked`.
+/// What differs between `old` and `new`, as `--locked`'s error says it:
+/// each package added, changed or removed.
+fn changes(old: &Lock, new: &Lock) -> String {
+    let mut said: Vec<String> = Vec::new();
+    for package in &new.packages {
+        match old.get(&package.name) {
+            None => said.push(format!("`{}` is new", package.name)),
+            Some(was) if was != package => said.push(format!("`{}` changed", package.name)),
+            Some(_) => {}
+        }
+    }
+    for package in &old.packages {
+        if new.get(&package.name).is_none() {
+            said.push(format!("`{}` was removed", package.name));
+        }
+    }
+    said.join(", ")
+}
+
+/// The error for a `Cuno.lock` that would change under `--locked`, saying
+/// `why`: what would change in it.
 fn needs_update(why: &str) -> ConfigError {
     ConfigError {
-        message: format!("{LOCK} needs to be updated ({why}), but --locked was given"),
+        message: format!("{LOCKFILE} needs to be updated ({why}), but --locked was given"),
         location: None,
         help: Some("run the command without --locked to update it".to_owned()),
     }
 }
 
 /// Where a resolved package comes from: as `Cuno.lock` records it, and the
-/// directory of the fetched source it is in, if any.
+/// directory of the fetched source it is in. `fetched` is set exactly when
+/// `source` is a fetched one.
 #[derive(Clone)]
 struct Origin {
     source: LockedSource,
@@ -171,9 +190,10 @@ struct Origin {
 struct Done {
     package: Arc<ResolvedPackage>,
     /// The package that first depended on it.
-    first: String,
-    /// Where it comes from, as an error names it.
-    shown: String,
+    first_dependent: String,
+    /// Its source as that package wrote it: another package must write the
+    /// same (`dependencies.md`, "Resolution").
+    written: DependencySource,
     origin: Origin,
 }
 
@@ -182,7 +202,7 @@ struct Resolver<'a> {
     root_name: String,
     root_dir: PathBuf,
     root_manifest: Manifest,
-    options: &'a Options<'a>,
+    options: &'a ResolveOptions<'a>,
     cache: Cache<'a>,
     /// The lock read before resolving.
     old: Option<&'a Lock>,
@@ -228,30 +248,48 @@ impl Resolver<'_> {
                     "remove one of these dependencies",
                 ));
             }
-            let (dir, own_origin, shown) = self.locate(&entry, origin, shell)?;
-            if self.same_place(&dir, &self.root_dir) {
-                return Err(entry.error(
-                    format!("points at {}, the package being built", entry.shown),
-                    "a package cannot depend on itself",
-                ));
-            }
+            // A package found before is the same one only if it is written
+            // the same: a Git source by the same URL and reference, a path
+            // by the same directory. Decided before anything is fetched, so
+            // that it is fetched once.
             if let Some(known) = self.done.get(name) {
-                if !self.same_place(known.package.root(), &dir) {
+                let same = match (&known.written, &dependency.source) {
+                    (DependencySource::Path(a), DependencySource::Path(b)) => self.same_place(a, b),
+                    (
+                        DependencySource::Git { url, reference },
+                        DependencySource::Git {
+                            url: other_url,
+                            reference: other_reference,
+                        },
+                    ) => url == other_url && reference == other_reference,
+                    (DependencySource::Path(_), DependencySource::Git { .. })
+                    | (DependencySource::Git { .. }, DependencySource::Path(_)) => false,
+                };
+                if !same {
                     return Err(error(
                         Some(&dependency.location),
                         format!(
-                            "two different `{name}` are needed: {} needs {}, {dependent} needs {shown}",
-                            known.first, known.shown
+                            "two different `{name}` are needed: {} needs {}, {dependent} needs {}",
+                            known.first_dependent,
+                            written(&known.written, self.options.cwd),
+                            written(&dependency.source, self.options.cwd)
                         ),
                         format!(
-                            "make {} and {dependent} depend on the same `{name}`",
-                            known.first
+                            "make {} and {dependent} depend on the same `{name}`, written the same way",
+                            known.first_dependent
                         ),
                     ));
                 }
                 entry.check_version(&known.package)?;
                 out.push(Arc::clone(&known.package));
                 continue;
+            }
+            let (dir, own_origin) = self.locate(&entry, origin, shell)?;
+            if self.same_place(&dir, &self.root_dir) {
+                return Err(entry.error(
+                    format!("points at {}, the package being built", entry.shown),
+                    "a package cannot depend on itself",
+                ));
             }
             // Names that become one macro or one directory on Windows
             // cannot meet in one build (`dependencies.md`, "Resolution"):
@@ -303,8 +341,8 @@ impl Resolver<'_> {
                 name.clone(),
                 Done {
                     package: Arc::clone(&resolved),
-                    first: dependent.clone(),
-                    shown,
+                    first_dependent: dependent.clone(),
+                    written: dependency.source.clone(),
                     origin: own_origin,
                 },
             );
@@ -313,9 +351,8 @@ impl Resolver<'_> {
         Ok(out)
     }
 
-    /// The directory of `entry`, a dependency of a package from `origin`;
-    /// where it comes from, as `Cuno.lock` records it; and its source as an
-    /// error shows it. A Git source written as `Cuno.lock` records it is
+    /// The directory of `entry`, a dependency of a package from `origin`,
+    /// and where it comes from, as `Cuno.lock` records it. A Git source written as `Cuno.lock` records it is
     /// used at the recorded commit, and fetched only when the cache lacks
     /// it; any other is resolved anew.
     fn locate(
@@ -323,7 +360,7 @@ impl Resolver<'_> {
         entry: &Entry<'_>,
         origin: &Origin,
         shell: &mut Shell,
-    ) -> Result<(PathBuf, Origin, String), ConfigError> {
+    ) -> Result<(PathBuf, Origin), ConfigError> {
         match &entry.dependency.source {
             DependencySource::Path(path) => {
                 // A path inside a fetched source stays inside it
@@ -334,16 +371,20 @@ impl Resolver<'_> {
                         source: LockedSource::Path(relative),
                         fetched: None,
                     };
-                    return Ok((path.clone(), origin, format!("path {}", entry.shown)));
+                    return Ok((path.clone(), origin));
                 };
-                let LockedSource::Git {
-                    url,
-                    reference,
-                    commit,
-                    ..
-                } = &origin.source
-                else {
-                    unreachable!("only a Git source is fetched");
+                // A match, so a new fetched source has to say how a path
+                // inside it is recorded.
+                let (url, reference, commit) = match &origin.source {
+                    LockedSource::Git {
+                        url,
+                        reference,
+                        commit,
+                        ..
+                    } => (url, reference, commit),
+                    LockedSource::Root | LockedSource::Path(_) => {
+                        unreachable!("only a fetched source has a fetched directory")
+                    }
                 };
                 let Some(inside) = cuno_core::paths::relative(path, fetched, self.options.case)
                 else {
@@ -365,7 +406,7 @@ impl Resolver<'_> {
                     },
                     fetched: Some(fetched.clone()),
                 };
-                Ok((path.clone(), origin, format!("path {inside} in {url}")))
+                Ok((path.clone(), origin))
             }
             DependencySource::Git { url, reference } => {
                 let wanted = Wanted {
@@ -395,7 +436,6 @@ impl Resolver<'_> {
                     None => self.cache.resolve(&wanted, reference, shell)?,
                 };
                 let dir = self.cache.checkout(&wanted, &commit, shell)?;
-                let shown = format!("git {url} (commit {})", &commit[..12]);
                 let origin = Origin {
                     source: LockedSource::Git {
                         url: url.clone(),
@@ -405,7 +445,7 @@ impl Resolver<'_> {
                     },
                     fetched: Some(dir.clone()),
                 };
-                Ok((dir, origin, shown))
+                Ok((dir, origin))
             }
         }
     }
@@ -413,7 +453,7 @@ impl Resolver<'_> {
     /// The lock of the graph resolved: the root and every package found,
     /// in name order.
     fn lock(&self, root: &ResolvedPackage) -> Lock {
-        let locked = |package: &ResolvedPackage, source: LockedSource| Locked {
+        let locked = |package: &ResolvedPackage, source: LockedSource| LockedPackage {
             name: package.manifest.package.name.clone(),
             version: package.manifest.package.version.to_string(),
             dependencies: package.manifest.dependencies.keys().cloned().collect(),
@@ -602,6 +642,18 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     }
 }
 
+/// `source` as an error shows it: `path <directory>`, or `git <URL>` with
+/// the `tag`, `rev` or `branch` written.
+fn written(source: &DependencySource, cwd: &Path) -> String {
+    match source {
+        DependencySource::Path(path) => format!("path {}", shown_dir(path, cwd)),
+        DependencySource::Git { url, reference } => match reference.written() {
+            Some((key, value)) => format!("git {url} ({key} `{value}`)"),
+            None => format!("git {url}"),
+        },
+    }
+}
+
 /// `path` as shown from `cwd`: `.` for `cwd` itself, which [`shown_path`]
 /// writes empty.
 fn shown_dir(path: &Path, cwd: &Path) -> String {
@@ -741,7 +793,7 @@ mod tests {
             dir,
             case,
             Network::Online,
-            LockMode::Update,
+            LockMode::Write,
         )
         .0
     }
@@ -757,7 +809,7 @@ mod tests {
         let env = Env::from_process();
         let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
         let home = dir.join("home");
-        let options = Options {
+        let options = ResolveOptions {
             case,
             os: Os::Windows,
             cwd: dir,
