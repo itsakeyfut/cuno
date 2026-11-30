@@ -15,9 +15,9 @@ use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
 use crate::{
-    CompilerName, Config, ConfigError, ConfigWarning, Loaded, Location, Manifest, OptLevel, Os,
-    Profile, Project, Runtime, Tool, Warnings, find_project, load_config, load_manifest,
-    resolve_path, shown_path,
+    BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Loaded, Location, Manifest,
+    OptLevel, Os, Profile, Project, Runtime, Tool, Warnings, find_project, load_config,
+    load_manifest, resolve_path, shown_path,
 };
 
 /// What the binary gathers from the process for [`resolve`].
@@ -457,7 +457,85 @@ fn check_output_dir(
     })
 }
 
+/// The C runtime when no layer sets `runtime` (`manifest.md`, "`[build]`").
+const DEFAULT_RUNTIME: Runtime = Runtime::Dynamic;
+/// Whether exceptions are on when no layer sets `exceptions`.
+const DEFAULT_EXCEPTIONS: bool = true;
+/// Whether RTTI is on when no layer sets `rtti`.
+const DEFAULT_RTTI: bool = true;
+
 impl Manifest {
+    /// This manifest, a dependency's, as its build uses it within the build
+    /// of `root` for `os` (`dependencies.md`, "Building together with
+    /// dependencies"): the root's profiles, and the root's `runtime`,
+    /// `exceptions` and `rtti` in every layer. Also returns a warning for
+    /// each of those values of its own that differs from the root's in a
+    /// layer the build uses, and for each profile it has.
+    pub fn as_dependency_of(mut self, root: &Manifest, os: Os) -> (Manifest, Vec<String>) {
+        let name = &self.package.name;
+        let root_name = &root.package.name;
+        let (own, roots) = (Compatibility::of(&self, os), Compatibility::of(root, os));
+        let mut warnings = Vec::new();
+        // The root's value where it sets none is the default.
+        let runtime = roots.runtime.unwrap_or(DEFAULT_RUNTIME);
+        if let Some(v) = own.runtime
+            && v != runtime
+        {
+            warnings.push(format!(
+                "{name} sets `runtime = \"{}\"`, which the build of {root_name} overrides with \"{}\"",
+                v.as_str(),
+                runtime.as_str()
+            ));
+        }
+        for (key, own, root, default) in [
+            (
+                "exceptions",
+                own.exceptions,
+                roots.exceptions,
+                DEFAULT_EXCEPTIONS,
+            ),
+            ("rtti", own.rtti, roots.rtti, DEFAULT_RTTI),
+        ] {
+            let root = root.unwrap_or(default);
+            if let Some(v) = own
+                && v != root
+            {
+                warnings.push(format!(
+                    "{name} sets `{key} = {v}`, which the build of {root_name} overrides with {root}"
+                ));
+            }
+        }
+        // A `[profile.<name>.build]` is recorded with its `[profile.<name>]`.
+        for profile in self.profiles.keys() {
+            warnings.push(format!(
+                "{name} has [profile.{}], which a dependency's build does not use",
+                profile.as_str()
+            ));
+        }
+
+        self.build = with_root(std::mem::take(&mut self.build), Some(&root.build));
+        let oses: std::collections::BTreeSet<Os> = self
+            .platform
+            .keys()
+            .chain(root.platform.keys())
+            .copied()
+            .collect();
+        for os in oses {
+            let own = self.platform.remove(&os).unwrap_or_default();
+            self.platform
+                .insert(os, with_root(own, root.platform.get(&os)));
+        }
+        // The root's profiles, and of its profile build tables only what
+        // decides binary compatibility.
+        self.profiles = root.profiles.clone();
+        self.profile_build = root
+            .profile_build
+            .iter()
+            .map(|(profile, table)| (*profile, with_root(BuildTable::default(), Some(table))))
+            .collect();
+        (self, warnings)
+    }
+
     /// `[build]`, then `[platform.<os>.build]`, `[build.<compiler>]` and
     /// `[profile.<profile>.build]`: lists appended, single values overridden
     /// (`manifest.md`, "Settings layering"), then the defaults.
@@ -476,9 +554,9 @@ impl Manifest {
             lib_dirs: Vec::new(),
             link_flags: Vec::new(),
             flags: Vec::new(),
-            runtime: Runtime::Dynamic,
-            exceptions: true,
-            rtti: true,
+            runtime: DEFAULT_RUNTIME,
+            exceptions: DEFAULT_EXCEPTIONS,
+            rtti: DEFAULT_RTTI,
         };
         let layers = [
             Some(&self.build),
@@ -546,6 +624,60 @@ impl Manifest {
             debug_assertions: table.debug_assertions.unwrap_or(default.debug_assertions),
             lto: table.lto.unwrap_or(default.lto),
         }
+    }
+}
+
+/// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
+/// build for one OS uses outside a profile: `[build]`, then
+/// `[platform.<OS>.build]`, as [`Manifest::build_settings`] layers them.
+struct Compatibility {
+    runtime: Option<Runtime>,
+    exceptions: Option<bool>,
+    rtti: Option<bool>,
+}
+
+impl Compatibility {
+    fn of(manifest: &Manifest, os: Os) -> Compatibility {
+        let platform = manifest.platform.get(&os);
+        let build = &manifest.build;
+        Compatibility {
+            runtime: platform.and_then(|t| t.runtime).or(build.runtime),
+            exceptions: platform.and_then(|t| t.exceptions).or(build.exceptions),
+            rtti: platform.and_then(|t| t.rtti).or(build.rtti),
+        }
+    }
+}
+
+/// `own`, a layer of a dependency's, with the keys that decide binary
+/// compatibility taken from `root`, the root's same layer. Every field is
+/// named, so a key added to `[build]` does not compile until it is placed
+/// on one side or the other.
+fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
+    let BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime: _,
+        exceptions: _,
+        rtti: _,
+    } = own;
+    let empty = BuildTable::default();
+    let root = root.unwrap_or(&empty);
+    BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime: root.runtime,
+        exceptions: root.exceptions,
+        rtti: root.rtti,
     }
 }
 
