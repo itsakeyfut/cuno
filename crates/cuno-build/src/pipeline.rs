@@ -520,8 +520,8 @@ fn plan_dependency(
         request.target_dir,
         request.host,
     )?;
-    // Its executables are not built (`dependencies.md`, "How a
-    // dependency's Cuno.toml is read").
+    // Its executables are not built (`dependencies.md`, "Writing
+    // `[dependencies]`").
     sources.bins.clear();
     let compile = |lang: Lang, purpose: Purpose| {
         compile_settings(

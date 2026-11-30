@@ -529,9 +529,9 @@ pub fn steps(
 }
 
 /// Whether `dependency`'s `[toolchain.version]` accepts `selected`, the
-/// compiler the root selected (`docs/en/specs/dependencies.md`, "How a
-/// dependency's Cuno.toml is read"): its constraint does not choose the
-/// compiler, which is the root's to choose.
+/// compiler the root selected (`docs/en/specs/dependencies.md`, "Writing
+/// `[dependencies]`"): its constraint does not choose the compiler, which
+/// is the root's to choose.
 fn dependency_accepts(
     dependency: &ResolvedPackage,
     selected: &Selected,
