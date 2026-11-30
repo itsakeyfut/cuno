@@ -16,8 +16,8 @@ use std::sync::Arc;
 use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
-    BuildTable, ConfigError, ConfigWarning, Dependency, DependencySource, Location, MANIFEST,
-    Manifest, Os, Project, ResolvedPackage, Runtime, load_manifest, shown_path,
+    ConfigError, ConfigWarning, Dependency, DependencySource, Location, MANIFEST, Manifest, Os,
+    Project, ResolvedPackage, load_manifest, shown_path,
 };
 use cuno_toolchain::Runner;
 
@@ -781,78 +781,11 @@ impl Resolver<'_> {
         Place::of(a, self.options.case).same(&Place::of(b, self.options.case))
     }
 
-    /// A dependency's `manifest` as its build uses it: the root's profiles
-    /// and its `runtime`, `exceptions` and `rtti` in every layer, with a
-    /// warning for each value of the dependency's that differs from the
-    /// root's in a layer the build uses, and for each profile it has
-    /// (`dependencies.md`, "Building together with dependencies").
-    fn as_dependency(&mut self, mut manifest: Manifest) -> Manifest {
-        let name = manifest.package.name.clone();
-        let root = &self.root_manifest;
-        let (own, roots) = (
-            Compatibility::of(&manifest, self.options.os),
-            Compatibility::of(root, self.options.os),
-        );
-        let mut overridden = Vec::new();
-        // The root's value where it sets none is the default.
-        let runtime = roots.runtime.unwrap_or(Runtime::Dynamic);
-        if let Some(v) = own.runtime
-            && v != runtime
-        {
-            overridden.push(format!(
-                "`runtime = \"{}\"`, which the build of {} overrides with \"{}\"",
-                v.as_str(),
-                self.root_name,
-                runtime.as_str()
-            ));
-        }
-        for (key, own, root) in [
-            ("exceptions", own.exceptions, roots.exceptions),
-            ("rtti", own.rtti, roots.rtti),
-        ] {
-            let root = root.unwrap_or(true);
-            if let Some(v) = own
-                && v != root
-            {
-                overridden.push(format!(
-                    "`{key} = {v}`, which the build of {} overrides with {root}",
-                    self.root_name
-                ));
-            }
-        }
-        for setting in overridden {
-            self.warnings
-                .push(warning(format!("{name} sets {setting}")));
-        }
-        // A `[profile.<name>.build]` is recorded with its `[profile.<name>]`.
-        for profile in manifest.profiles.keys() {
-            self.warnings.push(warning(format!(
-                "{name} has [profile.{}], which a dependency's build does not use",
-                profile.as_str()
-            )));
-        }
-
-        manifest.build = with_root(std::mem::take(&mut manifest.build), Some(&root.build));
-        let oses: BTreeSet<Os> = manifest
-            .platform
-            .keys()
-            .chain(root.platform.keys())
-            .copied()
-            .collect();
-        for os in oses {
-            let own = manifest.platform.remove(&os).unwrap_or_default();
-            manifest
-                .platform
-                .insert(os, with_root(own, root.platform.get(&os)));
-        }
-        // The root's profiles, and of its profile build tables only what
-        // decides binary compatibility.
-        manifest.profiles = root.profiles.clone();
-        manifest.profile_build = root
-            .profile_build
-            .iter()
-            .map(|(profile, table)| (*profile, with_root(BuildTable::default(), Some(table))))
-            .collect();
+    /// A dependency's `manifest` as its build uses it, with its warnings
+    /// kept (`Manifest::as_dependency_of`).
+    fn as_dependency(&mut self, manifest: Manifest) -> Manifest {
+        let (manifest, warnings) = manifest.as_dependency_of(&self.root_manifest, self.options.os);
+        self.warnings.extend(warnings.into_iter().map(warning));
         manifest
     }
 }
@@ -892,60 +825,6 @@ impl Entry<'_> {
             )),
             _ => Ok(()),
         }
-    }
-}
-
-/// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
-/// build for one OS uses outside a profile: `[build]`, then
-/// `[platform.<OS>.build]`.
-struct Compatibility {
-    runtime: Option<Runtime>,
-    exceptions: Option<bool>,
-    rtti: Option<bool>,
-}
-
-impl Compatibility {
-    fn of(manifest: &Manifest, os: Os) -> Compatibility {
-        let platform = manifest.platform.get(&os);
-        let build = &manifest.build;
-        Compatibility {
-            runtime: platform.and_then(|t| t.runtime).or(build.runtime),
-            exceptions: platform.and_then(|t| t.exceptions).or(build.exceptions),
-            rtti: platform.and_then(|t| t.rtti).or(build.rtti),
-        }
-    }
-}
-
-/// `own`, a layer of a dependency's, with the keys that decide binary
-/// compatibility taken from `root`, the root's same layer. Every field is
-/// named, so a key added to `[build]` does not compile until it is placed
-/// on one side or the other.
-fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
-    let BuildTable {
-        warnings,
-        warnings_as_errors,
-        defines,
-        include_dirs,
-        links,
-        lib_dirs,
-        link_flags,
-        runtime: _,
-        exceptions: _,
-        rtti: _,
-    } = own;
-    let empty = BuildTable::default();
-    let root = root.unwrap_or(&empty);
-    BuildTable {
-        warnings,
-        warnings_as_errors,
-        defines,
-        include_dirs,
-        links,
-        lib_dirs,
-        link_flags,
-        runtime: root.runtime,
-        exceptions: root.exceptions,
-        rtti: root.rtti,
     }
 }
 
@@ -1471,7 +1350,7 @@ mod tests {
         ]);
         let loaded = resolve_app(dir.path()).unwrap();
         let fmt = &loaded.root.dependencies[0].manifest;
-        assert_eq!(fmt.build.runtime, Some(Runtime::Static));
+        assert_eq!(fmt.build.runtime, Some(cuno_manifest::Runtime::Static));
         assert_eq!(fmt.build.exceptions, None);
         assert_eq!(fmt.build.defines, Some(vec!["FMT_OWN".to_owned()]));
         let windows = &fmt.platform[&Os::Windows];

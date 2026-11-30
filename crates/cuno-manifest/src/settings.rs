@@ -5,7 +5,7 @@
 //! command line, environment, `.cuno/config.toml`, `Cuno.toml`, the
 //! user-level `config.toml`, defaults.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
@@ -15,9 +15,9 @@ use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
 use crate::{
-    CompilerName, Config, ConfigError, ConfigWarning, Loaded, Location, Manifest, OptLevel, Os,
-    Profile, Project, Runtime, Tool, Warnings, find_project, load_config, load_manifest,
-    resolve_path, shown_path,
+    BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Loaded, Location, Manifest,
+    OptLevel, Os, Profile, Project, Runtime, Tool, Warnings, find_project, load_config,
+    load_manifest, resolve_path, shown_path,
 };
 
 /// What the binary gathers from the process for [`resolve`].
@@ -457,7 +457,114 @@ fn check_output_dir(
     })
 }
 
+/// The value of each of these when no layer sets it (`manifest.md`,
+/// "`[build]`"): the C runtime, whether exceptions are on, whether RTTI is.
+const DEFAULT_RUNTIME: Runtime = Runtime::Dynamic;
+const DEFAULT_EXCEPTIONS: bool = true;
+const DEFAULT_RTTI: bool = true;
+
 impl Manifest {
+    /// This manifest, a dependency's, as its build uses it within the build
+    /// of `root` for `os`, the OS the build targets (`dependencies.md`,
+    /// "Building together with dependencies"): the root's profiles, and the
+    /// root's `runtime`, `exceptions` and `rtti` in every layer. Also
+    /// returns, as the spec words them, a warning for each of those values
+    /// of its own that differs from the root's in a layer the build uses,
+    /// and for each profile it has.
+    pub fn as_dependency_of(mut self, root: &Manifest, os: Os) -> (Manifest, Vec<String>) {
+        // Every field named, so that a field added to `Manifest` does not
+        // compile until it says whether a dependency's build takes it as
+        // written or from the root: one that holds build settings and passed
+        // through would let a dependency choose its own C runtime unseen.
+        let Manifest {
+            // As written: what the package is, and what it builds.
+            package: _,
+            bins: _,
+            dependencies: _,
+            lib: _,
+            test: _,
+            fmt: _,
+            lint: _,
+            // As written: the dependency's own compiler choice and
+            // conditions, which selection reads, and its own output
+            // directory, which a dependency's build does not use.
+            compiler: _,
+            constraints: _,
+            target_dir: _,
+            // Its own flags (`dependencies.md`, "Building together with
+            // dependencies").
+            compiler_flags: _,
+            // Taken from the root below.
+            build: _,
+            platform: _,
+            profile_build: _,
+            profiles: _,
+        } = &self;
+        let name = &self.package.name;
+        let root_name = &root.package.name;
+        let (own, roots) = (Compatibility::of(&self, os), Compatibility::of(root, os));
+        let mut warnings = Vec::new();
+        // Each compared with the root's value, or the default where the
+        // root sets none.
+        let runtime = roots.runtime.unwrap_or(DEFAULT_RUNTIME);
+        if let Some(v) = own.runtime
+            && v != runtime
+        {
+            warnings.push(format!(
+                "{name} sets `runtime = \"{}\"`, which the build of {root_name} overrides with \"{}\"",
+                v.as_str(),
+                runtime.as_str()
+            ));
+        }
+        for (key, own, root, default) in [
+            (
+                "exceptions",
+                own.exceptions,
+                roots.exceptions,
+                DEFAULT_EXCEPTIONS,
+            ),
+            ("rtti", own.rtti, roots.rtti, DEFAULT_RTTI),
+        ] {
+            let root = root.unwrap_or(default);
+            if let Some(v) = own
+                && v != root
+            {
+                warnings.push(format!(
+                    "{name} sets `{key} = {v}`, which the build of {root_name} overrides with {root}"
+                ));
+            }
+        }
+        // A `[profile.<name>.build]` is recorded with its `[profile.<name>]`.
+        for profile in self.profiles.keys() {
+            warnings.push(format!(
+                "{name} has [profile.{}], which a dependency's build does not use",
+                profile.as_str()
+            ));
+        }
+
+        self.build = with_root(std::mem::take(&mut self.build), Some(&root.build));
+        let oses: BTreeSet<Os> = self
+            .platform
+            .keys()
+            .chain(root.platform.keys())
+            .copied()
+            .collect();
+        for os in oses {
+            let own = self.platform.remove(&os).unwrap_or_default();
+            self.platform
+                .insert(os, with_root(own, root.platform.get(&os)));
+        }
+        // The root's profiles, and of its profile build tables only what
+        // decides binary compatibility.
+        self.profiles = root.profiles.clone();
+        self.profile_build = root
+            .profile_build
+            .iter()
+            .map(|(profile, table)| (*profile, with_root(BuildTable::default(), Some(table))))
+            .collect();
+        (self, warnings)
+    }
+
     /// `[build]`, then `[platform.<os>.build]`, `[build.<compiler>]` and
     /// `[profile.<profile>.build]`: lists appended, single values overridden
     /// (`manifest.md`, "Settings layering"), then the defaults.
@@ -476,9 +583,9 @@ impl Manifest {
             lib_dirs: Vec::new(),
             link_flags: Vec::new(),
             flags: Vec::new(),
-            runtime: Runtime::Dynamic,
-            exceptions: true,
-            rtti: true,
+            runtime: DEFAULT_RUNTIME,
+            exceptions: DEFAULT_EXCEPTIONS,
+            rtti: DEFAULT_RTTI,
         };
         let layers = [
             Some(&self.build),
@@ -546,6 +653,62 @@ impl Manifest {
             debug_assertions: table.debug_assertions.unwrap_or(default.debug_assertions),
             lto: table.lto.unwrap_or(default.lto),
         }
+    }
+}
+
+/// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
+/// build for one OS uses outside a profile: `[build]`, then
+/// `[platform.<OS>.build]`, as [`Manifest::build_settings`] layers them.
+/// `[build.<compiler>]` holds only flags, and a dependency's profiles are
+/// not used, so neither is read here.
+struct Compatibility {
+    runtime: Option<Runtime>,
+    exceptions: Option<bool>,
+    rtti: Option<bool>,
+}
+
+impl Compatibility {
+    fn of(manifest: &Manifest, os: Os) -> Compatibility {
+        let platform = manifest.platform.get(&os);
+        let build = &manifest.build;
+        Compatibility {
+            runtime: platform.and_then(|t| t.runtime).or(build.runtime),
+            exceptions: platform.and_then(|t| t.exceptions).or(build.exceptions),
+            rtti: platform.and_then(|t| t.rtti).or(build.rtti),
+        }
+    }
+}
+
+/// `own`, a layer of a dependency's, with the keys that decide binary
+/// compatibility taken from `root`, the root's same layer. Every field is
+/// named, so a key added to `[build]` does not compile until it is placed
+/// on one side or the other.
+fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
+    let BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime: _,
+        exceptions: _,
+        rtti: _,
+    } = own;
+    let empty = BuildTable::default();
+    let root = root.unwrap_or(&empty);
+    BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime: root.runtime,
+        exceptions: root.exceptions,
+        rtti: root.rtti,
     }
 }
 
@@ -845,6 +1008,58 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.help.unwrap().contains("CUNO_HOME"));
+    }
+
+    fn manifest(name: &str, rest: &str) -> Manifest {
+        let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{rest}");
+        crate::parse_manifest(&text, Path::new("Cuno.toml"), Path::new("r"))
+            .unwrap()
+            .value
+    }
+
+    /// A dependency's `runtime`, `exceptions` and `rtti` are compared with
+    /// the root's, or the defaults where the root sets none, in the layers
+    /// a build for the OS it targets uses, `[platform.<os>.build]` over
+    /// `[build]`; the root's values are put in every layer, a platform layer
+    /// only the root has included.
+    ///
+    /// Mutation: compare in another OS's layers, take `[build]` over the
+    /// platform layer for any of the three, change a default, or leave out
+    /// a platform layer only the root has; this test fails.
+    #[test]
+    fn a_dependency_s_build_takes_the_root_s_compatibility() {
+        let root = manifest(
+            "app",
+            "[build]\nexceptions = false\n[platform.linux.build]\nrtti = false\n",
+        );
+        let dep = manifest(
+            "dep",
+            "[build]\nexceptions = true\nrtti = false\nruntime = \"static\"\n\
+             [platform.windows.build]\nexceptions = false\nrtti = true\nruntime = \"dynamic\"\n",
+        );
+
+        let (windows, said) = dep.clone().as_dependency_of(&root, Os::Windows);
+        assert_eq!(said, Vec::<String>::new());
+        let (_, said) = dep.clone().as_dependency_of(&root, Os::Linux);
+        assert_eq!(
+            said,
+            [
+                "dep sets `runtime = \"static\"`, which the build of app overrides with \"dynamic\"",
+                "dep sets `exceptions = true`, which the build of app overrides with false",
+            ]
+        );
+        let (_, said) =
+            manifest("dep", "[build]\nrtti = false\n").as_dependency_of(&root, Os::Macos);
+        assert_eq!(
+            said,
+            ["dep sets `rtti = false`, which the build of app overrides with true"]
+        );
+
+        assert_eq!(windows.build.exceptions, Some(false));
+        assert_eq!(windows.build.runtime, None);
+        assert_eq!(windows.platform[&Os::Windows].exceptions, None);
+        assert_eq!(windows.platform[&Os::Windows].runtime, None);
+        assert_eq!(windows.platform[&Os::Linux].rtti, Some(false));
     }
 
     fn layered() -> Manifest {
