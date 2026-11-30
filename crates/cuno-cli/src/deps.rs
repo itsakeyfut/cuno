@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use cuno_core::{CunoError, Env, Shell};
 use cuno_deps::{Forget, LockMode, LockedSource, Network, ResolveOptions, Resolved};
 use cuno_manifest::{
-    ConfigError, DependencySource, GitReference, MANIFEST, ResolvedPackage, Settings,
-    WrittenDependency,
+    ConfigError, DependencyKey, DependencySource, GitReference, MANIFEST, ResolvedPackage,
+    Settings, WrittenDependency,
 };
 use cuno_toolchain::HostOs;
 
@@ -225,7 +225,52 @@ pub(crate) fn add(
     }
     let settings = in_project(settings, cwd)?;
     let (package, file) = project(&settings);
-    let (source, mut keys) = match (added.git, added.url, added.path) {
+    // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
+    // fetched, each value by its key and named by its option
+    // (`docs/en/specs/commands.md`, "`cuno add`"). The manifest's parser
+    // lists `Cuno.toml`'s values the same way.
+    let reference = match &added.reference {
+        GitReference::Tag(tag) => Some((DependencyKey::Tag, "--tag", tag.as_str())),
+        GitReference::Rev(rev) => Some((DependencyKey::Rev, "--rev", rev.as_str())),
+        GitReference::Branch(branch) => Some((DependencyKey::Branch, "--branch", branch.as_str())),
+        GitReference::DefaultBranch => None,
+    };
+    let given = [
+        added
+            .git
+            .as_deref()
+            .map(|v| (DependencyKey::Git, "--git", v)),
+        reference,
+        added
+            .url
+            .as_deref()
+            .map(|v| (DependencyKey::Url, "--url", v)),
+    ];
+    for (key, option, value) in given.into_iter().flatten() {
+        if let Some(refusal) = cuno_manifest::dependency_value_refusal(key, value) {
+            return Err(boxed(ConfigError {
+                message: format!("{option} {}", refusal.said_of(value)),
+                location: None,
+                help: None,
+            }));
+        }
+    }
+    if let Some(text) = &added.version
+        && let Err(e) = cuno_manifest::version_requirement(text)
+    {
+        return Err(boxed(ConfigError {
+            message: format!("--version \"{text}\" is not a version requirement: {e}"),
+            location: None,
+            help: None,
+        }));
+    }
+    let path = match &added.path {
+        Some(path) => {
+            Some(crate::argument_path(path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?)
+        }
+        None => None,
+    };
+    let (source, mut keys) = match (added.git, added.url, path) {
         (Some(url), None, None) => {
             let mut keys = vec![("git", url.clone())];
             keys.extend(
@@ -245,7 +290,7 @@ pub(crate) fn add(
             vec![("url", url)],
         ),
         (None, None, Some(path)) => {
-            let path = cuno_core::paths::lexical(&cwd.join(path));
+            let path = cuno_core::paths::lexical(&path);
             let written = cuno_deps::relative_path(&path, package.root(), host.name_case());
             (DependencySource::Path(path), vec![("path", written)])
         }

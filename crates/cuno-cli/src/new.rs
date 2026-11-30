@@ -60,12 +60,9 @@ pub enum NewError {
         from_directory: bool,
     },
     /// A path that depends on the current drive on Windows (`/x`, `C:x`),
-    /// refused as every path the user writes is (`commands.md`, "`cuno
-    /// new <path>`").
-    DriveRelative {
-        /// The path as the user gave it.
-        path: PathBuf,
-    },
+    /// refused as every path argument is (`commands.md`, "`cuno new
+    /// <path>`").
+    DriveRelative(crate::DriveRelativePath),
     /// The destination is already there.
     Exists {
         /// The destination as the user gave it, which the message shows.
@@ -108,11 +105,7 @@ impl fmt::Display for NewError {
             NewError::NotALibraryName { name, why } => {
                 write!(f, "`{name}` cannot name a library: {why}")
             }
-            NewError::DriveRelative { path } => write!(
-                f,
-                "the path is `{}`, which depends on the current drive",
-                path.display()
-            ),
+            NewError::DriveRelative(error) => error.fmt(f),
             NewError::Exists { path } => write!(f, "`{}` already exists", path.display()),
             NewError::EditionMismatch { edition, lang } => write!(
                 f,
@@ -137,7 +130,8 @@ impl CunoError for NewError {
             | NewError::NotALibraryName { .. }
             | NewError::Exists { .. }
             | NewError::EditionMismatch { .. } => ExitClass::Usage,
-            NewError::Write { .. } | NewError::DriveRelative { .. } => ExitClass::Setup,
+            NewError::DriveRelative(error) => error.exit_class(),
+            NewError::Write { .. } => ExitClass::Setup,
         }
     }
 
@@ -167,9 +161,7 @@ impl CunoError for NewError {
             }
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
             NewError::NotALibraryName { .. } => Some("name the package with --name".to_owned()),
-            NewError::DriveRelative { .. } => Some(
-                "write an absolute path, or a path relative to the current directory".to_owned(),
-            ),
+            NewError::DriveRelative(error) => error.help(),
             NewError::Exists { .. } | NewError::Write { .. } => None,
         }
     }
@@ -441,21 +433,14 @@ fn library_files(name: &str, edition: Edition, ext: &str) -> Vec<(String, String
 /// The `.gitignore` of a package under Git.
 const GITIGNORE: &str = include_str!("../templates/gitignore");
 
-/// `path` as `cuno new` and `cuno init` were given it, resolved against
-/// `cwd` the way every path the user writes is (`cuno_manifest`'s
-/// `resolve_path`): a path that depends on the current drive is refused.
-fn destination(path: &Path, cwd: &Path) -> Result<PathBuf, NewError> {
-    cuno_manifest::resolve_path(path, cwd).map_err(|_| NewError::DriveRelative {
-        path: path.to_owned(),
-    })
-}
-
 /// Makes the package `args` describe, `args.path` taken from `cwd`. Every
 /// refusal comes before anything is written; a file that cannot be written
 /// half way stops it there, leaving what was made for the user to see.
 pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError> {
     // `..` resolved, so the directories above it are the ones it will be in.
-    let dir = cuno_core::paths::lexical(&destination(&args.path, cwd)?);
+    let dir = cuno_core::paths::lexical(
+        &crate::argument_path(&args.path, cwd).map_err(NewError::DriveRelative)?,
+    );
     let (name, from_directory) = match &args.name {
         Some(name) => (name.clone(), false),
         None => (
@@ -765,7 +750,8 @@ pub fn init(
     shell: &mut Shell,
 ) -> Result<(), Box<dyn CunoError>> {
     let boxed = |e: InitError| Box::new(e) as Box<dyn CunoError>;
-    let dir = destination(&args.path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
+    let dir =
+        crate::argument_path(&args.path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
     let dir = cuno_core::paths::lexical(&dir);
     match std::fs::metadata(&dir) {
         Err(_) => return Err(boxed(InitError::NoDirectory { path: args.path })),

@@ -23,7 +23,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use cuno_core::{ColorChoice, CunoError, Env, Shell, Verbosity};
+use cuno_core::{ColorChoice, CunoError, Env, ExitClass, Shell, Verbosity};
 use cuno_manifest::{CliSettings, ConfigError, Inputs, Settings};
 
 // So the binary, which may depend only on this crate and `cuno-core`, can
@@ -610,6 +610,41 @@ impl Default for Fetching {
             network: cuno_deps::Network::Online,
             lock: cuno_deps::LockMode::Write,
         }
+    }
+}
+
+/// `path` as a command's argument gave it (`cuno new`, `cuno init`, `cuno
+/// add --path`), resolved against `cwd` the way every path the user writes
+/// is (`cuno_manifest`'s `resolve_path`): a path that depends on the
+/// current drive is refused, with the same error wherever it was given.
+pub(crate) fn argument_path(path: &Path, cwd: &Path) -> Result<PathBuf, DriveRelativePath> {
+    cuno_manifest::resolve_path(path, cwd).map_err(|_| DriveRelativePath(path.to_owned()))
+}
+
+/// A path argument that depends on the current drive on Windows (`/x`,
+/// `C:x`): exit code 3 (`docs/en/specs/commands.md`, "`cuno new <path>`").
+#[derive(Debug)]
+pub(crate) struct DriveRelativePath(pub(crate) PathBuf);
+
+impl std::fmt::Display for DriveRelativePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the path is `{}`, which depends on the current drive",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for DriveRelativePath {}
+
+impl CunoError for DriveRelativePath {
+    fn exit_class(&self) -> ExitClass {
+        ExitClass::Setup
+    }
+
+    fn help(&self) -> Option<String> {
+        Some("write an absolute path, or a path relative to the current directory".to_owned())
     }
 }
 
