@@ -62,10 +62,14 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 ### 取得とキャッシュ
 
 - 取得したソースは、cuno home の `sources/` に置き、すべてのプロジェクトで共有する（[distribution.md](distribution.md#管理ディレクトリ)）。
-  - Git: `sources/git/db/<URL のハッシュ>/` にリポジトリ（bare）、`sources/git/co/<URL のハッシュ>/<コミットの先頭 12 桁>/` にそのコミットの中身。
+  - Git: `sources/git/db/<URL のハッシュ>/` にリポジトリ（bare）、`sources/git/co/<URL のハッシュ>/<コミットの先頭 12 桁>/` にそのコミットの中身。URL のハッシュは、書いたとおりの URL の SHA-256 の先頭 16 桁。
   - URL: `sources/url/<SHA-256 の先頭 16 桁>/` に展開したもの。
   - 理由（短いパス）: 大きなライブラリは深いディレクトリを持ち、長いパスの下では Windows の 260 文字の上限で展開に失敗する（#419 で OpenCV が失敗した）。
 - Git は、利用者の `git` コマンドで取得する。認証・プロキシ・証明書は、git の設定のとおり。`git` が見つからなければエラー（終了コード 3）で、git を入れるよう案内する。
+  ``error: git is needed to fetch `<名前>` from <URL>, but it was not found``
+  - git には入力を求めさせない（`GIT_TERMINAL_PROMPT=0`）。認証の入力が要るときは、待たずに取得の失敗になる。
+  - git の 1 つのコマンドは 1 時間で打ち切り、取得の失敗にする。
+    - 理由: 大きなリポジトリの最初の取得はほかのツールの上限（30 秒）より長くかかる。一方、通信が止まったまま待ち続けないよう、上限は残す。
   - Git の操作（取得、tag・ブランチからコミットへの解決、取り出し）は `cuno-deps` の 1 か所にまとめ、後で Rust の git ライブラリに替えられるようにする（未決）。
 - URL は cuno の `curl`（[distribution.md](distribution.md)）で取得し、Windows の `tar` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
 - 取得したソースは書き換えない。
@@ -101,6 +105,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ```
   - ルートを含むすべてのパッケージを、名前の順に並べる。`dependencies` は、そのパッケージが直接使う依存の名前（名前の順）で、ないときは書かない。
   - Git は `git`、書いてあれば `tag`・`rev`・`branch`、解決した `commit`。URL は `url` と、取得した圧縮ファイルの `sha256`。パスは `path`（ルートからの相対パスを `/` で区切ったもの）だけで、ハッシュもコミットも記録しない（パスの中身は、ビルドがソースとして変更を追う）。
+  - 取得したソースの中を指すパスの依存は、そのソースの `git`・`tag`・`rev`・`branch`・`commit` と、ソースの中での相対パス `path` を記録する。
+    - 理由: 取得したソースは cuno home の中にあり、ルートからの相対パスはマシンごとに変わる。コミットした `Cuno.lock` が人によって変わらないようにする。
   - 記録しないもの: コンパイラ、ランタイム、プロファイル、ビルドの設定。
     - 理由: ロックはソースを固定するもので、ビルドの設定ごとに別のロックを持つと、統合も更新も難しくなる（Conan 1 が同じ理由でやめた）。
 - 段階 2 は、レシピの版と、選んだ features を同じ項目に足す。
@@ -116,10 +122,15 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - ルートや `path` の依存の `[package] version` が変わったときも書き換える。
   - 書き換えたときは、変わったパッケージごとに `     Locking <名前> v<版>`（消したものは `    Removing <名前> v<版>`）を、ビルドの表示（`Compiling`）の前に表示する。
   - 表示はどれも状態の行で、`-q` では出さない。
-- `--locked`（ビルド系、`lint`、`fetch`、`tree`）: `Cuno.lock` を書き換える必要があればエラー（終了コード 3）。CI 用。
-- `--offline`（同じ）: ネットワークを使わない。キャッシュにないものが要ればエラー（終了コード 3）。
+- `--locked`（ビルド系、`lint`、`fetch`、`tree`）: `Cuno.lock` を書き換える必要があればエラー（終了コード 3）。CI 用。記録のない依存は、取得する前にエラーにする。
+  ``error: Cuno.lock needs to be updated (<理由>), but --locked was given`` と `help: run the command without --locked to update it`
+- `--offline`（同じ）: ネットワークを使わない。キャッシュにないものが要ればエラー（終了コード 3）。記録のない tag・ブランチは、キャッシュにあるリポジトリが最後に取得したときの値で解決する。
+  ``error: `<名前>` (<取得元>) is not in the cache, and the network may not be used`` と `help: run the command without --offline to fetch it`
+- 依存の解決と取得は、コマンド自身の引数を確かめた後に行う。引数の誤りは、何かを取得する前に示す。
 - `cuno doctor` は取得しない。キャッシュと `Cuno.lock` にあるものだけを使い、足りなければそう示す。
 - 取得の失敗（ネットワーク、`git` のエラー）は、依存の名前と取得元を示すエラー（終了コード 3）。`git` の出力は、ほかのツールの出力と同じく、そのまま示す。
+  ``error: could not fetch `<名前>` from <URL>: `<git のコマンド>` failed``（続く行に git の出力）。リポジトリに書いた tag・rev・ブランチがなければ ``error: <URL> has no tag `<tag>` for `<名前>` ``（`rev`・`branch` も同じ形で、そのキーを示す）。
+- 取得したパッケージのパスの依存が、取得したソースの外を指していればエラー（終了コード 3）。``error: `dependencies.<依存>` in <ファイル> points at <パス>, outside what was fetched from <URL>``
 - 依存の書き方やグラフの誤り（取得元がない・2 つ以上、名前の食い違い、`version` を満たさない、`[lib]` がない、取得したソースに `Cuno.toml` がない、扱えない圧縮ファイル）は、どれも終了コード 3 で、依存の名前と、それを書いた `Cuno.toml` を、その行とともに示す。`path` の依存の文言は次のとおり（`<依存>` は `[dependencies]` のキー、`<ファイル>` はそれを書いた `Cuno.toml`）。
   - ``error: `dependencies.<依存>` in <ファイル> points at <パス>, which has no Cuno.toml``
   - ``error: `dependencies.<依存>` in <ファイル> points at <パス>, whose package is `<名前>` `` と ``help: name it `<名前>` in [dependencies]``

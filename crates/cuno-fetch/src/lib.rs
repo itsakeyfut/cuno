@@ -53,6 +53,15 @@ impl fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
+/// The SHA-256 of `bytes`, in lowercase hex: for naming what is cached by
+/// where it comes from, such as a repository's directory by its URL.
+pub fn sha256_of(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The SHA-256 of the file at `path`, in lowercase hex.
 pub fn sha256(path: &Path) -> Result<String, FetchError> {
     let io = |e: std::io::Error| FetchError::Io {

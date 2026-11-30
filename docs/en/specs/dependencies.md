@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob f41f3c03c3be3e35ff8f5da3753d6ed8a734194c -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob b37d901bff6198f75523f6e041291c98db89f799 -->
 
 # Dependency Management
 
@@ -64,10 +64,14 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 ### Fetching and the cache
 
 - Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
-  - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`.
+  - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`. The URL hash is the first 16 digits of the SHA-256 of the URL as written.
   - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`.
   - Rationale (short paths): large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
 - Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
+  ``error: git is needed to fetch `<name>` from <URL>, but it was not found``
+  - git is never allowed to prompt for input (`GIT_TERMINAL_PROMPT=0`). When authentication would need input, the fetch fails instead of waiting.
+  - Each git command is stopped after one hour, and the fetch fails.
+    - Rationale: the first fetch of a large repository takes longer than the limit other tools use (30 seconds). The limit is kept, though, so that cuno does not wait forever on a stalled connection.
   - The Git operations (fetching, resolving a tag or branch to a commit, checking out) are kept in one place in `cuno-deps`, so that they can later be replaced by a Rust git library (open question).
 - URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
 - Fetched sources are never modified.
@@ -103,6 +107,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ```
   - Every package, the root included, is listed in name order. `dependencies` holds the names of the dependencies that package uses directly (in name order), and is left out when there are none.
   - Git: `git`, `tag`, `rev` or `branch` if written, and the resolved `commit`. URL: `url` and the `sha256` of the fetched archive. Path: `path` alone (a path relative to the root, separated by `/`), with no hash or commit recorded (the build follows the path's contents as sources).
+  - A path dependency that points inside a fetched source records that source's `git`, `tag`, `rev`, `branch` and `commit`, and `path`, its path relative to that source.
+    - Rationale: fetched sources are in the cuno home, and a path relative to the root differs from machine to machine. The committed `Cuno.lock` should not differ from person to person.
   - Not recorded: the compiler, the runtime, the profile, the build settings.
     - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
 - Stage 2 adds the recipe's version and the selected features to the same entry.
@@ -118,10 +124,15 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - It is also rewritten when the `[package] version` of the root or of a `path` dependency changes.
   - When it is rewritten, `     Locking <name> v<version>` (for a removed one, `    Removing <name> v<version>`) is displayed for each package that changed, before the build's output (`Compiling`).
   - All of these are status lines, and are not shown with `-q`.
-- `--locked` (build commands, `lint`, `fetch`, `tree`): if `Cuno.lock` would need rewriting, it is an error (exit code 3). For CI.
-- `--offline` (the same commands): the network is not used. If something not in the cache is needed, it is an error (exit code 3).
+- `--locked` (build commands, `lint`, `fetch`, `tree`): if `Cuno.lock` would need rewriting, it is an error (exit code 3). For CI. A dependency with no record is an error before it is fetched.
+  ``error: Cuno.lock needs to be updated (<reason>), but --locked was given`` and `help: run the command without --locked to update it`
+- `--offline` (the same commands): the network is not used. If something not in the cache is needed, it is an error (exit code 3). A tag or branch with no record is resolved to its value when the repository in the cache was last fetched.
+  ``error: `<name>` (<source>) is not in the cache, and the network may not be used`` and `help: run the command without --offline to fetch it`
+- Dependencies are resolved and fetched after the command's own arguments are checked. A mistake in the arguments is reported before anything is fetched.
 - `cuno doctor` does not fetch. It uses only what is in the cache and in `Cuno.lock`, and says so if something is missing.
 - A fetch failure (network, an error from `git`) is an error (exit code 3) naming the dependency and its source. `git`'s output is shown as it is, like the output of other tools.
+  ``error: could not fetch `<name>` from <URL>: `<git command>` failed`` (git's output on the lines that follow). If a tag, rev or branch written for the repository does not exist, ``error: <URL> has no tag `<tag>` for `<name>` `` (`rev` and `branch` take the same form, naming their key).
+- A path dependency of a fetched package that points outside the fetched source is an error (exit code 3). ``error: `dependencies.<dependency>` in <file> points at <path>, outside what was fetched from <URL>``
 - Errors in how a dependency is written or in the graph (no source or two or more, a name mismatch, an unsatisfied `version`, no `[lib]`, no `Cuno.toml` in the fetched source, an unsupported archive) all have exit code 3, and name the dependency and the `Cuno.toml` it is written in, with the line. The wording for a `path` dependency is as follows (`<dependency>` is the key in `[dependencies]`, `<file>` the `Cuno.toml` it is written in).
   - ``error: `dependencies.<dependency>` in <file> points at <path>, which has no Cuno.toml``
   - ``error: `dependencies.<dependency>` in <file> points at <path>, whose package is `<name>` `` with ``help: name it `<name>` in [dependencies]``
