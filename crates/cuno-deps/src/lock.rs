@@ -4,8 +4,11 @@
 
 use std::path::Path;
 
+use cuno_fetch::Sha256Digest;
 use cuno_manifest::{ConfigError, GitReference, shown_path};
 use serde::Deserialize;
+
+use crate::id::CommitId;
 
 /// The file's name, beside `Cuno.toml`.
 pub const LOCKFILE: &str = "Cuno.lock";
@@ -42,8 +45,8 @@ pub enum LockedSource {
     Url {
         /// Where it is, as written.
         url: String,
-        /// The SHA-256 of the archive, in lowercase hex.
-        sha256: String,
+        /// The SHA-256 of the archive.
+        sha256: Sha256Digest,
         /// Where in the archive, `/`-separated; `None` for the package it
         /// holds.
         path: Option<String>,
@@ -56,7 +59,7 @@ pub enum LockedSource {
         /// The `tag`, `rev` or `branch` written for it.
         reference: GitReference,
         /// The commit it resolved to.
-        commit: String,
+        commit: CommitId,
         /// Where in the repository, `/`-separated; `None` for its root.
         path: Option<String>,
     },
@@ -87,7 +90,7 @@ impl Lock {
                 LockedSource::Path(path) => out.push_str(&format!("path = {}\n", quote(path))),
                 LockedSource::Url { url, sha256, path } => {
                     out.push_str(&format!("url = {}\n", quote(url)));
-                    out.push_str(&format!("sha256 = {}\n", quote(sha256)));
+                    out.push_str(&format!("sha256 = {}\n", quote(sha256.as_str())));
                     if let Some(path) = path {
                         out.push_str(&format!("path = {}\n", quote(path)));
                     }
@@ -102,7 +105,7 @@ impl Lock {
                     if let Some((key, value)) = reference.written() {
                         out.push_str(&format!("{key} = {}\n", quote(value)));
                     }
-                    out.push_str(&format!("commit = {}\n", quote(commit)));
+                    out.push_str(&format!("commit = {}\n", quote(commit.as_str())));
                     if let Some(path) = path {
                         out.push_str(&format!("path = {}\n", quote(path)));
                     }
@@ -191,17 +194,16 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
                     ),
                 ));
             };
-            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let Some(sha256) = Sha256Digest::parse(&sha256) else {
                 return Err(unreadable(
                     &file,
                     cwd,
                     &format!("the `sha256` of `{}` is not a SHA-256", p.name),
                 ));
-            }
-            // As cuno writes them: lowercase, which the cache compares.
+            };
             LockedSource::Url {
                 url,
-                sha256: sha256.to_ascii_lowercase(),
+                sha256,
                 path: p.path,
             }
         } else if p.sha256.is_some() {
@@ -215,13 +217,13 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
                 (Some(url), Some(commit), path) => {
                     // A commit is a full hash, never a revision expression git
                     // would resolve to something else.
-                    if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    let Some(commit) = CommitId::parse(&commit) else {
                         return Err(unreadable(
                             &file,
                             cwd,
                             &format!("the `commit` of `{}` is not a full commit hash", p.name),
                         ));
-                    }
+                    };
                     let reference = match (p.tag, p.rev, p.branch) {
                         (Some(tag), None, None) => GitReference::Tag(tag),
                         (None, Some(rev), None) => GitReference::Rev(rev),
@@ -286,7 +288,7 @@ mod tests {
         let git = |reference, path: Option<&str>| LockedSource::Git {
             url: "https://example.com/fmt.git".into(),
             reference,
-            commit: "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into(),
+            commit: CommitId::parse("4b825dc642cb6eb9a060e54bf8d69288fbee4904").unwrap(),
             path: path.map(str::to_owned),
         };
         let package = |name: &str, dependencies: &[&str], source| LockedPackage {
@@ -312,8 +314,10 @@ mod tests {
                     &[],
                     LockedSource::Url {
                         url: "https://example.com/f-1.0.zip".into(),
-                        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-                            .into(),
+                        sha256: Sha256Digest::parse(
+                            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                        )
+                        .unwrap(),
                         path: None,
                     },
                 ),
@@ -322,8 +326,10 @@ mod tests {
                     &[],
                     LockedSource::Url {
                         url: "https://example.com/f-1.0.zip".into(),
-                        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-                            .into(),
+                        sha256: Sha256Digest::parse(
+                            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                        )
+                        .unwrap(),
                         path: Some("libs/g".into()),
                     },
                 ),
