@@ -628,12 +628,14 @@ impl CunoError for InitError {
 /// How many sources a message names before it counts the rest.
 const SHOWN_SOURCES: usize = 5;
 
-/// The sources in `dir` outside `src/`, by their path from it with `/`,
-/// `src/` and `target/` told as the file system tells names apart (`case`).
-/// The build never reads here, so what cuno makes (`target/`), hidden
-/// directories (`.git/`, `.cuno/`), links and other packages (a directory
-/// with its own `Cuno.toml`) are not looked in; `src/` itself is the
-/// build's walk's (`docs/en/specs/commands.md`, "`cuno init [path]`").
+/// The sources in `dir` outside `src/`, by their path from it with `/`. The
+/// package body comes from `src/` alone, so what is here only matters as
+/// sources a template must not be written beside; what cuno makes (the
+/// top-level `target/`), hidden directories (`.git/`, `.cuno/`), links and
+/// other packages (a directory with its own `Cuno.toml`) are not looked in.
+/// The top-level `src/` is the build's walk's, so it is left out here; it
+/// and `target/` are told as the file system tells names apart (`case`)
+/// (`docs/en/specs/commands.md`, "`cuno init [path]`").
 fn sources_outside_src(dir: &Path, case: cuno_core::NameCase) -> Vec<String> {
     fn walk(dir: &Path, from: &str, case: cuno_core::NameCase, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -792,9 +794,12 @@ pub fn init(
     }
 
     // `src/` by the build's own walk, so that init and the build never
-    // disagree on what is there; which files it finds does not depend on
-    // the manifest beyond `[package]`, so the one to be written is not
-    // needed yet. The rest of the directory by init's own.
+    // disagree on what is there, and with its errors: `src/` that is
+    // another package, or a directory in it that cannot be read, stops init
+    // here, before anything else is judged. The walk reads the manifest only
+    // for the package's `path` dependencies, which a manifest not yet
+    // written has none of, so `[package]` alone serves; its warnings are
+    // the build's to give. The rest of the directory by init's own walk.
     let probe = cuno_manifest::parse_manifest(
         &format!(
             "[package]

@@ -157,12 +157,14 @@ fn a_directory_with_no_sources_of_its_own_gets_the_sample() {
 
 /// Inside `src/` init sees what the build sees: a source in a hidden
 /// directory there counts, so the sample is not written beside it and the
-/// missing entry file is the error. Outside `src/`, `target/` is not looked
-/// in in any case the file system takes for it (`docs/en/specs/commands.md`,
+/// missing entry file is the error. Outside `src/`, the top-level `target/`
+/// is not looked in, in any case Windows takes for it, nor is a link; a
+/// `target` deeper down is an ordinary directory (`docs/en/specs/commands.md`,
 /// "`cuno init [path]`").
 ///
-/// Mutation: skip hidden directories inside `src/` as init's own walk did,
-/// or compare `target` as written; this test fails.
+/// Mutation: look in `src/` by a walk that skips hidden directories, compare
+/// `target` as written, skip `target` at any depth, or follow links outside
+/// `src/`; this test fails.
 #[test]
 fn inside_src_init_sees_what_the_build_sees() {
     let hidden = Project::new().file("src/.gen/helper.c", "");
@@ -176,14 +178,93 @@ fn inside_src_init_sees_what_the_build_sees() {
     );
     assert_eq!(files(hidden.path()), ["src/.gen/helper.c"]);
 
-    // `Target/` is the output directory on Windows: what is in it is not
-    // the package's, so the directory has no sources and gets the sample.
-    if cfg!(windows) {
-        let target = Project::new().file("Target/gen/old.cpp", "");
-        let run = init(&target, &["--vcs", "none", "--name", "app"]);
-        assert_eq!(run.code, Some(0), "{}", run.stderr);
-        assert!(target.path().join("src/main.cpp").is_file());
-    }
+    // `Target/` is the output directory: what is in it is not the
+    // package's, so the directory has no sources and gets the sample.
+    let target = Project::new().file("Target/gen/old.cpp", "");
+    let run = init(&target, &["--vcs", "none", "--name", "app"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(target.path().join("src/main.cpp").is_file());
+
+    let nested = Project::new().file("docs/target/x.cpp", "");
+    let run = init(&nested, &["--vcs", "none", "--name", "app"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: sources found outside src/: docs/target/x.cpp"),
+        "{}",
+        run.stderr
+    );
+
+    // A link outside `src/` leads somewhere that is not the package's.
+    let outside = Project::new().file("x.cpp", "");
+    let linked = Project::new();
+    let made = std::process::Command::new("cmd")
+        .arg("/c")
+        .arg("mklink")
+        .arg("/J")
+        .arg(linked.path().join("lib"))
+        .arg(outside.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let run = init(&linked, &["--vcs", "none", "--name", "app"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(linked.path().join("src/main.cpp").is_file());
+}
+
+/// As in the build, `src/` with its own `Cuno.toml`, or a directory in
+/// `src/` that cannot be read, stops init before anything is written, ahead
+/// of other mistakes such as a standard of another language
+/// (`docs/en/specs/commands.md`, "`cuno init [path]`").
+///
+/// Mutation: check `src/` for a manifest only when it holds sources, or
+/// skip a directory that cannot be read; this test fails.
+#[test]
+fn src_that_the_build_would_refuse_stops_init() {
+    let package = Project::new().file("src/Cuno.toml", "");
+    let run = init(
+        &package,
+        &[
+            "--vcs",
+            "none",
+            "--name",
+            "app",
+            "--lang",
+            "c",
+            "--edition",
+            "c++20",
+        ],
+    );
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: src/ has its own Cuno.toml, which would make it another package"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(files(package.path()), ["src/Cuno.toml"]);
+
+    let closed = Project::new().file("src/d/o.c", "");
+    let dir = closed.path().join("src/d");
+    let user = std::env::var("USERNAME").unwrap();
+    let icacls = |args: &[&str]| {
+        let out = std::process::Command::new("icacls")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    icacls(&["/deny", &format!("{user}:(RX)")]);
+    let run = init(&closed, &["--vcs", "none", "--name", "app"]);
+    icacls(&["/remove:d", &user]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.starts_with("error: cannot read src"),
+        "{}",
+        run.stderr
+    );
+    assert!(!closed.path().join("Cuno.toml").exists());
 }
 
 /// The path given is the directory made into a package, named after it.

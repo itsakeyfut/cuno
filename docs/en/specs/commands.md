@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 3f61a0c422f8fe56473bb459ec535da65e9aec8f -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 1df45d25699e056f98a54c0245b7623ae11dd0b8 -->
 
 # Commands
 
@@ -230,7 +230,8 @@ What it writes depends on what the directory holds.
 - When many sources are found, the first 5 are named, with the number of the rest (`and 2 more`).
 - Inside `src/`, sources are looked for by the same rules the build uses to collect them (a directory whose name starts with `.` is read too; [project-layout.md](project-layout.md#entry-files-and-package-body)).
   - Rationale: if init and the build looked by different rules, they could disagree, for example init writing the template because it found "no source" while the build then collected other sources too and linked them.
-- Outside `src/`, which the build does not read, sources are not looked for in `target/`, in a directory whose name starts with `.` (where tools keep their files, such as `.git/`), in a directory with its own `Cuno.toml` (another package), or through a link. Whether a directory is `src/` and whether it is `target/` are decided by the file system's rules, as the build decides them (on Windows, `Src/` is `src/` and `Target/` is `target/`).
+  - As in the build, `src/` itself having its own `Cuno.toml` (`error: src/ has its own Cuno.toml, which would make it another package`) or a directory in `src/` that cannot be read (``error: cannot read <directory>: <reason>``) is an error (exit code 3), and nothing is written. These are decided before other mistakes, such as in the name or the language.
+- Outside `src/`, where the package body is not collected from, sources are not looked for in the top-level `target/`, in a directory whose name starts with `.` (where tools keep their files, such as `.git/`), in a directory with its own `Cuno.toml` (another package), or through a link. Whether a directory is `src/` and whether it is `target/` are decided by the file system's rules, as the build decides them (on Windows, `Src/` is `src/` and `Target/` is `target/`).
 - Every error is decided before anything is written. When it stops on an error, nothing half-written is left behind.
 - Rationale for not writing a source outside `src/` into `[[bin]]`: cuno gathers the package body only from `src/`. Writing only the entry point would leave the other sources unbuilt, and the link would fail.
 

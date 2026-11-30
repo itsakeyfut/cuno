@@ -262,7 +262,8 @@ pub fn language(path: &Path) -> Option<Lang> {
 }
 
 /// Every source under `src/` of the package at `root`, entry files and body
-/// alike, in no set order, as [`classify`] collects them: what `cuno init`
+/// alike, as [`classify`] collects them, with its errors: `src/` holding its
+/// own Cuno.toml, or a directory in it that cannot be read. What `cuno init`
 /// asks to decide whether the directory already holds a program, before
 /// there is a manifest that says what an entry file is
 /// (`docs/en/specs/commands.md`, "`cuno init [path]`").
@@ -632,10 +633,6 @@ enum Keep {
 }
 
 impl Walk<'_> {
-    /// Every C or C++ source under `dir`, skipping the target directory. A
-    /// link to a directory is warned about and not followed, so a link
-    /// cycle cannot make this run forever and no file outside the project
-    /// joins the build unannounced.
     /// The files directly in `dir`, none below it.
     fn files(&mut self, dir: &Path) -> Result<(), BuildError> {
         if Place::of(dir, self.case).same(&self.target_dir) {
@@ -664,6 +661,12 @@ impl Walk<'_> {
         }
     }
 
+    /// Every C or C++ source under `dir`, skipping the target directory. A
+    /// link to a directory is warned about and not followed, so a link
+    /// cycle cannot make this run forever and no file outside the project
+    /// joins the build unannounced. A directory with its own Cuno.toml is
+    /// another package and not walked; one that cannot be read is an
+    /// error. Hidden directories are walked like any other.
     fn dir(&mut self, dir: &Path) -> Result<(), BuildError> {
         if Place::of(dir, self.case).same(&self.target_dir) {
             return Ok(());
