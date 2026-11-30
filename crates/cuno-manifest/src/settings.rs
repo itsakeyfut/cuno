@@ -463,6 +463,30 @@ const DEFAULT_RUNTIME: Runtime = Runtime::Dynamic;
 const DEFAULT_EXCEPTIONS: bool = true;
 const DEFAULT_RTTI: bool = true;
 
+/// What `cuno fmt` says when it drops the clang-format a project names.
+pub const PROJECT_CLANG_FORMAT_IGNORED: &str = "cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there";
+
+impl Settings {
+    /// These settings with the user's `[toolchain.paths]` alone, as `cuno
+    /// fmt` takes them: a formatting check runs on changes nobody has read
+    /// yet, so it runs no tool a project names (`manifest.md`, "A project's
+    /// settings and trust"). Also says whether a clang-format the project
+    /// names was dropped, which `cuno fmt` warns about; the same file
+    /// spelled another way (in another case, where `case` ignores it) is not
+    /// another clang-format.
+    pub fn without_project_tools(mut self, case: NameCase) -> (Settings, bool) {
+        let dropped = match (
+            self.paths.get(&Tool::ClangFormat),
+            self.user_paths.get(&Tool::ClangFormat),
+        ) {
+            (Some(project), Some(user)) => !paths::same(project, user, case),
+            (project, user) => project.is_some() != user.is_some(),
+        };
+        self.paths = self.user_paths.clone();
+        (self, dropped)
+    }
+}
+
 impl Manifest {
     /// This manifest, a dependency's, as its build uses it within the build
     /// of `root` for `os`, the OS the build targets (`dependencies.md`,
@@ -1395,6 +1419,63 @@ mod tests {
         );
         let loaded = f.resolve(&f.root, &env, &CliSettings::default());
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    }
+
+    /// For `cuno fmt` the user's tool paths replace the merged ones, and a
+    /// clang-format the project names is said to be dropped, unless it is
+    /// the user's own spelled in another case where case is ignored, or no
+    /// layer names one.
+    ///
+    /// Mutation: keep the project's paths, compare the paths as written,
+    /// or say nothing of a dropped one; this test fails.
+    #[test]
+    fn fmt_takes_the_user_s_tool_paths_alone() {
+        let f = Fixture::new();
+        let with = |project: Option<&str>, user: Option<&str>, case: NameCase| {
+            let mut s = f
+                .resolve(&f.root, &f.env(&[]), &CliSettings::default())
+                .value;
+            s.paths.clear();
+            s.user_paths.clear();
+            if let Some(p) = project {
+                s.paths.insert(Tool::ClangFormat, PathBuf::from(p));
+                s.paths.insert(Tool::Clang, PathBuf::from("C:/p/clang.exe"));
+            }
+            if let Some(u) = user {
+                s.user_paths.insert(Tool::ClangFormat, PathBuf::from(u));
+            }
+            let (s, dropped) = s.without_project_tools(case);
+            (s.paths, dropped)
+        };
+        let user = "C:/u/clang-format.exe";
+        let (paths, dropped) = with(
+            Some("C:/p/clang-format.exe"),
+            Some(user),
+            NameCase::Insensitive,
+        );
+        assert!(dropped);
+        assert_eq!(
+            paths,
+            BTreeMap::from([(Tool::ClangFormat, PathBuf::from(user))])
+        );
+        assert!(
+            !with(
+                Some("C:/U/CLANG-FORMAT.EXE"),
+                Some(user),
+                NameCase::Insensitive
+            )
+            .1
+        );
+        assert!(
+            with(
+                Some("C:/U/CLANG-FORMAT.EXE"),
+                Some(user),
+                NameCase::Sensitive
+            )
+            .1
+        );
+        assert!(with(Some(user), None, NameCase::Insensitive).1);
+        assert!(!with(None, None, NameCase::Insensitive).1);
     }
 
     /// When the cuno home is the project's `.cuno`, its one file is the
