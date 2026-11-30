@@ -205,6 +205,7 @@ pub fn build(
                 scratch: &scratch,
                 case: host.name_case(),
                 launcher: &cuno_test::SystemLauncher,
+                result_file: cuno_build::pipeline::test_result_file,
             },
             shell,
         );

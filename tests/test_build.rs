@@ -371,6 +371,7 @@ fn the_runner_judges_what_the_build_made() {
                 scratch: scratch.path(),
                 case: NameCase::host(),
                 launcher: &cuno_test::SystemLauncher,
+                result_file: cuno_build::pipeline::test_result_file,
             },
             &mut shell,
         );

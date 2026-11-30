@@ -1708,8 +1708,11 @@ fn a_build_too_long_for_windows_is_refused_before_it_starts() {
 /// done, at the longest they can be: an output directory whose records
 /// fit but whose test results would not is refused before anything
 /// compiles, naming the scratch file (`build.md`, "Output directory").
+/// The names measured are the ones the run makes: `cuno_core::scratch`'s
+/// longest directory and the build's result file.
 ///
-/// Mutation: leave the scratch file out of the check; this test fails.
+/// Mutation: leave the scratch file out of the check, change how many
+/// names `Scratch::new` tries, or rename the result file; this test fails.
 #[test]
 fn a_test_run_too_long_for_its_scratch_files_is_refused() {
     let Some((name, _)) = COMPILERS.iter().find(|(_, compiler)| here(*compiler)) else {

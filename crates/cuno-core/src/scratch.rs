@@ -12,6 +12,19 @@ use crate::{CunoError, ExitClass};
 /// does not leak directories ever meets.
 const TRIES: u32 = 100;
 
+/// The name of the `n`th directory `Scratch::new` tries for `command` in
+/// the process `id`.
+fn name(command: &str, id: u32, n: u32) -> String {
+    format!("cuno-{command}-{id}-{n}")
+}
+
+/// The longest name `Scratch::new` can give a directory for `command`: the
+/// largest process id and the last name it tries. A check of how long the
+/// paths under it can grow measures this.
+pub fn longest_name(command: &str) -> String {
+    name(command, u32::MAX, TRIES - 1)
+}
+
 /// A directory of this run's own, removed when dropped.
 #[derive(Debug)]
 pub struct Scratch {
@@ -30,7 +43,7 @@ impl Scratch {
         // process's identity, not its environment, so a library may ask.
         let id = std::process::id();
         for n in 0..TRIES {
-            let dir = parent.join(format!("cuno-{command}-{id}-{n}"));
+            let dir = parent.join(name(command, id, n));
             match std::fs::create_dir(&dir) {
                 Ok(()) => return Ok(Scratch { dir }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

@@ -102,6 +102,9 @@ pub struct TestRun<'a> {
     pub case: NameCase,
     /// What starts the executables.
     pub launcher: &'a dyn Launcher,
+    /// The name of the file the `position`th test of the `index`th
+    /// executable writes its result to: the build's, which measured it.
+    pub result_file: fn(usize, usize) -> String,
 }
 
 /// How a run went.
@@ -312,7 +315,7 @@ fn run_executable(
                 loop {
                     let next = queue.lock().unwrap().pop_front();
                     let Some((position, name)) = next else { break };
-                    let file = results.join(format!("result-{index}-{position}.txt"));
+                    let file = results.join((r.result_file)(index, position));
                     let _ = sender.send(run_test(r, exe, &file, name));
                 }
             });
@@ -611,6 +614,7 @@ mod tests {
                 env: &env,
                 scratch,
                 case: NameCase::Insensitive,
+                result_file: |index, position| format!("result-{index}-{position}.txt"),
                 launcher: fake,
             },
             &mut shell,
