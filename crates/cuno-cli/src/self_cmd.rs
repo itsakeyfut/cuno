@@ -199,18 +199,6 @@ mod tests {
         assert_eq!(of(r"C:\u\.cuno\bin\cuno.exe"), Some(Method::Other));
     }
 
-    /// `SystemRoot` decides which tar, so a GNU tar first on `PATH` is not
-    /// the one run.
-    ///
-    /// Mutation: run `tar` from `PATH`; this test fails.
-    #[test]
-    fn tar_is_windows_own() {
-        assert_eq!(
-            cuno_fetch::system_tar(&env(&[("SystemRoot", r"C:\WINDOWS")])),
-            PathBuf::from(r"C:\WINDOWS\System32\tar.exe")
-        );
-    }
-
     /// The test's shell, and what was written to it.
     #[derive(Clone, Default)]
     struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -385,17 +373,6 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "cannot find where cuno itself is: denied"
-        );
-    }
-
-    /// With no `SystemRoot`, Windows' usual place.
-    ///
-    /// Mutation: change the default; this test fails.
-    #[test]
-    fn tar_defaults_to_the_usual_windows() {
-        assert_eq!(
-            cuno_fetch::system_tar(&env(&[])),
-            PathBuf::from(r"C:\Windows\System32\tar.exe")
         );
     }
 

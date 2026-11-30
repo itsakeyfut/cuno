@@ -141,6 +141,30 @@ pub fn sha256(path: &Path) -> Result<Sha256Digest, FetchError> {
 mod tests {
     use super::*;
 
+    fn env(pairs: &[(&str, &str)]) -> cuno_core::Env {
+        cuno_core::Env::from_pairs(
+            pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())),
+            cuno_core::NameCase::Insensitive,
+        )
+    }
+
+    /// `SystemRoot` decides which tar, so a GNU tar first on `PATH` is not
+    /// the one run; with no `SystemRoot`, Windows' usual place.
+    ///
+    /// Mutation: run `tar` from `PATH`, or change the default; this test
+    /// fails.
+    #[test]
+    fn tar_is_windows_own() {
+        assert_eq!(
+            system_tar(&env(&[("SystemRoot", r"C:\WINDOWS")])),
+            PathBuf::from(r"C:\WINDOWS\System32\tar.exe")
+        );
+        assert_eq!(
+            system_tar(&env(&[])),
+            PathBuf::from(r"C:\Windows\System32\tar.exe")
+        );
+    }
+
     /// The bytes' SHA-256, in lowercase hex with every byte two digits: the
     /// standard digest of "abc".
     ///
