@@ -80,7 +80,7 @@ impl ResolvedPackage {
     /// Every package this one depends on, directly or not, each once, in
     /// build order: a package after every package it depends on. The
     /// resolution has refused cycles and two packages of one name.
-    pub fn all_dependencies(&self) -> Vec<&ResolvedPackage> {
+    pub fn dependencies_in_build_order(&self) -> Vec<&ResolvedPackage> {
         fn visit<'a>(package: &'a ResolvedPackage, out: &mut Vec<&'a ResolvedPackage>) {
             for dependency in &package.dependencies {
                 if out

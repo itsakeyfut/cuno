@@ -3,133 +3,158 @@
 //! `docs/en/specs/dependencies.md`, "Resolution", says. The build receives
 //! the result as data, through `cuno-cli` (`docs/en/specs/architecture.md`).
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cuno_core::NameCase;
 use cuno_core::paths::Place;
 use cuno_manifest::{
-    BuildTable, ConfigError, DependencySource, Loaded, Manifest, Project, ResolvedPackage,
-    load_manifest, shown_path,
+    BuildTable, ConfigError, ConfigWarning, Dependency, DependencySource, Loaded, Location,
+    MANIFEST, Manifest, Os, Project, ResolvedPackage, Runtime, load_manifest, shown_path,
 };
 
 /// `root` with its dependencies resolved, each with its own, and the
 /// warnings resolving gave: the settings of a dependency's that the root
 /// overrides (`docs/en/specs/dependencies.md`, "Building together with
 /// dependencies"). `case` is how the host compares file names, which decides
-/// whether two paths are one package; `cwd` decides how files are shown.
+/// whether two paths are one package; `os` is the OS the build targets,
+/// whose `[platform.<OS>.build]` is used; `cwd` decides how files are shown.
 pub fn resolve(
     root: ResolvedPackage,
     case: NameCase,
+    os: Os,
     cwd: &Path,
 ) -> Result<Loaded<ResolvedPackage>, ConfigError> {
-    let mut graph = Graph {
+    let mut resolver = Resolver {
         root_name: root.manifest.package.name.clone(),
+        root_dir: root.root().to_owned(),
         root_manifest: root.manifest.clone(),
         case,
+        os,
         cwd,
         done: BTreeMap::new(),
         warnings: Vec::new(),
     };
     let mut chain = vec![root.manifest.package.name.clone()];
-    let dependencies = graph.dependencies_of(&root, &mut chain)?;
+    let dependencies = resolver.dependencies_of(&root, &mut chain)?;
     Ok(Loaded {
         value: ResolvedPackage {
             dependencies,
             ..root
         },
-        warnings: graph.warnings,
+        warnings: resolver.warnings,
     })
 }
 
-/// The walk over the graph.
-struct Graph<'a> {
+/// The state of one resolution: the root it is for, and what it has found.
+struct Resolver<'a> {
     root_name: String,
+    root_dir: PathBuf,
     root_manifest: Manifest,
     case: NameCase,
+    os: Os,
     cwd: &'a Path,
     /// Every package resolved so far, by name, with the package that first
-    /// asked for it.
+    /// depended on it.
     done: BTreeMap<String, (Arc<ResolvedPackage>, String)>,
-    warnings: Vec<cuno_manifest::ConfigWarning>,
+    warnings: Vec<ConfigWarning>,
 }
 
-impl Graph<'_> {
+impl Resolver<'_> {
     /// The resolved direct dependencies of `package`, whose name ends
-    /// `chain`, the packages that led to it.
+    /// `chain`, the packages that led to it from the root.
     fn dependencies_of(
         &mut self,
         package: &ResolvedPackage,
         chain: &mut Vec<String>,
     ) -> Result<Vec<Arc<ResolvedPackage>>, ConfigError> {
         let mut out = Vec::new();
+        let dependent = &package.manifest.package.name;
         for (name, dependency) in &package.manifest.dependencies {
-            let asker = &package.manifest.package.name;
+            // Irrefutable while a path is the only source: a new source has
+            // to say here how its directory is found.
             let DependencySource::Path(path) = &dependency.source;
+            let entry = Entry {
+                name,
+                dependency,
+                path,
+                cwd: self.cwd,
+            };
             if *name == self.root_name {
-                return Err(error(
-                    format!("{asker} depends on `{name}`, which is the name of the root package"),
+                return Err(entry.error(
+                    "names the package being built",
                     "rename one of the packages",
+                ));
+            }
+            if self.same_place(path, &self.root_dir) {
+                return Err(entry.error(
+                    format!("points at {}, the package being built", entry.shown()),
+                    "a package cannot depend on itself",
                 ));
             }
             if let Some(at) = chain.iter().position(|n| n == name) {
                 let mut cycle = chain[at..].to_vec();
                 cycle.push(name.clone());
                 return Err(error(
+                    Some(&dependency.location),
                     format!("the dependencies form a cycle: {}", cycle.join(" -> ")),
                     "remove one of these dependencies",
                 ));
             }
             if let Some((known, first)) = self.done.get(name) {
-                if !Place::of(known.root(), self.case).same(&Place::of(path, self.case)) {
+                if !self.same_place(known.root(), path) {
                     return Err(error(
+                        Some(&dependency.location),
                         format!(
-                            "two different `{name}` are needed: {first} needs path {}, {asker} needs path {}",
+                            "two different `{name}` are needed: {first} needs path {}, {dependent} needs path {}",
                             shown_path(known.root(), self.cwd).display(),
-                            shown_path(path, self.cwd).display()
+                            entry.shown()
                         ),
-                        "make them depend on the same one",
+                        format!("make {first} and {dependent} depend on the same `{name}`"),
                     ));
                 }
-                check_version(name, asker, dependency.version.as_ref(), known)?;
+                entry.check_version(known)?;
                 out.push(Arc::clone(known));
                 continue;
             }
-            // Names that become one macro, one namespace or one directory
-            // on Windows cannot meet in one build.
-            let folded = fold(name);
-            if let Some(other) = self
-                .done
-                .keys()
-                .chain(std::iter::once(&self.root_name))
-                .find(|other| fold(other) == folded)
+            // Names that become one macro or one directory on Windows
+            // cannot meet in one build (`dependencies.md`, "Resolution"):
+            // against every package found so far, and those on the way here,
+            // the root included.
+            let folded = fold_name(name);
+            if let Some(other) = chain
+                .iter()
+                .chain(self.done.keys())
+                .find(|other| fold_name(other) == folded)
             {
-                return Err(error(
+                return Err(entry.error(
                     format!(
-                        "`{name}` and `{other}` cannot both be in one build: their names differ only in case or in `-` and `_`"
+                        "cannot be in one build with `{other}`: their names differ only in case or in `-` and `_`"
                     ),
                     "rename one of the packages",
                 ));
             }
-            let loaded = load_manifest(&Project { root: path.clone() }, self.cwd)?;
-            let manifest = loaded.value;
+            if !path.join(MANIFEST).is_file() {
+                return Err(entry.error(
+                    format!("points at {}, which has no {MANIFEST}", entry.shown()),
+                    "point `path` at the directory of a package",
+                ));
+            }
+            let manifest = load_manifest(&Project { root: path.clone() }, self.cwd)?.value;
             if manifest.package.name != *name {
-                return Err(error(
+                return Err(entry.error(
                     format!(
-                        "{asker} names a dependency `{name}`, but the package at {} is `{}`",
-                        shown_path(path, self.cwd).display(),
+                        "points at {}, whose package is `{}`",
+                        entry.shown(),
                         manifest.package.name
                     ),
                     format!("name it `{}` in [dependencies]", manifest.package.name),
                 ));
             }
             if manifest.lib.is_none() {
-                return Err(error(
-                    format!(
-                        "{asker} depends on `{name}`, which has no [lib] ({})",
-                        shown_path(path, self.cwd).display()
-                    ),
+                return Err(entry.error(
+                    format!("points at {}, which has no [lib]", entry.shown()),
                     "a dependency must be a library package",
                 ));
             }
@@ -139,66 +164,82 @@ impl Graph<'_> {
             resolved.dependencies = self.dependencies_of(&resolved, chain)?;
             chain.pop();
             let resolved = Arc::new(resolved);
-            check_version(name, asker, dependency.version.as_ref(), &resolved)?;
+            entry.check_version(&resolved)?;
             self.done
-                .insert(name.clone(), (Arc::clone(&resolved), asker.clone()));
+                .insert(name.clone(), (Arc::clone(&resolved), dependent.clone()));
             out.push(resolved);
         }
         Ok(out)
     }
 
+    /// Whether `a` and `b` are one directory, as the host compares names.
+    fn same_place(&self, a: &Path, b: &Path) -> bool {
+        Place::of(a, self.case).same(&Place::of(b, self.case))
+    }
+
     /// A dependency's `manifest` as its build uses it: the root's profiles
     /// and its `runtime`, `exceptions` and `rtti` in every layer, with a
-    /// warning for each the dependency set otherwise (`dependencies.md`,
-    /// "Building together with dependencies").
+    /// warning for each value of the dependency's that differs from the
+    /// root's in a layer the build uses, and for each profile it has
+    /// (`dependencies.md`, "Building together with dependencies").
     fn as_dependency(&mut self, mut manifest: Manifest) -> Manifest {
         let name = manifest.package.name.clone();
         let root = &self.root_manifest;
-        let mut overridden: Vec<String> = Vec::new();
-        let mut take = |own: &mut BuildTable, from: Option<&BuildTable>| {
-            let empty = BuildTable::default();
-            let from = from.unwrap_or(&empty);
-            if own.runtime.is_some() && own.runtime != from.runtime {
-                overridden.push(format!(
-                    "`runtime = \"{}\"`",
-                    own.runtime.map_or("", |r| r.as_str())
-                ));
-            }
-            if own.exceptions.is_some() && own.exceptions != from.exceptions {
-                overridden.push(format!(
-                    "`exceptions = {}`",
-                    own.exceptions.unwrap_or_default()
-                ));
-            }
-            if own.rtti.is_some() && own.rtti != from.rtti {
-                overridden.push(format!("`rtti = {}`", own.rtti.unwrap_or_default()));
-            }
-            own.runtime = from.runtime;
-            own.exceptions = from.exceptions;
-            own.rtti = from.rtti;
-        };
-        take(&mut manifest.build, Some(&root.build));
-        for (os, table) in &mut manifest.platform {
-            take(table, root.platform.get(os));
+        let (own, roots) = (
+            Compatibility::of(&manifest, self.os),
+            Compatibility::of(root, self.os),
+        );
+        let mut overridden = Vec::new();
+        // The root's value where it sets none is the default.
+        let runtime = roots.runtime.unwrap_or(Runtime::Dynamic);
+        if let Some(v) = own.runtime
+            && v != runtime
+        {
+            overridden.push(format!(
+                "`runtime = \"{}\"`, which the build of {} overrides with \"{}\"",
+                v.as_str(),
+                self.root_name,
+                runtime.as_str()
+            ));
         }
-        for (os, table) in &root.platform {
-            manifest.platform.entry(*os).or_insert_with(|| BuildTable {
-                runtime: table.runtime,
-                exceptions: table.exceptions,
-                rtti: table.rtti,
-                ..BuildTable::default()
-            });
+        for (key, own, root) in [
+            ("exceptions", own.exceptions, roots.exceptions),
+            ("rtti", own.rtti, roots.rtti),
+        ] {
+            let root = root.unwrap_or(true);
+            if let Some(v) = own
+                && v != root
+            {
+                overridden.push(format!(
+                    "`{key} = {v}`, which the build of {} overrides with {root}",
+                    self.root_name
+                ));
+            }
         }
         for setting in overridden {
+            self.warnings
+                .push(warning(format!("{name} sets {setting}")));
+        }
+        // A `[profile.<name>.build]` is recorded with its `[profile.<name>]`.
+        for profile in manifest.profiles.keys() {
             self.warnings.push(warning(format!(
-                "{name} sets {setting}, which the build of {} overrides",
-                self.root_name
+                "{name} has [profile.{}], which a dependency's build does not use",
+                profile.as_str()
             )));
         }
-        if !manifest.profiles.is_empty() || !manifest.profile_build.is_empty() {
-            self.warnings.push(warning(format!(
-                "{name} has [profile], which a dependency's build does not use"
-            )));
+
+        manifest.build = with_root(std::mem::take(&mut manifest.build), Some(&root.build));
+        let oses: BTreeSet<Os> = manifest
+            .platform
+            .keys()
+            .chain(root.platform.keys())
+            .copied()
+            .collect();
+        for os in oses {
+            let own = manifest.platform.remove(&os).unwrap_or_default();
+            manifest
+                .platform
+                .insert(os, with_root(own, root.platform.get(&os)));
         }
         // The root's profiles, and of its profile build tables only what
         // decides binary compatibility.
@@ -206,59 +247,133 @@ impl Graph<'_> {
         manifest.profile_build = root
             .profile_build
             .iter()
-            .map(|(profile, table)| {
-                (
-                    *profile,
-                    BuildTable {
-                        runtime: table.runtime,
-                        exceptions: table.exceptions,
-                        rtti: table.rtti,
-                        ..BuildTable::default()
-                    },
-                )
-            })
+            .map(|(profile, table)| (*profile, with_root(BuildTable::default(), Some(table))))
             .collect();
         manifest
     }
 }
 
-/// `name` lower-cased with `-` as `_`: what `<NAME>_API`, a C++ namespace
-/// and a Windows directory see.
-fn fold(name: &str) -> String {
-    name.to_ascii_lowercase().replace('-', "_")
+/// One entry of a package's `[dependencies]`, for the errors about it,
+/// which name it and the `Cuno.toml` it is written in
+/// (`dependencies.md`, "When sources are fetched and what is used").
+struct Entry<'a> {
+    name: &'a str,
+    dependency: &'a Dependency,
+    path: &'a Path,
+    cwd: &'a Path,
 }
 
-/// Whether `package` satisfies the `version` its `asker` wrote.
-fn check_version(
-    name: &str,
-    asker: &str,
-    version: Option<&semver::VersionReq>,
-    package: &ResolvedPackage,
-) -> Result<(), ConfigError> {
-    let have = &package.manifest.package.version;
-    match version {
-        Some(want) if !want.matches(have) => Err(error(
-            format!("{asker} needs `{name}` {want}, but it is {have}"),
-            format!("change the version {asker} asks for, or the package"),
-        )),
-        _ => Ok(()),
+impl Entry<'_> {
+    /// The directory it points at, as shown: `.` for the current one,
+    /// which [`shown_path`] writes empty.
+    fn shown(&self) -> String {
+        match shown_path(self.path, self.cwd).display().to_string() {
+            shown if shown.is_empty() => ".".to_owned(),
+            shown => shown,
+        }
+    }
+
+    /// The error `` `dependencies.<name>` in <file> <what> ``, at the entry.
+    fn error(&self, what: impl std::fmt::Display, help: impl Into<String>) -> ConfigError {
+        error(
+            Some(&self.dependency.location),
+            format!(
+                "`dependencies.{}` in {} {what}",
+                self.name,
+                self.dependency.location.file.display()
+            ),
+            help,
+        )
+    }
+
+    /// Whether `package` satisfies the entry's `version`.
+    fn check_version(&self, package: &ResolvedPackage) -> Result<(), ConfigError> {
+        let have = &package.manifest.package.version;
+        match &self.dependency.version {
+            Some(want) if !want.matches(have) => Err(self.error(
+                format!("needs {want}, but `{}` is {have}", self.name),
+                "change `version` there, or the package",
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
+/// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
+/// build for one OS uses outside a profile: `[build]`, then
+/// `[platform.<OS>.build]`.
+struct Compatibility {
+    runtime: Option<Runtime>,
+    exceptions: Option<bool>,
+    rtti: Option<bool>,
+}
+
+impl Compatibility {
+    fn of(manifest: &Manifest, os: Os) -> Compatibility {
+        let platform = manifest.platform.get(&os);
+        let build = &manifest.build;
+        Compatibility {
+            runtime: platform.and_then(|t| t.runtime).or(build.runtime),
+            exceptions: platform.and_then(|t| t.exceptions).or(build.exceptions),
+            rtti: platform.and_then(|t| t.rtti).or(build.rtti),
+        }
+    }
+}
+
+/// `own`, a layer of a dependency's, with the keys that decide binary
+/// compatibility taken from `root`, the root's same layer. Every field is
+/// named, so a key added to `[build]` does not compile until it is placed
+/// on one side or the other.
+fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
+    let BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime: _,
+        exceptions: _,
+        rtti: _,
+    } = own;
+    let empty = BuildTable::default();
+    let root = root.unwrap_or(&empty);
+    BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime: root.runtime,
+        exceptions: root.exceptions,
+        rtti: root.rtti,
+    }
+}
+
+/// `name` lower-cased with `-` as `_`: two names alike in this make one
+/// `<NAME>_API` and, on Windows, one directory (`dependencies.md`,
+/// "Resolution").
+fn fold_name(name: &str) -> String {
+    name.to_ascii_lowercase().replace('-', "_")
+}
+
 /// A warning that names no place in a file.
-fn warning(message: String) -> cuno_manifest::ConfigWarning {
-    cuno_manifest::ConfigWarning {
+fn warning(message: String) -> ConfigWarning {
+    ConfigWarning {
         message,
         location: None,
     }
 }
 
 /// A resolution error: exit code 3, as every error in a package's
-/// dependencies.
-fn error(message: String, help: impl Into<String>) -> ConfigError {
+/// dependencies, at the entry that `location` names.
+fn error(location: Option<&Location>, message: String, help: impl Into<String>) -> ConfigError {
     ConfigError {
         message,
-        location: None,
+        location: location.cloned(),
         help: Some(help.into()),
     }
 }
@@ -277,25 +392,34 @@ mod tests {
         dir
     }
 
-    /// A library package `name`, with `extra` after `[lib]`.
+    /// A library package `name` at 1.0.0, with `extra` after `[lib]`.
     fn lib(name: &str, extra: &str) -> String {
-        format!("[package]\nname = \"{name}\"\nversion = \"1.2.0\"\n\n[lib]\n{extra}")
+        format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[lib]\n{extra}")
+    }
+
+    /// The package `app`, with `extra` after `[package]`.
+    fn app(extra: &str) -> String {
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n{extra}")
+    }
+
+    /// Resolves the package in `dir/<root>` for Windows, on a host whose
+    /// file names compare as `case`.
+    fn resolve_in(
+        dir: &Path,
+        root: &str,
+        case: NameCase,
+    ) -> Result<Loaded<ResolvedPackage>, ConfigError> {
+        let root = dir.join(root);
+        let manifest = load_manifest(&Project { root: root.clone() }, dir)
+            .unwrap()
+            .value;
+        resolve(ResolvedPackage::new(root, manifest), case, Os::Windows, dir)
     }
 
     /// Resolves the package in `dir/app`.
     fn resolve_app(dir: &Path) -> Result<Loaded<ResolvedPackage>, ConfigError> {
-        let root = dir.join("app");
-        let manifest = load_manifest(&Project { root: root.clone() }, dir)
-            .unwrap()
-            .value;
-        resolve(
-            ResolvedPackage::new(root, manifest),
-            NameCase::Insensitive,
-            dir,
-        )
+        resolve_in(dir, "app", NameCase::Insensitive)
     }
-
-    const APP: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n";
 
     /// A graph of path dependencies resolves each package once, in build
     /// order: a package after everything it depends on.
@@ -307,8 +431,8 @@ mod tests {
         let dir = packages(&[
             (
                 "app",
-                &format!(
-                    "{APP}[dependencies]\ngeo = {{ path = \"../geo\" }}\nbase = {{ path = \"../base\" }}\n"
+                &app(
+                    "[dependencies]\ngeo = { path = \"../geo\" }\nbase = { path = \"../base\" }\n",
                 ),
             ),
             (
@@ -319,68 +443,107 @@ mod tests {
         ]);
         let app = resolve_app(dir.path()).unwrap().value;
         let order: Vec<&str> = app
-            .all_dependencies()
+            .dependencies_in_build_order()
             .iter()
             .map(|p| p.manifest.package.name.as_str())
             .collect();
         assert_eq!(order, ["base", "geo"]);
     }
 
-    /// Each refusal of "Resolution", as an error naming what clashes.
+    /// One package reached by two spellings of its directory, through
+    /// `..` and in another case, is one package.
     ///
-    /// Mutation: drop any one check; the row for it fails.
+    /// Mutation: compare the paths as written; this test fails.
+    #[test]
+    fn one_directory_spelled_twice_is_one_package() {
+        let dir = packages(&[
+            (
+                "app",
+                &app("[dependencies]\na = { path = \"../a\" }\nfmt = { path = \"../fmt\" }\n"),
+            ),
+            (
+                "a",
+                &lib("a", "\n[dependencies]\nfmt = { path = \"../x/../FMT\" }\n"),
+            ),
+            ("fmt", &lib("fmt", "")),
+        ]);
+        let app = resolve_app(dir.path()).unwrap().value;
+        assert_eq!(app.dependencies_in_build_order().len(), 2);
+    }
+
+    /// Each refusal of "Resolution" and of how a dependency is written: an
+    /// error naming the entry and the `Cuno.toml` it is written in, at its
+    /// line, with a help.
+    ///
+    /// Mutation: drop any one check, check a `version` only on the first
+    /// visit, fold names without lower-casing them, or compare a name with
+    /// the packages found so far but not those on the way to it; the row
+    /// for it fails.
     #[test]
     fn a_graph_that_cannot_build_is_refused() {
-        let cases: [(&[(&str, &str)], &str); 6] = [
+        let cases: &[(&[(&str, &str)], &str)] = &[
             (
                 &[
-                    (
-                        "app",
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nfmt = { path = \"../f\" }\n",
-                    ),
-                    (
-                        "f",
-                        "[package]\nname = \"other\"\nversion = \"1.0.0\"\n[lib]\n",
-                    ),
+                    ("app", &app("[dependencies]\nfmt = { path = \"../f\" }\n")),
+                    ("f", &lib("other", "")),
                 ],
-                "app names a dependency `fmt`, but the package at",
+                "`dependencies.fmt` in app\\Cuno.toml points at f, whose package is `other`",
             ),
             (
                 &[
-                    (
-                        "app",
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nfmt = { path = \"../fmt\" }\n",
-                    ),
+                    ("app", &app("[dependencies]\nfmt = { path = \"../fmt\" }\n")),
                     ("fmt", "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n"),
                 ],
-                "app depends on `fmt`, which has no [lib]",
+                "`dependencies.fmt` in app\\Cuno.toml points at fmt, which has no [lib]",
             ),
             (
                 &[
                     (
                         "app",
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nfmt = { path = \"../fmt\", version = \"2\" }\n",
+                        &app("[dependencies]\nfmt = { path = \"../none\" }\n"),
                     ),
-                    (
-                        "fmt",
-                        "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n[lib]\n",
-                    ),
+                    ("fmt", &lib("fmt", "")),
                 ],
-                "app needs `fmt` ^2, but it is 1.0.0",
+                "`dependencies.fmt` in app\\Cuno.toml points at none, which has no Cuno.toml",
             ),
             (
                 &[
                     (
                         "app",
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\na = { path = \"../a\" }\n",
+                        &app("[dependencies]\nfmt = { path = \"../fmt\", version = \"2\" }\n"),
                     ),
+                    ("fmt", &lib("fmt", "")),
+                ],
+                "`dependencies.fmt` in app\\Cuno.toml needs ^2, but `fmt` is 1.0.0",
+            ),
+            // The second package to ask for `c` asks for a version it is
+            // not: `b` resolves it first.
+            (
+                &[
                     (
-                        "a",
-                        "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[lib]\n[dependencies]\nb = { path = \"../b\" }\n",
+                        "app",
+                        &app(
+                            "[dependencies]\nb = { path = \"../b\" }\nc = { path = \"../c\", version = \"2\" }\n",
+                        ),
                     ),
                     (
                         "b",
-                        "[package]\nname = \"b\"\nversion = \"1.0.0\"\n[lib]\n[dependencies]\na = { path = \"../a\" }\n",
+                        &lib("b", "\n[dependencies]\nc = { path = \"../c\" }\n"),
+                    ),
+                    ("c", &lib("c", "")),
+                ],
+                "`dependencies.c` in app\\Cuno.toml needs ^2, but `c` is 1.0.0",
+            ),
+            (
+                &[
+                    ("app", &app("[dependencies]\na = { path = \"../a\" }\n")),
+                    (
+                        "a",
+                        &lib("a", "\n[dependencies]\nb = { path = \"../b\" }\n"),
+                    ),
+                    (
+                        "b",
+                        &lib("b", "\n[dependencies]\na = { path = \"../a\" }\n"),
                     ),
                 ],
                 "the dependencies form a cycle: a -> b -> a",
@@ -389,111 +552,154 @@ mod tests {
                 &[
                     (
                         "app",
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nmy-lib = { path = \"../x\" }\nmy_lib = { path = \"../y\" }\n",
+                        &app(
+                            "[dependencies]\nmy-lib = { path = \"../x\" }\nmy_lib = { path = \"../y\" }\n",
+                        ),
                     ),
-                    (
-                        "x",
-                        "[package]\nname = \"my-lib\"\nversion = \"1.0.0\"\n[lib]\n",
-                    ),
-                    (
-                        "y",
-                        "[package]\nname = \"my_lib\"\nversion = \"1.0.0\"\n[lib]\n",
-                    ),
+                    ("x", &lib("my-lib", "")),
+                    ("y", &lib("my_lib", "")),
                 ],
-                "their names differ only in case or in `-` and `_`",
+                "`dependencies.my_lib` in app\\Cuno.toml cannot be in one build with `my-lib`",
             ),
             (
                 &[
                     (
                         "app",
-                        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\na = { path = \"../a\" }\nfmt = { path = \"../f1\" }\n",
+                        &app(
+                            "[dependencies]\nFmt = { path = \"../x\" }\nfmt = { path = \"../y\" }\n",
+                        ),
+                    ),
+                    ("x", &lib("Fmt", "")),
+                    ("y", &lib("fmt", "")),
+                ],
+                "`dependencies.fmt` in app\\Cuno.toml cannot be in one build with `Fmt`",
+            ),
+            // One a dependency of the other: the first is still on the way.
+            (
+                &[
+                    ("app", &app("[dependencies]\na-b = { path = \"../x\" }\n")),
+                    (
+                        "x",
+                        &lib("a-b", "\n[dependencies]\na_b = { path = \"../y\" }\n"),
+                    ),
+                    ("y", &lib("a_b", "")),
+                ],
+                "`dependencies.a_b` in x\\Cuno.toml cannot be in one build with `a-b`",
+            ),
+            (
+                &[
+                    ("app", &app("[dependencies]\nApp = { path = \"../x\" }\n")),
+                    ("x", &lib("App", "")),
+                ],
+                "`dependencies.App` in app\\Cuno.toml cannot be in one build with `app`",
+            ),
+            (
+                &[
+                    (
+                        "app",
+                        &app(
+                            "[dependencies]\na = { path = \"../a\" }\nfmt = { path = \"../f1\" }\n",
+                        ),
                     ),
                     (
                         "a",
-                        "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[lib]\n[dependencies]\nfmt = { path = \"../f2\" }\n",
+                        &lib("a", "\n[dependencies]\nfmt = { path = \"../f2\" }\n"),
                     ),
-                    (
-                        "f1",
-                        "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n[lib]\n",
-                    ),
-                    (
-                        "f2",
-                        "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n[lib]\n",
-                    ),
+                    ("f1", &lib("fmt", "")),
+                    ("f2", &lib("fmt", "")),
                 ],
-                "two different `fmt` are needed",
+                "two different `fmt` are needed: a needs path f2, app needs path f1",
+            ),
+            (
+                &[
+                    ("app", &app("[dependencies]\napp = { path = \"../x\" }\n")),
+                    ("x", &lib("app", "")),
+                ],
+                "`dependencies.app` in app\\Cuno.toml names the package being built",
+            ),
+            (
+                &[("app", &app("[dependencies]\nself = { path = \".\" }\n"))],
+                "`dependencies.self` in app\\Cuno.toml points at app, the package being built",
             ),
         ];
         for (list, want) in cases {
             let dir = packages(list);
             let error = resolve_app(dir.path()).unwrap_err();
-            assert!(error.message.contains(want), "{want}: {}", error.message);
+            assert!(
+                error.message.contains(want),
+                "{want}\n  got: {}",
+                error.message
+            );
             assert!(error.help.is_some(), "{want}");
+            let location = error.location.as_ref().expect(want);
+            assert!(
+                location.file.ends_with("Cuno.toml") && location.line > 1,
+                "{want}: {location:?}"
+            );
         }
-        let dir = packages(&[
-            (
-                "app",
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\napp = { path = \"../x\" }\n",
-            ),
-            (
-                "x",
-                "[package]\nname = \"app\"\nversion = \"1.0.0\"\n[lib]\n",
-            ),
-        ]);
-        let error = resolve_app(dir.path()).unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("which is the name of the root package"),
-            "{}",
-            error.message
-        );
     }
 
     /// A dependency builds with the root's profiles and its `runtime`,
-    /// `exceptions` and `rtti`, in every layer; what it set otherwise, and
-    /// its own `[profile]`, are warned about.
+    /// `exceptions` and `rtti`, in every layer; a value of its own that
+    /// differs from the root's, in a layer the build uses, and each profile
+    /// it has, are warned about, and nothing else.
     ///
-    /// Mutation: keep the dependency's runtime, skip a platform layer, keep
-    /// its profiles, or warn about nothing; this test fails.
+    /// Mutation: keep the dependency's value in `[build]` or a platform
+    /// layer, leave a root's platform layer out, keep its profiles, warn
+    /// about an unused layer or a value the same as the root's, leave a
+    /// warning out, or word one otherwise; this test fails.
     #[test]
     fn the_root_decides_binary_compatibility() {
         let dir = packages(&[
             (
                 "app",
-                &format!(
-                    "{APP}[build]\nruntime = \"static\"\n[platform.windows.build]\nrtti = false\n[profile.release]\nlto = true\n[dependencies]\nfmt = {{ path = \"../fmt\" }}\n"
+                &app(
+                    "[build]\nruntime = \"static\"\n\n[platform.windows.build]\nrtti = false\n\n[profile.release]\nlto = true\n\n[profile.release.build]\ndefines = [\"ROOT\"]\nexceptions = false\n\n[dependencies]\nfmt = { path = \"../fmt\" }\n",
                 ),
             ),
             (
                 "fmt",
                 &lib(
                     "fmt",
-                    "[build]\nruntime = \"dynamic\"\nexceptions = false\ndefines = [\"FMT_OWN\"]\n[profile.release]\nlto = false\n",
+                    "\n[build]\nruntime = \"dynamic\"\nexceptions = false\ndefines = [\"FMT_OWN\"]\n\n[platform.windows.build]\nruntime = \"static\"\nrtti = true\n\n[platform.linux.build]\nruntime = \"dynamic\"\n\n[profile.release]\nlto = false\n\n[profile.dev.build]\ndefines = [\"X\"]\n",
                 ),
             ),
         ]);
         let loaded = resolve_app(dir.path()).unwrap();
         let fmt = &loaded.value.dependencies[0].manifest;
-        assert_eq!(fmt.build.runtime, Some(cuno_manifest::Runtime::Static));
+        assert_eq!(fmt.build.runtime, Some(Runtime::Static));
         assert_eq!(fmt.build.exceptions, None);
         assert_eq!(fmt.build.defines, Some(vec!["FMT_OWN".to_owned()]));
-        assert_eq!(fmt.platform[&cuno_manifest::Os::Windows].rtti, Some(false));
+        let windows = &fmt.platform[&Os::Windows];
+        assert_eq!((windows.runtime, windows.rtti), (None, Some(false)));
+        assert_eq!(fmt.platform[&Os::Linux].runtime, None);
         assert_eq!(fmt.profiles, loaded.value.manifest.profiles);
+        let release = &fmt.profile_build[&cuno_manifest::Profile::Release];
+        assert_eq!((&release.defines, release.exceptions), (&None, Some(false)));
         let said: Vec<&str> = loaded.warnings.iter().map(|w| w.message.as_str()).collect();
-        assert!(
-            said.iter()
-                .any(|w| w.contains("fmt sets `runtime = \"dynamic\"`")),
-            "{said:?}"
+        // Windows' runtime is the root's, and Linux's layer is not built.
+        assert_eq!(
+            said,
+            [
+                "fmt sets `exceptions = false`, which the build of app overrides with true",
+                "fmt sets `rtti = true`, which the build of app overrides with false",
+                "fmt has [profile.dev], which a dependency's build does not use",
+                "fmt has [profile.release], which a dependency's build does not use",
+            ]
         );
-        assert!(
-            said.iter()
-                .any(|w| w.contains("fmt sets `exceptions = false`")),
-            "{said:?}"
-        );
-        assert!(
-            said.iter().any(|w| w.contains("fmt has [profile]")),
-            "{said:?}"
+        let dir = packages(&[
+            ("app", &app("[dependencies]\nfmt = { path = \"../fmt\" }\n")),
+            ("fmt", &lib("fmt", "\n[build]\nruntime = \"static\"\n")),
+        ]);
+        let said: Vec<String> = resolve_app(dir.path())
+            .unwrap()
+            .warnings
+            .into_iter()
+            .map(|w| w.message)
+            .collect();
+        assert_eq!(
+            said,
+            ["fmt sets `runtime = \"static\"`, which the build of app overrides with \"dynamic\""]
         );
     }
 }

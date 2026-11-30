@@ -110,7 +110,11 @@ pub fn is_claimed(target_dir: &cuno_manifest::OutputDir) -> bool {
 /// The paths of one profile's build under a target directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The package whose sources this lays out, which names their objects.
     root: PathBuf,
+    /// Where every step of the build runs: the root package's directory,
+    /// which a dependency's layout keeps ([`Layout::for_dependency`]).
+    runs_in: PathBuf,
     profile_dir: PathBuf,
     host: HostOs,
     variant: Variant,
@@ -147,11 +151,24 @@ impl Layout {
     ) -> Layout {
         Layout {
             root: paths::lexical(root),
+            runs_in: paths::lexical(root),
             // Normalized, so a `--target-dir` written with `..` gives the
             // executable a path `cuno run` can show (commands.md, "`cuno run`").
             profile_dir: paths::lexical(target_dir.as_path()).join(profile_dir_name(profile)),
             host,
             variant: Variant::Normal,
+        }
+    }
+
+    /// The same build's layout of the dependency at `root`: its objects
+    /// are named from its own directory, into the same output directory,
+    /// and its paths are still written from where the steps run, the root
+    /// package's (`docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    pub fn for_dependency(&self, root: &Path) -> Layout {
+        Layout {
+            root: paths::lexical(root),
+            ..self.clone()
         }
     }
 
@@ -253,12 +270,12 @@ impl Layout {
         dir.join(package).join(ascii_path(&under)).join(name)
     }
 
-    /// `path` written from the project root when it is inside it, where
-    /// every step runs, or as it is: for a compiler whose tools cannot open
-    /// a path that is not ASCII, which the root's own may be
-    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
+    /// `path` written from the root package's directory when it is inside
+    /// it, where every step runs, a dependency's included, or as it is: for
+    /// a compiler whose tools cannot open a path that is not ASCII, which
+    /// the root's own may be (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
     pub fn from_root(&self, path: &Path) -> PathBuf {
-        match paths::relative(&paths::lexical(path), &self.root, self.host.name_case()) {
+        match paths::relative(&paths::lexical(path), &self.runs_in, self.host.name_case()) {
             Some(relative) if !relative.as_os_str().is_empty() => relative,
             _ => path.to_owned(),
         }
@@ -329,6 +346,38 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dependency's objects are named from its own directory, into the
+    /// root's output directory, and every path is written from where the
+    /// steps run, the root package's: for GCC, whose tools take a path from
+    /// there.
+    ///
+    /// Mutation: name a dependency's objects from the root, or write its
+    /// paths from its own directory; this test fails.
+    #[test]
+    fn a_dependency_is_laid_out_from_where_the_steps_run() {
+        let target = cuno_manifest::OutputDir::for_tests(Path::new("C:/w/geo/examples/app/target"));
+        let root = Layout::new(
+            &target,
+            Profile::Dev,
+            Path::new("C:/w/geo/examples/app"),
+            HostOs::Windows,
+        );
+        let geo = root.for_dependency(Path::new("C:/w/geo"));
+        let object = geo.object("geo", Path::new("C:/w/geo/src/geo.c"));
+        assert_eq!(
+            object,
+            Path::new("C:/w/geo/examples/app/target/debug/obj/geo/src/geo.c.obj")
+        );
+        assert_eq!(
+            geo.from_root(&object),
+            Path::new("target/debug/obj/geo/src/geo.c.obj")
+        );
+        assert_eq!(
+            geo.from_root(Path::new("C:/w/geo/vendor/lib")),
+            Path::new("C:/w/geo/vendor/lib")
+        );
+    }
 
     fn layout(profile: Profile) -> Layout {
         Layout::new(

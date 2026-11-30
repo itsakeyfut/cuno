@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 4dc3ea94e47e83612b1c50fe25388eb53f205ea6 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob f41f3c03c3be3e35ff8f5da3753d6ed8a734194c -->
 
 # Dependency Management
 
@@ -58,7 +58,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - Errors are displayed and stop the command (as for the root). Warnings (unknown keys and so on) are not displayed, because the user cannot fix that file.
   - The dependency's `Cuno.lock` is not used. The only record of the whole graph is the root's `Cuno.lock`.
   - `[[bin]]` and `[test]` are not used (neither executables nor tests are built).
-  - `[toolchain.version]` is checked against the compiler the root selected; if it is not satisfied, it is an error (exit code 3).
+  - `[toolchain.version]` is checked against the compiler the root selected; if it is not satisfied, it is an error (exit code 3). It is not used to select the compiler (the root selects it).
+    ``error: `<dependency>` needs <compiler> <condition> ([toolchain.version] in <dependency's Cuno.toml>), but <compiler> <version> is selected``
 
 ### Fetching and the cache
 
@@ -121,7 +122,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `--offline` (the same commands): the network is not used. If something not in the cache is needed, it is an error (exit code 3).
 - `cuno doctor` does not fetch. It uses only what is in the cache and in `Cuno.lock`, and says so if something is missing.
 - A fetch failure (network, an error from `git`) is an error (exit code 3) naming the dependency and its source. `git`'s output is shown as it is, like the output of other tools.
-- Errors in how a dependency is written or in the graph (no source or two or more, a name mismatch, an unsatisfied `version`, no `[lib]`, no `Cuno.toml` in the fetched source, an unsupported archive) all have exit code 3, and name the dependency and the `Cuno.toml` it is written in. The wording is decided at implementation time and written here.
+- Errors in how a dependency is written or in the graph (no source or two or more, a name mismatch, an unsatisfied `version`, no `[lib]`, no `Cuno.toml` in the fetched source, an unsupported archive) all have exit code 3, and name the dependency and the `Cuno.toml` it is written in, with the line. The wording for a `path` dependency is as follows (`<dependency>` is the key in `[dependencies]`, `<file>` the `Cuno.toml` it is written in).
+  - ``error: `dependencies.<dependency>` in <file> points at <path>, which has no Cuno.toml``
+  - ``error: `dependencies.<dependency>` in <file> points at <path>, whose package is `<name>` `` with ``help: name it `<name>` in [dependencies]``
+  - ``error: `dependencies.<dependency>` in <file> points at <path>, which has no [lib]``
+  - ``error: `dependencies.<dependency>` in <file> needs <condition>, but `<dependency>` is <version>``
 - Anything that does not match the record is an error (exit code 3), and `Cuno.lock` is not rewritten.
   - URL: the SHA-256 of the fetched archive differs from `sha256`. ``error: <url> no longer matches Cuno.lock (sha256 <recorded> expected, <fetched> found)`` and `help: run cuno update <name> if the change is expected`.
   - Git: the recorded `commit` cannot be fetched (it is gone from the remote). ``error: commit <commit> of <url> is not in the repository any more`` with the same help.
@@ -131,9 +136,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - The dependencies of dependencies are also read, each from its own `Cuno.toml`, to build the whole dependency graph.
 - One version per library ("Versions" above): dependencies with the same name in the graph must have the same source (for a URL, the string as written; for a path, what the file system treats as the same place) and the same resolution (`commit`, `sha256`). If they differ, it is an error (exit code 3) showing both, each with the package that requires it.
-- A dependency with the same name as the root is an error (exit code 3), whatever its source.
   ``error: two different `fmt` are needed: app needs <source 1>, mylib needs <source 2>``
-- Two packages whose names become the same when lowercased with `-` replaced by `_` (`my-lib` and `my_lib`) cannot be in the graph together. It is an error (exit code 3).
+- A dependency with the same name as the root is an error (exit code 3), whatever its source. So is a `path` that points at the root's directory.
+  ``error: `dependencies.<dependency>` in <file> names the package being built``, ``error: `dependencies.<dependency>` in <file> points at <path>, the package being built``
+- Two packages whose names become the same when lowercased with `-` replaced by `_` (`my-lib` and `my_lib`) cannot be in the graph together, also when one is a dependency of the other. It is an error (exit code 3).
+  ``error: `dependencies.<dependency>` in <file> cannot be in one build with `<name>`: their names differ only in case or in `-` and `_` ``
   - Rationale: their `<NAME>_API`, namespaces and Windows directory names would collide.
 - A cycle is an error (exit code 3) showing the cycle.
 
@@ -145,7 +152,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - From the root: the compiler, the profile (`opt-level`, `debug-info`, `debug-assertions`, `lto`), `runtime`, `exceptions` and `rtti`.
     - Rationale: these decide binary compatibility. If they differed between dependencies, the result would either fail to link or silently misbehave (#419).
   - The root's `defines`, `include-dirs`, `flags` and so on are not passed to dependencies.
-  - If a dependency sets `runtime`, `exceptions` or `rtti`, in any of the layers used, to a value different from the root's, a warning says it was ignored. ``warning: <dependency> sets `<key> = <value>`, which the build of <root> overrides with <value>``
+  - If a dependency sets `runtime`, `exceptions` or `rtti`, in any of the layers used, to a value different from the root's, a warning says it was ignored. What is compared is, for the dependency and for the root each, the value decided by the layers outside the profile (`[build]`, and `[platform.<OS>.build]` for the root's target), or the default where the root does not set one. A value the root changes in `[profile.<name>.build]` is not compared against. ``warning: <dependency> sets `<key> = <dependency's value>`, which the build of <root> overrides with <root's value>``
   - A dependency's `[profile.*]` (including `[profile.<name>.build]`) is not used; if it has one, ``warning: <dependency> has [profile.<name>], which a dependency's build does not use`` is shown.
 - Compiling a dependent:
   - The public header directories of its dependencies (dependencies of dependencies included) are added to the include path, after `src/` and its own public headers, and before the bundled headers. A dependency's `src/` is not added.
@@ -153,7 +160,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Linking a dependent:
   - A static dependency's library file, and a shared dependency's import library, are passed by path (not through `links`). The dependent comes first and the dependencies it uses after it (GCC's `ld` looks for unresolved symbols in what comes later).
   - A dependency's `links` and `lib-dirs` are passed too (the system libraries a static library uses).
+  - When a static dependency that holds C++ objects (dependencies of dependencies included) is linked, the link includes the C++ runtime, even for a C-only package. On GCC the driver becomes `g++`, and the `runtime` row is the C++ one too ([build.md](build.md#linking)). On the other compilers, the objects themselves name the runtime they need. A shared dependency's DLL already took in the C++ runtime in its own link.
+  - When the same static dependency is used both by a shared dependency and by what depends on that shared dependency, the library is taken into both the DLL and the executable, and its state, such as global variables, exists twice. To have one, make that library shared.
   - These files are made by steps of the same build, so when they change the dependent is linked again (not through a path that goes untracked, as in #430).
+- When compiling or linking a dependency fails, the error names the dependency, as in ``could not compile `<dependency>` ``.
 - A shared dependency's DLL is placed in the same profile directory of the output directory as the root's, so it sits next to the executable. `cuno test` adds this directory to the front of `PATH` when it runs a test executable (test executables are in another directory).
 - `compile_commands.json`, `cuno lint` and `cuno doctor` use the same dependency include paths and definitions as the build. Dependency sources are not acted on by `cuno fmt` / `cuno lint` (they are not the package's code).
 

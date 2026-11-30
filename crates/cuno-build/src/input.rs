@@ -135,7 +135,9 @@ pub fn compile_settings(
     // or not: the public headers, never `src/`, and the macro it imports
     // through (`docs/en/specs/dependencies.md`, "Building together with
     // dependencies").
-    let dependencies = package.map(|p| p.all_dependencies()).unwrap_or_default();
+    let dependencies = package
+        .map(|p| p.dependencies_in_build_order())
+        .unwrap_or_default();
     let mut dependency_headers = Vec::new();
     for dependency in &dependencies {
         let Some(lib) = &dependency.manifest.lib else {

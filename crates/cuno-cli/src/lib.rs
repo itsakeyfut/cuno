@@ -503,7 +503,10 @@ fn resolve_settings(inputs: Inputs<'_>, shell: &mut Shell) -> Result<Settings, C
 /// `resolved` with the project's dependencies resolved
 /// (`docs/en/specs/dependencies.md`, "Resolution"), and their warnings
 /// printed: for the commands that build or analyse the package, which see
-/// the same dependencies.
+/// the same dependencies. `cuno fmt` reads none, as it formats the
+/// package's own files alone. Taken and given as a `Result`, as the
+/// commands take their settings, so an error in the command's own
+/// arguments is still the one reported first.
 fn with_dependencies(
     resolved: Result<Settings, ConfigError>,
     host: cuno_toolchain::HostOs,
@@ -512,7 +515,8 @@ fn with_dependencies(
 ) -> Result<Settings, ConfigError> {
     let mut settings = resolved?;
     if let Some(package) = settings.project.take() {
-        let loaded = cuno_deps::resolve(package, host.name_case(), cwd)?;
+        let os = cuno_build::target_os(host);
+        let loaded = cuno_deps::resolve(package, host.name_case(), os, cwd)?;
         for warning in &loaded.warnings {
             shell.warning(warning);
         }

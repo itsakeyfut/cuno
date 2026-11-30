@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::glob::Glob;
 use crate::read::{Doc, key};
-use crate::{ConfigError, ConfigWarning, LocatedDir, Project, resolve_path, shown_path};
+use crate::{ConfigError, ConfigWarning, LocatedDir, Location, Project, resolve_path, shown_path};
 
 /// A value read from a file, with what cuno read past.
 #[derive(Clone, Debug)]
@@ -147,12 +147,16 @@ pub fn api_macro(name: &str) -> String {
 pub struct Dependency {
     /// Where it comes from.
     pub source: DependencySource,
-    /// `version`: what the fetched package's version must satisfy.
+    /// `version`: what the package's `[package] version` must satisfy.
     pub version: Option<semver::VersionReq>,
+    /// Where it is written, for the errors resolving it gives
+    /// (`docs/en/specs/dependencies.md`, "When sources are fetched and what
+    /// is used").
+    pub location: Location,
 }
 
-/// Where a dependency comes from. Git and URL sources are read in later
-/// steps of the same milestone.
+/// Where a dependency comes from (`docs/en/specs/dependencies.md`,
+/// "Writing `[dependencies]`"): of its sources, those read so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DependencySource {
     /// `path`: a package on this machine, resolved against the `Cuno.toml`
@@ -1008,6 +1012,8 @@ impl Check<'_> {
     /// "Writing `[dependencies]`"): exactly one source, at most one of
     /// `tag`/`rev`/`branch` and only with `git`; stage-2 keys, a version
     /// alone, and the sources of later steps refused as not yet available.
+    /// The stage-2 keys are read as any value, so each is refused by name
+    /// whatever is written; they and `KNOWN` list the same keys.
     fn dependency(&mut self, name: &str, raw: toml::Value) -> Result<Dependency, ConfigError> {
         let prefix = format!("dependencies.{}", key(name));
         let table = match raw {
@@ -1127,14 +1133,22 @@ impl Check<'_> {
                 })
             })
             .transpose()?;
+        // Exactly one source is written, as counted above.
         let source = if let Some(path) = &table.path {
-            DependencySource::Path(self.path(&format!("{prefix}.path"), path)?)
+            // Normalized, so `../dep` is shown and compiled with as the
+            // directory it names.
+            let path = self.path(&format!("{prefix}.path"), path)?;
+            DependencySource::Path(cuno_core::paths::lexical(&path))
         } else if table.git.is_some() {
             return Err(self.not_yet(&format!("{prefix}.git"), "a dependency from Git"));
         } else {
             return Err(self.not_yet(&format!("{prefix}.url"), "a dependency from a URL"));
         };
-        Ok(Dependency { source, version })
+        Ok(Dependency {
+            source,
+            version,
+            location: self.doc.locate(&prefix),
+        })
     }
 
     fn lib(&mut self, raw: RawLib) -> Result<Lib, ConfigError> {
@@ -1604,24 +1618,25 @@ mod tests {
     }
 
     /// A `path` dependency is read relative to the `Cuno.toml` that names
-    /// it, with its `version` condition; a key cuno does not know in a
-    /// dependency is warned about, not dropped.
+    /// it, normalized, with its `version` condition and the place it is
+    /// written; a key cuno does not know in a dependency is warned about,
+    /// not dropped.
     ///
-    /// Mutation: leave the path as written, drop the version, or ignore an
-    /// unknown key; this test fails.
+    /// Mutation: leave the path as written or unnormalized, drop the
+    /// version or the place, or ignore an unknown key; this test fails.
     #[test]
     fn a_path_dependency_is_read() {
         let loaded = read(&with(
             "[dependencies]\nfmt = { path = \"../fmt\", version = \"1.2\", tga = \"x\" }\n",
         ))
         .unwrap();
+        let fmt = &loaded.value.dependencies["fmt"];
         assert_eq!(
-            loaded.value.dependencies.get("fmt"),
-            Some(&Dependency {
-                source: DependencySource::Path(root().join("../fmt")),
-                version: Some(semver::VersionReq::parse("1.2").unwrap()),
-            })
+            fmt.source,
+            DependencySource::Path(cuno_core::paths::lexical(&root().join("../fmt")))
         );
+        assert_eq!(fmt.version, Some(semver::VersionReq::parse("1.2").unwrap()));
+        assert_eq!((fmt.location.line, fmt.location.column), (5, 1));
         assert!(
             loaded
                 .warnings
@@ -2014,6 +2029,41 @@ indent-width = 2
                 "[dependencies]\nfmt = { path = \"a\", link = \"dynamic\" }\n",
                 5,
                 "`link` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", features = [\"x\"] }\n",
+                5,
+                "`features` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", system = true }\n",
+                5,
+                "`system` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", default-features = false }\n",
+                5,
+                "`default-features` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", optional = true }\n",
+                5,
+                "`optional` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", package = \"fmtlib\" }\n",
+                5,
+                "`package` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", branch = \"main\" }\n",
+                5,
+                "gives `tag`, `rev` or `branch` without `git`",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", rev = \"abc\", branch = \"main\" }\n",
+                5,
+                "gives `tag`, `rev` or `branch` more than once",
             ),
             (
                 "[dependencies]\nfmt = { path = \"a\", version = \"one\" }\n",

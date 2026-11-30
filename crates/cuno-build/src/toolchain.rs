@@ -461,6 +461,11 @@ pub fn steps(
     {
         report(sink, boxed(error))?;
     }
+    for dependency in package.map_or_else(Vec::new, ResolvedPackage::dependencies_in_build_order) {
+        if let Err(error) = dependency_accepts(dependency, &selected, cwd) {
+            report(sink, boxed(error))?;
+        }
+    }
     // A Clang borrows a toolset, named here; cl's own is its `Selected`
     // line.
     if let Some(toolset) = &selected.msvc
@@ -521,6 +526,37 @@ pub fn steps(
         llvm,
     });
     Ok(surveyed)
+}
+
+/// Whether `dependency`'s `[toolchain.version]` accepts `selected`, the
+/// compiler the root selected (`docs/en/specs/dependencies.md`, "How a
+/// dependency's Cuno.toml is read"): its constraint does not choose the
+/// compiler, which is the root's to choose.
+fn dependency_accepts(
+    dependency: &ResolvedPackage,
+    selected: &Selected,
+    cwd: &Path,
+) -> Result<(), cuno_manifest::ConfigError> {
+    let Some(requirement) = dependency.manifest.constraints.of(selected.kind) else {
+        return Ok(());
+    };
+    if requirement.matches(&selected.version) {
+        return Ok(());
+    }
+    let name = selected.kind.name();
+    Err(cuno_manifest::ConfigError {
+        message: format!(
+            "`{}` needs {name} {requirement} ([toolchain.version] in {}), but {name} {} is selected",
+            dependency.manifest.package.name,
+            cuno_manifest::shown_path(&dependency.root().join(cuno_manifest::MANIFEST), cwd)
+                .display(),
+            selected.version
+        ),
+        location: None,
+        help: Some(format!(
+            "select a {name} it accepts, or another compiler, with --compiler or [toolchain] compiler"
+        )),
+    })
 }
 
 /// Every step a build takes before compiling ([`steps`]), stopping at the

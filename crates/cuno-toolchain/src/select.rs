@@ -211,7 +211,8 @@ impl Constraints {
         }
     }
 
-    fn of(&self, kind: CompilerKind) -> Option<&VersionReq> {
+    /// The constraint written for `kind`, if any.
+    pub fn of(&self, kind: CompilerKind) -> Option<&VersionReq> {
         match kind {
             CompilerKind::Msvc => self.msvc.as_ref(),
             CompilerKind::Clang => self.clang.as_ref(),
