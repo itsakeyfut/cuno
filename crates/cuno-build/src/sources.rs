@@ -261,6 +261,51 @@ pub fn language(path: &Path) -> Option<Lang> {
     }
 }
 
+/// Every source under `src/` of the package at `root`, entry files and body
+/// alike, as [`classify`] collects them, with its errors: `src/` holding its
+/// own Cuno.toml, or a directory in it that cannot be read. What `cuno init`
+/// asks to decide whether the directory already holds a program, before
+/// there is a manifest that says what an entry file is
+/// (`docs/en/specs/commands.md`, "`cuno init [path]`").
+pub fn sources_in_src(
+    root: &Path,
+    manifest: &Manifest,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+) -> Result<Vec<PathBuf>, BuildError> {
+    let case = host.name_case();
+    let root = paths::lexical(root);
+    code_dir_is_package(&root, case)?;
+    Ok(walk_src(&root, manifest, target_dir, case)?.0)
+}
+
+/// The sources under `root`'s `src/`, and what is not built there, by the
+/// one walk [`classify`] and [`sources_in_src`] share.
+fn walk_src(
+    root: &Path,
+    manifest: &Manifest,
+    target_dir: &cuno_manifest::OutputDir,
+    case: NameCase,
+) -> Result<(Vec<PathBuf>, Vec<SourceWarning>), BuildError> {
+    let src = root.join(SRC_DIR);
+    let dependencies = path_dependencies(manifest, case);
+    let mut found = Vec::new();
+    let mut warnings = Vec::new();
+    if src.is_dir() {
+        Walk {
+            root,
+            target_dir: Place::of(target_dir.as_path(), case),
+            dependencies: &dependencies,
+            case,
+            found: &mut found,
+            warnings: &mut warnings,
+            keep: Keep::Sources,
+        }
+        .dir(&src)?;
+    }
+    Ok((found, warnings))
+}
+
 /// Classifies the sources of the package at `root`: the entry files and the
 /// body under `src/`, and the integration tests and their helpers under
 /// `tests/`, both walked alike, skipping `target_dir` when it lies under
@@ -285,20 +330,7 @@ pub fn classify(
     let in_project = |p: &Place| p.within(&root_place) || p.within(&src_place);
     code_dir_is_package(&root, case)?;
     let dependencies = path_dependencies(manifest, case);
-    let mut found = Vec::new();
-    let mut warnings = Vec::new();
-    if src.is_dir() {
-        Walk {
-            root: &root,
-            target_dir: Place::of(target_dir.as_path(), case),
-            dependencies: &dependencies,
-            case,
-            found: &mut found,
-            warnings: &mut warnings,
-            keep: Keep::Sources,
-        }
-        .dir(&src)?;
-    }
+    let (mut found, mut warnings) = walk_src(&root, manifest, target_dir, case)?;
     let tests_dir = root.join(TESTS_DIR);
     let mut found_tests = Vec::new();
     if tests_dir.is_dir() {
@@ -601,10 +633,6 @@ enum Keep {
 }
 
 impl Walk<'_> {
-    /// Every C or C++ source under `dir`, skipping the target directory. A
-    /// link to a directory is warned about and not followed, so a link
-    /// cycle cannot make this run forever and no file outside the project
-    /// joins the build unannounced.
     /// The files directly in `dir`, none below it.
     fn files(&mut self, dir: &Path) -> Result<(), BuildError> {
         if Place::of(dir, self.case).same(&self.target_dir) {
@@ -633,6 +661,12 @@ impl Walk<'_> {
         }
     }
 
+    /// Every C or C++ source under `dir`, skipping the target directory. A
+    /// link to a directory is warned about and not followed, so a link
+    /// cycle cannot make this run forever and no file outside the project
+    /// joins the build unannounced. A directory with its own Cuno.toml is
+    /// another package and not walked; one that cannot be read is an
+    /// error. Hidden directories are walked like any other.
     fn dir(&mut self, dir: &Path) -> Result<(), BuildError> {
         if Place::of(dir, self.case).same(&self.target_dir) {
             return Ok(());
