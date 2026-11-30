@@ -98,6 +98,18 @@ impl fmt::Display for Sha256Digest {
     }
 }
 
+/// Windows' own `tar.exe`, by its place under `SystemRoot` in `env`, which
+/// extracts what cuno downloads (`cuno self update`'s zip, a dependency's
+/// .zip or .tar.gz): never a `tar` on `PATH`, since Git for Windows' GNU
+/// `tar` reads no zip and takes `C:` for a host. On other systems the
+/// choice is M8's (`docs/en/roadmap.md`).
+pub fn system_tar(env: &cuno_core::Env) -> PathBuf {
+    let root = env
+        .set_value("SystemRoot")
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    root.join(r"System32\tar.exe")
+}
+
 /// The SHA-256 of `bytes`: for naming what is cached by where it comes
 /// from, such as a repository's directory by its URL.
 pub fn sha256_bytes(bytes: &[u8]) -> Sha256Digest {
