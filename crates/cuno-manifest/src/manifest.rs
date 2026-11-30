@@ -2196,6 +2196,26 @@ indent-width = 2
                 "which git cannot take as a reference name",
             ),
             (
+                "[dependencies]\nfmt = { url = \"\" }\n",
+                5,
+                "`dependencies.fmt.url` in Cuno.toml is empty",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"file:/C:/f.zip\" }\n",
+                5,
+                "which is not an https:// or file:// URL",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"ftp://x/f.zip\" }\n",
+                5,
+                "which is not an https:// or file:// URL",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"-https://x/f.zip\" }\n",
+                5,
+                "which curl cannot take as a URL",
+            ),
+            (
                 "[dependencies]\nfmt = { url = \"http://x/f.zip\" }\n",
                 5,
                 "which is not an https:// or file:// URL",

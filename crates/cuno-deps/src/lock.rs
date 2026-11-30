@@ -198,9 +198,10 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
                     &format!("the `sha256` of `{}` is not a SHA-256", p.name),
                 ));
             }
+            // As cuno writes them: lowercase, which the cache compares.
             LockedSource::Url {
                 url,
-                sha256,
+                sha256: sha256.to_ascii_lowercase(),
                 path: p.path,
             }
         } else if p.sha256.is_some() {

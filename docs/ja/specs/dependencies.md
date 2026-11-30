@@ -48,7 +48,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `dependencies.<依存>.url` in <ファイル> is "<URL>", which is not an https:// or file:// URL``
   - 理由: `http://` は途中で中身を入れ替えられる。`file://` は手元や社内の配布物を使うためで、Git の依存と同じく受け付ける。
   - `https://` の取得が別の場所へ転送されるとき、転送先も `https://` だけ（`file://` へは転送させない）。
-- 取得したパッケージの `Cuno.toml` は、`file://` の `url` や `git`、手元のパスとして読まれる `git`（`C:/repo`、`\\server\share`、`/repo`、`./repo`）を書けない。エラー（終了コード 3）。
+- 取得したパッケージの `Cuno.toml` は、`file://` の `url` を書けず、`git` は遠隔の形（`https://`、`ssh://`、`<ユーザー>@<ホスト>:<パス>`）だけを書ける。それ以外（`file://`、`C:/repo`、`\\server\share`、`repo` など、git が手元のパスとして読むもの、そして相手を確かめない `http://`・`git://`）はエラー（終了コード 3）。後から緩めるのは互換を保てるが、締めるのは保てない。
   ``error: `dependencies.<依存>` in <ファイル> is <取得元>, which a fetched package may not name``
   - 理由: 取得したパッケージの依存は、ほかの人が書いたもの。共有フォルダを指されると、Windows はそこへ利用者の資格情報で接続する。手元や共有フォルダの取得元は、ルートとその手元のパスの依存だけが書ける。
 - `git`・`tag`・`rev`・`branch`・`url` の値は、空、`-` で始まるもの、`tag`・`rev`・`branch` では空白・`:`・`*`・`?`・`[`・`\`・`^`・`~`・`..` を含むものをエラー（終了コード 3）にする。
@@ -73,7 +73,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 取得したソースは、cuno home の `sources/` に置き、すべてのプロジェクトで共有する（[distribution.md](distribution.md#管理ディレクトリ)）。
   - Git: `sources/git/db/<URL のハッシュ>/` にリポジトリ（bare）、`sources/git/co/<URL のハッシュ>/<コミットの先頭 12 桁>/` にそのコミットの中身。URL のハッシュは、書いたとおりの URL の SHA-256 の先頭 16 桁。
   - URL: `sources/url/<SHA-256 の先頭 16 桁>/` に展開したもの。SHA-256 は、取得した圧縮ファイルのもの（展開したものではない）。
-  - ディレクトリの名前は先頭の桁だけなので、それぞれの横に、作ったときの完全な値（URL、コミット、SHA-256）を `<ディレクトリ>.id` に書く。使う前に照らし合わせ、違う（または `.id` がない）ものは使わずにエラー（終了コード 3）。``error: the cache holds something other than <値> at <ディレクトリ>`` と `help: remove <ディレクトリ> and build again`
+  - ディレクトリの名前は先頭の桁だけなので、それぞれの横に、作ったときの完全な値（URL、コミット、SHA-256）を `<ディレクトリ>.id` に書く。使う前に照らし合わせ、違う（または `.id` がない）ものは使わずにエラー（終了コード 3）。``error: the cache holds something other than <値> at <ディレクトリ>``（`.id` がなければ ``error: the cache holds something with no record of what it is at <ディレクトリ>``）と `help: remove <ディレクトリ> and build again`
     - 理由: 先頭の桁が同じものは作れる。別のものを、記録したものとして黙って使わない。
   - 理由（短いパス）: 大きなライブラリは深いディレクトリを持ち、長いパスの下では Windows の 260 文字の上限で展開に失敗する（#419 で OpenCV が失敗した）。
 - Git は、利用者の `git` コマンドで取得する。認証・プロキシ・証明書は、git の設定のとおり。`git` が見つからなければエラー（終了コード 3）で、git を入れるよう案内する。
@@ -87,7 +87,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - URL は cuno の `curl`（[distribution.md](distribution.md)）で取得し、Windows の `tar` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。どちらかは URL のパス（`?` や `#` より前）の末尾で決める。展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
   ``error: <URL> is not a .zip or .tar.gz archive`` と `help: cuno reads .zip and .tar.gz archives`
   - `tar` には、その動きを変える環境変数（`TAR_READER_OPTIONS` など）を渡さない。`tar` は、`..` や絶対パスで展開先の外に書くものを拒む（既定の動き）。
-  - `Cuno.lock` の `sha256` は 64 桁の 16 進数。そうでなければ読めない `Cuno.lock` としてエラー。
+  - 取得したものの先頭のバイトが、URL の示す種類（zip は `PK`、gzip は `1f 8b`）でなければエラー（終了コード 3）。`tar` が読めるものでも拒む（ホストによって読めるものが違わないように）。``error: <URL> is not a <種類> archive: what it serves does not start as one``
+  - 大文字小文字だけが違う名前を 2 つ含む配布物はエラー（終了コード 3）。Windows では片方がもう片方を黙って上書きし、違うプログラムになるため。``error: <URL> holds both <名前 1> and <名前 2>, which Windows cannot tell apart``
+  - 展開したファイルの更新時刻は、配布物に記録された時刻ではなく、展開した時刻にする（GitHub の配布物はコミットの時刻を持ち、未来の時刻だと毎回ビルドし直すことになるため。Git の依存と同じ扱い）。
+  - `Cuno.lock` の `sha256` は 64 桁の 16 進数。そうでなければ読めない `Cuno.lock` としてエラー。大文字で書かれていても小文字として読む（`commit` も同じ）。
 - 取得したソースは書き換えない。取り出すファイルは、利用者の改行の設定（`core.autocrlf`）によらず、コミットされたとおりのバイト列にする（リポジトリの `.gitattributes` には従う）。
   - 理由: 同じコミットが、マシンや、キャッシュを先に作った設定によって、違うバイト列になる（`#embed` で読むデータが変わる）のを防ぐ。
 - 取得と展開は、同じ場所の一時ディレクトリで行い、終わってから名前を変えて置く。途中で止まったものは使わない。2 つの cuno が同時に同じものを取得したら、先に置いたほうを使う。1 つのリポジトリには、同時に 1 つの cuno だけが取得する（ほかの cuno は待つ）。止まった cuno が待たせ続けることはない。
@@ -123,7 +126,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ```
   - ルートを含むすべてのパッケージを、名前の順に並べる。`dependencies` は、そのパッケージが直接使う依存の名前（名前の順）で、ないときは書かない。
   - Git は `git`、書いてあれば `tag`・`rev`・`branch`、解決した `commit`。URL は `url` と、取得した圧縮ファイルの `sha256`。パスは `path`（ルートからの相対パスを `/` で区切ったもの）だけで、ハッシュもコミットも記録しない（パスの中身は、ビルドがソースとして変更を追う）。
-  - 取得したソースの中を指すパスの依存は、そのソースの `git`・`tag`・`rev`・`branch`・`commit` と、ソースの中での相対パス `path` を記録する。
+  - 取得したソースの中を指すパスの依存は、そのソースの `git`・`tag`・`rev`・`branch`・`commit`（URL なら `url`・`sha256`）と、ソースの中での相対パス `path` を記録する。URL の `path` は展開した直下からの相対パスで、GitHub の配布物が持つ最上位のディレクトリを含む。
     - 理由: 取得したソースは cuno home の中にあり、ルートからの相対パスはマシンごとに変わる。コミットした `Cuno.lock` が人によって変わらないようにする。
   - 記録しないもの: コンパイラ、ランタイム、プロファイル、ビルドの設定。
     - 理由: ロックはソースを固定するもので、ビルドの設定ごとに別のロックを持つと、統合も更新も難しくなる（Conan 1 が同じ理由でやめた）。

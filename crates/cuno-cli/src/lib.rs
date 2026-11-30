@@ -581,7 +581,7 @@ pub(crate) fn with_dependencies(
             home: &settings.home,
             env,
             runner: &runner,
-            download: curl
+            downloader: curl
                 .as_ref()
                 .map(|c| c as &dyn cuno_fetch::Fetch)
                 .map_err(ToString::to_string),

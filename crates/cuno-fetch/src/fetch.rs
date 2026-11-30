@@ -26,8 +26,9 @@ pub struct Curl {
     /// The environment it runs with, `PATH` and the proxy variables among
     /// it.
     pub(crate) env: Env,
-    /// The protocols curl may use, as `--proto` takes them: `=https`, and
-    /// more only in tests, which serve files and a local `http://`.
+    /// The protocols curl may start with, as `--proto` takes them: `=https`;
+    /// `file` too for a dependency's archive ([`Curl::allowing_files`]);
+    /// and more only in tests, which serve a local `http://`.
     pub(crate) protocols: String,
     /// The protocols a redirect may lead to, as `--proto-redir` takes them:
     /// `=https` whatever a URL may start with, so that a server cannot
@@ -44,7 +45,8 @@ impl Curl {
     /// The same curl, also allowed `file://`: for a dependency's archive,
     /// which may be a local or shared file (`docs/en/specs/dependencies.md`,
     /// "Writing `[dependencies]`"). Its SHA-256 is checked either way.
-    /// A redirect still leads only where it did.
+    /// `redirect_protocols` is left as it is, so a redirect never leads to
+    /// a file.
     pub fn allowing_files(self) -> Curl {
         Curl {
             protocols: format!("{},file", self.protocols),
@@ -349,10 +351,10 @@ mod tests {
         std::fs::write(&secret, "secret").unwrap();
         // The server answers from a plain function, so the place it
         // redirects to is read from a file this test alone writes.
-        let place = std::env::temp_dir().join("cuno-fetch-redirect-location");
+        let place = std::env::temp_dir().join(REDIRECT_PLACE);
         std::fs::write(&place, format!("Location: {}\r\n", file_url(&secret))).unwrap();
         let (base, _) = serve(|_| {
-            let place = std::env::temp_dir().join("cuno-fetch-redirect-location");
+            let place = std::env::temp_dir().join(REDIRECT_PLACE);
             let location = std::fs::read_to_string(place).unwrap_or_default();
             response("302 Found", &location, "")
         });
@@ -369,6 +371,27 @@ mod tests {
             "{result:?}"
         );
         assert_ne!(std::fs::read_to_string(&to).ok().as_deref(), Some("secret"));
+    }
+
+    /// Where `a_redirect_never_leads_to_a_file` tells its server the place
+    /// to redirect to: named for this test alone.
+    const REDIRECT_PLACE: &str = "cuno-fetch-test-a_redirect_never_leads_to_a_file";
+
+    /// cuno's curl for a dependency starts with `https` or a file, and is
+    /// redirected only to `https`.
+    ///
+    /// Mutation: widen the redirect protocols `find` sets, or let
+    /// `allowing_files` add anything but `file`; this test fails.
+    #[test]
+    fn a_dependencys_curl_starts_at_a_file_and_is_redirected_to_https() {
+        let Ok(curl) = Curl::find(&Env::from_process()) else {
+            return;
+        };
+        let curl = curl.allowing_files();
+        assert_eq!(
+            (curl.protocols.as_str(), curl.redirect_protocols.as_str()),
+            ("=https,file", "=https")
+        );
     }
 
     fn file_url(path: &Path) -> String {

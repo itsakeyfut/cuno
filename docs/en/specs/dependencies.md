@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 4b84c52e915cb2aba1d31b25eda09af54e9f3cd7 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 64988e4e047f0b1cdde571297b4f8d871355fff3 -->
 
 # Dependency Management
 
@@ -50,7 +50,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL``
   - Rationale: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
   - When an `https://` download redirects, it may redirect only to `https://` (never to `file://`).
-- A fetched package's `Cuno.toml` cannot name a `file://` `url` or `git`, nor a `git` that git reads as a path on this machine (`C:/repo`, `\\server\share`, `/repo`, `./repo`). It is an error (exit code 3).
+- A fetched package's `Cuno.toml` cannot name a `file://` `url`, and its `git` must be in a remote form (`https://`, `ssh://`, `<user>@<host>:<path>`). Anything else (`file://`, `C:/repo`, `\\server\share`, `repo` and the like, which git reads as a path on this machine, and `http://` and `git://`, which do not verify the other end) is an error (exit code 3). Loosening this later keeps compatibility; tightening it would not.
   ``error: `dependencies.<dependency>` in <file> is <source>, which a fetched package may not name``
   - Rationale: the dependencies of a fetched package are written by somebody else. Pointed at a shared folder, Windows would connect to it with the user's credentials. Only the root and its own path dependencies may name a source at hand or on a share.
 - A value of `git`, `tag`, `rev`, `branch` or `url` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
@@ -75,7 +75,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
   - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`. The URL hash is the first 16 digits of the SHA-256 of the URL as written.
   - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`. The SHA-256 is that of the downloaded archive (not of the extracted contents).
-  - A directory is named by the first digits only, so beside each, `<directory>.id` holds the full value it was made for (the URL, the commit, the SHA-256). It is compared before the directory is used; one that differs (or has no `.id`) is never used and is an error (exit code 3). ``error: the cache holds something other than <value> at <directory>`` and `help: remove <directory> and build again`
+  - A directory is named by the first digits only, so beside each, `<directory>.id` holds the full value it was made for (the URL, the commit, the SHA-256). It is compared before the directory is used; one that differs (or has no `.id`) is never used and is an error (exit code 3). ``error: the cache holds something other than <value> at <directory>`` (with no `.id`, ``error: the cache holds something with no record of what it is at <directory>``) and `help: remove <directory> and build again`
     - Rationale: values sharing their first digits can be made. Something else is never silently used as what was recorded.
   - Rationale (short paths): large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
 - Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
@@ -89,7 +89,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). Which of the two it is is decided by the end of the URL's path (the part before `?` or `#`). If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
   ``error: <URL> is not a .zip or .tar.gz archive`` and `help: cuno reads .zip and .tar.gz archives`
   - `tar` is passed none of the environment variables that change its behaviour (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behaviour).
-  - A `sha256` in `Cuno.lock` is 64 hexadecimal digits. Anything else is an error, as an unreadable `Cuno.lock`.
+  - If the first bytes of what was fetched are not those of the kind the URL names (`PK` for zip, `1f 8b` for gzip), it is an error (exit code 3). This holds even for something `tar` could read (so that what is accepted does not differ from host to host). ``error: <URL> is not a <kind> archive: what it serves does not start as one``
+  - An archive holding two names that differ only in case is an error (exit code 3), because on Windows one would silently overwrite the other and the program would be a different one. ``error: <URL> holds both <name 1> and <name 2>, which Windows cannot tell apart``
+  - Extracted files get the time of extraction as their modification time, not the time recorded in the archive (GitHub's archives carry the commit's time, and a time in the future would mean rebuilding every time; this is the same as for Git dependencies).
+  - A `sha256` in `Cuno.lock` is 64 hexadecimal digits. Anything else is an error, as an unreadable `Cuno.lock`. Upper case is read as lower case (as is `commit`).
 - Fetched sources are never modified. Checked-out files are the bytes as committed, whatever the user's line-ending setting (`core.autocrlf`) (the repository's `.gitattributes` is still followed).
   - Rationale: this keeps the same commit from becoming different bytes depending on the machine, or on the settings of whoever created the cache first (which would change the data read with `#embed`).
 - Fetching and extraction happen in a temporary directory in the same place, which is renamed into place once done. Anything left half-done is not used. If two cuno processes fetch the same thing at the same time, the one placed first is used. Only one cuno at a time fetches into one repository (the others wait). A cuno that has stopped does not keep the others waiting.
@@ -125,7 +128,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ```
   - Every package, the root included, is listed in name order. `dependencies` holds the names of the dependencies that package uses directly (in name order), and is left out when there are none.
   - Git: `git`, `tag`, `rev` or `branch` if written, and the resolved `commit`. URL: `url` and the `sha256` of the fetched archive. Path: `path` alone (a path relative to the root, separated by `/`), with no hash or commit recorded (the build follows the path's contents as sources).
-  - A path dependency that points inside a fetched source records that source's `git`, `tag`, `rev`, `branch` and `commit`, and `path`, its path relative to that source.
+  - A path dependency that points inside a fetched source records that source's `git`, `tag`, `rev`, `branch` and `commit` (for a URL, `url` and `sha256`), and `path`, its path relative to that source. For a URL, `path` is relative to the top of what was extracted, and includes the top-level directory GitHub's archives have.
     - Rationale: fetched sources are in the cuno home, and a path relative to the root differs from machine to machine. The committed `Cuno.lock` should not differ from person to person.
   - Not recorded: the compiler, the runtime, the profile, the build settings.
     - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).

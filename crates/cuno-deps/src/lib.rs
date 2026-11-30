@@ -50,12 +50,12 @@ pub struct ResolveOptions<'a> {
     pub cwd: &'a Path,
     /// The cuno home, whose `sources/` holds what is fetched.
     pub home: &'a Path,
-    /// The environment `git` runs with.
+    /// The environment `git` and `tar` run with.
     pub env: &'a Env,
     /// What runs `git` and `tar`.
     pub runner: &'a dyn Runner,
     /// What downloads an archive, or why nothing can (no curl).
-    pub download: Result<&'a dyn cuno_fetch::Fetch, String>,
+    pub downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
     /// Whether the network may be used.
     pub network: Network,
     /// What may happen to `Cuno.lock`.
@@ -85,7 +85,7 @@ pub fn resolve(
             options.network,
             options.env,
             options.runner,
-            options.download.clone(),
+            options.downloader.clone(),
         ),
         old: old.as_ref().map(|(lock, _)| lock),
         done: BTreeMap::new(),
@@ -253,7 +253,7 @@ impl Resolver<'_> {
             // reaches no file of this machine, nor a share, which Windows
             // would sign in to (`dependencies.md`, "Writing
             // `[dependencies]`").
-            if origin.fetched.is_some() && names_this_machine(&dependency.source) {
+            if origin.fetched.is_some() && names_local_source(&dependency.source) {
                 return Err(entry.error(
                     format!(
                         "is {}, which a fetched package may not name",
@@ -288,9 +288,20 @@ impl Resolver<'_> {
                     (DependencySource::Url { url }, DependencySource::Url { url: other_url }) => {
                         url == other_url
                     }
-                    (DependencySource::Path(_), _)
-                    | (DependencySource::Git { .. }, _)
-                    | (DependencySource::Url { .. }, _) => false,
+                    // Listed, so a new kind of source has to say what it is
+                    // the same as.
+                    (
+                        DependencySource::Path(_),
+                        DependencySource::Git { .. } | DependencySource::Url { .. },
+                    )
+                    | (
+                        DependencySource::Git { .. },
+                        DependencySource::Path(_) | DependencySource::Url { .. },
+                    )
+                    | (
+                        DependencySource::Url { .. },
+                        DependencySource::Path(_) | DependencySource::Git { .. },
+                    ) => false,
                 };
                 if !same {
                     return Err(error(
@@ -469,16 +480,16 @@ impl Resolver<'_> {
                         entry.name
                     )));
                 }
-                let (dir, extracted, sha256) = self.cache.archive(&wanted, recorded, shell)?;
+                let archived = self.cache.fetch_archive(&wanted, recorded, shell)?;
                 let origin = Origin {
                     source: LockedSource::Url {
                         url: url.clone(),
-                        sha256,
+                        sha256: archived.sha256,
                         path: None,
                     },
-                    fetched: Some(extracted),
+                    fetched: Some(archived.root),
                 };
-                Ok((dir, origin))
+                Ok((archived.package, origin))
             }
             DependencySource::Git { url, reference } => {
                 let wanted = Wanted {
@@ -714,20 +725,31 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     }
 }
 
-/// Whether `source` is on this machine or a share rather than a server: a
-/// `file://` URL, or a repository git would read as a path (`C:/repo`,
-/// `\\\\server\\share`, `/repo`, `./repo`).
-fn names_this_machine(source: &DependencySource) -> bool {
-    let url = match source {
-        DependencySource::Path(_) => return false,
-        DependencySource::Url { url } | DependencySource::Git { url, .. } => url,
-    };
-    let bytes = url.as_bytes();
-    let drive = bytes.len() >= 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes.len() == 2 || matches!(bytes[2], b'/' | b'\\'));
-    url.to_ascii_lowercase().starts_with("file:") || drive || url.starts_with(['/', '\\', '.'])
+/// Whether `source` may be on this machine or a share rather than on a
+/// server, which a fetched package may not name: a `file://` URL, or a Git
+/// repository not written in one of the remote forms `https://`,
+/// `ssh://` or `user@host:path`. Remote forms are listed rather than local
+/// ones refused, since git reads any other value, `repo`, `x/../..` or
+/// `C:repo`, as a path. They are the forms that also authenticate the
+/// server; loosening them later is compatible, tightening is not.
+fn names_local_source(source: &DependencySource) -> bool {
+    match source {
+        DependencySource::Path(_) => false,
+        DependencySource::Url { url } => url.to_ascii_lowercase().starts_with("file:"),
+        DependencySource::Git { url, .. } => {
+            let lower = url.to_ascii_lowercase();
+            let scheme = ["https://", "ssh://"].iter().any(|s| lower.starts_with(s));
+            // `user@host:path`: a user and a host of more than one
+            // character before the `:`, so that `C:` is never one.
+            let scp = url.split_once(':').is_some_and(|(before, _)| {
+                before
+                    .split_once('@')
+                    .is_some_and(|(user, host)| !user.is_empty() && host.len() > 1)
+                    && !before.contains(['/', '\\'])
+            });
+            !(scheme || scp)
+        }
+    }
 }
 
 /// `source` as an error shows it: `path <directory>`, or `git <URL>` with
@@ -905,7 +927,7 @@ mod tests {
             home: &home,
             env: &env,
             runner: &runner,
-            download: Err("no download in these tests".to_owned()),
+            downloader: Err("no download in these tests".to_owned()),
             network,
             lock,
         };
@@ -952,10 +974,11 @@ mod tests {
     /// A source on this machine or a share is told from one on a server: a
     /// `file://` URL in any case, and a repository git reads as a path.
     ///
-    /// Mutation: miss any one form, or take `host:path` for a drive; this
-    /// test fails.
+    /// Mutation: refuse a remote form, accept a value outside them (an
+    /// unauthenticated `git://` or `http://` among them), or take `C:` for a
+    /// host; this test fails.
     #[test]
-    fn a_source_on_this_machine_is_told_apart() {
+    fn a_local_source_is_told_apart() {
         let git = |url: &str| DependencySource::Git {
             url: url.into(),
             reference: cuno_manifest::GitReference::DefaultBranch,
@@ -974,8 +997,16 @@ mod tests {
             (git("git@github.com:x/y.git"), false),
             (git("https://github.com/x/y.git"), false),
             (git("ssh://git@host/x.git"), false),
+            (git("repo"), true),
+            (git("sub/repo"), true),
+            (git("@C:/repo"), true),
+            (git("a@b/c:d"), true),
+            (git("git://host/x.git"), true),
+            (git("http://host/x.git"), true),
+            (git("x/../../repo"), true),
+            (git("C:repo"), true),
         ] {
-            assert_eq!(names_this_machine(&source), local, "{source:?}");
+            assert_eq!(names_local_source(&source), local, "{source:?}");
         }
     }
 
