@@ -441,10 +441,11 @@ fn library_files(name: &str, edition: Edition, ext: &str) -> Vec<(String, String
 /// The `.gitignore` of a package under Git.
 const GITIGNORE: &str = include_str!("../templates/gitignore");
 
-/// `path` as `cuno new` and `cuno init` were given it, resolved against
-/// `cwd` the way every path the user writes is (`cuno_manifest`'s
-/// `resolve_path`): a path that depends on the current drive is refused.
-fn destination(path: &Path, cwd: &Path) -> Result<PathBuf, NewError> {
+/// `path` as a command's argument gave it (`cuno new`, `cuno init`, `cuno
+/// add --path`), resolved against `cwd` the way every path the user writes
+/// is (`cuno_manifest`'s `resolve_path`): a path that depends on the
+/// current drive is refused.
+pub(crate) fn argument_path(path: &Path, cwd: &Path) -> Result<PathBuf, NewError> {
     cuno_manifest::resolve_path(path, cwd).map_err(|_| NewError::DriveRelative {
         path: path.to_owned(),
     })
@@ -455,7 +456,7 @@ fn destination(path: &Path, cwd: &Path) -> Result<PathBuf, NewError> {
 /// half way stops it there, leaving what was made for the user to see.
 pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError> {
     // `..` resolved, so the directories above it are the ones it will be in.
-    let dir = cuno_core::paths::lexical(&destination(&args.path, cwd)?);
+    let dir = cuno_core::paths::lexical(&argument_path(&args.path, cwd)?);
     let (name, from_directory) = match &args.name {
         Some(name) => (name.clone(), false),
         None => (
@@ -765,7 +766,7 @@ pub fn init(
     shell: &mut Shell,
 ) -> Result<(), Box<dyn CunoError>> {
     let boxed = |e: InitError| Box::new(e) as Box<dyn CunoError>;
-    let dir = destination(&args.path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
+    let dir = argument_path(&args.path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
     let dir = cuno_core::paths::lexical(&dir);
     match std::fs::metadata(&dir) {
         Err(_) => return Err(boxed(InitError::NoDirectory { path: args.path })),

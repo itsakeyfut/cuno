@@ -713,3 +713,60 @@ fn an_archive_is_shown_by_its_record_and_place() {
     assert!(line.contains(&format!("{} -> ", &sha[..16])), "{line}");
     assert_eq!(line.split(" -> ").nth(1).unwrap().len(), 16, "{line}");
 }
+
+/// `cuno add` gives its values the checks `Cuno.toml`'s `[dependencies]`
+/// gets, before anything is fetched, and names the option
+/// (`docs/en/specs/commands.md`, "`cuno add`"): nothing is fetched into the
+/// cache and nothing is written.
+///
+/// Mutation: fetch before checking, or skip any one of the checks; this
+/// test fails, naming the arguments.
+#[test]
+fn add_refuses_a_value_before_fetching() {
+    let p = Project::new();
+    let url = library(&p, "lib", 1, "kind = \"header-only\"\n", true);
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let before = read(&p, "app/Cuno.toml");
+    let cases: [(&[&str], &str); 6] = [
+        (
+            &["--git", &url, "--tag", "a..b"],
+            "error: --tag is \"a..b\", which git cannot take as a reference name",
+        ),
+        (&["--git", &url, "--tag", ""], "error: --tag is empty"),
+        (
+            &["--git=-x"],
+            "error: --git is \"-x\", which git cannot take as a repository",
+        ),
+        (
+            &["--url", "http://127.0.0.1:9/x.zip"],
+            "error: --url is \"http://127.0.0.1:9/x.zip\", which is not an https:// or file:// URL",
+        ),
+        (
+            &["--git", &url, "--version", "not a req"],
+            "error: --version \"not a req\" is not a version requirement: ",
+        ),
+        (
+            &["--path", "/x"],
+            "error: the path is `/x`, which depends on the current drive",
+        ),
+    ];
+    for (given, said) in cases {
+        let mut args = vec!["add"];
+        args.extend_from_slice(given);
+        let run = cuno_in(&p, "app", &args);
+        assert_eq!(run.code, Some(3), "{given:?}: {}", run.stderr);
+        assert!(run.stderr.starts_with(said), "{given:?}: {}", run.stderr);
+        assert!(
+            !run.stderr.contains("Fetching"),
+            "{given:?}: {}",
+            run.stderr
+        );
+        assert!(!p.home().join("sources").exists(), "{given:?}");
+        assert_eq!(read(&p, "app/Cuno.toml"), before, "{given:?}");
+    }
+}

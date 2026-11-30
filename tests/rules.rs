@@ -146,12 +146,82 @@ const CONFIGURED_COPY: &[(&str, Row)] = &[
     ("self", DoesNotApply("it runs no tool")),
 ];
 
+/// A path argument that depends on the current drive is refused, as a path
+/// written in a settings file is.
+const DRIVE_RELATIVE_PATH: &[(&str, Row)] = &[
+    ("new", Runs(&["new", "/x"])),
+    ("init", Runs(&["init", "/x"])),
+    ("build", Runs(&["build", "--target-dir", "/x"])),
+    ("check", Runs(&["check", "--target-dir", "/x"])),
+    ("run", Runs(&["run", "--target-dir", "/x"])),
+    ("test", Runs(&["test", "--target-dir", "/x"])),
+    ("fmt", DoesNotApply("it takes no path")),
+    ("lint", Runs(&["lint", "--target-dir", "/x"])),
+    ("clean", Runs(&["clean", "--target-dir", "/x"])),
+    ("doctor", DoesNotApply("it takes no path")),
+    ("add", Runs(&["add", "--path", "/x"])),
+    ("remove", DoesNotApply("it takes no path")),
+    ("update", DoesNotApply("it takes no path")),
+    ("tree", DoesNotApply("it takes no path")),
+    ("fetch", DoesNotApply("it takes no path")),
+    ("toolchain", DoesNotApply("it takes no path")),
+    ("self", DoesNotApply("it takes no path")),
+];
+
+/// A dependency value git or curl cannot take is refused before anything
+/// is fetched, as one written in `Cuno.toml` is.
+const DEPENDENCY_VALUE: &[(&str, Row)] = &[
+    ("new", DoesNotApply("it takes no dependency")),
+    ("init", DoesNotApply("it takes no dependency")),
+    (
+        "build",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "check",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "run",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "test",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("fmt", DoesNotApply("it takes no dependency")),
+    (
+        "lint",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("clean", DoesNotApply("it takes no dependency")),
+    (
+        "doctor",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("add", Runs(&["add", "--git", "file:///x", "--tag", "a..b"])),
+    ("remove", DoesNotApply("it takes names, not values")),
+    ("update", DoesNotApply("it takes a name, not a value")),
+    (
+        "tree",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "fetch",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("toolchain", DoesNotApply("it takes no dependency")),
+    ("self", DoesNotApply("it takes no dependency")),
+];
+
 /// Every rule's table, named.
 const RULES: &[(&str, &[(&str, Row)])] = &[
     ("COLOR", COLOR),
     ("OUTSIDE_A_PROJECT", OUTSIDE_A_PROJECT),
     ("OUTPUT_DIRECTORY", OUTPUT_DIRECTORY),
     ("CONFIGURED_COPY", CONFIGURED_COPY),
+    ("DRIVE_RELATIVE_PATH", DRIVE_RELATIVE_PATH),
+    ("DEPENDENCY_VALUE", DEPENDENCY_VALUE),
 ];
 
 /// A package with one source, so that each command has a project to work in.
@@ -316,6 +386,58 @@ fn a_configured_copy_is_checked_by_every_command_that_runs_a_tool() {
             run.stderr.contains(&format!(
                 "[toolchain.paths] clang is {missing}, but there is no file there"
             )),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+}
+
+/// A path argument that depends on the current drive is refused by every
+/// command that takes one, before anything is made (`docs/en/specs/
+/// commands.md`, "`cuno new <path>`"; `docs/en/specs/manifest.md`).
+///
+/// Windows only: elsewhere `/x` is an absolute path.
+///
+/// Mutation: join any one command's path argument to the current
+/// directory instead of resolving it with `resolve_path`; this test fails,
+/// naming the command.
+#[cfg(windows)]
+#[test]
+fn a_drive_relative_path_argument_is_refused() {
+    for (command, row) in DRIVE_RELATIVE_PATH {
+        let Runs(args) = row else { continue };
+        let p = package();
+        let run = cuno(&p, args, &[]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("depends on the current drive"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+}
+
+/// A dependency value git cannot take is refused before anything is
+/// fetched, with the reason `Cuno.toml`'s error gives
+/// (`docs/en/specs/commands.md`, "`cuno add`").
+///
+/// Mutation: skip the value check in any one command that takes a
+/// dependency value; this test fails, naming the command.
+#[test]
+fn a_dependency_value_is_refused_before_fetching() {
+    for (command, row) in DEPENDENCY_VALUE {
+        let Runs(args) = row else { continue };
+        let p = package();
+        let run = cuno(&p, args, &[]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("which git cannot take as a reference name"),
+            "{command}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("Fetching"),
             "{command}: {}",
             run.stderr
         );

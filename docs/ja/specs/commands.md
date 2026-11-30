@@ -526,6 +526,9 @@ Continue? [y/N] y
 - `--git`・`--url`・`--path` のどれか 1 つが要る。なければ（``error: give one of --git, --url and --path``）、または 2 つ以上なら、使い方の誤り（終了コード 2）。`--tag`・`--rev`・`--branch` を 2 つ以上付けた場合や、`--git` なしで付けた場合も同じ。
 - 名前は、取得したパッケージの `[package] name`。キーはその名前で、`[dependencies]` の最後にインラインテーブルとして書く。`[dependencies]` がなければ作る。
 - `--path` の相対パスはカレントディレクトリから解決し、`Cuno.toml` のディレクトリからの相対パスを `/` で区切って書く。
+- 各値は、`Cuno.toml` に書いた依存と同じ検査（[dependencies.md](dependencies.md) の値の決まり、`url` の形、`version` の書き方）を、何かを取得する前に受ける。引っかかればエラー（終了コード 3）で、何も取得せず、何も書かない。エラーは、まだ `Cuno.toml` にないキーではなく、打ったオプションを名指す。理由の部分は `Cuno.toml` のエラーと同じ。
+  ``error: --tag is "a..b", which git cannot take as a reference name``、``error: --url is "<値>", which is not an https:// or file:// URL``、``error: --version "<値>" is not a version requirement: <理由>``
+  - `--path` がドライブに依存する形（`/x`、`C:x`）なら、`cuno new` と同じエラー（``error: the path is `<パス>`, which depends on the current drive``）。
 - 名前だけの `cuno add <名前>` は段階 2 のレシピインデックス用で、段階 1 ではエラー（まだ使えない、終了コード 3）。名前と `--git`・`--url`・`--path` を一緒に付けるのは使い方の誤り（終了コード 2）。名前は取得したものから決まるため。
 - 名前を知るために、まず取得元を取得する。そのときの取得の表示は、名前がまだないので取得元だけ（`    Fetching <取得元>`）。解決では、取得したものをそのまま使い、取得し直さない。
 - すでに同じ名前の依存があれば、その書き方（インラインテーブル、`[dependencies.<名前>]` の表など）のまま、取得元のキー（`git`・`tag`・`rev`・`branch`・`url`・`path`）だけを置き換え、ほかのキー（`version` など）は残す。`version` は `--version` を付けたときだけ置き換える。`    Replacing <名前> in Cuno.toml` を表示する。なければ `      Adding <名前> v<版> (<取得元>)` を表示する。`<取得元>` は `cuno tree` と同じ書き方。続けて `Cuno.lock` の表示（[dependencies.md](dependencies.md#いつ取得し何を使うか)）。

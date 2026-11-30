@@ -31,6 +31,14 @@ pub(crate) struct NewDependency {
     pub(crate) version: Option<String>,
 }
 
+/// The value of `reference` when it is written under `key`.
+fn reference_given<'r>(reference: &'r GitReference, key: &str) -> Option<&'r str> {
+    reference
+        .written()
+        .filter(|(written, _)| *written == key)
+        .map(|(_, value)| value)
+}
+
 /// A usage error of `cuno add` that clap does not give (exit code 2):
 /// `--tag`, `--rev` or `--branch` without `--git`, which clap's `requires`
 /// on the argument group lets through when another source is given; and
@@ -225,7 +233,47 @@ pub(crate) fn add(
     }
     let settings = in_project(settings, cwd)?;
     let (package, file) = project(&settings);
-    let (source, mut keys) = match (added.git, added.url, added.path) {
+    // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
+    // fetched, naming the option (`docs/en/specs/commands.md`, "`cuno
+    // add`").
+    let given = [
+        ("--git", "git", added.git.as_deref()),
+        ("--tag", "tag", reference_given(&added.reference, "tag")),
+        ("--rev", "rev", reference_given(&added.reference, "rev")),
+        (
+            "--branch",
+            "branch",
+            reference_given(&added.reference, "branch"),
+        ),
+        ("--url", "url", added.url.as_deref()),
+    ];
+    for (option, field, value) in given {
+        if let Some(value) = value
+            && let Some(refusal) = cuno_manifest::refused_dependency_value(field, value)
+        {
+            return Err(boxed(ConfigError {
+                message: format!("{option} {}", refusal.said_of(value)),
+                location: None,
+                help: None,
+            }));
+        }
+    }
+    if let Some(text) = &added.version
+        && let Err(e) = cuno_manifest::version_requirement(text)
+    {
+        return Err(boxed(ConfigError {
+            message: format!("--version \"{text}\" is not a version requirement: {e}"),
+            location: None,
+            help: None,
+        }));
+    }
+    let path = match &added.path {
+        Some(path) => Some(
+            crate::new::argument_path(path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
+        ),
+        None => None,
+    };
+    let (source, mut keys) = match (added.git, added.url, path) {
         (Some(url), None, None) => {
             let mut keys = vec![("git", url.clone())];
             keys.extend(
@@ -245,7 +293,7 @@ pub(crate) fn add(
             vec![("url", url)],
         ),
         (None, None, Some(path)) => {
-            let path = cuno_core::paths::lexical(&cwd.join(path));
+            let path = cuno_core::paths::lexical(&path);
             let written = cuno_deps::relative_path(&path, package.root(), host.name_case());
             (DependencySource::Path(path), vec![("path", written)])
         }
