@@ -12,12 +12,14 @@
 # Usage: release-unfinished.sh <tag> <sha> <owner/repo>
 set -euo pipefail
 shopt -s inherit_errexit
+# shellcheck source=lookup.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lookup.sh"
 
 tag="${1:?the tag, v<version>}"
 sha="${2:?the commit being released}"
 repo="${3:?owner/repo}"
-err="$(mktemp)"
-trap 'rm -f "$err"' EXIT
+answer="$(mktemp)"
+trap 'rm -f "$answer"' EXIT
 
 # The commit the tag names, whether it is lightweight or annotated. Outside a
 # repository git fails, and that stops the run rather than reading as "no
@@ -31,13 +33,8 @@ fi
 
 # `gh release view` finds a draft too, and fails with exactly
 # "release not found" when there is neither.
-# Its stderr is kept apart, so a warning on a successful lookup cannot be
-# taken for the answer.
-if draft="$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft 2> "$err")"; then
-    if [ "$draft" = true ]; then echo true; else echo false; fi
-elif grep -q "release not found" "$err"; then
-    echo true
+if lookup "$answer" "release not found" "release $tag" release view "$tag" -R "$repo" --json isDraft -q .isDraft; then
+    if [ "$(cat "$answer")" = true ]; then echo true; else echo false; fi
 else
-    echo "could not look up release $tag: $(cat "$err")" >&2
-    exit 1
+    echo true
 fi

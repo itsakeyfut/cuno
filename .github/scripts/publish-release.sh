@@ -23,6 +23,8 @@ set -euo pipefail
 # A failed `gh` inside `$(...)` stops the run too: bash otherwise clears -e
 # in command substitutions, and a lookup that failed would read as "no tag".
 shopt -s inherit_errexit
+# shellcheck source=lookup.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lookup.sh"
 
 tag="${1:?the tag, v<version>}"
 sha="${2:?the commit to tag}"
@@ -37,16 +39,18 @@ case "$kind" in
     *) echo "the kind of release is candidate, latest or final, not $kind" >&2; exit 1 ;;
 esac
 state="$(mktemp)"
-trap 'rm -f "$state"' EXIT
+refs="$(mktemp)"
+trap 'rm -f "$state" "$refs"' EXIT
 
 # The commit the tag points at, or nothing when there is no tag.
 tagged() {
-    local refs type at
-    refs="$(gh api "$repo/git/matching-refs/tags/$tag")"
-    type="$(jq -r --arg r "refs/tags/$tag" '.[] | select(.ref == $r) | .object.type' <<< "$refs")"
-    at="$(jq -r --arg r "refs/tags/$tag" '.[] | select(.ref == $r) | .object.sha' <<< "$refs")"
+    local type at
+    lookup "$refs" "" "tag $tag" api "$repo/git/matching-refs/tags/$tag"
+    type="$(jq -r --arg r "refs/tags/$tag" '.[] | select(.ref == $r) | .object.type' "$refs")"
+    at="$(jq -r --arg r "refs/tags/$tag" '.[] | select(.ref == $r) | .object.sha' "$refs")"
     if [ "$type" = tag ]; then
-        at="$(gh api "$repo/git/tags/$at" -q .object.sha)"
+        lookup "$refs" "" "tag $tag" api "$repo/git/tags/$at" -q .object.sha
+        at="$(cat "$refs")"
     fi
     echo "$at"
 }
@@ -70,7 +74,7 @@ fi
 # Only "release not found" means there is none: any other failure of the
 # lookup (the network, the API) stops the run rather than creating a second
 # release for the tag.
-if looked="$(gh release view "$tag" --json isDraft,assets 2>&1 > "$state")"; then
+if lookup "$state" "release not found" "release $tag" release view "$tag" --json isDraft,assets; then
     # Published already: never changed, and never taken for this run's work.
     # A run cannot get here after its own success (the version check then
     # refuses the version as released already), so a person looks.
@@ -84,16 +88,14 @@ if looked="$(gh release view "$tag" --json isDraft,assets 2>&1 > "$state")"; the
     done
     gh release upload "$tag" "$dist"/*
     gh release edit "$tag" --notes-file "$notes" --title "$tag"
-elif [[ "$looked" == *"release not found"* ]]; then
+else
     gh release create "$tag" "$dist"/* --draft --verify-tag \
         --title "$tag" \
         --notes-file "$notes"
-else
-    echo "could not look up release $tag: $looked" >&2
-    exit 1
 fi
 
-have="$(gh release view "$tag" --json assets -q '.assets[].name' | sort)"
+lookup "$state" "" "release $tag" release view "$tag" --json assets -q '.assets[].name'
+have="$(sort "$state")"
 if [ "$have" != "$expected" ]; then
     echo "draft $tag holds [$have], not [$expected]" >&2
     exit 1

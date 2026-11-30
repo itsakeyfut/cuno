@@ -30,6 +30,10 @@ expect "a first candidate" "candidate:0" "$(version release-0.2.0 0.2.0-rc.1 fal
 expect "the next candidate" "candidate:0" "$(version release-0.2.0 0.2.0-rc.2 false v0.1.0 v0.2.0-rc.1)"
 expect "candidates compare as numbers" "candidate:0" \
     "$(version release-0.2.0 0.2.0-rc.10 false v0.2.0-rc.9 v0.2.0-rc.2)"
+# rc.10 sorts below rc.9 as text, so this case fails when they are compared
+# as text, as the one above cannot.
+expect "the candidate after rc.10 is rc.11, not rc.10" "candidate:0" \
+    "$(version release-0.2.0 0.2.0-rc.11 false v0.2.0-rc.10 v0.2.0-rc.9)"
 expect "a skipped candidate number fails" ":1" "$(version release-0.2.0 0.2.0-rc.3 false v0.2.0-rc.1)"
 expect "a first candidate other than rc.1 fails" ":1" "$(version release-0.2.0 0.2.0-rc.2 false v0.1.0)"
 expect "a candidate released again fails" ":1" "$(version release-0.2.0 0.2.0-rc.1 false v0.2.0-rc.1)"
