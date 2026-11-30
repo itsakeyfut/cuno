@@ -44,7 +44,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - 取得元は `git`・`url`・`path` のどれか 1 つ。2 つ以上、またはどれもないとエラー（終了コード 3）。
 - `git` には `tag`・`rev`（コミット）・`branch` のどれか 1 つを書ける。2 つ以上はエラー。どれもなければリモートの既定のブランチ。
-- `git`・`tag`・`rev`・`branch` の値は、空、`-` で始まるもの、`tag`・`rev`・`branch` では空白・`:`・`*`・`?`・`[`・`\`・`^`・`~`・`..` を含むものをエラー（終了コード 3）にする。
+- `url` は `https://` か `file://` で始まるものだけ。それ以外（`http://` など）はエラー（終了コード 3）。
+  ``error: `dependencies.<依存>.url` in <ファイル> is "<URL>", which is not an https:// or file:// URL``
+  - 理由: `http://` は途中で中身を入れ替えられる。`file://` は手元や社内の配布物を使うためで、Git の依存と同じく受け付ける。
+- `git`・`tag`・`rev`・`branch`・`url` の値は、空、`-` で始まるもの、`tag`・`rev`・`branch` では空白・`:`・`*`・`?`・`[`・`\`・`^`・`~`・`..` を含むものをエラー（終了コード 3）にする。
   - 理由: 取得したパッケージの依存は、ほかの人が書いたもの。git のオプションや、参照の型やマッピングとして読まれる値を渡さない。
 - `version` は、取得したパッケージの `[package] version` が満たすべき条件（書き方は上の「バージョン」）。満たさなければエラー（終了コード 3）。`version` だけの依存（取得元なし）は段階 2 のレシピインデックス用で、段階 1 ではエラー（まだ使えない、終了コード 3）。
 - キーの名前は、取得したパッケージの `[package] name` と同じでなければならない。違えばエラー（終了コード 3）。
@@ -65,7 +68,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - 取得したソースは、cuno home の `sources/` に置き、すべてのプロジェクトで共有する（[distribution.md](distribution.md#管理ディレクトリ)）。
   - Git: `sources/git/db/<URL のハッシュ>/` にリポジトリ（bare）、`sources/git/co/<URL のハッシュ>/<コミットの先頭 12 桁>/` にそのコミットの中身。URL のハッシュは、書いたとおりの URL の SHA-256 の先頭 16 桁。
-  - URL: `sources/url/<SHA-256 の先頭 16 桁>/` に展開したもの。
+  - URL: `sources/url/<SHA-256 の先頭 16 桁>/` に展開したもの。SHA-256 は、取得した圧縮ファイルのもの（展開したものではない）。
   - 理由（短いパス）: 大きなライブラリは深いディレクトリを持ち、長いパスの下では Windows の 260 文字の上限で展開に失敗する（#419 で OpenCV が失敗した）。
 - Git は、利用者の `git` コマンドで取得する。認証・プロキシ・証明書は、git の設定のとおり。`git` が見つからなければエラー（終了コード 3）で、git を入れるよう案内する。
   ``error: git is needed to fetch `<名前>` from <URL>, but it was not found``
@@ -75,7 +78,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - git の 1 つのコマンドは 1 時間で打ち切り、取得の失敗にする。
     - 理由: 大きなリポジトリの最初の取得はほかのツールの上限（30 秒）より長くかかる。一方、通信が止まったまま待ち続けないよう、上限は残す。
   - Git の操作（取得、tag・ブランチからコミットへの解決、取り出し）は `cuno-deps` の 1 か所にまとめ、後で Rust の git ライブラリに替えられるようにする（未決）。
-- URL は cuno の `curl`（[distribution.md](distribution.md)）で取得し、Windows の `tar` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
+- URL は cuno の `curl`（[distribution.md](distribution.md)）で取得し、Windows の `tar` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。どちらかは URL のパス（`?` や `#` より前）の末尾で決める。展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
+  ``error: <URL> is not a .zip or .tar.gz archive`` と `help: cuno reads .zip and .tar.gz archives`
+  - `tar` には、その動きを変える環境変数（`TAR_READER_OPTIONS` など）を渡さない。`tar` は、`..` や絶対パスで展開先の外に書くものを拒む（既定の動き）。
+  - `Cuno.lock` の `sha256` は 64 桁の 16 進数。そうでなければ読めない `Cuno.lock` としてエラー。
 - 取得したソースは書き換えない。取り出すファイルは、利用者の改行の設定（`core.autocrlf`）によらず、コミットされたとおりのバイト列にする（リポジトリの `.gitattributes` には従う）。
   - 理由: 同じコミットが、マシンや、キャッシュを先に作った設定によって、違うバイト列になる（`#embed` で読むデータが変わる）のを防ぐ。
 - 取得と展開は、同じ場所の一時ディレクトリで行い、終わってから名前を変えて置く。途中で止まったものは使わない。2 つの cuno が同時に同じものを取得したら、先に置いたほうを使う。1 つのリポジトリには、同時に 1 つの cuno だけが取得する（ほかの cuno は待つ）。止まった cuno が待たせ続けることはない。

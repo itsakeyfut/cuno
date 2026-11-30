@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 897aac9bcae5d3fe3ed06afe8b855e6e00dfeab7 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 0e1e9524d6f42d53318577cbb2eec19701801180 -->
 
 # Dependency Management
 
@@ -46,7 +46,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - The source is exactly one of `git`, `url` and `path`. Two or more, or none, is an error (exit code 3).
 - `git` can take one of `tag`, `rev` (a commit) and `branch`. Two or more is an error. With none, the remote's default branch is used.
-- A value of `git`, `tag`, `rev` or `branch` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
+- `url` takes only values that start with `https://` or `file://`. Anything else (`http://` and so on) is an error (exit code 3).
+  ``error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL``
+  - Rationale: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
+- A value of `git`, `tag`, `rev`, `branch` or `url` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
   - Rationale: the dependencies of a fetched package are written by somebody else. No value git would read as an option, or as a reference pattern or mapping, is passed to it.
 - `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
 - The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
@@ -67,7 +70,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
   - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`. The URL hash is the first 16 digits of the SHA-256 of the URL as written.
-  - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`.
+  - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`. The SHA-256 is that of the downloaded archive (not of the extracted contents).
   - Rationale (short paths): large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
 - Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
   ``error: git is needed to fetch `<name>` from <URL>, but it was not found``
@@ -77,7 +80,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - Each git command is stopped after one hour, and the fetch fails.
     - Rationale: the first fetch of a large repository takes longer than the limit other tools use (30 seconds). The limit is kept, though, so that cuno does not wait forever on a stalled connection.
   - The Git operations (fetching, resolving a tag or branch to a commit, checking out) are kept in one place in `cuno-deps`, so that they can later be replaced by a Rust git library (open question).
-- URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
+- URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). Which of the two it is is decided by the end of the URL's path (the part before `?` or `#`). If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
+  ``error: <URL> is not a .zip or .tar.gz archive`` and `help: cuno reads .zip and .tar.gz archives`
+  - `tar` is passed none of the environment variables that change its behaviour (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behaviour).
+  - A `sha256` in `Cuno.lock` is 64 hexadecimal digits. Anything else is an error, as an unreadable `Cuno.lock`.
 - Fetched sources are never modified. Checked-out files are the bytes as committed, whatever the user's line-ending setting (`core.autocrlf`) (the repository's `.gitattributes` is still followed).
   - Rationale: this keeps the same commit from becoming different bytes depending on the machine, or on the settings of whoever created the cache first (which would change the data read with `#embed`).
 - Fetching and extraction happen in a temporary directory in the same place, which is renamed into place once done. Anything left half-done is not used. If two cuno processes fetch the same thing at the same time, the one placed first is used. Only one cuno at a time fetches into one repository (the others wait). A cuno that has stopped does not keep the others waiting.

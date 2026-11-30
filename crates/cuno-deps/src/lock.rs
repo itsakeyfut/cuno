@@ -37,6 +37,17 @@ pub enum LockedSource {
     Root,
     /// A `path` on this machine, relative to the root, `/`-separated.
     Path(String),
+    /// An archive, by the SHA-256 of what was downloaded; `path` is where
+    /// in it the package is, for a `path` dependency of a package in it.
+    Url {
+        /// Where it is, as written.
+        url: String,
+        /// The SHA-256 of the archive, in lowercase hex.
+        sha256: String,
+        /// Where in the archive, `/`-separated; `None` for the package it
+        /// holds.
+        path: Option<String>,
+    },
     /// A Git repository, at `commit`; `path` is where in it the package is,
     /// for a `path` dependency of a package fetched from it.
     Git {
@@ -74,6 +85,13 @@ impl Lock {
             match &package.source {
                 LockedSource::Root => {}
                 LockedSource::Path(path) => out.push_str(&format!("path = {}\n", quote(path))),
+                LockedSource::Url { url, sha256, path } => {
+                    out.push_str(&format!("url = {}\n", quote(url)));
+                    out.push_str(&format!("sha256 = {}\n", quote(sha256)));
+                    if let Some(path) = path {
+                        out.push_str(&format!("path = {}\n", quote(path)));
+                    }
+                }
                 LockedSource::Git {
                     url,
                     reference,
@@ -117,6 +135,8 @@ struct RawLocked {
     rev: Option<String>,
     branch: Option<String>,
     commit: Option<String>,
+    url: Option<String>,
+    sha256: Option<String>,
     path: Option<String>,
 }
 
@@ -155,51 +175,87 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
     }
     let mut packages = Vec::new();
     for p in raw.package {
-        let source = match (p.git, p.commit, p.path) {
-            (Some(url), Some(commit), path) => {
-                // A commit is a full hash, never a revision expression git
-                // would resolve to something else.
-                if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(unreadable(
-                        &file,
-                        cwd,
-                        &format!("the `commit` of `{}` is not a full commit hash", p.name),
-                    ));
-                }
-                let reference = match (p.tag, p.rev, p.branch) {
-                    (Some(tag), None, None) => GitReference::Tag(tag),
-                    (None, Some(rev), None) => GitReference::Rev(rev),
-                    (None, None, Some(branch)) => GitReference::Branch(branch),
-                    (None, None, None) => GitReference::DefaultBranch,
-                    _ => {
-                        return Err(unreadable(
-                            &file,
-                            cwd,
-                            &format!(
-                                "`{}` has more than one of `tag`, `rev` and `branch`",
-                                p.name
-                            ),
-                        ));
-                    }
-                };
-                LockedSource::Git {
-                    url,
-                    reference,
-                    commit,
-                    path,
-                }
-            }
-            (None, None, Some(path)) => LockedSource::Path(path),
-            (None, None, None) => LockedSource::Root,
-            _ => {
+        let git_keys = p.git.is_some()
+            || p.commit.is_some()
+            || p.tag.is_some()
+            || p.rev.is_some()
+            || p.branch.is_some();
+        let source = if let Some(url) = p.url {
+            let Some(sha256) = p.sha256.filter(|_| !git_keys) else {
                 return Err(unreadable(
                     &file,
                     cwd,
                     &format!(
-                        "`{}` has `git` without `commit`, or `commit` without `git`",
+                        "`{}` has `url` without `sha256`, or with Git's keys",
                         p.name
                     ),
                 ));
+            };
+            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(unreadable(
+                    &file,
+                    cwd,
+                    &format!("the `sha256` of `{}` is not a SHA-256", p.name),
+                ));
+            }
+            LockedSource::Url {
+                url,
+                sha256,
+                path: p.path,
+            }
+        } else if p.sha256.is_some() {
+            return Err(unreadable(
+                &file,
+                cwd,
+                &format!("`{}` has `sha256` without `url`", p.name),
+            ));
+        } else {
+            match (p.git, p.commit, p.path) {
+                (Some(url), Some(commit), path) => {
+                    // A commit is a full hash, never a revision expression git
+                    // would resolve to something else.
+                    if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(unreadable(
+                            &file,
+                            cwd,
+                            &format!("the `commit` of `{}` is not a full commit hash", p.name),
+                        ));
+                    }
+                    let reference = match (p.tag, p.rev, p.branch) {
+                        (Some(tag), None, None) => GitReference::Tag(tag),
+                        (None, Some(rev), None) => GitReference::Rev(rev),
+                        (None, None, Some(branch)) => GitReference::Branch(branch),
+                        (None, None, None) => GitReference::DefaultBranch,
+                        _ => {
+                            return Err(unreadable(
+                                &file,
+                                cwd,
+                                &format!(
+                                    "`{}` has more than one of `tag`, `rev` and `branch`",
+                                    p.name
+                                ),
+                            ));
+                        }
+                    };
+                    LockedSource::Git {
+                        url,
+                        reference,
+                        commit,
+                        path,
+                    }
+                }
+                (None, None, Some(path)) => LockedSource::Path(path),
+                (None, None, None) => LockedSource::Root,
+                _ => {
+                    return Err(unreadable(
+                        &file,
+                        cwd,
+                        &format!(
+                            "`{}` has `git` without `commit`, or `commit` without `git`",
+                            p.name
+                        ),
+                    ));
+                }
             }
         };
         packages.push(LockedPackage {
@@ -250,6 +306,26 @@ mod tests {
                 package("c", &[], git(GitReference::Branch("main".into()), None)),
                 package("d", &["e"], git(GitReference::DefaultBranch, None)),
                 package("e", &[], LockedSource::Path("../e".into())),
+                package(
+                    "f",
+                    &[],
+                    LockedSource::Url {
+                        url: "https://example.com/f-1.0.zip".into(),
+                        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                            .into(),
+                        path: None,
+                    },
+                ),
+                package(
+                    "g",
+                    &[],
+                    LockedSource::Url {
+                        url: "https://example.com/f-1.0.zip".into(),
+                        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                            .into(),
+                        path: Some("libs/g".into()),
+                    },
+                ),
             ],
         }
     }
@@ -269,7 +345,13 @@ mod tests {
         assert!(text.contains("rev = \"abc\"\ncommit = \"4b825dc642cb6eb9a060e54bf8d69288fbee4904\"\npath = \"sub/b\"\n"), "{text}");
         assert!(text.contains("branch = \"main\"\n"), "{text}");
         assert!(
-            text.ends_with("name = \"e\"\nversion = \"1.0.0\"\npath = \"../e\"\n"),
+            text.contains("name = \"e\"\nversion = \"1.0.0\"\npath = \"../e\"\n"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(
+                "name = \"g\"\nversion = \"1.0.0\"\nurl = \"https://example.com/f-1.0.zip\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\npath = \"libs/g\"\n"
+            ),
             "{text}"
         );
         std::fs::write(dir.path().join(LOCKFILE), &text).unwrap();
@@ -283,11 +365,14 @@ mod tests {
     ///
     /// Mutation: accept another `version`, a lock that is not TOML, a key
     /// cuno does not know, a `git` without its `commit`, a `commit` of
-    /// another length or not hexadecimal, or two references; or treat a
-    /// newer lock as a broken one; this test fails.
+    /// another length or not hexadecimal, or two references; a `url`
+    /// without its `sha256`, a `sha256` of another length, not hexadecimal
+    /// or without a `url`, or a `url` with Git's keys; or treat a newer lock
+    /// as a broken one; this test fails.
     #[test]
     fn a_lock_cuno_cannot_read_is_an_error() {
         let full = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         let package =
             |rest: &str| format!("version = 1\n[[package]]\nname = \"a\"\nversion = \"1\"\n{rest}");
         for text in [
@@ -299,6 +384,19 @@ mod tests {
             package(&format!("git = \"x\"\ncommit = \"{}g\"\n", &full[..39])),
             package(&format!(
                 "git = \"x\"\ncommit = \"{full}\"\ntag = \"t\"\nrev = \"r\"\n"
+            )),
+            package("url = \"https://x/a.zip\"\n"),
+            package(&format!(
+                "url = \"https://x/a.zip\"\nsha256 = \"{}\"\n",
+                &sha[..63]
+            )),
+            package(&format!(
+                "url = \"https://x/a.zip\"\nsha256 = \"{}g\"\n",
+                &sha[..63]
+            )),
+            package(&format!("sha256 = \"{sha}\"\n")),
+            package(&format!(
+                "url = \"https://x/a.zip\"\nsha256 = \"{sha}\"\ncommit = \"{full}\"\n"
             )),
         ] {
             let dir = tempfile::tempdir().unwrap();

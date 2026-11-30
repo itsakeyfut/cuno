@@ -1,6 +1,7 @@
 //! Fetched sources in `sources/` of the cuno home
 //! (`docs/en/specs/dependencies.md`, "Fetching and the cache"): a bare
-//! repository per Git URL and a directory per commit, each made in a
+//! repository per Git URL and a directory per commit, and a directory per
+//! archive, named by its SHA-256; each made in a
 //! temporary directory beside it and renamed into place, so that nothing
 //! half-made is ever used. One process at a time works on a repository.
 
@@ -28,6 +29,32 @@ pub struct Cache<'a> {
     network: Network,
     env: &'a Env,
     runner: &'a dyn Runner,
+    /// What downloads an archive, or why there is nothing that can.
+    download: Result<&'a dyn cuno_fetch::Fetch, String>,
+}
+
+/// The kinds of archive cuno extracts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Archive {
+    Zip,
+    TarGz,
+}
+
+/// The kind of archive `url` names, by the end of its path (before any `?`
+/// or `#`), if it is one cuno extracts.
+fn archive_of(url: &str) -> Option<Archive> {
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    if path.ends_with(".zip") {
+        Some(Archive::Zip)
+    } else if path.ends_with(".tar.gz") {
+        Some(Archive::TarGz)
+    } else {
+        None
+    }
 }
 
 /// One dependency fetched from a URL, as the errors and the status lines
@@ -41,12 +68,133 @@ pub struct Wanted<'a> {
 
 impl<'a> Cache<'a> {
     /// The cache under `home`, the cuno home.
-    pub fn new(home: &Path, network: Network, env: &'a Env, runner: &'a dyn Runner) -> Cache<'a> {
+    pub fn new(
+        home: &Path,
+        network: Network,
+        env: &'a Env,
+        runner: &'a dyn Runner,
+        download: Result<&'a dyn cuno_fetch::Fetch, String>,
+    ) -> Cache<'a> {
         Cache {
             sources: home.join("sources"),
             network,
             env,
             runner,
+            download,
+        }
+    }
+
+    /// The directory of the package in the archive `wanted` names, the
+    /// directory the archive was extracted into, and the archive's SHA-256: `recorded`, the one `Cuno.lock` holds, when it is
+    /// cached; otherwise downloaded, checked against `recorded`, extracted
+    /// and placed. A package in the archive's only directory is the one
+    /// used when its top level has no `Cuno.toml`.
+    pub fn archive(
+        &self,
+        wanted: &Wanted<'_>,
+        recorded: Option<&str>,
+        shell: &mut Shell,
+    ) -> Result<(PathBuf, PathBuf, String), ConfigError> {
+        if archive_of(wanted.url).is_none() {
+            return Err(ConfigError {
+                message: format!("{} is not a .zip or .tar.gz archive", wanted.url),
+                location: None,
+                help: Some("cuno reads .zip and .tar.gz archives".to_owned()),
+            });
+        }
+        let url_dir = self.sources.join("url");
+        let dir_of = |sha256: &str| url_dir.join(&sha256[..16]);
+        if let Some(sha256) = recorded
+            && dir_of(sha256).is_dir()
+        {
+            let dir = dir_of(sha256);
+            return Ok((package_in(&dir), dir, sha256.to_owned()));
+        }
+        if self.network == Network::Offline {
+            return Err(not_cached(wanted));
+        }
+        let download = self.download.as_ref().map_err(|why| ConfigError {
+            message: format!("cannot fetch `{}` from {}: {why}", wanted.name, wanted.url),
+            location: None,
+            help: None,
+        })?;
+        std::fs::create_dir_all(&url_dir).map_err(|e| unwritable(&url_dir, &e))?;
+        let file = url_dir.join(format!("download-{}", std::process::id()));
+        shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
+        let result = (|| {
+            download
+                .download(wanted.url, &file)
+                .map_err(|e| ConfigError {
+                    message: format!("could not fetch `{}` from {}: {e}", wanted.name, wanted.url),
+                    location: None,
+                    help: Some("check the URL, and that it can be reached".to_owned()),
+                })?;
+            let sha256 = cuno_fetch::sha256(&file).map_err(|e| ConfigError {
+                message: e.to_string(),
+                location: None,
+                help: None,
+            })?;
+            if let Some(recorded) = recorded
+                && recorded != sha256
+            {
+                return Err(ConfigError {
+                    message: format!(
+                        "{} no longer matches Cuno.lock (sha256 {recorded} expected, {sha256} found)",
+                        wanted.url
+                    ),
+                    location: None,
+                    help: Some(format!(
+                        "run cuno update {} if the change is expected",
+                        wanted.name
+                    )),
+                });
+            }
+            let dir = dir_of(&sha256);
+            if !dir.is_dir() {
+                place(&dir, |tmp| self.extract(wanted, &file, tmp))?;
+            }
+            Ok((package_in(&dir), dir, sha256))
+        })();
+        let _ = std::fs::remove_file(&file);
+        result
+    }
+
+    /// Extracts `archive` into the new directory `into` with Windows' own
+    /// `tar`, which reads both kinds and writes nothing outside `into`.
+    /// The variables that change what `tar` does are not passed to it.
+    fn extract(&self, wanted: &Wanted<'_>, archive: &Path, into: &Path) -> Result<(), ConfigError> {
+        std::fs::create_dir_all(into).map_err(|e| unwritable(into, &e))?;
+        let root = self
+            .env
+            .set_value("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let tar = root.join(r"System32\tar.exe");
+        let env = self
+            .env
+            .without(&["TAR_READER_OPTIONS", "TAR_WRITER_OPTIONS", "TAR_OPTIONS"]);
+        let args: [&std::ffi::OsStr; 4] = [
+            "-xf".as_ref(),
+            archive.as_os_str(),
+            "-C".as_ref(),
+            into.as_os_str(),
+        ];
+        match self.runner.run_in(&tar, &args, &env, into) {
+            Ok(out) if out.success => Ok(()),
+            Ok(out) => Err(ConfigError {
+                message: format!(
+                    "could not extract `{}` from {}\n{}",
+                    wanted.name,
+                    wanted.url,
+                    String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).trim_end()
+                ),
+                location: None,
+                help: Some("check that the URL serves the archive it names".to_owned()),
+            }),
+            Err(e) => Err(ConfigError {
+                message: format!("cannot run {}: {e}", tar.display()),
+                location: None,
+                help: None,
+            }),
         }
     }
 
@@ -212,6 +360,22 @@ impl<'a> Cache<'a> {
     }
 }
 
+/// The package directory in an extracted archive: its top level when that
+/// has a `Cuno.toml`, else its only directory, as GitHub's archives are
+/// made; else the top level, which the resolution then reports.
+fn package_in(dir: &Path) -> PathBuf {
+    if dir.join(cuno_manifest::MANIFEST).is_file() {
+        return dir.to_owned();
+    }
+    let entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    match entries.as_slice() {
+        [only] if only.is_dir() => only.clone(),
+        _ => dir.to_owned(),
+    }
+}
+
 /// `path` opened for this process alone: no other may open it until it is
 /// closed.
 #[cfg(windows)]
@@ -316,5 +480,31 @@ fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
         help: Some(
             "make the cuno home writable, or set CUNO_HOME to a directory that is".to_owned(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An archive's kind is the end of its URL's path, in any case, with a
+    /// query or fragment after it; anything else is no kind cuno extracts.
+    ///
+    /// Mutation: read the kind from the whole URL, compare the case, or
+    /// accept another ending; this test fails.
+    #[test]
+    fn an_archive_is_known_by_its_path() {
+        for (url, kind) in [
+            ("https://x/f-1.0.zip", Some(Archive::Zip)),
+            ("https://x/F-1.0.ZIP", Some(Archive::Zip)),
+            ("https://x/f.tar.gz?token=1", Some(Archive::TarGz)),
+            ("file:///C:/m/f.tar.gz#top", Some(Archive::TarGz)),
+            ("https://x/f.zip/download", None),
+            ("https://x/f.tgz", None),
+            ("https://x/f.7z", None),
+            ("https://x/download?file=f.zip", None),
+        ] {
+            assert_eq!(archive_of(url), kind, "{url}");
+        }
     }
 }

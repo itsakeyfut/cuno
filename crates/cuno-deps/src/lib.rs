@@ -52,8 +52,10 @@ pub struct ResolveOptions<'a> {
     pub home: &'a Path,
     /// The environment `git` runs with.
     pub env: &'a Env,
-    /// What runs `git`.
+    /// What runs `git` and `tar`.
     pub runner: &'a dyn Runner,
+    /// What downloads an archive, or why nothing can (no curl).
+    pub download: Result<&'a dyn cuno_fetch::Fetch, String>,
     /// Whether the network may be used.
     pub network: Network,
     /// What may happen to `Cuno.lock`.
@@ -78,7 +80,13 @@ pub fn resolve(
         root_dir: root.root().to_owned(),
         root_manifest: root.manifest.clone(),
         options,
-        cache: Cache::new(options.home, options.network, options.env, options.runner),
+        cache: Cache::new(
+            options.home,
+            options.network,
+            options.env,
+            options.runner,
+            options.download.clone(),
+        ),
         old: old.as_ref().map(|(lock, _)| lock),
         done: BTreeMap::new(),
         warnings: Vec::new(),
@@ -230,7 +238,9 @@ impl Resolver<'_> {
                 dependency,
                 shown: match &dependency.source {
                     DependencySource::Path(path) => shown_dir(path, self.options.cwd),
-                    DependencySource::Git { url, .. } => url.clone(),
+                    DependencySource::Git { url, .. } | DependencySource::Url { url } => {
+                        url.clone()
+                    }
                 },
             };
             if *name == self.root_name {
@@ -262,8 +272,12 @@ impl Resolver<'_> {
                             reference: other_reference,
                         },
                     ) => url == other_url && reference == other_reference,
-                    (DependencySource::Path(_), DependencySource::Git { .. })
-                    | (DependencySource::Git { .. }, DependencySource::Path(_)) => false,
+                    (DependencySource::Url { url }, DependencySource::Url { url: other_url }) => {
+                        url == other_url
+                    }
+                    (DependencySource::Path(_), _)
+                    | (DependencySource::Git { .. }, _)
+                    | (DependencySource::Url { .. }, _) => false,
                 };
                 if !same {
                     return Err(error(
@@ -373,15 +387,8 @@ impl Resolver<'_> {
                     };
                     return Ok((path.clone(), origin));
                 };
-                // A match, so a new fetched source has to say how a path
-                // inside it is recorded.
-                let (url, reference, commit) = match &origin.source {
-                    LockedSource::Git {
-                        url,
-                        reference,
-                        commit,
-                        ..
-                    } => (url, reference, commit),
+                let url = match &origin.source {
+                    LockedSource::Git { url, .. } | LockedSource::Url { url, .. } => url,
                     LockedSource::Root | LockedSource::Path(_) => {
                         unreachable!("only a fetched source has a fetched directory")
                     }
@@ -397,16 +404,68 @@ impl Resolver<'_> {
                     ));
                 };
                 let inside = slashed(&inside);
-                let origin = Origin {
-                    source: LockedSource::Git {
+                let path_in = (!inside.is_empty()).then(|| inside.clone());
+                // A match, so a new fetched source has to say how a path
+                // inside it is recorded.
+                let source = match &origin.source {
+                    LockedSource::Git {
+                        url,
+                        reference,
+                        commit,
+                        ..
+                    } => LockedSource::Git {
                         url: url.clone(),
                         reference: reference.clone(),
                         commit: commit.clone(),
-                        path: (!inside.is_empty()).then(|| inside.clone()),
+                        path: path_in,
                     },
+                    LockedSource::Url { url, sha256, .. } => LockedSource::Url {
+                        url: url.clone(),
+                        sha256: sha256.clone(),
+                        path: path_in,
+                    },
+                    LockedSource::Root | LockedSource::Path(_) => {
+                        unreachable!("only a fetched source has a fetched directory")
+                    }
+                };
+                let origin = Origin {
+                    source,
                     fetched: Some(fetched.clone()),
                 };
                 Ok((path.clone(), origin))
+            }
+            DependencySource::Url { url } => {
+                let wanted = Wanted {
+                    name: entry.name,
+                    url,
+                };
+                let recorded =
+                    self.old
+                        .and_then(|lock| lock.get(entry.name))
+                        .and_then(|p| match &p.source {
+                            LockedSource::Url {
+                                url: u,
+                                sha256,
+                                path: None,
+                            } if u == url => Some(sha256.as_str()),
+                            _ => None,
+                        });
+                if recorded.is_none() && self.options.lock == LockMode::Locked {
+                    return Err(needs_update(&format!(
+                        "`{}` is not recorded as written",
+                        entry.name
+                    )));
+                }
+                let (dir, extracted, sha256) = self.cache.archive(&wanted, recorded, shell)?;
+                let origin = Origin {
+                    source: LockedSource::Url {
+                        url: url.clone(),
+                        sha256,
+                        path: None,
+                    },
+                    fetched: Some(extracted),
+                };
+                Ok((dir, origin))
             }
             DependencySource::Git { url, reference } => {
                 let wanted = Wanted {
@@ -647,6 +706,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
 fn written(source: &DependencySource, cwd: &Path) -> String {
     match source {
         DependencySource::Path(path) => format!("path {}", shown_dir(path, cwd)),
+        DependencySource::Url { url } => format!("url {url}"),
         DependencySource::Git { url, reference } => match reference.written() {
             Some((key, value)) => format!("git {url} ({key} `{value}`)"),
             None => format!("git {url}"),
@@ -816,6 +876,7 @@ mod tests {
             home: &home,
             env: &env,
             runner: &runner,
+            download: Err("no download in these tests".to_owned()),
             network,
             lock,
         };

@@ -36,6 +36,18 @@ pub struct Curl {
     pub(crate) stall_seconds: u32,
 }
 
+impl Curl {
+    /// The same curl, also allowed `file://`: for a dependency's archive,
+    /// which may be a local or shared file (`docs/en/specs/dependencies.md`,
+    /// "Writing `[dependencies]`"). Its SHA-256 is checked either way.
+    pub fn allowing_files(self) -> Curl {
+        Curl {
+            protocols: "=https,file".to_owned(),
+            ..self
+        }
+    }
+}
+
 /// The stall limit cuno runs curl with. The whole download has no limit,
 /// so a large one that is slow but moving is not stopped. See
 /// docs/en/specs/distribution.md, "Downloads".
