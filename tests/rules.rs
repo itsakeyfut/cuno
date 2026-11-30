@@ -36,6 +36,11 @@ const COLOR: &[(&str, Row)] = &[
     ("lint", Runs(&["lint"])),
     ("clean", Runs(&["clean"])),
     ("doctor", Runs(&["doctor"])),
+    ("add", Runs(&["add", "fmt"])),
+    ("remove", Runs(&["remove", "fmt"])),
+    ("update", Runs(&["update"])),
+    ("tree", Runs(&["tree"])),
+    ("fetch", Runs(&["fetch"])),
     ("toolchain", Runs(&["toolchain", "list"])),
     ("self", Runs(&["self", "update"])),
 ];
@@ -62,6 +67,11 @@ const OUTSIDE_A_PROJECT: &[(&str, Row)] = &[
         "doctor",
         DoesNotApply("it diagnoses the environment, in a project or not"),
     ),
+    ("add", Runs(&["add", "--path", "x"])),
+    ("remove", Runs(&["remove", "fmt"])),
+    ("update", Runs(&["update"])),
+    ("tree", Runs(&["tree"])),
+    ("fetch", Runs(&["fetch"])),
     (
         "toolchain",
         DoesNotApply("it lists the machine's compilers, in a project or not"),
@@ -85,6 +95,11 @@ const OUTPUT_DIRECTORY: &[(&str, Row)] = &[
     ("lint", Runs(&["lint"])),
     ("clean", Runs(&["clean"])),
     ("doctor", Runs(&["doctor"])),
+    ("add", DoesNotApply("it has no output directory")),
+    ("remove", DoesNotApply("it has no output directory")),
+    ("update", DoesNotApply("it has no output directory")),
+    ("tree", DoesNotApply("it has no output directory")),
+    ("fetch", DoesNotApply("it has no output directory")),
     ("toolchain", Runs(&["toolchain", "list"])),
     ("self", DoesNotApply("it has no output directory")),
 ];
@@ -102,6 +117,26 @@ const CONFIGURED_COPY: &[(&str, Row)] = &[
     ("lint", Runs(&["lint", "--compiler", "msvc"])),
     ("clean", DoesNotApply("it runs no tool")),
     ("doctor", Runs(&["doctor", "--compiler", "msvc"])),
+    (
+        "add",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "remove",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "update",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "tree",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "fetch",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
     (
         "toolchain",
         DoesNotApply(

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/architecture.md @ blob fca66d689e0c8cb92809cfcfaf1fbce36a9a6d5e -->
+<!-- translated-from: docs/ja/specs/architecture.md @ blob fae28823fd9dd76064256b25f5b5ece2e8d1cd2f -->
 
 # Internal Structure of cuno Itself
 
@@ -63,6 +63,7 @@ The command modules are limited to those in the following table. `tests/architec
 |---|---|
 | `build` | `build`, `check`, `run`, `test` |
 | `clean` | `clean` |
+| `deps` | `add`, `remove`, `update`, `tree`, `fetch` |
 | `doctor` | `doctor` |
 | `fmt` | `fmt` |
 | `lint` | `lint` |

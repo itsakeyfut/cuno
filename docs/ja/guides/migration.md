@@ -124,13 +124,13 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 
 ## vcpkg / Conan から
 
-依存管理は M6 と M7 で入ります。それまでは、ライブラリのヘッダとライブラリファイルの場所を `[build]` に書いて使います。
+Git・URL・パスからの依存は M6 で入りました。レシピによる依存（cuno の形でないライブラリ）は M7 で入ります。それまでは、そうしたライブラリのヘッダとライブラリファイルの場所を `[build]` に書いて使います。
 
 | vcpkg / Conan で | cuno で |
 |---|---|
-| `vcpkg.json` / `conanfile.txt` に依存を書く | 未対応（M6、`Cuno.toml` の `[dependencies]`） |
-| `vcpkg install sdl3` / `conan install` | 未対応（M6 で Git / URL、M7 で `cuno add sdl3`） |
-| `vcpkg-configuration.json` のベースライン、`conan.lock` | 未対応（M6、`Cuno.lock`） |
+| `vcpkg.json` / `conanfile.txt` に依存を書く | `Cuno.toml` の `[dependencies]`（Git・URL・パス） |
+| `vcpkg install sdl3` / `conan install` | `cuno add --git <URL>` / `cuno add --url <URL>`。名前だけの `cuno add sdl3` は未対応（M7） |
+| `vcpkg-configuration.json` のベースライン、`conan.lock` | `Cuno.lock`（`cuno update` で更新） |
 | features（vcpkg）/ options（Conan） | 未対応（M7） |
 | バイナリキャッシュ | 未対応。マシン内のキャッシュは依存管理とともに入る予定（時期は未定）。チームや CI での共有は将来 |
 | 依存のソースをリポジトリに置く | 未対応（M7、`cuno vendor`）。その間は、ソースを `src/` 以下に置けば一緒にビルドされる |
@@ -153,7 +153,9 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `cargo clean` | `cuno clean` |
 | `Cargo.toml` の `[package]`、`[[bin]]`、`[profile.release]` | `Cuno.toml` の同じ名前の表 |
 | `.cargo/config.toml` | `.cuno/config.toml` |
-| `[dependencies]` | 未対応（M6） |
+| `[dependencies]` | `[dependencies]`（`git`・`url`・`path`。crates.io のような登録所は M7 のレシピインデックス） |
+| `cargo add` / `cargo remove` | `cuno add --git <URL>`（`--url`・`--path`） / `cuno remove` |
+| `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
 | `build.rs` | 未対応（M7、`[[build.rule]]` と Lua のビルドスクリプト） |
 | `rustup` | 未対応（M5、`cuno toolchain list`）。コンパイラのインストールは将来。今は `cuno doctor` が見つけたコンパイラを示す |
 | `rustup update`（ツール自体の更新） | 未対応（M5、`cuno self update`） |

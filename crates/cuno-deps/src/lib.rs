@@ -15,8 +15,8 @@ use std::sync::Arc;
 use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
-    BuildTable, ConfigError, ConfigWarning, Dependency, DependencySource, Loaded, Location,
-    MANIFEST, Manifest, Os, Project, ResolvedPackage, Runtime, load_manifest, shown_path,
+    BuildTable, ConfigError, ConfigWarning, Dependency, DependencySource, Location, MANIFEST,
+    Manifest, Os, Project, ResolvedPackage, Runtime, load_manifest, shown_path,
 };
 use cuno_toolchain::Runner;
 
@@ -25,7 +25,7 @@ pub use git::GIT_TIMEOUT;
 pub use lock::LOCKFILE;
 
 use cache::{Cache, Wanted};
-use lock::{Lock, LockedPackage, LockedSource};
+pub use lock::{Lock, LockedPackage, LockedSource};
 
 /// What resolving may do to `Cuno.lock` (`docs/en/specs/dependencies.md`,
 /// "When sources are fetched and what is used").
@@ -35,6 +35,10 @@ pub enum LockMode {
     Write,
     /// `--locked`: a graph that differs from it is an error.
     Locked,
+    /// Decide what it would be, and leave the writing to the command, with
+    /// [`write_lockfile`]: `cuno add` and `cuno remove`, which write
+    /// `Cuno.toml` first, so that a failure leaves both as they were.
+    Deferred,
     /// `cuno doctor`: read it, never write it.
     ReadOnly,
 }
@@ -60,6 +64,147 @@ pub struct ResolveOptions<'a> {
     pub network: Network,
     /// What may happen to `Cuno.lock`.
     pub lock: LockMode,
+    /// Which records of `Cuno.lock` are not used, but resolved anew
+    /// (`cuno update`).
+    pub forget: Forget,
+    /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
+    /// to learn a package's name, so that it is not fetched twice.
+    pub prefetched: &'a [(String, LockedSource)],
+}
+
+/// Which records of `Cuno.lock` resolving does not use
+/// (`docs/en/specs/commands.md`, "`cuno update [name]`").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Forget {
+    /// None: every record as written is used.
+    Nothing,
+    /// Every record.
+    Everything,
+    /// The record of this dependency of the root's, and of every package
+    /// reached through it.
+    Below(String),
+}
+
+/// A graph resolved.
+#[derive(Debug)]
+pub struct Resolved {
+    /// The root, with its dependencies.
+    pub root: ResolvedPackage,
+    /// What resolving warns about: settings of a dependency's the root
+    /// overrides.
+    pub warnings: Vec<ConfigWarning>,
+    /// The graph as `Cuno.lock` records it.
+    pub lock: Lock,
+    /// The status lines for what changed in `Cuno.lock`, as a verb and its
+    /// text, for the command to print after its own.
+    pub changes: Vec<(&'static str, String)>,
+}
+
+/// A source fetched to learn the package in it, for `cuno add`.
+pub struct Identified {
+    /// Its `[package] name`.
+    pub name: String,
+    /// Its `[package] version`.
+    pub version: String,
+    /// What `Cuno.lock` would record for it, for a fetched source; `None`
+    /// for a path.
+    pub record: Option<LockedSource>,
+}
+
+/// The package `source` holds, fetched as resolving would fetch it
+/// (`docs/en/specs/commands.md`, "`cuno add`"). An archive the `Cuno.lock`
+/// of the package at `root` records is taken from the cache by its record,
+/// so that it is found offline.
+pub fn identify(
+    source: &DependencySource,
+    root: &Path,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<Identified, ConfigError> {
+    let old = lock::read(root, options.cwd)?;
+    let cache = Cache::new(
+        options.home,
+        options.network,
+        options.env,
+        options.runner,
+        options.downloader.clone(),
+    );
+    let (dir, record) = match source {
+        DependencySource::Path(path) => (path.clone(), None),
+        DependencySource::Git { url, reference } => {
+            let wanted = Wanted { name: "", url };
+            let commit = cache.resolve(&wanted, reference, shell)?;
+            let dir = cache.checkout(&wanted, &commit, shell)?;
+            let record = LockedSource::Git {
+                url: url.clone(),
+                reference: reference.clone(),
+                commit,
+                path: None,
+            };
+            (dir, Some(record))
+        }
+        DependencySource::Url { url } => {
+            let wanted = Wanted { name: "", url };
+            let recorded = old.as_ref().and_then(|(lock, _)| {
+                lock.packages.iter().find_map(|p| match &p.source {
+                    LockedSource::Url {
+                        url: u,
+                        sha256,
+                        path: None,
+                    } if u == url => Some(sha256.as_str()),
+                    _ => None,
+                })
+            });
+            let archived = cache.fetch_archive(&wanted, recorded, shell)?;
+            let record = LockedSource::Url {
+                url: url.clone(),
+                sha256: archived.sha256,
+                path: None,
+            };
+            (archived.package, Some(record))
+        }
+    };
+    if !dir.join(MANIFEST).is_file() {
+        return Err(ConfigError {
+            message: format!(
+                "{} has no {MANIFEST}",
+                record
+                    .as_ref()
+                    .map_or_else(|| shown_dir(&dir, options.cwd), shown_source)
+            ),
+            location: None,
+            help: Some("a dependency must be a package".to_owned()),
+        });
+    }
+    let manifest = load_manifest(&Project { root: dir }, options.cwd)?.value;
+    Ok(Identified {
+        name: manifest.package.name,
+        version: manifest.package.version.to_string(),
+        record,
+    })
+}
+
+/// `:<path>` after a fetched source, for a package inside it; nothing for
+/// the package at its top.
+fn inside(path: Option<&str>) -> String {
+    path.map(|p| format!(":{p}")).unwrap_or_default()
+}
+
+/// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
+/// commit>`, `url <URL>` or `path <path>`, a fetched source followed by
+/// `:<path>` for a package inside it (`docs/en/specs/commands.md`,
+/// "`cuno tree`").
+pub fn shown_source(source: &LockedSource) -> String {
+    match source {
+        LockedSource::Root => String::new(),
+        LockedSource::Path(path) => format!("path {path}"),
+        LockedSource::Git {
+            url, commit, path, ..
+        } => {
+            format!("git {url}#{}{}", &commit[..12], inside(path.as_deref()))
+        }
+        LockedSource::Url { url, path, .. } => format!("url {url}{}", inside(path.as_deref())),
+    }
 }
 
 /// `root` with its dependencies resolved, each with its own, and the
@@ -73,7 +218,7 @@ pub fn resolve(
     root: ResolvedPackage,
     options: &ResolveOptions<'_>,
     shell: &mut Shell,
-) -> Result<Loaded<ResolvedPackage>, ConfigError> {
+) -> Result<Resolved, ConfigError> {
     let old = lock::read(root.root(), options.cwd)?;
     let mut resolver = Resolver {
         root_name: root.manifest.package.name.clone(),
@@ -88,6 +233,10 @@ pub fn resolve(
             options.downloader.clone(),
         ),
         old: old.as_ref().map(|(lock, _)| lock),
+        below: match &options.forget {
+            Forget::Below(name) => reached(old.as_ref().map(|(lock, _)| lock), name),
+            Forget::Nothing | Forget::Everything => BTreeSet::new(),
+        },
         done: BTreeMap::new(),
         warnings: Vec::new(),
     };
@@ -99,61 +248,111 @@ pub fn resolve(
     let dependencies = resolver.dependencies_of(&root, &root_origin, &mut chain, shell)?;
     let new = resolver.lock(&root);
     let warnings = resolver.warnings;
-    write_lock(&root, old, new, options, shell)?;
-    Ok(Loaded {
-        value: ResolvedPackage {
+    let changes = write_lock(&root, old, &new, options)?;
+    Ok(Resolved {
+        root: ResolvedPackage {
             dependencies,
             ..root
         },
         warnings,
+        lock: new,
+        changes,
     })
+}
+
+/// `name` and every package `lock` says is reached through it.
+fn reached(lock: Option<&Lock>, name: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut next = vec![name.to_owned()];
+    while let Some(name) = next.pop() {
+        if !found.insert(name.clone()) {
+            continue;
+        }
+        if let Some(package) = lock.and_then(|l| l.get(&name)) {
+            next.extend(package.dependencies.iter().cloned());
+        }
+    }
+    found
 }
 
 /// Writes `new` as `root`'s `Cuno.lock` where it differs from `old`, as
 /// `options.lock` allows: no file for a package without dependencies that
-/// has none, and a status line for each package that changed.
+/// has none. Returns a status line for each package that changed: when
+/// records were forgotten (`cuno update`), `Updating` with the previous
+/// and new record, otherwise `Locking`; `Removing` for one gone.
 fn write_lock(
     root: &ResolvedPackage,
     old: Option<(Lock, String)>,
-    new: Lock,
+    new: &Lock,
     options: &ResolveOptions<'_>,
-    shell: &mut Shell,
-) -> Result<(), ConfigError> {
+) -> Result<Vec<(&'static str, String)>, ConfigError> {
     // Compared as packages, not as text: a lock git checked out with other
     // line endings is the same lock.
     let unchanged = match &old {
-        Some((lock, _)) => *lock == new,
+        Some((lock, _)) => lock == new,
         None => root.manifest.dependencies.is_empty(),
     };
     if unchanged {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let old = old.map(|(lock, _)| lock).unwrap_or_default();
     match options.lock {
-        LockMode::ReadOnly => return Ok(()),
-        LockMode::Locked => return Err(needs_update(&changes(&old, &new))),
-        LockMode::Write => {}
+        LockMode::ReadOnly => return Ok(Vec::new()),
+        LockMode::Locked => return Err(needs_update(&changes(&old, new))),
+        LockMode::Write => write_lockfile(root.root(), new, options.cwd)?,
+        LockMode::Deferred => {}
     }
-    let file = root.root().join(LOCKFILE);
-    std::fs::write(&file, new.render()).map_err(|e| ConfigError {
-        message: format!(
-            "cannot write {}: {e}",
-            shown_path(&file, options.cwd).display()
-        ),
-        location: None,
-        help: None,
-    })?;
+    let mut lines = Vec::new();
     for package in &new.packages {
-        if old.get(&package.name) != Some(package) {
-            shell.status("Locking", format!("{} v{}", package.name, package.version));
+        match old.get(&package.name) {
+            Some(was) if was == package => {}
+            // `Updating` when what it shows moved, so that it never reads
+            // `x -> x`; a change elsewhere in the entry is `Locking`.
+            Some(was)
+                if options.forget != Forget::Nothing
+                    && shown_revision(was) != shown_revision(package) =>
+            {
+                lines.push((
+                    "Updating",
+                    format!(
+                        "{} {} -> {}",
+                        package.name,
+                        shown_revision(was),
+                        shown_revision(package)
+                    ),
+                ));
+            }
+            _ => lines.push(("Locking", format!("{} v{}", package.name, package.version))),
         }
     }
     for package in &old.packages {
         if new.get(&package.name).is_none() {
-            shell.status("Removing", format!("{} v{}", package.name, package.version));
+            lines.push(("Removing", format!("{} v{}", package.name, package.version)));
         }
     }
-    Ok(())
+    Ok(lines)
+}
+
+/// Writes `lock` as the `Cuno.lock` beside the `Cuno.toml` in `root`.
+pub fn write_lockfile(root: &Path, lock: &Lock, cwd: &Path) -> Result<(), ConfigError> {
+    let file = root.join(LOCKFILE);
+    std::fs::write(&file, lock.render()).map_err(|e| ConfigError {
+        message: format!("cannot write {}: {e}", shown_path(&file, cwd).display()),
+        location: None,
+        help: None,
+    })
+}
+
+/// A package's record as `cuno update` shows it: the first 12 digits of a
+/// commit, the first 16 of an archive's SHA-256, a path's version
+/// (`docs/en/specs/commands.md`, "`cuno update [name]`"). Read from a lock
+/// `lock::read` checked, so a commit has its 40 digits and a SHA-256 its 64.
+fn shown_revision(package: &LockedPackage) -> String {
+    match &package.source {
+        LockedSource::Git { commit, .. } => commit[..12].to_owned(),
+        LockedSource::Url { sha256, .. } => sha256[..16].to_owned(),
+        LockedSource::Root | LockedSource::Path(_) => format!("v{}", package.version),
+    }
 }
 
 /// What differs between `old` and `new`, as `--locked`'s error says it:
@@ -214,6 +413,11 @@ struct Resolver<'a> {
     cache: Cache<'a>,
     /// The lock read before resolving.
     old: Option<&'a Lock>,
+    /// For `Forget::Below`, the packages whose records are not used: the
+    /// one named and every one the old lock says is reached through it,
+    /// shared ones too, decided before the walk so that the order it takes
+    /// changes nothing.
+    below: BTreeSet<String>,
     /// Every package resolved so far, by name.
     done: BTreeMap<String, Done>,
     warnings: Vec<ConfigWarning>,
@@ -322,7 +526,14 @@ impl Resolver<'_> {
                 out.push(Arc::clone(&known.package));
                 continue;
             }
-            let (dir, own_origin) = self.locate(&entry, origin, shell)?;
+            let forgotten = match &self.options.forget {
+                Forget::Nothing => false,
+                Forget::Everything => true,
+                // A package the old lock does not know is new, and has
+                // no record to forget.
+                Forget::Below(below) => self.below.contains(name.as_str()) || chain.contains(below),
+            };
+            let (dir, own_origin) = self.locate(&entry, origin, forgotten, shell)?;
             if self.same_place(&dir, &self.root_dir) {
                 return Err(entry.error(
                     format!("points at {}, the package being built", entry.shown),
@@ -389,6 +600,18 @@ impl Resolver<'_> {
         Ok(out)
     }
 
+    /// The record resolving uses for the package `name`: one the command
+    /// already fetched, else `Cuno.lock`'s, unless it is `forgotten`.
+    fn record(&self, name: &str, forgotten: bool) -> Option<&LockedSource> {
+        if let Some((_, known)) = self.options.prefetched.iter().find(|(n, _)| n == name) {
+            return Some(known);
+        }
+        if forgotten {
+            return None;
+        }
+        self.old.and_then(|lock| lock.get(name)).map(|p| &p.source)
+    }
+
     /// The directory of `entry`, a dependency of a package from `origin`,
     /// and where it comes from, as `Cuno.lock` records it. A Git source written as `Cuno.lock` records it is
     /// used at the recorded commit, and fetched only when the cache lacks
@@ -397,6 +620,7 @@ impl Resolver<'_> {
         &self,
         entry: &Entry<'_>,
         origin: &Origin,
+        forgotten: bool,
         shell: &mut Shell,
     ) -> Result<(PathBuf, Origin), ConfigError> {
         match &entry.dependency.source {
@@ -463,17 +687,16 @@ impl Resolver<'_> {
                     name: entry.name,
                     url,
                 };
-                let recorded =
-                    self.old
-                        .and_then(|lock| lock.get(entry.name))
-                        .and_then(|p| match &p.source {
-                            LockedSource::Url {
-                                url: u,
-                                sha256,
-                                path: None,
-                            } if u == url => Some(sha256.as_str()),
-                            _ => None,
-                        });
+                let recorded = self
+                    .record(entry.name, forgotten)
+                    .and_then(|source| match source {
+                        LockedSource::Url {
+                            url: u,
+                            sha256,
+                            path: None,
+                        } if u == url => Some(sha256.as_str()),
+                        _ => None,
+                    });
                 if recorded.is_none() && self.options.lock == LockMode::Locked {
                     return Err(needs_update(&format!(
                         "`{}` is not recorded as written",
@@ -496,18 +719,17 @@ impl Resolver<'_> {
                     name: entry.name,
                     url,
                 };
-                let recorded =
-                    self.old
-                        .and_then(|lock| lock.get(entry.name))
-                        .and_then(|p| match &p.source {
-                            LockedSource::Git {
-                                url: u,
-                                reference: r,
-                                commit,
-                                path: None,
-                            } if u == url && r == reference => Some(commit.clone()),
-                            _ => None,
-                        });
+                let recorded = self
+                    .record(entry.name, forgotten)
+                    .and_then(|source| match source {
+                        LockedSource::Git {
+                            url: u,
+                            reference: r,
+                            commit,
+                            path: None,
+                        } if u == url && r == reference => Some(commit.clone()),
+                        _ => None,
+                    });
                 let commit = match recorded {
                     Some(commit) => commit,
                     None if self.options.lock == LockMode::Locked => {
@@ -777,7 +999,7 @@ fn shown_dir(path: &Path, cwd: &Path) -> String {
 /// `path` as `Cuno.lock` records it: from `base`, through `..` where it
 /// lies outside, `/`-separated; absolute when the two share no root (another
 /// drive).
-fn relative_path(path: &Path, base: &Path, case: NameCase) -> String {
+pub fn relative_path(path: &Path, base: &Path, case: NameCase) -> String {
     let (path, base) = (
         cuno_core::paths::lexical(path),
         cuno_core::paths::lexical(base),
@@ -890,11 +1112,7 @@ mod tests {
 
     /// Resolves the package in `dir/<root>` for Windows, on a host whose
     /// file names compare as `case`.
-    fn resolve_in(
-        dir: &Path,
-        root: &str,
-        case: NameCase,
-    ) -> Result<Loaded<ResolvedPackage>, ConfigError> {
+    fn resolve_in(dir: &Path, root: &str, case: NameCase) -> Result<Resolved, ConfigError> {
         let root = dir.join(root);
         let manifest = load_manifest(&Project { root: root.clone() }, dir)
             .unwrap()
@@ -916,7 +1134,7 @@ mod tests {
         case: NameCase,
         network: Network,
         lock: LockMode,
-    ) -> (Result<Loaded<ResolvedPackage>, ConfigError>, String) {
+    ) -> (Result<Resolved, ConfigError>, String) {
         let env = Env::from_process();
         let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
         let home = dir.join("home");
@@ -930,6 +1148,8 @@ mod tests {
             downloader: Err("no download in these tests".to_owned()),
             network,
             lock,
+            forget: Forget::Nothing,
+            prefetched: &[],
         };
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);
@@ -938,7 +1158,7 @@ mod tests {
     }
 
     /// Resolves the package in `dir/app`.
-    fn resolve_app(dir: &Path) -> Result<Loaded<ResolvedPackage>, ConfigError> {
+    fn resolve_app(dir: &Path) -> Result<Resolved, ConfigError> {
         resolve_in(dir, "app", NameCase::Insensitive)
     }
 
@@ -962,7 +1182,7 @@ mod tests {
             ),
             ("base", &lib("base", "")),
         ]);
-        let app = resolve_app(dir.path()).unwrap().value;
+        let app = resolve_app(dir.path()).unwrap().root;
         let order: Vec<&str> = app
             .dependencies_in_build_order()
             .iter()
@@ -1049,7 +1269,7 @@ mod tests {
             ),
             ("fmt", &lib("fmt", "")),
         ]);
-        let app = resolve_app(dir.path()).unwrap().value;
+        let app = resolve_app(dir.path()).unwrap().root;
         assert_eq!(app.dependencies_in_build_order().len(), 2);
     }
 
@@ -1248,14 +1468,14 @@ mod tests {
             ),
         ]);
         let loaded = resolve_app(dir.path()).unwrap();
-        let fmt = &loaded.value.dependencies[0].manifest;
+        let fmt = &loaded.root.dependencies[0].manifest;
         assert_eq!(fmt.build.runtime, Some(Runtime::Static));
         assert_eq!(fmt.build.exceptions, None);
         assert_eq!(fmt.build.defines, Some(vec!["FMT_OWN".to_owned()]));
         let windows = &fmt.platform[&Os::Windows];
         assert_eq!((windows.runtime, windows.rtti), (None, Some(false)));
         assert_eq!(fmt.platform[&Os::Linux].runtime, None);
-        assert_eq!(fmt.profiles, loaded.value.manifest.profiles);
+        assert_eq!(fmt.profiles, loaded.root.manifest.profiles);
         let release = &fmt.profile_build[&cuno_manifest::Profile::Release];
         assert_eq!((&release.defines, release.exceptions), (&None, Some(false)));
         let said: Vec<&str> = loaded.warnings.iter().map(|w| w.message.as_str()).collect();

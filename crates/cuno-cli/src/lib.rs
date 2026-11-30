@@ -9,6 +9,7 @@
 
 mod build;
 mod clean;
+mod deps;
 mod doctor;
 mod fmt;
 mod lint;
@@ -226,6 +227,63 @@ enum Command {
         /// The compiler to diagnose (msvc / clang / clang-cl / gcc / safec)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
+    },
+    /// Add a dependency to Cuno.toml, fetch it and record it in Cuno.lock
+    #[command(group(clap::ArgGroup::new("source").args(["git", "url", "path"]).multiple(false)))]
+    #[command(group(clap::ArgGroup::new("reference").args(["tag", "rev", "branch"]).multiple(false).requires("git")))]
+    Add {
+        /// A dependency by its name alone (not available yet)
+        #[arg(value_name = "NAME", conflicts_with = "source")]
+        name: Option<String>,
+        /// From a Git repository
+        #[arg(long, value_name = "URL")]
+        git: Option<String>,
+        /// The tag to check out, with --git
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        /// The commit to check out, with --git
+        #[arg(long, value_name = "COMMIT")]
+        rev: Option<String>,
+        /// The branch to check out, with --git
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// From an archive (.zip / .tar.gz)
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// From a package on this machine
+        #[arg(long, value_name = "PATH")]
+        path: Option<PathBuf>,
+        /// A condition the package's version must satisfy
+        #[arg(long, value_name = "CONDITION")]
+        version: Option<String>,
+        /// Do not use the network; fail if the source is not in the cache
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Remove dependencies from Cuno.toml
+    Remove {
+        /// The dependencies to remove
+        #[arg(value_name = "NAME", required = true)]
+        names: Vec<String>,
+        /// Do not use the network; fail if a dependency is not in the cache
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Fetch the dependencies again and record what they are now
+    Update {
+        /// Only this dependency, and what it depends on
+        #[arg(value_name = "NAME")]
+        name: Option<String>,
+    },
+    /// Show the dependency graph
+    Tree {
+        #[command(flatten)]
+        fetch: FetchOpts,
+    },
+    /// Fetch the dependencies and write Cuno.lock, without building
+    Fetch {
+        #[command(flatten)]
+        fetch: FetchOpts,
     },
     /// List the compilers cuno finds, or choose the default one
     Toolchain {
@@ -572,27 +630,23 @@ pub(crate) fn with_dependencies(
     shell: &mut Shell,
 ) -> Result<Settings, ConfigError> {
     if let Some(package) = settings.project.take() {
-        let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
-        let curl = cuno_fetch::Curl::find(env).map(cuno_fetch::Curl::allowing_files);
-        let options = cuno_deps::ResolveOptions {
-            case: host.name_case(),
-            os: cuno_build::target_os(host),
-            cwd,
-            home: &settings.home,
+        let resolved = deps::with_resolve_options(
+            &settings,
+            fetching,
+            cuno_deps::Forget::Nothing,
+            &[],
             env,
-            runner: &runner,
-            downloader: curl
-                .as_ref()
-                .map(|c| c as &dyn cuno_fetch::Fetch)
-                .map_err(ToString::to_string),
-            network: fetching.network,
-            lock: fetching.lock,
-        };
-        let loaded = cuno_deps::resolve(package, &options, shell)?;
-        for warning in &loaded.warnings {
+            host,
+            cwd,
+            |options| cuno_deps::resolve(package, options, shell),
+        )?;
+        for (verb, text) in &resolved.changes {
+            shell.status(verb, text);
+        }
+        for warning in &resolved.warnings {
             shell.warning(warning);
         }
-        settings.project = Some(loaded.value);
+        settings.project = Some(resolved.root);
     }
     Ok(settings)
 }
@@ -824,6 +878,70 @@ fn dispatch(
             let problems =
                 doctor::doctor(compiler, resolved, env, &cwd, given.host, given.temp, shell);
             return Ok(if problems == 0 { 0 } else { 1 });
+        }
+        Some(
+            command @ (Command::Add { .. }
+            | Command::Remove { .. }
+            | Command::Update { .. }
+            | Command::Tree { .. }
+            | Command::Fetch { .. }),
+        ) => {
+            let cwd = given.cwd()?;
+            let resolved = resolve_settings(
+                Inputs {
+                    cwd: &cwd,
+                    env,
+                    cores: given.cores,
+                    cli: &CliSettings::default(),
+                },
+                shell,
+            );
+            let host = given.host;
+            return match command {
+                Command::Add {
+                    name,
+                    git,
+                    tag,
+                    rev,
+                    branch,
+                    url,
+                    path,
+                    version,
+                    offline,
+                } => {
+                    let reference = match (tag, rev, branch) {
+                        (Some(tag), _, _) => cuno_manifest::GitReference::Tag(tag),
+                        (_, Some(rev), _) => cuno_manifest::GitReference::Rev(rev),
+                        (_, _, Some(branch)) => cuno_manifest::GitReference::Branch(branch),
+                        (None, None, None) => cuno_manifest::GitReference::DefaultBranch,
+                    };
+                    let added = deps::NewDependency {
+                        git,
+                        reference,
+                        url,
+                        path,
+                        version,
+                    };
+                    deps::add(name, added, offline, resolved, env, host, &cwd, shell)
+                }
+                Command::Remove { names, offline } => {
+                    deps::remove(&names, offline, resolved, env, host, &cwd, shell)
+                }
+                Command::Update { name } => deps::update(name, resolved, env, host, &cwd, shell),
+                Command::Tree { fetch } => deps::tree(
+                    fetch.into(),
+                    resolved,
+                    env,
+                    host,
+                    &cwd,
+                    stdout.as_mut(),
+                    shell,
+                ),
+                Command::Fetch { fetch } => {
+                    deps::fetch(fetch.into(), resolved, env, host, &cwd, shell)
+                }
+                _ => unreachable!("only the dependency commands come here"),
+            };
         }
         Some(Command::Toolchain { command }) => {
             let cwd = given.cwd()?;
