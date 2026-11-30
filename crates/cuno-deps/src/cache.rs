@@ -6,12 +6,14 @@
 //! the full id it was made for written beside it. One process at a time
 //! works on a repository, or places an archive.
 
-use crate::id::{CommitId, Sha256};
 use std::path::{Path, PathBuf};
 
 use cuno_core::{Env, Shell};
+use cuno_fetch::Sha256Digest;
 use cuno_manifest::{ConfigError, GitReference};
 use cuno_toolchain::Runner;
+
+use crate::id::CommitId;
 
 use crate::git::{Git, GitFailure, every_branch_and_tag, refspecs};
 
@@ -134,7 +136,7 @@ pub struct Archived {
     /// it is recorded from (`dependencies.md`, "`Cuno.lock`").
     pub root: PathBuf,
     /// The SHA-256 of the archive as downloaded.
-    pub sha256: Sha256,
+    pub sha256: Sha256Digest,
 }
 
 impl<'a> Cache<'a> {
@@ -164,7 +166,7 @@ impl<'a> Cache<'a> {
     pub fn fetch_archive(
         &self,
         wanted: &Wanted<'_>,
-        recorded: Option<&Sha256>,
+        recorded: Option<&Sha256Digest>,
         shell: &mut Shell,
     ) -> Result<Archived, ConfigError> {
         let Some(kind) = ArchiveKind::of(wanted.url) else {
@@ -175,14 +177,14 @@ impl<'a> Cache<'a> {
             });
         };
         let url_dir = self.sources.join("url");
-        let dir_of = |sha256: &Sha256| url_dir.join(sha256.short());
-        let archived = |sha256: &Sha256| Archived {
+        let dir_of = |sha256: &Sha256Digest| url_dir.join(sha256.short());
+        let archived = |sha256: &Sha256Digest| Archived {
             package: package_in(&dir_of(sha256)),
             root: dir_of(sha256),
             sha256: sha256.clone(),
         };
         if let Some(sha256) = recorded
-            && holds(&dir_of(sha256), sha256.as_str())?
+            && holds(&dir_of(sha256), CacheId::Archive(sha256))?
         {
             return Ok(archived(sha256));
         }
@@ -206,14 +208,11 @@ impl<'a> Cache<'a> {
                 location: None,
                 help: Some("check the URL, and that it can be reached".to_owned()),
             })?;
-        let sha256 = cuno_fetch::sha256(&file.path())
-            .map_err(|e| e.to_string())
-            .and_then(|hex| Sha256::parse(&hex).ok_or_else(|| format!("{hex} is not a SHA-256")))
-            .map_err(|message| ConfigError {
-                message,
-                location: None,
-                help: None,
-            })?;
+        let sha256 = cuno_fetch::sha256(&file.path()).map_err(|e| ConfigError {
+            message: e.to_string(),
+            location: None,
+            help: None,
+        })?;
         if let Some(recorded) = recorded
             && *recorded != sha256
         {
@@ -246,8 +245,8 @@ impl<'a> Cache<'a> {
         }
         let dir = dir_of(&sha256);
         let _only_us = exclusive(&dir)?;
-        if !holds(&dir, sha256.as_str())? {
-            place(&dir, sha256.as_str(), |tmp| {
+        if !holds(&dir, CacheId::Archive(&sha256))? {
+            place(&dir, CacheId::Archive(&sha256), |tmp| {
                 self.extract(wanted, &file.path(), tmp)
             })?;
         }
@@ -337,7 +336,7 @@ impl<'a> Cache<'a> {
     /// `sources/git/<kind>/<first 16 digits of the SHA-256 of the URL>`.
     fn repository_dir(&self, kind: &str, url: &str) -> PathBuf {
         let hash = cuno_fetch::sha256_bytes(url.as_bytes());
-        self.sources.join("git").join(kind).join(&hash[..16])
+        self.sources.join("git").join(kind).join(hash.short())
     }
 
     /// The directory the files of `commit` of `url` are in once checked
@@ -364,13 +363,13 @@ impl<'a> Cache<'a> {
     /// network may be used.
     fn database(&self, git: &Git<'_>, wanted: &Wanted<'_>) -> Result<PathBuf, ConfigError> {
         let db = self.repository_dir("db", wanted.url);
-        if holds(&db, wanted.url)? {
+        if holds(&db, CacheId::Repository(wanted.url))? {
             return Ok(db);
         }
         if self.network == Network::Offline {
             return Err(not_cached(wanted));
         }
-        place(&db, wanted.url, |tmp| {
+        place(&db, CacheId::Repository(wanted.url), |tmp| {
             git.init_bare(tmp).map_err(|f| failed(wanted, f))
         })?;
         Ok(db)
@@ -425,13 +424,13 @@ impl<'a> Cache<'a> {
         shell: &mut Shell,
     ) -> Result<PathBuf, ConfigError> {
         let dir = self.checkout_dir(wanted.url, commit);
-        if holds(&dir, commit.as_str())? {
+        if holds(&dir, CacheId::Commit(commit))? {
             return Ok(dir);
         }
         let git = self.git(wanted)?;
         let _only_us = self.exclusive(wanted)?;
         // Another process may have placed it while this one waited.
-        if holds(&dir, commit.as_str())? {
+        if holds(&dir, CacheId::Commit(commit))? {
             return Ok(dir);
         }
         let db = self.database(&git, wanted)?;
@@ -462,7 +461,7 @@ impl<'a> Cache<'a> {
                 });
             }
         }
-        place(&dir, commit.as_str(), |tmp| {
+        place(&dir, CacheId::Commit(commit), |tmp| {
             git.checkout(&db, commit, tmp)
                 .map_err(|f| failed(wanted, f))
         })?;
@@ -589,11 +588,54 @@ fn id_file(dir: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// What a cache directory is made for, as its `.id` file records it.
+#[derive(Clone, Copy)]
+enum CacheId<'i> {
+    /// A bare repository, by its URL as written.
+    Repository(&'i str),
+    /// A checkout, by its commit.
+    Commit(&'i CommitId),
+    /// An extracted archive, by its SHA-256.
+    Archive(&'i Sha256Digest),
+}
+
+impl CacheId<'_> {
+    /// What the `.id` file holds.
+    fn as_str(&self) -> &str {
+        match self {
+            CacheId::Repository(url) => url,
+            CacheId::Commit(commit) => commit.as_str(),
+            CacheId::Archive(sha256) => sha256.as_str(),
+        }
+    }
+
+    /// Whether `recorded`, an `.id` file's text, is this. A commit or a
+    /// SHA-256 is the same value in either case, and the directory it
+    /// names is found under either case on Windows, so one recorded in
+    /// upper case (as cuno wrote it from an upper-case `Cuno.lock` before
+    /// commits were lower-cased) is this one, not something else. A URL is
+    /// compared as written.
+    fn is(&self, recorded: &str) -> bool {
+        match self {
+            CacheId::Repository(url) => recorded == *url,
+            CacheId::Commit(_) | CacheId::Archive(_) => {
+                recorded.eq_ignore_ascii_case(self.as_str())
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for CacheId<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Whether `dir` is in the cache, made for `id`. One made for another id
 /// whose prefix is the same, or with no record of its id (one made before
 /// ids were written, or by hand), is an error: it is never used for this
 /// one.
-fn holds(dir: &Path, id: &str) -> Result<bool, ConfigError> {
+fn holds(dir: &Path, id: CacheId<'_>) -> Result<bool, ConfigError> {
     if !dir.is_dir() {
         return Ok(false);
     }
@@ -603,7 +645,7 @@ fn holds(dir: &Path, id: &str) -> Result<bool, ConfigError> {
         help: Some(format!("remove {} and build again", dir.display())),
     };
     match std::fs::read_to_string(id_file(dir)) {
-        Ok(made_for) if made_for == id => Ok(true),
+        Ok(made_for) if id.is(&made_for) => Ok(true),
         Ok(_) => Err(not_this(format!(
             "the cache holds something other than {id}"
         ))),
@@ -620,7 +662,7 @@ fn holds(dir: &Path, id: &str) -> Result<bool, ConfigError> {
 /// the same directory, the first placed is kept.
 fn place(
     dir: &Path,
-    id: &str,
+    id: CacheId<'_>,
     make: impl FnOnce(&Path) -> Result<(), ConfigError>,
 ) -> Result<(), ConfigError> {
     let parent = dir.parent().expect("a cache directory has a parent");
@@ -638,7 +680,7 @@ fn place(
     // Its caller holds `dir`, or its repository (`exclusive`), so no
     // other process writes this id between here and the rename.
     if !dir.is_dir()
-        && let Err(e) = std::fs::write(id_file(dir), id)
+        && let Err(e) = std::fs::write(id_file(dir), id.as_str())
     {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(unwritable(&id_file(dir), &e));
@@ -696,6 +738,22 @@ fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
 mod tests {
     use super::*;
 
+    /// A commit or a SHA-256 recorded in another case is the same id; a
+    /// URL is not.
+    ///
+    /// Mutation: compare a commit or a SHA-256 as written, or a URL
+    /// ignoring case; this test fails.
+    #[test]
+    fn a_commit_or_a_hash_is_held_in_either_case() {
+        let commit = CommitId::parse("4b825dc642cb6eb9a060e54bf8d69288fbee4904").unwrap();
+        let id = CacheId::Commit(&commit);
+        assert!(id.is("4B825DC642CB6EB9A060E54BF8D69288FBEE4904"));
+        assert!(!id.is("4b825dc642cb6eb9a060e54bf8d69288fbee4905"));
+        let sha = Sha256Digest::parse(&"AB".repeat(32)).unwrap();
+        assert!(CacheId::Archive(&sha).is(&"Ab".repeat(32)));
+        assert!(!CacheId::Repository("https://x/A").is("https://x/a"));
+    }
+
     /// A cache directory is used only for the full id it was made for: one
     /// made for another id with the same prefix, or with no id beside it,
     /// is an error, never what was asked for.
@@ -706,13 +764,13 @@ mod tests {
     fn a_cache_directory_holds_one_id() {
         let dir = tempfile::tempdir().unwrap();
         let placed = dir.path().join("abcd");
-        assert!(!holds(&placed, "abcd1").unwrap());
-        place(&placed, "abcd1", |tmp| {
+        assert!(!holds(&placed, CacheId::Repository("abcd1")).unwrap());
+        place(&placed, CacheId::Repository("abcd1"), |tmp| {
             std::fs::create_dir_all(tmp).map_err(|e| unwritable(tmp, &e))
         })
         .unwrap();
-        assert!(holds(&placed, "abcd1").unwrap());
-        let other = holds(&placed, "abcd2").unwrap_err();
+        assert!(holds(&placed, CacheId::Repository("abcd1")).unwrap());
+        let other = holds(&placed, CacheId::Repository("abcd2")).unwrap_err();
         assert!(
             other
                 .message
@@ -721,7 +779,7 @@ mod tests {
             other.message
         );
         std::fs::remove_file(id_file(&placed)).unwrap();
-        assert!(holds(&placed, "abcd1").is_err());
+        assert!(holds(&placed, CacheId::Repository("abcd1")).is_err());
     }
 
     /// An archive's kind is the end of its URL's path, in any case, with a

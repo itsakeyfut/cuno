@@ -26,7 +26,8 @@ pub use git::GIT_TIMEOUT;
 pub use lock::LOCKFILE;
 
 use cache::{Cache, Wanted};
-pub use id::{CommitId, Sha256};
+pub use cuno_fetch::Sha256Digest;
+pub use id::CommitId;
 pub use lock::{Lock, LockedPackage, LockedSource};
 
 /// What resolving may do to `Cuno.lock` (`docs/en/specs/dependencies.md`,
@@ -347,8 +348,7 @@ pub fn write_lockfile(root: &Path, lock: &Lock, cwd: &Path) -> Result<(), Config
 
 /// A package's record as `cuno update` shows it: the first 12 digits of a
 /// commit, the first 16 of an archive's SHA-256, a path's version
-/// (`docs/en/specs/commands.md`, "`cuno update [name]`"). Read from a lock
-/// `lock::read` checked, so a commit has its 40 digits and a SHA-256 its 64.
+/// (`docs/en/specs/commands.md`, "`cuno update [name]`").
 fn shown_revision(package: &LockedPackage) -> String {
     match &package.source {
         LockedSource::Git { commit, .. } => commit.short().to_owned(),

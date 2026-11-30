@@ -1,8 +1,8 @@
-//! The identifiers a fetched source is recorded by: a Git commit and an
-//! archive's SHA-256. Each is checked and lower-cased once, where it is
-//! read, so the lock, the cache's directory names and its `.id` files can
-//! only ever see the one spelling (`docs/en/specs/dependencies.md`,
-//! "`Cuno.lock`").
+//! The identifier a Git source is recorded by, checked and lower-cased once
+//! where it is read, so that the lock, the cache's directory names and its
+//! `.id` files see one spelling (`docs/en/specs/dependencies.md`,
+//! "`Cuno.lock`"). An archive's is `cuno_fetch::Sha256Digest`. Neither has
+//! a constructor but its parse: a new one would let another spelling in.
 
 use std::fmt;
 
@@ -22,43 +22,16 @@ impl CommitId {
         &self.0
     }
 
-    /// The first 12 digits, as `cuno tree`, `cuno update` and the cache's
-    /// directory names show it.
+    /// The first 12 digits, which name a checkout's directory in the cache
+    /// and show it in `cuno tree` and `cuno update`
+    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache";
+    /// `docs/en/specs/commands.md`, "`cuno tree`").
     pub fn short(&self) -> &str {
         &self.0[..12]
     }
 }
 
 impl fmt::Display for CommitId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// An archive's SHA-256: 64 hexadecimal digits, lower case.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Sha256(String);
-
-impl Sha256 {
-    /// `text` as a SHA-256, or `None` if it is not 64 hexadecimal digits.
-    /// Upper case is read as lower case.
-    pub fn parse(text: &str) -> Option<Sha256> {
-        hex_digits(text, 64).map(Sha256)
-    }
-
-    /// The full value, as `Cuno.lock` and the cache's `.id` files hold it.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The first 16 digits, as `cuno update` and the cache's directory
-    /// names show it.
-    pub fn short(&self) -> &str {
-        &self.0[..16]
-    }
-}
-
-impl fmt::Display for Sha256 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -74,13 +47,13 @@ fn hex_digits(text: &str, len: usize) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Upper case is read as lower case, and anything but the full number
-    /// of hexadecimal digits is refused.
+    /// Upper case is read as lower case, and anything but 40 hexadecimal
+    /// digits is refused.
     ///
     /// Mutation: keep the text as written, or accept another length or a
     /// character that is not hexadecimal; this test fails.
     #[test]
-    fn an_identifier_is_read_in_one_spelling() {
+    fn a_commit_is_lower_cased_and_exactly_40_digits() {
         let commit = "4B825DC642CB6EB9A060E54BF8D69288FBEE4904";
         let id = CommitId::parse(commit).unwrap();
         assert_eq!(id.as_str(), commit.to_ascii_lowercase());
@@ -89,12 +62,5 @@ mod tests {
         assert_eq!(CommitId::parse(&commit[..39]), None);
         assert_eq!(CommitId::parse(&format!("{commit}0")), None);
         assert_eq!(CommitId::parse(&format!("{}g", &commit[..39])), None);
-
-        let sha = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";
-        let id = Sha256::parse(sha).unwrap();
-        assert_eq!(id.as_str(), sha.to_ascii_lowercase());
-        assert_eq!(id.short(), "e3b0c44298fc1c14");
-        assert_eq!(Sha256::parse(&sha[..63]), None);
-        assert_eq!(Sha256::parse(commit), None);
     }
 }

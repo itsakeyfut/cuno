@@ -95,7 +95,10 @@ pub fn install(
     fetch.download(&format!("{base}/{zip}.sha256"), &sum_path)?;
     let published = std::fs::read_to_string(&sum_path).map_err(|e| io(&sum_path, e))?;
     let want = published.split_whitespace().next().unwrap_or("");
-    if !cuno_fetch::sha256(&zip_path)?.eq_ignore_ascii_case(want) {
+    if !cuno_fetch::sha256(&zip_path)?
+        .as_str()
+        .eq_ignore_ascii_case(want)
+    {
         return Err(SelfError::Checksum { zip });
     }
     let new = unpack(tar, &zip_path, &zip, work.path())?;

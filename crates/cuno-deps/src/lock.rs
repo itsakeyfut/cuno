@@ -2,11 +2,13 @@
 //! package of the graph, the root included, in name order, with the commit
 //! each Git source resolved to.
 
-use crate::id::{CommitId, Sha256};
 use std::path::Path;
 
+use cuno_fetch::Sha256Digest;
 use cuno_manifest::{ConfigError, GitReference, shown_path};
 use serde::Deserialize;
+
+use crate::id::CommitId;
 
 /// The file's name, beside `Cuno.toml`.
 pub const LOCKFILE: &str = "Cuno.lock";
@@ -43,8 +45,8 @@ pub enum LockedSource {
     Url {
         /// Where it is, as written.
         url: String,
-        /// The SHA-256 of the archive, in lowercase hex.
-        sha256: Sha256,
+        /// The SHA-256 of the archive.
+        sha256: Sha256Digest,
         /// Where in the archive, `/`-separated; `None` for the package it
         /// holds.
         path: Option<String>,
@@ -192,7 +194,7 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
                     ),
                 ));
             };
-            let Some(sha256) = Sha256::parse(&sha256) else {
+            let Some(sha256) = Sha256Digest::parse(&sha256) else {
                 return Err(unreadable(
                     &file,
                     cwd,
@@ -312,7 +314,7 @@ mod tests {
                     &[],
                     LockedSource::Url {
                         url: "https://example.com/f-1.0.zip".into(),
-                        sha256: Sha256::parse(
+                        sha256: Sha256Digest::parse(
                             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                         )
                         .unwrap(),
@@ -324,7 +326,7 @@ mod tests {
                     &[],
                     LockedSource::Url {
                         url: "https://example.com/f-1.0.zip".into(),
-                        sha256: Sha256::parse(
+                        sha256: Sha256Digest::parse(
                             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                         )
                         .unwrap(),

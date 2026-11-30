@@ -742,16 +742,17 @@ fn a_git_cache_directory_is_used_only_for_its_id() {
 }
 
 /// An upper-case `commit` in `Cuno.lock` is read as lower case
-/// (`docs/en/specs/dependencies.md`, "`Cuno.lock`"): it builds from the
-/// checkout already cached, offline, and a new checkout is named and
-/// identified in lower case.
+/// (`docs/en/specs/dependencies.md`, "`Cuno.lock`"): it is fetched from the
+/// checkout already cached, offline, `--locked` passes and the lock is left
+/// as it was written; a new checkout is named and identified in lower case;
+/// and one an earlier cuno identified in upper case is still used. No
+/// compiler is needed, so it runs everywhere.
 ///
-/// Mutation: keep the commit as `Cuno.lock` writes it; this test fails.
+/// Mutation: keep the commit's case where `CommitId::parse` reads it,
+/// rewrite a lock that differs only in case, or compare a checkout's `.id`
+/// as written; this test fails.
 #[test]
 fn an_upper_case_commit_is_the_same_commit() {
-    if !msvc() {
-        return;
-    }
     let p = Project::new();
     let url = repository(&p, "fmt", 1, false);
     let p = app(
@@ -761,30 +762,33 @@ fn an_upper_case_commit_is_the_same_commit() {
 "
         ),
     );
-    assert_eq!(
-        cuno(&p, &["-q", "build", "--compiler", "msvc"]).code,
-        Some(0)
-    );
+    let first = cuno(&p, &["fetch"]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
     let commit = git(&p.path().join("fmt"), &["rev-parse", "v1"]);
     let upper = lock(&p)
         .unwrap()
         .replace(&commit, &commit.to_ascii_uppercase());
     std::fs::write(p.path().join("app/Cuno.lock"), &upper).unwrap();
 
-    let offline = cuno(&p, &["build", "--compiler", "msvc", "--offline"]);
+    let offline = cuno(&p, &["fetch", "--offline", "--locked"]);
     assert_eq!(offline.code, Some(0), "{}", offline.stderr);
+    assert_eq!(lock(&p).unwrap(), upper);
 
-    std::fs::remove_dir_all(p.home().join("sources/git/co")).unwrap();
-    let fresh = cuno(&p, &["build", "--compiler", "msvc"]);
+    let checkouts = p.home().join("sources/git/co");
+    std::fs::remove_dir_all(&checkouts).unwrap();
+    let fresh = cuno(&p, &["fetch"]);
     assert_eq!(fresh.code, Some(0), "{}", fresh.stderr);
-    let checkouts = walk(&p.home().join("sources/git/co"));
-    let ids: Vec<&std::path::PathBuf> = checkouts
-        .iter()
+    let ids: Vec<std::path::PathBuf> = walk(&checkouts)
+        .into_iter()
         .filter(|f| f.extension().is_some_and(|e| e == "id"))
         .collect();
-    assert_eq!(ids.len(), 1, "{checkouts:?}");
-    assert_eq!(std::fs::read_to_string(ids[0]).unwrap(), commit);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert_eq!(std::fs::read_to_string(&ids[0]).unwrap(), commit);
     assert_eq!(ids[0].file_stem().unwrap().to_string_lossy(), &commit[..12]);
+
+    std::fs::write(&ids[0], commit.to_ascii_uppercase()).unwrap();
+    let earlier = cuno(&p, &["fetch", "--offline"]);
+    assert_eq!(earlier.code, Some(0), "{}", earlier.stderr);
 }
 
 /// Every file under `dir`.
