@@ -297,8 +297,14 @@ fn a_graph_s_problems_reach_the_user() {
 /// package under `src/` that is not a dependency is still warned about
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
 ///
-/// Mutation: warn about every package under `src/`, or treat every one as
-/// a dependency; this test fails.
+/// Runs where MSVC and clang-format are, as the other tests here do; the
+/// walk itself is guarded on every host by
+/// `sources::tests::a_nested_dependency_is_left_out_without_a_warning`.
+///
+/// Mutation: warn about every package under `src/` (the build's warning
+/// assertion fails), treat every one as a dependency (the `src/other`
+/// assertion fails), or walk into the dependency for fmt (the `vend.h`
+/// assertion fails); this test fails.
 #[test]
 fn a_path_dependency_under_src_is_built_as_a_dependency() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {

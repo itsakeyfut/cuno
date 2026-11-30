@@ -564,9 +564,9 @@ pub fn test_executables(
 struct Walk<'a> {
     root: &'a Path,
     target_dir: Place,
-    /// The package's own `path` dependencies: a directory among them that
-    /// holds its own Cuno.toml is built as a dependency, so it is skipped
-    /// without the warning another package gets.
+    /// The package's own `path` dependencies. A nested package that is one
+    /// of them is still not walked, and is not warned about: it is built as
+    /// a dependency.
     dependencies: &'a [Place],
     case: NameCase,
     found: &'a mut Vec<PathBuf>,
@@ -574,9 +574,11 @@ struct Walk<'a> {
     keep: Keep,
 }
 
-/// The directories `manifest` names as `path` dependencies, as `case`
-/// compares them: read from `Cuno.toml` alone, so that `cuno fmt` needs no
-/// resolution to know them.
+/// The directories `manifest` names as `path` dependencies, as the host's
+/// file system compares names (`case`). They are read from `Cuno.toml`
+/// alone, already absolute and lexically normal, so that `cuno fmt` needs
+/// no resolution to know them; a Git or URL dependency lives in the cache,
+/// never under the package, and is left out.
 fn path_dependencies(manifest: &Manifest, case: NameCase) -> Vec<Place> {
     manifest
         .dependencies
@@ -656,11 +658,16 @@ impl Walk<'_> {
                 // the others, its code would ship unformatted and unanalysed
                 // while both report success (`docs/en/specs/project-layout.md`,
                 // "Source collection and linking").
-                // One the package names as a `path` dependency is built as
-                // that, and said nothing of (`project-layout.md`, "Entry
-                // files and package body").
                 if let Some(manifest) = manifest_name(&path, self.case) {
                     let place = Place::of(&path, self.case);
+                    // One the package names as a `path` dependency is built
+                    // as that: no warning, and still not walked, as this
+                    // branch never walks it (`project-layout.md`, "Entry
+                    // files and package body"). Only the directory itself
+                    // counts: one that merely holds a dependency is another
+                    // package as before. An entry file inside a dependency
+                    // stays an error (`another_package`), since the package's
+                    // own code never comes from it.
                     let dependency = self.dependencies.iter().any(|d| d.same(&place));
                     if !dependency
                         && [SRC_DIR, TESTS_DIR]
@@ -1862,6 +1869,50 @@ path = \"src/main.cpp\"
             [SourceWarning {
                 path: "tests/shared".to_owned(),
                 why: NotBuilt::DirectoryLink,
+            }]
+        );
+    }
+
+    /// A package under `src/` or `tests/` that the package names as a
+    /// `path` dependency, written in another case or through `..`, is not
+    /// warned about and not compiled as the package's own code; a package
+    /// that only holds a dependency is warned about as before.
+    ///
+    /// Mutation: walk into a dependency when classifying, compare its path
+    /// as written, recognise it under `src/` only, or let a package that
+    /// holds a dependency go unwarned; this test fails.
+    #[test]
+    fn a_nested_dependency_is_left_out_without_a_warning() {
+        let (_d, root, m) = project(
+            "c++",
+            "[dependencies]\nvend = { path = \"./src/../src/Vend\" }\n\
+             tv = { path = \"tests/tv\" }\ndeep = { path = \"src/a/b\" }\n",
+            &[
+                "src/main.cpp",
+                "src/vend/Cuno.toml",
+                "src/vend/v.cpp",
+                "src/a/Cuno.toml",
+                "src/a/b/Cuno.toml",
+                "src/a/b/b.cpp",
+                "tests/t.cpp",
+                "tests/tv/Cuno.toml",
+                "tests/tv/h.cpp",
+            ],
+        );
+        let s = classify(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
+        assert!(body(&root, &s).is_empty(), "{:?}", body(&root, &s));
+        assert!(s.test_helpers.is_empty(), "{:?}", s.test_helpers);
+        assert_eq!(
+            s.warnings,
+            [SourceWarning {
+                path: "src/a".to_owned(),
+                why: NotBuilt::AnotherPackage("Cuno.toml".to_owned()),
             }]
         );
     }
