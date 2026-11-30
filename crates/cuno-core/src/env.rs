@@ -59,6 +59,21 @@ impl NameCase {
 }
 
 impl Env {
+    /// The directories on `PATH` a program is searched in, in order: only
+    /// absolute ones. An empty or relative entry would be resolved against
+    /// cuno's working directory, often the project, which can hold a file
+    /// named like the program (`docs/en/specs/toolchain.md`, "LLVM
+    /// (clang / clang-cl / clang-format / clang-tidy)").
+    pub fn search_dirs(&self) -> Vec<std::path::PathBuf> {
+        self.get("PATH")
+            .map(|path| {
+                std::env::split_paths(path)
+                    .filter(|d| d.is_absolute())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// How this environment's names are compared, which is how the system
     /// it came from compares file names too.
     pub fn case(&self) -> NameCase {
@@ -150,6 +165,25 @@ pub(crate) fn fold(name: &OsStr, case: NameCase) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only `PATH`'s absolute entries are searched, in their order; an
+    /// empty or relative one is left out.
+    ///
+    /// Mutation: keep relative or empty entries, or drop the order; this
+    /// test fails.
+    #[test]
+    fn only_absolute_path_entries_are_searched() {
+        let a = std::env::temp_dir().join("a");
+        let b = std::env::temp_dir().join("b");
+        let path = std::env::join_paths([b.clone(), "rel".into(), "".into(), a.clone()]).unwrap();
+        let env = Env::from_pairs([("PATH".into(), path)], NameCase::Insensitive);
+        assert_eq!(env.search_dirs(), [b, a]);
+        assert!(
+            Env::from_pairs([], NameCase::Insensitive)
+                .search_dirs()
+                .is_empty()
+        );
+    }
 
     fn env(pairs: &[(&str, &str)], case: NameCase) -> Env {
         Env::from_pairs(pairs.iter().map(|(n, v)| (n.into(), v.into())), case)

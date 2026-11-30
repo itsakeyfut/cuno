@@ -110,7 +110,8 @@ fn find_in(
         candidates.push((path.to_owned(), Origin::Configured));
     }
     let file = host.executable("gcc");
-    let mut dirs: Vec<(PathBuf, Origin)> = path_dirs(env)
+    let mut dirs: Vec<(PathBuf, Origin)> = env
+        .search_dirs()
         .into_iter()
         .map(|dir| (dir, Origin::Path))
         .collect();
@@ -138,18 +139,6 @@ fn find_in(
         });
     }
     Ok(found)
-}
-
-/// The absolute directories on `PATH`, as LLVM's detection reads them: an
-/// empty or relative entry would name cuno's working directory.
-fn path_dirs(env: &Env) -> Vec<PathBuf> {
-    env.get("PATH")
-        .map(|path| {
-            std::env::split_paths(path)
-                .filter(|d| d.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// What `gcc` prints for `args`, when it ran and succeeded.
@@ -663,7 +652,7 @@ mod tests {
     fn only_absolute_path_entries_are_searched() {
         let root = tempfile::tempdir().unwrap();
         let env = env_with_path(&[Path::new("relative"), root.path()]);
-        assert_eq!(path_dirs(&env), [root.path().to_owned()]);
+        assert_eq!(env.search_dirs(), [root.path().to_owned()]);
     }
 
     /// On Windows MSYS2's directories come after `PATH`, in the order

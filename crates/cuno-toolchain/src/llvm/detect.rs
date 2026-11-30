@@ -136,7 +136,7 @@ pub fn find_llvm_tools(
     run: &dyn Runner,
 ) -> Result<Vec<LlvmTool>, ToolchainError> {
     let mut dirs: Vec<(PathBuf, Origin)> = Vec::new();
-    dirs.extend(path_dirs(env).into_iter().map(|d| (d, Origin::Path)));
+    dirs.extend(env.search_dirs().into_iter().map(|d| (d, Origin::Path)));
     if host == HostOs::Windows {
         if let Some(program_files) = env.get("ProgramFiles") {
             dirs.push((
@@ -246,19 +246,6 @@ fn identity(
     } else {
         Err(format!("it is {}, not {}", is.name(), tool.name()))
     }
-}
-
-/// The directories on `PATH` that are searched: only absolute ones. An empty
-/// or relative entry would be resolved against cuno's working directory
-/// (often the project), which can hold a file named like a tool.
-fn path_dirs(env: &Env) -> Vec<PathBuf> {
-    env.get("PATH")
-        .map(|path| {
-            std::env::split_paths(path)
-                .filter(|d| d.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Runs `<tool> --version`. The version is the first `<n>.<n>.<n>` after the
@@ -732,7 +719,7 @@ mod tests {
         ])
         .unwrap();
         let env = Env::from_pairs([("PATH".into(), path)], NameCase::Insensitive);
-        assert_eq!(path_dirs(&env), [absolute]);
+        assert_eq!(env.search_dirs(), [absolute]);
     }
 
     /// Mutation: read a version from a run that failed, or drop a tool that

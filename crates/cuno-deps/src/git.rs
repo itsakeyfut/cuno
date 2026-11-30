@@ -92,12 +92,12 @@ pub fn every_branch_and_tag() -> Vec<String> {
 }
 
 impl<'a> Git<'a> {
-    /// The `git` on `env`'s `PATH`, if any. Only absolute entries count, as
-    /// everywhere cuno takes a path from the environment.
+    /// The `git` on `env`'s `PATH`, if any, in the directories
+    /// [`Env::search_dirs`] gives.
     pub fn find(env: &Env, runner: &'a dyn Runner) -> Option<Git<'a>> {
-        let path = env.get("PATH")?;
-        let program = std::env::split_paths(path)
-            .filter(|dir| dir.is_absolute())
+        let program = env
+            .search_dirs()
+            .into_iter()
             .flat_map(|dir| [dir.join("git.exe"), dir.join("git")])
             .find(|candidate| candidate.is_file())?;
         Some(Git {
