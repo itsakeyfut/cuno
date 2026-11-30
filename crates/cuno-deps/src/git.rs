@@ -4,6 +4,7 @@
 //! a Rust git library can replace it. Authentication, proxies and
 //! certificates are git's own configuration.
 
+use crate::id::CommitId;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -171,7 +172,7 @@ impl<'a> Git<'a> {
     }
 
     /// The commit `what` names in `db`, if it names one there.
-    pub fn commit_of(&self, db: &Path, what: &str) -> Option<String> {
+    pub fn commit_of(&self, db: &Path, what: &str) -> Option<CommitId> {
         let spec = format!("{what}^{{commit}}");
         let out = self
             .run(
@@ -185,14 +186,13 @@ impl<'a> Git<'a> {
                 ],
             )
             .ok()?;
-        let commit = String::from_utf8_lossy(&out).trim().to_owned();
-        (commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())).then_some(commit)
+        CommitId::parse(String::from_utf8_lossy(&out).trim())
     }
 
     /// The files of `commit` in `db`, written into the new directory `into`.
     /// The clone borrows `db`'s objects rather than copying them, and its
     /// repository is then removed, so the directory holds the files alone.
-    pub fn checkout(&self, db: &Path, commit: &str, into: &Path) -> Result<(), GitFailure> {
+    pub fn checkout(&self, db: &Path, commit: &CommitId, into: &Path) -> Result<(), GitFailure> {
         let parent = into.parent().unwrap_or(into);
         self.run(
             parent,
@@ -215,7 +215,7 @@ impl<'a> Git<'a> {
                 "--quiet".as_ref(),
                 "--detach".as_ref(),
                 "--end-of-options".as_ref(),
-                commit.as_ref(),
+                commit.as_str().as_ref(),
             ],
         )?;
         std::fs::remove_dir_all(into.join(".git")).map_err(|e| GitFailure {

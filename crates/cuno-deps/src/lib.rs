@@ -6,6 +6,7 @@
 
 mod cache;
 mod git;
+mod id;
 mod lock;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +26,7 @@ pub use git::GIT_TIMEOUT;
 pub use lock::LOCKFILE;
 
 use cache::{Cache, Wanted};
+pub use id::{CommitId, Sha256};
 pub use lock::{Lock, LockedPackage, LockedSource};
 
 /// What resolving may do to `Cuno.lock` (`docs/en/specs/dependencies.md`,
@@ -151,7 +153,7 @@ pub fn identify(
                         url: u,
                         sha256,
                         path: None,
-                    } if u == url => Some(sha256.as_str()),
+                    } if u == url => Some(sha256),
                     _ => None,
                 })
             });
@@ -201,7 +203,7 @@ pub fn shown_source(source: &LockedSource) -> String {
         LockedSource::Git {
             url, commit, path, ..
         } => {
-            format!("git {url}#{}{}", &commit[..12], inside(path.as_deref()))
+            format!("git {url}#{}{}", commit.short(), inside(path.as_deref()))
         }
         LockedSource::Url { url, path, .. } => format!("url {url}{}", inside(path.as_deref())),
     }
@@ -349,8 +351,8 @@ pub fn write_lockfile(root: &Path, lock: &Lock, cwd: &Path) -> Result<(), Config
 /// `lock::read` checked, so a commit has its 40 digits and a SHA-256 its 64.
 fn shown_revision(package: &LockedPackage) -> String {
     match &package.source {
-        LockedSource::Git { commit, .. } => commit[..12].to_owned(),
-        LockedSource::Url { sha256, .. } => sha256[..16].to_owned(),
+        LockedSource::Git { commit, .. } => commit.short().to_owned(),
+        LockedSource::Url { sha256, .. } => sha256.short().to_owned(),
         LockedSource::Root | LockedSource::Path(_) => format!("v{}", package.version),
     }
 }
@@ -694,7 +696,7 @@ impl Resolver<'_> {
                             url: u,
                             sha256,
                             path: None,
-                        } if u == url => Some(sha256.as_str()),
+                        } if u == url => Some(sha256),
                         _ => None,
                     });
                 if recorded.is_none() && self.options.lock == LockMode::Locked {

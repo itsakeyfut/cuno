@@ -6,6 +6,7 @@
 //! the full id it was made for written beside it. One process at a time
 //! works on a repository, or places an archive.
 
+use crate::id::{CommitId, Sha256};
 use std::path::{Path, PathBuf};
 
 use cuno_core::{Env, Shell};
@@ -132,8 +133,8 @@ pub struct Archived {
     /// The directory it was extracted into, which a path dependency inside
     /// it is recorded from (`dependencies.md`, "`Cuno.lock`").
     pub root: PathBuf,
-    /// The SHA-256 of the archive as downloaded, in lowercase hex.
-    pub sha256: String,
+    /// The SHA-256 of the archive as downloaded.
+    pub sha256: Sha256,
 }
 
 impl<'a> Cache<'a> {
@@ -163,7 +164,7 @@ impl<'a> Cache<'a> {
     pub fn fetch_archive(
         &self,
         wanted: &Wanted<'_>,
-        recorded: Option<&str>,
+        recorded: Option<&Sha256>,
         shell: &mut Shell,
     ) -> Result<Archived, ConfigError> {
         let Some(kind) = ArchiveKind::of(wanted.url) else {
@@ -174,14 +175,14 @@ impl<'a> Cache<'a> {
             });
         };
         let url_dir = self.sources.join("url");
-        let dir_of = |sha256: &str| url_dir.join(&sha256[..16]);
-        let archived = |sha256: &str| Archived {
+        let dir_of = |sha256: &Sha256| url_dir.join(sha256.short());
+        let archived = |sha256: &Sha256| Archived {
             package: package_in(&dir_of(sha256)),
             root: dir_of(sha256),
-            sha256: sha256.to_owned(),
+            sha256: sha256.clone(),
         };
         if let Some(sha256) = recorded
-            && holds(&dir_of(sha256), sha256)?
+            && holds(&dir_of(sha256), sha256.as_str())?
         {
             return Ok(archived(sha256));
         }
@@ -205,13 +206,16 @@ impl<'a> Cache<'a> {
                 location: None,
                 help: Some("check the URL, and that it can be reached".to_owned()),
             })?;
-        let sha256 = cuno_fetch::sha256(&file.path()).map_err(|e| ConfigError {
-            message: e.to_string(),
-            location: None,
-            help: None,
-        })?;
+        let sha256 = cuno_fetch::sha256(&file.path())
+            .map_err(|e| e.to_string())
+            .and_then(|hex| Sha256::parse(&hex).ok_or_else(|| format!("{hex} is not a SHA-256")))
+            .map_err(|message| ConfigError {
+                message,
+                location: None,
+                help: None,
+            })?;
         if let Some(recorded) = recorded
-            && recorded != sha256
+            && *recorded != sha256
         {
             return Err(ConfigError {
                 message: format!(
@@ -242,8 +246,10 @@ impl<'a> Cache<'a> {
         }
         let dir = dir_of(&sha256);
         let _only_us = exclusive(&dir)?;
-        if !holds(&dir, &sha256)? {
-            place(&dir, &sha256, |tmp| self.extract(wanted, &file.path(), tmp))?;
+        if !holds(&dir, sha256.as_str())? {
+            place(&dir, sha256.as_str(), |tmp| {
+                self.extract(wanted, &file.path(), tmp)
+            })?;
         }
         Ok(archived(&sha256))
     }
@@ -334,10 +340,10 @@ impl<'a> Cache<'a> {
         self.sources.join("git").join(kind).join(&hash[..16])
     }
 
-    /// The directory the files of `commit`, a full 40-digit hash, of `url`
-    /// are in once checked out.
-    pub fn checkout_dir(&self, url: &str, commit: &str) -> PathBuf {
-        self.repository_dir("co", url).join(&commit[..12])
+    /// The directory the files of `commit` of `url` are in once checked
+    /// out.
+    pub fn checkout_dir(&self, url: &str, commit: &CommitId) -> PathBuf {
+        self.repository_dir("co", url).join(commit.short())
     }
 
     fn git(&self, wanted: &Wanted<'_>) -> Result<Git<'a>, ConfigError> {
@@ -377,7 +383,7 @@ impl<'a> Cache<'a> {
         wanted: &Wanted<'_>,
         reference: &GitReference,
         shell: &mut Shell,
-    ) -> Result<String, ConfigError> {
+    ) -> Result<CommitId, ConfigError> {
         let git = self.git(wanted)?;
         let _only_us = self.exclusive(wanted)?;
         let db = self.database(&git, wanted)?;
@@ -415,21 +421,21 @@ impl<'a> Cache<'a> {
     pub fn checkout(
         &self,
         wanted: &Wanted<'_>,
-        commit: &str,
+        commit: &CommitId,
         shell: &mut Shell,
     ) -> Result<PathBuf, ConfigError> {
         let dir = self.checkout_dir(wanted.url, commit);
-        if holds(&dir, commit)? {
+        if holds(&dir, commit.as_str())? {
             return Ok(dir);
         }
         let git = self.git(wanted)?;
         let _only_us = self.exclusive(wanted)?;
         // Another process may have placed it while this one waited.
-        if holds(&dir, commit)? {
+        if holds(&dir, commit.as_str())? {
             return Ok(dir);
         }
         let db = self.database(&git, wanted)?;
-        if git.commit_of(&db, commit).is_none() {
+        if git.commit_of(&db, commit.as_str()).is_none() {
             if self.network == Network::Offline {
                 return Err(not_cached(wanted));
             }
@@ -439,10 +445,10 @@ impl<'a> Cache<'a> {
                 .map_err(|f| failed(wanted, f))?;
             // Not on any branch or tag: a server may still give it by its
             // hash, or refuse to.
-            if git.commit_of(&db, commit).is_none() {
-                let _ = git.fetch(&db, wanted.url, &[commit.to_owned()]);
+            if git.commit_of(&db, commit.as_str()).is_none() {
+                let _ = git.fetch(&db, wanted.url, &[commit.to_string()]);
             }
-            if git.commit_of(&db, commit).is_none() {
+            if git.commit_of(&db, commit.as_str()).is_none() {
                 return Err(ConfigError {
                     message: format!(
                         "commit {commit} of {} is not in the repository any more",
@@ -456,7 +462,7 @@ impl<'a> Cache<'a> {
                 });
             }
         }
-        place(&dir, commit, |tmp| {
+        place(&dir, commit.as_str(), |tmp| {
             git.checkout(&db, commit, tmp)
                 .map_err(|f| failed(wanted, f))
         })?;
