@@ -628,12 +628,13 @@ impl CunoError for InitError {
 /// How many sources a message names before it counts the rest.
 const SHOWN_SOURCES: usize = 5;
 
-/// The sources in `dir`, by their path from it with `/`: those under `src/`,
-/// told as the file system tells names apart (`case`), and the rest. What
-/// cuno makes (`target/`), hidden directories (`.git/`, `.cuno/`), links
-/// and other packages (a directory with its own `Cuno.toml`) are not looked
-/// in.
-fn sources_in(dir: &Path, case: cuno_core::NameCase) -> (Vec<String>, Vec<String>) {
+/// The sources in `dir` outside `src/`, by their path from it with `/`,
+/// `src/` and `target/` told as the file system tells names apart (`case`).
+/// The build never reads here, so what cuno makes (`target/`), hidden
+/// directories (`.git/`, `.cuno/`), links and other packages (a directory
+/// with its own `Cuno.toml`) are not looked in; `src/` itself is the
+/// build's walk's (`docs/en/specs/commands.md`, "`cuno init [path]`").
+fn sources_outside_src(dir: &Path, case: cuno_core::NameCase) -> Vec<String> {
     fn walk(dir: &Path, from: &str, case: cuno_core::NameCase, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -652,7 +653,7 @@ fn sources_in(dir: &Path, case: cuno_core::NameCase) -> (Vec<String>, Vec<String
             };
             if kind.is_dir() {
                 let skipped = name.starts_with('.')
-                    || (from.is_empty() && name == "target")
+                    || (from.is_empty() && (case.same(&name, "target") || case.same(&name, "src")))
                     || !matches!(
                         cuno_manifest::manifest_in(&entry.path(), case),
                         cuno_manifest::ManifestIn::None
@@ -667,10 +668,7 @@ fn sources_in(dir: &Path, case: cuno_core::NameCase) -> (Vec<String>, Vec<String
     }
     let mut all = Vec::new();
     walk(dir, "", case, &mut all);
-    all.into_iter().partition(|s| {
-        s.split_once('/')
-            .is_some_and(|(top, _)| case.same(top, "src"))
-    })
+    all
 }
 
 /// What becomes of the `.gitignore` at `path`, decided before anything is
@@ -793,7 +791,30 @@ pub fn init(
         return Err(Box::new(NewError::NotALibraryName { name, why }));
     }
 
-    let (in_src, elsewhere) = sources_in(&dir, host.name_case());
+    // `src/` by the build's own walk, so that init and the build never
+    // disagree on what is there; which files it finds does not depend on
+    // the manifest beyond `[package]`, so the one to be written is not
+    // needed yet. The rest of the directory by init's own.
+    let probe = cuno_manifest::parse_manifest(
+        &format!(
+            "[package]
+name = \"{name}\"
+version = \"0.1.0\"
+"
+        ),
+        &dir.join(cuno_manifest::MANIFEST),
+        &dir,
+    )
+    .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
+    .value;
+    let in_src = cuno_build::sources::sources_in_src(
+        &dir,
+        &probe,
+        &cuno_manifest::OutputDir::default_in(&dir),
+        host,
+    )
+    .map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
+    let elsewhere = sources_outside_src(&dir, host.name_case());
     if in_src.is_empty() && !elsewhere.is_empty() {
         return Err(boxed(InitError::SourcesElsewhere {
             more: elsewhere.len().saturating_sub(SHOWN_SOURCES),

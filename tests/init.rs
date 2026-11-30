@@ -155,6 +155,37 @@ fn a_directory_with_no_sources_of_its_own_gets_the_sample() {
     }
 }
 
+/// Inside `src/` init sees what the build sees: a source in a hidden
+/// directory there counts, so the sample is not written beside it and the
+/// missing entry file is the error. Outside `src/`, `target/` is not looked
+/// in in any case the file system takes for it (`docs/en/specs/commands.md`,
+/// "`cuno init [path]`").
+///
+/// Mutation: skip hidden directories inside `src/` as init's own walk did,
+/// or compare `target` as written; this test fails.
+#[test]
+fn inside_src_init_sees_what_the_build_sees() {
+    let hidden = Project::new().file("src/.gen/helper.c", "");
+    let run = init(&hidden, &["--vcs", "none", "--name", "app"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: src/ has no executable to build"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(files(hidden.path()), ["src/.gen/helper.c"]);
+
+    // `Target/` is the output directory on Windows: what is in it is not
+    // the package's, so the directory has no sources and gets the sample.
+    if cfg!(windows) {
+        let target = Project::new().file("Target/gen/old.cpp", "");
+        let run = init(&target, &["--vcs", "none", "--name", "app"]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        assert!(target.path().join("src/main.cpp").is_file());
+    }
+}
+
 /// The path given is the directory made into a package, named after it.
 ///
 /// Mutation: make the current directory the package, or name it otherwise;
