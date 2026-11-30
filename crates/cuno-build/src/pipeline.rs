@@ -18,7 +18,9 @@ use cuno_toolchain::select::Selected;
 use crate::BuildError;
 use crate::compdb;
 use crate::exec::{self, Event, Spawner};
-use crate::graph::{self, Graph, Library, Plan, Products, Purpose, Step, StepKind};
+use crate::graph::{
+    self, DependencyLibrary, Graph, Library, Plan, Products, Purpose, Step, StepKind,
+};
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
 use crate::sources::{self, Bin, Sources};
@@ -78,6 +80,8 @@ fn compile_commands(
         link: (&link.build, &link.profile),
         // compile_commands.json never carries the color flags.
         color: false,
+        // Never linked.
+        dependency_libraries: &[],
     });
     let context = ToolContext::of(tool.selected, &tool.include);
     compdb::write(root, &editors, context)?;
@@ -208,6 +212,9 @@ pub struct BuiltTest {
 struct Planned {
     /// Every step, every product set joined.
     graph: Graph,
+    /// Each package's first step in `graph`, in order, the dependencies'
+    /// before the root's: the package a failed step is reported for.
+    owners: Vec<(usize, String)>,
     /// The package's sources, as classified.
     sources: Sources,
     /// Where the build's outputs go: the test build's layout for a test.
@@ -341,7 +348,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         }
         Goal::Test => vec![tests_products],
     };
-    let link = compile(
+    let mut link = compile(
         manifest.package.lang,
         Purpose {
             test,
@@ -349,9 +356,31 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         },
     );
     // One graph for all: a check plans no links, so the steps of a second
-    // plan wait for none of the first's.
+    // plan wait for none of the first's. The dependencies come first, and a
+    // check builds none of them: it links nothing, and their headers are
+    // all it reads.
     let mut graph = Graph::default();
+    let mut built = Vec::new();
+    // Where each package's steps start, for naming the one that failed.
+    let mut owners = Vec::new();
+    let linking = !matches!(goal, Goal::Check { .. });
+    if linking {
+        for dependency in request.package.dependencies_in_build_order() {
+            owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
+            plan_dependency(
+                request,
+                dependency,
+                &mut graph,
+                &mut built,
+                shell.uses_color(),
+            )?;
+        }
+    }
+    owners.push((graph.steps.len(), package.clone()));
+    let inputs = link_inputs(request.package, &built, request);
+    inputs.add_to(&mut link.build);
     for products in products {
+        let offset = graph.steps.len();
         let planned = graph::plan(&Plan {
             package,
             sources: &sources,
@@ -363,8 +392,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             compile: &compile,
             link: (&link.build, &link.profile),
             color: shell.uses_color(),
+            dependency_libraries: &inputs.libraries,
         });
         graph.append(planned);
+        make_links_wait(&mut graph, offset, &inputs.waits);
     }
 
     // Every path the plan would write, measured before anything runs, so a
@@ -387,6 +418,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     }
     Ok(Planned {
         graph,
+        owners,
         sources,
         layout,
         mode,
@@ -394,6 +426,187 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         executables,
         test,
     })
+}
+
+/// A library a dependency planned so far makes, and the step that makes
+/// it. A header-only dependency has none.
+struct BuiltLibrary {
+    /// The dependency's name.
+    package: String,
+    /// The library as a dependent's link takes it.
+    library: DependencyLibrary,
+    /// The step that makes its file.
+    step: usize,
+}
+
+/// What a package's links take from the packages it depends on
+/// (`docs/en/specs/dependencies.md`, "Building together with
+/// dependencies").
+struct LinkInputs {
+    /// Their libraries, in link order: a dependent's before its own
+    /// dependencies', which GCC's `ld` needs.
+    libraries: Vec<DependencyLibrary>,
+    /// The steps that make them, which the links wait for.
+    waits: Vec<usize>,
+    /// Their `links`, then their `lib-dirs`, which the links add to the
+    /// package's own.
+    links: Vec<String>,
+    lib_dirs: Vec<PathBuf>,
+}
+
+/// What `package`'s links take from the dependencies in `built`. Their
+/// `links` and `lib-dirs` are read from their settings as compiled, since
+/// `[platform.<OS>.build]` and `[build.<compiler>]` layer them.
+fn link_inputs(
+    package: &ResolvedPackage,
+    built: &[BuiltLibrary],
+    request: &Request<'_>,
+) -> LinkInputs {
+    let tool = &request.toolchain;
+    let mut inputs = LinkInputs {
+        libraries: Vec::new(),
+        waits: Vec::new(),
+        links: Vec::new(),
+        lib_dirs: Vec::new(),
+    };
+    for dependency in package.dependencies_in_build_order().into_iter().rev() {
+        let name = &dependency.manifest.package.name;
+        if let Some(built) = built.iter().find(|b| b.package == *name) {
+            inputs.libraries.push(built.library.clone());
+            inputs.waits.push(built.step);
+        }
+        let own = compile_settings(
+            Some(dependency),
+            tool.selected.kind,
+            request.profile,
+            dependency.manifest.package.lang,
+            request.host,
+            request.bundled,
+            false,
+            Mode::Compile,
+        );
+        inputs.links.extend(own.build.links);
+        inputs.lib_dirs.extend(own.build.lib_dirs);
+    }
+    inputs
+}
+
+impl LinkInputs {
+    /// `build`, the settings of a package's links, with the dependencies'
+    /// `links` and `lib-dirs` after its own.
+    fn add_to(&self, build: &mut cuno_toolchain::flags::BuildSettings) {
+        build.links.extend(self.links.iter().cloned());
+        build.lib_dirs.extend(self.lib_dirs.iter().cloned());
+    }
+}
+
+/// Plans `dependency` into `graph`: its body compiled with its own settings
+/// and the root's profile and binary-compatibility settings (which its
+/// manifest already carries, `cuno-deps`), into the root's output
+/// directory, and its library made; its executables and tests are not
+/// built. Its library is recorded in `built` for the packages above it.
+fn plan_dependency(
+    request: &Request<'_>,
+    dependency: &ResolvedPackage,
+    graph: &mut Graph,
+    built: &mut Vec<BuiltLibrary>,
+    color: bool,
+) -> Result<(), BuildError> {
+    let tool = &request.toolchain;
+    let name = &dependency.manifest.package.name;
+    let mut sources = sources::classify(
+        dependency.root(),
+        &dependency.manifest,
+        request.target_dir,
+        request.host,
+    )?;
+    // Its executables are not built (`dependencies.md`, "Writing
+    // `[dependencies]`").
+    sources.bins.clear();
+    let compile = |lang: Lang, purpose: Purpose| {
+        compile_settings(
+            Some(dependency),
+            tool.selected.kind,
+            request.profile,
+            lang,
+            request.host,
+            request.bundled,
+            false,
+            purpose.mode,
+        )
+    };
+    let mut link = compile(
+        dependency.manifest.package.lang,
+        Purpose {
+            test: false,
+            mode: Mode::Compile,
+        },
+    );
+    let inputs = link_inputs(dependency, built, request);
+    inputs.add_to(&mut link.build);
+    // A match, so a new kind has to say what a dependent links.
+    let (library, cxx) = match dependency.manifest.lib.as_ref().map(|lib| lib.kind) {
+        Some(LibKind::Static) => (
+            Some(Library::Static(name)),
+            sources.body.iter().any(|s| s.lang == Lang::Cxx),
+        ),
+        // A DLL is linked with the C++ runtime it needs.
+        Some(LibKind::Shared) => (Some(Library::Shared(name)), false),
+        Some(LibKind::HeaderOnly) | None => (None, false),
+    };
+    let offset = graph.steps.len();
+    let planned = graph::plan(&Plan {
+        package: name,
+        sources: &sources,
+        products: Products::Programs {
+            mode: Mode::Compile,
+            library,
+        },
+        layout: &Layout::new(
+            request.target_dir,
+            request.profile,
+            request.package.root(),
+            request.host,
+        )
+        .for_dependency(dependency.root()),
+        kind: tool.selected.kind,
+        version: tool.selected.version,
+        program: &tool.selected.executable,
+        compile: &compile,
+        link: (&link.build, &link.profile),
+        color,
+        dependency_libraries: &inputs.libraries,
+    });
+    graph.append(planned);
+    make_links_wait(graph, offset, &inputs.waits);
+    for (i, step) in graph.steps.iter().enumerate().skip(offset) {
+        let file = match &step.kind {
+            StepKind::Archive { .. } => step.output.clone(),
+            StepKind::LinkShared { import, .. } => import.clone(),
+            StepKind::Compile { .. } | StepKind::Check { .. } | StepKind::Link { .. } => continue,
+        };
+        built.push(BuiltLibrary {
+            package: name.clone(),
+            library: DependencyLibrary { file, cxx },
+            step: i,
+        });
+    }
+    Ok(())
+}
+
+/// Makes every link from `offset` on in `graph` wait for `steps`, indices
+/// into the same graph, which make the library files it takes from another
+/// plan. [`Graph::append`] keeps an earlier plan's indices as they are.
+fn make_links_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
+    for step in graph.steps.iter_mut().skip(offset) {
+        // A match, so a new kind has to say whether it links.
+        match step.kind {
+            StepKind::Link { .. } | StepKind::LinkShared { .. } => {
+                step.after.extend_from_slice(steps);
+            }
+            StepKind::Compile { .. } | StepKind::Check { .. } | StepKind::Archive { .. } => {}
+        }
+    }
 }
 
 /// Builds `request`, printing what a build prints to `shell`
@@ -411,6 +624,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     let tool = &request.toolchain;
     let Planned {
         graph,
+        owners,
         sources,
         layout,
         mode,
@@ -505,9 +719,13 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         shell.raw(&saved);
     }
     if let Err(failed) = result {
-        let link = failed
-            .0
-            .first()
+        let first = failed.0.first().copied();
+        // The package of the step that failed, a dependency's included.
+        let failed_package = first
+            .and_then(|i| owners.iter().rev().find(|(start, _)| *start <= i))
+            .map_or_else(|| package.clone(), |(_, name)| name.clone());
+        let link = first
+            .as_ref()
             // A match, so a new kind has to say whether its failure is a
             // link's (`architecture.md`, "Crate layout").
             .is_some_and(|&i| match graph.steps[i].kind {
@@ -519,7 +737,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 StepKind::Compile { .. } | StepKind::Check { .. } => false,
             });
         return Err(BuildError::Failed {
-            package: package.clone(),
+            package: failed_package,
             link,
         });
     }

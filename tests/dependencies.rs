@@ -1,0 +1,292 @@
+//! Path dependencies through the `cuno` command, on every compiler here: a
+//! package uses a static library that uses a shared one, and a header-only
+//! one; it builds, runs and is relinked when a dependency changes, a package
+//! of C uses a static library of C++, a package inside its own dependency
+//! builds, and a package with a shared dependency runs its tests. The
+//! errors and warnings of a graph reach the user. See
+//! docs/en/specs/dependencies.md, "Building together with dependencies".
+
+mod support;
+
+use std::process::Command;
+
+use support::compilers::{Compiler, Language, require};
+use support::{Project, Run, assert_compiled_with};
+
+const COMPILERS: [(&str, Compiler); 4] = [
+    ("msvc", Compiler::Msvc),
+    ("clang", Compiler::Clang),
+    ("clang-cl", Compiler::ClangCl),
+    ("gcc", Compiler::Gcc),
+];
+
+/// Where the packages sit in the project: a directory whose name is not
+/// ASCII, which GCC's tools cannot open from an absolute path.
+const DIR: &str = "日本 語";
+
+/// `base` (shared) has an executable no build may make. `geo` (static, C++,
+/// linking `shlwapi`) uses it and has a C function; `hdr` is header-only.
+/// `app` prints `hdr::twice(geo::add(1, 2))`, where `geo::add` is ten times
+/// `base::add`; `capp`, of C, prints the length `geo_len` counts in C++;
+/// `base/examples/demo`, inside `base`, prints `base::add(2, 2)`.
+fn graph() -> Project {
+    let files: &[(&str, &str)] = &[
+        (
+            "base/Cuno.toml",
+            "[package]\nname = \"base\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"shared\"\n",
+        ),
+        (
+            "base/include/base/base.h",
+            "#pragma once\n\nnamespace base {\n\nBASE_API int add(int a, int b);\n\n} // namespace base\n",
+        ),
+        (
+            "base/src/base.cpp",
+            "#include <base/base.h>\n\nnamespace base {\n\nint add(int a, int b) { return a + b; }\n\n} // namespace base\n",
+        ),
+        // Links only if a dependency's executables were built.
+        (
+            "base/src/bin/broken.cpp",
+            "int missing();\nint main() { return missing(); }\n",
+        ),
+        (
+            "base/examples/demo/Cuno.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nbase = { path = \"../..\" }\n",
+        ),
+        (
+            "base/examples/demo/src/main.cpp",
+            "#include <cstdio>\n\n#include <base/base.h>\n\nint main() { std::printf(\"%d\\n\", base::add(2, 2)); }\n",
+        ),
+        (
+            "geo/Cuno.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nlinks = [\"shlwapi\"]\n\n[dependencies]\nbase = { path = \"../base\" }\n",
+        ),
+        (
+            "geo/include/geo/geo.h",
+            "#pragma once\n\nnamespace geo {\n\nGEO_API int add(int a, int b);\n\n} // namespace geo\n",
+        ),
+        (
+            "geo/include/geo/c.h",
+            "#pragma once\n\n#ifdef __cplusplus\nextern \"C\"\n#endif\n    GEO_API int\n    geo_len(void);\n",
+        ),
+        (
+            "geo/src/geo.cpp",
+            "#include <string>\n\n#include <windows.h>\n#include <shlwapi.h>\n\n#include <base/base.h>\n#include <geo/c.h>\n#include <geo/geo.h>\n\nnamespace geo {\n\nint add(int a, int b) { return base::add(a, b) * (PathIsRelativeA(\"a\") ? 10 : 0); }\n\n} // namespace geo\n\nint geo_len(void) { return static_cast<int>(std::string(10, 'x').size()); }\n",
+        ),
+        (
+            "geo/tests/geo.cpp",
+            "#include <cstdlib>\n#include <cstring>\n\n#include <cuno/test.h>\n\n#include <geo/geo.h>\n\ncuno_test(add_reaches_base) { cuno_check_eq(geo::add(2, 3), 600); }\n\ncuno_test(path_is_kept) {\n    const char *path = std::getenv(\"PATH\");\n    cuno_check(path != nullptr && std::strstr(path, \"cuno-path-marker\") != nullptr);\n}\n",
+        ),
+        (
+            "hdr/Cuno.toml",
+            "[package]\nname = \"hdr\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+        ),
+        (
+            "hdr/include/hdr/hdr.h",
+            "#pragma once\n\nnamespace hdr {\n\ninline int twice(int a) { return a * 2; }\n\n} // namespace hdr\n",
+        ),
+        (
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\nhdr = { path = \"../hdr\" }\n",
+        ),
+        (
+            "app/src/main.cpp",
+            "#include <cstdio>\n\n#include <geo/geo.h>\n#include <hdr/hdr.h>\n\nint main() { std::printf(\"%d\\n\", hdr::twice(geo::add(1, 2))); }\n",
+        ),
+        (
+            "capp/Cuno.toml",
+            "[package]\nname = \"capp\"\nversion = \"0.1.0\"\nlang = \"c\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        ),
+        (
+            "capp/src/main.c",
+            "#include <stdio.h>\n\n#include <geo/c.h>\n\nint main(void) {\n    printf(\"%d\\n\", geo_len());\n    return 0;\n}\n",
+        ),
+    ];
+    files.iter().fold(Project::new(), |p, (path, text)| {
+        p.file(&format!("{DIR}/{path}"), text)
+    })
+}
+
+/// cuno with `args`, in the package `dir` of `p`, with `vars` set.
+fn cuno_in(p: &Project, dir: &str, args: &[&str], vars: &[(&str, &str)]) -> Run {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(args).current_dir(p.path().join(DIR).join(dir));
+    p.run_command_with(cmd, vars)
+}
+
+/// What `cuno run` in `dir` prints, having succeeded.
+#[track_caller]
+fn runs(p: &Project, dir: &str, name: &str) -> String {
+    let run = cuno_in(p, dir, &["-q", "run", "--compiler", name], &[]);
+    assert_eq!(run.code, Some(0), "{name} in {dir}: {}", run.stderr);
+    run.stdout.trim().to_owned()
+}
+
+/// Rewrites `path` in `p`'s packages.
+fn write(p: &Project, path: &str, text: &str) {
+    std::fs::write(p.path().join(DIR).join(path), text).unwrap();
+}
+
+support::per_compiler! {
+    /// A package with a static dependency that uses a shared one, and a
+    /// header-only one, checks without building them, builds and runs;
+    /// changing either dependency's source relinks it; a package of C links
+    /// a static library of C++; a package inside its dependency builds; a
+    /// package with a shared dependency runs its tests, with the user's
+    /// `PATH` kept; compile_commands.json gives each dependency its macro.
+    ///
+    /// Mutation: leave a dependency's public headers off the include path,
+    /// give a shared dependency an empty `<NAME>_API` or a static or
+    /// header-only one `dllimport`, link the dependencies in the other order
+    /// (GCC), leave the libraries or a dependency's `links` out of the link
+    /// or the links unwaited, build a dependency's executables or build them
+    /// for `cuno check`, link a package of C with a C++ library by `gcc`
+    /// (GCC), write a dependency's paths from its own directory (GCC), or
+    /// leave the DLLs' directory or the user's own `PATH` off the tests';
+    /// this test fails.
+    dependencies_build_together = together,
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+}
+
+/// [`dependencies_build_together`] on one compiler, when it is here.
+fn together(name: &str, compiler: Compiler) {
+    if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = graph();
+    let check = cuno_in(&p, "app", &["-q", "check", "--compiler", name], &[]);
+    assert_eq!(check.code, Some(0), "{name}: {}", check.stderr);
+    assert!(
+        !p.path().join(DIR).join("app/target/debug/lib").exists(),
+        "{name}: cuno check built a dependency"
+    );
+
+    assert_eq!(runs(&p, "app", name), "60", "{name}");
+    assert_compiled_with(&p.path().join(DIR).join("app"), compiler, name);
+    let commands =
+        std::fs::read_to_string(p.path().join(DIR).join("app/compile_commands.json")).unwrap();
+    for define in [
+        "BASE_API=__declspec(dllimport)\"",
+        "GEO_API=\"",
+        "HDR_API=\"",
+    ] {
+        assert!(commands.contains(define), "{name}: {define} in {commands}");
+    }
+
+    // The shared dependency changes, then the static one.
+    write(
+        &p,
+        "base/src/base.cpp",
+        "#include <base/base.h>\n\nnamespace base {\n\nint add(int a, int b) { return a + b + 1; }\n\n} // namespace base\n",
+    );
+    assert_eq!(runs(&p, "app", name), "80", "{name}");
+    let geo = std::fs::read_to_string(p.path().join(DIR).join("geo/src/geo.cpp")).unwrap();
+    write(&p, "geo/src/geo.cpp", &geo.replace("? 10 :", "? 100 :"));
+    assert_eq!(runs(&p, "app", name), "800", "{name}");
+
+    assert_eq!(runs(&p, "capp", name), "10", "{name}");
+    assert_eq!(runs(&p, "base/examples/demo", name), "5", "{name}");
+
+    // geo's tests find base.dll, and the PATH they were given.
+    let path = format!(
+        "{};{}",
+        p.path().join("cuno-path-marker").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let test = cuno_in(
+        &p,
+        "geo",
+        &["-q", "test", "--compiler", name],
+        &[("PATH", &path)],
+    );
+    assert_eq!(test.code, Some(0), "{name}: {}", test.stderr);
+    for passed in ["add_reaches_base ... ok", "path_is_kept ... ok"] {
+        assert!(test.stderr.contains(passed), "{name}: {}", test.stderr);
+    }
+}
+
+/// The errors and warnings of a graph reach the user from each command that
+/// resolves it: a dependency that is not there (exit code 3, from `build`,
+/// `lint` and `doctor`), one that refuses the compiler selected (exit code
+/// 3), one that does not compile (named), and one whose setting the root
+/// overrides (a warning).
+///
+/// Mutation: swallow a resolution error, resolve none for `lint` or
+/// `doctor`, print no warning, check no dependency's `[toolchain.version]`,
+/// or name the root for a dependency's failed compile; this test fails.
+#[test]
+fn a_graph_s_problems_reach_the_user() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../nope\" }\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let app = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(args).current_dir(p.path().join("app"));
+        p.run_command(cmd)
+    };
+    let missing = "`dependencies.dep` in Cuno.toml points at ";
+    for args in [
+        &["build", "--compiler", "msvc"][..],
+        &["lint", "--compiler", "msvc"],
+    ] {
+        let run = app(args);
+        assert_eq!(run.code, Some(3), "{args:?}: {}", run.stderr);
+        assert!(run.stderr.contains(missing), "{args:?}: {}", run.stderr);
+    }
+    let doctor = app(&["doctor"]);
+    assert!(
+        doctor.stderr.contains(missing) || doctor.stdout.contains(missing),
+        "{}{}",
+        doctor.stdout,
+        doctor.stderr
+    );
+
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n")
+        .file(
+            "dep/Cuno.toml",
+            "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nruntime = \"static\"\n\n[toolchain.version]\nmsvc = \">=999\"\n",
+        )
+        .file("dep/src/dep.cpp", "int broken(\n");
+    let app = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(args).current_dir(p.path().join("app"));
+        p.run_command(cmd)
+    };
+    let refused = app(&["build", "--compiler", "msvc"]);
+    assert_eq!(refused.code, Some(3), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("`dep` needs msvc >=999"),
+        "{}",
+        refused.stderr
+    );
+    assert!(
+        refused.stderr.contains(
+            "dep sets `runtime = \"static\"`, which the build of app overrides with \"dynamic\""
+        ),
+        "{}",
+        refused.stderr
+    );
+
+    std::fs::write(
+        p.path().join("dep/Cuno.toml"),
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[lib]\n",
+    )
+    .unwrap();
+    let failed = app(&["build", "--compiler", "msvc"]);
+    assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+    assert!(
+        failed.stderr.contains("could not compile `dep`"),
+        "{}",
+        failed.stderr
+    );
+}

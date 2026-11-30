@@ -18,7 +18,7 @@
 
 - 各手順（ソース 1 つのコンパイル、実行ファイル 1 つのリンク）について、前回成功したときの次の内容を記録する。
   - コマンドライン（引数と、コンパイラの場所・バージョン、cuno が組み立てる環境変数 `INCLUDE` / `LIB` / `LIBPATH`。GCC では、すべてのプログラムにリンクするランタイムのファイル（`crt2.o`、`libmingw32.a`、`libmingwex.a`、`libgcc.a`、`libgcc_eh.a`、`libstdc++.a`、`libstdc++exp.a`、`libwinpthread.a`、`libucrt.a` のうち、GCC のライブラリのディレクトリで見つかるもの）それぞれの場所・サイズ・更新時刻も含める。MSYS2 は、これらを GCC のバージョンを変えずに更新するため）。環境変数を含めるのは、Windows SDK や MSVC のツールセットが更新されたとき、引数は同じでも読むヘッダとライブラリが変わるため。Clang と GCC に色を付けさせるフラグ（[commands.md](commands.md#形式)）は含めない
-  - 入力ごとの更新時刻・サイズ・内容のハッシュ。入力は、コンパイルならソースとそれが読んだすべてのヘッダ（上のヘッダ依存）、リンクならオブジェクトファイルと、`links` のうち `lib-dirs` で見つかるライブラリ（`lib-dirs` を順に探し、最初に見つかったライブラリのファイル。MSVC と Clang では `<lib>.lib`。GCC では、ディレクトリごとに、その `ld` が探す順 `lib<lib>.dll.a`、`<lib>.dll.a`、`lib<lib>.a`、`<lib>.lib`、`lib<lib>.lib`、`lib<lib>.dll`、`<lib>.dll` で探したもの。この順は `-Wl,--verbose` が示す）。見つからないもの（`kernel32` などシステムのライブラリ）は、上の `LIB` で識別する（GCC では、GCC に付属するライブラリなので、コンパイラのバージョンと、上のランタイムのファイルで識別する）
+  - 入力ごとの更新時刻・サイズ・内容のハッシュ。入力は、コンパイルならソースとそれが読んだすべてのヘッダ（上のヘッダ依存）、リンクならオブジェクトファイル、依存のライブラリのファイル（[dependencies.md](dependencies.md#依存とともにビルドする)）と、`links` のうち `lib-dirs` で見つかるライブラリ（`lib-dirs` を順に探し、最初に見つかったライブラリのファイル。MSVC と Clang では `<lib>.lib`。GCC では、ディレクトリごとに、その `ld` が探す順 `lib<lib>.dll.a`、`<lib>.dll.a`、`lib<lib>.a`、`<lib>.lib`、`lib<lib>.lib`、`lib<lib>.dll`、`<lib>.dll` で探したもの。この順は `-Wl,--verbose` が示す）。見つからないもの（`kernel32` などシステムのライブラリ）は、上の `LIB` で識別する（GCC では、GCC に付属するライブラリなので、コンパイラのバージョンと、上のランタイムのファイルで識別する）
 - 次のビルドでは、次のどれかに当てはまる手順だけを実行する。
   - 記録がない、または出力がない
   - コマンドラインが記録と違う（設定、コンパイラ、プロファイルを変えた場合）
@@ -55,6 +55,7 @@
 |---|---|
 | `src/` | パッケージ本体のヘッダを `#include "calc.h"` のように参照できるように |
 | `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[project-layout.md](project-layout.md#ライブラリ)） |
+| 依存の公開ヘッダのディレクトリ | 依存（依存の依存を含む）のヘッダを参照できるように（[dependencies.md](dependencies.md#依存とともにビルドする)） |
 | 同梱ヘッダの場所（`<管理ディレクトリ>/include/<cuno のバージョン>/`） | **通常ビルドでも常に追加**する。`#include <cuno/test.h>` を `#ifdef CUNO_TEST` で囲まずに書いても、通常ビルドがエラーにならないように |
 
 ## 設定とフラグの対応
@@ -88,7 +89,7 @@
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| インクルードパス（`src/`、`[lib]` の公開ヘッダのディレクトリ、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| インクルードパス（`src/`、`[lib]` の公開ヘッダのディレクトリ、依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -127,7 +128,7 @@
 
 ### リンク
 
-リンクはコンパイラのドライバ経由で行う（各ドライバが C ランタイム等のライブラリを自分で加えるため）。GCC のドライバは、C++ のソースを含むパッケージでは `g++`、C だけのパッケージでは `gcc`（C++ の標準ライブラリを加えるのは `g++` だけのため）。
+リンクはコンパイラのドライバ経由で行う（各ドライバが C ランタイム等のライブラリを自分で加えるため）。GCC のドライバは、C++ のソースを含むパッケージ、または C++ のオブジェクトを含む static の依存をリンクするパッケージでは `g++`（`runtime` の行も C++ のもの）、それ以外の C だけのパッケージでは `gcc`（C++ の標準ライブラリを加えるのは `g++` だけのため）。
 
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|

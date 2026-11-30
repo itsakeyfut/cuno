@@ -66,6 +66,7 @@ cuno-core = { path = "crates/cuno-core", version = "0.2.1" }
 cuno-toolchain = { path = "crates/cuno-toolchain", version = "0.2.1" }
 cuno-manifest = { path = "crates/cuno-manifest", version = "0.2.1" }
 cuno-fetch = { path = "crates/cuno-fetch", version = "0.2.1" }
+cuno-deps = { path = "crates/cuno-deps", version = "0.2.1" }
 cuno-self = { path = "crates/cuno-self", version = "0.2.1" }
 cuno-test = { path = "crates/cuno-test", version = "0.2.1" }
 cuno-tools = { path = "crates/cuno-tools", version = "0.2.1" }

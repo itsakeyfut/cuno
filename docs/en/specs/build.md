@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob ebfd41aa517ce176b0fa613e2d090d84d8118680 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 960212aaea22b387ab07322bd5152d08fe685791 -->
 
 # Build
 
@@ -20,7 +20,7 @@
 
 - For each step (compiling one source, linking one executable), cuno records, when it last succeeded:
   - the command line (the arguments, the compiler's location and version, and the environment variables `INCLUDE` / `LIB` / `LIBPATH` cuno builds; on GCC, also the location, size and modification time of each runtime file linked into every program (those of `crt2.o`, `libmingw32.a`, `libmingwex.a`, `libgcc.a`, `libgcc_eh.a`, `libstdc++.a`, `libstdc++exp.a`, `libwinpthread.a` and `libucrt.a` found in GCC's library directories), because MSYS2 updates them without changing GCC's version). The variables are included because when the Windows SDK or the MSVC toolset is updated, the arguments stay the same while the headers and libraries read change. The flags that make Clang and GCC color their output ([commands.md](commands.md#format)) are not part of it;
-  - each input's modification time, size and content hash. The inputs of a compile are the source and every header it read (the header dependencies above); those of a link are the object files and the libraries of `links` found in `lib-dirs` (the first library file found, searching `lib-dirs` in order: `<lib>.lib` on MSVC and Clang; on GCC, the file found by searching each directory in the order its `ld` uses, `lib<lib>.dll.a`, `<lib>.dll.a`, `lib<lib>.a`, `<lib>.lib`, `lib<lib>.lib`, `lib<lib>.dll`, `<lib>.dll`; `-Wl,--verbose` shows this order). Those not found there (system libraries such as `kernel32`) are identified by `LIB` above (on GCC, where they ship with GCC, by the compiler's version and the runtime files above).
+  - each input's modification time, size and content hash. The inputs of a compile are the source and every header it read (the header dependencies above); those of a link are the object files, the dependencies' library files ([dependencies.md](dependencies.md#building-together-with-dependencies)) and the libraries of `links` found in `lib-dirs` (the first library file found, searching `lib-dirs` in order: `<lib>.lib` on MSVC and Clang; on GCC, the file found by searching each directory in the order its `ld` uses, `lib<lib>.dll.a`, `<lib>.dll.a`, `lib<lib>.a`, `<lib>.lib`, `lib<lib>.lib`, `lib<lib>.dll`, `<lib>.dll`; `-Wl,--verbose` shows this order). Those not found there (system libraries such as `kernel32`) are identified by `LIB` above (on GCC, where they ship with GCC, by the compiler's version and the runtime files above).
 - The next build runs only the steps for which one of these holds:
   - there is no record, or the output is missing;
   - the command line differs from the record (a setting, the compiler or the profile changed);
@@ -28,7 +28,7 @@
   - a file with the same name as a header or library it read has newly appeared in another place that is searched (below).
 - Same-named files appearing: when a file with the same name appears in a place the search reaches earlier, the next compile reads that one instead. Recording only the files read would miss this and report success with the old code. So for each step, cuno checks the following.
   - Where it looks: for a compile, `include-dirs`, the default include paths (below), and the directories holding the source and the headers it read (because `#include "..."` searches from the directory of the including file), but not the compiler's own directories (`INCLUDE` and where the compiler is installed). For a link, `lib-dirs`.
-  - Which names: for each file read, its path relative to the directory of `include-dirs` or of the default include paths that holds it (`sub/cfg.h` for `#include "sub/cfg.h"`). For a header found in a directory of `INCLUDE`, its path relative to that directory. On GCC, GCC's own include directories ([toolchain.md](toolchain.md#mingw-gcc)) are used in place of `INCLUDE`. For a file outside all of these but where the compiler is installed (such as a header that ships with Clang), its file name. A header found only in the including file's directory is not checked: `#include "..."` searches there first, so no place is searched ahead of it. For a link, the library file names above for every name in `links`, including one not found in `lib-dirs` and read from the system.
+  - Which names: for each file read, its path relative to the directory of `include-dirs`, of the default include paths or of `INCLUDE` that holds it (`sub/cfg.h` for `#include "sub/cfg.h"`). On GCC, GCC's own include directories ([toolchain.md](toolchain.md#mingw-gcc)) are used in place of `INCLUDE`. For a file outside all of these but where the compiler is installed (such as a header that ships with Clang), its file name. A header found only in the including file's directory is not checked: `#include "..."` searches there first, so no place is searched ahead of it. For a link, the library file names above for every name in `links`, including one not found in `lib-dirs` and read from the system.
   - If any combination of these places and names that did not exist when the record was made now exists, the step runs. One that already existed then (one later in the search order, which was not read) does not count as a change. But if one of them was modified two seconds or less before the step started, or later, the step is not recorded, as with an input (whether the compiler saw it before or after it was made cannot be told).
   - Rationale: the search order differs between compilers. Checking every place that may be searched, without reproducing the order, and looking only at what differs from the time of the record misses nothing on any compiler, and does not rerun a step every time because of an unrelated file of the same name. The only extra runs come when a file with the same name as a header or library read newly appears in a place later in the search order.
 - An input whose modification time or size alone differs, with the same hash, is unchanged, and its record is updated.
@@ -57,6 +57,7 @@ Include paths that cuno always adds, separately from `include-dirs` in `Cuno.tom
 |---|---|
 | `src/` | So that headers of the package body can be referenced like `#include "calc.h"` |
 | `include/` | The public headers of a `[lib]` package (`[lib] public-headers`; [project-layout.md](project-layout.md#libraries)) |
+| Public header directories of dependencies | So that the headers of dependencies (dependencies of dependencies included) can be referenced ([dependencies.md](dependencies.md#building-together-with-dependencies)) |
 | Bundled header location (`<cuno home>/include/<cuno version>/`) | **Always added, even in normal builds**, so that writing `#include <cuno/test.h>` without wrapping it in `#ifdef CUNO_TEST` does not break the normal build |
 
 ## Settings and flags
@@ -90,7 +91,7 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `warnings` `default` / `all` / `pedantic` | None / `/W4` / `/W4 /permissive-` | None / `/W4` / `/W4 -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| Include paths (`src/`, the public header directories of `[lib]`, the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| Include paths (`src/`, the public header directories of `[lib]`, the public header directories of dependencies ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -129,7 +130,7 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 
 ### Linking
 
-Linking goes through the compiler driver (so that each driver adds the C runtime and other libraries itself). GCC's driver is `g++` for a package with C++ sources and `gcc` for a C-only package (only `g++` adds the C++ standard library).
+Linking goes through the compiler driver (so that each driver adds the C runtime and other libraries itself). GCC's driver is `g++` for a package with C++ sources or a package that links a static dependency holding C++ objects (and the `runtime` row is then the C++ one too), and `gcc` for any other, C-only package (only `g++` adds the C++ standard library).
 
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|

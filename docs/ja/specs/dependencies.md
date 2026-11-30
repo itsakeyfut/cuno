@@ -56,7 +56,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - エラーは表示して止まる（ルートと同じ）。警告（知らないキーなど）は表示しない。利用者が直せるファイルではないため。
   - 依存の `Cuno.lock` は使わない。グラフ全体の記録はルートの `Cuno.lock` だけ。
   - `[[bin]]`・`[test]` は使わない（実行ファイルもテストもビルドしない）。
-  - `[toolchain.version]` は、ルートが選んだコンパイラに対して確かめ、満たさなければエラー（終了コード 3）。
+  - `[toolchain.version]` は、ルートが選んだコンパイラに対して確かめ、満たさなければエラー（終了コード 3）。コンパイラの選択には使わない（選ぶのはルート）。
+    ``error: `<依存>` needs <コンパイラ> <条件> ([toolchain.version] in <依存の Cuno.toml>), but <コンパイラ> <版> is selected``
 
 ### 取得とキャッシュ
 
@@ -119,7 +120,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `--offline`（同じ）: ネットワークを使わない。キャッシュにないものが要ればエラー（終了コード 3）。
 - `cuno doctor` は取得しない。キャッシュと `Cuno.lock` にあるものだけを使い、足りなければそう示す。
 - 取得の失敗（ネットワーク、`git` のエラー）は、依存の名前と取得元を示すエラー（終了コード 3）。`git` の出力は、ほかのツールの出力と同じく、そのまま示す。
-- 依存の書き方やグラフの誤り（取得元がない・2 つ以上、名前の食い違い、`version` を満たさない、`[lib]` がない、取得したソースに `Cuno.toml` がない、扱えない圧縮ファイル）は、どれも終了コード 3 で、依存の名前と、それを書いた `Cuno.toml` を示す。文言は実装のときに決めてここに書く。
+- 依存の書き方やグラフの誤り（取得元がない・2 つ以上、名前の食い違い、`version` を満たさない、`[lib]` がない、取得したソースに `Cuno.toml` がない、扱えない圧縮ファイル）は、どれも終了コード 3 で、依存の名前と、それを書いた `Cuno.toml` を、その行とともに示す。`path` の依存の文言は次のとおり（`<依存>` は `[dependencies]` のキー、`<ファイル>` はそれを書いた `Cuno.toml`）。
+  - ``error: `dependencies.<依存>` in <ファイル> points at <パス>, which has no Cuno.toml``
+  - ``error: `dependencies.<依存>` in <ファイル> points at <パス>, whose package is `<名前>` `` と ``help: name it `<名前>` in [dependencies]``
+  - ``error: `dependencies.<依存>` in <ファイル> points at <パス>, which has no [lib]``
+  - ``error: `dependencies.<依存>` in <ファイル> needs <条件>, but `<依存>` is <版>``
 - 記録と合わないものは、`Cuno.lock` を書き換えずにエラー（終了コード 3）にする。
   - URL: 取得した圧縮ファイルの SHA-256 が `sha256` と違う。``error: <url> no longer matches Cuno.lock (sha256 <記録> expected, <取得したもの> found)`` と `help: run cuno update <名前> if the change is expected`。
   - Git: 記録した `commit` を取得できない（リモートから消えた）。``error: commit <commit> of <url> is not in the repository any more`` と同じ help。
@@ -129,9 +134,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - 依存の依存も、それぞれの `Cuno.toml` から読み、依存グラフ全体を作る。
 - 1 ライブラリ 1 バージョン（上の「バージョン」）: グラフの中で同じ名前の依存は、同じ取得元（URL は書いたとおりの文字列、パスはファイルシステムが同じ場所とするもの）・同じ解決結果（`commit`、`sha256`）でなければならない。違えばエラー（終了コード 3）で、両方を、それを求めたパッケージとともに示す。
-- ルートと同じ名前の依存は、取得元が何であってもエラー（終了コード 3）。
   ``error: two different `fmt` are needed: app needs <取得元 1>, mylib needs <取得元 2>``
-- 名前を小文字にし `-` を `_` にすると同じになる 2 つのパッケージ（`my-lib` と `my_lib`）は、グラフに同時に置けない。エラー（終了コード 3）。
+- ルートと同じ名前の依存は、取得元が何であってもエラー（終了コード 3）。ルートのディレクトリを指す `path` も同じ。
+  ``error: `dependencies.<依存>` in <ファイル> names the package being built``、``error: `dependencies.<依存>` in <ファイル> points at <パス>, the package being built``
+- 名前を小文字にし `-` を `_` にすると同じになる 2 つのパッケージ（`my-lib` と `my_lib`）は、グラフに同時に置けない。片方がもう片方の依存でも同じ。エラー（終了コード 3）。
+  ``error: `dependencies.<依存>` in <ファイル> cannot be in one build with `<名前>`: their names differ only in case or in `-` and `_` ``
   - 理由: `<NAME>_API`、名前空間、Windows のディレクトリ名がぶつかる。
 - 循環はエラー（終了コード 3）。その循環を示す。
 
@@ -143,7 +150,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - ルートから: コンパイラ、プロファイル（`opt-level`・`debug-info`・`debug-assertions`・`lto`）、`runtime`・`exceptions`・`rtti`。
     - 理由: これらはバイナリの互換性を決める。依存ごとに違うと、リンクできないか、黙って誤動作する（#419）。
   - ルートの `defines`・`include-dirs`・`flags` などは、依存には渡さない。
-  - 依存が、使う層のどこかで `runtime`・`exceptions`・`rtti` にルートと違う値を書いていれば、無視したことを警告する。``warning: <依存> sets `<キー> = <値>`, which the build of <ルート> overrides with <値>``
+  - 依存が、使う層のどこかで `runtime`・`exceptions`・`rtti` にルートと違う値を書いていれば、無視したことを警告する。比べるのは、依存とルートそれぞれの、プロファイルの外の層（`[build]` と、ルートのビルド対象の `[platform.<OS>.build]`）で決まる値（ルートが書いていなければ既定値）。ルートが `[profile.<名前>.build]` で変える値とは比べない。``warning: <依存> sets `<キー> = <依存の値>`, which the build of <ルート> overrides with <ルートの値>``
   - 依存の `[profile.*]`（`[profile.<名前>.build]` を含む）は使わず、あれば ``warning: <依存> has [profile.<名前>], which a dependency's build does not use`` を示す。
 - 依存する側のコンパイル:
   - インクルードパスに、依存（依存の依存を含む）の公開ヘッダのディレクトリを、`src/` と自身の公開ヘッダの後、同梱ヘッダの前に加える。依存の `src/` は加えない。
@@ -151,7 +158,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 依存する側のリンク:
   - static の依存はそのライブラリのファイルを、shared の依存はその import ライブラリを、パスで渡す（`links` は使わない）。依存する側を先に、それが使う依存をその後に並べる（GCC の `ld` は、後に並んだものから未解決のシンボルを探す）。
   - 依存の `links` と `lib-dirs` も渡す（静的ライブラリが使うシステムのライブラリ）。
+  - C++ のオブジェクトを含む static の依存（依存の依存を含む）をリンクするときは、C だけのパッケージでも C++ のランタイムとともにリンクする。GCC ではドライバが `g++` になり、`runtime` の行も C++ のものになる（[build.md](build.md#リンク)）。ほかのコンパイラでは、オブジェクト自身が必要なランタイムを指定している。shared の依存の DLL は、それ自身のリンクで C++ のランタイムを取り込んでいる。
+  - 同じ static の依存を、shared の依存と、それに依存する側の両方が使うと、そのライブラリは DLL と実行ファイルの両方に取り込まれ、グローバル変数などの状態が 2 つになる。1 つにしたいときは、そのライブラリを shared にする。
   - これらのファイルは同じビルドの手順が作るので、変われば依存する側はリンクし直す（#430 のように、追われない道を通らない）。
+- 依存のコンパイルやリンクに失敗したときは、``could not compile `<依存>` `` のように依存の名前を示す。
 - shared の依存の DLL は、ルートと同じ出力先のプロファイルのディレクトリに置かれるので、実行ファイルの横にある。`cuno test` は、テストの実行ファイルを動かすとき、このディレクトリを `PATH` の先頭に加える（テストの実行ファイルは別のディレクトリにあるため）。
 - `compile_commands.json`、`cuno lint`、`cuno doctor` は、ビルドと同じ依存のインクルードパスと定義を使う。依存のソースは `cuno fmt` / `cuno lint` の対象にしない（パッケージのコードではない）。
 

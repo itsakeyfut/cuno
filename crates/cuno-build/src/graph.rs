@@ -229,6 +229,23 @@ pub struct Plan<'a> {
     /// Whether cuno colors its output, and so asks Clang to color its
     /// diagnostics.
     pub color: bool,
+    /// The libraries of the packages this one depends on, in link order,
+    /// which every link takes after its own objects
+    /// (`docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies"). The steps that make them are another plan's; the
+    /// caller makes the links wait for them.
+    pub dependency_libraries: &'a [DependencyLibrary],
+}
+
+/// A library of a package this one depends on, as a link takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DependencyLibrary {
+    /// The file: a static library, or a DLL's import library.
+    pub file: PathBuf,
+    /// Whether it holds C++ objects, which a link must then take with the
+    /// C++ runtime, as GCC's `g++` does, even from a package of C alone
+    /// (`docs/en/specs/build.md`, "Linking"). A DLL was linked with its own.
+    pub cxx: bool,
 }
 
 /// Plans a build of `p.products`. For the programs: one compile per source
@@ -464,6 +481,14 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         ..p.link.0.clone()
     };
     let objects: Vec<PathBuf> = body.iter().map(|&i| from_root(&steps[i].output)).collect();
+    let with_dependencies = |objects: &[PathBuf]| -> Vec<PathBuf> {
+        objects
+            .iter()
+            .cloned()
+            .chain(p.dependency_libraries.iter().map(|l| from_root(&l.file)))
+            .collect()
+    };
+    let dependency_cxx = p.dependency_libraries.iter().any(|l| l.cxx);
     match library {
         None => {}
         Some(Library::Static(name)) => {
@@ -496,7 +521,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 layout.library(&files.import),
                 layout.library(&files.pdb),
             );
-            let cxx = body.iter().any(|&i| cxx[i]);
+            let cxx = dependency_cxx || body.iter().any(|&i| cxx[i]);
             let (named_import, named_pdb) = (from_root(&import), from_root(&pdb));
             let input = LinkInput {
                 kind: p.kind,
@@ -515,7 +540,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                     import,
                 },
                 program: p.kind.link_driver(p.program, cxx),
-                args: link_args(&input, &objects, &from_root(&dll)),
+                args: link_args(&input, &with_dependencies(&objects), &from_root(&dll)),
                 output: dll,
                 after: body.clone(),
                 echo: None,
@@ -537,7 +562,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     }
     for (name, subsystem, exe, after) in links {
         let objects: Vec<PathBuf> = after.iter().map(|&i| from_root(&steps[i].output)).collect();
-        let cxx = after.iter().any(|&i| cxx[i]);
+        let cxx = dependency_cxx || after.iter().any(|&i| cxx[i]);
         let input = LinkInput {
             kind: p.kind,
             version: p.version,
@@ -552,7 +577,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         steps.push(Step {
             kind: StepKind::Link { bin: name },
             program: p.kind.link_driver(p.program, cxx),
-            args: link_args(&input, &objects, &from_root(&exe)),
+            args: link_args(&input, &with_dependencies(&objects), &from_root(&exe)),
             output: exe,
             after,
             echo: None,
@@ -745,6 +770,7 @@ mod tests {
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
+            dependency_libraries: &[],
         })
     }
 
@@ -1161,6 +1187,7 @@ mod tests {
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
+                dependency_libraries: &[],
             });
             let args: Vec<String> = g
                 .steps
@@ -1266,6 +1293,7 @@ mod tests {
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
+                dependency_libraries: &[],
             });
             let last = g.steps.last().unwrap();
             for step in &g.steps {
@@ -1350,6 +1378,7 @@ mod tests {
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
+            dependency_libraries: &[],
         });
         let (first, last) = (&g.steps[0], g.steps.last().unwrap());
         assert_eq!(
@@ -1408,6 +1437,7 @@ mod tests {
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color,
+                dependency_libraries: &[],
             })
         };
         let flags = ["-fcolor-diagnostics", "-fansi-escape-codes"].map(OsString::from);
@@ -1473,6 +1503,104 @@ mod tests {
         }
     }
 
+    /// The libraries of the packages a package depends on follow its own
+    /// objects, in the order given, on every link, its DLL's included; on
+    /// GCC a static library with C++ objects makes a package of C alone
+    /// link with `g++` and the C++ runtime, and a DLL does not.
+    ///
+    /// Mutation: leave the libraries off a link, put them before the
+    /// objects or in another order, or decide the driver from the
+    /// package's own objects alone; this test fails.
+    #[test]
+    fn dependency_libraries_follow_the_objects_on_every_link() {
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
+            Profile::Dev,
+            Path::new("C:/p"),
+            HostOs::Windows,
+        );
+        let kind = CompilerKind::Gcc;
+        let compile = |lang, purpose: Purpose| {
+            compile_settings(
+                None,
+                kind,
+                Profile::Dev,
+                lang,
+                HostOs::Windows,
+                Path::new(BUNDLED),
+                purpose.test,
+                purpose.mode,
+            )
+        };
+        let link = compile(Lang::C, PROGRAM);
+        let library = |file: &str, cxx| DependencyLibrary {
+            file: PathBuf::from(file),
+            cxx,
+        };
+        for (libraries, driver) in [
+            (
+                vec![
+                    library("C:/p/target/debug/lib/libgeo.a", true),
+                    library("C:/p/target/debug/lib/libbase.dll.a", false),
+                ],
+                "C:/m/bin/g++.exe",
+            ),
+            (
+                vec![
+                    library("C:/p/target/debug/lib/libgeo.a", false),
+                    library("C:/p/target/debug/lib/libbase.dll.a", false),
+                ],
+                "C:/m/bin/gcc.exe",
+            ),
+        ] {
+            let sources = c_sources();
+            let g = plan(&Plan {
+                package: "app",
+                sources: &sources,
+                products: Products::Programs {
+                    mode: Mode::Compile,
+                    library: Some(Library::Shared("app")),
+                },
+                layout: &layout,
+                kind,
+                version: Version {
+                    major: 16,
+                    minor: 2,
+                    patch: 0,
+                },
+                program: Path::new("C:/m/bin/gcc.exe"),
+                compile: &compile,
+                link: (&link.build, &link.profile),
+                color: false,
+                dependency_libraries: &libraries,
+            });
+            let links: Vec<&Step> = g
+                .steps
+                .iter()
+                .filter(|s| matches!(s.kind, StepKind::Link { .. } | StepKind::LinkShared { .. }))
+                .collect();
+            assert_eq!(links.len(), 2);
+            for step in links {
+                assert_eq!(step.program, Path::new(driver), "{:?}", step.kind);
+                let position = |name: &str| {
+                    step.args
+                        .iter()
+                        .position(|a| Path::new(a) == Path::new(name))
+                        .unwrap_or_else(|| panic!("{name} in {:?}", step.args))
+                };
+                let (object, geo, base) = (
+                    step.args
+                        .iter()
+                        .position(|a| a.to_string_lossy().ends_with("b.c.obj"))
+                        .unwrap(),
+                    position("target/debug/lib/libgeo.a"),
+                    position("target/debug/lib/libbase.dll.a"),
+                );
+                assert!(object < geo && geo < base, "{:?}", step.args);
+            }
+        }
+    }
+
     /// A package with an executable, a body source, a test file and a
     /// helper under `tests/`.
     fn test_sources() -> Sources {
@@ -1534,6 +1662,7 @@ mod tests {
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
+            dependency_libraries: &[],
         })
     }
 
