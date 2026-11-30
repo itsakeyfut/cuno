@@ -67,12 +67,10 @@ impl Curl {
         let system = env
             .set_value("SystemRoot")
             .map(|root| Path::new(root).join(r"System32\curl.exe"));
-        let on_path = env.get("PATH").into_iter().flat_map(|path| {
-            std::env::split_paths(path)
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join("curl.exe"))
-                .collect::<Vec<_>>()
-        });
+        let on_path = env
+            .search_dirs()
+            .into_iter()
+            .map(|dir| dir.join("curl.exe"));
         let program = system
             .into_iter()
             .chain(on_path)
