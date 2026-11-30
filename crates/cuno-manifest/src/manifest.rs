@@ -162,6 +162,41 @@ pub enum DependencySource {
     /// `path`: a package on this machine, resolved against the `Cuno.toml`
     /// that names it.
     Path(PathBuf),
+    /// `git`: a repository, fetched with the user's `git`.
+    Git {
+        /// The repository, as written: the lock and the cache compare it as
+        /// a string (`docs/en/specs/dependencies.md`, "When sources are
+        /// fetched and what is used").
+        url: String,
+        /// Which commit of it.
+        reference: GitReference,
+    },
+}
+
+/// Which commit of a Git dependency is wanted, as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitReference {
+    /// Neither `tag`, `rev` nor `branch`: the remote's default branch.
+    DefaultBranch,
+    /// `tag`.
+    Tag(String),
+    /// `rev`: a commit, or what `git` resolves to one.
+    Rev(String),
+    /// `branch`.
+    Branch(String),
+}
+
+impl GitReference {
+    /// The key it is written under and its value, as `Cuno.lock` records
+    /// them; none for the default branch.
+    pub fn written(&self) -> Option<(&'static str, &str)> {
+        match self {
+            GitReference::DefaultBranch => None,
+            GitReference::Tag(tag) => Some(("tag", tag)),
+            GitReference::Rev(rev) => Some(("rev", rev)),
+            GitReference::Branch(branch) => Some(("branch", branch)),
+        }
+    }
 }
 
 /// `[lib]` (`docs/en/specs/manifest.md`, "`[lib]`").
@@ -1133,14 +1168,64 @@ impl Check<'_> {
                 })
             })
             .transpose()?;
+        for (field, value) in [
+            ("git", &table.git),
+            ("tag", &table.tag),
+            ("rev", &table.rev),
+            ("branch", &table.branch),
+        ] {
+            if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
+                let path = format!("{prefix}.{field}");
+                return Err(self.doc.error(
+                    &path,
+                    format!("`{path}` in {} is empty", self.doc.file.display()),
+                    None,
+                ));
+            }
+            // What git would read as an option, or a reference name it would
+            // read as a pattern or a mapping: a fetched package's own
+            // dependencies are written by somebody else.
+            let refused = |v: &str| {
+                v.starts_with('-')
+                    || (field != "git"
+                        && (v.contains("..")
+                            || v.chars().any(|c| {
+                                c.is_whitespace()
+                                    || matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~')
+                            })))
+            };
+            if let Some(v) = value.as_ref().filter(|v| refused(v)) {
+                let path = format!("{prefix}.{field}");
+                return Err(self.doc.error(
+                    &path,
+                    format!(
+                        "`{path}` in {} is \"{v}\", which git cannot take as a {}",
+                        self.doc.file.display(),
+                        if field == "git" {
+                            "repository"
+                        } else {
+                            "reference name"
+                        }
+                    ),
+                    None,
+                ));
+            }
+        }
         // Exactly one source is written, as counted above.
         let source = if let Some(path) = &table.path {
             // Normalized, so `../dep` is shown and compiled with as the
             // directory it names.
             let path = self.path(&format!("{prefix}.path"), path)?;
             DependencySource::Path(cuno_core::paths::lexical(&path))
-        } else if table.git.is_some() {
-            return Err(self.not_yet(&format!("{prefix}.git"), "a dependency from Git"));
+        } else if let Some(url) = table.git {
+            // At most one of these, as checked above.
+            let reference = match (table.tag, table.rev, table.branch) {
+                (Some(tag), _, _) => GitReference::Tag(tag),
+                (_, Some(rev), _) => GitReference::Rev(rev),
+                (_, _, Some(branch)) => GitReference::Branch(branch),
+                (None, None, None) => GitReference::DefaultBranch,
+            };
+            DependencySource::Git { url, reference }
         } else {
             return Err(self.not_yet(&format!("{prefix}.url"), "a dependency from a URL"));
         };
@@ -1648,6 +1733,34 @@ mod tests {
         assert!(read(MINIMAL).unwrap().value.dependencies.is_empty());
     }
 
+    /// A `git` dependency keeps its URL as written and the one of `tag`,
+    /// `rev` and `branch` given, or the default branch.
+    ///
+    /// Mutation: read one reference as another, or drop the URL; this test
+    /// fails.
+    #[test]
+    fn a_git_dependency_is_read() {
+        for (written, reference) in [
+            ("", GitReference::DefaultBranch),
+            (", tag = \"v1\"", GitReference::Tag("v1".into())),
+            (", rev = \"abc\"", GitReference::Rev("abc".into())),
+            (", branch = \"main\"", GitReference::Branch("main".into())),
+        ] {
+            let loaded = read(&with(&format!(
+                "[dependencies]\nfmt = {{ git = \"https://x/f.git\"{written} }}\n"
+            )))
+            .unwrap();
+            assert_eq!(
+                loaded.value.dependencies["fmt"].source,
+                DependencySource::Git {
+                    url: "https://x/f.git".into(),
+                    reference,
+                },
+                "{written}"
+            );
+        }
+    }
+
     /// `MINIMAL` and then `rest`.
     fn with(rest: &str) -> String {
         format!("{MINIMAL}{rest}")
@@ -2016,9 +2129,34 @@ indent-width = 2
                 "gives `tag`, `rev` or `branch` more than once",
             ),
             (
-                "[dependencies]\nfmt = { git = \"https://x/f.git\" }\n",
+                "[dependencies]\nfmt = { git = \"\" }\n",
                 5,
-                "a dependency from Git is not available yet",
+                "`dependencies.fmt.git` in Cuno.toml is empty",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"--upload-pack=x\" }\n",
+                5,
+                "which git cannot take as a repository",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", tag = \"a:refs/heads/b\" }\n",
+                5,
+                "which git cannot take as a reference name",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", tag = \"a..b\" }\n",
+                5,
+                "which git cannot take as a reference name",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", branch = \"*\" }\n",
+                5,
+                "which git cannot take as a reference name",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", rev = \"-x\" }\n",
+                5,
+                "which git cannot take as a reference name",
             ),
             (
                 "[dependencies]\nfmt = { url = \"https://x/f.zip\" }\n",

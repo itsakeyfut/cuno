@@ -17,9 +17,9 @@ pub use cuno_toolchain::flags::{
 pub use diagnostic::{ConfigError, ConfigWarning, Location, shown_path};
 pub use glob::Glob;
 pub use manifest::{
-    Bin, BuildTable, CompilerName, Dependency, DependencySource, Fmt, FmtStyle, Framework, Lib,
-    LibKind, Lint, LintPreset, Loaded, Manifest, Os, PUBLIC_HEADERS, Package, Profile,
-    ProfileTable, Test, api_macro, load_manifest, parse_manifest, valid_package_name,
+    Bin, BuildTable, CompilerName, Dependency, DependencySource, Fmt, FmtStyle, Framework,
+    GitReference, Lib, LibKind, Lint, LintPreset, Loaded, Manifest, Os, PUBLIC_HEADERS, Package,
+    Profile, ProfileTable, Test, api_macro, load_manifest, parse_manifest, valid_package_name,
 };
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,

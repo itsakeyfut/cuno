@@ -1,0 +1,226 @@
+//! Every Git operation cuno does, through the user's `git`
+//! (`docs/en/specs/dependencies.md`, "Fetching and the cache"): kept in this
+//! one file with the refspecs that say where each reference is kept, so that
+//! a Rust git library can replace it. Authentication, proxies and
+//! certificates are git's own configuration.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use cuno_core::Env;
+use cuno_manifest::GitReference;
+use cuno_toolchain::Runner;
+
+/// How long one git command may run (`dependencies.md`, "Fetching and the
+/// cache").
+pub const GIT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// Variables that point git at a repository other than the one named, which
+/// git sets for its hooks and aliases: inherited, they would make cuno's
+/// commands act on the user's own repository.
+const REPOSITORY_VARIABLES: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
+/// The settings every command runs with: no `ext::` transport, which runs a
+/// command named in a URL; and the files of a commit as committed, whatever
+/// the user's line-ending settings, so that one commit is the same bytes on
+/// every machine.
+const SETTINGS: &[&str] = &[
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.eol=lf",
+];
+
+/// The user's `git`, run never asking for input: a credential prompt fails
+/// instead of waiting.
+pub struct Git<'a> {
+    program: PathBuf,
+    env: Env,
+    runner: &'a dyn Runner,
+}
+
+/// A git command that failed: what it was, and what git said.
+#[derive(Debug)]
+pub struct GitFailure {
+    /// The command, for the message.
+    pub command: String,
+    /// git's output, shown as it is.
+    pub output: String,
+}
+
+/// Where the bare repository keeps `reference` once fetched, and the
+/// refspecs that fetch it there. A `rev` may be any commit, so it fetches
+/// every branch and tag; `+` lets a moved tag or branch replace the old.
+pub fn refspecs(reference: &GitReference) -> (String, Vec<String>) {
+    match reference {
+        GitReference::Tag(tag) => (
+            format!("refs/tags/{tag}"),
+            vec![format!("+refs/tags/{tag}:refs/tags/{tag}")],
+        ),
+        GitReference::Branch(branch) => (
+            format!("refs/remotes/origin/{branch}"),
+            vec![format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")],
+        ),
+        GitReference::DefaultBranch => (
+            "refs/remotes/origin/HEAD".to_owned(),
+            vec!["+HEAD:refs/remotes/origin/HEAD".to_owned()],
+        ),
+        GitReference::Rev(rev) => (rev.clone(), every_branch_and_tag()),
+    }
+}
+
+/// The refspecs that fetch every branch and tag of a remote.
+pub fn every_branch_and_tag() -> Vec<String> {
+    vec![
+        "+refs/heads/*:refs/remotes/origin/*".to_owned(),
+        "+refs/tags/*:refs/tags/*".to_owned(),
+    ]
+}
+
+impl<'a> Git<'a> {
+    /// The `git` on `env`'s `PATH`, if any. Only absolute entries count, as
+    /// everywhere cuno takes a path from the environment.
+    pub fn find(env: &Env, runner: &'a dyn Runner) -> Option<Git<'a>> {
+        let path = env.get("PATH")?;
+        let program = std::env::split_paths(path)
+            .filter(|dir| dir.is_absolute())
+            .flat_map(|dir| [dir.join("git.exe"), dir.join("git")])
+            .find(|candidate| candidate.is_file())?;
+        Some(Git {
+            program,
+            env: env
+                .without(REPOSITORY_VARIABLES)
+                .with("GIT_TERMINAL_PROMPT", OsString::from("0")),
+            runner,
+        })
+    }
+
+    /// Runs `git` with [`SETTINGS`] and `args` in `cwd`.
+    fn run(&self, cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, GitFailure> {
+        let all: Vec<&OsStr> = SETTINGS
+            .iter()
+            .map(|s| OsStr::new(*s))
+            .chain(args.iter().copied())
+            .collect();
+        let command = || {
+            let shown: Vec<String> = args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            format!("git {}", shown.join(" "))
+        };
+        match self.runner.run_in(&self.program, &all, &self.env, cwd) {
+            Ok(out) if out.success => Ok(out.stdout),
+            Ok(out) => Err(GitFailure {
+                command: command(),
+                output: String::from_utf8_lossy(&[out.stdout, out.stderr].concat())
+                    .trim_end()
+                    .to_owned(),
+            }),
+            Err(e) => Err(GitFailure {
+                command: command(),
+                output: e.to_string(),
+            }),
+        }
+    }
+
+    /// Makes an empty bare repository at `dir`.
+    pub fn init_bare(&self, dir: &Path) -> Result<(), GitFailure> {
+        let parent = dir.parent().unwrap_or(dir);
+        self.run(
+            parent,
+            &[
+                "init".as_ref(),
+                "--quiet".as_ref(),
+                "--bare".as_ref(),
+                "--".as_ref(),
+                dir.as_os_str(),
+            ],
+        )
+        .map(drop)
+    }
+
+    /// Fetches `refspecs` from `url` into the bare repository `db`. Every
+    /// value is passed after `--`, so a URL a fetched package wrote is never
+    /// read as an option such as `--upload-pack`.
+    pub fn fetch(&self, db: &Path, url: &str, refspecs: &[String]) -> Result<(), GitFailure> {
+        let mut args: Vec<&OsStr> = vec![
+            "fetch".as_ref(),
+            "--quiet".as_ref(),
+            "--force".as_ref(),
+            // Only what the refspecs name: the cache keeps no tag it was
+            // not asked for.
+            "--no-tags".as_ref(),
+            "--".as_ref(),
+            url.as_ref(),
+        ];
+        args.extend(refspecs.iter().map(OsStr::new));
+        self.run(db, &args).map(drop)
+    }
+
+    /// The commit `what` names in `db`, if it names one there.
+    pub fn commit_of(&self, db: &Path, what: &str) -> Option<String> {
+        let spec = format!("{what}^{{commit}}");
+        let out = self
+            .run(
+                db,
+                &[
+                    "rev-parse".as_ref(),
+                    "--verify".as_ref(),
+                    "--quiet".as_ref(),
+                    "--end-of-options".as_ref(),
+                    spec.as_ref(),
+                ],
+            )
+            .ok()?;
+        let commit = String::from_utf8_lossy(&out).trim().to_owned();
+        (commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())).then_some(commit)
+    }
+
+    /// The files of `commit` in `db`, written into the new directory `into`.
+    /// The clone borrows `db`'s objects rather than copying them, and its
+    /// repository is then removed, so the directory holds the files alone.
+    pub fn checkout(&self, db: &Path, commit: &str, into: &Path) -> Result<(), GitFailure> {
+        let parent = into.parent().unwrap_or(into);
+        self.run(
+            parent,
+            &[
+                "clone".as_ref(),
+                "--quiet".as_ref(),
+                "--shared".as_ref(),
+                "--no-checkout".as_ref(),
+                "--".as_ref(),
+                db.as_os_str(),
+                into.as_os_str(),
+            ],
+        )?;
+        self.run(
+            into,
+            &[
+                "-c".as_ref(),
+                "advice.detachedHead=false".as_ref(),
+                "checkout".as_ref(),
+                "--quiet".as_ref(),
+                "--detach".as_ref(),
+                "--end-of-options".as_ref(),
+                commit.as_ref(),
+            ],
+        )?;
+        std::fs::remove_dir_all(into.join(".git")).map_err(|e| GitFailure {
+            command: format!("removing {}", into.join(".git").display()),
+            output: e.to_string(),
+        })
+    }
+}

@@ -206,6 +206,8 @@ enum Command {
         /// How many sources to analyse at once (default: the number of cores)
         #[arg(short, long, value_name = "N")]
         jobs: Option<NonZeroU32>,
+        #[command(flatten)]
+        fetch: FetchOpts,
     },
     /// Remove the build's output
     Clean {
@@ -286,6 +288,38 @@ struct BuildOpts {
     /// How many steps to run at once (default: the number of cores)
     #[arg(short, long, value_name = "N")]
     jobs: Option<NonZeroU32>,
+    #[command(flatten)]
+    fetch: FetchOpts,
+}
+
+/// `--locked` and `--offline` (docs/en/specs/commands.md, "Available for
+/// build commands and `lint` (`build` / `run` / `check` / `test` /
+/// `lint`)").
+#[derive(Args, Clone, Copy)]
+struct FetchOpts {
+    /// Fail if Cuno.lock would need rewriting (for CI)
+    #[arg(long)]
+    locked: bool,
+    /// Do not use the network; fail if a dependency is not in the cache
+    #[arg(long)]
+    offline: bool,
+}
+
+impl From<FetchOpts> for Fetching {
+    fn from(o: FetchOpts) -> Fetching {
+        Fetching {
+            network: if o.offline {
+                cuno_deps::Network::Offline
+            } else {
+                cuno_deps::Network::Online
+            },
+            lock: if o.locked {
+                cuno_deps::LockMode::Locked
+            } else {
+                cuno_deps::LockMode::Write
+            },
+        }
+    }
 }
 
 impl From<BuildOpts> for build::BuildArgs {
@@ -294,6 +328,7 @@ impl From<BuildOpts> for build::BuildArgs {
             release: o.release,
             profile: o.profile,
             target: o.target,
+            fetching: o.fetch.into(),
         }
     }
 }
@@ -500,23 +535,55 @@ fn resolve_settings(inputs: Inputs<'_>, shell: &mut Shell) -> Result<Settings, C
     Ok(loaded.value)
 }
 
-/// `resolved` with the project's dependencies resolved
-/// (`docs/en/specs/dependencies.md`, "Resolution"), and their warnings
+/// What resolving dependencies may do: use the network, and write
+/// `Cuno.lock`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fetching {
+    pub(crate) network: cuno_deps::Network,
+    pub(crate) lock: cuno_deps::LockMode,
+}
+
+/// What `BuildArgs`, which derives `Default`, holds when no option is
+/// given.
+impl Default for Fetching {
+    /// Fetch what is missing, and write `Cuno.lock`.
+    fn default() -> Fetching {
+        Fetching {
+            network: cuno_deps::Network::Online,
+            lock: cuno_deps::LockMode::Write,
+        }
+    }
+}
+
+/// `settings` with the project's dependencies resolved, fetched as
+/// `fetching` allows (`docs/en/specs/dependencies.md`, "Resolution" and
+/// "When sources are fetched and what is used"), and their warnings
 /// printed: for the commands that build or analyse the package, which see
 /// the same dependencies. `cuno fmt` reads none, as it formats the
-/// package's own files alone. Taken and given as a `Result`, as the
-/// commands take their settings, so an error in the command's own
-/// arguments is still the one reported first.
-fn with_dependencies(
-    resolved: Result<Settings, ConfigError>,
+/// package's own files alone. A command calls it once its own arguments are
+/// checked, so that an error in them is reported before anything is
+/// fetched.
+pub(crate) fn with_dependencies(
+    mut settings: Settings,
+    fetching: Fetching,
+    env: &cuno_core::Env,
     host: cuno_toolchain::HostOs,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<Settings, ConfigError> {
-    let mut settings = resolved?;
     if let Some(package) = settings.project.take() {
-        let os = cuno_build::target_os(host);
-        let loaded = cuno_deps::resolve(package, host.name_case(), os, cwd)?;
+        let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
+        let options = cuno_deps::ResolveOptions {
+            case: host.name_case(),
+            os: cuno_build::target_os(host),
+            cwd,
+            home: &settings.home,
+            env,
+            runner: &runner,
+            network: fetching.network,
+            lock: fetching.lock,
+        };
+        let loaded = cuno_deps::resolve(package, &options, shell)?;
         for warning in &loaded.warnings {
             shell.warning(warning);
         }
@@ -701,6 +768,7 @@ fn dispatch(
             target,
             target_dir,
             jobs,
+            fetch,
         }) => {
             let cwd = given.cwd()?;
             let cli = CliSettings {
@@ -720,7 +788,8 @@ fn dispatch(
             if target.is_some() {
                 return Err(Box::new(build::CommandError::TargetNotSupported));
             }
-            let resolved = with_dependencies(resolved, given.host, &cwd, shell);
+            let resolved = resolved
+                .and_then(|s| with_dependencies(s, fetch.into(), env, given.host, &cwd, shell));
             return lint::lint(fix, resolved, env, &cwd, given.host, given.temp, shell);
         }
         Some(Command::Doctor { compiler }) => {
@@ -738,7 +807,15 @@ fn dispatch(
                 },
                 shell,
             );
-            let resolved = with_dependencies(resolved, given.host, &cwd, shell);
+            // The doctor fetches nothing and writes no Cuno.lock
+            // (docs/en/specs/dependencies.md, "When sources are fetched and
+            // what is used").
+            let doctor_fetching = Fetching {
+                network: cuno_deps::Network::Offline,
+                lock: cuno_deps::LockMode::ReadOnly,
+            };
+            let resolved = resolved
+                .and_then(|s| with_dependencies(s, doctor_fetching, env, given.host, &cwd, shell));
             let problems =
                 doctor::doctor(compiler, resolved, env, &cwd, given.host, given.temp, shell);
             return Ok(if problems == 0 { 0 } else { 1 });
@@ -812,7 +889,6 @@ fn dispatch(
         },
         shell,
     );
-    let resolved = with_dependencies(resolved, given.host, &cwd, shell);
     build::build(
         goal,
         opts.into(),

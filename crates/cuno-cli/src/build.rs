@@ -26,6 +26,8 @@ pub struct BuildArgs {
     pub profile: Option<String>,
     /// `--target`, reserved.
     pub target: Option<String>,
+    /// `--locked` and `--offline`.
+    pub fetching: crate::Fetching,
 }
 
 /// The settings of a command that needs a project: build, check, run, test
@@ -99,6 +101,8 @@ pub fn build(
     }
     let profile = profile_named(args.release, args.profile.as_deref())?;
     let settings = in_project(settings, cwd)?;
+    let settings =
+        crate::with_dependencies(settings, args.fetching, env, host, cwd, shell).map_err(boxed)?;
     let package = settings
         .project
         .as_ref()
