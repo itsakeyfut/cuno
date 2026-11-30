@@ -162,6 +162,11 @@ pub enum DependencySource {
     /// `path`: a package on this machine, resolved against the `Cuno.toml`
     /// that names it.
     Path(PathBuf),
+    /// `url`: an archive, downloaded and extracted.
+    Url {
+        /// Where it is, as written: the lock compares it as a string.
+        url: String,
+    },
     /// `git`: a repository, fetched with the user's `git`.
     Git {
         /// The repository, as written: the lock and the cache compare it as
@@ -1173,6 +1178,7 @@ impl Check<'_> {
             ("tag", &table.tag),
             ("rev", &table.rev),
             ("branch", &table.branch),
+            ("url", &table.url),
         ] {
             if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
                 let path = format!("{prefix}.{field}");
@@ -1187,7 +1193,7 @@ impl Check<'_> {
             // dependencies are written by somebody else.
             let refused = |v: &str| {
                 v.starts_with('-')
-                    || (field != "git"
+                    || (!matches!(field, "git" | "url")
                         && (v.contains("..")
                             || v.chars().any(|c| {
                                 c.is_whitespace()
@@ -1199,12 +1205,12 @@ impl Check<'_> {
                 return Err(self.doc.error(
                     &path,
                     format!(
-                        "`{path}` in {} is \"{v}\", which git cannot take as a {}",
+                        "`{path}` in {} is \"{v}\", which {}",
                         self.doc.file.display(),
-                        if field == "git" {
-                            "repository"
-                        } else {
-                            "reference name"
+                        match field {
+                            "git" => "git cannot take as a repository",
+                            "url" => "curl cannot take as a URL",
+                            _ => "git cannot take as a reference name",
                         }
                     ),
                     None,
@@ -1227,7 +1233,21 @@ impl Check<'_> {
             };
             DependencySource::Git { url, reference }
         } else {
-            return Err(self.not_yet(&format!("{prefix}.url"), "a dependency from a URL"));
+            let url = table.url.expect("exactly one source is written");
+            // `http://` could be changed on the way (`dependencies.md`,
+            // "Writing `[dependencies]`").
+            if !(url.starts_with("https://") || url.starts_with("file://")) {
+                let path = format!("{prefix}.url");
+                return Err(self.doc.error(
+                    &path,
+                    format!(
+                        "`{path}` in {} is \"{url}\", which is not an https:// or file:// URL",
+                        self.doc.file.display()
+                    ),
+                    None,
+                ));
+            }
+            DependencySource::Url { url }
         };
         Ok(Dependency {
             source,
@@ -1733,6 +1753,23 @@ mod tests {
         assert!(read(MINIMAL).unwrap().value.dependencies.is_empty());
     }
 
+    /// A `url` dependency keeps its URL as written, `https://` or `file://`.
+    ///
+    /// Mutation: refuse `file://`, or keep another URL; this test fails.
+    #[test]
+    fn a_url_dependency_is_read() {
+        for url in ["https://x/f-1.0.zip", "file:///C:/mirror/f.tar.gz"] {
+            let loaded = read(&with(&format!(
+                "[dependencies]\nfmt = {{ url = \"{url}\" }}\n"
+            )))
+            .unwrap();
+            assert_eq!(
+                loaded.value.dependencies["fmt"].source,
+                DependencySource::Url { url: url.into() }
+            );
+        }
+    }
+
     /// A `git` dependency keeps its URL as written and the one of `tag`,
     /// `rev` and `branch` given, or the default branch.
     ///
@@ -2159,9 +2196,29 @@ indent-width = 2
                 "which git cannot take as a reference name",
             ),
             (
-                "[dependencies]\nfmt = { url = \"https://x/f.zip\" }\n",
+                "[dependencies]\nfmt = { url = \"\" }\n",
                 5,
-                "a dependency from a URL is not available yet",
+                "`dependencies.fmt.url` in Cuno.toml is empty",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"file:/C:/f.zip\" }\n",
+                5,
+                "which is not an https:// or file:// URL",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"ftp://x/f.zip\" }\n",
+                5,
+                "which is not an https:// or file:// URL",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"-https://x/f.zip\" }\n",
+                5,
+                "which curl cannot take as a URL",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"http://x/f.zip\" }\n",
+                5,
+                "which is not an https:// or file:// URL",
             ),
             (
                 "[dependencies]\nfmt = { path = \"a\", link = \"dynamic\" }\n",

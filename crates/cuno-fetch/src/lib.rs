@@ -89,6 +89,19 @@ pub fn sha256(path: &Path) -> Result<String, FetchError> {
 mod tests {
     use super::*;
 
+    /// The bytes' SHA-256, in lowercase hex with every byte two digits: the
+    /// standard digest of "abc".
+    ///
+    /// Mutation: hash something else, or drop the zero padding; this test
+    /// fails.
+    #[test]
+    fn the_hash_of_bytes_is_sha_256() {
+        assert_eq!(
+            sha256_bytes(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
     /// The hash of a known file, as `sha256sum` prints it, and a missing
     /// file named in the error.
     ///

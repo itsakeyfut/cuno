@@ -1,8 +1,10 @@
 //! Fetched sources in `sources/` of the cuno home
 //! (`docs/en/specs/dependencies.md`, "Fetching and the cache"): a bare
-//! repository per Git URL and a directory per commit, each made in a
-//! temporary directory beside it and renamed into place, so that nothing
-//! half-made is ever used. One process at a time works on a repository.
+//! repository per Git URL and a directory per commit, and a directory per
+//! archive, named by its SHA-256; each made in a temporary directory beside
+//! it and renamed into place, so that nothing half-made is ever used, with
+//! the full id it was made for written beside it. One process at a time
+//! works on a repository, or places an archive.
 
 use std::path::{Path, PathBuf};
 
@@ -26,8 +28,59 @@ pub enum Network {
 pub struct Cache<'a> {
     sources: PathBuf,
     network: Network,
+    /// The environment `git` and `tar` run with.
     env: &'a Env,
     runner: &'a dyn Runner,
+    /// What downloads an archive, or why nothing can (no curl).
+    downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
+}
+
+/// The kinds of archive cuno extracts, told by the end of the URL's path
+/// and checked against the archive's first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArchiveKind {
+    Zip,
+    TarGz,
+}
+
+impl ArchiveKind {
+    /// The kind `url` names, by the end of its path (before any `?` or
+    /// `#`), if it is one cuno extracts.
+    fn of(url: &str) -> Option<ArchiveKind> {
+        let path = url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(url)
+            .to_ascii_lowercase();
+        if path.ends_with(".zip") {
+            Some(ArchiveKind::Zip)
+        } else if path.ends_with(".tar.gz") {
+            Some(ArchiveKind::TarGz)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `start`, the first bytes of a file, are this kind's: a zip
+    /// opens with `PK\x03\x04` (or `PK\x05\x06`, empty), a gzip with
+    /// `1f 8b`. What `tar` would read anyway is refused, so that a URL
+    /// means the same on every host, whatever its `tar` reads.
+    fn opens(self, start: &[u8]) -> bool {
+        match self {
+            ArchiveKind::Zip => {
+                start.starts_with(b"PK\x03\x04") || start.starts_with(b"PK\x05\x06")
+            }
+            ArchiveKind::TarGz => start.starts_with(&[0x1f, 0x8b]),
+        }
+    }
+
+    /// As an error names it.
+    fn name(self) -> &'static str {
+        match self {
+            ArchiveKind::Zip => ".zip",
+            ArchiveKind::TarGz => ".tar.gz",
+        }
+    }
 }
 
 /// One dependency fetched from a URL, as the errors and the status lines
@@ -39,15 +92,208 @@ pub struct Wanted<'a> {
     pub url: &'a str,
 }
 
+/// An archive in the cache.
+pub struct Archived {
+    /// The directory of the package in it.
+    pub package: PathBuf,
+    /// The directory it was extracted into, which a path dependency inside
+    /// it is recorded from (`dependencies.md`, "`Cuno.lock`").
+    pub root: PathBuf,
+    /// The SHA-256 of the archive as downloaded, in lowercase hex.
+    pub sha256: String,
+}
+
 impl<'a> Cache<'a> {
     /// The cache under `home`, the cuno home.
-    pub fn new(home: &Path, network: Network, env: &'a Env, runner: &'a dyn Runner) -> Cache<'a> {
+    pub fn new(
+        home: &Path,
+        network: Network,
+        env: &'a Env,
+        runner: &'a dyn Runner,
+        downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
+    ) -> Cache<'a> {
         Cache {
             sources: home.join("sources"),
             network,
             env,
             runner,
+            downloader,
         }
+    }
+
+    /// The archive `wanted` names, in the cache. With `recorded`, the
+    /// SHA-256 `Cuno.lock` holds, one already cached is used as it is;
+    /// otherwise it is downloaded, which `Offline` refuses, and one whose
+    /// SHA-256 is not `recorded` is an error, never a new record. It is
+    /// then checked, extracted and placed under `sources/url/`, one process
+    /// at a time.
+    pub fn fetch_archive(
+        &self,
+        wanted: &Wanted<'_>,
+        recorded: Option<&str>,
+        shell: &mut Shell,
+    ) -> Result<Archived, ConfigError> {
+        let Some(kind) = ArchiveKind::of(wanted.url) else {
+            return Err(ConfigError {
+                message: format!("{} is not a .zip or .tar.gz archive", wanted.url),
+                location: None,
+                help: Some("cuno reads .zip and .tar.gz archives".to_owned()),
+            });
+        };
+        let url_dir = self.sources.join("url");
+        let dir_of = |sha256: &str| url_dir.join(&sha256[..16]);
+        let archived = |sha256: &str| Archived {
+            package: package_in(&dir_of(sha256)),
+            root: dir_of(sha256),
+            sha256: sha256.to_owned(),
+        };
+        if let Some(sha256) = recorded
+            && holds(&dir_of(sha256), sha256)?
+        {
+            return Ok(archived(sha256));
+        }
+        if self.network == Network::Offline {
+            return Err(not_cached(wanted));
+        }
+        let downloader = self.downloader.as_ref().map_err(|why| ConfigError {
+            message: format!("cannot fetch `{}` from {}: {why}", wanted.name, wanted.url),
+            location: None,
+            help: None,
+        })?;
+        std::fs::create_dir_all(&url_dir).map_err(|e| unwritable(&url_dir, &e))?;
+        // A name of this download's own, so that no other download, in this
+        // process or another, writes or removes it.
+        let file = tempfile_in(&url_dir)?;
+        shell.status("Fetching", format!("{} ({})", wanted.name, wanted.url));
+        downloader
+            .download(wanted.url, &file.path())
+            .map_err(|e| ConfigError {
+                message: format!("could not fetch `{}` from {}: {e}", wanted.name, wanted.url),
+                location: None,
+                help: Some("check the URL, and that it can be reached".to_owned()),
+            })?;
+        let sha256 = cuno_fetch::sha256(&file.path()).map_err(|e| ConfigError {
+            message: e.to_string(),
+            location: None,
+            help: None,
+        })?;
+        if let Some(recorded) = recorded
+            && recorded != sha256
+        {
+            return Err(ConfigError {
+                message: format!(
+                    "{} no longer matches Cuno.lock (sha256 {recorded} expected, {sha256} found)",
+                    wanted.url
+                ),
+                location: None,
+                help: Some(format!(
+                    "run cuno update {} if the change is expected",
+                    wanted.name
+                )),
+            });
+        }
+        let mut start = [0u8; 4];
+        let read = std::fs::File::open(file.path())
+            .and_then(|mut f| std::io::Read::read(&mut f, &mut start))
+            .unwrap_or(0);
+        if !kind.opens(&start[..read]) {
+            return Err(ConfigError {
+                message: format!(
+                    "{} is not a {} archive: what it serves does not start as one",
+                    wanted.url,
+                    kind.name()
+                ),
+                location: None,
+                help: Some("check that the URL serves the archive it names".to_owned()),
+            });
+        }
+        let dir = dir_of(&sha256);
+        let _only_us = exclusive(&dir)?;
+        if !holds(&dir, &sha256)? {
+            place(&dir, &sha256, |tmp| self.extract(wanted, &file.path(), tmp))?;
+        }
+        Ok(archived(&sha256))
+    }
+
+    /// Windows' own `tar`, which reads both kinds: always it, by its
+    /// place under `SystemRoot`, never one on `PATH` (Git for Windows'
+    /// GNU `tar` reads no zip, and takes `C:` for a host).
+    fn tar(&self) -> PathBuf {
+        let root = self
+            .env
+            .set_value("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        root.join(r"System32\tar.exe")
+    }
+
+    /// Runs `tar` with `args`, without the variables that change what it
+    /// does, and returns its standard output.
+    fn run_tar(
+        &self,
+        wanted: &Wanted<'_>,
+        args: &[&std::ffi::OsStr],
+        cwd: &Path,
+    ) -> Result<Vec<u8>, ConfigError> {
+        let tar = self.tar();
+        let env = self
+            .env
+            .without(&["TAR_READER_OPTIONS", "TAR_WRITER_OPTIONS", "TAR_OPTIONS"]);
+        match self.runner.run_in(&tar, args, &env, cwd) {
+            Ok(out) if out.success => Ok(out.stdout),
+            Ok(out) => Err(ConfigError {
+                message: format!(
+                    "could not extract `{}` from {}\n{}",
+                    wanted.name,
+                    wanted.url,
+                    String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).trim_end()
+                ),
+                location: None,
+                help: Some("check that the URL serves the archive it names".to_owned()),
+            }),
+            Err(e) => Err(ConfigError {
+                message: format!("cannot run {}: {e}", tar.display()),
+                location: None,
+                help: None,
+            }),
+        }
+    }
+
+    /// Extracts `file` into the new directory `into` (`dependencies.md`,
+    /// "Fetching and the cache"). Names that differ only in case are
+    /// refused first, since Windows would keep one of them in place of the
+    /// other; times are not restored (`-m`), so that a file dated in the
+    /// future is not built again on every build.
+    fn extract(&self, wanted: &Wanted<'_>, file: &Path, into: &Path) -> Result<(), ConfigError> {
+        std::fs::create_dir_all(into).map_err(|e| unwritable(into, &e))?;
+        let listed = self.run_tar(wanted, &["-tf".as_ref(), file.as_os_str()], into)?;
+        let mut seen = std::collections::BTreeMap::new();
+        for name in String::from_utf8_lossy(&listed).lines() {
+            let name = name.trim_end_matches(['/', '\\']);
+            let folded = name.replace('\\', "/").to_lowercase();
+            if let Some(other) = seen.insert(folded, name.to_owned())
+                && other != name
+            {
+                return Err(ConfigError {
+                    message: format!(
+                        "{} holds both {other} and {name}, which Windows cannot tell apart",
+                        wanted.url
+                    ),
+                    location: None,
+                    help: Some("cuno cannot use this archive on Windows".to_owned()),
+                });
+            }
+        }
+        self.run_tar(
+            wanted,
+            &[
+                "-xmf".as_ref(),
+                file.as_os_str(),
+                "-C".as_ref(),
+                into.as_os_str(),
+            ],
+            into,
+        )
+        .map(drop)
     }
 
     /// `sources/git/<kind>/<first 16 digits of the SHA-256 of the URL>`.
@@ -80,13 +326,15 @@ impl<'a> Cache<'a> {
     /// network may be used.
     fn database(&self, git: &Git<'_>, wanted: &Wanted<'_>) -> Result<PathBuf, ConfigError> {
         let db = self.repository_dir("db", wanted.url);
-        if db.is_dir() {
+        if holds(&db, wanted.url)? {
             return Ok(db);
         }
         if self.network == Network::Offline {
             return Err(not_cached(wanted));
         }
-        place(&db, |tmp| git.init_bare(tmp).map_err(|f| failed(wanted, f)))?;
+        place(&db, wanted.url, |tmp| {
+            git.init_bare(tmp).map_err(|f| failed(wanted, f))
+        })?;
         Ok(db)
     }
 
@@ -139,13 +387,13 @@ impl<'a> Cache<'a> {
         shell: &mut Shell,
     ) -> Result<PathBuf, ConfigError> {
         let dir = self.checkout_dir(wanted.url, commit);
-        if dir.is_dir() {
+        if holds(&dir, commit)? {
             return Ok(dir);
         }
         let git = self.git(wanted)?;
         let _only_us = self.exclusive(wanted)?;
         // Another process may have placed it while this one waited.
-        if dir.is_dir() {
+        if holds(&dir, commit)? {
             return Ok(dir);
         }
         let db = self.database(&git, wanted)?;
@@ -176,7 +424,7 @@ impl<'a> Cache<'a> {
                 });
             }
         }
-        place(&dir, |tmp| {
+        place(&dir, commit, |tmp| {
             git.checkout(&db, commit, tmp)
                 .map_err(|f| failed(wanted, f))
         })?;
@@ -193,22 +441,63 @@ impl<'a> Cache<'a> {
         if self.network == Network::Offline && !db.is_dir() {
             return Err(not_cached(wanted));
         }
-        let mut lock = db.clone().into_os_string();
-        lock.push(".lock");
-        let lock = PathBuf::from(lock);
-        if let Some(parent) = lock.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
-        }
-        let started = std::time::Instant::now();
-        loop {
-            match open_exclusively(&lock) {
-                Ok(file) => return Ok(file),
-                Err(e) if is_held(&e) && started.elapsed() < crate::GIT_TIMEOUT => {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                Err(e) => return Err(unwritable(&lock, &e)),
+        exclusive(&db)
+    }
+}
+
+/// Holds the cache directory `dir` for this process until the guard is
+/// dropped, through `<dir>.lock`, which the operating system lets go of
+/// when a process ends however it ends.
+fn exclusive(dir: &Path) -> Result<std::fs::File, ConfigError> {
+    let mut lock = dir.as_os_str().to_owned();
+    lock.push(".lock");
+    let lock = PathBuf::from(lock);
+    if let Some(parent) = lock.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
+    }
+    let started = std::time::Instant::now();
+    loop {
+        match open_exclusively(&lock) {
+            Ok(file) => return Ok(file),
+            Err(e) if is_held(&e) && started.elapsed() < crate::GIT_TIMEOUT => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
+            Err(e) => return Err(unwritable(&lock, &e)),
         }
+    }
+}
+
+/// A directory of its own in `dir` for one download, removed when dropped.
+fn tempfile_in(dir: &Path) -> Result<DownloadFile, ConfigError> {
+    let tmp = tempfile::Builder::new()
+        .prefix("download-")
+        .tempdir_in(dir)
+        .map_err(|e| unwritable(dir, &e))?;
+    Ok(DownloadFile(tmp))
+}
+
+/// Where one download is written, in a directory of its own.
+struct DownloadFile(tempfile::TempDir);
+
+impl DownloadFile {
+    fn path(&self) -> PathBuf {
+        self.0.path().join("archive")
+    }
+}
+
+/// The package directory in an extracted archive: its top level when that
+/// has a `Cuno.toml`, else its only directory, as GitHub's archives are
+/// made; else the top level, which the resolution then reports.
+fn package_in(dir: &Path) -> PathBuf {
+    if dir.join(cuno_manifest::MANIFEST).is_file() {
+        return dir.to_owned();
+    }
+    let entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    match entries.as_slice() {
+        [only] if only.is_dir() => only.clone(),
+        _ => dir.to_owned(),
     }
 }
 
@@ -253,11 +542,47 @@ fn describe(reference: &GitReference) -> String {
     }
 }
 
-/// Makes `dir` with `make`, in a temporary directory beside it renamed into
-/// place: a process that stops halfway leaves only the temporary one, and
-/// of two processes making the same directory, the first placed is kept.
+/// The file beside a cache directory holding the full id it was made for:
+/// its directory is named by a prefix only, which two ids can share
+/// (`dependencies.md`, "Fetching and the cache").
+fn id_file(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".id");
+    PathBuf::from(name)
+}
+
+/// Whether `dir` is in the cache, made for `id`. One made for another id
+/// whose prefix is the same, or with no record of its id (one made before
+/// ids were written, or by hand), is an error: it is never used for this
+/// one.
+fn holds(dir: &Path, id: &str) -> Result<bool, ConfigError> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    let not_this = |what: String| ConfigError {
+        message: format!("{what} at {}", dir.display()),
+        location: None,
+        help: Some(format!("remove {} and build again", dir.display())),
+    };
+    match std::fs::read_to_string(id_file(dir)) {
+        Ok(made_for) if made_for == id => Ok(true),
+        Ok(_) => Err(not_this(format!(
+            "the cache holds something other than {id}"
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(not_this(
+            "the cache holds something with no record of what it is".to_owned(),
+        )),
+        Err(e) => Err(unwritable(&id_file(dir), &e)),
+    }
+}
+
+/// Makes `dir` for `id` with `make`, in a temporary directory beside it
+/// renamed into place, with `id` written beside it first: a process that
+/// stops halfway leaves only the temporary one, and of two processes making
+/// the same directory, the first placed is kept.
 fn place(
     dir: &Path,
+    id: &str,
     make: impl FnOnce(&Path) -> Result<(), ConfigError>,
 ) -> Result<(), ConfigError> {
     let parent = dir.parent().expect("a cache directory has a parent");
@@ -271,6 +596,14 @@ fn place(
     if let Err(error) = make(&tmp) {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(error);
+    }
+    // Its caller holds `dir`, or its repository (`exclusive`), so no
+    // other process writes this id between here and the rename.
+    if !dir.is_dir()
+        && let Err(e) = std::fs::write(id_file(dir), id)
+    {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(unwritable(&id_file(dir), &e));
     }
     if let Err(e) = std::fs::rename(&tmp, dir) {
         let _ = std::fs::remove_dir_all(&tmp);
@@ -316,5 +649,59 @@ fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
         help: Some(
             "make the cuno home writable, or set CUNO_HOME to a directory that is".to_owned(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cache directory is used only for the full id it was made for: one
+    /// made for another id with the same prefix, or with no id beside it,
+    /// is an error, never what was asked for.
+    ///
+    /// Mutation: decide a hit by the directory alone, or write no id; this
+    /// test fails.
+    #[test]
+    fn a_cache_directory_holds_one_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let placed = dir.path().join("abcd");
+        assert!(!holds(&placed, "abcd1").unwrap());
+        place(&placed, "abcd1", |tmp| {
+            std::fs::create_dir_all(tmp).map_err(|e| unwritable(tmp, &e))
+        })
+        .unwrap();
+        assert!(holds(&placed, "abcd1").unwrap());
+        let other = holds(&placed, "abcd2").unwrap_err();
+        assert!(
+            other
+                .message
+                .starts_with("the cache holds something other than abcd2"),
+            "{}",
+            other.message
+        );
+        std::fs::remove_file(id_file(&placed)).unwrap();
+        assert!(holds(&placed, "abcd1").is_err());
+    }
+
+    /// An archive's kind is the end of its URL's path, in any case, with a
+    /// query or fragment after it; anything else is no kind cuno extracts.
+    ///
+    /// Mutation: read the kind from the whole URL, compare the case, or
+    /// accept another ending; this test fails.
+    #[test]
+    fn an_archive_is_known_by_its_path() {
+        for (url, kind) in [
+            ("https://x/f-1.0.zip", Some(ArchiveKind::Zip)),
+            ("https://x/F-1.0.ZIP", Some(ArchiveKind::Zip)),
+            ("https://x/f.tar.gz?token=1", Some(ArchiveKind::TarGz)),
+            ("file:///C:/m/f.tar.gz#top", Some(ArchiveKind::TarGz)),
+            ("https://x/f.zip/download", None),
+            ("https://x/f.tgz", None),
+            ("https://x/f.7z", None),
+            ("https://x/download?file=f.zip", None),
+        ] {
+            assert_eq!(ArchiveKind::of(url), kind, "{url}");
+        }
     }
 }

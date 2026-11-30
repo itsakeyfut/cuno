@@ -573,6 +573,7 @@ pub(crate) fn with_dependencies(
 ) -> Result<Settings, ConfigError> {
     if let Some(package) = settings.project.take() {
         let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
+        let curl = cuno_fetch::Curl::find(env).map(cuno_fetch::Curl::allowing_files);
         let options = cuno_deps::ResolveOptions {
             case: host.name_case(),
             os: cuno_build::target_os(host),
@@ -580,6 +581,10 @@ pub(crate) fn with_dependencies(
             home: &settings.home,
             env,
             runner: &runner,
+            downloader: curl
+                .as_ref()
+                .map(|c| c as &dyn cuno_fetch::Fetch)
+                .map_err(ToString::to_string),
             network: fetching.network,
             lock: fetching.lock,
         };

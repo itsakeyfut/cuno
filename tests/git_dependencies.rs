@@ -654,3 +654,103 @@ fn the_doctor_reads_and_builds_share_the_cache() {
         assert_eq!(run.code, Some(0), "{}", run.stderr);
     }
 }
+
+/// A fetched package's own `Cuno.toml` may name no `file://` source and no
+/// repository on this machine: it is somebody else's, and a share there
+/// would have Windows sign in to it.
+///
+/// Mutation: let a fetched package name a `file://` URL or a local
+/// repository; this test fails.
+#[test]
+fn a_fetched_package_names_nothing_on_this_machine() {
+    if !msvc() {
+        return;
+    }
+    for written in [
+        "local = { url = \"file:///C:/mirror/local.zip\" }",
+        "local = { git = \"C:/repos/local\" }",
+    ] {
+        let p = Project::new();
+        let url = repository(&p, "fmt", 1, false);
+        let repo = p.path().join("fmt");
+        std::fs::write(
+            repo.join("Cuno.toml"),
+            format!(
+                "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n\n[lib]\n\n[dependencies]\n{written}\n"
+            ),
+        )
+        .unwrap();
+        git(&repo, &["commit", "--quiet", "-am", "local"]);
+        git(&repo, &["tag", "--force", "v1"]);
+        let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
+        let run = cuno(&p, &["build", "--compiler", "msvc"]);
+        assert_eq!(run.code, Some(3), "{written}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("`dependencies.local` in ")
+                && run.stderr.contains("which a fetched package may not name"),
+            "{written}: {}",
+            run.stderr
+        );
+    }
+}
+
+/// A Git cache directory, the repository or a checkout, whose `.id` names
+/// something else is never used for what was asked.
+///
+/// Mutation: decide the repository's or the checkout's hit by its
+/// directory alone; this test fails.
+#[test]
+fn a_git_cache_directory_is_used_only_for_its_id() {
+    if !msvc() {
+        return;
+    }
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
+    assert_eq!(
+        cuno(&p, &["-q", "build", "--compiler", "msvc"]).code,
+        Some(0)
+    );
+    for kind in ["co", "db"] {
+        let ids: Vec<std::path::PathBuf> = walk(&p.home().join("sources/git").join(kind))
+            .into_iter()
+            .filter(|f| f.extension().is_some_and(|e| e == "id"))
+            .collect();
+        assert!(!ids.is_empty(), "{kind}");
+        let kept: Vec<String> = ids
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap())
+            .collect();
+        for id in &ids {
+            std::fs::write(id, "something else").unwrap();
+        }
+        // A cached checkout needs no repository: without it, one is read.
+        if kind == "db" {
+            std::fs::remove_dir_all(p.home().join("sources/git/co")).unwrap();
+        }
+        let run = cuno(&p, &["build", "--compiler", "msvc"]);
+        assert_eq!(run.code, Some(3), "{kind}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("the cache holds something other than"),
+            "{kind}: {}",
+            run.stderr
+        );
+        for (id, text) in ids.iter().zip(kept) {
+            std::fs::write(id, text).unwrap();
+        }
+    }
+}
+
+/// Every file under `dir`.
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}

@@ -50,10 +50,12 @@ pub struct ResolveOptions<'a> {
     pub cwd: &'a Path,
     /// The cuno home, whose `sources/` holds what is fetched.
     pub home: &'a Path,
-    /// The environment `git` runs with.
+    /// The environment `git` and `tar` run with.
     pub env: &'a Env,
-    /// What runs `git`.
+    /// What runs `git` and `tar`.
     pub runner: &'a dyn Runner,
+    /// What downloads an archive, or why nothing can (no curl).
+    pub downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
     /// Whether the network may be used.
     pub network: Network,
     /// What may happen to `Cuno.lock`.
@@ -78,7 +80,13 @@ pub fn resolve(
         root_dir: root.root().to_owned(),
         root_manifest: root.manifest.clone(),
         options,
-        cache: Cache::new(options.home, options.network, options.env, options.runner),
+        cache: Cache::new(
+            options.home,
+            options.network,
+            options.env,
+            options.runner,
+            options.downloader.clone(),
+        ),
         old: old.as_ref().map(|(lock, _)| lock),
         done: BTreeMap::new(),
         warnings: Vec::new(),
@@ -230,13 +238,28 @@ impl Resolver<'_> {
                 dependency,
                 shown: match &dependency.source {
                     DependencySource::Path(path) => shown_dir(path, self.options.cwd),
-                    DependencySource::Git { url, .. } => url.clone(),
+                    DependencySource::Git { url, .. } | DependencySource::Url { url } => {
+                        url.clone()
+                    }
                 },
             };
             if *name == self.root_name {
                 return Err(entry.error(
                     "names the package being built",
                     "rename one of the packages",
+                ));
+            }
+            // A fetched package's own Cuno.toml is somebody else's: it
+            // reaches no file of this machine, nor a share, which Windows
+            // would sign in to (`dependencies.md`, "Writing
+            // `[dependencies]`").
+            if origin.fetched.is_some() && names_local_source(&dependency.source) {
+                return Err(entry.error(
+                    format!(
+                        "is {}, which a fetched package may not name",
+                        entry.shown
+                    ),
+                    "only the package being built, and its own path dependencies, may name a file:// source or a local repository",
                 ));
             }
             if let Some(at) = chain.iter().position(|n| n == name) {
@@ -262,8 +285,23 @@ impl Resolver<'_> {
                             reference: other_reference,
                         },
                     ) => url == other_url && reference == other_reference,
-                    (DependencySource::Path(_), DependencySource::Git { .. })
-                    | (DependencySource::Git { .. }, DependencySource::Path(_)) => false,
+                    (DependencySource::Url { url }, DependencySource::Url { url: other_url }) => {
+                        url == other_url
+                    }
+                    // Listed, so a new kind of source has to say what it is
+                    // the same as.
+                    (
+                        DependencySource::Path(_),
+                        DependencySource::Git { .. } | DependencySource::Url { .. },
+                    )
+                    | (
+                        DependencySource::Git { .. },
+                        DependencySource::Path(_) | DependencySource::Url { .. },
+                    )
+                    | (
+                        DependencySource::Url { .. },
+                        DependencySource::Path(_) | DependencySource::Git { .. },
+                    ) => false,
                 };
                 if !same {
                     return Err(error(
@@ -373,15 +411,8 @@ impl Resolver<'_> {
                     };
                     return Ok((path.clone(), origin));
                 };
-                // A match, so a new fetched source has to say how a path
-                // inside it is recorded.
-                let (url, reference, commit) = match &origin.source {
-                    LockedSource::Git {
-                        url,
-                        reference,
-                        commit,
-                        ..
-                    } => (url, reference, commit),
+                let url = match &origin.source {
+                    LockedSource::Git { url, .. } | LockedSource::Url { url, .. } => url,
                     LockedSource::Root | LockedSource::Path(_) => {
                         unreachable!("only a fetched source has a fetched directory")
                     }
@@ -397,16 +428,68 @@ impl Resolver<'_> {
                     ));
                 };
                 let inside = slashed(&inside);
-                let origin = Origin {
-                    source: LockedSource::Git {
+                let path_in = (!inside.is_empty()).then(|| inside.clone());
+                // A match, so a new fetched source has to say how a path
+                // inside it is recorded.
+                let source = match &origin.source {
+                    LockedSource::Git {
+                        url,
+                        reference,
+                        commit,
+                        ..
+                    } => LockedSource::Git {
                         url: url.clone(),
                         reference: reference.clone(),
                         commit: commit.clone(),
-                        path: (!inside.is_empty()).then(|| inside.clone()),
+                        path: path_in,
                     },
+                    LockedSource::Url { url, sha256, .. } => LockedSource::Url {
+                        url: url.clone(),
+                        sha256: sha256.clone(),
+                        path: path_in,
+                    },
+                    LockedSource::Root | LockedSource::Path(_) => {
+                        unreachable!("only a fetched source has a fetched directory")
+                    }
+                };
+                let origin = Origin {
+                    source,
                     fetched: Some(fetched.clone()),
                 };
                 Ok((path.clone(), origin))
+            }
+            DependencySource::Url { url } => {
+                let wanted = Wanted {
+                    name: entry.name,
+                    url,
+                };
+                let recorded =
+                    self.old
+                        .and_then(|lock| lock.get(entry.name))
+                        .and_then(|p| match &p.source {
+                            LockedSource::Url {
+                                url: u,
+                                sha256,
+                                path: None,
+                            } if u == url => Some(sha256.as_str()),
+                            _ => None,
+                        });
+                if recorded.is_none() && self.options.lock == LockMode::Locked {
+                    return Err(needs_update(&format!(
+                        "`{}` is not recorded as written",
+                        entry.name
+                    )));
+                }
+                let archived = self.cache.fetch_archive(&wanted, recorded, shell)?;
+                let origin = Origin {
+                    source: LockedSource::Url {
+                        url: url.clone(),
+                        sha256: archived.sha256,
+                        path: None,
+                    },
+                    fetched: Some(archived.root),
+                };
+                Ok((archived.package, origin))
             }
             DependencySource::Git { url, reference } => {
                 let wanted = Wanted {
@@ -642,11 +725,39 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     }
 }
 
+/// Whether `source` may be on this machine or a share rather than on a
+/// server, which a fetched package may not name: a `file://` URL, or a Git
+/// repository not written in one of the remote forms `https://`,
+/// `ssh://` or `user@host:path`. Remote forms are listed rather than local
+/// ones refused, since git reads any other value, `repo`, `x/../..` or
+/// `C:repo`, as a path. They are the forms that also authenticate the
+/// server; loosening them later is compatible, tightening is not.
+fn names_local_source(source: &DependencySource) -> bool {
+    match source {
+        DependencySource::Path(_) => false,
+        DependencySource::Url { url } => url.to_ascii_lowercase().starts_with("file:"),
+        DependencySource::Git { url, .. } => {
+            let lower = url.to_ascii_lowercase();
+            let scheme = ["https://", "ssh://"].iter().any(|s| lower.starts_with(s));
+            // `user@host:path`: a user and a host of more than one
+            // character before the `:`, so that `C:` is never one.
+            let scp = url.split_once(':').is_some_and(|(before, _)| {
+                before
+                    .split_once('@')
+                    .is_some_and(|(user, host)| !user.is_empty() && host.len() > 1)
+                    && !before.contains(['/', '\\'])
+            });
+            !(scheme || scp)
+        }
+    }
+}
+
 /// `source` as an error shows it: `path <directory>`, or `git <URL>` with
 /// the `tag`, `rev` or `branch` written.
 fn written(source: &DependencySource, cwd: &Path) -> String {
     match source {
         DependencySource::Path(path) => format!("path {}", shown_dir(path, cwd)),
+        DependencySource::Url { url } => format!("url {url}"),
         DependencySource::Git { url, reference } => match reference.written() {
             Some((key, value)) => format!("git {url} ({key} `{value}`)"),
             None => format!("git {url}"),
@@ -816,6 +927,7 @@ mod tests {
             home: &home,
             env: &env,
             runner: &runner,
+            downloader: Err("no download in these tests".to_owned()),
             network,
             lock,
         };
@@ -857,6 +969,45 @@ mod tests {
             .map(|p| p.manifest.package.name.as_str())
             .collect();
         assert_eq!(order, ["base", "geo"]);
+    }
+
+    /// A source on this machine or a share is told from one on a server: a
+    /// `file://` URL in any case, and a repository git reads as a path.
+    ///
+    /// Mutation: refuse a remote form, accept a value outside them (an
+    /// unauthenticated `git://` or `http://` among them), or take `C:` for a
+    /// host; this test fails.
+    #[test]
+    fn a_local_source_is_told_apart() {
+        let git = |url: &str| DependencySource::Git {
+            url: url.into(),
+            reference: cuno_manifest::GitReference::DefaultBranch,
+        };
+        let url = |url: &str| DependencySource::Url { url: url.into() };
+        for (source, local) in [
+            (url("file:///C:/m/f.zip"), true),
+            (url("FILE:////server/share/f.zip"), true),
+            (url("https://x/f.zip"), false),
+            (git("file:///C:/repo"), true),
+            (git("C:/repo"), true),
+            (git("C:\\repo"), true),
+            (git("\\\\server\\share\\repo"), true),
+            (git("/srv/repo"), true),
+            (git("./repo"), true),
+            (git("git@github.com:x/y.git"), false),
+            (git("https://github.com/x/y.git"), false),
+            (git("ssh://git@host/x.git"), false),
+            (git("repo"), true),
+            (git("sub/repo"), true),
+            (git("@C:/repo"), true),
+            (git("a@b/c:d"), true),
+            (git("git://host/x.git"), true),
+            (git("http://host/x.git"), true),
+            (git("x/../../repo"), true),
+            (git("C:repo"), true),
+        ] {
+            assert_eq!(names_local_source(&source), local, "{source:?}");
+        }
     }
 
     /// A path is recorded from the root, through `..` where it lies outside
