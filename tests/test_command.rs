@@ -86,6 +86,42 @@ fn a_passing_package_exits_0() {
     }
 }
 
+/// A test is handed the result file `cuno test` named for it, in a
+/// directory named after the run: the names the build's path-length check
+/// measured (`cuno_build::pipeline`), handed over by `cuno test`.
+///
+/// Mutation: give the run another result file name or scratch command
+/// than the build's, in `cuno test`; this test fails.
+#[test]
+fn a_test_writes_where_the_build_measured() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    // The second test of the first executable. The directory is the
+    // result file's own: the test project's path holds `cuno-test-` too.
+    let extra = "test(\"knows its file\", [] {\n\
+         const char* r = std::getenv(\"CUNO_TEST_RESULT\");\n\
+         std::string s = r ? r : \"\";\n\
+         std::string end = \"result-0-1.txt\";\n\
+         expect(s.size() > end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0);\n\
+         std::string dir = s.substr(0, s.size() - end.size() - 1);\n\
+         std::string name = dir.substr(dir.find_last_of(\"\\\\/\") + 1);\n\
+         expect(name.rfind(\"cuno-test-\", 0) == 0);\n\
+         });\n";
+    let source = calc(extra).replace(
+        "#include <cstdio>\n",
+        "#include <cstdio>\n#include <cstdlib>\n#include <string>\n",
+    );
+    let p = project("").file("src/calc.cpp", &source);
+    let run = p.cuno(&["test", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("test knows its file ... ok"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// A failing test and a crashing one: exit code 1, each reported FAILED
 /// with its place, its values and its output, the crash with its exit
 /// code, and the other tests still run.

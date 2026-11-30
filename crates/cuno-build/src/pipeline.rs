@@ -405,7 +405,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let scratch = test.then(|| {
         layout
             .test_dir()
-            .join(cuno_core::scratch::longest_name("test"))
+            .join(cuno_core::scratch::longest_name(TEST_SCRATCH_COMMAND))
             .join(test_result_file(MOST_TESTS, MOST_TESTS))
     });
     if host == HostOs::Windows
@@ -785,8 +785,14 @@ pub fn test_result_file(index: usize, position: usize) -> String {
     format!("result-{index}-{position}.txt")
 }
 
+/// The command `cuno test` names its scratch directory after
+/// (`cuno_core::scratch`), handed to `cuno_test` with the run as the result
+/// file's name is.
+pub const TEST_SCRATCH_COMMAND: &str = "test";
+
 /// The most test executables, and tests in one, that the path-length check
-/// counts on.
+/// counts on. An assumption, not a limit anything enforces: a run past it
+/// writes a result file name one digit longer than the check measured.
 const MOST_TESTS: usize = 99_999;
 
 /// The longest path over 259 characters (UTF-16 units) among `outputs`,
