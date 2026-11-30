@@ -405,8 +405,8 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let scratch = test.then(|| {
         layout
             .test_dir()
-            .join(LONGEST_SCRATCH_DIR)
-            .join(LONGEST_SCRATCH_FILE)
+            .join(cuno_core::scratch::longest_name(TEST_SCRATCH_COMMAND))
+            .join(test_result_file(MOST_TESTS, MOST_TESTS))
     });
     if host == HostOs::Windows
         && let Some(error) = too_long(
@@ -776,13 +776,24 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     })
 }
 
-/// The longest scratch directory a `cuno test` run makes: the largest
-/// process id and the last of the names it tries (`cuno_core::scratch`).
-const LONGEST_SCRATCH_DIR: &str = "cuno-test-4294967295-99";
+/// The name of the file a `cuno test` run writes the result of the
+/// `position`th test of the `index`th executable to, in its scratch
+/// directory. Decided here, where the path-length check measures it, and
+/// handed to `cuno_test` with the run, since cuno-build may not depend on
+/// it.
+pub fn test_result_file(index: usize, position: usize) -> String {
+    format!("result-{index}-{position}.txt")
+}
 
-/// The longest result file a `cuno test` run writes there, counting on no
-/// more than 99999 test executables or tests in one (`cuno_test`).
-const LONGEST_SCRATCH_FILE: &str = "result-99999-99999.txt";
+/// The command `cuno test` names its scratch directory after
+/// (`cuno_core::scratch`), handed to `cuno_test` with the run as the result
+/// file's name is.
+pub const TEST_SCRATCH_COMMAND: &str = "test";
+
+/// The most test executables, and tests in one, that the path-length check
+/// counts on. An assumption, not a limit anything enforces: a run past it
+/// writes a result file name one digit longer than the check measured.
+const MOST_TESTS: usize = 99_999;
 
 /// The longest path over 259 characters (UTF-16 units) among `outputs`,
 /// the records kept beside each and a test run's longest `scratch` file, the most Windows holds whatever

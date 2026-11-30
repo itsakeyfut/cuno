@@ -102,6 +102,13 @@ pub struct TestRun<'a> {
     pub case: NameCase,
     /// What starts the executables.
     pub launcher: &'a dyn Launcher,
+    /// The command the run's own directory in `scratch` is named after
+    /// (`cuno_core::scratch::Scratch::new`): the build's, which measured
+    /// it.
+    pub scratch_command: &'a str,
+    /// The name of the file the `position`th test of the `index`th
+    /// executable writes its result to: the build's, which measured it.
+    pub result_file: fn(usize, usize) -> String,
 }
 
 /// How a run went.
@@ -176,7 +183,7 @@ impl ListFailure {
 /// shows, and returns how it went.
 pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     let mut summary = Summary::default();
-    let results = match own_directory(r.scratch) {
+    let results = match own_directory(r.scratch, r.scratch_command) {
         Ok(scratch) => scratch,
         Err(e) => {
             shell.error(format!(
@@ -216,9 +223,9 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
 
 /// A new directory in `scratch`, the output directory's place for them,
 /// that no other run uses, removed when dropped.
-fn own_directory(scratch: &Path) -> io::Result<Scratch> {
+fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
     std::fs::create_dir_all(scratch)?;
-    Scratch::new(scratch, "test").map_err(|(_, e)| e)
+    Scratch::new(scratch, command).map_err(|(_, e)| e)
 }
 
 /// An exit code as a person reads it: a Windows crash code, which comes out
@@ -312,7 +319,7 @@ fn run_executable(
                 loop {
                     let next = queue.lock().unwrap().pop_front();
                     let Some((position, name)) = next else { break };
-                    let file = results.join(format!("result-{index}-{position}.txt"));
+                    let file = results.join((r.result_file)(index, position));
                     let _ = sender.send(run_test(r, exe, &file, name));
                 }
             });
@@ -488,6 +495,8 @@ mod tests {
         running: AtomicUsize,
         most: AtomicUsize,
         hold: Duration,
+        /// The result file each test was given, in the order they ran.
+        results: Mutex<Vec<PathBuf>>,
     }
 
     impl Launcher for Fake {
@@ -528,6 +537,7 @@ mod tests {
             self.most.fetch_max(now, Ordering::SeqCst);
             std::thread::sleep(self.hold);
             self.running.fetch_sub(1, Ordering::SeqCst);
+            self.results.lock().unwrap().push(result.clone());
             let script = self.tests[args[1].to_str().unwrap()].clone();
             if script.cannot_start {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "gone"));
@@ -611,6 +621,9 @@ mod tests {
                 env: &env,
                 scratch,
                 case: NameCase::Insensitive,
+                // Stand-ins: the build's own are given by `cuno test`.
+                scratch_command: "test",
+                result_file: |index, position| format!("result-{index}-{position}.txt"),
                 launcher: fake,
             },
             &mut shell,
@@ -788,6 +801,59 @@ mod tests {
             let (summary, _) = run_with(&fake, &[exe("C:/p/app.exe")], jobs, false, None);
             assert_eq!(summary.passed, 6);
             assert_eq!(fake.most.load(Ordering::SeqCst), most, "jobs {jobs}");
+        }
+    }
+
+    /// Each test writes its result to the file the run names for its
+    /// executable and its place, in a directory named after the run's
+    /// command: both as given, since the build measured those names.
+    ///
+    /// Mutation: name the file or the directory otherwise, or swap the
+    /// executable and the place; this test fails.
+    #[test]
+    fn results_are_written_where_the_run_names_them() {
+        let mut fake = Fake::default();
+        for app in ["C:/p/a.exe", "C:/p/b.exe"] {
+            fake.lists
+                .insert(PathBuf::from(app), Ok(listing(&["x", "y"])));
+        }
+        fake.tests.insert("x".into(), passing());
+        fake.tests.insert("y".into(), passing());
+        let scratch = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        run(
+            &TestRun {
+                executables: &[exe("C:/p/a.exe"), exe("C:/p/b.exe")],
+                filter: None,
+                nocapture: false,
+                jobs: 1,
+                root: Path::new(ROOT),
+                cwd: Path::new(ROOT),
+                env: &env,
+                scratch: scratch.path(),
+                case: NameCase::Insensitive,
+                scratch_command: "probe",
+                result_file: |index, position| format!("r{index}p{position}"),
+                launcher: &fake,
+            },
+            &mut shell,
+        );
+        let results = fake.results.lock().unwrap();
+        let mut names: Vec<String> = results
+            .iter()
+            .map(|r| r.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["r0p0", "r0p1", "r1p0", "r1p1"]);
+        for result in results.iter() {
+            let dir = result
+                .parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy();
+            assert!(dir.starts_with("cuno-probe-"), "{}", result.display());
         }
     }
 
