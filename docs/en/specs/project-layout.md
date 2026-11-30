@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/project-layout.md @ blob da41a80756add1a2c3b0ccdc1a84946c8654bc14 -->
+<!-- translated-from: docs/ja/specs/project-layout.md @ blob 58797caae0089db3cabfca1074e22d2873d15af4 -->
 
 # Project Kinds and Layout
 
@@ -89,6 +89,7 @@ sources = ["Private"]
   - Rationale: a link cycle would never let the search end, and files outside the project would silently join the package body.
 - A directory inside `src/` or `tests/` with its own `Cuno.toml` is another package: cuno does not read it and prints `warning: src/sub is not built: it has its own Cuno.toml (another package)`. The build, `cuno fmt` and `cuno lint` all treat it the same way ([Where the package's code lives](#where-the-packages-code-lives)).
   - Rationale: if only the build linked the sources in it while `cuno fmt` / `cuno lint` skipped it as another package, code that is neither formatted nor analyzed would end up in the executable while both report success.
+  - If the package itself names that directory as a `path` dependency in `[dependencies]`, there is no warning. Its contents are still not read as the package's own sources; it is built as a dependency ([dependencies.md](dependencies.md)).
 
 ### Where the package's code lives
 
