@@ -52,6 +52,9 @@ pub struct Manifest {
     /// `[[bin]]`; `None` when none is written, so executables are found
     /// automatically (`build.md`).
     pub bins: Option<Vec<Bin>>,
+    /// `[dependencies]`, by name (`docs/en/specs/dependencies.md`, "Stage
+    /// 1: using cuno-format packages from Git / URL / path").
+    pub dependencies: BTreeMap<String, Dependency>,
     /// `[lib]`; `None` when it is not written, so the package builds no
     /// library (`docs/en/specs/project-layout.md`, "Libraries").
     pub lib: Option<Lib>,
@@ -137,6 +140,24 @@ pub fn api_macro(name: &str) -> String {
         .collect();
     name.push_str("_API");
     name
+}
+
+/// One entry of `[dependencies]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dependency {
+    /// Where it comes from.
+    pub source: DependencySource,
+    /// `version`: what the fetched package's version must satisfy.
+    pub version: Option<semver::VersionReq>,
+}
+
+/// Where a dependency comes from. Git and URL sources are read in later
+/// steps of the same milestone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DependencySource {
+    /// `path`: a package on this machine, resolved against the `Cuno.toml`
+    /// that names it.
+    Path(PathBuf),
 }
 
 /// `[lib]` (`docs/en/specs/manifest.md`, "`[lib]`").
@@ -471,7 +492,7 @@ struct RawManifest {
     profile: Option<BTreeMap<String, RawProfile>>,
     bin: Option<Vec<RawBin>>,
     lib: Option<RawLib>,
-    dependencies: Option<toml::Value>,
+    dependencies: Option<BTreeMap<String, toml::Value>>,
     test: Option<RawTest>,
     fmt: Option<RawFmt>,
     lint: Option<RawLint>,
@@ -576,6 +597,26 @@ struct RawBin {
     name: Option<String>,
     path: Option<PathBuf>,
     subsystem: Option<String>,
+}
+
+/// A dependency written as a table. Read from the value by hand, after its
+/// keys are checked, so a mistyped key is reported rather than dropped.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+struct RawDependencyTable {
+    git: Option<String>,
+    tag: Option<String>,
+    rev: Option<String>,
+    branch: Option<String>,
+    url: Option<String>,
+    path: Option<PathBuf>,
+    version: Option<String>,
+    link: Option<toml::Value>,
+    features: Option<toml::Value>,
+    system: Option<toml::Value>,
+    default_features: Option<toml::Value>,
+    optional: Option<toml::Value>,
+    package: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -747,10 +788,12 @@ impl Check<'_> {
     }
 
     fn manifest(&mut self, raw: RawManifest) -> Result<Manifest, ConfigError> {
-        if raw.dependencies.is_some() {
-            return Err(self.not_yet("dependencies", "`[dependencies]`"));
-        }
         let package = self.package(raw.package)?;
+        let mut dependencies = BTreeMap::new();
+        for (name, dependency) in raw.dependencies.unwrap_or_default() {
+            let parsed = self.dependency(&name, dependency)?;
+            dependencies.insert(name, parsed);
+        }
         let toolchain = raw.toolchain.unwrap_or_default();
         let constraints = self.constraints(toolchain.version)?;
 
@@ -953,11 +996,145 @@ impl Check<'_> {
             profile_build,
             profiles,
             bins,
+            dependencies,
             lib,
             test,
             fmt,
             lint,
         })
+    }
+
+    /// One entry of `[dependencies]` (`docs/en/specs/dependencies.md`,
+    /// "Writing `[dependencies]`"): exactly one source, at most one of
+    /// `tag`/`rev`/`branch` and only with `git`; stage-2 keys, a version
+    /// alone, and the sources of later steps refused as not yet available.
+    fn dependency(&mut self, name: &str, raw: toml::Value) -> Result<Dependency, ConfigError> {
+        let prefix = format!("dependencies.{}", key(name));
+        let table = match raw {
+            toml::Value::String(_) => {
+                return Err(self.not_yet(&prefix, "a dependency named by its version alone"));
+            }
+            toml::Value::Table(table) => {
+                // A key cuno does not know is reported as everywhere else,
+                // since a mistyped `tag` would otherwise pick the default
+                // branch without a word.
+                const KNOWN: &[&str] = &[
+                    "git",
+                    "tag",
+                    "rev",
+                    "branch",
+                    "url",
+                    "path",
+                    "version",
+                    "link",
+                    "features",
+                    "system",
+                    "default-features",
+                    "optional",
+                    "package",
+                ];
+                for field in table.keys().filter(|k| !KNOWN.contains(&k.as_str())) {
+                    self.unknown.push(format!("{prefix}.{}", key(field)));
+                }
+                RawDependencyTable::deserialize(toml::Value::Table(table)).map_err(|e| {
+                    self.error(
+                        &prefix,
+                        format!("`{prefix}` in {}: {e}", self.doc.file.display()),
+                    )
+                })?
+            }
+            _ => {
+                return Err(self.error(
+                    &prefix,
+                    format!(
+                        "`{prefix}` in {} is neither a table nor a version",
+                        self.doc.file.display()
+                    ),
+                ));
+            }
+        };
+        for (field, value) in [
+            ("link", &table.link),
+            ("features", &table.features),
+            ("system", &table.system),
+            ("default-features", &table.default_features),
+            ("optional", &table.optional),
+            ("package", &table.package),
+        ] {
+            if value.is_some() {
+                let path = format!("{prefix}.{field}");
+                return Err(self.not_yet(&path, &format!("`{field}` in a dependency")));
+            }
+        }
+        let sources = [
+            table.git.is_some(),
+            table.url.is_some(),
+            table.path.is_some(),
+        ];
+        match sources.iter().filter(|&&s| s).count() {
+            0 if table.version.is_some() => {
+                return Err(self.not_yet(&prefix, "a dependency named by its version alone"));
+            }
+            0 => {
+                return Err(self.doc.error(
+                    &prefix,
+                    format!("`{prefix}` in {} names no source", self.doc.file.display()),
+                    Some("write one of `git`, `url` and `path`".to_owned()),
+                ));
+            }
+            1 => {}
+            _ => {
+                return Err(self.doc.error(
+                    &prefix,
+                    format!(
+                        "`{prefix}` in {} names more than one source",
+                        self.doc.file.display()
+                    ),
+                    Some("write only one of `git`, `url` and `path`".to_owned()),
+                ));
+            }
+        }
+        let picks = [&table.tag, &table.rev, &table.branch]
+            .iter()
+            .filter(|p| p.is_some())
+            .count();
+        if picks > 1 || (picks == 1 && table.git.is_none()) {
+            return Err(self.doc.error(
+                &prefix,
+                format!(
+                    "`{prefix}` in {} gives `tag`, `rev` or `branch` {}",
+                    self.doc.file.display(),
+                    if picks > 1 {
+                        "more than once"
+                    } else {
+                        "without `git`"
+                    }
+                ),
+                Some("write at most one of `tag`, `rev` and `branch`, with `git`".to_owned()),
+            ));
+        }
+        let version = table
+            .version
+            .map(|text| {
+                semver::VersionReq::parse(&text).map_err(|e| {
+                    self.error(
+                        &format!("{prefix}.version"),
+                        format!(
+                            "`{prefix}.version` \"{text}\" in {} is not a version requirement: {e}",
+                            self.doc.file.display()
+                        ),
+                    )
+                })
+            })
+            .transpose()?;
+        let source = if let Some(path) = &table.path {
+            DependencySource::Path(self.path(&format!("{prefix}.path"), path)?)
+        } else if table.git.is_some() {
+            return Err(self.not_yet(&format!("{prefix}.git"), "a dependency from Git"));
+        } else {
+            return Err(self.not_yet(&format!("{prefix}.url"), "a dependency from a URL"));
+        };
+        Ok(Dependency { source, version })
     }
 
     fn lib(&mut self, raw: RawLib) -> Result<Lib, ConfigError> {
@@ -1426,6 +1603,36 @@ mod tests {
         assert_eq!(package.api_macro(), "MY_LIB_2_API");
     }
 
+    /// A `path` dependency is read relative to the `Cuno.toml` that names
+    /// it, with its `version` condition; a key cuno does not know in a
+    /// dependency is warned about, not dropped.
+    ///
+    /// Mutation: leave the path as written, drop the version, or ignore an
+    /// unknown key; this test fails.
+    #[test]
+    fn a_path_dependency_is_read() {
+        let loaded = read(&with(
+            "[dependencies]\nfmt = { path = \"../fmt\", version = \"1.2\", tga = \"x\" }\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            loaded.value.dependencies.get("fmt"),
+            Some(&Dependency {
+                source: DependencySource::Path(root().join("../fmt")),
+                version: Some(semver::VersionReq::parse("1.2").unwrap()),
+            })
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("unknown key `dependencies.fmt.tga`")),
+            "{:?}",
+            loaded.warnings
+        );
+        assert!(read(MINIMAL).unwrap().value.dependencies.is_empty());
+    }
+
     /// `MINIMAL` and then `rest`.
     fn with(rest: &str) -> String {
         format!("{MINIMAL}{rest}")
@@ -1765,8 +1972,58 @@ indent-width = 2
             ),
             (
                 "[dependencies]\nfmt = \"10\"\n",
-                4,
-                "`[dependencies]` is not available yet",
+                5,
+                "a dependency named by its version alone is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { version = \"10\" }\n",
+                5,
+                "a dependency named by its version alone is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { tag = \"v1\" }\n",
+                5,
+                "`dependencies.fmt` in Cuno.toml names no source",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", url = \"http://x/a.zip\" }\n",
+                5,
+                "names more than one source",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", tag = \"v1\" }\n",
+                5,
+                "gives `tag`, `rev` or `branch` without `git`",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\", tag = \"v1\", rev = \"abc\" }\n",
+                5,
+                "gives `tag`, `rev` or `branch` more than once",
+            ),
+            (
+                "[dependencies]\nfmt = { git = \"https://x/f.git\" }\n",
+                5,
+                "a dependency from Git is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"https://x/f.zip\" }\n",
+                5,
+                "a dependency from a URL is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", link = \"dynamic\" }\n",
+                5,
+                "`link` in a dependency is not available yet",
+            ),
+            (
+                "[dependencies]\nfmt = { path = \"a\", version = \"one\" }\n",
+                5,
+                "is not a version requirement",
+            ),
+            (
+                "[dependencies]\nfmt = 3\n",
+                5,
+                "is neither a table nor a version",
             ),
             (
                 "[[build.rule]]\nx = 1\n",

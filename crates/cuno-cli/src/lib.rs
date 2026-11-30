@@ -500,6 +500,27 @@ fn resolve_settings(inputs: Inputs<'_>, shell: &mut Shell) -> Result<Settings, C
     Ok(loaded.value)
 }
 
+/// `resolved` with the project's dependencies resolved
+/// (`docs/en/specs/dependencies.md`, "Resolution"), and their warnings
+/// printed: for the commands that build or analyse the package, which see
+/// the same dependencies.
+fn with_dependencies(
+    resolved: Result<Settings, ConfigError>,
+    host: cuno_toolchain::HostOs,
+    cwd: &Path,
+    shell: &mut Shell,
+) -> Result<Settings, ConfigError> {
+    let mut settings = resolved?;
+    if let Some(package) = settings.project.take() {
+        let loaded = cuno_deps::resolve(package, host.name_case(), cwd)?;
+        for warning in &loaded.warnings {
+            shell.warning(warning);
+        }
+        settings.project = Some(loaded.value);
+    }
+    Ok(settings)
+}
+
 /// `cuno new`'s settings: the user's `[term]` alone, applied to `shell`,
 /// since the project around the new package is not its own
 /// (`docs/en/specs/commands.md`, "Available for all commands").
@@ -695,6 +716,7 @@ fn dispatch(
             if target.is_some() {
                 return Err(Box::new(build::CommandError::TargetNotSupported));
             }
+            let resolved = with_dependencies(resolved, given.host, &cwd, shell);
             return lint::lint(fix, resolved, env, &cwd, given.host, given.temp, shell);
         }
         Some(Command::Doctor { compiler }) => {
@@ -712,6 +734,7 @@ fn dispatch(
                 },
                 shell,
             );
+            let resolved = with_dependencies(resolved, given.host, &cwd, shell);
             let problems =
                 doctor::doctor(compiler, resolved, env, &cwd, given.host, given.temp, shell);
             return Ok(if problems == 0 { 0 } else { 1 });
@@ -785,6 +808,7 @@ fn dispatch(
         },
         shell,
     );
+    let resolved = with_dependencies(resolved, given.host, &cwd, shell);
     build::build(
         goal,
         opts.into(),

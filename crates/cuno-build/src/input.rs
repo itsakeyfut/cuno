@@ -131,6 +131,26 @@ pub fn compile_settings(
             .push(format!("{}={value}", manifest.package.api_macro()));
     }
     let public_headers = lib.map(|lib| &lib.public_headers[..]).unwrap_or_default();
+    // What a dependent receives from every package it depends on, directly
+    // or not: the public headers, never `src/`, and the macro it imports
+    // through (`docs/en/specs/dependencies.md`, "Building together with
+    // dependencies").
+    let dependencies = package.map(|p| p.all_dependencies()).unwrap_or_default();
+    let mut dependency_headers = Vec::new();
+    for dependency in &dependencies {
+        let Some(lib) = &dependency.manifest.lib else {
+            continue;
+        };
+        let value = match lib.kind {
+            LibKind::Shared => "__declspec(dllimport)",
+            LibKind::Static | LibKind::HeaderOnly => "",
+        };
+        build.defines.push(format!(
+            "{}={value}",
+            dependency.manifest.package.api_macro()
+        ));
+        dependency_headers.extend(lib.public_headers.iter().cloned());
+    }
     CompileSettings {
         kind,
         lang,
@@ -141,6 +161,7 @@ pub fn compile_settings(
             .map(|r| r.join(crate::sources::SRC_DIR))
             .into_iter()
             .chain(public_headers.iter().cloned())
+            .chain(dependency_headers)
             .chain([bundled.to_owned()])
             .collect(),
         test,

@@ -55,20 +55,47 @@ pub struct ResolvedPackage {
     pub project: Project,
     /// Its `Cuno.toml`.
     pub manifest: Manifest,
+    /// The packages it depends on directly, each resolved with its own
+    /// (`docs/en/specs/dependencies.md`, "Resolution"); empty until
+    /// `cuno-deps` resolves them.
+    pub dependencies: Vec<std::sync::Arc<ResolvedPackage>>,
 }
 
 impl ResolvedPackage {
-    /// The package at `root` whose `Cuno.toml` is `manifest`.
+    /// The package at `root` whose `Cuno.toml` is `manifest`, with no
+    /// dependencies resolved.
     pub fn new(root: impl Into<PathBuf>, manifest: Manifest) -> ResolvedPackage {
         ResolvedPackage {
             project: Project { root: root.into() },
             manifest,
+            dependencies: Vec::new(),
         }
     }
 
     /// The package root.
     pub fn root(&self) -> &Path {
         &self.project.root
+    }
+
+    /// Every package this one depends on, directly or not, each once, in
+    /// build order: a package after every package it depends on. The
+    /// resolution has refused cycles and two packages of one name.
+    pub fn all_dependencies(&self) -> Vec<&ResolvedPackage> {
+        fn visit<'a>(package: &'a ResolvedPackage, out: &mut Vec<&'a ResolvedPackage>) {
+            for dependency in &package.dependencies {
+                if out
+                    .iter()
+                    .any(|p| p.manifest.package.name == dependency.manifest.package.name)
+                {
+                    continue;
+                }
+                visit(dependency, out);
+                out.push(dependency);
+            }
+        }
+        let mut out = Vec::new();
+        visit(self, &mut out);
+        out
     }
 }
 
@@ -370,7 +397,11 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .and_then(|c| c.verbose)
             .or(user.verbose)
             .unwrap_or(false),
-        project: project.map(|(project, manifest, _)| ResolvedPackage { project, manifest }),
+        project: project.map(|(project, manifest, _)| ResolvedPackage {
+            project,
+            manifest,
+            dependencies: Vec::new(),
+        }),
     };
     Ok(Loaded {
         value: settings,

@@ -229,6 +229,12 @@ pub struct Plan<'a> {
     /// Whether cuno colors its output, and so asks Clang to color its
     /// diagnostics.
     pub color: bool,
+    /// The library files of the packages this one depends on (a static
+    /// library, or a DLL's import library), in link order, which every link
+    /// takes after its own objects (`docs/en/specs/dependencies.md`,
+    /// "Building together with dependencies"). The steps that make them are
+    /// another plan's; the caller makes the links wait for them.
+    pub linked: &'a [PathBuf],
 }
 
 /// Plans a build of `p.products`. For the programs: one compile per source
@@ -464,6 +470,13 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         ..p.link.0.clone()
     };
     let objects: Vec<PathBuf> = body.iter().map(|&i| from_root(&steps[i].output)).collect();
+    let with_linked = |objects: &[PathBuf]| -> Vec<PathBuf> {
+        objects
+            .iter()
+            .cloned()
+            .chain(p.linked.iter().map(|l| from_root(l)))
+            .collect()
+    };
     match library {
         None => {}
         Some(Library::Static(name)) => {
@@ -515,7 +528,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                     import,
                 },
                 program: p.kind.link_driver(p.program, cxx),
-                args: link_args(&input, &objects, &from_root(&dll)),
+                args: link_args(&input, &with_linked(&objects), &from_root(&dll)),
                 output: dll,
                 after: body.clone(),
                 echo: None,
@@ -552,7 +565,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         steps.push(Step {
             kind: StepKind::Link { bin: name },
             program: p.kind.link_driver(p.program, cxx),
-            args: link_args(&input, &objects, &from_root(&exe)),
+            args: link_args(&input, &with_linked(&objects), &from_root(&exe)),
             output: exe,
             after,
             echo: None,
@@ -745,6 +758,7 @@ mod tests {
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
+            linked: &[],
         })
     }
 
@@ -1161,6 +1175,7 @@ mod tests {
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
+                linked: &[],
             });
             let args: Vec<String> = g
                 .steps
@@ -1266,6 +1281,7 @@ mod tests {
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
+                linked: &[],
             });
             let last = g.steps.last().unwrap();
             for step in &g.steps {
@@ -1350,6 +1366,7 @@ mod tests {
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
+            linked: &[],
         });
         let (first, last) = (&g.steps[0], g.steps.last().unwrap());
         assert_eq!(
@@ -1408,6 +1425,7 @@ mod tests {
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color,
+                linked: &[],
             })
         };
         let flags = ["-fcolor-diagnostics", "-fansi-escape-codes"].map(OsString::from);
@@ -1534,6 +1552,7 @@ mod tests {
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
+            linked: &[],
         })
     }
 

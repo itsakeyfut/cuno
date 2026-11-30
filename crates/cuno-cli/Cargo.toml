@@ -14,6 +14,7 @@ publish.workspace = true
 clap.workspace = true
 cuno-build.workspace = true
 cuno-core.workspace = true
+cuno-deps.workspace = true
 cuno-manifest.workspace = true
 cuno-fetch.workspace = true
 cuno-self.workspace = true

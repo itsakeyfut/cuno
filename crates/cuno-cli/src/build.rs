@@ -175,9 +175,18 @@ pub fn build(
         // Beside the test build's own output, so `cuno clean` removes
         // whatever an interrupted run leaves; each run makes a directory of
         // its own there (`build.md`, "Output directory").
-        let scratch = cuno_build::layout::Layout::new(&settings.target_dir, profile, root, host)
-            .for_tests()
-            .test_dir();
+        let layout = cuno_build::layout::Layout::new(&settings.target_dir, profile, root, host);
+        let scratch = layout.for_tests().test_dir();
+        // The DLLs of shared dependencies sit beside the program's
+        // executables, not the tests'; the tests find them on `PATH`
+        // (`docs/en/specs/dependencies.md`, "Building together with
+        // dependencies").
+        let mut path = std::ffi::OsString::from(layout.profile_dir());
+        if let Some(rest) = env.get("PATH") {
+            path.push(";");
+            path.push(rest);
+        }
+        let test_env = env.with("PATH", path);
         let summary = cuno_test::run(
             &cuno_test::TestRun {
                 executables: &executables,
@@ -186,8 +195,9 @@ pub fn build(
                 jobs,
                 root,
                 cwd,
-                // The environment cuno was given, as `cuno run` passes it.
-                env,
+                // The environment cuno was given, as `cuno run` passes it,
+                // with the DLLs' directory on `PATH`.
+                env: &test_env,
                 scratch: &scratch,
                 case: host.name_case(),
                 launcher: &cuno_test::SystemLauncher,
