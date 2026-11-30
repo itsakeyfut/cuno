@@ -795,11 +795,14 @@ pub const TEST_SCRATCH_COMMAND: &str = "test";
 /// writes a result file name one digit longer than the check measured.
 const MOST_TESTS: usize = 99_999;
 
-/// The longest path over 259 characters (UTF-16 units) among `outputs`,
-/// the records kept beside each and a test run's longest `scratch` file, the most Windows holds whatever
-/// `LongPathsEnabled` says (`build.md`, "Output directory"); `None` when
-/// everything fits. A directory's own limit, 247, needs no check: each
-/// record is at least 14 characters longer than its directory.
+/// The longest path among `outputs`, the records kept beside each and a
+/// test run's longest `scratch` file that is over 259 characters (UTF-16
+/// units), the most Windows holds whatever `LongPathsEnabled` says
+/// (`build.md`, "Output directory"); `None` when everything fits. A
+/// directory's own limit, 247, needs no check: a record is its output's
+/// name with 12 characters added, so with the separator and at least one
+/// character of the name it is at least 14 characters longer than its
+/// directory.
 fn too_long<'a>(
     outputs: impl IntoIterator<Item = &'a Path>,
     scratch: Option<PathBuf>,
