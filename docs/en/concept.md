@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/concept.md @ blob 9070d3a918d4787283b3f7e4af3e60f02475c92c -->
+<!-- translated-from: docs/ja/concept.md @ blob ac5a042755e96d573e0250451a1c48c59e5446de -->
 
 # cuno concept
 
@@ -80,6 +80,11 @@ Project configuration goes in `Cuno.toml`. Instead of a dedicated language like 
 Right after `cuno new`, everything works without writing a single line of configuration. At the same time, cuno never enforces a directory layout or coding rules.
 Whether you keep `include/` separate, put headers alongside sources in `src/`, or split them into `Public/` / `Private/` in the Unreal Engine style, `Cuno.toml` can accommodate any convention.
 
+cuno helps a new project and an existing one in different directions.
+
+- **A new project gets strong defaults.** With nothing written, a tidy layout, a formatting style, static analysis and tests are in effect from the start, and the project is easy to develop as it is. A team that wants nobody to stray from the defaults can choose that in `Cuno.toml` (making static analysis findings errors, for instance). Enforcement is the team's choice, not something cuno imposes.
+- **An existing project keeps its layout.** It can move to cuno by writing `Cuno.toml` alone, without moving its directories or how its sources are laid out. cuno does not coexist with CMake, but it does not make a project rebuild its layout to leave CMake either.
+
 ### 4. cuno absorbs compiler differences
 
 Write `warnings-as-errors = true`, and MSVC receives `/WX` while GCC / Clang receive `-Werror`. Users do not need to remember compiler-specific flags. For cases this does not cover, an escape hatch for writing raw flags remains.
@@ -125,7 +130,7 @@ Keep the amount to learn small. New concepts are not required until they are nee
 ## What cuno does not do
 
 - **It does not aim to coexist with existing CMake projects.** cuno is a replacement for CMake.
-- **It does not enforce a directory layout or coding rules.** There are defaults, but you are not forced to follow them.
+- **It does not enforce a directory layout or coding rules.** There are defaults, but you are not forced to follow them. A team that wants them followed can choose that (principle 3).
 - **It does not become a general-purpose build system that can do anything.** It focuses on C/C++ development. For complex processing, Lua build scripts are provided as an escape hatch, but the aim is for most projects never to need them. The escape hatch, too, is never silently wrong, as principle 9 requires.
 
 ## How cuno differs from existing tools
