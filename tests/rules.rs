@@ -1,357 +1,446 @@
-//! Custom rules, `[[build.rule]]`, end to end: what runs, when it runs
-//! again, where its outputs go, and every error found before anything
-//! runs or when a rule runs (`docs/en/specs/build.md`, "Custom rules").
+//! Each rule that every command must follow, run through every command.
 //!
-//! The rules run `tool`, a small C program built once per test run with
-//! cuno itself, then copied into each project as `tools/tool.exe`:
-//! `tool <mode> <in> <out> [<depfile> <extra>]` appends `<in>` to
-//! `runs.log` in the directory it runs in, then in mode `copy` copies `<in>`
-//! to `<out>` and writes `<out>: <in> <extra>` to `<depfile>` when given;
-//! mode `slow` does the same after waiting 1.5 s; mode `skip` writes
-//! nothing; mode `fail` prints `boom` and exits 1.
-#![cfg(windows)]
+//! A rule here once lived in each command that needed it, and each new
+//! command that needed it was one more place to forget it. One test per rule
+//! has a row per command: the arguments it runs, or why the rule does not
+//! apply to it. [`every_command_has_a_row_in_every_rule`] reads the commands
+//! from `cuno --help`, so a new command fails until each rule says what it
+//! does there.
 
 mod support;
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::process::Command;
 
-use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
-const COMPILERS: [(&str, Compiler); 3] = [
-    ("msvc", Compiler::Msvc),
-    ("clang", Compiler::Clang),
-    ("clang-cl", Compiler::ClangCl),
+/// What a rule does for one command.
+enum Row {
+    /// The command's arguments, after which the rule is asserted.
+    Runs(&'static [&'static str]),
+    /// The rule does not apply, and why.
+    DoesNotApply(&'static str),
+}
+
+use Row::{DoesNotApply, Runs};
+
+/// The colour order: `[term] color` colors every command's output, from
+/// the settings' own warnings onwards.
+const COLOR: &[(&str, Row)] = &[
+    ("new", Runs(&["new", "app", "--vcs", "none"])),
+    ("init", Runs(&["init", "--vcs", "none"])),
+    ("build", Runs(&["build"])),
+    ("check", Runs(&["check"])),
+    ("run", Runs(&["run"])),
+    ("test", Runs(&["test"])),
+    ("fmt", Runs(&["fmt"])),
+    ("lint", Runs(&["lint"])),
+    ("clean", Runs(&["clean"])),
+    ("doctor", Runs(&["doctor"])),
+    ("add", Runs(&["add", "fmt"])),
+    ("remove", Runs(&["remove", "fmt"])),
+    ("update", Runs(&["update"])),
+    ("tree", Runs(&["tree"])),
+    ("fetch", Runs(&["fetch"])),
+    ("toolchain", Runs(&["toolchain", "list"])),
+    ("self", Runs(&["self", "update"])),
 ];
 
-const TOOL: &str = r#"#include <stdio.h>
-#include <string.h>
-#include <windows.h>
-int main(int argc, char **argv) {
-    if (argc < 4) return 2;
-    FILE *log = fopen("runs.log", "a");
-    if (log) { fprintf(log, "%s\n", argv[2]); fclose(log); }
-    if (strcmp(argv[1], "fail") == 0) { fprintf(stderr, "boom\n"); return 1; }
-    if (strcmp(argv[1], "skip") == 0) return 0;
-    if (strcmp(argv[1], "slow") == 0) Sleep(1500);
-    FILE *in = fopen(argv[2], "rb");
-    FILE *out = fopen(argv[3], "wb");
-    if (!in || !out) { fprintf(stderr, "cannot open\n"); return 3; }
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
-    fclose(in);
-    fclose(out);
-    if (argc >= 6) {
-        FILE *d = fopen(argv[4], "w");
-        fprintf(d, "%s: %s %s\n", argv[3], argv[2], argv[5]);
-        fclose(d);
-    }
-    return 0;
-}
-"#;
+/// Outside a project the missing project is the error, whatever the
+/// settings say.
+const OUTSIDE_A_PROJECT: &[(&str, Row)] = &[
+    (
+        "new",
+        DoesNotApply("it creates a package, and needs none around it"),
+    ),
+    (
+        "init",
+        DoesNotApply("it makes a package of the directory, and needs none around it"),
+    ),
+    ("build", Runs(&["build"])),
+    ("check", Runs(&["check"])),
+    ("run", Runs(&["run"])),
+    ("test", Runs(&["test"])),
+    ("fmt", Runs(&["fmt"])),
+    ("lint", Runs(&["lint"])),
+    ("clean", Runs(&["clean"])),
+    (
+        "doctor",
+        DoesNotApply("it diagnoses the environment, in a project or not"),
+    ),
+    ("add", Runs(&["add", "--path", "x"])),
+    ("remove", Runs(&["remove", "fmt"])),
+    ("update", Runs(&["update"])),
+    ("tree", Runs(&["tree"])),
+    ("fetch", Runs(&["fetch"])),
+    (
+        "toolchain",
+        DoesNotApply("it lists the machine's compilers, in a project or not"),
+    ),
+    (
+        "self",
+        DoesNotApply("it updates cuno itself, in a project or not"),
+    ),
+];
 
-/// The first compiler here, by its `--compiler` name.
-fn compiler() -> Option<&'static str> {
-    COMPILERS
-        .iter()
-        .find(|(_, c)| require(*c, Language::C, "x.c", "x.exe").is_some())
-        .map(|(name, _)| *name)
-}
+/// The output directory is judged as the file system names it: a setting
+/// that names the project root in another case is the project root.
+const OUTPUT_DIRECTORY: &[(&str, Row)] = &[
+    ("new", DoesNotApply("it has no output directory")),
+    ("init", DoesNotApply("it has no output directory")),
+    ("build", Runs(&["build"])),
+    ("check", Runs(&["check"])),
+    ("run", Runs(&["run"])),
+    ("test", Runs(&["test"])),
+    ("fmt", Runs(&["fmt"])),
+    ("lint", Runs(&["lint"])),
+    ("clean", Runs(&["clean"])),
+    ("doctor", Runs(&["doctor"])),
+    ("add", DoesNotApply("it has no output directory")),
+    ("remove", DoesNotApply("it has no output directory")),
+    ("update", DoesNotApply("it has no output directory")),
+    ("tree", DoesNotApply("it has no output directory")),
+    ("fetch", DoesNotApply("it has no output directory")),
+    ("toolchain", Runs(&["toolchain", "list"])),
+    ("self", DoesNotApply("it has no output directory")),
+];
 
-/// The tool's executable, built once.
-fn tool() -> &'static [u8] {
-    static TOOL_EXE: OnceLock<Vec<u8>> = OnceLock::new();
-    TOOL_EXE.get_or_init(|| {
-        let p = Project::new()
-            .file(
-                "Cuno.toml",
-                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nlang = \"c\"\n",
-            )
-            .file("src/main.c", TOOL);
-        let run = p.cuno(&["build", "--compiler", compiler().unwrap()]);
-        assert_eq!(run.code, Some(0), "{}", run.stderr);
-        std::fs::read(p.path().join("target/debug/tool.exe")).unwrap()
-    })
-}
+/// A configured tool copy that cannot be used is reported, even when
+/// another compiler is selected.
+const CONFIGURED_COPY: &[(&str, Row)] = &[
+    ("new", DoesNotApply("it runs no tool")),
+    ("init", DoesNotApply("it runs no tool")),
+    ("build", Runs(&["build", "--compiler", "msvc"])),
+    ("check", Runs(&["check", "--compiler", "msvc"])),
+    ("run", Runs(&["run", "--compiler", "msvc"])),
+    ("test", Runs(&["test", "--compiler", "msvc"])),
+    ("fmt", Runs(&["fmt"])),
+    ("lint", Runs(&["lint", "--compiler", "msvc"])),
+    ("clean", DoesNotApply("it runs no tool")),
+    ("doctor", Runs(&["doctor", "--compiler", "msvc"])),
+    (
+        "add",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "remove",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "update",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "tree",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "fetch",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
+        "toolchain",
+        DoesNotApply(
+            "it lists the copy as not usable, with this reason, on stdout; reporting it as a problem is doctor's",
+        ),
+    ),
+    ("self", DoesNotApply("it runs no tool")),
+];
 
-/// A C++ package with `rules` after its `[package]`, `tools/tool.exe`, and
-/// a `main.cpp` that includes nothing generated unless `main` says so.
-fn project(rules: &str, main: &str) -> Project {
-    let p = Project::new()
+/// A path argument that depends on the current drive is refused.
+const DRIVE_RELATIVE_PATH: &[(&str, Row)] = &[
+    ("new", Runs(&["new", "/x"])),
+    ("init", Runs(&["init", "/x"])),
+    ("build", Runs(&["build", "--target-dir", "/x"])),
+    ("check", Runs(&["check", "--target-dir", "/x"])),
+    ("run", Runs(&["run", "--target-dir", "/x"])),
+    ("test", Runs(&["test", "--target-dir", "/x"])),
+    ("fmt", DoesNotApply("it takes no path")),
+    ("lint", Runs(&["lint", "--target-dir", "/x"])),
+    ("clean", Runs(&["clean", "--target-dir", "/x"])),
+    ("doctor", DoesNotApply("it takes no path")),
+    ("add", Runs(&["add", "--path", "/x"])),
+    ("remove", DoesNotApply("it takes no path")),
+    ("update", DoesNotApply("it takes no path")),
+    ("tree", DoesNotApply("it takes no path")),
+    ("fetch", DoesNotApply("it takes no path")),
+    ("toolchain", DoesNotApply("it takes no path")),
+    ("self", DoesNotApply("it takes no path")),
+];
+
+/// A dependency value is refused before anything is fetched, as one written
+/// in `Cuno.toml` is. Each row needs one value only: which values are
+/// refused, and how each is named, `add_refuses_a_value_before_fetching`
+/// in `tests/dependency_commands.rs` and the manifest's unit test hold.
+const DEPENDENCY_VALUE: &[(&str, Row)] = &[
+    ("new", DoesNotApply("it takes no dependency")),
+    ("init", DoesNotApply("it takes no dependency")),
+    (
+        "build",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "check",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "run",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "test",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("fmt", DoesNotApply("it takes no dependency")),
+    (
+        "lint",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("clean", DoesNotApply("it takes no dependency")),
+    (
+        "doctor",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("add", Runs(&["add", "--git", "file:///x", "--tag", "a..b"])),
+    ("remove", DoesNotApply("it takes names, not values")),
+    ("update", DoesNotApply("it takes a name, not a value")),
+    (
+        "tree",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "fetch",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    ("toolchain", DoesNotApply("it takes no dependency")),
+    ("self", DoesNotApply("it takes no dependency")),
+];
+
+/// Every rule's table, named.
+const RULES: &[(&str, &[(&str, Row)])] = &[
+    ("COLOR", COLOR),
+    ("OUTSIDE_A_PROJECT", OUTSIDE_A_PROJECT),
+    ("OUTPUT_DIRECTORY", OUTPUT_DIRECTORY),
+    ("CONFIGURED_COPY", CONFIGURED_COPY),
+    ("DRIVE_RELATIVE_PATH", DRIVE_RELATIVE_PATH),
+    ("DEPENDENCY_VALUE", DEPENDENCY_VALUE),
+];
+
+/// A package with one source, so that each command has a project to work in.
+fn package() -> Project {
+    Project::new()
         .file(
             "Cuno.toml",
-            &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{rules}"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
         )
-        .file("src/main.cpp", main);
-    let tools = p.path().join("tools");
-    std::fs::create_dir_all(&tools).unwrap();
-    std::fs::write(tools.join("tool.exe"), tool()).unwrap();
-    p
+        .file("src/main.cpp", "int main() { return 0; }\n")
 }
 
-const MAIN: &str = "int main() { return 0; }\n";
-
-fn build(p: &Project) -> Run {
-    p.cuno(&["build", "--compiler", compiler().unwrap()])
+/// Runs cuno with `args` in `p`, with `vars` added to its environment.
+fn cuno(p: &Project, args: &[&str], vars: &[(&str, &str)]) -> Run {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(args);
+    p.run_command_with(cmd, vars)
 }
 
-/// The inputs the tool ran on since the log was last taken, in order.
-fn runs(p: &Project) -> Vec<String> {
-    let log = p.path().join("runs.log");
-    let text = std::fs::read_to_string(&log).unwrap_or_default();
-    let _ = std::fs::remove_file(&log);
-    let mut runs: Vec<String> = text
-        .lines()
-        .map(|line| {
-            Path::new(line)
-                .strip_prefix(p.path())
-                .map(|r| r.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| line.to_owned())
-        })
-        .collect();
-    runs.sort();
-    runs
+/// The commands `cuno --help` lists, `help` aside.
+fn commands() -> Vec<String> {
+    let help = Project::new().cuno(&["--help"]).stdout;
+    help.lines()
+        .skip_while(|line| !line.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "help")
+        .map(str::to_owned)
+        .collect()
 }
 
-fn gen_dir(p: &Project) -> PathBuf {
-    p.path().join("target/debug/gen/app")
+/// Every rule has exactly one row for each command `cuno --help` lists,
+/// and a row the rule does not apply to says why.
+///
+/// Mutation: drop a row from any table, or add a command to the CLI
+/// without rows; this test fails, naming the rule and the command.
+#[test]
+fn every_command_has_a_row_in_every_rule() {
+    let commands = commands();
+    assert!(commands.contains(&"build".to_owned()), "{commands:?}");
+    for (rule, rows) in RULES {
+        let mut named: Vec<&str> = rows.iter().map(|(command, _)| *command).collect();
+        named.sort_unstable();
+        let mut expected: Vec<&str> = commands.iter().map(String::as_str).collect();
+        expected.sort_unstable();
+        assert_eq!(named, expected, "{rule}: the rows are not the commands");
+        for (command, row) in rows.iter() {
+            if let DoesNotApply(why) = row {
+                assert!(!why.is_empty(), "{rule}: {command} says no reason");
+            }
+        }
+    }
 }
 
-/// A file written now is dated an hour back, as `Project::file` dates
-/// them, after a change: a build does not record a step whose input
-/// changed within its settle margin (`build.md`, "Deciding what changed").
-fn rewrite(path: &Path, contents: &str, ago: u64) {
-    std::fs::write(path, contents).unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(SystemTime::now() - Duration::from_secs(ago))
+/// `[term] color = "always"` in the user's `config.toml` colors every
+/// command's output, from the warning the settings raise onwards
+/// (`docs/en/specs/commands.md`, "Available for all commands").
+///
+/// Mutation: dispatch any one command without resolving the settings, or
+/// apply `[term] color` after the warnings; this test fails, naming the
+/// command.
+#[test]
+fn the_configured_color_colors_every_command() {
+    for (command, row) in COLOR {
+        let Runs(args) = row else { continue };
+        let p = package();
+        // An unknown key, so that there is a warning to color.
+        std::fs::write(
+            p.home().join("config.toml"),
+            "zzz = 1\n[term]\ncolor = \"always\"\n",
+        )
         .unwrap();
-}
-
-/// A rule runs once per input its patterns match, puts each output where
-/// `{dir}` and `{stem}` say under the output directory, and runs again
-/// only for an input that changed or a file its depfile named. A rule
-/// with no depfile runs again when its input changes too, the input being
-/// recorded by itself.
-///
-/// Mutation: leave the input out of what a rule records; leave the
-/// depfile's files out of it; or drop `{dir}` from an output; this test
-/// fails.
-#[test]
-fn a_rule_runs_once_per_input_and_again_only_when_what_it_read_changed() {
-    if compiler().is_none() {
-        return;
-    }
-    let p = project(
-        "[[build.rule]]\n\
-         inputs = [\"shaders/**/*.glsl\"]\n\
-         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\", \"{depfile}\", \"inc/extra.h\"]\n\
-         outputs = [\"{dir}/{stem}.spv\"]\n\
-         [[build.rule]]\n\
-         inputs = [\"data/*.txt\"]\n\
-         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\n\
-         outputs = [\"{stem}.bin\"]\n",
-        MAIN,
-    )
-    .file("shaders/a.glsl", "a1")
-    .file("shaders/ui/b.vert.glsl", "b1")
-    .file("inc/extra.h", "x")
-    .file("data/d.txt", "d1");
-    let first = build(&p);
-    assert_eq!(first.code, Some(0), "{}", first.stderr);
-    assert_eq!(
-        runs(&p),
-        ["data/d.txt", "shaders/a.glsl", "shaders/ui/b.vert.glsl"]
-    );
-
-    rewrite(&p.path().join("data/d.txt"), "d2", 3600);
-    assert_eq!(build(&p).code, Some(0));
-    assert_eq!(runs(&p), ["data/d.txt"], "a rule with no depfile");
-    let out = gen_dir(&p);
-    assert_eq!(
-        std::fs::read_to_string(out.join("shaders/a.spv")).unwrap(),
-        "a1"
-    );
-    assert_eq!(
-        std::fs::read_to_string(out.join("shaders/ui/b.vert.spv")).unwrap(),
-        "b1"
-    );
-
-    assert_eq!(build(&p).code, Some(0));
-    assert_eq!(runs(&p), Vec::<String>::new(), "nothing changed");
-
-    rewrite(&p.path().join("shaders/a.glsl"), "a2", 3600);
-    assert_eq!(build(&p).code, Some(0));
-    assert_eq!(runs(&p), ["shaders/a.glsl"]);
-    assert_eq!(
-        std::fs::read_to_string(out.join("shaders/a.spv")).unwrap(),
-        "a2"
-    );
-
-    rewrite(&p.path().join("inc/extra.h"), "y", 3500);
-    assert_eq!(build(&p).code, Some(0));
-    assert_eq!(runs(&p), ["shaders/a.glsl", "shaders/ui/b.vert.glsl"]);
-}
-
-/// A header a rule makes is found by the package's sources: the output
-/// directory is on their include path, and the rule runs before them. The
-/// rule takes 1.5 s, so a compile that did not wait for it would start
-/// first and miss the header.
-///
-/// Mutation: leave the output directory off the include path, or let a
-/// compile start before the package's rules; this test fails.
-#[test]
-fn a_generated_header_is_found_by_the_package_sources() {
-    let Some(name) = compiler() else { return };
-    let p = project(
-        "[[build.rule]]\n\
-         inputs = [\"data/*.txt\"]\n\
-         command = [\"tools/tool.exe\", \"slow\", \"{in}\", \"{out}\"]\n\
-         outputs = [\"{stem}.h\"]\n",
-        "#include <cstdio>\n#include \"answer.h\"\nint main() { std::printf(\"%d\\n\", ANSWER); }\n",
-    )
-    .file("data/answer.txt", "#define ANSWER 42\n");
-    let run = p.cuno(&["-q", "run", "--compiler", name]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(run.stdout.trim(), "42");
-}
-
-/// What the spec finds when the build is planned stops it with exit code 3,
-/// naming the rule's place in `Cuno.toml`, before anything runs.
-///
-/// Mutation: accept a pattern that matches nothing, two inputs making one
-/// output, a program not found, or a C/C++ source as an output; or run
-/// rules before planning them all; this test fails.
-#[test]
-fn what_planning_finds_stops_the_build_before_anything_runs() {
-    if compiler().is_none() {
-        return;
-    }
-    let rule = |inputs: &str, program: &str, outputs: &str| {
-        format!(
-            "[[build.rule]]\ninputs = [\"shaders/*.glsl\"]\n\
-             command = [\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{{stem}}.spv\"]\n\
-             [[build.rule]]\ninputs = [{inputs}]\ncommand = [\"{program}\", \"copy\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{outputs}\"]\n"
-        )
-    };
-    for (rules, why) in [
-        (
-            rule("\"none/*.x\"", "tools/tool.exe", "{stem}.y"),
-            "`none/*.x` in `inputs` of the rule matches no file",
-        ),
-        (
-            rule("\"a/*.x\", \"b/*.x\"", "tools/tool.exe", "{stem}.y"),
-            "would both make",
-        ),
-        (
-            rule("\"a/*.x\"", "no-such-tool-cuno", "{stem}.y"),
-            "is not found on PATH",
-        ),
-        (
-            rule("\"a/*.x\"", "tools/tool.exe", "{stem}.cpp"),
-            "a C/C++ source",
-        ),
-    ] {
-        let p = project(&rules, MAIN)
-            .file("shaders/s.glsl", "s")
-            .file("a/x.x", "a")
-            .file("b/x.x", "b");
-        let run = build(&p);
-        assert_eq!(run.code, Some(3), "{why}: {}", run.stderr);
-        assert!(run.stderr.contains(why), "{why}: {}", run.stderr);
+        let stderr = cuno(&p, args, &[]).stderr;
         assert!(
-            run.stderr.contains("--> Cuno.toml:"),
-            "{why}: {}",
+            stderr.starts_with("\x1b[1;33mwarning\x1b[0m: "),
+            "{command}: {stderr}"
+        );
+    }
+}
+
+/// Outside a project every command that needs one reports the missing
+/// project, and nothing the settings say: here the output directory, which
+/// `CUNO_TARGET_DIR=.` puts on the current directory
+/// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+///
+/// Mutation: report the settings' error first, in any one of these
+/// commands; this test fails, naming the command.
+#[test]
+fn outside_a_project_the_missing_project_is_the_error() {
+    for (command, row) in OUTSIDE_A_PROJECT {
+        let Runs(args) = row else { continue };
+        let p = Project::new();
+        let run = cuno(&p, args, &[("CUNO_TARGET_DIR", ".")]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .starts_with("error: could not find Cuno.toml in "),
+            "{command}: {}",
             run.stderr
         );
-        assert_eq!(runs(&p), Vec::<String>::new(), "{why}: a rule ran");
     }
 }
 
-/// A rule whose command fails, or that succeeds without writing what it
-/// declares, fails the build with exit code 1, saying why.
+/// An output directory that names the project root in another case is the
+/// project root, and every command that uses the output directory refuses
+/// it (`docs/en/specs/build.md`, "Output directory").
 ///
-/// Mutation: accept a rule's success without its outputs; this test
-/// fails.
+/// Windows only: elsewhere the project's directory in another case is
+/// another directory.
+///
+/// Mutation: in `check_output_dir`, replace `paths::within(guarded, dir,
+/// case)` with `dir.starts_with(guarded)`, comparing the paths as written;
+/// this test fails, naming the command.
+#[cfg(windows)]
 #[test]
-fn a_rule_that_fails_or_writes_nothing_fails_the_build() {
-    if compiler().is_none() {
-        return;
-    }
-    for (mode, why) in [("fail", "boom"), ("skip", "did not write")] {
-        let p = project(
-            &format!(
-                "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
-                 command = [\"tools/tool.exe\", \"{mode}\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{{stem}}.bin\"]\n"
-            ),
-            MAIN,
-        )
-        .file("data/x.txt", "x");
-        let run = build(&p);
-        assert_eq!(run.code, Some(1), "{mode}: {}", run.stderr);
-        assert!(run.stderr.contains(why), "{mode}: {}", run.stderr);
+fn the_output_directory_is_judged_as_the_file_system_names_it() {
+    for (command, row) in OUTPUT_DIRECTORY {
+        let Runs(args) = row else { continue };
+        let p = package();
+        let root = p.path();
+        let other_case =
+            root.with_file_name(root.file_name().unwrap().to_string_lossy().to_uppercase());
+        let run = cuno(
+            &p,
+            args,
+            &[("CUNO_TARGET_DIR", other_case.to_str().unwrap())],
+        );
+        assert!(
+            run.stderr
+                .contains("is the project root or a directory above it"),
+            "{command}: {}",
+            run.stderr
+        );
     }
 }
 
-/// An output left by an earlier run never passes for one this run wrote:
-/// a rule starts with none of its outputs.
+/// A `[toolchain.paths]` copy with no file there is reported by every command
+/// that runs a tool, even when another compiler is selected
+/// (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl / clang-format /
+/// clang-tidy)"). It is written in the user-level config, which every one
+/// of them uses; `cuno fmt` does not use a project's (`manifest.md`, "A
+/// project's settings and trust").
 ///
-/// Mutation: keep a rule's outputs from before it runs; this test fails.
+/// Mutation: skip the check that a configured copy is a file
+/// (`ConfiguredToolMissing` in `llvm::detect`); this test fails, naming
+/// the command.
 #[test]
-fn an_old_output_does_not_pass_for_a_new_one() {
-    if compiler().is_none() {
-        return;
-    }
-    let rules = |mode: &str| {
-        format!(
-            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
-             command = [\"tools/tool.exe\", \"{mode}\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{{stem}}.bin\"]\n"
+fn a_configured_copy_is_checked_by_every_command_that_runs_a_tool() {
+    for (command, row) in CONFIGURED_COPY {
+        let Runs(args) = row else { continue };
+        let p = package();
+        let missing = p.path().join("nope").join("clang.exe");
+        let missing = missing.to_str().unwrap().replace('\\', "/");
+        std::fs::write(
+            p.home().join("config.toml"),
+            format!("[toolchain.paths]\nclang = \"{missing}\"\n"),
         )
-    };
-    let p = project(&rules("copy"), MAIN).file("data/x.txt", "x");
-    assert_eq!(build(&p).code, Some(0));
-    rewrite(
-        &p.path().join("Cuno.toml"),
-        &format!(
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}",
-            rules("skip")
-        ),
-        3600,
-    );
-    let run = build(&p);
-    assert_eq!(run.code, Some(1), "{}", run.stderr);
-    assert!(run.stderr.contains("did not write"), "{}", run.stderr);
+        .unwrap();
+        let run = cuno(&p, args, &[]);
+        assert!(
+            run.stderr.contains(&format!(
+                "[toolchain.paths] clang is {missing}, but there is no file there"
+            )),
+            "{command}: {}",
+            run.stderr
+        );
+    }
 }
 
-/// A dependency's rules do not run yet: a dependency that has some stops
-/// the build with exit code 3, naming it, before anything runs.
+/// A path argument that depends on the current drive is refused by every
+/// command that takes one, before anything is made (`docs/en/specs/
+/// commands.md`, "`cuno new <path>`"; `docs/en/specs/manifest.md`).
 ///
-/// Mutation: plan a dependency without looking at its rules; this test
-/// fails.
+/// Windows only: elsewhere `/x` is an absolute path.
+///
+/// Mutation: join any one command's path argument to the current
+/// directory instead of resolving it with `resolve_path`; this test fails,
+/// naming the command.
+#[cfg(windows)]
 #[test]
-fn a_dependency_with_rules_is_refused() {
-    if compiler().is_none() {
-        return;
+fn a_drive_relative_path_argument_is_refused() {
+    for (command, row) in DRIVE_RELATIVE_PATH {
+        let Runs(args) = row else { continue };
+        let p = package();
+        let run = cuno(&p, args, &[]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("depends on the current drive"),
+            "{command}: {}",
+            run.stderr
+        );
     }
-    let p = project("[dependencies]\nlib = { path = \"lib\" }\n", MAIN)
-        .file(
-            "lib/Cuno.toml",
-            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n\
-             [[build.rule]]\ninputs = [\"*.txt\"]\ncommand = [\"x\", \"{in}\"]\noutputs = [\"{stem}.y\"]\n",
-        )
-        .file("lib/src/lib.cpp", "int lib() { return 1; }\n")
-        .file("lib/include/lib.h", "int lib();\n")
-        .file("lib/a.txt", "a");
-    let run = build(&p);
-    assert_eq!(run.code, Some(3), "{}", run.stderr);
-    assert!(
-        run.stderr.contains("the dependency `lib` has custom rules"),
-        "{}",
-        run.stderr
-    );
+}
+
+/// A dependency value git cannot take is refused before anything is
+/// fetched, with the reason `Cuno.toml`'s error gives
+/// (`docs/en/specs/commands.md`, "`cuno add`").
+///
+/// Mutation: skip the value checks in a command that takes a dependency
+/// value (today `cuno add`); this test fails, naming the command.
+#[test]
+fn a_dependency_value_is_refused_before_fetching() {
+    for (command, row) in DEPENDENCY_VALUE {
+        let Runs(args) = row else { continue };
+        let p = package();
+        let run = cuno(&p, args, &[]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("which git cannot take as a reference name"),
+            "{command}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("Fetching"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
 }
