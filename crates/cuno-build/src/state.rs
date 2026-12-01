@@ -179,7 +179,7 @@ impl Records {
     /// (`docs/en/specs/build.md`, "Deciding what changed").
     pub fn save_output(&self, step: &Step, shown: &[u8]) {
         if !shown.is_empty() {
-            let _ = fs::write(output_path(&step.output), shown);
+            let _ = write_beside(&output_path(&step.output), shown);
         }
     }
 
@@ -300,13 +300,7 @@ impl Records {
             return Err(io::Error::other(why).into());
         }
         text.push_str(&format!("end {}\n", seen.len()));
-        let path = state_path(&step.output);
-        // Beside the record, so the rename stays in one directory, under a
-        // name of this process and this record's own: steps at once and
-        // builds at once never share one.
-        let n = PARTIALS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = path.parent().unwrap_or(Path::new(""));
-        write_new(&partial_name(dir, n), &path, &text)?;
+        write_beside(&state_path(&step.output), text.as_bytes())?;
         Ok(())
     }
 
@@ -522,16 +516,26 @@ pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
     })
 }
 
-/// Writes `text` to `partial`, made new, and renames it to `path`. What
+/// Writes `bytes` to `path`, a file kept beside an output, through a
+/// partial file beside it, so the rename stays in one directory, under a
+/// name of this process and this write's own: steps at once and builds at
+/// once never share one (`build.md`, "Output directory").
+fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let n = PARTIALS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = path.parent().unwrap_or(Path::new(""));
+    write_new(&partial_name(dir, n), path, bytes)
+}
+
+/// Writes `bytes` to `partial`, made new, and renames it to `path`. What
 /// is already at `partial` (what an earlier process with the same id left,
 /// or a link a crafted project put there) is removed first, and the file is
 /// only ever made new, so nothing is written through it; when it cannot be
 /// removed, nothing is written.
-fn write_new(partial: &Path, path: &Path, text: &str) -> io::Result<()> {
+fn write_new(partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let _ = fs::remove_file(partial);
     let file = fs::File::create_new(partial)?;
-    let written = io::Write::write_all(&mut { file }, text.as_bytes())
-        .and_then(|()| fs::rename(partial, path));
+    let written =
+        io::Write::write_all(&mut { file }, bytes).and_then(|()| fs::rename(partial, path));
     // Reached only once `create_new` made the file, so what is removed is
     // the file this write made, never one that was there.
     if written.is_err() {
@@ -557,7 +561,7 @@ fn partial_in(dir: &Path, process: u32, n: u64) -> PathBuf {
     dir.join(format!(".cuno-partial-{process}-{n}"))
 }
 
-/// How many partial files this process has made for records, which tells
+/// How many partial files this process has made, which tells
 /// them apart: steps run at once, and one process may keep several
 /// [`Records`].
 static PARTIALS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -962,10 +966,28 @@ mod tests {
         let partial = partial_name(root.path(), 0);
         fs::hard_link(&theirs, &partial).unwrap();
         let record = root.path().join("a.obj.cuno-state");
-        write_new(&partial, &record, "record").unwrap();
+        write_new(&partial, &record, b"record").unwrap();
         assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
         assert_eq!(fs::read_to_string(&record).unwrap(), "record");
         assert!(!partial.exists());
+    }
+
+    /// What a step printed is kept through a partial file too: a hard
+    /// link a project put at `<output>.cuno-output`, to a file outside the
+    /// project, is replaced rather than written through.
+    ///
+    /// Mutation: write `<output>.cuno-output` with `fs::write`; this test
+    /// fails.
+    #[test]
+    fn printed_output_is_not_written_through_a_link() {
+        let (case, records) = recorded();
+        let outside = tempfile::tempdir().unwrap();
+        let theirs = outside.path().join("theirs.txt");
+        fs::write(&theirs, "theirs").unwrap();
+        fs::hard_link(&theirs, output_path(&case.step.output)).unwrap();
+        records.save_output(&case.step, b"warning: x");
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(records.saved_output(&case.step), b"warning: x");
     }
 
     /// A write that fails, here because a directory stands at the
@@ -978,7 +1000,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let record = root.path().join("a.obj.cuno-state");
         fs::create_dir(&record).unwrap();
-        assert!(write_new(&partial_name(root.path(), 0), &record, "record").is_err());
+        assert!(write_new(&partial_name(root.path(), 0), &record, b"record").is_err());
         let names: Vec<_> = fs::read_dir(root.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
