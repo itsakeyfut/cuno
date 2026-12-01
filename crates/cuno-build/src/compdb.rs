@@ -21,7 +21,9 @@ pub const FILE: &str = "compile_commands.json";
 /// never sees half of it, and not at all when it would not change, so an
 /// editor watching it does not analyse everything again after every
 /// build. A write that fails leaves no partial file behind; the caller
-/// warns and the build goes on (`build.md`, "Output").
+/// warns and the build goes on (`build.md`, "Output"). The partial file is
+/// always made new: whatever is at its name (a link a project put there, to
+/// a file outside it) is removed first, never written through.
 pub fn write(root: &Path, graph: &Graph, context: ToolContext<'_>) -> io::Result<()> {
     let text =
         serde_json::to_string_pretty(&entries(root, graph, context)).map_err(io::Error::other)?;
@@ -30,7 +32,10 @@ pub fn write(root: &Path, graph: &Graph, context: ToolContext<'_>) -> io::Result
         return Ok(());
     }
     let partial = root.join(format!("{FILE}.partial"));
-    let written = std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, &path));
+    let _ = std::fs::remove_file(&partial);
+    let written = std::fs::File::create_new(&partial)
+        .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()))
+        .and_then(|()| std::fs::rename(&partial, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
@@ -309,6 +314,27 @@ mod tests {
             .unwrap();
         write(root.path(), &graph, clang()).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+    }
+
+    /// Whatever is at the partial file's name is replaced, not written
+    /// through: a hard link there to a file outside the project leaves that
+    /// file as it was.
+    ///
+    /// Mutation: write the partial file with `fs::write`, which opens what
+    /// is there; this test fails.
+    #[test]
+    fn the_partial_file_is_made_new() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let theirs = outside.path().join("theirs.txt");
+        std::fs::write(&theirs, "theirs").unwrap();
+        std::fs::hard_link(&theirs, root.path().join(format!("{FILE}.partial"))).unwrap();
+        let graph = Graph {
+            steps: vec![compile(CompilerKind::Clang, "src/main.cpp", &[])],
+        };
+        write(root.path(), &graph, clang()).unwrap();
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert!(root.path().join(FILE).is_file());
     }
 
     /// A write that fails leaves nothing behind beside the file.
