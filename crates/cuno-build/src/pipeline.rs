@@ -402,12 +402,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // path Windows cannot hold stops every compiler the same way.
     // `cuno test` also writes each run's results under the test directory,
     // named once it runs; the longest those names can be stands in for them.
-    let scratch = test.then(|| {
-        layout
-            .test_dir()
-            .join(cuno_core::scratch::longest_name(TEST_SCRATCH_COMMAND))
-            .join(test_result_file(MOST_TESTS, MOST_TESTS))
-    });
+    let scratch = test.then(|| longest_scratch(&layout));
     if host == HostOs::Windows
         && let Some(error) = too_long(
             graph.steps.iter().map(|step| step.output.as_path()),
@@ -794,6 +789,15 @@ pub const TEST_SCRATCH_COMMAND: &str = "test";
 /// counts on. An assumption, not a limit anything enforces: a run past it
 /// writes a result file name one digit longer than the check measured.
 const MOST_TESTS: usize = 99_999;
+
+/// The longest result file a test run of `layout` can write, in the
+/// scratch directory it makes under the test directory.
+fn longest_scratch(layout: &Layout) -> PathBuf {
+    layout
+        .test_dir()
+        .join(cuno_core::scratch::longest_name(TEST_SCRATCH_COMMAND))
+        .join(test_result_file(MOST_TESTS, MOST_TESTS))
+}
 
 /// The longest path among `outputs`, the records kept beside each, the
 /// longest partial file a record is written to in each one's directory,
@@ -1632,6 +1636,32 @@ defines = [\"X=1\"]
     /// (`build.md`, "Output directory").
     ///
     /// Mutation: leave the partial file out of the check; this test fails.
+    /// A test run's scratch file is never the longest path a test build
+    /// writes: the partial file beside the shortest object it can have, a
+    /// one-letter package's source at the project root, is longer. So the
+    /// path-length check is decided by the partial files, and no build
+    /// can tell whether the scratch file was measured; this holds that.
+    ///
+    /// Mutation: make the scratch file's longest name, or the result
+    /// file's, one character longer, or the partial file's name one
+    /// shorter; this test fails.
+    #[test]
+    fn a_test_runs_scratch_file_is_shorter_than_its_partial_files() {
+        let target = cuno_manifest::OutputDir::for_tests(Path::new(r"C:\t"));
+        let layout =
+            Layout::new(&target, Profile::Dev, Path::new(r"C:\p"), HostOs::Windows).for_tests();
+        let object = layout.object("a", Path::new(r"C:\p\a.c"));
+        let partial = crate::state::longest_partial(&object);
+        let scratch = longest_scratch(&layout);
+        let length = |path: &Path| path.as_os_str().len();
+        assert!(
+            length(&partial) > length(&scratch),
+            "{} is not longer than {}",
+            partial.display(),
+            scratch.display()
+        );
+    }
+
     #[test]
     fn a_records_partial_file_is_measured_beside_its_output() {
         let dir = format!(r"C:\{}", "d".repeat(214 - 3));
