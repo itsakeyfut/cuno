@@ -57,7 +57,8 @@ impl Curl {
 
 /// The stall limit cuno runs curl with. The whole download has no limit,
 /// so a large one that is slow but moving is not stopped. See
-/// docs/en/specs/distribution.md, "Downloads".
+/// docs/en/specs/distribution.md, "Downloads". `install.ps1` gives curl
+/// the same, which `the_installer_runs_curl_as_cuno_does` holds it to.
 const STALL_SECONDS: u32 = 30;
 
 impl Curl {
@@ -88,9 +89,9 @@ impl Curl {
     }
 
     /// Runs curl with `args`, ending in the URL, and returns its stdout.
-    /// `-q`, which curl reads only as its first argument, keeps the user's
-    /// `.curlrc` out: it could turn off certificate checks or send the
-    /// download elsewhere (`docs/en/specs/distribution.md`, "Downloads").
+    /// `-q` keeps the user's `.curlrc` out (`docs/en/specs/distribution.md`,
+    /// "Downloads"); curl reads it only as its first argument, so it stays
+    /// first whatever is added.
     /// `-f` makes an HTTP error a failure rather than a page saved as the
     /// file; `-sS` keeps the progress meter out and the error in.
     fn run(&self, args: &[&str], url: &str) -> Result<String, FetchError> {

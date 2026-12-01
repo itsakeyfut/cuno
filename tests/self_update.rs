@@ -86,37 +86,41 @@ fn a_broken_project_configuration_stops_it() {
     assert!(!run.stderr.contains("installer"), "{}", run.stderr);
 }
 
-/// `install.ps1` runs curl as cuno does: `-q` first, where alone curl reads
-/// it, so no `.curlrc` reaches the download, and the same limits on a
-/// connection that does not answer and a download that stalls
-/// (`docs/en/specs/distribution.md`, "The PowerShell one-liner").
+/// `install.ps1` runs curl as cuno does (`docs/en/specs/distribution.md`,
+/// "Downloads"): through one call, `-q` first, where alone curl reads it,
+/// and cuno's limits on a connection that does not answer and a download
+/// that stalls. Read from the script's text: no PowerShell is run.
 ///
-/// Mutation: drop `-q` or move it later, or drop a limit; this test fails.
+/// Mutation: drop `-q` or move it later, drop a limit or change its value,
+/// or start curl in a second place; this test fails.
 #[test]
 fn the_installer_runs_curl_as_cuno_does() {
     let script = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("install.ps1"),
     )
     .unwrap();
-    let call: String = script
-        .lines()
-        .skip_while(|line| !line.trim_start().starts_with("$output = & $Curl"))
-        .take_while(|line| !line.trim_end().ends_with('|'))
-        .chain(
-            script
-                .lines()
-                .skip_while(|line| !line.trim_start().starts_with("$output = & $Curl"))
-                .find(|line| line.trim_end().ends_with('|')),
-        )
-        .collect::<Vec<_>>()
-        .join(" ");
-    let words: Vec<&str> = call.split_whitespace().filter(|w| *w != "`").collect();
-    let program = words
-        .iter()
-        .position(|w| *w == "$Curl")
-        .expect("the curl call");
-    assert_eq!(words.get(program + 1), Some(&"-q"), "{call}");
-    for limit in ["--connect-timeout 30", "--speed-limit 1", "--speed-time 30"] {
-        assert!(words.join(" ").contains(limit), "{limit}: {call}");
+    // One place starts curl, so the rest go through it.
+    assert_eq!(script.matches("& $Curl").count(), 1, "{script}");
+    // The call, from `& $Curl` to the line that pipes its output on,
+    // continued with backticks over several lines.
+    let mut call = Vec::new();
+    for line in script.lines().skip_while(|l| !l.contains("& $Curl")) {
+        call.push(line);
+        if line.trim_end().ends_with('|') {
+            break;
+        }
     }
+    let words: Vec<&str> = call
+        .iter()
+        .flat_map(|l| l.split_whitespace())
+        .filter(|w| *w != "`")
+        .collect();
+    let after = |flag: &str| {
+        let at = words.iter().position(|w| *w == flag);
+        at.and_then(|at| words.get(at + 1)).copied()
+    };
+    assert_eq!(after("$Curl"), Some("-q"), "{call:?}");
+    assert_eq!(after("--connect-timeout"), Some("30"), "{call:?}");
+    assert_eq!(after("--speed-limit"), Some("1"), "{call:?}");
+    assert_eq!(after("--speed-time"), Some("30"), "{call:?}");
 }
