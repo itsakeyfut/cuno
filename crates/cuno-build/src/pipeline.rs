@@ -402,12 +402,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // path Windows cannot hold stops every compiler the same way.
     // `cuno test` also writes each run's results under the test directory,
     // named once it runs; the longest those names can be stands in for them.
-    let scratch = test.then(|| {
-        layout
-            .test_dir()
-            .join(cuno_core::scratch::longest_name(TEST_SCRATCH_COMMAND))
-            .join(test_result_file(MOST_TESTS, MOST_TESTS))
-    });
+    let scratch = test.then(|| longest_scratch(&layout));
     if host == HostOs::Windows
         && let Some(error) = too_long(
             graph.steps.iter().map(|step| step.output.as_path()),
@@ -795,8 +790,18 @@ pub const TEST_SCRATCH_COMMAND: &str = "test";
 /// writes a result file name one digit longer than the check measured.
 const MOST_TESTS: usize = 99_999;
 
-/// The longest path among `outputs`, the records kept beside each and a
-/// test run's longest `scratch` file that is over 259 characters (UTF-16
+/// The longest result file a test run of `layout` can write, in the
+/// scratch directory it makes under the test directory.
+fn longest_scratch(layout: &Layout) -> PathBuf {
+    layout
+        .test_dir()
+        .join(cuno_core::scratch::longest_name(TEST_SCRATCH_COMMAND))
+        .join(test_result_file(MOST_TESTS, MOST_TESTS))
+}
+
+/// The longest path among `outputs`, the records kept beside each, the
+/// longest partial file a record is written to in each one's directory,
+/// and a test run's longest `scratch` file that is over 259 characters (UTF-16
 /// units), the most Windows holds whatever `LongPathsEnabled` says
 /// (`build.md`, "Output directory"); `None` when everything fits. A
 /// directory's own limit, 247, needs no check: a record is its output's
@@ -812,7 +817,8 @@ fn too_long<'a>(
         .into_iter()
         .flat_map(|output| {
             let [state, printed] = crate::state::kept_beside(output);
-            [output.to_owned(), state, printed]
+            let partial = crate::state::longest_partial(output);
+            [output.to_owned(), state, printed, partial]
         })
         .chain(scratch)
         .map(|path| (path.to_string_lossy().encode_utf16().count(), path))
@@ -1624,6 +1630,53 @@ defines = [\"X=1\"]
     ///
     /// Mutation: leave the records out, take the shortest over the limit,
     /// or move the limit by one; this test fails.
+    /// The partial file a record is written to is measured at its
+    /// longest, in the output's own directory: a short output in a long
+    /// directory, whose records fit, is too long for its partial file
+    /// (`build.md`, "Output directory").
+    ///
+    /// Mutation: leave the partial file out of the check; this test fails.
+    /// A test run's scratch file is never the longest path a test build
+    /// writes: the partial file beside the shortest object it can have, a
+    /// one-letter package's source at the project root, is longer. So the
+    /// path-length check is decided by the partial files, and no build
+    /// can tell whether the scratch file was measured; this holds that.
+    ///
+    /// Mutation: make the scratch file's longest name, or the result
+    /// file's, one character longer, or the partial file's name one
+    /// shorter; this test fails.
+    #[test]
+    fn a_test_runs_scratch_file_is_shorter_than_its_partial_files() {
+        let target = cuno_manifest::OutputDir::for_tests(Path::new(r"C:\t"));
+        let layout =
+            Layout::new(&target, Profile::Dev, Path::new(r"C:\p"), HostOs::Windows).for_tests();
+        let object = layout.object("a", Path::new(r"C:\p\a.c"));
+        let partial = crate::state::longest_partial(&object);
+        let scratch = longest_scratch(&layout);
+        let length = |path: &Path| path.as_os_str().len();
+        assert!(
+            length(&partial) > length(&scratch),
+            "{} is not longer than {}",
+            partial.display(),
+            scratch.display()
+        );
+    }
+
+    #[test]
+    fn a_records_partial_file_is_measured_beside_its_output() {
+        let dir = format!(r"C:\{}", "d".repeat(214 - 3));
+        let output = PathBuf::from(format!(r"{dir}\a.obj"));
+        match too_long_of([output.as_path()]) {
+            Some(BuildError::PathTooLong { path, length }) => {
+                assert_eq!(length, 260);
+                assert_eq!(path, crate::state::longest_partial(&output));
+            }
+            other => panic!("{other:?}"),
+        }
+        let fits = PathBuf::from(format!(r"C:\{}\a.obj", "d".repeat(213 - 3)));
+        assert!(too_long_of([fits.as_path()]).is_none());
+    }
+
     #[test]
     fn a_record_past_259_characters_is_too_long() {
         assert!(too_long_of([sized(r"C:\t", 259).as_path()]).is_none());

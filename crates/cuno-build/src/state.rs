@@ -301,10 +301,12 @@ impl Records {
         }
         text.push_str(&format!("end {}\n", seen.len()));
         let path = state_path(&step.output);
-        let mut partial = path.clone().into_os_string();
-        partial.push(".partial");
-        fs::write(&partial, text)?;
-        fs::rename(&partial, &path)?;
+        // Beside the record, so the rename stays in one directory, under a
+        // name of this process and this record's own: steps at once and
+        // builds at once never share one.
+        let n = PARTIALS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = path.parent().unwrap_or(Path::new(""));
+        write_new(&partial_name(dir, n), &path, &text)?;
         Ok(())
     }
 
@@ -519,6 +521,46 @@ pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
         PathBuf::from(path)
     })
 }
+
+/// Writes `text` to `partial`, made new, and renames it to `path`. What
+/// is already at `partial` (what an earlier process with the same id left,
+/// or a link a crafted project put there) is removed first, and the file is
+/// only ever made new, so nothing is written through it; when it cannot be
+/// removed, nothing is written.
+fn write_new(partial: &Path, path: &Path, text: &str) -> io::Result<()> {
+    let _ = fs::remove_file(partial);
+    let file = fs::File::create_new(partial)?;
+    let written = io::Write::write_all(&mut { file }, text.as_bytes())
+        .and_then(|()| fs::rename(partial, path));
+    // Reached only once `create_new` made the file, so what is removed is
+    // the file this write made, never one that was there.
+    if written.is_err() {
+        let _ = fs::remove_file(partial);
+    }
+    written
+}
+
+/// The partial file a record in `dir` is written to before it is renamed
+/// into place: named after this process and the record's number `n`
+/// (`build.md`, "Output directory").
+fn partial_name(dir: &Path, n: u64) -> PathBuf {
+    partial_in(dir, std::process::id(), n)
+}
+
+/// The longest [`partial_name`] beside `output` can be, which the
+/// path-length check measures (`build.md`, "Output directory").
+pub(crate) fn longest_partial(output: &Path) -> PathBuf {
+    partial_in(output.parent().unwrap_or(Path::new("")), u32::MAX, u64::MAX)
+}
+
+fn partial_in(dir: &Path, process: u32, n: u64) -> PathBuf {
+    dir.join(format!(".cuno-partial-{process}-{n}"))
+}
+
+/// How many partial files this process has made for records, which tells
+/// them apart: steps run at once, and one process may keep several
+/// [`Records`].
+static PARTIALS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Where `output`'s record is kept.
 fn state_path(output: &Path) -> PathBuf {
@@ -903,6 +945,64 @@ mod tests {
         assert!(!fresh().up_to_date(&case.step));
         fs::write(&path, format!("{}\nend 2\n", lines[..3].join("\n"))).unwrap();
         assert!(!fresh().up_to_date(&case.step));
+    }
+
+    /// A record is written to a partial file beside it, made new: a hard
+    /// link a project put at that name, to a file outside the project, is
+    /// not written through, and the record still lands.
+    ///
+    /// Mutation: write the partial file with `fs::write`, without removing
+    /// what is there first; this test fails.
+    #[test]
+    fn the_partial_file_is_made_new() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let theirs = outside.path().join("theirs.txt");
+        fs::write(&theirs, "theirs").unwrap();
+        let partial = partial_name(root.path(), 0);
+        fs::hard_link(&theirs, &partial).unwrap();
+        let record = root.path().join("a.obj.cuno-state");
+        write_new(&partial, &record, "record").unwrap();
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(&record).unwrap(), "record");
+        assert!(!partial.exists());
+    }
+
+    /// A write that fails, here because a directory stands at the
+    /// record's name, leaves no partial file behind.
+    ///
+    /// Mutation: keep the partial file when the rename fails; this test
+    /// fails.
+    #[test]
+    fn a_failed_write_leaves_no_partial_file() {
+        let root = tempfile::tempdir().unwrap();
+        let record = root.path().join("a.obj.cuno-state");
+        fs::create_dir(&record).unwrap();
+        assert!(write_new(&partial_name(root.path(), 0), &record, "record").is_err());
+        let names: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [OsString::from("a.obj.cuno-state")]);
+    }
+
+    /// A partial file is named after this process, so builds at once never
+    /// share one, and sits in the directory it is given; the longest name
+    /// sits beside the output, at the most digits.
+    ///
+    /// Mutation: leave the process id out of the name, or measure the
+    /// longest name somewhere else; this test fails.
+    #[test]
+    fn a_partial_file_is_named_after_the_process() {
+        let dir = Path::new(r"C:\t\debug");
+        assert_eq!(
+            partial_name(dir, 5),
+            dir.join(format!(".cuno-partial-{}-5", std::process::id()))
+        );
+        assert_eq!(
+            longest_partial(&dir.join("a.exe")),
+            dir.join(".cuno-partial-4294967295-18446744073709551615")
+        );
     }
 
     /// Another program with the same arguments is another command, and the
