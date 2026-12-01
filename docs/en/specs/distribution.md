@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 5c14e27b2a514818cb72aa160b823bc338a3129b -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob a122d114edb1515aec307739b352732bd596da92 -->
 
 # Distribution and Operation of cuno Itself
 
@@ -126,8 +126,8 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
   - Reason: the one-liner installs the latest release, so if a patch version of an older release line became the latest, new installs would get the older release line. Unless told otherwise, GitHub makes a newly created release the latest.
 - Publishing to crates.io does not run dependencies' build scripts or procedural macros while holding the publishing credentials. The build is checked first, in a separate job that holds no credentials.
 - Publishing to crates.io is normally done by Trusted Publishing, holding no credential. Trusted Publishing cannot publish a crate's first version, though, so before a final release that includes a crate added since the previous final release, the owner puts a crates.io API token that can publish new crates in the `crates-io` environment's `CARGO_REGISTRY_TOKEN`, then runs it. After publishing, the new crates are set up for Trusted Publishing and the token is deleted.
-  - Without a token, a final release in which a crate it publishes is not yet on crates.io fails without publishing anything, naming the crate and saying to put a token in place and run again. If crates.io gives no answer either way, it fails the same way.
-    - Reason: the crates are published in dependency order, so stopping at a new crate would leave on crates.io a version of which only the crates before it are published, and that cannot be taken back.
+  - Run without a token, the release fails at the new crate, since the crates are published in dependency order, leaving only the crates before it published. The owner then publishes the remaining crates by hand, in dependency order, from the same commit of the release branch, sets the new crates up for Trusted Publishing, and runs the workflow again to make the tag and the release.
+    - Reason: a final release that adds a crate is rare, and every final release runs only after the owner approves it. A check in the workflow against a forgotten token would also stop a final release with no new crate whenever crates.io cannot be asked.
 - After a final release, the owner brings its `CHANGELOG.md` section back to `main` through a PR. If the version is higher than every final release already released, the version number is brought back too. Release candidate numbers and release candidate headings do not go into `main`. Between releases, `main` holds the number of the highest final release released.
 
 ## Accepting contributions
