@@ -1739,11 +1739,10 @@ fn a_test_run_too_long_for_its_scratch_files_is_refused() {
     assert!(!target.exists());
 }
 
-/// A step's record is written to a partial file directly in the output
-/// directory, measured at the longest its name can be: an output directory
-/// whose records fit but whose partial file would not is refused before
-/// anything compiles, naming the partial file (`build.md`, "Output
-/// directory").
+/// A step's record is written to a partial file beside it, measured at
+/// the longest its name can be: an output directory whose records fit but
+/// whose deepest partial file would not is refused before anything
+/// compiles, naming the partial file (`build.md`, "Output directory").
 ///
 /// Mutation: leave the partial file out of the check; this test fails.
 #[test]
@@ -1752,18 +1751,19 @@ fn a_build_too_long_for_its_partial_files_is_refused() {
         return;
     };
     let p = package("");
-    // The target directory at 214 characters puts the longest partial file
-    // at 260, past the limit, while the longest record stays shorter.
+    // The target directory at 192 characters puts the partial file in the
+    // deepest object directory at 260, past the limit, while every record
+    // stays shorter.
     let mut target = p.path().join("d".repeat(100));
-    let left = 214 - target.as_os_str().len() - 1;
+    let left = 192 - target.as_os_str().len() - 1;
     target.push("e".repeat(left));
-    assert_eq!(target.as_os_str().len(), 214);
+    assert_eq!(target.as_os_str().len(), 192);
     let out = target.to_string_lossy().into_owned();
     let run = p.cuno(&["build", "--compiler", name, "--target-dir", &out]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
         run.stderr
-            .contains(r"\.cuno-partial-4294967295-18446744073709551615, which is 260 characters"),
+            .contains(r"\debug\obj\app\src\bin\.cuno-partial-4294967295-18446744073709551615, which is 260 characters"),
         "{}",
         run.stderr
     );
