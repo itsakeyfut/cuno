@@ -89,19 +89,19 @@ pub fn shown(file: &str, root: &Path, case: NameCase) -> String {
 
 /// The names to run, in the order first registered: every test of
 /// `registrations` (or, for an executable made from `tests/`, those placed
-/// under `root`'s directory `tests`, the name the build gives it) whose name
-/// contains `filter`.
+/// under `root`'s `tests_dir`, the name the build gives that directory)
+/// whose name contains `filter`.
 pub fn tests_to_run(
     registrations: &[Registration],
     integration: bool,
     filter: Option<&str>,
     root: &Path,
-    tests: &str,
+    tests_dir: &str,
     case: NameCase,
 ) -> Result<Vec<String>, ListError> {
     let place = |r: &Registration| (Place::of(Path::new(&r.file), case), r.line);
     let at = |r: &Registration| format!("{}:{}", shown(&r.file, root, case), r.line);
-    let tests_dir = Place::of(&root.join(tests), case);
+    let tests_place = Place::of(&root.join(tests_dir), case);
     let mut names: Vec<String> = Vec::new();
     for (i, r) in registrations.iter().enumerate() {
         let earlier = &registrations[..i];
@@ -141,7 +141,7 @@ pub fn tests_to_run(
                 .iter()
                 .find(|r| &r.name == name)
                 .expect("a name comes from a registration");
-            !integration || Place::of(Path::new(&r.file), case).within(&tests_dir)
+            !integration || Place::of(Path::new(&r.file), case).within(&tests_place)
         })
         .filter(|name| filter.is_none_or(|f| name.contains(f)))
         .collect())
@@ -274,8 +274,9 @@ mod tests {
     /// `tests/`, so the in-source tests it also holds run once, from the
     /// in-source tests' executable (`testing.md`, "Execution").
     ///
-    /// Mutation: run every registration from a `tests/` executable, or
-    /// compare the place as spelled; this test fails.
+    /// Mutation: run every registration from a `tests/` executable, compare
+    /// the place as spelled, or ignore the directory name given; this test
+    /// fails.
     #[test]
     fn a_tests_executable_runs_its_own_tests() {
         let list = [
@@ -290,6 +291,11 @@ mod tests {
         assert_eq!(
             tests_to_run(&list, false, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["adds", "in source", "helper"]
+        );
+        // The directory is the one the build names, not `tests` by itself.
+        assert_eq!(
+            tests_to_run(&list, true, None, Path::new(ROOT), "src", CASE).unwrap(),
+            ["in source"]
         );
     }
 
