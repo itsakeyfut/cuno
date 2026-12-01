@@ -167,7 +167,8 @@ pub fn lint(
     drop(scratch);
     let linted = linted?;
 
-    shell.raw(&linted.shown);
+    // cuno asks clang-tidy for no color, so none of it passes.
+    shell.tool_output(&linted.shown, false);
     for (source, target, which) in &linted.not_fixed {
         shell.warning(format!(
             "`{}` is not fixed: a fix would change `{}`, {which}",

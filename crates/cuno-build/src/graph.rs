@@ -118,6 +118,11 @@ pub struct Step {
     /// compiler color its diagnostics: part of neither the command a step
     /// is judged by nor `compile_commands.json` (`commands.md`, "Format").
     pub color: Vec<OsString>,
+    /// Whether cuno asks this step's program for color when it colors:
+    /// only then can its saved output hold color cuno asked for, to be
+    /// taken out when it is shown without color; any other step's is a
+    /// project's text, shown escaped (`commands.md`, "Format").
+    pub takes_color: bool,
     /// Arguments put after `args`, saying where a compile writes the
     /// headers it read (`dependency_args`): part of the command a step runs
     /// and is judged by, and not of `compile_commands.json`, since they are
@@ -344,6 +349,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 .collect(),
             looked_for: Vec::new(),
             color: color_args(p.kind, p.color),
+            takes_color: !color_args(p.kind, true).is_empty(),
             dependency,
         });
         cxx.push(source.lang == Lang::Cxx);
@@ -507,6 +513,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 searched: Vec::new(),
                 looked_for: Vec::new(),
                 color: Vec::new(),
+                takes_color: false,
                 dependency: Vec::new(),
             });
         }
@@ -556,6 +563,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                     .map(PathBuf::from)
                     .collect(),
                 color: Vec::new(),
+                takes_color: false,
                 dependency: Vec::new(),
             });
         }
@@ -593,6 +601,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 .map(PathBuf::from)
                 .collect(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
         });
     }

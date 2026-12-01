@@ -130,6 +130,7 @@ mod tests {
             searched: Vec::new(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency,
         }
     }

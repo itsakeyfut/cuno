@@ -684,6 +684,7 @@ mod tests {
             searched: Vec::new(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
         };
         let records = fresh();
@@ -1124,6 +1125,7 @@ mod tests {
             searched: searched.iter().map(|dir| root.join(dir)).collect(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
         }
     }
