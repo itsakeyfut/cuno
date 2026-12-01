@@ -176,7 +176,9 @@ impl Records {
     /// Keeps what `step` printed when it succeeded, as it was shown, for
     /// [`Records::saved_output`]; nothing is kept for a step that printed
     /// nothing, whose last output [`Records::forget`] has already removed
-    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    /// (`docs/en/specs/build.md`, "Deciding what changed"). A write that
+    /// fails keeps nothing either, which shows nothing the next time the
+    /// step is up to date, as the spec says ("Output directory").
     pub fn save_output(&self, step: &Step, shown: &[u8]) {
         if !shown.is_empty() {
             let _ = write_beside(&output_path(&step.output), shown);
@@ -521,9 +523,14 @@ pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
 /// name of this process and this write's own: steps at once and builds at
 /// once never share one (`build.md`, "Output directory").
 fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_new(&next_partial(path), path, bytes)
+}
+
+/// A partial file for `path` that no other write in this process uses, in
+/// `path`'s own directory.
+fn next_partial(path: &Path) -> PathBuf {
     let n = PARTIALS_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = path.parent().unwrap_or(Path::new(""));
-    write_new(&partial_name(dir, n), path, bytes)
+    partial_name(path.parent().unwrap_or(Path::new("")), n)
 }
 
 /// Writes `bytes` to `partial`, made new, and renames it to `path`. What
@@ -544,9 +551,9 @@ fn write_new(partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-/// The partial file a record in `dir` is written to before it is renamed
-/// into place: named after this process and the record's number `n`
-/// (`build.md`, "Output directory").
+/// The partial file a file kept in `dir` is written to before it is
+/// renamed into place: named after this process and the write's number
+/// `n` (`build.md`, "Output directory").
 fn partial_name(dir: &Path, n: u64) -> PathBuf {
     partial_in(dir, std::process::id(), n)
 }
@@ -561,9 +568,9 @@ fn partial_in(dir: &Path, process: u32, n: u64) -> PathBuf {
     dir.join(format!(".cuno-partial-{process}-{n}"))
 }
 
-/// How many partial files this process has made, which tells
-/// them apart: steps run at once, and one process may keep several
-/// [`Records`].
+/// How many partial files this process has made, which tells them apart.
+/// Process-wide rather than per [`Records`]: steps run at once, and one
+/// process may keep several `Records` writing into the same directories.
 static PARTIALS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Where `output`'s record is kept.
@@ -951,9 +958,9 @@ mod tests {
         assert!(!fresh().up_to_date(&case.step));
     }
 
-    /// A record is written to a partial file beside it, made new: a hard
-    /// link a project put at that name, to a file outside the project, is
-    /// not written through, and the record still lands.
+    /// A file kept beside an output is written to a partial file made new:
+    /// a hard link a project put at that name, to a file outside the
+    /// project, is not written through, and the file still lands.
     ///
     /// Mutation: write the partial file with `fs::write`, without removing
     /// what is there first; this test fails.
@@ -990,8 +997,24 @@ mod tests {
         assert_eq!(records.saved_output(&case.step), b"warning: x");
     }
 
-    /// A write that fails, here because a directory stands at the
-    /// record's name, leaves no partial file behind.
+    /// Each write gets a partial file of its own, in the directory of the
+    /// file it is for: the record and the printed output of one step,
+    /// written one after the other, never share one.
+    ///
+    /// Mutation: use the same number for every write, or put the partial
+    /// file anywhere but beside its file; this test fails.
+    #[test]
+    fn each_write_has_its_own_partial_file_beside_its_file() {
+        let dir = Path::new(r"C:/t/debug");
+        let state = next_partial(&dir.join("a.obj.cuno-state"));
+        let output = next_partial(&dir.join("a.obj.cuno-output"));
+        assert_ne!(state, output);
+        assert_eq!(state.parent(), Some(dir));
+        assert_eq!(output.parent(), Some(dir));
+    }
+
+    /// A write that fails, here because a directory stands at the kept
+    /// file's name, leaves no partial file behind.
     ///
     /// Mutation: keep the partial file when the rename fails; this test
     /// fails.
