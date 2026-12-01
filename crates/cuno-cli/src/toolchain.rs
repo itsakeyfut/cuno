@@ -87,16 +87,6 @@ fn render(rows: &[Row]) -> String {
     out
 }
 
-/// Why `kind` was not searched for, when its search failed (a configured
-/// path with no file there).
-fn search_error(detected: &Detected, kind: CompilerKind) -> Option<&ToolchainError> {
-    match kind {
-        CompilerKind::Msvc => detected.installs.as_ref().err(),
-        CompilerKind::Clang | CompilerKind::ClangCl => detected.llvm.as_ref().err(),
-        CompilerKind::Gcc => detected.gcc.as_ref().and_then(|g| g.as_ref().err()),
-    }
-}
-
 /// The list's lines for what `detected` found, with the compiler `choices`
 /// selects marked, and the error when no layer's name is one cuno can
 /// select (the list is made all the same).
@@ -125,7 +115,7 @@ fn rows(
             Some((_, Availability::Unusable(error) | Availability::ConfiguredUnusable(error))) => {
                 Detail::unusable(error)
             }
-            None => match search_error(detected, kind) {
+            None => match detected.search_error(kind) {
                 Some(error) => Detail::unusable(error),
                 None => Detail::not_found(),
             },

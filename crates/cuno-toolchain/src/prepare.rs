@@ -30,6 +30,17 @@ pub struct Detected {
 }
 
 impl Detected {
+    /// Why `kind` was not searched for, when its search failed (a
+    /// configured path with no file there). A new compiler does not compile
+    /// until it says where its search's error is kept.
+    pub fn search_error(&self, kind: CompilerKind) -> Option<&ToolchainError> {
+        match kind {
+            CompilerKind::Msvc => self.installs.as_ref().err(),
+            CompilerKind::Clang | CompilerKind::ClangCl => self.llvm.as_ref().err(),
+            CompilerKind::Gcc => self.gcc.as_ref().and_then(|g| g.as_ref().err()),
+        }
+    }
+
     /// What selection chooses from: each part found, empty where its
     /// search failed or did not run.
     pub fn found<'a>(&'a self, explicit_msvc: Option<&'a Path>) -> Found<'a> {

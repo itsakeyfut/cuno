@@ -96,9 +96,7 @@ pub fn build(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let started = Instant::now();
-    if args.target.is_some() {
-        return Err(Box::new(CommandError::TargetNotSupported));
-    }
+    refuse_target(args.target.as_deref())?;
     let profile = profile_named(args.release, args.profile.as_deref())?;
     let settings = in_project(settings, cwd)?;
     let settings =
@@ -205,6 +203,7 @@ pub fn build(
                 scratch: &scratch,
                 case: host.name_case(),
                 launcher: &cuno_test::SystemLauncher,
+                tests_dir: cuno_build::sources::TESTS_DIR,
                 scratch_command: cuno_build::pipeline::TEST_SCRATCH_COMMAND,
                 result_file: cuno_build::pipeline::test_result_file,
             },
@@ -259,6 +258,16 @@ fn profile_names() -> String {
         Some((last, [])) => (*last).to_owned(),
         Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
         None => String::new(),
+    }
+}
+
+/// `--target`, which the build commands and lint take and nothing yet
+/// supports (`docs/en/specs/commands.md`, "Available for build commands
+/// (`build` / `run` / `check` / `test`)").
+pub(crate) fn refuse_target(target: Option<&str>) -> Result<(), Box<dyn CunoError>> {
+    match target {
+        Some(_) => Err(Box::new(CommandError::TargetNotSupported)),
+        None => Ok(()),
     }
 }
 
