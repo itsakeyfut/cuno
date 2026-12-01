@@ -141,8 +141,9 @@ jobs:
     env:
       VERSION: ${{ needs.check-version.outputs.version }}
       KIND: ${{ needs.check-version.outputs.kind }}
-      # The first release may publish with a token, before crates.io knows the
-      # crates and can trust this workflow; later ones use Trusted Publishing.
+      # A crate's first version is published with a token, before crates.io
+      # knows the crate and can trust this workflow; later ones use Trusted
+      # Publishing (docs/en/specs/distribution.md, "Release process").
       HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
