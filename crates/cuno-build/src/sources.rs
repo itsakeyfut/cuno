@@ -576,9 +576,10 @@ struct Walk<'a> {
 /// `bin`'s path, lexical, and where it leads, once it is known to be the
 /// package's to read: inside the project (`root`, or `src/`, which is the
 /// project's own even when it is a link leading out of it; the two given
-/// as `places`), and in no other package. The build ([`classify`]) and fmt and lint ([`code_files`]) both
-/// ask here, so a check added later holds for all three
-/// (`project-layout.md`, "Entry files and package body").
+/// as `places`), and in no other package. [`classify`], for the build, and
+/// [`code_files`], for fmt and lint, both ask here, so a check added later
+/// holds for the build, fmt and lint alike (`project-layout.md`, "Entry
+/// files and package body").
 fn checked_bin_path(
     root: &Path,
     places: (&Place, &Place),
