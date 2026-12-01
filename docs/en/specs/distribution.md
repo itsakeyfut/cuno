@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 4fcafd4f3350ff0c0ea503daf293d95f0662fc14 -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 29a1d4232df6eab756ad50cb0f2e2a576ba87689 -->
 
 # Distribution and Operation of cuno Itself
 
@@ -69,6 +69,8 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
   - Reason: an older curl earlier on `PATH` (Git for Windows') would otherwise be run. `PATH` is searched too, so that where Windows' own has been removed, a curl the user installed works.
   - Reason: Windows' `curl.exe` verifies TLS against the Windows certificate store and follows the proxy variables such as `HTTPS_PROXY`, so it works behind a company proxy or TLS inspection without the user configuring anything. Building a Rust HTTP library in would leave cuno to handle these itself, and make the binary larger.
 - If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it.
+- `curl` is started with `-q` as its first argument, so it reads no user configuration file (`.curlrc`).
+  - Rationale: a `.curlrc` can say `insecure`, which turns off certificate checks, or name another place to connect to. cuno checks what it downloads, and the user's environment must not quietly change what that check rests on.
 - Only `https://` is used, and a redirect is followed only to `https://`. A connection that takes 30 seconds, or a transfer slower than 1 byte a second for 30 seconds in a row, is stopped as a failure (the whole download has no time limit).
   - Reason: so that cuno never waits forever on a connection that does not answer, while a large download that is slow but moving is not stopped.
 - A failed download (an HTTP error included) is an error (exit code 3) naming the URL and the error from `curl`.

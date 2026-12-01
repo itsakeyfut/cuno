@@ -88,12 +88,16 @@ impl Curl {
     }
 
     /// Runs curl with `args`, ending in the URL, and returns its stdout.
+    /// `-q`, which curl reads only as its first argument, keeps the user's
+    /// `.curlrc` out: it could turn off certificate checks or send the
+    /// download elsewhere (`docs/en/specs/distribution.md`, "Downloads").
     /// `-f` makes an HTTP error a failure rather than a page saved as the
     /// file; `-sS` keeps the progress meter out and the error in.
     fn run(&self, args: &[&str], url: &str) -> Result<String, FetchError> {
         let stall = self.stall_seconds.to_string();
         let output = Command::new(&self.program)
             .args([
+                "-q",
                 "-fsS",
                 "--proto",
                 &self.protocols,
@@ -421,6 +425,26 @@ mod tests {
             absent.download(&missing, &dir.path().join("x")),
             Err(FetchError::NoCurl { .. })
         ));
+    }
+
+    /// curl reads no configuration file: a `.curlrc` in `CURL_HOME` asking
+    /// for another method changes nothing.
+    ///
+    /// Mutation: drop `-q`, or give it after another argument (curl reads
+    /// it only first); this test fails.
+    #[test]
+    fn no_curlrc_is_read() {
+        let (base, seen) = serve(|_| response("200 OK", "", "x"));
+        let home = tempfile::tempdir().unwrap();
+        for name in [".curlrc", "_curlrc"] {
+            std::fs::write(home.path().join(name), "request = \"PUT\"\n").unwrap();
+        }
+        let mut curl = local_curl();
+        curl.env = curl.env.with("CURL_HOME", home.path().into());
+        let dir = tempfile::tempdir().unwrap();
+        curl.download(&format!("{base}/x"), &dir.path().join("x"))
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["GET /x"]);
     }
 
     /// The curl cuno runs gives up after the spec's 30 seconds: the tests

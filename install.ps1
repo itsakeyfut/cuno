@@ -53,13 +53,17 @@ param(
         return Get-NormalDir $value
     }
 
-    # Runs curl.exe; a failure names the URL and curl's own message. Its
-    # stderr is read as text rather than left to `Stop`, which would turn
-    # its first line into the error and lose the URL.
+    # Runs curl.exe as cuno does: `-q` first, where alone curl reads it, so
+    # the user's .curlrc cannot turn off certificate checks or redirect the
+    # download, and the same limits on a connection that does not answer
+    # or a download that stalls. A failure names the URL and curl's own
+    # message. Its stderr is read as text rather than left to `Stop`, which
+    # would turn its first line into the error and lose the URL.
     function Invoke-Curl {
         $url = $args[-1]
         $ErrorActionPreference = 'Continue'
-        $output = & $Curl --proto '=https,file' --proto-redir '=https' @args 2>&1 |
+        $output = & $Curl -q --proto '=https,file' --proto-redir '=https' `
+            --connect-timeout 30 --speed-limit 1 --speed-time 30 @args 2>&1 |
             ForEach-Object { "$_" }
         if ($LASTEXITCODE -ne 0) {
             $why = ($output | Where-Object { $_ -match '^curl: ' } | Select-Object -Last 1)
