@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 8178f7a5e7324f4c1684767c5da6ed30a57e705e -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 322fd8678a41394d1b3d60d8b4bc33f89f54c3f7 -->
 
 # Configuration Files
 
@@ -338,6 +338,7 @@ Dependency packages. The key is the package's name and the value is an inline ta
 | `url` | URL of an archive (.zip / .tar.gz) |
 | `path` | A local package. A path relative to the directory of this `Cuno.toml`, or an absolute path |
 | `version` | A condition the fetched package's version must satisfy |
+| `allow-build` | Whether the dependency's custom rules ([build.md](build.md#custom-rules-buildrule)) may run (`true` / `false`). `false` by default |
 
 - Exactly one of `git`, `url` and `path` is required.
 
@@ -509,5 +510,4 @@ Command aliases (same as Cargo). Written as `alias = "expanded command"`. Existi
 ## Open questions
 
 - All items of `[target.<target>]`
-- All items of custom rules `[[build.rule]]` (policy in [build.md](build.md))
 - How to describe workspaces

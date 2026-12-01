@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 1876a18e49d9a33d7900163a78d5083d35388b64 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 60883d6e1c2fd0547d671c482469bae0193085a7 -->
 
 # Build
 
@@ -184,16 +184,10 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 
 ## Custom build steps (three layers)
 
-Processing other than C/C++ compilation (shader compilation, code generation, asset conversion, etc.) is handled in the following three layers. Anything that can be written in a higher layer is written there. MVP has only layer 1. Layer 2 (custom rules) and layer 3 (build script) are "Later".
+Processing other than C/C++ compilation (shader compilation, code generation, asset conversion, etc.) is handled in the following three layers. Anything that can be written in a higher layer is written there. MVP has only layer 1. Layer 2 (custom rules) is described in [Custom rules](#custom-rules-buildrule). Layer 3 (build script) is "Later".
 
 1. **`Cuno.toml` (declarative settings)**: sources, defines, flags, etc. Most projects need only this.
-2. **Custom rules (`Cuno.toml`)**: declaratively write "convert these files, with this command, into this output". Dependency tracking (depfile support), execution order, and change detection are handled by cuno's build engine.
-   ```toml
-   [[build.rule]]
-   inputs  = "shaders/**/*.glsl"
-   command = "glslc {in} -o {out} -MD -MF {depfile}"
-   output  = "{name}.spv"
-   ```
+2. **Custom rules (`Cuno.toml`)**: declaratively write "convert these files, with this command, into this output". Dependency tracking (depfile support), execution order, and change detection are handled by cuno's build engine ([Custom rules](#custom-rules-buildrule)).
 3. **Build script (escape hatch)**: only for processing that cannot be written in 1 or 2. Written in **Lua** (e.g. `build.lua`). Lua is embedded in cuno itself, and scripts hook into the build through APIs provided by cuno.
    - cuno can restrict the operations a script can perform (sandbox).
    - Build scripts of dependency packages are run only if the user allows them in `Cuno.toml`.
@@ -222,6 +216,54 @@ Processing other than C/C++ compilation (shader compilation, code generation, as
 ### History
 
 Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write it in the same language as the project (`build.cpp` / `build.c`). The benefits of writing in C/C++ are "no need to learn a new language" and "type checking, completion, and debuggers work". However, in the three-layer structure, layer 3 is a "rarely used escape hatch", and since there are few occasions to write it, these benefits carry little weight. Lua's benefits (safety, no waiting, easy cross-compilation), on the other hand, apply every time, even to users who never write scripts. This re-evaluation led to switching to Lua.
+
+## Custom rules (`[[build.rule]]`)
+
+The second layer. In `Cuno.toml`, "turn each of these files, with this command, into these outputs".
+
+```toml
+[[build.rule]]
+inputs  = ["shaders/**/*.glsl"]                          # Files to turn (globs)
+command = ["glslc", "{in}", "-o", "{out}", "-MD", "-MF", "{depfile}"]
+outputs = ["shaders/{stem}.spv"]                         # Files made for each input
+
+[[build.rule]]
+inputs  = ["proto/*.proto"]
+command = ["protoc", "--cpp_out={outdir}", "-Iproto", "{in}"]
+outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compiled with the package
+```
+
+| Key | Description |
+|---|---|
+| `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([dev-tools.md](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
+| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH`, one with them is a path from the project root |
+| `outputs` | An array of the files made for each input. Paths from the rule's output directory, with no `..` and not absolute |
+
+- `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`).
+- **Placeholders** (written between `{` and `}`) are replaced for each input. `command` may use `{in}`, `{stem}`, `{dir}`, `{out}`, `{outdir}` and `{depfile}`; `outputs` may use `{stem}` and `{dir}`.
+  - `{in}`: the input's path.
+  - `{stem}`: the input's file name without its last extension (`a.vert` for `a.vert.glsl`).
+  - `{dir}`: the input's directory, as a path from the project root (`shaders/ui` for `shaders/ui/a.glsl`). Empty for a file in the root, in which case a `{dir}/` in `outputs` disappears.
+  - `{out}`: the output's path. Only when `outputs` has one entry.
+  - `{outdir}`: the rule's output directory (below).
+  - `{depfile}`: the path of a dependency file cuno provides. If the command writes there, in Makefile form, the files it read, cuno judges changes by those as well. If it is not used, changes are judged by the input alone.
+  - `{{` and `}}` are `{` and `}` themselves.
+- **Output directory**: `<target-dir>/<profile>/gen/<package name>/`. `cuno clean` removes it.
+- **What is done with the files made** (decided by extension):
+  - A C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`; [project-layout.md](project-layout.md#target-files)) is compiled as a source of the package's body. It goes into `compile_commands.json` too. `cuno fmt` and `cuno lint` do not process it.
+  - The output directory is added to the include path of the package's compiles, and, for a library, of the compiles of the packages that use it.
+  - Anything else (`.spv`, say) is only made.
+- **Order**: the package's rule steps finish before any compile of the package. No order is set between rules (one rule's output cannot be another's input: `inputs` never match the output directory).
+- **Deciding what changed**: as for any other step ([Deciding what changed](#deciding-what-changed)). When the command after replacement, the input and the files written to `{depfile}` are as last time, and every output is there, the rule does not run. An update of the command's program itself (a new `glslc`) is not seen.
+- **Commands that run rules**: `build`, `run`, `test`, `check` and `lint` run the rules that are not up to date before their own work. `fmt` does not.
+- **Layering**: the `[[build.rule]]` of `[platform.<OS>.build]` and `[profile.<name>.build]` are added to `[build]`'s (they do not replace them).
+- **A dependency's rules**: a dependency package's rules run only when the user writes `allow-build = true` on that dependency ([manifest.md](manifest.md#dependencies)). If a dependency without it has rules, it is an error (exit code 3) before anything runs, naming the dependency and saying that `allow-build = true` lets them run.
+  - Reason: a rule can run any program. A fetched package must not run programs the user does not know of on every build. Build scripts (the third layer) use the same permission.
+- **Errors** ([design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):
+  - When the settings are read (exit code 3, naming which rule in `Cuno.toml`): `inputs`, `command` or `outputs` missing or empty. An unknown placeholder, a placeholder where it cannot be used, or `{out}` when `outputs` has two or more entries. `..` or an absolute path in `outputs`. A glob that cannot be read.
+  - When the build is planned (exit code 3, before anything runs): a pattern in `inputs` that matches no file. Two inputs (of one rule or of two) that make the same output.
+  - When it runs (exit code 1, as a failed compile): the command fails, its program is not found, or it succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`).
+- The command's output is shown as a compiler's is ([commands.md](commands.md#format)). With `-v`, the command run is shown.
 
 ## Output
 
@@ -323,6 +365,5 @@ Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write
 ## Open questions
 
 - [manifest.md](manifest.md) is the source of truth for the exact item names of each setting (the examples above are an overview)
-- All items of custom rules
-- The cases in which custom rules and build scripts report an error according to [design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (no matching files, a declared output not produced, overriding a declaration, an input missed by the change check), and the evaluation order (written on the same page as [manifest.md "Settings layering"](manifest.md#settings-layering))
+- The cases in which build scripts report an error according to [design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (no matching files, a declared output not produced, overriding a declaration, an input missed by the change check), and the evaluation order (written on the same page as [manifest.md "Settings layering"](manifest.md#settings-layering))
 - Build script file name, Lua version (Lua 5.4 / LuaJIT / Luau, etc.), and API
