@@ -184,22 +184,7 @@ pub fn code_files(
     // As classification refuses it: an entry file outside the project
     // would have fmt rewrite files that are not the package's.
     for bin in manifest.bins.iter().flatten() {
-        let path = paths::lexical(&bin.path);
-        let place = Place::of(&path, case);
-        if !place.within(&root_place) && !place.within(&src_place) {
-            return Err(BuildError::OutsideProject {
-                name: bin.name.clone(),
-                path,
-            });
-        }
-        if let Some((package, manifest)) = another_package(&root, &path, case) {
-            return Err(BuildError::InAnotherPackage {
-                name: bin.name.clone(),
-                path: shown(&root, &path),
-                package: shown(&root, &package),
-                manifest,
-            });
-        }
+        let (path, place) = checked_bin_path(&root, (&root_place, &src_place), bin, case)?;
         if !code_places.iter().any(|dir| place.within(dir))
             && let Some(dir) = path.parent()
         {
@@ -325,9 +310,6 @@ pub fn classify(
     let bin_dir = src.join("bin");
     let (root_place, src_place) = (Place::of(&root, case), Place::of(&src, case));
     let bin_place = Place::of(&bin_dir, case);
-    // `src/` is the project's own even when it is a link that leads out of
-    // it (`project-layout.md`, "Source collection and linking").
-    let in_project = |p: &Place| p.within(&root_place) || p.within(&src_place);
     code_dir_is_package(&root, case)?;
     let dependencies = path_dependencies(manifest, case);
     let (mut found, mut warnings) = walk_src(&root, manifest, target_dir, case)?;
@@ -398,22 +380,7 @@ pub fn classify(
         Some(listed) => {
             let mut bins = Vec::new();
             for bin in listed {
-                let path = paths::lexical(&bin.path);
-                let place = Place::of(&path, case);
-                if !in_project(&place) {
-                    return Err(BuildError::OutsideProject {
-                        name: bin.name.clone(),
-                        path,
-                    });
-                }
-                if let Some((package, manifest)) = another_package(&root, &path, case) {
-                    return Err(BuildError::InAnotherPackage {
-                        name: bin.name.clone(),
-                        path: shown(&root, &path),
-                        package: shown(&root, &package),
-                        manifest,
-                    });
-                }
+                let (path, place) = checked_bin_path(&root, (&root_place, &src_place), bin, case)?;
                 if !path.is_file() {
                     return Err(BuildError::BinPathMissing {
                         name: bin.name.clone(),
@@ -604,6 +571,38 @@ struct Walk<'a> {
     found: &'a mut Vec<PathBuf>,
     warnings: &'a mut Vec<SourceWarning>,
     keep: Keep,
+}
+
+/// `bin`'s path, lexical, and where it leads, once it is known to be the
+/// package's to read: inside the project (`root`, or `src/`, which is the
+/// project's own even when it is a link leading out of it; the two given
+/// as `places`), and in no other package. The build ([`classify`]) and fmt and lint ([`code_files`]) both
+/// ask here, so a check added later holds for all three
+/// (`project-layout.md`, "Entry files and package body").
+fn checked_bin_path(
+    root: &Path,
+    places: (&Place, &Place),
+    bin: &cuno_manifest::Bin,
+    case: NameCase,
+) -> Result<(PathBuf, Place), BuildError> {
+    let (root_place, src_place) = places;
+    let path = paths::lexical(&bin.path);
+    let place = Place::of(&path, case);
+    if !place.within(root_place) && !place.within(src_place) {
+        return Err(BuildError::OutsideProject {
+            name: bin.name.clone(),
+            path,
+        });
+    }
+    if let Some((package, manifest)) = another_package(root, &path, case) {
+        return Err(BuildError::InAnotherPackage {
+            name: bin.name.clone(),
+            path: shown(root, &path),
+            package: shown(root, &package),
+            manifest,
+        });
+    }
+    Ok((path, place))
 }
 
 /// The directories `manifest` names as `path` dependencies, as the host's
@@ -2032,7 +2031,7 @@ path = \"src/main.cpp\"
     /// by fmt and lint alike, rather than built by one and skipped by the
     /// others (`project-layout.md`, "Entry files and package body").
     ///
-    /// Mutation: drop the check from `classify` or from `code_files`, or
+    /// Mutation: drop the check from `checked_bin_path`, which both ask, or
     /// look only at the entry file's own directory; this test fails.
     #[test]
     fn an_entry_file_in_another_package_is_an_error() {
