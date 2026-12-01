@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.3.0-rc.1]
+## [0.3.0] - 2026-12-01
 
 Packages can be libraries, and can depend on other packages: from a
 directory, from Git, or from a URL.
