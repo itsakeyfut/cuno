@@ -409,10 +409,13 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             .join(test_result_file(MOST_TESTS, MOST_TESTS))
     });
     if host == HostOs::Windows
-        && let Some(error) = too_long(
-            graph.steps.iter().map(|step| step.output.as_path()),
-            scratch,
-        )
+        && let Some(error) =
+            too_long(
+                graph.steps.iter().map(|step| step.output.as_path()),
+                scratch.into_iter().chain([crate::state::longest_partial(
+                    &cuno_core::paths::lexical(target_dir.as_path()),
+                )]),
+            )
     {
         return Err(error);
     }
@@ -654,6 +657,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         tool.identity.iter().map(OsString::as_os_str),
         include,
         host.name_case(),
+        // As the layout normalizes it, so the partial files are where the
+        // path-length check measured them.
+        &cuno_core::paths::lexical(target_dir.as_path()),
     );
     // Printed when the first step starts, so a build with nothing to do
     // shows only its Finished line (commands.md, "Output").
@@ -795,8 +801,9 @@ pub const TEST_SCRATCH_COMMAND: &str = "test";
 /// writes a result file name one digit longer than the check measured.
 const MOST_TESTS: usize = 99_999;
 
-/// The longest path among `outputs`, the records kept beside each and a
-/// test run's longest `scratch` file that is over 259 characters (UTF-16
+/// The longest path among `outputs`, the records kept beside each and the
+/// files in `others` (a test run's longest scratch file, a record's longest
+/// partial file), measured as they are, that is over 259 characters (UTF-16
 /// units), the most Windows holds whatever `LongPathsEnabled` says
 /// (`build.md`, "Output directory"); `None` when everything fits. A
 /// directory's own limit, 247, needs no check: a record is its output's
@@ -805,7 +812,7 @@ const MOST_TESTS: usize = 99_999;
 /// directory.
 fn too_long<'a>(
     outputs: impl IntoIterator<Item = &'a Path>,
-    scratch: Option<PathBuf>,
+    others: impl IntoIterator<Item = PathBuf>,
 ) -> Option<BuildError> {
     const LIMIT: usize = 259;
     outputs
@@ -814,7 +821,7 @@ fn too_long<'a>(
             let [state, printed] = crate::state::kept_beside(output);
             [output.to_owned(), state, printed]
         })
-        .chain(scratch)
+        .chain(others)
         .map(|path| (path.to_string_lossy().encode_utf16().count(), path))
         .filter(|(length, _)| *length > LIMIT)
         .max_by_key(|(length, _)| *length)

@@ -91,18 +91,24 @@ pub struct Records {
     listings: Mutex<HashMap<PathBuf, HashSet<OsString>>>,
     /// For each folded name, the directories listed so far that hold it.
     holders: Mutex<HashMap<OsString, Vec<PathBuf>>>,
+    /// Where a record is written before it is renamed into place: the
+    /// output directory, so the name stays short (`build.md`, "Output
+    /// directory").
+    partials: PathBuf,
 }
 
 impl Records {
     /// Records for a build whose commands are also identified by
     /// `identity`: the compiler's version and the environment variables
     /// cuno builds that decide what it reads (`build.md`, "Deciding what
-    /// changed"). `system` is the compiler's own include directories, and
-    /// `case` how the host compares names.
+    /// changed"). `system` is the compiler's own include directories,
+    /// `case` how the host compares names, and `partials` the directory a
+    /// record is written in before it is renamed into place.
     pub fn new<'a>(
         identity: impl IntoIterator<Item = &'a OsStr>,
         system: &[PathBuf],
         case: NameCase,
+        partials: &Path,
     ) -> Records {
         let mut bytes = Vec::new();
         for part in identity {
@@ -116,6 +122,7 @@ impl Records {
             places: Mutex::new(HashMap::new()),
             listings: Mutex::new(HashMap::new()),
             holders: Mutex::new(HashMap::new()),
+            partials: partials.to_owned(),
         }
     }
 
@@ -301,10 +308,11 @@ impl Records {
         }
         text.push_str(&format!("end {}\n", seen.len()));
         let path = state_path(&step.output);
-        let mut partial = path.clone().into_os_string();
-        partial.push(".partial");
-        fs::write(&partial, text)?;
-        fs::rename(&partial, &path)?;
+        // A name of this process and this record's own: steps at once and
+        // builds at once never share one.
+        let n = BEGUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = partial_name(&self.partials, std::process::id(), n);
+        replace(&partial, &path, &text)?;
         Ok(())
     }
 
@@ -520,6 +528,40 @@ pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
     })
 }
 
+/// Writes `text` to `partial`, made new, and renames it to `path`. Made
+/// new, so nothing already at `partial` (a link a crafted project put in
+/// its output directory) is written through; what an earlier process with
+/// the same id left there is removed first.
+fn replace(partial: &Path, path: &Path, text: &str) -> io::Result<()> {
+    let _ = fs::remove_file(partial);
+    let file = fs::File::create_new(partial)?;
+    let written = io::Write::write_all(&mut { file }, text.as_bytes())
+        .and_then(|()| fs::rename(partial, path));
+    // Only the file this write made is removed.
+    if written.is_err() {
+        let _ = fs::remove_file(partial);
+    }
+    written
+}
+
+/// Where a record is written before it is renamed into place: `dir`, the
+/// output directory, under a name of the `process` and the record's
+/// number `n` in it (`build.md`, "Output directory").
+fn partial_name(dir: &Path, process: u32, n: u64) -> PathBuf {
+    dir.join(format!(".cuno-partial-{process}-{n}"))
+}
+
+/// The longest [`partial_name`] in `dir` can be, which the path-length
+/// check measures (`build.md`, "Output directory").
+pub(crate) fn longest_partial(dir: &Path) -> PathBuf {
+    partial_name(dir, u32::MAX, u64::MAX)
+}
+
+/// How many records this process has begun writing, which tells their
+/// partial files apart: steps run at once, and one process may keep
+/// several [`Records`].
+static BEGUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Where `output`'s record is kept.
 fn state_path(output: &Path) -> PathBuf {
     let [state, _] = kept_beside(output);
@@ -653,6 +695,7 @@ mod tests {
             [OsStr::new("19.52"), OsStr::new("C:/inc")],
             &[],
             NameCase::Insensitive,
+            &std::env::temp_dir(),
         )
     }
 
@@ -736,12 +779,14 @@ mod tests {
             [OsStr::new("19.53"), OsStr::new("C:/inc")],
             &[],
             NameCase::Insensitive,
+            &std::env::temp_dir(),
         );
         assert!(!newer.up_to_date(&case.step));
         let sdk = Records::new(
             [OsStr::new("19.52"), OsStr::new("C:/other")],
             &[],
             NameCase::Insensitive,
+            &std::env::temp_dir(),
         );
         assert!(!sdk.up_to_date(&case.step));
 
@@ -882,6 +927,50 @@ mod tests {
     ///
     /// Mutation: drop the end line, or accept a record whose count differs;
     /// this test fails.
+    /// A record's partial file is made new: a hard link a project put at
+    /// its name, to a file outside the project, is not written through,
+    /// and the record still lands.
+    ///
+    /// Mutation: write the partial file with `fs::write`, without removing
+    /// what is there first; this test fails.
+    #[test]
+    fn the_partial_file_is_made_new() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let theirs = outside.path().join("theirs.txt");
+        fs::write(&theirs, "theirs").unwrap();
+        let partial = partial_name(root.path(), 7, 0);
+        fs::hard_link(&theirs, &partial).unwrap();
+        let record = root.path().join("a.obj.cuno-state");
+        replace(&partial, &record, "record").unwrap();
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(&record).unwrap(), "record");
+        assert!(!partial.exists());
+    }
+
+    /// A record is written through the directory it was given for partial
+    /// files, the output directory the path-length check measures, and
+    /// not beside the record: with that directory missing, nothing is
+    /// recorded.
+    ///
+    /// Mutation: write the partial file beside the record; this test fails.
+    #[test]
+    fn a_record_is_written_through_the_partial_directory() {
+        let (case, _) = recorded();
+        let missing = case.input.with_file_name("missing");
+        let records = Records::new(
+            [OsStr::new("19.52"), OsStr::new("C:/inc")],
+            &[],
+            NameCase::Insensitive,
+            &missing,
+        );
+        let input = std::slice::from_ref(&case.input);
+        assert!(matches!(
+            records.record(&case.step, input, &[], later()),
+            Err(NotRecorded::Other(_))
+        ));
+    }
+
     #[test]
     fn a_record_cut_short_is_none() {
         let (case, records) = recorded();
@@ -930,11 +1019,13 @@ mod tests {
             [OsStr::new("ab"), OsStr::new("c")],
             &[],
             NameCase::Insensitive,
+            &std::env::temp_dir(),
         );
         let b = Records::new(
             [OsStr::new("a"), OsStr::new("bc")],
             &[],
             NameCase::Insensitive,
+            &std::env::temp_dir(),
         );
         assert_ne!(a.command(&case.step), b.command(&case.step));
     }
@@ -1135,6 +1226,7 @@ mod tests {
                 [OsStr::new("19.52")],
                 &[root.join("sys")],
                 NameCase::Insensitive,
+                &std::env::temp_dir(),
             )
         };
         let read = [root.join("src/a.cpp"), root.join("sys/sys/types.h")];

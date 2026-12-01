@@ -894,7 +894,12 @@ mod tests {
     }
 
     fn build(root: &Path, graph: &Graph, spawner: &Compiles) -> Result<(), Failed> {
-        let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+        let records = Records::new(
+            [OsStr::new("v1")],
+            &[],
+            cuno_core::NameCase::Insensitive,
+            root,
+        );
         execute(
             graph,
             &Env::default(),
