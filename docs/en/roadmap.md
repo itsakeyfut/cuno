@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/roadmap.md @ blob f62d263e0eb15456c429d465c2532bb3535609bd -->
+<!-- translated-from: docs/ja/roadmap.md @ blob aa4d51588807c01388fdd48f0fb77830b478a43d -->
 
 # cuno Roadmap
 
@@ -140,6 +140,7 @@ Make day-to-day development comfortable.
 - Faster builds (build cache, precompiled headers, unity builds)
 - Custom profiles (`inherits`), `[alias]`
 - Workspaces (multiple packages)
+- Sharing common settings (a base for `[fmt]`, `[lint]` and `[build]`) across repositories
 
 **Completion criteria**: a cuno project can be debugged with the Visual Studio debugger, and multiple packages in a workspace (e.g. engine / game / editor) can be built together.
 
@@ -148,6 +149,7 @@ Make day-to-day development comfortable.
 - Expanded testing (`cuno bench`, sanitizers, coverage)
 - External test frameworks (GTest / Catch2 / doctest)
 - `cuno install`
+- Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
 
 **Completion criteria**: existing test suites using GTest can be run with `cuno test`.
 
