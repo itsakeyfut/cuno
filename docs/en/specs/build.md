@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 60883d6e1c2fd0547d671c482469bae0193085a7 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 10a35129a8de3acadd8718c2a34a39394c58b279 -->
 
 # Build
 
@@ -261,8 +261,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
   - Reason: a rule can run any program. A fetched package must not run programs the user does not know of on every build. Build scripts (the third layer) use the same permission.
 - **Errors** ([design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):
   - When the settings are read (exit code 3, naming which rule in `Cuno.toml`): `inputs`, `command` or `outputs` missing or empty. An unknown placeholder, a placeholder where it cannot be used, or `{out}` when `outputs` has two or more entries. `..` or an absolute path in `outputs`. A glob that cannot be read.
-  - When the build is planned (exit code 3, before anything runs): a pattern in `inputs` that matches no file. Two inputs (of one rule or of two) that make the same output.
-  - When it runs (exit code 1, as a failed compile): the command fails, its program is not found, or it succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`).
+  - When the build is planned (exit code 3, before anything runs): a pattern in `inputs` that matches no file. Two inputs (of one rule or of two) that make the same output. The command's program not found (a name is looked for only in `PATH`'s absolute directories, never in the project's).
+  - When it runs (exit code 1, as a failed compile): the command fails, or it succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`).
 - The command's output is shown as a compiler's is ([commands.md](commands.md#format)). With `-v`, the command run is shown.
 
 ## Output

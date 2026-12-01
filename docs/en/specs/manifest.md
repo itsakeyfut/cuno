@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 322fd8678a41394d1b3d60d8b4bc33f89f54c3f7 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 00f2e63f9f33bfe0d913b0b99f03459e73f7a6cf -->
 
 # Configuration Files
 
@@ -108,7 +108,6 @@ Items and values outside MVP fall into two categories by their behavior when spe
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
 - `[lib] sources`
-- `[[build.rule]]` (custom rules; the same when written under `[platform.<OS>.build]` / `[profile.<name>.build]`)
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link`, `features` and `system` in `[dependencies]`, and dependencies with only `version` (stage 2)
 

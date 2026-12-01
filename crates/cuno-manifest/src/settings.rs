@@ -16,7 +16,7 @@ use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
 use crate::{
     BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Loaded, Location, Manifest,
-    OptLevel, Os, Profile, Project, Runtime, Tool, Warnings, find_project, load_config,
+    OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, find_project, load_config,
     load_manifest, resolve_path, shown_path,
 };
 
@@ -651,6 +651,21 @@ impl Manifest {
         out
     }
 
+    /// The `[[build.rule]]` a build for `os` in `profile` runs: `[build]`'s,
+    /// then `[platform.<os>.build]`'s, then `[profile.<profile>.build]`'s,
+    /// added rather than replaced (`build.md`, "Custom rules").
+    pub fn rules(&self, os: Os, profile: Profile) -> Vec<&Rule> {
+        [
+            Some(&self.build),
+            self.platform.get(&os),
+            self.profile_build.get(&profile),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|table| &table.rules)
+        .collect()
+    }
+
     /// `[profile.<profile>]` over the built-in defaults of `dev` and
     /// `release`.
     pub fn profile_settings(&self, profile: Profile) -> ProfileSettings {
@@ -719,6 +734,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         runtime: _,
         exceptions: _,
         rtti: _,
+        rules,
     } = own;
     let empty = BuildTable::default();
     let root = root.unwrap_or(&empty);
@@ -733,6 +749,9 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         runtime: root.runtime,
         exceptions: root.exceptions,
         rtti: root.rtti,
+        // A package's rules are its own, run where it is (`build.md`,
+        // "Custom rules", "A dependency's rules").
+        rules,
     }
 }
 

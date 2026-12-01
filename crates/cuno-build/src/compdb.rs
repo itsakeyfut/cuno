@@ -66,7 +66,8 @@ fn entries(root: &Path, graph: &Graph, context: ToolContext<'_>) -> Value {
                 StepKind::Check { .. }
                 | StepKind::Link { .. }
                 | StepKind::Archive { .. }
-                | StepKind::LinkShared { .. } => {
+                | StepKind::LinkShared { .. }
+                | StepKind::Rule { .. } => {
                     return None;
                 }
             };

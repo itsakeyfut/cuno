@@ -9,6 +9,7 @@ mod glob;
 mod manifest;
 mod project;
 mod read;
+mod rule;
 mod settings;
 
 pub use config::{Config, LocatedDir, Tool, load_config, parse_config, write_user_compiler};
@@ -27,6 +28,7 @@ pub use manifest::{
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,
 };
+pub use rule::{Piece, Placeholder, Rule, Template, joined};
 pub use settings::{
     CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, ResolvedPackage, Settings, Term,
     resolve, resolve_user,

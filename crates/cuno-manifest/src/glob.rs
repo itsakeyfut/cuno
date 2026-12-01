@@ -55,6 +55,22 @@ impl Glob {
         })
     }
 
+    /// The directories every match lies under: the leading names with no
+    /// `*` or `?`, the last name aside, joined by `/` (`shaders` for
+    /// `shaders/**/*.glsl`; empty for `*.glsl`). A search for matches need
+    /// look nowhere else.
+    pub fn base(&self) -> String {
+        let leading = &self.segments[..self.segments.len() - 1];
+        leading
+            .iter()
+            .map_while(|segment| match segment {
+                Segment::Name(name) if !name.contains(['*', '?']) => Some(name.as_str()),
+                Segment::Name(_) | Segment::Any => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     /// Whether `relative`, a path from the project root with `/` between
     /// its names, matches; without regard to case where `case` says so.
     pub fn matches(&self, relative: &str, case: NameCase) -> bool {
@@ -186,5 +202,20 @@ mod tests {
             assert!(Glob::parse(bad).is_err(), "{bad:?}");
         }
         assert_eq!(glob("src/**").to_string(), "src/**");
+    }
+
+    /// A pattern's base is its literal leading directories, never the
+    /// file name and never past a wildcard.
+    ///
+    /// Mutation: include the last name, or go past a name with `*`; this
+    /// test fails.
+    #[test]
+    fn a_pattern_s_base_is_its_literal_leading_directories() {
+        assert_eq!(glob("shaders/**/*.glsl").base(), "shaders");
+        assert_eq!(glob("a/b/*.proto").base(), "a/b");
+        assert_eq!(glob("a/x*/b/c.h").base(), "a");
+        assert_eq!(glob("*.glsl").base(), "");
+        assert_eq!(glob("a/b.glsl").base(), "a");
+        assert_eq!(glob("**/x").base(), "");
     }
 }

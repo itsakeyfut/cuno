@@ -55,19 +55,30 @@ pub enum StepKind {
         /// The import library it writes.
         import: PathBuf,
     },
+    /// Runs a custom rule's command on one input (`docs/en/specs/build.md`,
+    /// "Custom rules"); its output is the rule's first, and it writes the
+    /// rest too. They are removed before it runs, so one left from an
+    /// earlier run never counts as written by this one.
+    Rule {
+        /// The input.
+        input: PathBuf,
+        /// The rule's other outputs.
+        also: Vec<PathBuf>,
+    },
 }
 
 impl StepKind {
     /// What a step of this kind writes besides its output and needs there
     /// to count as done; its directory is made before the step runs, as the
     /// output's is. A file it may write and not need (a PDB) is not one.
-    pub fn also_required(&self) -> Option<&Path> {
+    pub fn also_required(&self) -> &[PathBuf] {
         match self {
-            StepKind::LinkShared { import, .. } => Some(import),
+            StepKind::LinkShared { import, .. } => std::slice::from_ref(import),
+            StepKind::Rule { also, .. } => also,
             StepKind::Compile { .. }
             | StepKind::Check { .. }
             | StepKind::Link { .. }
-            | StepKind::Archive { .. } => None,
+            | StepKind::Archive { .. } => &[],
         }
     }
 }

@@ -138,7 +138,7 @@ impl Records {
         // library").
         if record.command != self.command(step)
             || !step.output.is_file()
-            || step.kind.also_required().is_some_and(|f| !f.is_file())
+            || step.kind.also_required().iter().any(|f| !f.is_file())
         {
             return false;
         }
@@ -345,6 +345,9 @@ impl Records {
                 }
                 return found;
             }
+            // A rule's program searches where it likes, which cuno does not
+            // know; what it read is in its dependency file, if it writes one.
+            StepKind::Rule { .. } => return found,
             StepKind::Compile { .. } | StepKind::Check { .. } => {}
         }
         // The compiler's own directories: `INCLUDE`, and where it is
