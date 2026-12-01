@@ -672,7 +672,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 if let Some(line) = first_status.take() {
                     shell.status(verb, line);
                     for saved in replayed.drain(..) {
-                        shell.raw(&saved);
+                        shell.tool_output(&saved);
                     }
                 }
                 if shell.verbose() {
@@ -680,8 +680,8 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 }
             }
             Event::Finished(_, output) => {
-                shell.raw(&output.stdout);
-                shell.raw(&output.stderr);
+                shell.tool_output(&output.stdout);
+                shell.tool_output(&output.stderr);
             }
             // Held until the status line, which comes before the first
             // step that runs, so it shows where a step that ran would
@@ -690,7 +690,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 if first_status.is_some() {
                     replayed.push(saved.to_vec());
                 } else {
-                    shell.raw(saved);
+                    shell.tool_output(saved);
                 }
             }
             // Once a file per build, though every step that reads it is
@@ -711,7 +711,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     );
     // A build that ran nothing shows them before its Finished line.
     for saved in replayed {
-        shell.raw(&saved);
+        shell.tool_output(&saved);
     }
     if let Err(failed) = result {
         let first = failed.0.first().copied();

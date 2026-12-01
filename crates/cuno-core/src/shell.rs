@@ -1,6 +1,7 @@
 //! Writing what cuno shows the user: errors, warnings, help and status lines,
 //! in color or not. See `docs/en/specs/commands.md`, "Output".
 
+use std::borrow::Cow;
 use std::fmt::Display;
 use std::io::Write;
 
@@ -151,6 +152,8 @@ impl Shell {
             return;
         }
         let verb = self.paint(BOLD_GREEN, &format!("{verb:>12}"));
+        let message = message.to_string();
+        let message = escaped_text(&message);
         self.write(format_args!("{verb} {message}"));
     }
 
@@ -163,8 +166,20 @@ impl Shell {
         let _ = self.out.flush();
     }
 
+    /// The output of a tool cuno ran (a compiler, a linker, clang-tidy),
+    /// written as it was produced, not decoded, so text in the console's
+    /// code page reaches the console as such, but with the control
+    /// characters it holds shown escaped (`docs/en/specs/commands.md`,
+    /// "Format").
+    pub fn tool_output(&mut self, bytes: &[u8]) {
+        let shown = escaped(bytes, self.color);
+        self.raw(&shown);
+    }
+
     fn line(&mut self, style: &str, label: &str, message: impl Display) {
         let label = self.paint(style, label);
+        let message = message.to_string();
+        let message = escaped_text(&message);
         self.write(format_args!("{label}: {message}"));
     }
 
@@ -180,6 +195,72 @@ impl Shell {
             text.to_owned()
         }
     }
+}
+
+/// `bytes`, another program's output, with every C0 control character and
+/// DEL written as `\xNN`, except a newline, a tab, a CR right before a
+/// newline, and, when `color`, a color sequence (`ESC [`, digits, `;` or
+/// `:`, then `m`). Judged byte by byte, so text in a code page such as
+/// CP932, whose two-byte characters never use these bytes, passes
+/// unchanged (`docs/en/specs/commands.md`, "Format").
+fn escaped(bytes: &[u8], color: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        let kept = match byte {
+            b'\n' | b'\t' => 1,
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => 1,
+            0x1b if color => color_sequence(&bytes[i..]),
+            0x00..=0x1f | 0x7f => 0,
+            _ => 1,
+        };
+        if kept == 0 {
+            out.extend(format!("\\x{byte:02x}").bytes());
+            i += 1;
+        } else {
+            out.extend(&bytes[i..i + kept]);
+            i += kept;
+        }
+    }
+    out
+}
+
+/// How long the color sequence `bytes` starts with is (`ESC [`, digits,
+/// `;` or `:`, then `m`), or 0 when it starts with none.
+fn color_sequence(bytes: &[u8]) -> usize {
+    if bytes.get(1) != Some(&b'[') {
+        return 0;
+    }
+    let parameters = bytes[2..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit() || **b == b';' || **b == b':')
+        .count();
+    if bytes.get(2 + parameters) == Some(&b'm') {
+        2 + parameters + 1
+    } else {
+        0
+    }
+}
+
+/// `text`, which may hold a value cuno did not write (a `Cuno.toml` value,
+/// a tool's output quoted in an error), with every control character but
+/// a newline and a tab written as `\xNN` below U+0080 and `\u{NN}` above
+/// (`docs/en/specs/commands.md`, "Format").
+fn escaped_text(text: &str) -> Cow<'_, str> {
+    let shown = |c: char| !c.is_control() || c == '\n' || c == '\t';
+    if text.chars().all(shown) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            c if shown(c) => out.push(c),
+            c if (c as u32) < 0x80 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+        }
+    }
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -307,6 +388,72 @@ main.cpp(1): note
         sh.raw(&cp932);
         sh.raw(b"x");
         assert_eq!(*out.0.lock().unwrap(), [&cp932[..], b"x"].concat());
+    }
+    /// A tool's output keeps newlines, tabs, CRLF and the bytes of a
+    /// two-byte code page, and shows every other C0 control character and
+    /// DEL escaped: a title-setting sequence, a lone CR, a NUL.
+    ///
+    /// Mutation: return the bytes unchanged, or keep a lone CR; this test
+    /// fails.
+    #[test]
+    fn a_tools_control_characters_are_shown_escaped() {
+        let cp932 = [0x83, 0x5c, 0x88, 0x9f];
+        let mut bytes = b"a\tb\r\nc\x1b]0;x\x07d\re\x00\x7f".to_vec();
+        bytes.extend(cp932);
+        let mut expected = b"a\tb\r\nc\\x1b]0;x\\x07d\\x0de\\x00\\x7f".to_vec();
+        expected.extend(cp932);
+        assert_eq!(escaped(&bytes, false), expected);
+        assert_eq!(escaped(&bytes, true), expected);
+    }
+
+    /// A color sequence passes only when cuno colors, and only a color
+    /// sequence: one that moves the cursor or clears the screen is shown
+    /// escaped either way.
+    ///
+    /// Mutation: keep every `ESC [` sequence, or keep color when cuno does
+    /// not color; this test fails.
+    #[test]
+    fn only_the_color_cuno_asked_for_passes() {
+        let colored = b"\x1b[1;31merror\x1b[0m: x";
+        assert_eq!(escaped(colored, true), colored);
+        assert_eq!(
+            escaped(colored, false),
+            b"\\x1b[1;31merror\\x1b[0m: x".to_vec()
+        );
+        assert_eq!(
+            escaped(b"\x1b[2J\x1b[?25l", true),
+            b"\\x1b[2J\\x1b[?25l".to_vec()
+        );
+        assert_eq!(escaped(b"\x1b[38:5:1m", true), b"\x1b[38:5:1m".to_vec());
+        assert_eq!(escaped(b"\x1b[", true), b"\\x1b[".to_vec());
+    }
+
+    /// cuno's own lines show a value's control characters escaped, C1
+    /// included, keep their newlines and tabs, and still paint the label.
+    ///
+    /// Mutation: write the message of an error or a status line as it is;
+    /// this test fails.
+    #[test]
+    fn a_value_in_a_message_is_shown_escaped() {
+        let (mut sh, out) = shell(Some(ColorChoice::Always), &[], false);
+        sh.error("unknown compiler `\x1b]0;x\x07`\n\tbelow\u{9b}");
+        sh.status("Compiling", "a\x1b[2Jb");
+        assert_eq!(
+            out.text(),
+            "\x1b[1;31merror\x1b[0m: unknown compiler `\\x1b]0;x\\x07`\n\tbelow\\u{9b}\n\
+             \x1b[1;32m   Compiling\x1b[0m a\\x1b[2Jb\n"
+        );
+    }
+
+    /// A tool's output goes through the shell escaped, with its color kept
+    /// as the shell colors.
+    ///
+    /// Mutation: write a tool's output with `raw`; this test fails.
+    #[test]
+    fn a_tools_output_is_written_escaped() {
+        let (mut sh, out) = shell(Some(ColorChoice::Never), &[], false);
+        sh.tool_output(b"warning\x1b]0;x\x07\n");
+        assert_eq!(out.text(), "warning\\x1b]0;x\\x07\n");
     }
 
     /// Mutation: swap or drop the style of any label, or stop painting the

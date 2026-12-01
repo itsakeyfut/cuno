@@ -273,3 +273,24 @@ fn what_clap_prints_follows_the_color_order() {
         assert_eq!(out.contains('\x1b'), colored, "{args:?} {vars:?}: {out}");
     }
 }
+
+/// A `Cuno.toml` value cuno names in an error cannot rewrite the terminal:
+/// its control characters are shown escaped (`commands.md`, "Format").
+///
+/// Mutation: write the message of an error as it is; this test fails.
+#[test]
+fn a_value_named_in_an_error_cannot_rewrite_the_terminal() {
+    let run = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"a\\u001b]0;pwned\\u0007b\"\nversion = \"0.1.0\"\n",
+        )
+        .cuno(&["build"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(r#""a\x1b]0;pwned\x07b""#),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
+}

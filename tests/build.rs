@@ -1734,3 +1734,46 @@ fn a_build_too_long_for_its_partial_files_is_refused() {
     );
     assert!(!target.exists());
 }
+
+/// A source whose diagnostic holds an escape sequence cannot rewrite the
+/// terminal through the compiler's output: no compiler's output reaches
+/// stderr with an ESC in it, on the build that compiles it and on the next
+/// one, which replays it (`commands.md`, "Format"). MSVC passes the
+/// characters through as they are, so it is the one cuno escapes; Clang
+/// writes them as `<U+001B>` itself.
+///
+/// Mutation: write a step's output, or a replayed one, with `Shell::raw`;
+/// this test fails.
+#[test]
+fn a_diagnostic_cannot_rewrite_the_terminal() {
+    for (name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let p = package("").file(
+            "src/main.cpp",
+            "#pragma message(\"a\x1b]0;pwned\x07b\")\nint main() {}\n",
+        );
+        for build in ["built", "replayed"] {
+            let run = p.cuno(&["build", "--compiler", name]);
+            assert_eq!(run.code, Some(0), "{name}, {build}: {}", run.stderr);
+            assert!(
+                run.stderr.contains("pwned"),
+                "{name}, {build}: {}",
+                run.stderr
+            );
+            assert!(
+                !run.stderr.contains('\u{1b}'),
+                "{name}, {build}: {:?}",
+                run.stderr
+            );
+            if compiler == Compiler::Msvc {
+                assert!(
+                    run.stderr.contains(r"a\x1b]0;pwned\x07b"),
+                    "{build}: {}",
+                    run.stderr
+                );
+            }
+        }
+    }
+}

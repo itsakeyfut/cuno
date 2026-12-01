@@ -167,7 +167,7 @@ pub fn lint(
     drop(scratch);
     let linted = linted?;
 
-    shell.raw(&linted.shown);
+    shell.tool_output(&linted.shown);
     for (source, target, which) in &linted.not_fixed {
         shell.warning(format!(
             "`{}` is not fixed: a fix would change `{}`, {which}",
