@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob d3ef90ce564c498573f46575fb04380c56ceb298 -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 5c14e27b2a514818cb72aa160b823bc338a3129b -->
 
 # Distribution and Operation of cuno Itself
 
@@ -125,6 +125,9 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
 - A final release is made the latest release only when it is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
   - Reason: the one-liner installs the latest release, so if a patch version of an older release line became the latest, new installs would get the older release line. Unless told otherwise, GitHub makes a newly created release the latest.
 - Publishing to crates.io does not run dependencies' build scripts or procedural macros while holding the publishing credentials. The build is checked first, in a separate job that holds no credentials.
+- Publishing to crates.io is normally done by Trusted Publishing, holding no credential. Trusted Publishing cannot publish a crate's first version, though, so before a final release that includes a crate added since the previous final release, the owner puts a crates.io API token that can publish new crates in the `crates-io` environment's `CARGO_REGISTRY_TOKEN`, then runs it. After publishing, the new crates are set up for Trusted Publishing and the token is deleted.
+  - Without a token, a final release in which a crate it publishes is not yet on crates.io fails without publishing anything, naming the crate and saying to put a token in place and run again. If crates.io gives no answer either way, it fails the same way.
+    - Reason: the crates are published in dependency order, so stopping at a new crate would leave on crates.io a version of which only the crates before it are published, and that cannot be taken back.
 - After a final release, the owner brings its `CHANGELOG.md` section back to `main` through a PR. If the version is higher than every final release already released, the version number is brought back too. Release candidate numbers and release candidate headings do not go into `main`. Between releases, `main` holds the number of the highest final release released.
 
 ## Accepting contributions
