@@ -659,7 +659,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         tool.selected.version
     ));
     let mut dated_ahead = std::collections::BTreeSet::new();
-    let mut replayed: Vec<Vec<u8>> = Vec::new();
+    // What up-to-date steps printed last time, each with whether cuno
+    // asked its compiler for color.
+    let mut replayed: Vec<(bool, Vec<u8>)> = Vec::new();
     let result = exec::execute(
         &graph,
         tool.env,
@@ -671,26 +673,30 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             Event::Started(step) => {
                 if let Some(line) = first_status.take() {
                     shell.status(verb, line);
-                    for saved in replayed.drain(..) {
-                        shell.tool_output(&saved);
+                    for (asked, saved) in replayed.drain(..) {
+                        shell.tool_output(&saved, asked);
                     }
                 }
                 if shell.verbose() {
                     shell.status("Running", format!("`{}`", command_line(step)));
                 }
             }
-            Event::Finished(_, output) => {
-                shell.tool_output(&output.stdout);
-                shell.tool_output(&output.stderr);
+            // Color passes only from a step whose compiler cuno asked
+            // for it (commands.md, "Format").
+            Event::Finished(step, output) => {
+                let asked = !step.color.is_empty();
+                shell.tool_output(&output.stdout, asked);
+                shell.tool_output(&output.stderr, asked);
             }
             // Held until the status line, which comes before the first
             // step that runs, so it shows where a step that ran would
             // (commands.md, "Format").
-            Event::Replayed(_, saved) => {
+            Event::Replayed(step, saved) => {
+                let asked = !step.color.is_empty();
                 if first_status.is_some() {
-                    replayed.push(saved.to_vec());
+                    replayed.push((asked, saved.to_vec()));
                 } else {
-                    shell.tool_output(saved);
+                    shell.tool_output(saved, asked);
                 }
             }
             // Once a file per build, though every step that reads it is
@@ -710,8 +716,8 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         },
     );
     // A build that ran nothing shows them before its Finished line.
-    for saved in replayed {
-        shell.tool_output(&saved);
+    for (asked, saved) in replayed {
+        shell.tool_output(&saved, asked);
     }
     if let Err(failed) = result {
         let first = failed.0.first().copied();
@@ -924,6 +930,7 @@ mod tests {
             searched: Vec::new(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
         })
     }

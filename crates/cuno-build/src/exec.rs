@@ -184,8 +184,8 @@ pub fn execute(
                     // was asked for then when none is asked for now
                     // (`docs/en/specs/commands.md`, "Format").
                     if !saved.is_empty() {
-                        let saved = if step.color.is_empty() {
-                            without_color(&saved)
+                        let saved = if step.color.is_empty() && step.takes_color {
+                            cuno_core::without_color(&saved)
                         } else {
                             saved
                         };
@@ -346,27 +346,6 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     output
 }
 
-/// `bytes` without the escape sequences a terminal reads as color (ESC `[`,
-/// parameters, and a final byte from `@` to `~`), which Clang writes when it
-/// is asked to color.
-fn without_color(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'[') {
-            let end = bytes[i + 2..]
-                .iter()
-                .position(|b| (0x40..=0x7e).contains(b))
-                .map_or(bytes.len(), |p| i + 2 + p + 1);
-            i = end;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
 /// `output` without what a step prints on every run and the user has no use
 /// for: cl.exe's first line, the source's file name, when it is exactly that
 /// line; and link.exe's line on a DLL's import library
@@ -467,6 +446,7 @@ mod tests {
             searched: Vec::new(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
         };
         let shared = step(StepKind::LinkShared {
@@ -491,31 +471,6 @@ mod tests {
         assert_eq!(without_echo(&link, output(true)).stdout, printed.as_bytes());
     }
 
-    /// Color escapes are removed and everything else is kept, an escape at
-    /// the very end included.
-    ///
-    /// Mutation: keep the escapes, drop a byte after one, or stop at a
-    /// lone ESC; this test fails.
-    #[test]
-    fn color_is_taken_out_and_nothing_else() {
-        let colored = b"[1ma.cpp:1:1: [0;1;35mwarning: [0mx
-[0m";
-        assert_eq!(
-            without_color(colored),
-            b"a.cpp:1:1: warning: x
-"
-        );
-        assert_eq!(
-            without_color(
-                b"no color
-"
-            ),
-            b"no color
-"
-        );
-        assert_eq!(without_color(b"lone  here"), b"lone  here");
-        assert_eq!(without_color(b"cut [0"), b"cut ");
-    }
     use crate::deps::Headers;
     use crate::graph::StepKind;
     use std::ffi::OsStr;
@@ -539,6 +494,7 @@ mod tests {
             searched: Vec::new(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
         }
     }
@@ -881,6 +837,7 @@ mod tests {
             searched: Vec::new(),
             looked_for: Vec::new(),
             color: Vec::new(),
+            takes_color: false,
             dependency: Vec::new(),
             ..step("clang", &[])
         };

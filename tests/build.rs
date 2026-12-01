@@ -1735,44 +1735,46 @@ fn a_build_too_long_for_its_partial_files_is_refused() {
     assert!(!target.exists());
 }
 
-/// A source whose diagnostic holds an escape sequence cannot rewrite the
-/// terminal through the compiler's output: no compiler's output reaches
-/// stderr with an ESC in it, on the build that compiles it and on the next
-/// one, which replays it (`commands.md`, "Format"). MSVC passes the
-/// characters through as they are, so it is the one cuno escapes; Clang
-/// writes them as `<U+001B>` itself.
+/// A source whose diagnostic holds escape sequences cannot rewrite the
+/// terminal through the compiler's output, with color or without it, on
+/// the build that compiles it and on the next one, which replays it
+/// (`commands.md`, "Format"). MSVC passes the characters through as they
+/// are, so with MSVC each one is shown escaped, the same on the replay:
+/// color included, since cuno asks MSVC for none. Clang writes them as
+/// `<U+001B>` itself, so with Clang this only holds that none arrives raw.
 ///
 /// Mutation: write a step's output, or a replayed one, with `Shell::raw`;
-/// this test fails.
+/// keep color from a step whose compiler cuno did not ask for it; or take
+/// color out of the replay of a step whose compiler takes none; this test
+/// fails with MSVC.
 #[test]
 fn a_diagnostic_cannot_rewrite_the_terminal() {
+    let planted = ["\x1b]0;pwned\x07", "\x1b[8m", "\x1b[2J", "\x1b[31m"];
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
-        let p = package("").file(
-            "src/main.cpp",
-            "#pragma message(\"a\x1b]0;pwned\x07b\")\nint main() {}\n",
-        );
-        for build in ["built", "replayed"] {
-            let run = p.cuno(&["build", "--compiler", name]);
-            assert_eq!(run.code, Some(0), "{name}, {build}: {}", run.stderr);
-            assert!(
-                run.stderr.contains("pwned"),
-                "{name}, {build}: {}",
-                run.stderr
+        for color in ["never", "always"] {
+            let p = package("").file(
+                "src/main.cpp",
+                "#pragma message(\"a\x1b]0;pwned\x07b\x1b[8mc\x1b[2Jd\x1b[31me\")\nint main() {}\n",
             );
-            assert!(
-                !run.stderr.contains('\u{1b}'),
-                "{name}, {build}: {:?}",
-                run.stderr
-            );
-            if compiler == Compiler::Msvc {
-                assert!(
-                    run.stderr.contains(r"a\x1b]0;pwned\x07b"),
-                    "{build}: {}",
-                    run.stderr
-                );
+            for build in ["built", "replayed"] {
+                let run = p.cuno(&["build", "--compiler", name, "--color", color]);
+                let what = format!("{name}, --color {color}, {build}");
+                assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
+                assert!(run.stderr.contains("pwned"), "{what}: {}", run.stderr);
+                for sequence in planted {
+                    assert!(!run.stderr.contains(sequence), "{what}: {:?}", run.stderr);
+                }
+                if compiler == Compiler::Msvc {
+                    assert!(
+                        run.stderr
+                            .contains(r"a\x1b]0;pwned\x07b\x1b[8mc\x1b[2Jd\x1b[31me"),
+                        "{what}: {}",
+                        run.stderr
+                    );
+                }
             }
         }
     }
