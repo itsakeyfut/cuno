@@ -102,6 +102,9 @@ pub struct TestRun<'a> {
     pub case: NameCase,
     /// What starts the executables.
     pub launcher: &'a dyn Launcher,
+    /// The name of the directory under `root` that holds the integration
+    /// tests: the build's, which owns the layout.
+    pub tests_dir: &'a str,
     /// The command the run's own directory in `scratch` is named after
     /// (`cuno_core::scratch::Scratch::new`): the build's, which measured
     /// it.
@@ -283,12 +286,18 @@ fn list(
     })?;
     let registrations =
         record::registrations(&text).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
-    select::tests_to_run(&registrations, exe.integration, r.filter, r.root, r.case).map_err(|e| {
-        ListFailure {
-            message: e.to_string(),
-            help: Some(e.help()),
-            output: None,
-        }
+    select::tests_to_run(
+        &registrations,
+        exe.integration,
+        r.filter,
+        r.root,
+        r.tests_dir,
+        r.case,
+    )
+    .map_err(|e| ListFailure {
+        message: e.to_string(),
+        help: Some(e.help()),
+        output: None,
     })
 }
 
@@ -622,6 +631,7 @@ mod tests {
                 scratch,
                 case: NameCase::Insensitive,
                 // Stand-ins: the build's own are given by `cuno test`.
+                tests_dir: "tests",
                 scratch_command: "test",
                 result_file: |index, position| format!("result-{index}-{position}.txt"),
                 launcher: fake,
@@ -833,6 +843,7 @@ mod tests {
                 env: &env,
                 scratch: scratch.path(),
                 case: NameCase::Insensitive,
+                tests_dir: "tests",
                 scratch_command: "probe",
                 result_file: |index, position| format!("r{index}p{position}"),
                 launcher: &fake,

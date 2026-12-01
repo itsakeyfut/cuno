@@ -89,17 +89,19 @@ pub fn shown(file: &str, root: &Path, case: NameCase) -> String {
 
 /// The names to run, in the order first registered: every test of
 /// `registrations` (or, for an executable made from `tests/`, those placed
-/// under `root`'s `tests/`) whose name contains `filter`.
+/// under `root`'s directory `tests`, the name the build gives it) whose name
+/// contains `filter`.
 pub fn tests_to_run(
     registrations: &[Registration],
     integration: bool,
     filter: Option<&str>,
     root: &Path,
+    tests: &str,
     case: NameCase,
 ) -> Result<Vec<String>, ListError> {
     let place = |r: &Registration| (Place::of(Path::new(&r.file), case), r.line);
     let at = |r: &Registration| format!("{}:{}", shown(&r.file, root, case), r.line);
-    let tests_dir = Place::of(&root.join("tests"), case);
+    let tests_dir = Place::of(&root.join(tests), case);
     let mut names: Vec<String> = Vec::new();
     for (i, r) in registrations.iter().enumerate() {
         let earlier = &registrations[..i];
@@ -185,7 +187,7 @@ mod tests {
             in_unit("same", "C:/p/src/loop.cpp", 3, false, 1),
             in_unit("same", "C:/p/src/loop.cpp", 3, false, 1),
         ];
-        let err = tests_to_run(&twice, false, None, root, CASE).unwrap_err();
+        let err = tests_to_run(&twice, false, None, root, "tests", CASE).unwrap_err();
         assert_eq!(
             err.to_string(),
             "test `same` is registered more than once from src/loop.cpp:3"
@@ -200,7 +202,7 @@ mod tests {
             in_unit("shared", "C:/p/src/h.hpp", 3, false, 2),
         ];
         assert_eq!(
-            tests_to_run(&copies, false, None, root, CASE).unwrap(),
+            tests_to_run(&copies, false, None, root, "tests", CASE).unwrap(),
             ["shared"]
         );
         let again_in_the_second = [
@@ -209,7 +211,7 @@ mod tests {
             in_unit("shared", "C:/p/src/h.hpp", 3, false, 2),
         ];
         assert!(matches!(
-            tests_to_run(&again_in_the_second, false, None, root, CASE),
+            tests_to_run(&again_in_the_second, false, None, root, "tests", CASE),
             Err(ListError::RegisteredTwice { .. })
         ));
     }
@@ -231,14 +233,14 @@ mod tests {
             registration("own", "C:/p/src/a.cpp", 9, false),
         ];
         assert_eq!(
-            tests_to_run(&list, false, None, Path::new(ROOT), CASE).unwrap(),
+            tests_to_run(&list, false, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["shared", "own"]
         );
         let clash = [
             registration("same", "C:/p/src/a.cpp", 2, false),
             registration("same", "C:/p/src/b.cpp", 3, false),
         ];
-        let err = tests_to_run(&clash, false, None, Path::new(ROOT), CASE).unwrap_err();
+        let err = tests_to_run(&clash, false, None, Path::new(ROOT), "tests", CASE).unwrap_err();
         assert_eq!(
             err.to_string(),
             "two tests are named `same`: src/a.cpp:2 and src/b.cpp:3"
@@ -257,7 +259,7 @@ mod tests {
             registration("in_header", "C:/p/src/h.h", 2, true),
             registration("in_header", "C:/p/src/h.h", 2, true),
         ];
-        let err = tests_to_run(&list, false, None, Path::new(ROOT), CASE).unwrap_err();
+        let err = tests_to_run(&list, false, None, Path::new(ROOT), "tests", CASE).unwrap_err();
         assert_eq!(
             err.to_string(),
             "the test `in_header` at src/h.h:2 is compiled more than once"
@@ -282,11 +284,11 @@ mod tests {
             registration("helper", "C:/p/tests/common/h.cpp", 1, false),
         ];
         assert_eq!(
-            tests_to_run(&list, true, None, Path::new(ROOT), CASE).unwrap(),
+            tests_to_run(&list, true, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["adds", "helper"]
         );
         assert_eq!(
-            tests_to_run(&list, false, None, Path::new(ROOT), CASE).unwrap(),
+            tests_to_run(&list, false, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["adds", "in source", "helper"]
         );
     }
@@ -302,7 +304,7 @@ mod tests {
             registration("parse", "C:/p/src/a.cpp", 2, false),
         ];
         assert_eq!(
-            tests_to_run(&list, false, Some("add"), Path::new(ROOT), CASE).unwrap(),
+            tests_to_run(&list, false, Some("add"), Path::new(ROOT), "tests", CASE).unwrap(),
             ["add works"]
         );
     }
@@ -323,7 +325,7 @@ mod tests {
             registration("x", "C:/p/src/a.cpp", 2, false),
         ];
         assert!(matches!(
-            tests_to_run(&lines, false, None, root, CASE),
+            tests_to_run(&lines, false, None, root, "tests", CASE),
             Err(ListError::SameName { .. })
         ));
         let files = [
@@ -331,14 +333,14 @@ mod tests {
             registration("x", "C:/p/src/b.cpp", 1, false),
         ];
         assert!(matches!(
-            tests_to_run(&files, false, None, root, CASE),
+            tests_to_run(&files, false, None, root, "tests", CASE),
             Err(ListError::SameName { .. })
         ));
         let mixed = [
             registration("x", "C:/p/src/h.h", 1, false),
             registration("x", "C:/p/src/h.h", 1, true),
         ];
-        let err = tests_to_run(&mixed, false, None, root, CASE).unwrap_err();
+        let err = tests_to_run(&mixed, false, None, root, "tests", CASE).unwrap_err();
         assert_eq!(
             err.help(),
             "cuno_test does not support tests in headers; move it into a source file, or use cuno/test.hpp"

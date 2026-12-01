@@ -879,9 +879,7 @@ fn dispatch(
                 },
                 shell,
             );
-            if target.is_some() {
-                return Err(Box::new(build::CommandError::TargetNotSupported));
-            }
+            build::refuse_target(target.as_deref())?;
             let resolved = resolved
                 .and_then(|s| with_dependencies(s, fetch.into(), env, given.host, &cwd, shell));
             return lint::lint(fix, resolved, env, &cwd, given.host, given.temp, shell);
