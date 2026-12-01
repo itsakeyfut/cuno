@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "cuno"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anstream",
  "cuno-build",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-build"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "cuno-manifest",
@@ -171,7 +171,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "cuno-build",
@@ -189,14 +189,14 @@ dependencies = [
 
 [[package]]
 name = "cuno-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "cuno-deps"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "cuno-fetch",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-fetch"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "sha2",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-manifest"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "cuno-toolchain",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-self"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "cuno-fetch",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-test"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "tempfile",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-toolchain"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "serde_json",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "cuno-tools"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cuno-core",
  "cuno-manifest",
