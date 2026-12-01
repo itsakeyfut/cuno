@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob aed4f93286fe391514546b1999ac81b24ee0ab0f -->
+<!-- translated-from: docs/ja/specs/build.md @ blob c8a13f527f4bb214cdb029d53eaa48de16f05e46 -->
 
 # Build
 
@@ -243,7 +243,7 @@ Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write
   - **Content is always fixed**: it contains the commands for "the `dev` profile with `CUNO_TEST` defined". The content does not change regardless of which profile is built. Each compile's output (`output`) names where that test build's object is (see [Output directory](#output-directory)). The normal build's object is compiled without `CUNO_TEST`, so naming it would point at something else. Entry files are not part of a test build ([project-layout.md](project-layout.md)), but they are listed so that editors and clang-tidy can analyse them; their `output` is where the test build's layout would put them (no build makes anything there). Files under `tests/` are listed too. The bundled runtime (`cuno/test_main.c`) is not listed, because it is not the user's source.
     - Reason: editor completion and clang-tidy can analyze in-source test code as well (just as rust-analyzer analyzes test code). If the content changed with every build, the editor's analysis results would fluctuate.
   - The header dependency arguments ([Always-on flags](#always-on-flags)) are left out of each compile's command. They make the compiler write a file that cuno uses to decide what changed, and have no bearing on what the source means.
-  - It is written to `compile_commands.json.partial` beside it, then renamed. Whatever is at the `.partial` name (such as a link a project put there) is removed first and the file made new; nothing is written through it.
+  - It is written to a new file beside it, named after the cuno process (`compile_commands.json.<process id>.partial`), then renamed. Two builds running at once never use the same one. Whatever is already at that name (such as a link a project put there) is removed first; if it cannot be, nothing is written and the warning above is given. Either way, nothing is written through it.
   - If the file cannot be written, cuno prints a warning (`warning: could not write compile_commands.json: <reason>`) and the build continues.
 
 ### Output directory
