@@ -7,6 +7,39 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.3.0-rc.1]
+
+Packages can be libraries, and can depend on other packages: from a
+directory, from Git, or from a URL.
+
+### Added
+
+- Library packages: a `[lib]` package builds a static library, or a
+  shared library whose exports are marked with its `<NAME>_API` macro.
+  `cuno new --lib` and `cuno init --lib` make one.
+- Dependencies, built together with the package that depends on them: a
+  path dependency from a directory, a Git dependency pinned to its commit
+  in `Cuno.lock`, and a URL dependency checked against its SHA-256.
+- `cuno add`, `cuno remove`, `cuno update`, `cuno tree` and `cuno fetch`.
+
+### Changed
+
+- `cuno init` reads `src/` as the build does, and stops when `src/` is
+  another package or holds a directory it cannot read.
+
+### Fixed
+
+- Control characters in a compiler's, linker's or clang-tidy's output, and
+  in a `Cuno.toml` value cuno names in an error, are shown escaped
+  (`\x1b`), so a project cannot rewrite the terminal. Color passes only
+  from a compiler cuno asked for it, and only color that shows text.
+- `compile_commands.json`, a step's record and what a step printed are
+  written to a new file and renamed, never through a link a project put
+  in its output directory.
+- curl reads no `.curlrc`, and `install.ps1` gives up on a download that
+  stalls.
+- `links` refuses a path, which is not a library name.
+
 ## [0.2.1] - 2026-11-29
 
 ### Fixed
