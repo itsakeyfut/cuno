@@ -188,7 +188,14 @@ fn fresh_package_lints_clean(name: &str, compiler: Compiler) {
     }
     for lang in ["c++", "c"] {
         let parent = Project::new();
-        let made = parent.cuno(&["new", "app", "--lang", lang, "--vcs", "none"]);
+        let made = parent.cuno(&[
+            "new",
+            "app",
+            "--std",
+            if lang == "c" { "c17" } else { "c++20" },
+            "--vcs",
+            "none",
+        ]);
         assert_eq!(made.code, Some(0), "{}", made.stderr);
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
         cmd.args(["lint", "--compiler", name])

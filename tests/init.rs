@@ -78,10 +78,10 @@ fn c_sources_in_place_get_a_c_manifest_that_builds() {
 }
 
 /// The language: C++ when any source in `src/` is C++, even beside C;
-/// `--lang` and `--edition` over what the sources say.
+/// `--std` over what the sources say.
 ///
 /// Mutation: call mixed sources C, or let the sources decide over
-/// `--lang` or `--edition`; this test fails.
+/// `--std`; this test fails.
 #[test]
 fn the_language_comes_from_the_sources_unless_given() {
     let mixed = || {
@@ -90,10 +90,10 @@ fn the_language_comes_from_the_sources_unless_given() {
             .file("src/bin/app.cpp", "int main() { return 0; }\n")
             .file("src/more.c", "int more(void) { return 0; }\n")
     };
-    for (args, lang, edition) in [
+    for (args, lang, standard) in [
         (&[][..], "c++", "c++20"),
-        (&["--lang", "c"][..], "c", "c17"),
-        (&["--edition", "c11"][..], "c", "c11"),
+        (&["--std", "c17"][..], "c", "c17"),
+        (&["--std", "c11"][..], "c", "c11"),
     ] {
         let p = mixed();
         let mut all = vec!["--vcs", "none", "--name", "app"];
@@ -103,7 +103,7 @@ fn the_language_comes_from_the_sources_unless_given() {
         let manifest = read(&p.path().join("Cuno.toml"));
         assert!(
             manifest.contains(&format!(
-                "{} = \"{edition}\"\n",
+                "{} = \"{standard}\"\n",
                 if lang == "c" { "c-std" } else { "cxx-std" }
             )),
             "{args:?}: {manifest}"
@@ -227,16 +227,7 @@ fn src_that_the_build_would_refuse_stops_init() {
     let package = Project::new().file("src/Cuno.toml", "");
     let run = init(
         &package,
-        &[
-            "--vcs",
-            "none",
-            "--name",
-            "app",
-            "--lang",
-            "c",
-            "--edition",
-            "c++20",
-        ],
+        &["--vcs", "none", "--name", "app", "--std", "c++20"],
     );
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
@@ -326,12 +317,13 @@ fn git_is_initialised_only_outside_a_repository() {
 ///
 /// Mutation: write anything before refusing (`Cuno.toml` before the
 /// `.gitignore` is found unusable, or the sample before a file there is
-/// found), stop naming at 5 sources, or change a message; this test fails.
+/// found), stop naming at 5 sources, accept `--lang` or `--edition`, or
+/// change a message; this test fails.
 #[test]
 fn every_refusal_writes_nothing() {
     // The files the directory holds, the arguments, the error, and its help.
     type Case<'a> = (&'a [(&'a str, &'a [u8])], &'a [&'a str], &'a str, &'a str);
-    let cases: [Case; 10] = [
+    let cases: [Case; 12] = [
         (
             &[("main.cpp", b""), ("lib/util.cpp", b"")],
             &[],
@@ -393,6 +385,18 @@ fn every_refusal_writes_nothing() {
             &["--name", "1app"],
             "error: `1app` is not a valid package name\n",
             "help: a package name starts with a letter and has only letters, digits, - and _\n",
+        ),
+        (
+            &[],
+            &["--lang", "c"],
+            "error: `--lang` was replaced by `--std`\n",
+            "help: name the standard, which also chooses the language: `--std c17` or `--std c++20`\n",
+        ),
+        (
+            &[],
+            &["--edition", "c17"],
+            "error: `--edition` was replaced by `--std`\n",
+            "help: name the standard, which also chooses the language: `--std c17` or `--std c++20`\n",
         ),
         (
             &[],
@@ -571,4 +575,34 @@ fn lib_makes_a_library_package_or_a_manifest_for_one() {
         run.stderr
     );
     assert_eq!(files(entry.path()), ["src/main.c"]);
+}
+
+/// `--std` decides the package of an empty directory, whose sample cuno
+/// writes, and of a library, as it does where there are sources.
+///
+/// Mutation: let an empty directory or `--lib` take the default standard
+/// whatever `--std` says; this test fails.
+#[test]
+fn std_decides_an_empty_directory_and_a_library() {
+    for (args, written, sample) in [
+        (
+            &["--std", "c++17"][..],
+            "cxx-std = \"c++17\"\n",
+            "src/main.cpp",
+        ),
+        (&["--lib", "--std", "c11"][..], "c-std = \"c11\"\n", ".c"),
+    ] {
+        let p = Project::new();
+        let mut all = vec!["--vcs", "none", "--name", "app"];
+        all.extend_from_slice(args);
+        let run = init(&p, &all);
+        assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
+        let manifest = read(&p.path().join("Cuno.toml"));
+        assert!(manifest.contains(written), "{args:?}: {manifest}");
+        let made = files(p.path());
+        assert!(
+            made.iter().any(|f| f.ends_with(sample)),
+            "{args:?}: {made:?}"
+        );
+    }
 }

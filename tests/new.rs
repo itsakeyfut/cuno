@@ -32,8 +32,8 @@ fn lf(text: &str) -> String {
 /// nothing (`commands.md`, "`cuno new <path>`").
 ///
 /// Mutation: change any message, help or exit code, check the name only
-/// when given, accept an existing directory, or a mismatched edition; this
-/// test fails.
+/// when given, accept an existing directory, an unknown `--std`, or the
+/// replaced `--lang` / `--edition`; this test fails.
 #[test]
 fn every_refusal_says_what_to_do() {
     let p = Project::new();
@@ -59,18 +59,28 @@ fn every_refusal_says_what_to_do() {
          help: a package name starts with a letter and has only letters, digits, - and _\n\
          help: name the package with --name\n",
     );
-    p.cuno(&["new", "app", "--lang", "c++", "--edition", "c17"])
-        .assert(
+    p.cuno(&["new", "app", "--std", "c99"]).assert(
+        2,
+        "",
+        "error: `c99` is not a standard cuno knows\n\
+         help: use one of c11, c17, c23, c++17, c++20, c++23\n",
+    );
+    // The options `--std` replaced point at it, whatever their value.
+    for (option, value) in [("--edition", "c17"), ("--lang", "c")] {
+        p.cuno(&["new", "app", option, value]).assert(
             2,
             "",
-            "error: `c17` is not a standard of C++\n\
-         help: use --lang c, or an edition of C++: c++17, c++20, c++23\n",
+            &format!(
+                "error: `{option}` was replaced by `--std`\n\
+                 help: name the standard, which also chooses the language: `--std c17` or `--std c++20`\n"
+            ),
         );
+    }
     assert!(!p.path().join("app").exists(), "a refusal made nothing");
     std::fs::create_dir(p.path().join("taken")).unwrap();
     p.cuno(&["new", "taken"])
         .assert(2, "", "error: `taken` already exists\n");
-    let unknown = p.cuno(&["new", "app", "--lang", "rust"]);
+    let unknown = p.cuno(&["new", "app", "--std", "rust"]);
     assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
 }
 
@@ -100,7 +110,7 @@ fn a_drive_relative_path_is_refused_by_new_and_init() {
 }
 
 support::per_compiler! {
-    /// Every edition `cuno new` takes gives a package that builds, passes its
+    /// Every standard `cuno new` takes gives a package that builds, passes its
     /// tests and runs on every compiler, and with no warning even at the
     /// strictest settings a user may add (pedantic, warnings as errors, and for
     /// C++ no exceptions or RTTI): the sample is code cuno wrote into their
@@ -108,7 +118,7 @@ support::per_compiler! {
     /// (`testing.md`, "Recommended split and the `cuno new` sample").
     ///
     /// Mutation: give C++17 or C++23 the other entry, put a warning in a
-    /// sample, put the tests in the entry file, map an edition to another, or
+    /// sample, put the tests in the entry file, map a standard to another, or
     /// have `main` print anything else; a test here fails.
     every_generated_package_builds_tests_and_runs = generated_package,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl]
@@ -120,7 +130,7 @@ fn generated_package(name: &str, compiler: Compiler) {
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
-    for (edition, test_line) in [
+    for (standard, test_line) in [
         ("c++20", "test add adds ... ok"),
         ("c++23", "test add adds ... ok"),
         ("c++17", "test add_adds ... ok"),
@@ -129,8 +139,8 @@ fn generated_package(name: &str, compiler: Compiler) {
         ("c23", "test add_adds ... ok"),
     ] {
         let p = Project::new();
-        let made = p.cuno(&["new", "app", "--edition", edition, "--vcs", "none"]);
-        assert_eq!(made.code, Some(0), "{edition}: {}", made.stderr);
+        let made = p.cuno(&["new", "app", "--std", standard, "--vcs", "none"]);
+        assert_eq!(made.code, Some(0), "{standard}: {}", made.stderr);
         let app = p.path().join("app");
         // Listed, not opened: the file system here opens either case.
         let names: Vec<String> = std::fs::read_dir(&app)
@@ -139,37 +149,37 @@ fn generated_package(name: &str, compiler: Compiler) {
             .collect();
         assert!(
             names.contains(&"Cuno.toml".to_owned()),
-            "{edition}: {names:?}"
+            "{standard}: {names:?}"
         );
         let manifest = std::fs::read_to_string(app.join("Cuno.toml")).unwrap();
         assert!(
             manifest.contains(&format!(
-                "{} = \"{edition}\"\n",
-                if edition.starts_with("c++") {
+                "{} = \"{standard}\"\n",
+                if standard.starts_with("c++") {
                     "cxx-std"
                 } else {
                     "c-std"
                 }
             )),
-            "{edition}: {manifest}"
+            "{standard}: {manifest}"
         );
-        let strict = if edition.starts_with("c++") {
+        let strict = if standard.starts_with("c++") {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
         };
         std::fs::write(app.join("Cuno.toml"), format!("{manifest}{strict}")).unwrap();
         let test = cuno_in(&p, &app, &["-q", "test", "--compiler", name], &[]);
-        assert_eq!(test.code, Some(0), "{edition} {name}:\n{}", test.stderr);
-        assert_compiled_with(&app, compiler, &format!("{edition} {name}"));
+        assert_eq!(test.code, Some(0), "{standard} {name}:\n{}", test.stderr);
+        assert_compiled_with(&app, compiler, &format!("{standard} {name}"));
         let out = lf(&test.stderr);
-        assert!(out.contains(test_line), "{edition} {name}:\n{out}");
-        assert!(!out.contains("warning"), "{edition} {name}:\n{out}");
+        assert!(out.contains(test_line), "{standard} {name}:\n{out}");
+        assert!(!out.contains("warning"), "{standard} {name}:\n{out}");
         let run = cuno_in(&p, &app, &["-q", "run", "--compiler", name], &[]);
         assert_eq!(
             (run.code, lf(&run.stdout), lf(&run.stderr)),
             (Some(0), "1 + 2 = 3\n".to_owned(), String::new()),
-            "{edition} {name}"
+            "{standard} {name}"
         );
     }
 }
@@ -357,4 +367,34 @@ fn a_library_package_gets_the_gitignore() {
     assert_eq!(made.code, Some(0), "{}", made.stderr);
     assert!(p.path().join("my-lib/.gitignore").is_file());
     assert!(p.path().join("my-lib/include/my-lib/my-lib.h").is_file());
+}
+
+/// `cuno new --help` and `cuno init --help` show `--std` with the key each
+/// standard is written under, and hide `--lang` and `--edition`, which are
+/// there only to be refused.
+///
+/// Mutation: show the replaced options, or drop which key a standard is
+/// written under; this test fails.
+#[test]
+fn the_help_shows_std_and_hides_the_replaced_options() {
+    let p = Project::new();
+    for command in ["new", "init"] {
+        let run = p.cuno(&[command, "--help"]);
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+        assert!(
+            run.stdout.contains("--std <STANDARD>"),
+            "{command}: {}",
+            run.stdout
+        );
+        assert!(
+            run.stdout.contains("written as c-std") && run.stdout.contains("written as cxx-std"),
+            "{command}: {}",
+            run.stdout
+        );
+        assert!(
+            !run.stdout.contains("--lang") && !run.stdout.contains("--edition"),
+            "{command}: {}",
+            run.stdout
+        );
+    }
 }

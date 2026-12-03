@@ -1,4 +1,4 @@
-# edition-release-c
+# std-release-c
 
 A C23 package (`c-std = "c23"`) with a define only the release profile sets. Try `cuno run` and `cuno run --release`.
 

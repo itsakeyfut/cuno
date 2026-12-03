@@ -215,7 +215,14 @@ fn the_whole_flow_works_with_gcc() {
     }
     for lang in ["c", "c++"] {
         let parent = Project::new();
-        let made = parent.cuno(&["new", "app", "--lang", lang, "--vcs", "none"]);
+        let made = parent.cuno(&[
+            "new",
+            "app",
+            "--std",
+            if lang == "c" { "c17" } else { "c++20" },
+            "--vcs",
+            "none",
+        ]);
         assert_eq!(made.code, Some(0), "{}", made.stderr);
         let app = parent.path().join("app");
         let manifest = app.join("Cuno.toml");
@@ -285,7 +292,7 @@ fn paths_that_are_not_ascii_build_or_are_refused() {
     };
     let made = cuno(
         &japanese,
-        &["new", "app", "--lang", "c", "--vcs", "none"],
+        &["new", "app", "--std", "c17", "--vcs", "none"],
         &[],
     );
     assert_eq!(made.code, Some(0), "{}", made.stderr);
@@ -394,7 +401,7 @@ fn the_cxx23_sample_prints_with_gcc() {
         return;
     }
     let parent = Project::new();
-    let made = parent.cuno(&["new", "app", "--edition", "c++23", "--vcs", "none"]);
+    let made = parent.cuno(&["new", "app", "--std", "c++23", "--vcs", "none"]);
     assert_eq!(made.code, Some(0), "{}", made.stderr);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
     cmd.args(["run", "--compiler", "gcc"])
