@@ -815,12 +815,12 @@ fn the_checks_use_the_projects_standard() {
     }
     let header = "#if __cplusplus == 201703L\n#error probed as c++17\n\
                   #elif __cplusplus == 202002L\n#error probed as c++20\n\
-                  #else\n#error probed as another edition\n#endif\n";
-    for (edition, seen) in [("c++17", "probed as c++17"), ("c++20", "probed as c++20")] {
+                  #else\n#error probed as another standard\n#endif\n";
+    for (standard, seen) in [("c++17", "probed as c++17"), ("c++20", "probed as c++20")] {
         let run = Project::new()
             .file(
                 "Cuno.toml",
-                &manifest(&format!("cxx-std = \"{edition}\"\n")),
+                &manifest(&format!("cxx-std = \"{standard}\"\n")),
             )
             .file("src/yvals_core.h", header)
             .cuno(&["doctor", "--compiler", "clang"]);
@@ -829,10 +829,10 @@ fn the_checks_use_the_projects_standard() {
         assert_eq!(
             run.stderr.matches(seen).count(),
             4,
-            "{edition}: {}",
+            "{standard}: {}",
             run.stderr
         );
-        assert!(!run.stderr.contains("another edition"), "{}", run.stderr);
+        assert!(!run.stderr.contains("another standard"), "{}", run.stderr);
     }
 }
 
