@@ -335,7 +335,7 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 | `url` | 圧縮ファイル（.zip / .tar.gz）の URL |
 | `path` | ローカルのパッケージ。この `Cuno.toml` のディレクトリからの相対パスか、絶対パス |
 | `version` | 取得したパッケージの版が満たすべき条件 |
-| `allow-build` | その依存のカスタムルール（[build.md](build.md#カスタムルールbuildrule)）を実行してよいか（`true` / `false`）。既定は `false` |
+| `allow-build` | その依存のカスタムルール（[build.md](build.md#カスタムルール)）を実行してよいか（`true` / `false`）。既定は `false` |
 
 - `git`・`url`・`path` のどれか 1 つが要る。
 

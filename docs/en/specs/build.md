@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 2019f9489c5135f1a72427ec83d3f9b6bb27236f -->
+<!-- translated-from: docs/ja/specs/build.md @ blob e2bd56da7f87bb57337580b131e011dcf18dba38 -->
 
 # Build
 
@@ -184,10 +184,10 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 
 ## Custom build steps (three layers)
 
-Processing other than C/C++ compilation (shader compilation, code generation, asset conversion, etc.) is handled in the following three layers. Anything that can be written in a higher layer is written there. MVP has only layer 1. Layer 2 (custom rules) is described in [Custom rules](#custom-rules-buildrule). Layer 3 (build script) is "Later".
+Processing other than C/C++ compilation (shader compilation, code generation, asset conversion, etc.) is handled in the following three layers. Anything that can be written in a higher layer is written there. MVP has only layer 1. Layer 2 (custom rules) is described in [Custom rules](#custom-rules). Layer 3 (build script) is "Later".
 
 1. **`Cuno.toml` (declarative settings)**: sources, defines, flags, etc. Most projects need only this.
-2. **Custom rules (`Cuno.toml`)**: declaratively write "convert these files, with this command, into this output". Dependency tracking (depfile support), execution order, and change detection are handled by cuno's build engine ([Custom rules](#custom-rules-buildrule)).
+2. **Custom rules (`Cuno.toml`)**: declaratively write "convert these files, with this command, into this output". Dependency tracking (depfile support), execution order, and change detection are handled by cuno's build engine ([Custom rules](#custom-rules)).
 3. **Build script (escape hatch)**: only for processing that cannot be written in 1 or 2. Written in **Lua** (e.g. `build.lua`). Lua is embedded in cuno itself, and scripts hook into the build through APIs provided by cuno.
    - cuno can restrict the operations a script can perform (sandbox).
    - Build scripts of dependency packages are run only if the user allows them in `Cuno.toml`.
@@ -217,7 +217,7 @@ Processing other than C/C++ compilation (shader compilation, code generation, as
 
 Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write it in the same language as the project (`build.cpp` / `build.c`). The benefits of writing in C/C++ are "no need to learn a new language" and "type checking, completion, and debuggers work". However, in the three-layer structure, layer 3 is a "rarely used escape hatch", and since there are few occasions to write it, these benefits carry little weight. Lua's benefits (safety, no waiting, easy cross-compilation), on the other hand, apply every time, even to users who never write scripts. This re-evaluation led to switching to Lua.
 
-## Custom rules (`[[build.rule]]`)
+## Custom rules
 
 The second layer. In `Cuno.toml`, "turn each of these files, with this command, into these outputs".
 
