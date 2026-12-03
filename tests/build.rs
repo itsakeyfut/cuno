@@ -391,7 +391,9 @@ fn a_c_package_builds_on_every_compiler() {
 /// says, or give one language the other's key; this test fails.
 #[test]
 fn each_language_is_compiled_with_its_own_standard() {
-    for (name, compiler) in COMPILERS {
+    // GCC too: each compiler spells the standards its own way.
+    let every = COMPILERS.into_iter().chain([("gcc", Compiler::Gcc)]);
+    for (name, compiler) in every {
         if !here(compiler) {
             continue;
         }

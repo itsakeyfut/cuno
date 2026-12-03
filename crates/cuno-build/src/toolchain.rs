@@ -457,10 +457,8 @@ pub fn steps(
     sink.status("", selected.executable.display().to_string());
 
     if let Some((_, manifest)) = project {
-        for standard in manifest.package.checked_standards() {
-            if let Err(error) = check_edition(selected.kind, selected.version, standard) {
-                report(sink, boxed(error))?;
-            }
+        for error in unsupported_standards(&selected, &manifest.package) {
+            report(sink, boxed(error))?;
         }
     }
     for dependency in package.map_or_else(Vec::new, ResolvedPackage::dependencies_in_build_order) {
@@ -613,6 +611,21 @@ pub fn in_scratch(
     check(scratch.path()).map_err(boxed)
 }
 
+/// What `selected` refuses of the standards `package` requires
+/// (`docs/en/specs/toolchain.md`, "Language standards"): its language's,
+/// and the other language's when written, since a source of each is
+/// compiled with its own key.
+fn unsupported_standards(
+    selected: &Selected,
+    package: &cuno_manifest::Package,
+) -> Vec<ToolchainError> {
+    package
+        .required_standards()
+        .into_iter()
+        .filter_map(|standard| check_edition(selected.kind, selected.version, standard).err())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,6 +647,42 @@ mod tests {
             }),
             source: Source::CommandLine,
         }
+    }
+
+    /// A cl older than C23 refuses the C standard a C++ package writes,
+    /// naming its key, as well as its own language's; a C package's
+    /// unwritten C++ default is not asked for.
+    ///
+    /// Mutation: check only the package's language, or the other language's
+    /// default too; this test fails.
+    #[test]
+    fn the_other_language_s_written_standard_is_checked() {
+        let cl = Selected {
+            kind: CompilerKind::Msvc,
+            version: Version::find_in("19.36.0").unwrap(),
+            ..selected()
+        };
+        let refused = |keys: &str| -> Vec<String> {
+            let m = manifest(&format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{keys}"
+            ));
+            unsupported_standards(&cl, &m.package)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(
+            refused("cxx-std = \"c++23\"\nc-std = \"c23\"\n"),
+            [
+                "msvc 19.36.0 does not support cxx-std = \"c++23\"",
+                "msvc 19.36.0 does not support c-std = \"c23\""
+            ]
+        );
+        assert_eq!(
+            refused("cxx-std = \"c++20\"\nc-std = \"c23\"\n"),
+            ["msvc 19.36.0 does not support c-std = \"c23\""]
+        );
+        assert_eq!(refused("c-std = \"c17\"\n"), Vec::<String>::new());
     }
 
     fn prepared() -> Prepared {

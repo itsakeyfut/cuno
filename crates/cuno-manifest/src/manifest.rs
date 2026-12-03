@@ -75,7 +75,7 @@ pub struct Package {
     /// `version`.
     pub version: semver::Version,
     /// The package's language: C when only `c-std` is written (or, from
-    /// the earlier keys, `lang = "c"`), else C++ (`docs/en/specs/manifest.md`,
+    /// the former keys, `lang = "c"`), else C++ (`docs/en/specs/manifest.md`,
     /// "`[package]`").
     pub lang: Lang,
     /// `c-std`, as written.
@@ -103,7 +103,7 @@ impl Package {
     /// "Language standards"): the package's language's, written
     /// or its default, and the other language's when it is written, since
     /// an unwritten default often has no source to compile.
-    pub fn checked_standards(&self) -> Vec<Edition> {
+    pub fn required_standards(&self) -> Vec<Edition> {
         let other = match self.lang {
             Lang::C => self.cxx_std,
             Lang::Cxx => self.c_std,
@@ -173,10 +173,7 @@ pub fn api_macro(name: &str) -> String {
 
 /// The `[package]` key that names `lang`'s standard.
 pub fn standard_key(lang: Lang) -> &'static str {
-    match lang {
-        Lang::C => "c-std",
-        Lang::Cxx => "cxx-std",
-    }
+    lang.standard_key()
 }
 
 /// `lang` as a message names it.
@@ -626,7 +623,7 @@ struct RawPackage {
     c_std: Option<String>,
     #[serde(rename = "cxx-std")]
     cxx_std: Option<String>,
-    // The earlier keys, read with a warning until #519.
+    // The former keys, read with a warning until #519.
     lang: Option<String>,
     edition: Option<String>,
     description: Option<String>,
@@ -1482,15 +1479,16 @@ impl Check<'_> {
 
     /// The package's language and each language's standard as written
     /// (`docs/en/specs/manifest.md`, "`[package]`"): from `c-std` and
-    /// `cxx-std`, or, until the earlier keys become an error (#519), from
+    /// `cxx-std`, or, until the former keys become an error (#519), from
     /// `lang` and `edition` with a warning naming what to write instead.
     fn standards(
         &mut self,
         raw: &RawPackage,
     ) -> Result<(Lang, Option<Edition>, Option<Edition>), ConfigError> {
-        let c_std = self.standard_key("c-std", &raw.c_std, Lang::C)?;
-        let cxx_std = self.standard_key("cxx-std", &raw.cxx_std, Lang::Cxx)?;
-        let earlier = if raw.edition.is_some() {
+        let c_std = self.read_standard("c-std", &raw.c_std, Lang::C)?;
+        let cxx_std = self.read_standard("cxx-std", &raw.cxx_std, Lang::Cxx)?;
+        // The warning and the error point at `edition` when it is written.
+        let former = if raw.edition.is_some() {
             "package.edition"
         } else if raw.lang.is_some() {
             "package.lang"
@@ -1504,7 +1502,7 @@ impl Check<'_> {
         };
         if c_std.is_some() || cxx_std.is_some() {
             return Err(self.doc.error(
-                earlier,
+                former,
                 "[package] has both `lang`/`edition` and `c-std`/`cxx-std`".to_owned(),
                 Some("keep `c-std` / `cxx-std` and remove `lang` and `edition`".to_owned()),
             ));
@@ -1536,7 +1534,7 @@ impl Check<'_> {
             standard_key(lang),
             edition.unwrap_or(lang.default_edition()).as_str()
         );
-        self.warnings.push(self.doc.warning(earlier, message));
+        self.warnings.push(self.doc.warning(former, message));
         Ok(match lang {
             Lang::C => (lang, edition, None),
             Lang::Cxx => (lang, None, edition),
@@ -1545,7 +1543,7 @@ impl Check<'_> {
 
     /// `key`, the standard of `lang`'s sources, as written: a standard of
     /// the other language is an error naming the key it belongs to.
-    fn standard_key(
+    fn read_standard(
         &self,
         key: &str,
         value: &Option<String>,
@@ -2318,6 +2316,26 @@ indent-width = 2
     fn each_invalid_setting_is_an_error_at_its_line() {
         let whole: &[(&str, usize, &str)] = &[
             (
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\ncxx-std = \"c11\"\n",
+                4,
+                "`cxx-std` is the standard of C++, and \"c11\" is one of C",
+            ),
+            (
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nc-std = \"c++20\"\n",
+                4,
+                "`c-std` is the standard of C, and \"c++20\" is one of C++",
+            ),
+            (
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nlang = \"c\"\nc-std = \"c17\"\n",
+                4,
+                "[package] has both `lang`/`edition` and `c-std`/`cxx-std`",
+            ),
+            (
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nc-std = \"c17\"\nlang = \"c\"\nedition = \"c11\"\n",
+                6,
+                "[package] has both `lang`/`edition` and `c-std`/`cxx-std`",
+            ),
+            (
                 "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[build]\nrtti = \"yes\"\n",
                 5,
                 "invalid type",
@@ -2797,15 +2815,15 @@ indent-width = 2
         }
     }
 
-    /// The earlier `lang` and `edition` are read as they were, with a
+    /// The former `lang` and `edition` are read as they were, with a
     /// warning naming what to write instead; written with the new keys,
     /// they are an error.
     ///
-    /// Mutation: read the earlier keys without the warning, name the wrong
+    /// Mutation: read the former keys without the warning, name the wrong
     /// key or standard in it, or accept them beside the new keys; this test
     /// fails.
     #[test]
-    fn the_earlier_keys_are_read_with_a_warning() {
+    fn the_former_keys_are_read_with_a_warning() {
         let package = |keys: &str| format!("[package]\nname = \"a\"\nversion = \"1.0.0\"\n{keys}");
         for (keys, lang, standard, write) in [
             (
@@ -2834,6 +2852,16 @@ indent-width = 2
             let [warning] = &loaded.warnings[..] else {
                 panic!("{keys}: {:?}", loaded.warnings)
             };
+            // At `edition` when it is written, the line that changes most.
+            assert_eq!(
+                warning.location.as_ref().map(|l| l.line),
+                Some(if keys.ends_with("edition = \"c23\"\n") {
+                    5
+                } else {
+                    4
+                }),
+                "{keys}"
+            );
             assert_eq!(
                 warning.message,
                 format!(
@@ -2867,7 +2895,7 @@ indent-width = 2
             .unwrap()
             .value
             .package
-            .checked_standards()
+            .required_standards()
         };
         assert_eq!(package(""), [Edition::Cxx20]);
         assert_eq!(package("c-std = \"c23\"\n"), [Edition::C23]);

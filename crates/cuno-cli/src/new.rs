@@ -333,7 +333,8 @@ pub fn inside_repository(dir: &Path) -> bool {
 /// The files of a new package named `name` in `lang` and `edition`, by
 /// their path in the package (`commands.md`, "Generated files"), or of a
 /// library package with `lib` ("Files generated with `--lib`"). `edition`
-/// is one of `lang`'s, as [`resolve`] gives them. The sample's tests
+/// is one of `lang`'s, as [`resolve`] gives them (#509 folds the two
+/// into the one `--std`). The sample's tests
 /// use the entry its standard selects (`testing.md`, "Writing tests: two
 /// entry points").
 pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String, String)> {

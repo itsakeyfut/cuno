@@ -78,9 +78,9 @@ pub fn editor_settings(
 /// The settings for compiling a `lang` source of the project at `root` with
 /// `manifest` (or, with no project, the defaults) with `kind` in `profile`,
 /// for a host `host` building for itself: `[build]`, `[platform.<os>.build]`,
-/// `[build.<compiler>]` and the profile, layered as `manifest.md` says; the
-/// package's edition for its own language and the other language's default
-/// otherwise (`project-layout.md`, "Target files"); `src/`, a library's
+/// `[build.<compiler>]` and the profile, layered as `manifest.md` says;
+/// `lang`'s own standard, its key as written or its default
+/// (`project-layout.md`, "Target files"); `src/`, a library's
 /// public headers and then `bundled`, the directory of cuno's bundled
 /// headers, on the include path; and for a library, its `<NAME>_API`
 /// (`project-layout.md`, "Libraries").

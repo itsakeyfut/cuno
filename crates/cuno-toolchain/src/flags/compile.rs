@@ -322,6 +322,7 @@ pub fn check_edition(
     Err(ToolchainError::EditionNotSupported {
         compiler: kind.name(),
         version,
+        key: edition.lang().standard_key(),
         edition: edition.as_str(),
         needed,
     })
@@ -1012,11 +1013,11 @@ mod tests {
         let err = check_edition(CompilerKind::Msvc, v(51), Edition::Cxx23).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "msvc 19.51.0 does not support edition = \"c++23\""
+            "msvc 19.51.0 does not support cxx-std = \"c++23\""
         );
         assert_eq!(
             cuno_core::CunoError::help(&err).as_deref(),
-            Some("use msvc 19.52.0 or newer, or choose another edition or compiler")
+            Some("use msvc 19.52.0 or newer, or choose another standard or compiler")
         );
         assert!(check_edition(CompilerKind::Msvc, v(36), Edition::C23).is_err());
         assert!(check_edition(CompilerKind::Msvc, v(29), Edition::Cxx20).is_ok());
@@ -1037,7 +1038,7 @@ mod tests {
         let err = check_edition(CompilerKind::Gcc, gcc(10), Edition::Cxx23).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "gcc 10.0.0 does not support edition = \"c++23\""
+            "gcc 10.0.0 does not support cxx-std = \"c++23\""
         );
         assert!(check_edition(CompilerKind::Gcc, gcc(10), Edition::C23).is_ok());
     }
