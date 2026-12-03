@@ -54,6 +54,7 @@
 | パス | 理由 |
 |---|---|
 | `src/` | パッケージ本体のヘッダを `#include "calc.h"` のように参照できるように |
+| ルールの生成先のディレクトリ（パッケージにルールがあるときだけ） | ルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)）。`src/` の後なので、同じ名前があれば `src/` のものが見つかる |
 | `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[project-layout.md](project-layout.md#ライブラリ)） |
 | 依存の公開ヘッダのディレクトリ | 依存（依存の依存を含む）のヘッダを参照できるように（[dependencies.md](dependencies.md#依存とともにビルドする)） |
 | 同梱ヘッダの場所（`<管理ディレクトリ>/include/<cuno のバージョン>/`） | **通常ビルドでも常に追加**する。`#include <cuno/test.h>` を `#ifdef CUNO_TEST` で囲まずに書いても、通常ビルドがエラーにならないように |
@@ -89,7 +90,7 @@
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| インクルードパス（`src/`、`[lib]` の公開ヘッダのディレクトリ、依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -252,6 +253,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
   - 理由: 残すと、もう作られないヘッダが include で見つかり続け、手元のビルドは通るのに、新しく取り出した環境では通らなくなる。
 - **作ったファイルの扱い**（拡張子で決まる）:
   - C/C++ のソース（`.c`・`.cpp`・`.cc`・`.cxx`。[project-layout.md](project-layout.md#対象ファイル)）は、そのパッケージの本体のソースとしてコンパイルする。`compile_commands.json` にも入る。`cuno fmt` と `cuno lint` の対象にはしない。
+    - ライブラリの本体の検査（[project-layout.md](project-layout.md#ライブラリ)）でも本体のソースに数える。生成したソースだけの `static` / `shared` のライブラリはビルドでき、`header-only` のライブラリのルールが C/C++ のソースを作ればエラーになる。
   - 生成先のディレクトリを、そのパッケージのコンパイルの include パスに足す。ライブラリなら、それを使うパッケージの include パスにも足す。
   - それ以外（`.spv` など）は作るだけ。
 - **順序**: そのパッケージのルールの手順は、そのパッケージのどのコンパイルよりも先に終わる。ルール同士の順序は決めない（あるルールの出力を別のルールの入力にはできない。`inputs` は出力先に一致しない）。
@@ -285,6 +287,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
   - 内容が前回と同じときは書き直さない。エディタがファイルの更新を見て、ビルドのたびに解析し直すことがないように。
   - **内容は常に固定**: 「`dev` プロファイル + `CUNO_TEST` を定義した状態」のコマンドを書く。どのプロファイルでビルドしても内容は変わらない。各コンパイルの出力（`output`）は、そのテストビルドのオブジェクトの場所（[出力先ディレクトリ](#出力先ディレクトリ)）を書く。通常ビルドのオブジェクトは `CUNO_TEST` なしでコンパイルしたものなので、名前を書くと別のものを指すことになる。エントリファイルはテストビルドに含まれない（[project-layout.md](project-layout.md)）が、エディタと clang-tidy が解析できるよう載せ、その `output` には、テストビルドの配置で置かれるはずの場所を書く（どのビルドもそこには作らない）。`tests/` のファイルも載せる。同梱のランタイム（`cuno/test_main.c`）は利用者のソースではないため載せない。
     - 理由: エディタの補完・clang-tidy がソース内テストのコードも解析できる（rust-analyzer がテストコードも解析するのと同じ）。ビルドのたびに内容が変わると、エディタの解析結果が揺れるため。
+    - ルールが作るソースと生成先のディレクトリ（[カスタムルール](#カスタムルール)）も、`dev` のビルドが作る場所で書く。そこにファイルがあるのは、`dev` プロファイルで `build` / `run` / `test` / `check` のどれかを実行した後か、`cuno lint` の後。`--release` などほかのプロファイルでしかビルドしていなければ、エディタは生成したヘッダを見つけられない。
+      - 理由: 内容をプロファイルによらず固定するため。ほかのプロファイルのビルドのたびに `dev` のルールも実行すれば見つかるが、ビルドしないプロファイルのためにプログラムを実行することになる。
   - 各コンパイルのコマンドから、ヘッダ依存の引数（[常に付けるフラグ](#常に付けるフラグ)）は除く。cuno が差分判定のために書かせるファイルで、ソースの意味には関わらないため。
   - 隣に、cuno のプロセスごとの名前（`compile_commands.json.<プロセス ID>.partial`）で新しく作って書き、名前を変える。同時に走る 2 つのビルドが同じものを使うことはない。その名前にすでにあるもの（project が置いたリンクなど）は先に消し、消せなければ書かずに上の警告にする。どちらでも、その先には書き込まない。
   - 書き込めなかった場合は警告（`warning: could not write compile_commands.json: <理由>`）を出し、ビルドは続ける。

@@ -11,20 +11,16 @@ use cuno_manifest::{ConfigError, Glob, Placeholder, Rule, joined};
 use crate::deps::Headers;
 use crate::error::BuildError;
 use crate::graph::{Step, StepKind};
+use crate::sources::{Source, language};
 
 /// What a rule writes beside its first output for the dependency file its
 /// command names with `{depfile}`.
 const DEPFILE_SUFFIX: &str = ".cuno-deps";
 
-/// The extensions of a C/C++ source (`project-layout.md`, "Target files"),
-/// whose compiling as a rule's output comes in a later release.
-const SOURCE_EXTENSIONS: [&str; 4] = ["c", "cpp", "cc", "cxx"];
-
 /// The steps of `rules`, run in `root` with the build's `env`, writing
 /// into `gen_dir`. A file in `target_dir` is never an input. What the spec
 /// finds when planning is refused before anything runs (`build.md`,
-/// "Custom rules", "Errors"); so, for now, is an output that is a C/C++
-/// source.
+/// "Custom rules", "Errors").
 pub fn plan(
     rules: &[&Rule],
     root: &Path,
@@ -77,18 +73,6 @@ pub fn plan(
                 outputs.push(paths::lexical(&gen_dir.join(&written)));
             }
             for output in &outputs {
-                if let Some(ext) = output.extension().and_then(|e| e.to_str())
-                    && SOURCE_EXTENSIONS.iter().any(|s| case.same(s, ext))
-                {
-                    return Err(rule_error(
-                        rule,
-                        format!(
-                            "the rule for {input} writes {}, a C/C++ source, and compiling a rule's output is not available yet",
-                            output.display()
-                        ),
-                        "write a header instead, or wait for a later release",
-                    ));
-                }
                 let key = case.fold(output.as_os_str());
                 if let Some((first, other)) = made.get(&key) {
                     let (message, help) = if *first == input && std::ptr::eq(*other, rule) {
@@ -170,6 +154,23 @@ pub fn plan(
         }
     }
     Ok(steps)
+}
+
+/// The C/C++ sources `steps` make, by extension (`project-layout.md`,
+/// "Target files"), to be compiled with the package's body (`build.md`,
+/// "Custom rules", "What is done with the files made").
+pub fn generated_sources(steps: &[Step]) -> Vec<Source> {
+    steps
+        .iter()
+        .filter(|step| matches!(step.kind, StepKind::Rule { .. }))
+        .flat_map(|step| std::iter::once(&step.output).chain(step.kind.also_required()))
+        .filter_map(|path| {
+            language(path).map(|lang| Source {
+                path: path.clone(),
+                lang,
+            })
+        })
+        .collect()
 }
 
 /// `path` as a rule's command receives it: from `root`, with `/` between

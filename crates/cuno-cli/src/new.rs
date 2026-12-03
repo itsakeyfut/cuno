@@ -847,12 +847,15 @@ version = \"0.1.0\"
             cuno_manifest::parse_manifest(&written[0].1, &dir.join(cuno_manifest::MANIFEST), &dir)
                 .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
                 .value;
-        match cuno_build::sources::classify(
+        // The manifest written has no rules, so the body is what is there.
+        let classified = cuno_build::sources::classify(
             &dir,
             &manifest,
             &cuno_manifest::OutputDir::default_in(&dir),
             host,
-        ) {
+        )
+        .and_then(|s| cuno_build::sources::check_body(&dir, &manifest, &s.body));
+        match classified {
             Ok(_) => {}
             Err(cuno_build::BuildError::NoExecutable { .. }) => {
                 return Err(boxed(InitError::NoExecutable));
