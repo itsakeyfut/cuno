@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob ed095e67cdfb6723339c94dd5d6c0ae22fd0a119 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob f19c03ac610057a3f5131928911c893b322106bd -->
 
 # Build
 
@@ -88,8 +88,8 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| `edition` `c++17` / `c++20` / `c++23` | `/std:c++17` / `/std:c++20` / `/std:c++23` (cl 19.52 or later) | `/std:c++17` / `/std:c++20` / `/clang:-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23` (GCC 11 or later) |
-| `edition` `c11` / `c17` / `c23` | `/std:c11` / `/std:c17` / `/std:clatest` (cl 19.37 or later) | `/std:c11` / `/std:c17` / `/clang:-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` |
+| `cxx-std` `c++17` / `c++20` / `c++23` | `/std:c++17` / `/std:c++20` / `/std:c++23` (cl 19.52 or later) | `/std:c++17` / `/std:c++20` / `/clang:-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23` (GCC 11 or later) |
+| `c-std` `c11` / `c17` / `c23` | `/std:c11` / `/std:c17` / `/std:clatest` (cl 19.37 or later) | `/std:c11` / `/std:c17` / `/clang:-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` |
 | `warnings` `default` / `all` / `pedantic` | None / `/W4` / `/W4 /permissive-` | None / `/W4` / `/W4 -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |

@@ -456,10 +456,10 @@ pub fn steps(
     // The executable, on the line under `Selected`, with no label.
     sink.status("", selected.executable.display().to_string());
 
-    if let Some((_, manifest)) = project
-        && let Err(error) = check_edition(selected.kind, selected.version, manifest.package.edition)
-    {
-        report(sink, boxed(error))?;
+    if let Some((_, manifest)) = project {
+        for error in unsupported_standards(&selected, &manifest.package) {
+            report(sink, boxed(error))?;
+        }
     }
     for dependency in package.map_or_else(Vec::new, ResolvedPackage::dependencies_in_build_order) {
         if let Err(error) = dependency_accepts(dependency, &selected, cwd) {
@@ -611,6 +611,21 @@ pub fn in_scratch(
     check(scratch.path()).map_err(boxed)
 }
 
+/// What `selected` refuses of the standards `package` requires
+/// (`docs/en/specs/toolchain.md`, "Language standards"): its language's,
+/// and the other language's when written, since a source of each is
+/// compiled with its own key.
+fn unsupported_standards(
+    selected: &Selected,
+    package: &cuno_manifest::Package,
+) -> Vec<ToolchainError> {
+    package
+        .required_standards()
+        .into_iter()
+        .filter_map(|standard| check_edition(selected.kind, selected.version, standard).err())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -632,6 +647,42 @@ mod tests {
             }),
             source: Source::CommandLine,
         }
+    }
+
+    /// A cl older than C23 refuses the C standard a C++ package writes,
+    /// naming its key, as well as its own language's; a C package's
+    /// unwritten C++ default is not asked for.
+    ///
+    /// Mutation: check only the package's language, or the other language's
+    /// default too; this test fails.
+    #[test]
+    fn the_other_language_s_written_standard_is_checked() {
+        let cl = Selected {
+            kind: CompilerKind::Msvc,
+            version: Version::find_in("19.36.0").unwrap(),
+            ..selected()
+        };
+        let refused = |keys: &str| -> Vec<String> {
+            let m = manifest(&format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{keys}"
+            ));
+            unsupported_standards(&cl, &m.package)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(
+            refused("cxx-std = \"c++23\"\nc-std = \"c23\"\n"),
+            [
+                "msvc 19.36.0 does not support cxx-std = \"c++23\"",
+                "msvc 19.36.0 does not support c-std = \"c23\""
+            ]
+        );
+        assert_eq!(
+            refused("cxx-std = \"c++20\"\nc-std = \"c23\"\n"),
+            ["msvc 19.36.0 does not support c-std = \"c23\""]
+        );
+        assert_eq!(refused("c-std = \"c17\"\n"), Vec::<String>::new());
     }
 
     fn prepared() -> Prepared {
@@ -670,7 +721,7 @@ mod tests {
         let cwd = Path::new("C:/here");
         let bundled = Path::new("C:/home/include");
         let cxx = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
-        let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c\"\n");
+        let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n");
         let root = Path::new("C:/p");
         let cxx_package = ResolvedPackage::new(root, cxx.clone());
         for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
@@ -879,7 +930,7 @@ mod tests {
             NameCase::host(),
         );
         let cxx23 =
-            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"c++23\"\n");
+            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++23\"\n");
         let choices = Choices {
             cli: Some("gcc".to_owned()),
             ..Default::default()

@@ -86,7 +86,7 @@ fn fmt_styles_in_the_package_s_language_from_cuno_toml() {
         return;
     }
     let project = Project::new()
-        .file("Cuno.toml", &format!("{MANIFEST}lang = \"c\"\n"))
+        .file("Cuno.toml", &format!("{MANIFEST}c-std = \"c17\"\n"))
         .file("src/main.c", "int  main(void){int* p=0;return 0;}\n")
         .file("src/util.h", "int* f(void);\n")
         .file(".clang-format", "BasedOnStyle: Google\n");

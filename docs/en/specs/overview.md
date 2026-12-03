@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/overview.md @ blob 272341ea3e12fe905e5912715c814fefadcc8d94 -->
+<!-- translated-from: docs/ja/specs/overview.md @ blob 6fec7113ea956dad68499d0d39ef87ba659beba1 -->
 
 # Overview
 
@@ -37,7 +37,7 @@ cuno run          # build and run
 
 - If the workload turns out to be too heavy, the minimum is `cuno new` / `cuno test` / `cuno run`.
 - The full set of commands in the MVP is `new` / `build` / `run` / `check` / `clean` / `test` / `fmt` / `lint` / `doctor` ([commands.md](commands.md)).
-- Both C and C++ are supported (`cuno new --lang c`; the default is C++).
+- Both C and C++ are supported (`cuno new --std c17`; the default is C++).
 - Debug / Release can be switched (`--release`).
 
 ## Non-goals (outside the MVP; handled Right after MVP or later)

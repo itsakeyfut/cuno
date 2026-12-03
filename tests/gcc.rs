@@ -18,7 +18,12 @@ fn hello(lang: &str, runtime: &str, file: &str, source: &str) -> Project {
         .file(
             "Cuno.toml",
             &format!(
-                "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nlang = \"{lang}\"\n\n[build]\nruntime = \"{runtime}\"\n"
+                "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n{}\n\n[build]\nruntime = \"{runtime}\"\n",
+                if lang == "c" {
+                    "c-std = \"c17\""
+                } else {
+                    "cxx-std = \"c++20\""
+                }
             ),
         )
         .file(file, source)
@@ -146,7 +151,7 @@ fn a_header_put_in_front_of_gcc_s_own_recompiles() {
     let project = Project::new()
         .file(
             "Cuno.toml",
-            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nlang = \"c\"\n\n[build]\ninclude-dirs = [\"inc\"]\n",
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[build]\ninclude-dirs = [\"inc\"]\n",
         )
         .file("src/main.c", source);
     let run = || project.cuno(&["-q", "run", "--compiler", "gcc"]);

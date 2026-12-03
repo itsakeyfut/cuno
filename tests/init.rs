@@ -71,7 +71,7 @@ fn c_sources_in_place_get_a_c_manifest_that_builds() {
     let run = init(&p, &["--vcs", "none", "--name", "calc"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let manifest = read(&p.path().join("Cuno.toml"));
-    assert!(manifest.contains("lang = \"c\"\n"), "{manifest}");
+    assert!(manifest.contains("c-std = \"c17\"\n"), "{manifest}");
     assert_eq!(files(p.path()), ["Cuno.toml", "src/add.c", "src/main.c"]);
     let run = p.cuno(&["run", "--compiler", "msvc"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -102,7 +102,10 @@ fn the_language_comes_from_the_sources_unless_given() {
         assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
         let manifest = read(&p.path().join("Cuno.toml"));
         assert!(
-            manifest.contains(&format!("lang = \"{lang}\"\nedition = \"{edition}\"\n")),
+            manifest.contains(&format!(
+                "{} = \"{edition}\"\n",
+                if lang == "c" { "c-std" } else { "cxx-std" }
+            )),
             "{args:?}: {manifest}"
         );
     }
@@ -122,7 +125,7 @@ fn programs_in_src_bin_or_a_capitalised_src_are_enough() {
         let p = Project::new().file(entry, "int main() { return 0; }\n");
         let run = init(&p, &["--vcs", "none", "--name", "tools"]);
         assert_eq!(run.code, Some(0), "{entry}: {}", run.stderr);
-        assert!(read(&p.path().join("Cuno.toml")).contains("lang = \"c++\"\n"));
+        assert!(read(&p.path().join("Cuno.toml")).contains("cxx-std = \"c++20\"\n"));
         let run = p.cuno(&["build", "--compiler", "msvc"]);
         assert_eq!(run.code, Some(0), "{entry}: {}", run.stderr);
     }

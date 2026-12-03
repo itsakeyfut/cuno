@@ -79,6 +79,15 @@ pub enum OptLevel {
 }
 
 impl Lang {
+    /// The `[package]` key that names this language's standard
+    /// (`docs/en/specs/manifest.md`, "`[package]`").
+    pub fn standard_key(self) -> &'static str {
+        match self {
+            Lang::C => "c-std",
+            Lang::Cxx => "cxx-std",
+        }
+    }
+
     /// The entry file a package of this language has when `Cuno.toml` names
     /// none, relative to the package root as `Cuno.toml` writes paths
     /// (`docs/en/specs/project-layout.md`).

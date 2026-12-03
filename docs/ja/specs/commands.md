@@ -109,8 +109,8 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 | オプション | 説明 |
 |---|---|
-| `--lang <言語>` | 言語（c / c++）。既定 c++ |
-| `--edition <規格>` | 言語規格。値は [manifest.md](manifest.md) の `edition` |
+| `--std <規格>` | 規格。言語もこれで決まる（`c11` / `c17` / `c23` なら C、`c++17` / `c++20` / `c++23` なら C++）。既定 `c++20` |
+| `--compiler <名前>` | `Cuno.toml` の `[toolchain] compiler` に書くコンパイラ（値はビルド系コマンドの `--compiler` と同じ）。指定しなければ書かない |
 | `--name <名前>` | パッケージ名。既定はディレクトリ名 |
 | `--vcs <種類>` | バージョン管理（git / none）。既定 git |
 | `--lib` | ライブラリのパッケージを作る（`kind = "static"`。種類は作った後に `Cuno.toml` で変える） |
@@ -121,7 +121,10 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 - **作成先のディレクトリが既にある場合**はエラー（終了コード 2）。既存ディレクトリのプロジェクト化は [`cuno init`](#cuno-init-パス) で扱う。
 - Windows で、`<パス>` がドライブに依存する形（ドライブを書かずに `\` や `/` で始まる `/x`、ドライブの後に区切りがない `C:x`）ならエラー（終了コード 3）にし、何も作らない。``error: the path is `<パス>`, which depends on the current drive`` と `help: write an absolute path, or a path relative to the current directory`。
   - 理由: どこに作るかが、そのときのドライブやドライブごとのカレントディレクトリで変わる。`--target-dir` などのパスと同じ扱い（[manifest.md](manifest.md)）。
-- `--edition` と `--lang` が合わない場合（例: `--lang c++ --edition c17`）はエラー。`--edition` だけを指定した場合は、その規格から言語を決める（`c11` / `c17` / `c23` なら C）。
+- `--std` の規格を、その言語のキー（C なら `c-std`、C++ なら `cxx-std`）として `Cuno.toml` に書く（[manifest.md](manifest.md)）。
+- 以前のオプション `--lang` / `--edition` は使えない。指定するとエラー（終了コード 2）で、`--std` を案内する: `` error: `--edition` was replaced by `--std` ``（`--lang` を指定したときは `` `--edition` `` の代わりに `` `--lang` ``）と `` help: name the standard, which also chooses the language: `--std c17` or `--std c++20` ``。何も作らない。
+- `--compiler` は、名前が正しければそのまま書く。そのコンパイラがこのマシンにあるかは調べない（見つからなければ、最初のビルドが選択のエラーで示す。[toolchain.md](toolchain.md)）。知らない名前と `safec` は、ビルド系コマンドの `--compiler` と同じエラー（終了コード 3）で、何も作らない。
+  - 理由: 指定しないときに検出したコンパイラを書かないのは、`Cuno.toml` がチームで共有するファイルで、そのコンパイラのないメンバーのビルドが失敗するため。マシンごとの選択は `.cuno/config.toml` かユーザー単位の設定に書く。
 - `--lib` を付けると、ライブラリのパッケージを作る（[project-layout.md](project-layout.md#ライブラリ)）。作るものは下の「`--lib` で生成するもの」。
 
 `--vcs` の値:
@@ -135,7 +138,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 | ファイル | 内容 |
 |---|---|
-| `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）/ `lang` / `edition` のみ。コンパイラは書かない（自動選択に任せる） |
+| `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）と、`--std` の言語のキー（`c-std` か `cxx-std`。`--std` がなければ `cxx-std = "c++20"`）。`--compiler` を指定したときだけ `[toolchain]` の `compiler`。指定しなければコンパイラは書かない（自動選択に任せる） |
 | `src/main.cpp`（C は `src/main.c`） | `src/calc.cpp` の関数を呼び、結果を出力する `main`。出力は規格に合わせる。C++17 / C++20 は `std::cout << ... << '\n'`、C++23 は `std::println`、C は `printf` |
 | `src/calc.cpp` / `src/calc.h`（C は `.c` / `.h`） | 小さな関数と、そのソース内テスト（[testing.md](testing.md)）。標準ヘッダ（`math.h` 等）と同じ名前を避ける（`src/` はインクルードパスに入るため、衝突すると標準ライブラリ側の `#include <math.h>` がこちらを読み込んでしまう） |
 | `.gitignore` | `target/`、`.cuno/`、`compile_commands.json`、`.clang-format`、`.clang-tidy`（後の 3 つは cuno の生成物。[dev-tools.md](dev-tools.md)） |
@@ -155,7 +158,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 - `main` は作らない。作った直後に、どのコンパイラ（MSVC・clang-cl・clang・GCC）と規格でも、`cuno build`・`cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
 - 公開する関数は、`cuno new` の見本と同じ `int add(int a, int b)`。ファイル名とディレクトリ名は、パッケージ名をそのまま使う（`my-lib` なら `include/my-lib/my-lib.h`）。コードの中では、パッケージ名の `-` を `_` にした識別子（`my-lib` なら `my_lib`）を使う。
 - `--lib` では、生成するコードがそのままでは壊れる名前をエラー（終了コード 2）にし、何も作らない。``error: `<名前>` cannot name a library: <理由>`` と `help: name the package with --name`。言語によらず、次の名前を拒む。
-  - C と C++ のキーワード（`int`、`class`、`and_eq` など）。`--edition` によらず、cuno が扱うどの規格（C23・C++23 まで）のキーワードも拒む。大文字・小文字を区別する。
+  - C と C++ のキーワード（`int`、`class`、`and_eq` など）。`--std` によらず、cuno が扱うどの規格（C23・C++23 まで）のキーワードも拒む。大文字・小文字を区別する。
   - `std`（C++ の標準ライブラリの名前空間）。大文字・小文字を区別する。
   - 次のマクロの名前（cuno と、見本とテストの実行時ライブラリが読む標準ヘッダが定義するもの）: `NDEBUG`、`assert`、`errno`、`NULL`、`EOF`、`stdin`、`stdout`、`stderr`、`offsetof`、`setjmp`、`va_arg`、`va_copy`、`va_end`、`va_start`。これだけで、大文字・小文字を区別する。
   - 識別子に `__` を含む、または `_` で終わる名前（`a__b`、`a-_b`、`a_`、`a-` など）。C と C++ が予約する識別子になる。
@@ -180,13 +183,13 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 | 名前が規則に合わない | `` error: `<名前>` is not a valid package name `` と `help: a package name starts with a letter and has only letters, digits, - and _`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
 | 名前が Windows の予約名 | `` error: `<名前>` is a reserved name on Windows `` と `help: choose another name` |
 | 作成先がある | `` error: `<パス>` already exists `` |
-| `--edition` が `--lang` と合わない | `` error: `<規格>` is not a standard of <言語> `` と `help: use --lang <規格の言語>, or an edition of <言語>: <その言語の規格の一覧>` |
+| `--std` が知らない規格 | `` error: `<規格>` is not a standard cuno knows `` と `help: use one of c11, c17, c23, c++17, c++20, c++23` |
 
 - git が見つからない場合は `warning: git was not found; the package is not under version control` を出す。`git init` が失敗した場合も、`warning: git init failed: <git の出力>` の警告にとどめる（ファイルは作り終えているため、作ったものは消さない）。
 
 ### `cuno init [パス]`
 
-既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--lang`、`--edition`、`--name`、`--vcs`、`--lib`）。パッケージ名の規則、`--lang` と `--edition` の扱い、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
+既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--std`、`--compiler`、`--name`、`--vcs`、`--lib`）。パッケージ名の規則、`--std` と `--compiler` の扱い、以前のオプション `--lang` / `--edition` のエラー、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
 
 ディレクトリの中身で、書くものを決める。
 
@@ -196,8 +199,8 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 | ソース（`.c` / `.cpp` / `.cc` / `.cxx`）が 1 つもない | `Cuno.toml` と、`cuno new` と同じ `src/main.*`・`src/calc.*` |
 | ソースはあるが、上のどちらでもない（`src/` の外にだけある、`src/` にエントリファイルがない） | 何も書かずにエラー（終了コード 2） |
 
-- 言語は、`--lang` / `--edition` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++、`.c` だけなら C、ソースがなければ C++（`cuno new` と同じ）。
-- `Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` / `lang` / `edition` のみ）。
+- 言語は、`--std` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++（`cxx-std = "c++20"`）、`.c` だけなら C（`c-std = "c17"`）、ソースがなければ C++（`cuno new` と同じ）。
+- `Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` と、言語のキー。`--compiler` を指定したときだけ `[toolchain]`）。
 - `--lib` では、`cuno new --lib` と同じく、ライブラリにできない名前をエラーにする。`Cuno.toml` に `cuno new --lib` と同じ `[lib]` を書き、上の表を次のように読み替える。
   - ソースが 1 つもない: `cuno new --lib` と同じファイルを書く。
   - `src/` にソースがある: `Cuno.toml` だけを書く。エントリファイルがなくてもエラーにしない（表の 3 行目の「エントリファイルがない」場合の、`src/ has no executable to build` のエラーは `--lib` では起きない）。エントリファイルがあれば、ライブラリと実行ファイルの両方を持つパッケージになる。

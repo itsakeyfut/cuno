@@ -94,7 +94,7 @@ fn graph() -> Project {
         ),
         (
             "capp/Cuno.toml",
-            "[package]\nname = \"capp\"\nversion = \"0.1.0\"\nlang = \"c\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+            "[package]\nname = \"capp\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
         (
             "capp/src/main.c",

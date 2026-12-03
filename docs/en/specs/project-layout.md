@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/project-layout.md @ blob 58797caae0089db3cabfca1074e22d2873d15af4 -->
+<!-- translated-from: docs/ja/specs/project-layout.md @ blob a1430aa05a21ac929f021e52f78dc868cc57127d -->
 
 # Project Kinds and Layout
 
@@ -52,7 +52,7 @@ sources = ["Private"]
 - The language is determined by file extension.
   - `.c`: compiled as C.
   - `.cpp` / `.cc` / `.cxx`: compiled as C++.
-- Mixing C and C++ is allowed. Files in a language different from `[package] lang` are compiled with that language's default standard (C: `c17`, C++: `c++20`).
+- Mixing C and C++ is allowed. Files in each language are compiled with the standard in `c-std` / `cxx-std` of `[package]`. A language that is not written uses its default standard (C: `c17`, C++: `c++20`).
   - Rationale: C++ projects often bundle a C library (`sqlite3.c` and the like). Compiled as C++, it either fails on C++'s stricter conversion rules or, with its names mangled, no longer links with callers that use it as C.
   - Headers (`.h`) are not compiled. `cuno fmt` treating `.h` as the package's language is a matter of formatting style and separate from this ([dev-tools.md](dev-tools.md)).
 

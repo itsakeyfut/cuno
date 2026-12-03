@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob 2098ce63af89b14c827be61a076d0af68a353f01 -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 58bf1b4df14a14a3c252b363ba5242efc7a6bffc -->
 
 # Toolchain
 
@@ -41,8 +41,8 @@ All three major families are supported.
 | C++ | C++17 | C++20 |
 | C | C11 | C17 |
 
-- If the compiler in use does not accept the standard specified in `edition` (e.g. `c++23` below cl 19.52, `c23` below cl 19.37, `c++23` below GCC 11), it is an error, and cuno indicates the required compiler version. cl only warns about a `/std` it does not know and ignores it, so whether it is accepted is decided from the compiler's version.
-- The mapping from `edition` to each compiler's standard flag is in [build.md](build.md#settings-and-flags).
+- If the compiler in use does not accept the standard specified in `c-std` / `cxx-std` (e.g. `c++23` below cl 19.52, `c23` below cl 19.37, `c++23` below GCC 11), it is an error, and cuno indicates the required compiler version. What is checked is each key that is written, and the standard of the package's language ([manifest.md](manifest.md#package); C with `c-std` alone, C++ otherwise), the default if it is not written. The default of the other language, when not written, is not checked (there are often no sources in that language). cl only warns about a `/std` it does not know and ignores it, so whether it is accepted is decided from the compiler's version.
+- The mapping from `c-std` / `cxx-std` to each compiler's standard flag is in [build.md](build.md#settings-and-flags).
 
 ### Minimum compiler versions
 
@@ -69,7 +69,7 @@ A compiler must accept a C++20 specification.
     - Rationale: `cuno lint` runs clang-tidy with the commands in compile_commands.json. Checking under other conditions (for example the build's profile, no `CUNO_TEST`, or giving the include paths only through the `INCLUDE` environment variable) could let a clang-tidy that `cuno doctor` reported as fine fail in `cuno lint`, which analyzes with a different command.
 - **Where it is checked**:
 
-  | Command | What is checked | C-only project (`[package] lang = "c"`) |
+  | Command | What is checked | C package (only `c-std` in `[package]`) |
   |---|---|---|
   | Build commands | The selected Clang | Not checked (the C++ standard library is not used) |
   | `cuno lint` | clang-tidy | Not checked |

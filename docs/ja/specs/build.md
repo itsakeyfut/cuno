@@ -86,8 +86,8 @@
 
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| `edition` `c++17` / `c++20` / `c++23` | `/std:c++17` / `/std:c++20` / `/std:c++23`（cl 19.52 以上） | `/std:c++17` / `/std:c++20` / `/clang:-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23`（GCC 11 以上） |
-| `edition` `c11` / `c17` / `c23` | `/std:c11` / `/std:c17` / `/std:clatest`（cl 19.37 以上） | `/std:c11` / `/std:c17` / `/clang:-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` |
+| `cxx-std` `c++17` / `c++20` / `c++23` | `/std:c++17` / `/std:c++20` / `/std:c++23`（cl 19.52 以上） | `/std:c++17` / `/std:c++20` / `/clang:-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23` | `-std=c++17` / `-std=c++20` / `-std=c++23`（GCC 11 以上） |
+| `c-std` `c11` / `c17` / `c23` | `/std:c11` / `/std:c17` / `/std:clatest`（cl 19.37 以上） | `/std:c11` / `/std:c17` / `/clang:-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` | `-std=c11` / `-std=c17` / `-std=c2x` |
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |

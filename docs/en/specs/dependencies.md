@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 64988e4e047f0b1cdde571297b4f8d871355fff3 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 0f05e363c5d0202ba574f9e608b68e8ca1ff8298 -->
 
 # Dependency Management
 
@@ -185,7 +185,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - Dependency packages are built in the same build as the root, inside the root's output directory (objects in `obj/<dependency name>/`, libraries as in [project-layout.md](project-layout.md#libraries)), dependencies of dependencies first.
 - Settings used to compile a dependency:
-  - From the dependency's own `Cuno.toml`: `lang` and `edition` of `[package]`; `defines`, `include-dirs`, `warnings`, `warnings-as-errors`, `flags`, `links`, `lib-dirs` and `link-flags` of `[build]`, `[platform.<OS>.build]` (the OS being the root's target) and `[build.<compiler>]` (the compiler the root selected); `[lib]`.
+  - From the dependency's own `Cuno.toml`: `c-std` and `cxx-std` of `[package]`; `defines`, `include-dirs`, `warnings`, `warnings-as-errors`, `flags`, `links`, `lib-dirs` and `link-flags` of `[build]`, `[platform.<OS>.build]` (the OS being the root's target) and `[build.<compiler>]` (the compiler the root selected); `[lib]`.
   - From the root: the compiler, the profile (`opt-level`, `debug-info`, `debug-assertions`, `lto`), `runtime`, `exceptions` and `rtti`.
     - Rationale: these decide binary compatibility. If they differed between dependencies, the result would either fail to link or silently misbehave (#419).
   - The root's `defines`, `include-dirs`, `flags` and so on are not passed to dependencies.

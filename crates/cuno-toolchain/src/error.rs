@@ -111,13 +111,15 @@ pub enum ToolchainError {
         /// What it printed, or why it could not run.
         output: String,
     },
-    /// The selected compiler is too old for the package's edition.
+    /// The selected compiler is too old for a standard the package names.
     EditionNotSupported {
         /// The compiler.
         compiler: &'static str,
         /// Its version.
         version: Version,
-        /// The edition, as written.
+        /// The key that names it, `c-std` or `cxx-std`.
+        key: &'static str,
+        /// The standard, as written.
         edition: &'static str,
         /// The oldest version that accepts it.
         needed: Version,
@@ -223,11 +225,12 @@ impl fmt::Display for ToolchainError {
             ToolchainError::EditionNotSupported {
                 compiler,
                 version,
+                key,
                 edition,
                 ..
             } => write!(
                 f,
-                "{compiler} {version} does not support edition = \"{edition}\""
+                "{compiler} {version} does not support {key} = \"{edition}\""
             ),
             ToolchainError::ConfiguredToolUnusable { setting, path, why } => {
                 write!(f, "{setting} is {}, but {why}", path.display())
@@ -307,7 +310,7 @@ impl CunoError for ToolchainError {
             ToolchainError::EditionNotSupported {
                 compiler, needed, ..
             } => Some(format!(
-                "use {compiler} {needed} or newer, or choose another edition or compiler"
+                "use {compiler} {needed} or newer, or choose another standard or compiler"
             )),
             ToolchainError::ConfiguredToolMissing { setting, .. }
             | ToolchainError::ConfiguredToolUnusable { setting, .. } => Some(format!(
@@ -413,6 +416,7 @@ mod tests {
                     minor: 0,
                     patch: 0,
                 },
+                key: "x",
                 edition: "x",
                 needed: Version {
                     major: 0,

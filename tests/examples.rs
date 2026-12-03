@@ -467,7 +467,10 @@ fn each_example_sits_under_its_language() {
         };
         let manifest = std::fs::read_to_string(root.join(&example).join("Cuno.toml"))
             .unwrap_or_else(|e| panic!("{example}: {e}"));
-        let c = manifest.lines().any(|line| line.trim() == "lang = \"c\"");
+        // `c-std` alone makes a C package; no example writes both keys.
+        let c = manifest
+            .lines()
+            .any(|line| line.trim().starts_with("c-std = "));
         let want = if c { "c" } else { "cpp" };
         assert_eq!(language, want, "{example} is a {want} package");
     }

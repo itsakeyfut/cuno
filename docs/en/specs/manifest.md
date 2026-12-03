@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob b9fcb452e35dbc8d2eb7c74972471f75f28a213a -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 1a377166134fc4c9e88523bcf68254795825a029 -->
 
 # Configuration Files
 
@@ -30,8 +30,8 @@ Overview. Comments describe each item and its possible values (when there is a f
 [package]
 name = "mygame"            # Package name (required)
 version = "0.1.0"          # Package version (required)
-lang = "c++"               # Language (c / c++)
-edition = "c++20"          # Language standard (c++17 / c++20 / c++23 / c11 / c17 / c23)
+cxx-std = "c++20"          # C++ standard (c++17 / c++20 / c++23). For a C++ package
+# c-std = "c17"            # C standard (c11 / c17 / c23). For a C package, or the .c files of a C++ package
 description = ""           # Description (optional)
 license = ""               # License (optional, SPDX expression)
 
@@ -137,28 +137,33 @@ Everything else (including `[platform.<OS>.build]` and the `msvc` / `clang` / `c
 |---|---|---|---|
 | `name` | Yes | — | Package name. Also the default executable name |
 | `version` | Yes | — | Package version (Semantic Versioning) |
-| `lang` | | `"c++"` | Language |
-| `edition` | | C++: `"c++20"` / C: `"c17"` | Language standard |
+| `c-std` | | `"c17"` | Standard for C sources |
+| `cxx-std` | | `"c++20"` | Standard for C++ sources |
 | `description` | | none | Description |
 | `license` | | none | License (SPDX expression, e.g. `"MIT OR Apache-2.0"`) |
 
-Values of `lang`:
+Values of `c-std`:
 
-- `c`: A C project.
-- `c++`: A C++ project.
-
-Values of `edition`:
-
-- `c++17`: C++17. Minimum supported C++ standard.
-- `c++20`: C++20. Default for C++.
-- `c++23`: C++23. Only if the compiler supports it.
 - `c11`: C11. Minimum supported C standard.
 - `c17`: C17. Default for C.
 - `c23`: C23. Only if the compiler supports it.
 
-An `edition` that does not match `lang` (e.g. `edition = "c++20"` with `lang = "c"`) is an error.
+Values of `cxx-std`:
 
-`edition` applies to sources in `lang`'s language. Sources in the other language (a `.c` in a C++ package, for example) are compiled with that language's default standard ([project-layout.md](project-layout.md#target-files)).
+- `c++17`: C++17. Minimum supported C++ standard.
+- `c++20`: C++20. Default for C++.
+- `c++23`: C++23. Only if the compiler supports it.
+
+The rules of the standard keys:
+
+- Each is the standard its language's sources (`.c`, or `.cpp` / `.cc` / `.cxx`; [project-layout.md](project-layout.md#target-files)) are compiled with. Sources in a language with no key written are compiled with that language's default standard.
+- A value of the other language (`c-std = "c++20"` and the like) is an error (exit code 3) that names the right key: `` error: `c-std` is the standard of C, and "c++20" is one of C++ `` and `` help: write `cxx-std = "c++20"` ``.
+- **The package's language**: C if only `c-std` is written; C++ otherwise (only `cxx-std`, both, or neither). The package's language decides the default entry file (`src/main.c` or `src/main.cpp`), which language `.h` files are treated as ([dev-tools.md](dev-tools.md)), and what `cuno new` creates.
+  - Even a package meant to be C becomes a C++ package when it writes both (its default entry file is `src/main.cpp`, and `.h` is C++). To keep it a C package, do not write `cxx-std`.
+  - Rationale: the language need not be written in a separate key. Most C packages have only C sources and write only `c-std`.
+- **The former keys** (`lang` / `edition`): replaced by `c-std` / `cxx-std`. A `Cuno.toml` that writes only `lang` and `edition` is still read as before (`lang` is the package's language, `edition` that language's standard), with the warning `` warning: `lang` and `edition` are replaced by `c-std` and `cxx-std`; write `<key> = "<standard>"` `` (the exit code does not change). `<key> = "<standard>"` is the new form of the values written (`c-std = "c23"` for `lang = "c"` and `edition = "c23"`).
+  - Writing both the former keys and the new ones is an error (exit code 3): `` error: [package] has both `lang`/`edition` and `c-std`/`cxx-std` `` and `` help: keep `c-std` / `cxx-std` and remove `lang` and `edition` ``.
+  - The former keys will become an error in a later release.
 
 ### `[toolchain]`
 

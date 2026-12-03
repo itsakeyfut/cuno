@@ -28,7 +28,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | `target_compile_options` | 警告の強さなどは `[build]` の項目（`warnings`、`warnings-as-errors` など）。生のフラグはコンパイラごとに `[build.msvc]` などの `flags` |
 | `target_link_libraries(app d3d12)`（システムライブラリ） | `[build]` の `links`。検索パスは `lib-dirs` |
 | `target_link_libraries` の `PUBLIC` / `PRIVATE` / `INTERFACE` | 対応なし。今は 1 つのパッケージの設定がそのパッケージ全体に効く。ライブラリの公開ヘッダは M6 の `[lib]` の `public-headers` で扱う |
-| `set(CMAKE_CXX_STANDARD 20)` | `[package]` の `edition`（`c++20` など） |
+| `set(CMAKE_CXX_STANDARD 20)` | `[package]` の `cxx-std`（`c++20` など。C は `c-std`） |
 | `-DCMAKE_BUILD_TYPE=Release` | `cuno build --release`。設定は `[profile.release]` |
 | `$<CONFIG:Debug>` などの generator expression | 対応なし。構成ごとの設定は `[profile.dev.build]` / `[profile.release.build]`、コンパイラごとは `[build.msvc]` など、OS ごとは `[platform.windows.build]` などの表に書く |
 | `if(WIN32)` / `if(MSVC)` | `[platform.windows.build]`、`[build.msvc]` |
@@ -175,7 +175,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `buildoptions` | `[build.msvc]` などの `flags` |
 | `configurations { "Debug", "Release" }` と `filter "configurations:Debug"` | `[profile.dev.build]` / `[profile.release.build]` |
 | `filter "system:windows"` | `[platform.windows.build]` |
-| `cppdialect "C++20"` | `[package]` の `edition` |
+| `cppdialect "C++20"` | `[package]` の `cxx-std` |
 | `staticruntime "On"` | `[build]` の `runtime = "static"` |
 | `prebuildcommands` / 自前の Lua の処理 | 未対応（M7、`[[build.rule]]` と Lua のビルドスクリプト） |
 
@@ -188,7 +188,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `executable('app', sources)` | 何も書かない。`src/main.cpp` が既定の実行ファイルになる |
 | `meson test` | `cuno test` |
 | `--buildtype=release` | `cuno build --release` |
-| `default_options: ['cpp_std=c++20']` | `[package]` の `edition` |
+| `default_options: ['cpp_std=c++20']` | `[package]` の `cxx-std` |
 | `warning_level=3`、`werror=true` | `[build]` の `warnings`、`warnings-as-errors` |
 | `meson_options.txt` | 対応なし。値は `Cuno.toml` に書き、マシンごとの設定は `.cuno/config.toml` |
 | `dependency('zlib')`、wrap | 未対応（M6 / M7） |

@@ -176,7 +176,7 @@ fn a_configured_clang_that_is_clang_cl_is_refused() {
     let project = support::Project::new()
         .file(
             "Cuno.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c\"\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
         )
         .file("src/main.c", "int main(void) { return 0; }\n")
         .file(
