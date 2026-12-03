@@ -35,7 +35,7 @@ choices!(
     Cxx = "c++" }
 );
 choices!(
-    /// `[package] standard`.
+    /// A C/C++ standard: the value of `[package]` `c-std` or `cxx-std`.
     Standard { /// C++17.
     Cxx17 = "c++17", /// C++20.
     Cxx20 = "c++20", /// C++23.
@@ -108,7 +108,7 @@ impl Lang {
 }
 
 impl Standard {
-    /// The language this standard is a standard of.
+    /// The language this is a standard of.
     pub fn lang(self) -> Lang {
         match self {
             Standard::C11 | Standard::C17 | Standard::C23 => Lang::C,
