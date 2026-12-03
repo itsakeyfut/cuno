@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::{CunoError, ExitClass, Shell};
 use cuno_manifest::valid_package_name;
+use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Lang, Standard};
 
 /// The options of `cuno new`.
@@ -23,6 +24,9 @@ pub struct NewArgs {
     pub vcs: Vcs,
     /// `--lib`: a library package.
     pub lib: bool,
+    /// `--compiler`, written to `[toolchain] compiler`; nothing is written
+    /// when not given.
+    pub compiler: Option<CompilerKind>,
 }
 
 /// `--vcs`.
@@ -337,8 +341,16 @@ pub fn inside_repository(dir: &Path) -> bool {
 /// "Generated files"), or of a library package with `lib` ("Files
 /// generated with `--lib`"). The sample's tests use the entry its
 /// standard selects (`testing.md`, "Writing tests: two
-/// entry points").
-pub fn files(name: &str, standard: Standard, lib: bool) -> Vec<(String, String)> {
+/// entry points"). With `compiler`, the manifest chooses it in
+/// `[toolchain]`; without, it names none, since `Cuno.toml` is shared and
+/// a compiler found here is this machine's (`commands.md`, "`cuno new
+/// <path>`").
+pub fn files(
+    name: &str,
+    standard: Standard,
+    lib: bool,
+    compiler: Option<CompilerKind>,
+) -> Vec<(String, String)> {
     // The standard under its language's key, which also makes the
     // package's language (`docs/en/specs/manifest.md`, "`[package]`").
     let lang = standard.lang();
@@ -349,6 +361,12 @@ pub fn files(name: &str, standard: Standard, lib: bool) -> Vec<(String, String)>
     );
     if lib {
         manifest.push_str("\n[lib]\nkind = \"static\"\n");
+    }
+    if let Some(compiler) = compiler {
+        manifest.push_str(&format!(
+            "\n[toolchain]\ncompiler = \"{}\"\n",
+            compiler.name()
+        ));
     }
     let mut files = vec![(cuno_manifest::MANIFEST.to_owned(), manifest)];
     let ext = match lang {
@@ -486,7 +504,7 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
     // Looked for before the package's own directory exists, so it never
     // counts as the repository it is in.
     let in_repository = inside_repository(&dir);
-    for (relative, content) in files(&name, standard, args.lib) {
+    for (relative, content) in files(&name, standard, args.lib, args.compiler) {
         write(&relative, &content)?;
     }
     // `commands.md`, "`cuno new <path>`": a `.gitignore` goes with a
@@ -533,6 +551,9 @@ pub struct InitArgs {
     pub vcs: Vcs,
     /// `--lib`: a library package.
     pub lib: bool,
+    /// `--compiler`, written to `[toolchain] compiler`; nothing is written
+    /// when not given.
+    pub compiler: Option<CompilerKind>,
 }
 
 /// What stops `cuno init`, besides what stops `cuno new`. Every one is exit
@@ -840,7 +861,7 @@ version = \"0.1.0\"
     });
     let lang = lang.unwrap_or(Lang::Cxx);
     let standard = args.std.unwrap_or(lang.default_standard());
-    let mut written = files(&name, standard, args.lib);
+    let mut written = files(&name, standard, args.lib, args.compiler);
     if !in_src.is_empty() {
         // Only the manifest: the sources are the user's. Whether they make
         // an executable is the build's own rule, asked of the manifest to be.
@@ -990,7 +1011,7 @@ mod tests {
     /// sample that needs C++20; this test fails.
     #[test]
     fn the_files_fit_the_standard() {
-        let cxx = files("app", Standard::Cxx20, false);
+        let cxx = files("app", Standard::Cxx20, false, None);
         assert_eq!(
             cxx[0],
             (
@@ -1004,13 +1025,13 @@ mod tests {
             ["Cuno.toml", "src/main.cpp", "src/calc.h", "src/calc.cpp"]
         );
         assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("app", Standard::Cxx17, false);
+        let cxx17 = files("app", Standard::Cxx17, false, None);
         assert!(cxx17[3].1.contains("<cuno/test.h>"));
         // The sample prints as its standard would: `std::cout` with '\n'
         // (never `std::endl`, which flushes each line) before C++23,
         // `std::println` from it.
         for standard in [Standard::Cxx17, Standard::Cxx20] {
-            let main = &files("app", standard, false)[1].1;
+            let main = &files("app", standard, false, None)[1].1;
             assert!(
                 main.contains("std::cout << ") && main.contains("<< '\\n';"),
                 "{main}"
@@ -1020,12 +1041,12 @@ mod tests {
                 "{main}"
             );
         }
-        let main = &files("app", Standard::Cxx23, false)[1].1;
+        let main = &files("app", Standard::Cxx23, false, None)[1].1;
         assert!(
             main.contains("#include <print>") && main.contains("std::println("),
             "{main}"
         );
-        let c = files("app", Standard::C17, false);
+        let c = files("app", Standard::C17, false, None);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1048,7 +1069,7 @@ mod tests {
     /// fails.
     #[test]
     fn a_library_package_has_a_public_header_and_no_main() {
-        let cxx = files("my-lib", Standard::Cxx20, true);
+        let cxx = files("my-lib", Standard::Cxx20, true, None);
         let names: Vec<&str> = cxx.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1077,11 +1098,11 @@ mod tests {
             assert!(!text.contains("calc"), "{file}: {text}");
         }
         assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("my-lib", Standard::Cxx17, true);
+        let cxx17 = files("my-lib", Standard::Cxx17, true, None);
         assert!(cxx17[2].1.contains("<cuno/test.h>"));
         assert!(cxx17[3].1.contains("<cuno/test.h>"));
 
-        let c = files("my-lib", Standard::C17, true);
+        let c = files("my-lib", Standard::C17, true, None);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1162,6 +1183,7 @@ mod tests {
         let args = |lib| NewArgs {
             path: PathBuf::from("int"),
             std: None,
+            compiler: None,
             name: None,
             vcs: Vcs::None,
             lib,
@@ -1259,6 +1281,7 @@ mod tests {
         let args = InitArgs {
             path: PathBuf::from("."),
             std: None,
+            compiler: None,
             name: Some("app".to_owned()),
             vcs: Vcs::None,
             lib: false,

@@ -398,3 +398,92 @@ fn the_help_shows_std_and_hides_the_replaced_options() {
         );
     }
 }
+
+/// `--compiler` is written to `[toolchain] compiler`, which then chooses
+/// the compiler; without it no `[toolchain]` is written; an unknown name or
+/// `safec` is the build commands' error, exit code 3, and nothing is made.
+/// `cuno init` takes it the same way.
+///
+/// Mutation: write a compiler when none was given, drop the one given, or
+/// accept an unknown name or `safec`; this test fails.
+#[test]
+fn compiler_is_written_only_when_given() {
+    let p = Project::new();
+    let made = p.cuno(&["new", "app", "--compiler", "clang", "--vcs", "none"]);
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    let manifest = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+    assert!(
+        manifest.ends_with("\n[toolchain]\ncompiler = \"clang\"\n"),
+        "{manifest}"
+    );
+    if require(Compiler::Clang, Language::Cxx, "x.cpp", "x.exe").is_some() {
+        let mut doctor = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        doctor.arg("doctor").current_dir(p.path().join("app"));
+        let said = p.run_command(doctor).stderr;
+        assert!(
+            said.contains("([toolchain] compiler in Cuno.toml)"),
+            "{said}"
+        );
+    }
+
+    let made = p.cuno(&["new", "plain", "--vcs", "none"]);
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    let manifest = std::fs::read_to_string(p.path().join("plain/Cuno.toml")).unwrap();
+    assert!(!manifest.contains("[toolchain]"), "{manifest}");
+
+    for (name, error) in [
+        (
+            "nope",
+            "error: --compiler names `nope`, which is not a compiler cuno knows",
+        ),
+        (
+            "safec",
+            "error: safec is not supported yet (chosen by --compiler)",
+        ),
+    ] {
+        for command in ["new", "init"] {
+            let dir = format!("{command}-{name}");
+            std::fs::create_dir_all(p.path().join("init-dirs")).unwrap();
+            let run = if command == "new" {
+                p.cuno(&["new", &dir, "--compiler", name, "--vcs", "none"])
+            } else {
+                let target = p.path().join("init-dirs").join(&dir);
+                std::fs::create_dir_all(&target).unwrap();
+                p.cuno(&[
+                    "init",
+                    &target.to_string_lossy(),
+                    "--compiler",
+                    name,
+                    "--vcs",
+                    "none",
+                ])
+            };
+            assert_eq!(run.code, Some(3), "{command} {name}: {}", run.stderr);
+            assert!(
+                run.stderr.starts_with(error),
+                "{command} {name}: {}",
+                run.stderr
+            );
+            assert!(!p.path().join(&dir).exists(), "{command} {name}");
+            let target = p.path().join("init-dirs").join(&dir);
+            assert!(!target.join("Cuno.toml").exists(), "{command} {name}");
+        }
+    }
+
+    let dir = p.path().join("from-init");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = p.cuno(&[
+        "init",
+        &dir.to_string_lossy(),
+        "--compiler",
+        "gcc",
+        "--vcs",
+        "none",
+    ]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let manifest = std::fs::read_to_string(dir.join("Cuno.toml")).unwrap();
+    assert!(
+        manifest.ends_with("\n[toolchain]\ncompiler = \"gcc\"\n"),
+        "{manifest}"
+    );
+}
