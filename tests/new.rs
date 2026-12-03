@@ -32,8 +32,8 @@ fn lf(text: &str) -> String {
 /// nothing (`commands.md`, "`cuno new <path>`").
 ///
 /// Mutation: change any message, help or exit code, check the name only
-/// when given, accept an existing directory, or a mismatched edition; this
-/// test fails.
+/// when given, accept an existing directory, an unknown `--std`, or the
+/// replaced `--lang` / `--edition`; this test fails.
 #[test]
 fn every_refusal_says_what_to_do() {
     let p = Project::new();
@@ -59,18 +59,28 @@ fn every_refusal_says_what_to_do() {
          help: a package name starts with a letter and has only letters, digits, - and _\n\
          help: name the package with --name\n",
     );
-    p.cuno(&["new", "app", "--lang", "c++", "--edition", "c17"])
-        .assert(
+    p.cuno(&["new", "app", "--std", "c99"]).assert(
+        2,
+        "",
+        "error: `c99` is not a standard cuno knows\n\
+         help: use one of c++17, c++20, c++23, c11, c17, c23\n",
+    );
+    // The options `--std` replaced point at it, whatever their value.
+    for (option, value) in [("--edition", "c17"), ("--lang", "c")] {
+        p.cuno(&["new", "app", option, value]).assert(
             2,
             "",
-            "error: `c17` is not a standard of C++\n\
-         help: use --lang c, or an edition of C++: c++17, c++20, c++23\n",
+            &format!(
+                "error: `{option}` was replaced by `--std`\n\
+                 help: name the standard, which also chooses the language: `--std c17` or `--std c++20`\n"
+            ),
         );
+    }
     assert!(!p.path().join("app").exists(), "a refusal made nothing");
     std::fs::create_dir(p.path().join("taken")).unwrap();
     p.cuno(&["new", "taken"])
         .assert(2, "", "error: `taken` already exists\n");
-    let unknown = p.cuno(&["new", "app", "--lang", "rust"]);
+    let unknown = p.cuno(&["new", "app", "--std", "rust"]);
     assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
 }
 
@@ -129,7 +139,7 @@ fn generated_package(name: &str, compiler: Compiler) {
         ("c23", "test add_adds ... ok"),
     ] {
         let p = Project::new();
-        let made = p.cuno(&["new", "app", "--edition", edition, "--vcs", "none"]);
+        let made = p.cuno(&["new", "app", "--std", edition, "--vcs", "none"]);
         assert_eq!(made.code, Some(0), "{edition}: {}", made.stderr);
         let app = p.path().join("app");
         // Listed, not opened: the file system here opens either case.

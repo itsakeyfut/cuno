@@ -268,15 +268,7 @@ fn generated_library(name: &str, compiler: Compiler) {
     ] {
         let at = format!("{edition} {name}");
         let p = Project::new();
-        let made = p.cuno(&[
-            "new",
-            "my-lib",
-            "--lib",
-            "--edition",
-            edition,
-            "--vcs",
-            "none",
-        ]);
+        let made = p.cuno(&["new", "my-lib", "--lib", "--std", edition, "--vcs", "none"]);
         assert_eq!(made.code, Some(0), "{at}: {}", made.stderr);
         let lib = p.path().join("my-lib");
         let manifest = std::fs::read_to_string(lib.join("Cuno.toml")).unwrap();

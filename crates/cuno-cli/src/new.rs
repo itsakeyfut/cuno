@@ -15,10 +15,8 @@ pub struct NewArgs {
     /// Where to make the package, as given: relative to the current
     /// directory, or absolute.
     pub path: PathBuf,
-    /// `--lang`; C++ when neither it nor `--edition` is given.
-    pub lang: Option<Lang>,
-    /// `--edition`; the language's default when not given.
-    pub edition: Option<Standard>,
+    /// `--std`, which also chooses the language; C++20 when not given.
+    pub std: Option<Standard>,
     /// `--name`; the directory's name when not given.
     pub name: Option<String>,
     /// `--vcs`; Git by default.
@@ -68,12 +66,15 @@ pub enum NewError {
         /// The destination as the user gave it, which the message shows.
         path: PathBuf,
     },
-    /// `--edition` is not a standard of `--lang`.
-    EditionMismatch {
-        /// The edition.
-        edition: Standard,
-        /// The language.
-        lang: Lang,
+    /// `--std` names no standard cuno knows.
+    UnknownStandard {
+        /// What was given.
+        given: String,
+    },
+    /// `--lang` or `--edition`, which `--std` replaced.
+    ReplacedOption {
+        /// The option, as typed (`--lang`).
+        option: &'static str,
     },
     /// A file or directory that could not be made.
     Write {
@@ -82,15 +83,6 @@ pub enum NewError {
         /// Why.
         reason: String,
     },
-}
-
-/// The language's name as messages write it (`C++`), where the manifest
-/// writes `c++`.
-fn lang_name(lang: Lang) -> &'static str {
-    match lang {
-        Lang::C => "C",
-        Lang::Cxx => "C++",
-    }
 }
 
 impl fmt::Display for NewError {
@@ -107,12 +99,12 @@ impl fmt::Display for NewError {
             }
             NewError::DriveRelative(error) => error.fmt(f),
             NewError::Exists { path } => write!(f, "`{}` already exists", path.display()),
-            NewError::EditionMismatch { edition, lang } => write!(
-                f,
-                "`{}` is not a standard of {}",
-                edition.as_str(),
-                lang_name(*lang)
-            ),
+            NewError::UnknownStandard { given } => {
+                write!(f, "`{given}` is not a standard cuno knows")
+            }
+            NewError::ReplacedOption { option } => {
+                write!(f, "`{option}` was replaced by `--std`")
+            }
             NewError::Write { path, reason } => {
                 write!(f, "cannot write {}: {reason}", path.display())
             }
@@ -129,7 +121,8 @@ impl CunoError for NewError {
             | NewError::ReservedName { .. }
             | NewError::NotALibraryName { .. }
             | NewError::Exists { .. }
-            | NewError::EditionMismatch { .. } => ExitClass::Usage,
+            | NewError::UnknownStandard { .. }
+            | NewError::ReplacedOption { .. } => ExitClass::Usage,
             NewError::DriveRelative(error) => error.exit_class(),
             NewError::Write { .. } => ExitClass::Setup,
         }
@@ -146,19 +139,14 @@ impl CunoError for NewError {
                     rule.to_owned()
                 })
             }
-            NewError::EditionMismatch { edition, lang } => {
-                let editions: Vec<&str> = Standard::ALL
-                    .iter()
-                    .filter(|(e, _)| e.lang() == *lang)
-                    .map(|(_, text)| *text)
-                    .collect();
-                Some(format!(
-                    "use --lang {}, or an edition of {}: {}",
-                    edition.lang().as_str(),
-                    lang_name(*lang),
-                    editions.join(", ")
-                ))
+            NewError::UnknownStandard { .. } => {
+                let all: Vec<&str> = Standard::ALL.iter().map(|(_, text)| *text).collect();
+                Some(format!("use one of {}", all.join(", ")))
             }
+            NewError::ReplacedOption { .. } => Some(
+                "name the standard, which also chooses the language: `--std c17` or `--std c++20`"
+                    .to_owned(),
+            ),
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
             NewError::NotALibraryName { .. } => Some("name the package with --name".to_owned()),
             NewError::DriveRelative(error) => error.help(),
@@ -309,23 +297,28 @@ pub fn not_a_library_name(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The language and the edition: `--lang` (C++ by default) and its default
-/// edition, or the edition given, whose language `--lang` must be when it
-/// is given too.
-pub fn resolve(
-    lang: Option<Lang>,
-    edition: Option<Standard>,
-) -> Result<(Lang, Standard), NewError> {
-    match (lang, edition) {
-        (Some(lang), Some(edition)) if edition.lang() != lang => {
-            Err(NewError::EditionMismatch { edition, lang })
-        }
-        (_, Some(edition)) => Ok((edition.lang(), edition)),
-        (lang, None) => {
-            let lang = lang.unwrap_or(Lang::Cxx);
-            Ok((lang, lang.default_standard()))
-        }
+/// `--std` as given (`commands.md`, "`cuno new <path>`"): a standard cuno
+/// knows, or the error that names it. `--lang` and `--edition`, given,
+/// are refused before it, pointing at `--std`.
+pub fn standard_option(
+    std: Option<&str>,
+    lang: Option<&str>,
+    edition: Option<&str>,
+) -> Result<Option<Standard>, NewError> {
+    if edition.is_some() {
+        return Err(NewError::ReplacedOption {
+            option: "--edition",
+        });
     }
+    if lang.is_some() {
+        return Err(NewError::ReplacedOption { option: "--lang" });
+    }
+    std.map(|given| {
+        Standard::parse(given).ok_or_else(|| NewError::UnknownStandard {
+            given: given.to_owned(),
+        })
+    })
+    .transpose()
 }
 
 /// Whether `dir` lies in a Git repository: a `.git` in it or above it.
@@ -333,37 +326,36 @@ pub fn inside_repository(dir: &Path) -> bool {
     dir.ancestors().any(|d| d.join(".git").exists())
 }
 
-/// The files of a new package named `name` in `lang` and `edition`, by
-/// their path in the package (`commands.md`, "Generated files"), or of a
-/// library package with `lib` ("Files generated with `--lib`"). `edition`
-/// is one of `lang`'s, as [`resolve`] gives them (#509 folds the two
-/// into the one `--std`). The sample's tests
-/// use the entry its standard selects (`testing.md`, "Writing tests: two
+/// The files of a new package named `name` in `standard`, which also
+/// chooses its language, by their path in the package (`commands.md`,
+/// "Generated files"), or of a library package with `lib` ("Files
+/// generated with `--lib`"). The sample's tests use the entry its
+/// standard selects (`testing.md`, "Writing tests: two
 /// entry points").
-pub fn files(name: &str, lang: Lang, edition: Standard, lib: bool) -> Vec<(String, String)> {
+pub fn files(name: &str, standard: Standard, lib: bool) -> Vec<(String, String)> {
     // The standard under its language's key, which also makes the
     // package's language (`docs/en/specs/manifest.md`, "`[package]`").
+    let lang = standard.lang();
     let mut manifest = format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{} = \"{}\"\n",
         cuno_manifest::standard_key(lang),
-        edition.as_str()
+        standard.as_str()
     );
     if lib {
         manifest.push_str("\n[lib]\nkind = \"static\"\n");
     }
-    debug_assert_eq!(edition.lang(), lang, "an edition of another language");
     let mut files = vec![(cuno_manifest::MANIFEST.to_owned(), manifest)];
     let ext = match lang {
         Lang::Cxx => "cpp",
         Lang::C => "c",
     };
     if lib {
-        files.extend(library_files(name, edition, ext));
+        files.extend(library_files(name, standard, ext));
         return files;
     }
-    // Every edition named, so a new one has to choose its samples: the
+    // Every standard named, so a new one has to choose its samples: the
     // modern test API needs C++20, `std::println` C++23.
-    let (calc, main, header) = match edition {
+    let (calc, main, header) = match standard {
         Standard::Cxx17 => (
             include_str!("../templates/cxx/calc17.cpp"),
             include_str!("../templates/cxx/main.cpp"),
@@ -397,7 +389,7 @@ pub fn files(name: &str, lang: Lang, edition: Standard, lib: bool) -> Vec<(Strin
 /// it as `<name>/<name>.h` as a dependent would. C++ puts `add` in a
 /// namespace named after the package; C declares it `extern "C"`, so a C++
 /// package can link it.
-fn library_files(name: &str, edition: Standard, ext: &str) -> Vec<(String, String)> {
+fn library_files(name: &str, standard: Standard, ext: &str) -> Vec<(String, String)> {
     let api = cuno_manifest::api_macro(name);
     // For `my-lib`: the identifier `my_lib` (C++'s namespace, C's prefix),
     // and the guard `MY_LIB_MY_LIB_H` of `my-lib/my-lib.h`.
@@ -412,7 +404,7 @@ fn library_files(name: &str, edition: Standard, ext: &str) -> Vec<(String, Strin
             .replace("@GUARD@", &guard)
     };
     // As in `files`: the modern test API needs C++20.
-    let (header, source, tests) = match edition {
+    let (header, source, tests) = match standard {
         Standard::Cxx17 => (
             include_str!("../templates/cxx/lib/lib.h.in"),
             include_str!("../templates/cxx/lib/lib17.cpp.in"),
@@ -470,7 +462,7 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
     {
         return Err(NewError::NotALibraryName { name, why });
     }
-    let (lang, edition) = resolve(args.lang, args.edition)?;
+    let standard = args.std.unwrap_or(Standard::Cxx20);
     if dir.exists() {
         return Err(NewError::Exists { path: args.path });
     }
@@ -488,7 +480,7 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
     // Looked for before the package's own directory exists, so it never
     // counts as the repository it is in.
     let in_repository = inside_repository(&dir);
-    for (relative, content) in files(&name, lang, edition, args.lib) {
+    for (relative, content) in files(&name, standard, args.lib) {
         write(&relative, &content)?;
     }
     // `commands.md`, "`cuno new <path>`": a `.gitignore` goes with a
@@ -526,11 +518,9 @@ pub struct InitArgs {
     /// The directory, as given: relative to the current directory, or
     /// absolute.
     pub path: PathBuf,
-    /// `--lang`; from the sources in `src/` when neither it nor `--edition`
-    /// is given.
-    pub lang: Option<Lang>,
-    /// `--edition`; the language's default when not given.
-    pub edition: Option<Standard>,
+    /// `--std`, which also chooses the language; from the sources in
+    /// `src/` when not given.
+    pub std: Option<Standard>,
     /// `--name`; the directory's name when not given.
     pub name: Option<String>,
     /// `--vcs`; Git by default.
@@ -834,17 +824,17 @@ version = \"0.1.0\"
     }
     // The language of the sources there are, when not given: C++ if any is
     // C++, C if all are C, and C++ with none, as for `cuno new`.
-    let lang = args.lang.or_else(|| {
-        (args.edition.is_none() && !in_src.is_empty()).then(|| {
+    let lang = args.std.map(Standard::lang).or_else(|| {
+        (!in_src.is_empty()).then(|| {
             let cxx = in_src
                 .iter()
                 .any(|s| cuno_build::sources::language(Path::new(s)) == Some(Lang::Cxx));
             if cxx { Lang::Cxx } else { Lang::C }
         })
     });
-    let (lang, edition) =
-        resolve(lang, args.edition).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
-    let mut written = files(&name, lang, edition, args.lib);
+    let lang = lang.unwrap_or(Lang::Cxx);
+    let standard = args.std.unwrap_or(lang.default_standard());
+    let mut written = files(&name, standard, args.lib);
     if !in_src.is_empty() {
         // Only the manifest: the sources are the user's. Whether they make
         // an executable is the build's own rule, asked of the manifest to be.
@@ -946,39 +936,44 @@ version = \"0.1.0\"
 mod tests {
     use super::*;
 
-    /// The language decides the edition, an edition alone decides the
-    /// language, and two that disagree are an error saying what to do.
+    /// `--std` is read as a standard cuno knows, or refused naming the
+    /// list; `--lang` and `--edition` are refused pointing at `--std`, all
+    /// as usage errors.
     ///
-    /// Mutation: default to another language or edition, ignore an edition
-    /// given alone, or accept a mismatch; this test fails.
+    /// Mutation: accept an unknown standard, accept `--lang` or
+    /// `--edition`, or point them elsewhere; this test fails.
     #[test]
-    fn language_and_edition_agree() {
-        assert_eq!(resolve(None, None).unwrap(), (Lang::Cxx, Standard::Cxx20));
+    fn std_is_the_one_option_for_the_standard() {
+        assert_eq!(standard_option(None, None, None).unwrap(), None);
         assert_eq!(
-            resolve(Some(Lang::C), None).unwrap(),
-            (Lang::C, Standard::C17)
+            standard_option(Some("c23"), None, None).unwrap(),
+            Some(Standard::C23)
         );
-        assert_eq!(
-            resolve(None, Some(Standard::C11)).unwrap(),
-            (Lang::C, Standard::C11)
-        );
-        assert_eq!(
-            resolve(Some(Lang::Cxx), Some(Standard::Cxx17)).unwrap(),
-            (Lang::Cxx, Standard::Cxx17)
-        );
-        let err = resolve(Some(Lang::Cxx), Some(Standard::C17)).unwrap_err();
-        assert_eq!(err.to_string(), "`c17` is not a standard of C++");
+        let err = standard_option(Some("c99"), None, None).unwrap_err();
+        assert_eq!(err.to_string(), "`c99` is not a standard cuno knows");
         assert_eq!(
             err.help().as_deref(),
-            Some("use --lang c, or an edition of C++: c++17, c++20, c++23")
+            Some("use one of c++17, c++20, c++23, c11, c17, c23")
         );
         assert_eq!(err.exit_class(), ExitClass::Usage);
-        let c = resolve(Some(Lang::C), Some(Standard::Cxx17)).unwrap_err();
-        assert_eq!(c.to_string(), "`c++17` is not a standard of C");
-        assert_eq!(
-            c.help().as_deref(),
-            Some("use --lang c++, or an edition of C: c11, c17, c23")
-        );
+        for (lang, edition, option) in [
+            (Some("c"), None, "--lang"),
+            (None, Some("c17"), "--edition"),
+            (Some("c"), Some("c17"), "--edition"),
+        ] {
+            let err = standard_option(Some("c17"), lang, edition).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("`{option}` was replaced by `--std`")
+            );
+            assert_eq!(
+                err.help().as_deref(),
+                Some(
+                    "name the standard, which also chooses the language: `--std c17` or `--std c++20`"
+                )
+            );
+            assert_eq!(err.exit_class(), ExitClass::Usage);
+        }
     }
 
     /// The manifest names the package, version 0.1.0, its language and
@@ -989,7 +984,7 @@ mod tests {
     /// sample that needs C++20; this test fails.
     #[test]
     fn the_files_fit_the_language_and_edition() {
-        let cxx = files("app", Lang::Cxx, Standard::Cxx20, false);
+        let cxx = files("app", Standard::Cxx20, false);
         assert_eq!(
             cxx[0],
             (
@@ -1003,13 +998,13 @@ mod tests {
             ["Cuno.toml", "src/main.cpp", "src/calc.h", "src/calc.cpp"]
         );
         assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("app", Lang::Cxx, Standard::Cxx17, false);
+        let cxx17 = files("app", Standard::Cxx17, false);
         assert!(cxx17[3].1.contains("<cuno/test.h>"));
         // The sample prints as its standard would: `std::cout` with '\n'
         // (never `std::endl`, which flushes each line) before C++23,
         // `std::println` from it.
         for edition in [Standard::Cxx17, Standard::Cxx20] {
-            let main = &files("app", Lang::Cxx, edition, false)[1].1;
+            let main = &files("app", edition, false)[1].1;
             assert!(
                 main.contains("std::cout << ") && main.contains("<< '\\n';"),
                 "{main}"
@@ -1019,12 +1014,12 @@ mod tests {
                 "{main}"
             );
         }
-        let main = &files("app", Lang::Cxx, Standard::Cxx23, false)[1].1;
+        let main = &files("app", Standard::Cxx23, false)[1].1;
         assert!(
             main.contains("#include <print>") && main.contains("std::println("),
             "{main}"
         );
-        let c = files("app", Lang::C, Standard::C17, false);
+        let c = files("app", Standard::C17, false);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1047,7 +1042,7 @@ mod tests {
     /// fails.
     #[test]
     fn a_library_package_has_a_public_header_and_no_main() {
-        let cxx = files("my-lib", Lang::Cxx, Standard::Cxx20, true);
+        let cxx = files("my-lib", Standard::Cxx20, true);
         let names: Vec<&str> = cxx.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1076,11 +1071,11 @@ mod tests {
             assert!(!text.contains("calc"), "{file}: {text}");
         }
         assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("my-lib", Lang::Cxx, Standard::Cxx17, true);
+        let cxx17 = files("my-lib", Standard::Cxx17, true);
         assert!(cxx17[2].1.contains("<cuno/test.h>"));
         assert!(cxx17[3].1.contains("<cuno/test.h>"));
 
-        let c = files("my-lib", Lang::C, Standard::C17, true);
+        let c = files("my-lib", Standard::C17, true);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1160,8 +1155,7 @@ mod tests {
         let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
         let args = |lib| NewArgs {
             path: PathBuf::from("int"),
-            lang: None,
-            edition: None,
+            std: None,
             name: None,
             vcs: Vcs::None,
             lib,
@@ -1258,8 +1252,7 @@ mod tests {
         let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
         let args = InitArgs {
             path: PathBuf::from("."),
-            lang: None,
-            edition: None,
+            std: None,
             name: Some("app".to_owned()),
             vcs: Vcs::None,
             lib: false,

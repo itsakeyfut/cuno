@@ -78,10 +78,10 @@ fn c_sources_in_place_get_a_c_manifest_that_builds() {
 }
 
 /// The language: C++ when any source in `src/` is C++, even beside C;
-/// `--lang` and `--edition` over what the sources say.
+/// `--std` over what the sources say.
 ///
 /// Mutation: call mixed sources C, or let the sources decide over
-/// `--lang` or `--edition`; this test fails.
+/// `--std`; this test fails.
 #[test]
 fn the_language_comes_from_the_sources_unless_given() {
     let mixed = || {
@@ -92,8 +92,8 @@ fn the_language_comes_from_the_sources_unless_given() {
     };
     for (args, lang, edition) in [
         (&[][..], "c++", "c++20"),
-        (&["--lang", "c"][..], "c", "c17"),
-        (&["--edition", "c11"][..], "c", "c11"),
+        (&["--std", "c17"][..], "c", "c17"),
+        (&["--std", "c11"][..], "c", "c11"),
     ] {
         let p = mixed();
         let mut all = vec!["--vcs", "none", "--name", "app"];
@@ -227,16 +227,7 @@ fn src_that_the_build_would_refuse_stops_init() {
     let package = Project::new().file("src/Cuno.toml", "");
     let run = init(
         &package,
-        &[
-            "--vcs",
-            "none",
-            "--name",
-            "app",
-            "--lang",
-            "c",
-            "--edition",
-            "c++20",
-        ],
+        &["--vcs", "none", "--name", "app", "--std", "c++20"],
     );
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(

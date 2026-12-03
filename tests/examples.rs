@@ -418,14 +418,14 @@ macro_rules! examples {
 }
 
 examples! {
-    c_edition_release = "c/edition-release",
+    c_std_release = "c/std-release",
     c_hello = "c/hello",
     c_multi_file = "c/multi-file",
     c_system_library = "c/system-library",
     c_testing = "c/testing",
     cpp_bin_path = "cpp/bin-path",
     cpp_c_in_cpp = "cpp/c-in-cpp",
-    cpp_edition_release = "cpp/edition-release",
+    cpp_std_release = "cpp/std-release",
     cpp_fmt_lint = "cpp/fmt-lint",
     cpp_gui_subsystem = "cpp/gui-subsystem",
     cpp_hello = "cpp/hello",

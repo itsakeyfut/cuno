@@ -108,11 +108,15 @@ enum Command {
         /// Where to create it
         #[arg(value_name = "PATH")]
         path: PathBuf,
-        /// The language (c / c++; default c++)
-        #[arg(long, value_name = "LANG", value_parser = ["c", "c++"])]
+        /// The standard, which also chooses the language: c11 / c17 / c23,
+        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std
+        /// (default c++20)
+        #[arg(long, value_name = "STANDARD")]
+        std: Option<String>,
+        // Replaced by --std; taken only to be refused with a pointer to it.
+        #[arg(long, hide = true)]
         lang: Option<String>,
-        /// The language standard (c++17 / c++20 / c++23 / c11 / c17 / c23)
-        #[arg(long, value_name = "EDITION", value_parser = ["c++17", "c++20", "c++23", "c11", "c17", "c23"])]
+        #[arg(long, hide = true)]
         edition: Option<String>,
         /// The package's name (default: the directory's)
         #[arg(long, value_name = "NAME")]
@@ -129,11 +133,15 @@ enum Command {
         /// The directory (default: the current one)
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
-        /// The language (c / c++; default: the sources', else c++)
-        #[arg(long, value_name = "LANG", value_parser = ["c", "c++"])]
+        /// The standard, which also chooses the language: c11 / c17 / c23,
+        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std
+        /// (default: the sources' language, else c++20)
+        #[arg(long, value_name = "STANDARD")]
+        std: Option<String>,
+        // Replaced by --std; taken only to be refused with a pointer to it.
+        #[arg(long, hide = true)]
         lang: Option<String>,
-        /// The language standard (c++17 / c++20 / c++23 / c11 / c17 / c23)
-        #[arg(long, value_name = "EDITION", value_parser = ["c++17", "c++20", "c++23", "c11", "c17", "c23"])]
+        #[arg(long, hide = true)]
         edition: Option<String>,
         /// The package's name (default: the directory's)
         #[arg(long, value_name = "NAME")]
@@ -783,6 +791,7 @@ fn dispatch(
         }
         Some(Command::New {
             path,
+            std,
             lang,
             edition,
             name,
@@ -794,11 +803,8 @@ fn dispatch(
             // clap admits only these values.
             let args = new::NewArgs {
                 path,
-                lang: lang
-                    .map(|l| cuno_toolchain::flags::Lang::parse(&l).expect("a lang clap admits")),
-                edition: edition.map(|e| {
-                    cuno_toolchain::flags::Standard::parse(&e).expect("an edition clap admits")
-                }),
+                std: new::standard_option(std.as_deref(), lang.as_deref(), edition.as_deref())
+                    .map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
                 name,
                 vcs: if vcs == "none" {
                     new::Vcs::None
@@ -812,6 +818,7 @@ fn dispatch(
         }
         Some(Command::Init {
             path,
+            std,
             lang,
             edition,
             name,
@@ -823,11 +830,8 @@ fn dispatch(
             // clap admits only these values.
             let args = new::InitArgs {
                 path: path.unwrap_or_else(|| PathBuf::from(".")),
-                lang: lang
-                    .map(|l| cuno_toolchain::flags::Lang::parse(&l).expect("a lang clap admits")),
-                edition: edition.map(|e| {
-                    cuno_toolchain::flags::Standard::parse(&e).expect("an edition clap admits")
-                }),
+                std: new::standard_option(std.as_deref(), lang.as_deref(), edition.as_deref())
+                    .map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
                 name,
                 vcs: if vcs == "none" {
                     new::Vcs::None

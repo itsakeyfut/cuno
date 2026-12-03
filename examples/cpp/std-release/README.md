@@ -1,4 +1,4 @@
-# edition-release-cpp
+# std-release-cpp
 
 A C++23 package (`cxx-std = "c++23"`) with a define only the release profile sets. Try `cuno run` and `cuno run --release`.
 
