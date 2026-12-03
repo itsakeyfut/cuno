@@ -113,6 +113,10 @@ enum Command {
         /// (default c++20)
         #[arg(long, value_name = "STANDARD")]
         std: Option<String>,
+        /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
+        /// clang-cl / gcc); none is written when not given
+        #[arg(long, value_name = "NAME")]
+        compiler: Option<String>,
         // Replaced by --std; taken only to be refused with a pointer to it.
         #[arg(long, hide = true)]
         lang: Option<String>,
@@ -138,6 +142,10 @@ enum Command {
         /// (default: the sources' language, else c++20)
         #[arg(long, value_name = "STANDARD")]
         std: Option<String>,
+        /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
+        /// clang-cl / gcc); none is written when not given
+        #[arg(long, value_name = "NAME")]
+        compiler: Option<String>,
         // Replaced by --std; taken only to be refused with a pointer to it.
         #[arg(long, hide = true)]
         lang: Option<String>,
@@ -792,6 +800,7 @@ fn dispatch(
         Some(Command::New {
             path,
             std,
+            compiler,
             lang,
             edition,
             name,
@@ -813,6 +822,7 @@ fn dispatch(
                     new::Vcs::Git
                 },
                 lib,
+                compiler: written_compiler(compiler.as_deref(), given.host)?,
             };
             new::new(args, &cwd, shell).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
             return Ok(0);
@@ -820,6 +830,7 @@ fn dispatch(
         Some(Command::Init {
             path,
             std,
+            compiler,
             lang,
             edition,
             name,
@@ -841,6 +852,7 @@ fn dispatch(
                     new::Vcs::Git
                 },
                 lib,
+                compiler: written_compiler(compiler.as_deref(), given.host)?,
             };
             new::init(args, &cwd, given.host, shell)?;
             return Ok(0);
@@ -1085,6 +1097,29 @@ impl CunoError for CwdError {
     fn exit_class(&self) -> cuno_core::ExitClass {
         cuno_core::ExitClass::Setup
     }
+}
+
+/// `cuno new` / `cuno init`'s `--compiler`, judged as the build commands'
+/// `--compiler` is (an unknown name, or `safec`, is their error), and not
+/// looked for on this machine (`commands.md`, "`cuno new <path>`"). It
+/// goes through the same `Choices` the build reads, with the command line
+/// alone set, so the error is theirs to the letter; `host` only decides a
+/// default, which a given name never reaches.
+fn written_compiler(
+    name: Option<&str>,
+    host: HostOs,
+) -> Result<Option<cuno_toolchain::compiler::CompilerKind>, Box<dyn CunoError>> {
+    name.map(|name| {
+        let asked = cuno_toolchain::select::Choices {
+            cli: Some(name.to_owned()),
+            ..Default::default()
+        };
+        asked
+            .kind(host)
+            .map(|(kind, _)| kind)
+            .map_err(|e| Box::new(e) as Box<dyn CunoError>)
+    })
+    .transpose()
 }
 
 /// The one place an error is shown and turned into an exit code
