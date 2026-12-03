@@ -797,7 +797,7 @@ fn dispatch(
                 lang: lang
                     .map(|l| cuno_toolchain::flags::Lang::parse(&l).expect("a lang clap admits")),
                 edition: edition.map(|e| {
-                    cuno_toolchain::flags::Edition::parse(&e).expect("an edition clap admits")
+                    cuno_toolchain::flags::Standard::parse(&e).expect("an edition clap admits")
                 }),
                 name,
                 vcs: if vcs == "none" {
@@ -826,7 +826,7 @@ fn dispatch(
                 lang: lang
                     .map(|l| cuno_toolchain::flags::Lang::parse(&l).expect("a lang clap admits")),
                 edition: edition.map(|e| {
-                    cuno_toolchain::flags::Edition::parse(&e).expect("an edition clap admits")
+                    cuno_toolchain::flags::Standard::parse(&e).expect("an edition clap admits")
                 }),
                 name,
                 vcs: if vcs == "none" {

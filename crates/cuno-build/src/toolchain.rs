@@ -16,7 +16,7 @@ use cuno_core::scratch;
 use cuno_core::{CunoError, Env, Shell};
 use cuno_manifest::{Lang, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{Mode, ToolContext, check_edition};
+use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
 use cuno_toolchain::gcc::find_gcc;
 use cuno_toolchain::llvm::LlvmTool;
 
@@ -336,7 +336,7 @@ pub struct Surveyed {
     /// msvc` as unusable.
     pub vs_reported: bool,
     /// The compiler, when it was selected and its environment prepared.
-    /// A problem the sink went on past in another step (the edition, the
+    /// A problem the sink went on past in another step (the standard, the
     /// probe) leaves it `Some`; one in selection or preparing leaves it
     /// `None`, and is always reported to the sink first.
     pub ready: Option<Ready>,
@@ -351,7 +351,7 @@ fn report(sink: &mut dyn Steps, error: Box<dyn CunoError>) -> Result<(), Box<dyn
 }
 
 /// Every step a compiler takes before it builds, in order: detect, select,
-/// check the edition, prepare the environment, probe the standard library,
+/// check the standard, prepare the environment, probe the standard library,
 /// and, for a build, check the temporary directory. Each finding goes to
 /// `sink`, which decides whether a problem stops the rest; a step that
 /// needs one that failed does not run. The build commands take these
@@ -622,7 +622,7 @@ fn unsupported_standards(
     package
         .required_standards()
         .into_iter()
-        .filter_map(|standard| check_edition(selected.kind, selected.version, standard).err())
+        .filter_map(|standard| check_standard(selected.kind, selected.version, standard).err())
         .collect()
 }
 
@@ -914,12 +914,12 @@ mod tests {
         }
     }
 
-    /// After a problem the sink goes on from (an edition GCC 10 cannot
+    /// After a problem the sink goes on from (a standard GCC 10 cannot
     /// build), the steps that do not need the failed one still run, so
     /// doctor also sees the environment fail; a sink that stops (the
     /// build's) ends at the first problem and runs nothing after it.
     ///
-    /// Mutation: return after the edition's problem whatever the sink
+    /// Mutation: return after the standard's problem whatever the sink
     /// answers, or go on after a `Break`; this test fails.
     #[test]
     fn the_steps_go_on_only_when_the_sink_does() {

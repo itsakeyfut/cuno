@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{BuildSettings, CompileInput, Edition, Lang, Mode, ProfileSettings};
+use cuno_toolchain::flags::{BuildSettings, CompileInput, Lang, Mode, ProfileSettings, Standard};
 
 /// Everything one compile is made from, owned, so a [`CompileInput`] can be
 /// borrowed from it.
@@ -20,7 +20,7 @@ pub struct CompileSettings {
     /// The source's language.
     pub lang: Lang,
     /// The standard for the source.
-    pub edition: Edition,
+    pub standard: Standard,
     /// The layered build settings.
     pub build: BuildSettings,
     /// The profile's settings.
@@ -39,7 +39,7 @@ impl CompileSettings {
         CompileInput {
             kind: self.kind,
             lang: self.lang,
-            edition: self.edition,
+            standard: self.standard,
             build: &self.build,
             profile: &self.profile,
             include_dirs: &self.include_dirs,
@@ -105,7 +105,7 @@ pub fn compile_settings(
             (None, &defaults)
         }
     };
-    let edition = manifest.package.standard(lang);
+    let standard = manifest.package.standard(lang);
     let mut build = manifest.build_settings(target_os(host), CompilerName::from(kind), profile);
     // Only a project's own `[lib]`: outside a project the defaults have
     // none. After the user's own defines, which may not name it (the
@@ -152,7 +152,7 @@ pub fn compile_settings(
     CompileSettings {
         kind,
         lang,
-        edition,
+        standard,
         build,
         profile: manifest.profile_settings(profile),
         include_dirs: root
@@ -209,7 +209,7 @@ pub(crate) mod tests {
 [package]
 name = "app"
 version = "0.1.0"
-edition = "c++17"
+cxx-std = "c++17"
 
 [build]
 defines = ["SHARED"]
@@ -307,19 +307,19 @@ defines = ["RELEASE_ONLY"]
         assert!(outside.build.defines.is_empty());
     }
 
-    /// A source in the package's language gets the package's edition; one in
+    /// A source in the package's language gets the package's standard; one in
     /// the other language gets that language's default and none of the C++-only
     /// flags (`project-layout.md`, "Target files").
     ///
-    /// Mutation: give every source the package's edition, or its language;
+    /// Mutation: give every source the package's standard, or its language;
     /// this test fails.
     #[test]
     fn each_language_gets_its_own_standard() {
         let m = manifest(LAYERED);
         let cxx = settings(&m, CompilerKind::Msvc, Profile::Dev, Lang::Cxx);
-        assert_eq!((cxx.lang, cxx.edition), (Lang::Cxx, Edition::Cxx17));
+        assert_eq!((cxx.lang, cxx.standard), (Lang::Cxx, Standard::Cxx17));
         let c = settings(&m, CompilerKind::Msvc, Profile::Dev, Lang::C);
-        assert_eq!((c.lang, c.edition), (Lang::C, Edition::C17));
+        assert_eq!((c.lang, c.standard), (Lang::C, Standard::C17));
         let flags: Vec<_> = compile_flags(&c.input())
             .into_iter()
             .map(|f| f.into_string().unwrap())
@@ -346,7 +346,7 @@ defines = ["RELEASE_ONLY"]
             true,
             Mode::Check,
         );
-        assert_eq!((s.lang, s.edition), (Lang::Cxx, Edition::Cxx20));
+        assert_eq!((s.lang, s.standard), (Lang::Cxx, Standard::Cxx20));
         assert_eq!(s.include_dirs, [PathBuf::from(BUNDLED)]);
         assert!(s.build.defines.is_empty());
         assert_eq!((s.test, s.mode), (true, Mode::Check));

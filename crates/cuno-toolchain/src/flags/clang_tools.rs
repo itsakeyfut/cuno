@@ -9,8 +9,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use super::Edition;
-use super::compile::{TARGET_SWITCH, standard};
+use super::Standard;
+use super::compile::{TARGET_SWITCH, std_flag};
 use crate::Version;
 use crate::compiler::{CompilerKind, Family, Syntax};
 use crate::select::Selected;
@@ -136,11 +136,11 @@ pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolComma
         CompilerKind::Msvc => {
             out.retain(|arg| arg != "/GL");
             for arg in &mut out {
-                let same = Edition::ALL
+                let same = Standard::ALL
                     .iter()
-                    .find(|(edition, _)| *arg == standard(CompilerKind::Msvc, *edition));
-                if let Some((edition, _)) = same {
-                    *arg = standard(CompilerKind::ClangCl, *edition).into();
+                    .find(|(standard, _)| *arg == std_flag(CompilerKind::Msvc, *standard));
+                if let Some((standard, _)) = same {
+                    *arg = std_flag(CompilerKind::ClangCl, *standard).into();
                 }
             }
         }

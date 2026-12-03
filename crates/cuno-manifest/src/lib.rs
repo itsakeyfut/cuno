@@ -14,7 +14,7 @@ mod settings;
 
 pub use config::{Config, LocatedDir, Tool, load_config, parse_config, write_user_compiler};
 pub use cuno_toolchain::flags::{
-    BuildSettings, Edition, Lang, OptLevel, ProfileSettings, Runtime, Subsystem, Warnings,
+    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem, Warnings,
 };
 pub use diagnostic::{ConfigError, ConfigWarning, Location, shown_path};
 pub use edit::{WrittenDependency, remove_dependencies, set_dependency};

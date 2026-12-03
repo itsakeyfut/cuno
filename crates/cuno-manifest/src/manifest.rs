@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::CunoError;
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{Edition, Lang, OptLevel, Runtime, Subsystem, Warnings};
+use cuno_toolchain::flags::{Lang, OptLevel, Runtime, Standard, Subsystem, Warnings};
 use cuno_toolchain::select::{Constraints, VersionReq};
 use serde::Deserialize;
 
@@ -79,9 +79,9 @@ pub struct Package {
     /// "`[package]`").
     pub lang: Lang,
     /// `c-std`, as written.
-    pub c_std: Option<Edition>,
+    pub c_std: Option<Standard>,
     /// `cxx-std`, as written.
-    pub cxx_std: Option<Edition>,
+    pub cxx_std: Option<Standard>,
     /// `description`.
     pub description: Option<String>,
     /// `license`.
@@ -91,19 +91,19 @@ pub struct Package {
 impl Package {
     /// The standard `lang`'s sources are compiled with: its key as written,
     /// or that language's default.
-    pub fn standard(&self, lang: Lang) -> Edition {
+    pub fn standard(&self, lang: Lang) -> Standard {
         let written = match lang {
             Lang::C => self.c_std,
             Lang::Cxx => self.cxx_std,
         };
-        written.unwrap_or(lang.default_edition())
+        written.unwrap_or(lang.default_standard())
     }
 
     /// The standards a compiler must accept (`docs/en/specs/toolchain.md`,
     /// "Language standards"): the package's language's, written
     /// or its default, and the other language's when it is written, since
     /// an unwritten default often has no source to compile.
-    pub fn required_standards(&self) -> Vec<Edition> {
+    pub fn required_standards(&self) -> Vec<Standard> {
         let other = match self.lang {
             Lang::C => self.cxx_std,
             Lang::Cxx => self.c_std,
@@ -1484,7 +1484,7 @@ impl Check<'_> {
     fn standards(
         &mut self,
         raw: &RawPackage,
-    ) -> Result<(Lang, Option<Edition>, Option<Edition>), ConfigError> {
+    ) -> Result<(Lang, Option<Standard>, Option<Standard>), ConfigError> {
         let c_std = self.read_standard("c-std", &raw.c_std, Lang::C)?;
         let cxx_std = self.read_standard("cxx-std", &raw.cxx_std, Lang::Cxx)?;
         // The warning and the error point at `edition` when it is written.
@@ -1513,8 +1513,8 @@ impl Check<'_> {
         let edition = self.choice(
             "package.edition",
             raw.edition.clone(),
-            Edition::parse,
-            Edition::ALL,
+            Standard::parse,
+            Standard::ALL,
         )?;
         if let Some(edition) = edition
             && edition.lang() != lang
@@ -1532,7 +1532,7 @@ impl Check<'_> {
         let message = format!(
             "`lang` and `edition` are replaced by `c-std` and `cxx-std`; write `{} = \"{}\"`",
             standard_key(lang),
-            edition.unwrap_or(lang.default_edition()).as_str()
+            edition.unwrap_or(lang.default_standard()).as_str()
         );
         self.warnings.push(self.doc.warning(former, message));
         Ok(match lang {
@@ -1548,28 +1548,29 @@ impl Check<'_> {
         key: &str,
         value: &Option<String>,
         lang: Lang,
-    ) -> Result<Option<Edition>, ConfigError> {
+    ) -> Result<Option<Standard>, ConfigError> {
         let path = format!("package.{key}");
-        let Some(edition) = self.choice(&path, value.clone(), Edition::parse, Edition::ALL)? else {
+        let Some(standard) = self.choice(&path, value.clone(), Standard::parse, Standard::ALL)?
+        else {
             return Ok(None);
         };
-        if edition.lang() != lang {
+        if standard.lang() != lang {
             return Err(self.doc.error(
                 &path,
                 format!(
                     "`{key}` is the standard of {}, and \"{}\" is one of {}",
                     language_name(lang),
-                    edition.as_str(),
-                    language_name(edition.lang())
+                    standard.as_str(),
+                    language_name(standard.lang())
                 ),
                 Some(format!(
                     "write `{} = \"{}\"`",
-                    standard_key(edition.lang()),
-                    edition.as_str()
+                    standard_key(standard.lang()),
+                    standard.as_str()
                 )),
             ));
         }
-        Ok(Some(edition))
+        Ok(Some(standard))
     }
 
     fn constraints(
@@ -2207,7 +2208,7 @@ indent-width = 2
         assert_eq!(m.package.version, semver::Version::new(0, 1, 0));
         assert_eq!(
             (m.package.lang, m.package.standard(Lang::Cxx)),
-            (Lang::Cxx, Edition::Cxx23)
+            (Lang::Cxx, Standard::Cxx23)
         );
         assert_eq!(m.package.description.as_deref(), Some("d"));
         assert_eq!(m.package.license.as_deref(), Some("MIT"));
@@ -2276,9 +2277,9 @@ indent-width = 2
         let m = read(MINIMAL).unwrap().value;
         assert_eq!(
             (m.package.lang, m.package.standard(Lang::Cxx)),
-            (Lang::Cxx, Edition::Cxx20)
+            (Lang::Cxx, Standard::Cxx20)
         );
-        assert_eq!(m.package.standard(Lang::C), Edition::C17);
+        assert_eq!(m.package.standard(Lang::C), Standard::C17);
         assert_eq!(m.compiler, None);
         assert_eq!(m.constraints, Constraints::default());
         assert_eq!(m.target_dir, None);
@@ -2298,7 +2299,7 @@ indent-width = 2
                 .value;
         assert_eq!(
             (m.package.lang, m.package.standard(Lang::C)),
-            (Lang::C, Edition::C17)
+            (Lang::C, Standard::C17)
         );
         assert_eq!(
             m.bins.unwrap(),
@@ -2829,14 +2830,14 @@ indent-width = 2
             (
                 "lang = \"c\"\nedition = \"c23\"\n",
                 Lang::C,
-                Edition::C23,
+                Standard::C23,
                 "c-std = \"c23\"",
             ),
-            ("lang = \"c\"\n", Lang::C, Edition::C17, "c-std = \"c17\""),
+            ("lang = \"c\"\n", Lang::C, Standard::C17, "c-std = \"c17\""),
             (
                 "edition = \"c++17\"\n",
                 Lang::Cxx,
-                Edition::Cxx17,
+                Standard::Cxx17,
                 "cxx-std = \"c++17\"",
             ),
         ] {
@@ -2897,11 +2898,11 @@ indent-width = 2
             .package
             .required_standards()
         };
-        assert_eq!(package(""), [Edition::Cxx20]);
-        assert_eq!(package("c-std = \"c23\"\n"), [Edition::C23]);
+        assert_eq!(package(""), [Standard::Cxx20]);
+        assert_eq!(package("c-std = \"c23\"\n"), [Standard::C23]);
         assert_eq!(
             package("cxx-std = \"c++23\"\nc-std = \"c23\"\n"),
-            [Edition::Cxx23, Edition::C23]
+            [Standard::Cxx23, Standard::C23]
         );
     }
 
@@ -2947,7 +2948,7 @@ indent-width = 2
                 both.package.standard(Lang::C),
                 both.package.standard(Lang::Cxx)
             ),
-            (Lang::Cxx, Edition::C11, Edition::Cxx23)
+            (Lang::Cxx, Standard::C11, Standard::Cxx23)
         );
         for (warnings, expected) in [
             ("default", Warnings::Default),

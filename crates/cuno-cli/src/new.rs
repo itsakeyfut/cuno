@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::{CunoError, ExitClass, Shell};
 use cuno_manifest::valid_package_name;
-use cuno_toolchain::flags::{Edition, Lang};
+use cuno_toolchain::flags::{Lang, Standard};
 
 /// The options of `cuno new`.
 #[derive(Debug)]
@@ -18,7 +18,7 @@ pub struct NewArgs {
     /// `--lang`; C++ when neither it nor `--edition` is given.
     pub lang: Option<Lang>,
     /// `--edition`; the language's default when not given.
-    pub edition: Option<Edition>,
+    pub edition: Option<Standard>,
     /// `--name`; the directory's name when not given.
     pub name: Option<String>,
     /// `--vcs`; Git by default.
@@ -71,7 +71,7 @@ pub enum NewError {
     /// `--edition` is not a standard of `--lang`.
     EditionMismatch {
         /// The edition.
-        edition: Edition,
+        edition: Standard,
         /// The language.
         lang: Lang,
     },
@@ -147,7 +147,7 @@ impl CunoError for NewError {
                 })
             }
             NewError::EditionMismatch { edition, lang } => {
-                let editions: Vec<&str> = Edition::ALL
+                let editions: Vec<&str> = Standard::ALL
                     .iter()
                     .filter(|(e, _)| e.lang() == *lang)
                     .map(|(_, text)| *text)
@@ -312,7 +312,10 @@ pub fn not_a_library_name(name: &str) -> Option<&'static str> {
 /// The language and the edition: `--lang` (C++ by default) and its default
 /// edition, or the edition given, whose language `--lang` must be when it
 /// is given too.
-pub fn resolve(lang: Option<Lang>, edition: Option<Edition>) -> Result<(Lang, Edition), NewError> {
+pub fn resolve(
+    lang: Option<Lang>,
+    edition: Option<Standard>,
+) -> Result<(Lang, Standard), NewError> {
     match (lang, edition) {
         (Some(lang), Some(edition)) if edition.lang() != lang => {
             Err(NewError::EditionMismatch { edition, lang })
@@ -320,7 +323,7 @@ pub fn resolve(lang: Option<Lang>, edition: Option<Edition>) -> Result<(Lang, Ed
         (_, Some(edition)) => Ok((edition.lang(), edition)),
         (lang, None) => {
             let lang = lang.unwrap_or(Lang::Cxx);
-            Ok((lang, lang.default_edition()))
+            Ok((lang, lang.default_standard()))
         }
     }
 }
@@ -337,7 +340,7 @@ pub fn inside_repository(dir: &Path) -> bool {
 /// into the one `--std`). The sample's tests
 /// use the entry its standard selects (`testing.md`, "Writing tests: two
 /// entry points").
-pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String, String)> {
+pub fn files(name: &str, lang: Lang, edition: Standard, lib: bool) -> Vec<(String, String)> {
     // The standard under its language's key, which also makes the
     // package's language (`docs/en/specs/manifest.md`, "`[package]`").
     let mut manifest = format!(
@@ -361,22 +364,22 @@ pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String
     // Every edition named, so a new one has to choose its samples: the
     // modern test API needs C++20, `std::println` C++23.
     let (calc, main, header) = match edition {
-        Edition::Cxx17 => (
+        Standard::Cxx17 => (
             include_str!("../templates/cxx/calc17.cpp"),
             include_str!("../templates/cxx/main.cpp"),
             include_str!("../templates/cxx/calc.h"),
         ),
-        Edition::Cxx20 => (
+        Standard::Cxx20 => (
             include_str!("../templates/cxx/calc.cpp"),
             include_str!("../templates/cxx/main.cpp"),
             include_str!("../templates/cxx/calc.h"),
         ),
-        Edition::Cxx23 => (
+        Standard::Cxx23 => (
             include_str!("../templates/cxx/calc.cpp"),
             include_str!("../templates/cxx/main23.cpp"),
             include_str!("../templates/cxx/calc.h"),
         ),
-        Edition::C11 | Edition::C17 | Edition::C23 => (
+        Standard::C11 | Standard::C17 | Standard::C23 => (
             include_str!("../templates/c/calc.c"),
             include_str!("../templates/c/main.c"),
             include_str!("../templates/c/calc.h"),
@@ -394,7 +397,7 @@ pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String
 /// it as `<name>/<name>.h` as a dependent would. C++ puts `add` in a
 /// namespace named after the package; C declares it `extern "C"`, so a C++
 /// package can link it.
-fn library_files(name: &str, edition: Edition, ext: &str) -> Vec<(String, String)> {
+fn library_files(name: &str, edition: Standard, ext: &str) -> Vec<(String, String)> {
     let api = cuno_manifest::api_macro(name);
     // For `my-lib`: the identifier `my_lib` (C++'s namespace, C's prefix),
     // and the guard `MY_LIB_MY_LIB_H` of `my-lib/my-lib.h`.
@@ -410,17 +413,17 @@ fn library_files(name: &str, edition: Edition, ext: &str) -> Vec<(String, String
     };
     // As in `files`: the modern test API needs C++20.
     let (header, source, tests) = match edition {
-        Edition::Cxx17 => (
+        Standard::Cxx17 => (
             include_str!("../templates/cxx/lib/lib.h.in"),
             include_str!("../templates/cxx/lib/lib17.cpp.in"),
             include_str!("../templates/cxx/lib/tests17.cpp.in"),
         ),
-        Edition::Cxx20 | Edition::Cxx23 => (
+        Standard::Cxx20 | Standard::Cxx23 => (
             include_str!("../templates/cxx/lib/lib.h.in"),
             include_str!("../templates/cxx/lib/lib.cpp.in"),
             include_str!("../templates/cxx/lib/tests.cpp.in"),
         ),
-        Edition::C11 | Edition::C17 | Edition::C23 => (
+        Standard::C11 | Standard::C17 | Standard::C23 => (
             include_str!("../templates/c/lib/lib.h.in"),
             include_str!("../templates/c/lib/lib.c.in"),
             include_str!("../templates/c/lib/tests.c.in"),
@@ -527,7 +530,7 @@ pub struct InitArgs {
     /// is given.
     pub lang: Option<Lang>,
     /// `--edition`; the language's default when not given.
-    pub edition: Option<Edition>,
+    pub edition: Option<Standard>,
     /// `--name`; the directory's name when not given.
     pub name: Option<String>,
     /// `--vcs`; Git by default.
@@ -950,27 +953,27 @@ mod tests {
     /// given alone, or accept a mismatch; this test fails.
     #[test]
     fn language_and_edition_agree() {
-        assert_eq!(resolve(None, None).unwrap(), (Lang::Cxx, Edition::Cxx20));
+        assert_eq!(resolve(None, None).unwrap(), (Lang::Cxx, Standard::Cxx20));
         assert_eq!(
             resolve(Some(Lang::C), None).unwrap(),
-            (Lang::C, Edition::C17)
+            (Lang::C, Standard::C17)
         );
         assert_eq!(
-            resolve(None, Some(Edition::C11)).unwrap(),
-            (Lang::C, Edition::C11)
+            resolve(None, Some(Standard::C11)).unwrap(),
+            (Lang::C, Standard::C11)
         );
         assert_eq!(
-            resolve(Some(Lang::Cxx), Some(Edition::Cxx17)).unwrap(),
-            (Lang::Cxx, Edition::Cxx17)
+            resolve(Some(Lang::Cxx), Some(Standard::Cxx17)).unwrap(),
+            (Lang::Cxx, Standard::Cxx17)
         );
-        let err = resolve(Some(Lang::Cxx), Some(Edition::C17)).unwrap_err();
+        let err = resolve(Some(Lang::Cxx), Some(Standard::C17)).unwrap_err();
         assert_eq!(err.to_string(), "`c17` is not a standard of C++");
         assert_eq!(
             err.help().as_deref(),
             Some("use --lang c, or an edition of C++: c++17, c++20, c++23")
         );
         assert_eq!(err.exit_class(), ExitClass::Usage);
-        let c = resolve(Some(Lang::C), Some(Edition::Cxx17)).unwrap_err();
+        let c = resolve(Some(Lang::C), Some(Standard::Cxx17)).unwrap_err();
         assert_eq!(c.to_string(), "`c++17` is not a standard of C");
         assert_eq!(
             c.help().as_deref(),
@@ -986,7 +989,7 @@ mod tests {
     /// sample that needs C++20; this test fails.
     #[test]
     fn the_files_fit_the_language_and_edition() {
-        let cxx = files("app", Lang::Cxx, Edition::Cxx20, false);
+        let cxx = files("app", Lang::Cxx, Standard::Cxx20, false);
         assert_eq!(
             cxx[0],
             (
@@ -1000,12 +1003,12 @@ mod tests {
             ["Cuno.toml", "src/main.cpp", "src/calc.h", "src/calc.cpp"]
         );
         assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("app", Lang::Cxx, Edition::Cxx17, false);
+        let cxx17 = files("app", Lang::Cxx, Standard::Cxx17, false);
         assert!(cxx17[3].1.contains("<cuno/test.h>"));
         // The sample prints as its standard would: `std::cout` with '\n'
         // (never `std::endl`, which flushes each line) before C++23,
         // `std::println` from it.
-        for edition in [Edition::Cxx17, Edition::Cxx20] {
+        for edition in [Standard::Cxx17, Standard::Cxx20] {
             let main = &files("app", Lang::Cxx, edition, false)[1].1;
             assert!(
                 main.contains("std::cout << ") && main.contains("<< '\\n';"),
@@ -1016,12 +1019,12 @@ mod tests {
                 "{main}"
             );
         }
-        let main = &files("app", Lang::Cxx, Edition::Cxx23, false)[1].1;
+        let main = &files("app", Lang::Cxx, Standard::Cxx23, false)[1].1;
         assert!(
             main.contains("#include <print>") && main.contains("std::println("),
             "{main}"
         );
-        let c = files("app", Lang::C, Edition::C17, false);
+        let c = files("app", Lang::C, Standard::C17, false);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1044,7 +1047,7 @@ mod tests {
     /// fails.
     #[test]
     fn a_library_package_has_a_public_header_and_no_main() {
-        let cxx = files("my-lib", Lang::Cxx, Edition::Cxx20, true);
+        let cxx = files("my-lib", Lang::Cxx, Standard::Cxx20, true);
         let names: Vec<&str> = cxx.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -1073,11 +1076,11 @@ mod tests {
             assert!(!text.contains("calc"), "{file}: {text}");
         }
         assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("my-lib", Lang::Cxx, Edition::Cxx17, true);
+        let cxx17 = files("my-lib", Lang::Cxx, Standard::Cxx17, true);
         assert!(cxx17[2].1.contains("<cuno/test.h>"));
         assert!(cxx17[3].1.contains("<cuno/test.h>"));
 
-        let c = files("my-lib", Lang::C, Edition::C17, true);
+        let c = files("my-lib", Lang::C, Standard::C17, true);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,

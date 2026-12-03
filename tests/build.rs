@@ -481,13 +481,13 @@ fn profile_release_is_release() {
     assert_built(&run, "msvc", "release", "optimized");
 }
 
-/// An edition the cl lacks is refused before anything is built (on a cl
+/// A standard the cl lacks is refused before anything is built (on a cl
 /// older than 19.52, as on CI; elsewhere it builds).
 ///
-/// Mutation: build without checking the edition; this test fails on a cl
+/// Mutation: build without checking the standard; this test fails on a cl
 /// older than 19.52.
 #[test]
-fn an_edition_the_compiler_lacks_is_refused_before_building() {
+fn a_standard_the_compiler_lacks_is_refused_before_building() {
     if !here(Compiler::Msvc) {
         return;
     }

@@ -12,8 +12,8 @@ use std::process::Command;
 
 use cuno_core::Env;
 use cuno_toolchain::flags::{
-    BuildSettings, CompileInput, Edition, Lang, LinkInput, Mode, OptLevel, ProfileSettings,
-    Runtime, Subsystem, Warnings, check_edition, compile_args, link_args,
+    BuildSettings, CompileInput, Lang, LinkInput, Mode, OptLevel, ProfileSettings, Runtime,
+    Standard, Subsystem, Warnings, check_standard, compile_args, link_args,
 };
 use cuno_toolchain::msvc::{self, SystemRegistry};
 use cuno_toolchain::select::CompilerKind;
@@ -195,39 +195,39 @@ fn build_and_run(
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Every edition compiles with each driver and the program reports that
+/// Every standard compiles with each driver and the program reports that
 /// standard, with warnings as errors on.
 ///
 /// Mutation: emit a standard switch a driver ignores (`/std:c++23` on
 /// clang-cl), use `/std:c++latest` (C++26 on current cl), or drop
 /// `/Zc:__cplusplus`; this test fails.
 #[test]
-fn every_edition_reaches_the_program() {
+fn every_standard_reaches_the_program() {
     let (build, profile) = settings();
     for (kind, program, env, version) in drivers() {
-        for (lang, edition, text, check) in [
+        for (lang, standard, text, check) in [
             (
                 Lang::Cxx,
-                Edition::Cxx17,
+                Standard::Cxx17,
                 CXX,
                 (|n: i64| n == 201703) as fn(i64) -> bool,
             ),
-            (Lang::Cxx, Edition::Cxx20, CXX, |n| n == 202002),
-            (Lang::Cxx, Edition::Cxx23, CXX, |n| n == 202302),
-            (Lang::C, Edition::C11, C, |n| n == 201112),
-            (Lang::C, Edition::C17, C, |n| n == 201710),
-            (Lang::C, Edition::C23, C, |n| n > 201710),
+            (Lang::Cxx, Standard::Cxx20, CXX, |n| n == 202002),
+            (Lang::Cxx, Standard::Cxx23, CXX, |n| n == 202302),
+            (Lang::C, Standard::C11, C, |n| n == 201112),
+            (Lang::C, Standard::C17, C, |n| n == 201710),
+            (Lang::C, Standard::C23, C, |n| n > 201710),
         ] {
-            // A cl too old for the edition is refused before compiling
+            // A cl too old for the standard is refused before compiling
             // (CI's may be); what it would do is not this test's.
-            if check_edition(kind, version, edition).is_err() {
-                assert_eq!(kind, CompilerKind::Msvc, "{edition:?}");
+            if check_standard(kind, version, standard).is_err() {
+                assert_eq!(kind, CompilerKind::Msvc, "{standard:?}");
                 continue;
             }
             let input = CompileInput {
                 kind,
                 lang,
-                edition,
+                standard,
                 build: &build,
                 profile: &profile,
                 include_dirs: &[],
@@ -239,8 +239,8 @@ fn every_edition_reaches_the_program() {
                 .split_whitespace()
                 .find_map(|w| w.strip_prefix("std="))
                 .and_then(|n| n.parse().ok())
-                .unwrap_or_else(|| panic!("{kind:?} {edition:?}: {printed}"));
-            assert!(check(std), "{kind:?} {edition:?}: {printed}");
+                .unwrap_or_else(|| panic!("{kind:?} {standard:?}: {printed}"));
+            assert!(check(std), "{kind:?} {standard:?}: {printed}");
         }
     }
 }
@@ -282,7 +282,7 @@ fn runtime_rtti_and_assertions_reach_the_program() {
             let input = CompileInput {
                 kind,
                 lang: Lang::Cxx,
-                edition: Edition::Cxx20,
+                standard: Standard::Cxx20,
                 build: &build,
                 profile: &profile,
                 include_dirs: &[],
@@ -335,7 +335,7 @@ fn disabled_exceptions_and_rtti_are_refused_by_every_driver() {
             let input = CompileInput {
                 kind,
                 lang: Lang::Cxx,
-                edition: Edition::Cxx20,
+                standard: Standard::Cxx20,
                 build: &build,
                 profile: &profile,
                 include_dirs: &[],
@@ -389,7 +389,7 @@ int main() { return GetSystemMetrics(SM_CXSCREEN) >= 0 ? 0 : 1; }
             let input = CompileInput {
                 kind,
                 lang: Lang::Cxx,
-                edition: Edition::Cxx20,
+                standard: Standard::Cxx20,
                 build: &build_settings,
                 profile: &profile,
                 include_dirs: &[],
@@ -426,7 +426,7 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
         let input = CompileInput {
             kind,
             lang: Lang::C,
-            edition: Edition::C17,
+            standard: Standard::C17,
             build: &settings_build,
             profile: &profile,
             include_dirs: &[],
@@ -481,7 +481,7 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
         };
         let input = CompileInput {
             lang: Lang::Cxx,
-            edition: Edition::Cxx20,
+            standard: Standard::Cxx20,
             build: &linked,
             ..input
         };
@@ -511,7 +511,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
         let input = CompileInput {
             kind,
             lang: Lang::Cxx,
-            edition: Edition::Cxx20,
+            standard: Standard::Cxx20,
             build: &settings_build,
             profile: &profile,
             include_dirs: &[],

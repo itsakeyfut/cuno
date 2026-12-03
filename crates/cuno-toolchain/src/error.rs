@@ -112,7 +112,7 @@ pub enum ToolchainError {
         output: String,
     },
     /// The selected compiler is too old for a standard the package names.
-    EditionNotSupported {
+    StandardNotSupported {
         /// The compiler.
         compiler: &'static str,
         /// Its version.
@@ -120,7 +120,7 @@ pub enum ToolchainError {
         /// The key that names it, `c-std` or `cxx-std`.
         key: &'static str,
         /// The standard, as written.
-        edition: &'static str,
+        standard: &'static str,
         /// The oldest version that accepts it.
         needed: Version,
     },
@@ -222,15 +222,15 @@ impl fmt::Display for ToolchainError {
                 format!("{} did not say {asked}", path.display()),
                 output,
             )),
-            ToolchainError::EditionNotSupported {
+            ToolchainError::StandardNotSupported {
                 compiler,
                 version,
                 key,
-                edition,
+                standard,
                 ..
             } => write!(
                 f,
-                "{compiler} {version} does not support {key} = \"{edition}\""
+                "{compiler} {version} does not support {key} = \"{standard}\""
             ),
             ToolchainError::ConfiguredToolUnusable { setting, path, why } => {
                 write!(f, "{setting} is {}, but {why}", path.display())
@@ -307,7 +307,7 @@ impl CunoError for ToolchainError {
                 "reinstall MSYS2's UCRT64 GCC ({MSYS2_GCC}), or write where a working gcc is in [toolchain.paths] gcc"
             )),
 
-            ToolchainError::EditionNotSupported {
+            ToolchainError::StandardNotSupported {
                 compiler, needed, ..
             } => Some(format!(
                 "use {compiler} {needed} or newer, or choose another standard or compiler"
@@ -409,7 +409,7 @@ mod tests {
                 compiler: "x",
                 output: "x".into(),
             },
-            ToolchainError::EditionNotSupported {
+            ToolchainError::StandardNotSupported {
                 compiler: "x",
                 version: Version {
                     major: 0,
@@ -417,7 +417,7 @@ mod tests {
                     patch: 0,
                 },
                 key: "x",
-                edition: "x",
+                standard: "x",
                 needed: Version {
                     major: 0,
                     minor: 0,

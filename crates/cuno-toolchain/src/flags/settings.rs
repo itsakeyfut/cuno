@@ -35,8 +35,8 @@ choices!(
     Cxx = "c++" }
 );
 choices!(
-    /// `[package] edition`.
-    Edition { /// C++17.
+    /// A C/C++ standard: the value of `[package]` `c-std` or `cxx-std`.
+    Standard { /// C++17.
     Cxx17 = "c++17", /// C++20.
     Cxx20 = "c++20", /// C++23.
     Cxx23 = "c++23", /// C11.
@@ -98,20 +98,20 @@ impl Lang {
         }
     }
 
-    /// The edition a package of this language gets by default.
-    pub fn default_edition(self) -> Edition {
+    /// The standard a package of this language gets by default.
+    pub fn default_standard(self) -> Standard {
         match self {
-            Lang::C => Edition::C17,
-            Lang::Cxx => Edition::Cxx20,
+            Lang::C => Standard::C17,
+            Lang::Cxx => Standard::Cxx20,
         }
     }
 }
 
-impl Edition {
-    /// The language this edition is a standard of.
+impl Standard {
+    /// The language this is a standard of.
     pub fn lang(self) -> Lang {
         match self {
-            Edition::C11 | Edition::C17 | Edition::C23 => Lang::C,
+            Standard::C11 | Standard::C17 | Standard::C23 => Lang::C,
             _ => Lang::Cxx,
         }
     }
