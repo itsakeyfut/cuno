@@ -21,7 +21,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use support::compilers::{Compiler, Language, require};
+use support::compilers::{Compiler, Language, require, require_llvm_tool};
 use support::{Project, Run};
 
 const COMPILERS: [(&str, Compiler); 3] = [
@@ -463,14 +463,6 @@ fn what_planning_finds_stops_the_build_before_anything_runs() {
             rule("\"a/*.x\"", "no-such-tool-cuno", "\"{stem}.y\""),
             "is not found on PATH",
         ),
-        (
-            rule("\"a/*.x\"", "tools/tool.exe", "\"{stem}.cpp\""),
-            "a C/C++ source",
-        ),
-        (
-            rule("\"a/*.x\"", "tools/tool.exe", "\"{stem}.C\""),
-            "a C/C++ source",
-        ),
     ] {
         let p = project(&rules, MAIN)
             .file("shaders/s.glsl", "s")
@@ -572,4 +564,68 @@ fn a_dependency_with_rules_is_refused() {
             run.stderr
         );
     }
+}
+
+/// Two rules that turn `gen/*.hin` into headers and `gen/*.cin` into C++
+/// sources, and a `main.cpp` that calls what the generated source defines.
+fn generating_project() -> Project {
+    project(
+        "[[build.rule]]\ninputs = [\"gen/*.hin\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n\
+         [[build.rule]]\ninputs = [\"gen/*.cin\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.cpp\"]\n",
+        "#include <cstdio>\n#include \"answer.h\"\nint main() { std::printf(\"%d\\n\", answer()); }\n",
+    )
+    .file("gen/answer.hin", "#pragma once\nint answer();\n")
+    .file(
+        "gen/answer.cin",
+        "#include \"answer.h\"\nint answer() { return 42; }\n",
+    )
+}
+
+/// A C++ source a rule makes is compiled with the package's body and
+/// linked into its program, also when the output directory is outside the
+/// project, where its object is named from the generated-files directory.
+///
+/// Mutation: leave generated sources out of the body, or name their
+/// objects from the project root alone; this test fails.
+#[test]
+fn a_generated_source_is_compiled_with_the_package() {
+    let Some(name) = compiler() else { return };
+    let p = generating_project();
+    let run = p.cuno(&["-q", "run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42");
+
+    let elsewhere = p.path().parent().unwrap().join("elsewhere");
+    let elsewhere = elsewhere.to_string_lossy().into_owned();
+    let run = p.cuno(&["-q", "run", "--compiler", name, "--target-dir", &elsewhere]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42");
+}
+
+/// `cuno lint` runs the rules first, on a project never built, so a source
+/// that includes what they make is analysed; compile_commands.json
+/// describes the generated source and the generated-files directory, and
+/// lint does not analyse the generated source, which is not the package's
+/// code.
+///
+/// Mutation: run no rules in lint; leave the generated source or the
+/// generated-files directory out of compile_commands.json; or analyse the
+/// generated source; this test fails.
+#[test]
+fn lint_runs_the_rules_and_leaves_what_they_make_alone() {
+    if require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let Some(name) = compiler() else { return };
+    let p = generating_project();
+    let run = p.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(run.stderr.contains("Linted 1 file"), "{}", run.stderr);
+    let commands = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    assert!(commands.contains("answer.cpp"), "{commands}");
+    // An argument that ends at the directory is the include path; the
+    // generated source's own path goes on past it. JSON doubles each `\`.
+    assert!(commands.contains(r#"\\gen\\app""#), "{commands}");
 }

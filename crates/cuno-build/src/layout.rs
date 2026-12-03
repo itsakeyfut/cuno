@@ -257,8 +257,15 @@ impl Layout {
         let within = |dir: &Path, name: &str| {
             paths::relative(dir, &self.root.join(name), case).map(|r| Path::new(name).join(r))
         };
+        // A source a custom rule made sits in the package's generated-files
+        // directory, which may be outside the project; its object is named
+        // from there, under `gen` (`build.md`, "Custom rules").
+        let generated = |dir: &Path| {
+            paths::relative(dir, &self.gen_dir(package), case).map(|r| Path::new("gen").join(r))
+        };
         let under = source.parent().and_then(|dir| {
-            paths::relative(dir, &self.root, case)
+            generated(dir)
+                .or_else(|| paths::relative(dir, &self.root, case))
                 .or_else(|| SOURCE_DIRS.iter().find_map(|name| within(dir, name)))
         });
         let (Some(under), Some(file)) = (under, source.file_name()) else {

@@ -74,6 +74,18 @@ pub fn lint(
     }
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     let compiler = Toolchain::new(&selected, &prepared);
+    // What the package's rules make, before anything is analysed: a source
+    // may include it (`docs/en/specs/build.md`, "Custom rules").
+    pipeline::run_rules(
+        package,
+        &settings.target_dir,
+        host,
+        &compiler,
+        settings.jobs.get() as usize,
+        &cuno_build::exec::SystemSpawner,
+        shell,
+    )
+    .map_err(boxed)?;
     let described =
         pipeline::write_compile_commands(package, &settings.target_dir, host, &compiler, &bundled)
             .map_err(boxed)?
