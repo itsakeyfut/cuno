@@ -1003,6 +1003,25 @@ mod tests {
         }
     }
 
+    /// Every compiler `--compiler` names is written under its own name, in
+    /// `[toolchain]` after `[lib]` for a library, and none without it.
+    ///
+    /// Mutation: write one compiler's name for another, drop it for a
+    /// library, or write one when none was given; this test fails.
+    #[test]
+    fn each_compiler_is_written_under_its_own_name() {
+        for kind in CompilerKind::ALL {
+            for lib in [false, true] {
+                let manifest = &files("app", Standard::Cxx20, lib, Some(kind))[0].1;
+                let toolchain = format!("\n[toolchain]\ncompiler = \"{}\"\n", kind.name());
+                assert!(manifest.ends_with(&toolchain), "{kind:?} {lib}: {manifest}");
+                assert_eq!(manifest.contains("[lib]"), lib, "{manifest}");
+            }
+        }
+        let none = &files("app", Standard::Cxx20, true, None)[0].1;
+        assert!(!none.contains("[toolchain]"), "{none}");
+    }
+
     /// The manifest names the package, version 0.1.0 and its standard
     /// under its language's key, and nothing else; C++17 gets the macro API's sample and
     /// C++20 the modern one.

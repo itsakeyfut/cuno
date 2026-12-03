@@ -382,7 +382,7 @@ fn the_help_shows_std_and_hides_the_replaced_options() {
         let run = p.cuno(&[command, "--help"]);
         assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
         assert!(
-            run.stdout.contains("--std <STANDARD>"),
+            run.stdout.contains("--std <STANDARD>") && run.stdout.contains("--compiler <NAME>"),
             "{command}: {}",
             run.stdout
         );
@@ -404,8 +404,9 @@ fn the_help_shows_std_and_hides_the_replaced_options() {
 /// `safec` is the build commands' error, exit code 3, and nothing is made.
 /// `cuno init` takes it the same way.
 ///
-/// Mutation: write a compiler when none was given, drop the one given, or
-/// accept an unknown name or `safec`; this test fails.
+/// Mutation: write a compiler when none was given, drop the one given
+/// (by `cuno new`, or by `cuno init` over sources), or accept an unknown
+/// name or `safec`; this test fails.
 #[test]
 fn compiler_is_written_only_when_given() {
     let p = Project::new();
@@ -441,49 +442,55 @@ fn compiler_is_written_only_when_given() {
             "error: safec is not supported yet (chosen by --compiler)",
         ),
     ] {
-        for command in ["new", "init"] {
-            let dir = format!("{command}-{name}");
-            std::fs::create_dir_all(p.path().join("init-dirs")).unwrap();
-            let run = if command == "new" {
-                p.cuno(&["new", &dir, "--compiler", name, "--vcs", "none"])
-            } else {
-                let target = p.path().join("init-dirs").join(&dir);
-                std::fs::create_dir_all(&target).unwrap();
-                p.cuno(&[
-                    "init",
-                    &target.to_string_lossy(),
-                    "--compiler",
-                    name,
-                    "--vcs",
-                    "none",
-                ])
-            };
-            assert_eq!(run.code, Some(3), "{command} {name}: {}", run.stderr);
-            assert!(
-                run.stderr.starts_with(error),
-                "{command} {name}: {}",
-                run.stderr
-            );
-            assert!(!p.path().join(&dir).exists(), "{command} {name}");
-            let target = p.path().join("init-dirs").join(&dir);
-            assert!(!target.join("Cuno.toml").exists(), "{command} {name}");
-        }
+        // `cuno new` makes no directory.
+        let dir = format!("new-{name}");
+        let run = p.cuno(&["new", &dir, "--compiler", name, "--vcs", "none"]);
+        assert_eq!(run.code, Some(3), "new {name}: {}", run.stderr);
+        assert!(run.stderr.starts_with(error), "new {name}: {}", run.stderr);
+        assert!(!p.path().join(&dir).exists(), "new {name}");
+
+        // `cuno init` writes nothing into the directory it was given.
+        let target = p.path().join(format!("init-{name}"));
+        std::fs::create_dir_all(&target).unwrap();
+        let run = p.cuno(&[
+            "init",
+            &target.to_string_lossy(),
+            "--compiler",
+            name,
+            "--vcs",
+            "none",
+        ]);
+        assert_eq!(run.code, Some(3), "init {name}: {}", run.stderr);
+        assert!(run.stderr.starts_with(error), "init {name}: {}", run.stderr);
+        assert_eq!(
+            std::fs::read_dir(&target).unwrap().count(),
+            0,
+            "init {name}"
+        );
     }
 
-    let dir = p.path().join("from-init");
-    std::fs::create_dir_all(&dir).unwrap();
-    let run = p.cuno(&[
-        "init",
-        &dir.to_string_lossy(),
-        "--compiler",
-        "gcc",
-        "--vcs",
-        "none",
-    ]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let manifest = std::fs::read_to_string(dir.join("Cuno.toml")).unwrap();
-    assert!(
-        manifest.ends_with("\n[toolchain]\ncompiler = \"gcc\"\n"),
-        "{manifest}"
-    );
+    // `cuno init` writes it too, over sources already there as well as in
+    // an empty directory.
+    for (dir, held) in [("from-init", None), ("over-sources", Some("src/main.cpp"))] {
+        let dir = p.path().join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(source) = held {
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join(source), "int main() { return 0; }\n").unwrap();
+        }
+        let run = p.cuno(&[
+            "init",
+            &dir.to_string_lossy(),
+            "--compiler",
+            "gcc",
+            "--vcs",
+            "none",
+        ]);
+        assert_eq!(run.code, Some(0), "{held:?}: {}", run.stderr);
+        let manifest = std::fs::read_to_string(dir.join("Cuno.toml")).unwrap();
+        assert!(
+            manifest.ends_with("\n[toolchain]\ncompiler = \"gcc\"\n"),
+            "{held:?}: {manifest}"
+        );
+    }
 }

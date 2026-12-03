@@ -1099,11 +1099,12 @@ impl CunoError for CwdError {
     }
 }
 
-/// The one place an error is shown and turned into an exit code
-/// (docs/en/specs/architecture.md, "What goes in `cuno-core`").
 /// `cuno new` / `cuno init`'s `--compiler`, judged as the build commands'
 /// `--compiler` is (an unknown name, or `safec`, is their error), and not
-/// looked for on this machine (`commands.md`, "`cuno new <path>`").
+/// looked for on this machine (`commands.md`, "`cuno new <path>`"). It
+/// goes through the same `Choices` the build reads, with the command line
+/// alone set, so the error is theirs to the letter; `host` only decides a
+/// default, which a given name never reaches.
 fn written_compiler(
     name: Option<&str>,
     host: HostOs,
@@ -1121,6 +1122,8 @@ fn written_compiler(
     .transpose()
 }
 
+/// The one place an error is shown and turned into an exit code
+/// (docs/en/specs/architecture.md, "What goes in `cuno-core`").
 fn report(shell: &mut Shell, error: &dyn CunoError) -> i32 {
     shell.error(error);
     if let Some(help) = error.help() {
