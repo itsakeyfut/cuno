@@ -337,9 +337,11 @@ pub fn inside_repository(dir: &Path) -> bool {
 /// use the entry its standard selects (`testing.md`, "Writing tests: two
 /// entry points").
 pub fn files(name: &str, lang: Lang, edition: Edition, lib: bool) -> Vec<(String, String)> {
+    // The standard under its language's key, which also makes the
+    // package's language (`docs/en/specs/manifest.md`, "`[package]`").
     let mut manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nlang = \"{}\"\nedition = \"{}\"\n",
-        lang.as_str(),
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{} = \"{}\"\n",
+        cuno_manifest::standard_key(lang),
         edition.as_str()
     );
     if lib {
@@ -988,8 +990,7 @@ mod tests {
             cxx[0],
             (
                 "Cuno.toml".to_owned(),
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c++\"\nedition = \"c++20\"\n"
-                    .to_owned()
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n".to_owned()
             )
         );
         let names: Vec<&str> = cxx.iter().map(|(n, _)| n.as_str()).collect();

@@ -369,7 +369,7 @@ fn a_c_package_builds_on_every_compiler() {
         let project = Project::new()
             .file(
                 "Cuno.toml",
-                &format!("{MANIFEST}lang = \"c\"\n"),
+                &format!("{MANIFEST}c-std = \"c17\"\n"),
             )
             .file("src/yvals_core.h", "#error the C++ check ran\n")
             .file(
@@ -380,6 +380,38 @@ fn a_c_package_builds_on_every_compiler() {
         assert_built(&run, name, "dev", "unoptimized + debuginfo");
         let ran = project.run(project.path().join("target/debug/app.exe"), &[]);
         assert_eq!(printed(&ran), "c 201710\n", "{name}");
+    }
+}
+
+/// Each language's sources are compiled with its own key's standard: a
+/// C++ package's `.c` with `c-std`, its `.cpp` with `cxx-std`, on every
+/// compiler (`docs/en/specs/manifest.md`, "`[package]`").
+///
+/// Mutation: compile the other language at its default whatever its key
+/// says, or give one language the other's key; this test fails.
+#[test]
+fn each_language_is_compiled_with_its_own_standard() {
+    for (name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let project = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!("{MANIFEST}cxx-std = \"c++17\"\nc-std = \"c11\"\n"),
+            )
+            .file(
+                "src/main.cpp",
+                "#include <cstdio>\nextern \"C\" long c_version(void);\n\
+                 int main() { std::printf(\"c++ %ld c %ld\\n\", (long)__cplusplus, c_version()); }\n",
+            )
+            .file(
+                "src/version.c",
+                "long c_version(void) { return __STDC_VERSION__; }\n",
+            );
+        let run = project.cuno(&["-q", "run", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(printed(&run), "c++ 201703 c 201112\n", "{name}");
     }
 }
 
@@ -457,7 +489,7 @@ fn an_edition_the_compiler_lacks_is_refused_before_building() {
     if !here(Compiler::Msvc) {
         return;
     }
-    let run = package("edition = \"c++23\"\n").cuno(&["build", "--compiler", "msvc"]);
+    let run = package("cxx-std = \"c++23\"\n").cuno(&["build", "--compiler", "msvc"]);
     if run.code == Some(3) {
         assert!(run.stderr.starts_with("error: "), "{}", run.stderr);
         assert!(!run.stderr.contains("Compiling"), "{}", run.stderr);
@@ -1002,12 +1034,12 @@ fn compile_commands_analyse_the_program_that_was_built() {
         }
         for (manifest, source, text) in [
             (
-                format!("{MANIFEST}edition = \"c++23\"\n[build]\nwarnings-as-errors = true\n"),
+                format!("{MANIFEST}cxx-std = \"c++23\"\n[build]\nwarnings-as-errors = true\n"),
                 "src/main.cpp",
                 ANALYSED_AS_BUILT_CXX,
             ),
             (
-                format!("{MANIFEST}lang = \"c\"\nedition = \"c23\"\n"),
+                format!("{MANIFEST}c-std = \"c23\"\n"),
                 "src/main.c",
                 ANALYSED_AS_BUILT_C,
             ),

@@ -89,7 +89,7 @@ fn tool() -> &'static [u8] {
         let p = Project::new()
             .file(
                 "Cuno.toml",
-                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nlang = \"c\"\n",
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
             )
             .file("src/main.c", TOOL);
         let run = p.cuno(&["build", "--compiler", compiler().unwrap()]);

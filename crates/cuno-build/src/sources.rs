@@ -795,8 +795,13 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "").unwrap();
         }
-        let toml =
-            format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"{lang}\"\n{extra}");
+        let toml = format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}\n{extra}",
+            match lang {
+                "c" => "c-std = \"c17\"",
+                _ => "cxx-std = \"c++20\"",
+            }
+        );
         let manifest = cuno_manifest::parse_manifest(&toml, &root.join("Cuno.toml"), &root)
             .unwrap()
             .value;

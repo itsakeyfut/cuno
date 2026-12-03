@@ -917,7 +917,7 @@ fn a_build_finds_the_bundled_headers() {
         let p = Project::new()
             .file(
                 "Cuno.toml",
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c\"\n",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
             )
             .file(
                 "src/main.c",

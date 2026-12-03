@@ -210,7 +210,7 @@ fn a_file_read_by_embed_is_an_input() {
         let project = Project::new()
             .file(
                 "Cuno.toml",
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c\"\nedition = \"c23\"\n",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c23\"\n",
             )
             .file("src/data.bin", "A")
             .file(

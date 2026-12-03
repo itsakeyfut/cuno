@@ -456,10 +456,12 @@ pub fn steps(
     // The executable, on the line under `Selected`, with no label.
     sink.status("", selected.executable.display().to_string());
 
-    if let Some((_, manifest)) = project
-        && let Err(error) = check_edition(selected.kind, selected.version, manifest.package.edition)
-    {
-        report(sink, boxed(error))?;
+    if let Some((_, manifest)) = project {
+        for standard in manifest.package.checked_standards() {
+            if let Err(error) = check_edition(selected.kind, selected.version, standard) {
+                report(sink, boxed(error))?;
+            }
+        }
     }
     for dependency in package.map_or_else(Vec::new, ResolvedPackage::dependencies_in_build_order) {
         if let Err(error) = dependency_accepts(dependency, &selected, cwd) {
@@ -670,7 +672,7 @@ mod tests {
         let cwd = Path::new("C:/here");
         let bundled = Path::new("C:/home/include");
         let cxx = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
-        let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nlang = \"c\"\n");
+        let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n");
         let root = Path::new("C:/p");
         let cxx_package = ResolvedPackage::new(root, cxx.clone());
         for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
@@ -879,7 +881,7 @@ mod tests {
             NameCase::host(),
         );
         let cxx23 =
-            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"c++23\"\n");
+            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++23\"\n");
         let choices = Choices {
             cli: Some("gcc".to_owned()),
             ..Default::default()

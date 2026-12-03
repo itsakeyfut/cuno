@@ -495,7 +495,7 @@ fn an_edition_the_compiler_lacks_is_a_problem() {
         }
     };
     Project::new()
-        .file("Cuno.toml", &manifest("edition = \"c++23\"\n"))
+        .file("Cuno.toml", &manifest("cxx-std = \"c++23\"\n"))
         .cuno(&["doctor", "--compiler", "msvc"])
         .assert(code, "", &expected);
 }
@@ -513,7 +513,7 @@ fn a_c_project_is_not_checked_against_the_standard_library() {
     let expected = healthy(&selected("clang"), "--compiler")
         .replace("    Accepted by the MSVC standard library\n", "");
     Project::new()
-        .file("Cuno.toml", &manifest("edition = \"c11\"\nlang = \"c\"\n"))
+        .file("Cuno.toml", &manifest("c-std = \"c11\"\n"))
         .file("src/yvals_core.h", STL1000)
         .cuno(&["doctor", "--compiler", "clang"])
         .assert(0, "", &expected);
@@ -820,7 +820,7 @@ fn the_checks_use_the_projects_edition() {
         let run = Project::new()
             .file(
                 "Cuno.toml",
-                &manifest(&format!("edition = \"{edition}\"\n")),
+                &manifest(&format!("cxx-std = \"{edition}\"\n")),
             )
             .file("src/yvals_core.h", header)
             .cuno(&["doctor", "--compiler", "clang"]);
@@ -1333,7 +1333,7 @@ fn clang_tidy_reads_an_msvc_projects_flags_as_clang_cl() {
         .file(
             "Cuno.toml",
             &manifest(
-                "edition = \"c++23\"\n[build]\nwarnings-as-errors = true\n[profile.dev]\nlto = true\n",
+                "cxx-std = \"c++23\"\n[build]\nwarnings-as-errors = true\n[profile.dev]\nlto = true\n",
             ),
         )
         .file("src/main.cpp", "int main() {}\n");

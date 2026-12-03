@@ -416,7 +416,7 @@ type Files = &'static [(&'static str, &'static str)];
 const SHAPES: [(&str, &str, Files); 3] = [
     (
         "c",
-        "lang = \"c\"\n",
+        "c-std = \"c17\"\n",
         &[
             (
                 "src/main.c",

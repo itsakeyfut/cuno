@@ -143,7 +143,14 @@ fn generated_package(name: &str, compiler: Compiler) {
         );
         let manifest = std::fs::read_to_string(app.join("Cuno.toml")).unwrap();
         assert!(
-            manifest.contains(&format!("edition = \"{edition}\"\n")),
+            manifest.contains(&format!(
+                "{} = \"{edition}\"\n",
+                if edition.starts_with("c++") {
+                    "cxx-std"
+                } else {
+                    "c-std"
+                }
+            )),
             "{edition}: {manifest}"
         );
         let strict = if edition.starts_with("c++") {

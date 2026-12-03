@@ -105,11 +105,7 @@ pub fn compile_settings(
             (None, &defaults)
         }
     };
-    let edition = if lang == manifest.package.lang {
-        manifest.package.edition
-    } else {
-        lang.default_edition()
-    };
+    let edition = manifest.package.standard(lang);
     let mut build = manifest.build_settings(target_os(host), CompilerName::from(kind), profile);
     // Only a project's own `[lib]`: outside a project the defaults have
     // none. After the user's own defines, which may not name it (the
