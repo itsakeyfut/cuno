@@ -227,7 +227,7 @@ fn header_only(name: &str, compiler: Compiler) {
 }
 
 support::per_compiler! {
-    /// Every edition `cuno new --lib` takes gives a library that builds,
+    /// Every standard `cuno new --lib` takes gives a library that builds,
     /// passes both its in-source test and its integration test, and is
     /// formatted and clean under lint, with no warning even at the strictest
     /// settings a user may add (`commands.md`, "Files generated with
@@ -249,7 +249,7 @@ fn generated_library(name: &str, compiler: Compiler) {
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
-    for (edition, tests) in [
+    for (standard, tests) in [
         (
             "c++20",
             ["test add adds ... ok", "test add is public ... ok"],
@@ -266,15 +266,15 @@ fn generated_library(name: &str, compiler: Compiler) {
         ("c17", ["test add_adds ... ok", "test add_is_public ... ok"]),
         ("c23", ["test add_adds ... ok", "test add_is_public ... ok"]),
     ] {
-        let at = format!("{edition} {name}");
+        let at = format!("{standard} {name}");
         let p = Project::new();
-        let made = p.cuno(&["new", "my-lib", "--lib", "--std", edition, "--vcs", "none"]);
+        let made = p.cuno(&["new", "my-lib", "--lib", "--std", standard, "--vcs", "none"]);
         assert_eq!(made.code, Some(0), "{at}: {}", made.stderr);
         let lib = p.path().join("my-lib");
         let manifest = std::fs::read_to_string(lib.join("Cuno.toml")).unwrap();
         // As strict as a user may make it: C++ without exceptions or RTTI
         // too, which neither the samples nor cuno's test runtime need.
-        let strict = if edition.starts_with("c++") {
+        let strict = if standard.starts_with("c++") {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"

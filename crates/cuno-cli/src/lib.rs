@@ -800,7 +800,8 @@ fn dispatch(
         }) => {
             let cwd = given.cwd()?;
             resolve_user_settings(env, &cwd, shell).map_err(build::boxed)?;
-            // clap admits only these values.
+            // `--std` is read here, not by clap, so a refusal carries cuno's
+            // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::NewArgs {
                 path,
                 std: new::standard_option(std.as_deref(), lang.as_deref(), edition.as_deref())
@@ -827,7 +828,8 @@ fn dispatch(
         }) => {
             let cwd = given.cwd()?;
             resolve_user_settings(env, &cwd, shell).map_err(build::boxed)?;
-            // clap admits only these values.
+            // `--std` is read here, not by clap, so a refusal carries cuno's
+            // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::InitArgs {
                 path: path.unwrap_or_else(|| PathBuf::from(".")),
                 std: new::standard_option(std.as_deref(), lang.as_deref(), edition.as_deref())

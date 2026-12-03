@@ -140,7 +140,12 @@ impl CunoError for NewError {
                 })
             }
             NewError::UnknownStandard { .. } => {
-                let all: Vec<&str> = Standard::ALL.iter().map(|(_, text)| *text).collect();
+                // C first, as `commands.md` and the `--std` help list them.
+                let all: Vec<&str> = [Lang::C, Lang::Cxx]
+                    .iter()
+                    .flat_map(|lang| Standard::ALL.iter().filter(move |(s, _)| s.lang() == *lang))
+                    .map(|(_, text)| *text)
+                    .collect();
                 Some(format!("use one of {}", all.join(", ")))
             }
             NewError::ReplacedOption { .. } => Some(
@@ -299,19 +304,20 @@ pub fn not_a_library_name(name: &str) -> Option<&'static str> {
 
 /// `--std` as given (`commands.md`, "`cuno new <path>`"): a standard cuno
 /// knows, or the error that names it. `--lang` and `--edition`, given,
-/// are refused before it, pointing at `--std`.
+/// are refused before it, pointing at `--std`; with both, `--lang` is the
+/// one named, as `commands.md` words it.
 pub fn standard_option(
     std: Option<&str>,
     lang: Option<&str>,
     edition: Option<&str>,
 ) -> Result<Option<Standard>, NewError> {
+    if lang.is_some() {
+        return Err(NewError::ReplacedOption { option: "--lang" });
+    }
     if edition.is_some() {
         return Err(NewError::ReplacedOption {
             option: "--edition",
         });
-    }
-    if lang.is_some() {
-        return Err(NewError::ReplacedOption { option: "--lang" });
     }
     std.map(|given| {
         Standard::parse(given).ok_or_else(|| NewError::UnknownStandard {
@@ -943,7 +949,7 @@ mod tests {
     /// Mutation: accept an unknown standard, accept `--lang` or
     /// `--edition`, or point them elsewhere; this test fails.
     #[test]
-    fn std_is_the_one_option_for_the_standard() {
+    fn std_parses_and_the_replaced_options_are_refused() {
         assert_eq!(standard_option(None, None, None).unwrap(), None);
         assert_eq!(
             standard_option(Some("c23"), None, None).unwrap(),
@@ -953,13 +959,13 @@ mod tests {
         assert_eq!(err.to_string(), "`c99` is not a standard cuno knows");
         assert_eq!(
             err.help().as_deref(),
-            Some("use one of c++17, c++20, c++23, c11, c17, c23")
+            Some("use one of c11, c17, c23, c++17, c++20, c++23")
         );
         assert_eq!(err.exit_class(), ExitClass::Usage);
         for (lang, edition, option) in [
             (Some("c"), None, "--lang"),
             (None, Some("c17"), "--edition"),
-            (Some("c"), Some("c17"), "--edition"),
+            (Some("c"), Some("c17"), "--lang"),
         ] {
             let err = standard_option(Some("c17"), lang, edition).unwrap_err();
             assert_eq!(
@@ -976,14 +982,14 @@ mod tests {
         }
     }
 
-    /// The manifest names the package, version 0.1.0, its language and
-    /// edition, and nothing else; C++17 gets the macro API's sample and
+    /// The manifest names the package, version 0.1.0 and its standard
+    /// under its language's key, and nothing else; C++17 gets the macro API's sample and
     /// C++20 the modern one.
     ///
     /// Mutation: write anything else into `Cuno.toml`, or give C++17 the
     /// sample that needs C++20; this test fails.
     #[test]
-    fn the_files_fit_the_language_and_edition() {
+    fn the_files_fit_the_standard() {
         let cxx = files("app", Standard::Cxx20, false);
         assert_eq!(
             cxx[0],
@@ -1003,8 +1009,8 @@ mod tests {
         // The sample prints as its standard would: `std::cout` with '\n'
         // (never `std::endl`, which flushes each line) before C++23,
         // `std::println` from it.
-        for edition in [Standard::Cxx17, Standard::Cxx20] {
-            let main = &files("app", edition, false)[1].1;
+        for standard in [Standard::Cxx17, Standard::Cxx20] {
+            let main = &files("app", standard, false)[1].1;
             assert!(
                 main.contains("std::cout << ") && main.contains("<< '\\n';"),
                 "{main}"
