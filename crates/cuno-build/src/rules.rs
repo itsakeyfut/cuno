@@ -116,6 +116,7 @@ pub fn plan(
                 kind: StepKind::Rule {
                     input: input_path.clone(),
                     also: outputs.collect(),
+                    dir: root.to_path_buf(),
                 },
                 program: program.clone(),
                 args,

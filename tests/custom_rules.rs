@@ -122,7 +122,12 @@ fn build(p: &Project) -> Run {
 /// The `<in>` arguments the tool ran with since the log was last taken,
 /// exactly as it received them, sorted.
 fn runs(p: &Project) -> Vec<String> {
-    let dir = p.path().join("runs");
+    runs_in(p.path())
+}
+
+/// [`runs`] of the tool run in `dir`.
+fn runs_in(dir: &Path) -> Vec<String> {
+    let dir = dir.join("runs");
     let mut runs = Vec::new();
     for entry in std::fs::read_dir(&dir).into_iter().flatten() {
         let path = entry.unwrap().path();
@@ -537,35 +542,6 @@ fn an_old_output_does_not_pass_for_a_new_one() {
     assert!(run.stderr.contains("did not write"), "{}", run.stderr);
 }
 
-/// A dependency's rules do not run yet: a dependency that has some stops a
-/// build, and a check, which builds no dependency, with exit code 3,
-/// naming it, before anything runs.
-///
-/// Mutation: plan a dependency without looking at its rules, or look only
-/// when dependencies are built; this test fails.
-#[test]
-fn a_dependency_with_rules_is_refused() {
-    let Some(name) = compiler() else { return };
-    let p = project("[dependencies]\nlib = { path = \"lib\" }\n", MAIN)
-        .file(
-            "lib/Cuno.toml",
-            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n\
-             [[build.rule]]\ninputs = [\"*.txt\"]\ncommand = [\"x\", \"{in}\"]\noutputs = [\"{stem}.y\"]\n",
-        )
-        .file("lib/src/lib.cpp", "int lib() { return 1; }\n")
-        .file("lib/include/lib.h", "int lib();\n")
-        .file("lib/a.txt", "a");
-    for command in ["build", "check"] {
-        let run = p.cuno(&[command, "--compiler", name]);
-        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
-        assert!(
-            run.stderr.contains("the dependency `lib` has custom rules"),
-            "{command}: {}",
-            run.stderr
-        );
-    }
-}
-
 /// Rules that turn `gen/*.hin` into headers, `gen/*.cin` into C++
 /// sources, and `gen/*.two` into a C++ source and, as its second output, a
 /// C source; a `main.cpp` that prints what the generated sources define.
@@ -624,8 +600,11 @@ fn a_generated_source_is_compiled_with_the_package() {
         let run = p.cuno(&[command, "--compiler", name]);
         assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
     }
-    // A check compiles each source once, so a missing one is a missing line.
-    let run = p.cuno(&["check", "-v", "--compiler", name]);
+    // A check of a project never checked names each source it compiles, so
+    // a missing one is a missing line. On `p`, the check above may have
+    // left them up to date, and then none is named.
+    let fresh = generating_project();
+    let run = fresh.cuno(&["check", "-v", "--compiler", name]);
     for source in ["answer.cpp", "both_a.cpp", "both_b.c"] {
         assert!(run.stderr.contains(source), "{source}: {}", run.stderr);
     }
@@ -765,35 +744,6 @@ fn a_rule_that_fails_stops_lint_after_compile_commands_is_written() {
     assert!(p.path().join("compile_commands.json").is_file());
 }
 
-/// A dependency's rules stop `cuno lint` as they stop a build, with exit
-/// code 3, naming it, before anything runs.
-///
-/// Mutation: plan lint's rules or compile_commands.json without looking at
-/// the dependencies' rules; this test fails.
-#[test]
-fn a_dependency_with_rules_stops_lint() {
-    if require_llvm_tool("clang-tidy").is_none() {
-        return;
-    }
-    let Some(name) = compiler() else { return };
-    let p = project("[dependencies]\nlib = { path = \"lib\" }\n", MAIN)
-        .file(
-            "lib/Cuno.toml",
-            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n\
-             [[build.rule]]\ninputs = [\"*.txt\"]\ncommand = [\"x\", \"{in}\"]\noutputs = [\"{stem}.y\"]\n",
-        )
-        .file("lib/src/lib.cpp", "int lib() { return 1; }\n")
-        .file("lib/include/lib.h", "int lib();\n")
-        .file("lib/a.txt", "a");
-    let run = p.cuno(&["lint", "--compiler", name]);
-    assert_eq!(run.code, Some(3), "{}", run.stderr);
-    assert!(
-        run.stderr.contains("the dependency `lib` has custom rules"),
-        "{}",
-        run.stderr
-    );
-}
-
 /// A build of another profile goes on when the dev build's rules cannot be
 /// planned, which only compile_commands.json needs, and says why the file
 /// was not written.
@@ -817,4 +767,333 @@ fn a_dev_rule_that_cannot_be_planned_only_warns_in_another_profile() {
         "{}",
         run.stderr
     );
+}
+
+/// A static library `lib` at `lib/` whose rules make `answer.h`,
+/// `which.h` and `answer.cpp`, with its own `tools/tool.exe`, used by a
+/// package whose `[dependencies]` entry is `lib = { path = "lib"<entry> }`
+/// and whose program prints what the generated source defines, what `lib`
+/// does, and whether it finds the `which.h` `lib` finds (1).
+fn dependent(entry: &str) -> Project {
+    let p = project(
+        &format!("[dependencies]\nlib = {{ path = \"lib\"{entry} }}\n"),
+        "#include <cstdio>\n#include \"answer.h\"\n#include <lib.h>\n#include <which.h>\n\
+         int main() { std::printf(\"%d %d %d\\n\", answer(), lib(), WHICH == which_lib()); }\n",
+    );
+    with_generating_lib(p, "lib")
+}
+
+/// Adds the generating library of [`dependent`] at `dir`. Its header rule
+/// is slow, so a compile that does not wait for it fails.
+fn with_generating_lib(p: Project, dir: &str) -> Project {
+    let p = p
+        .file(
+            &format!("{dir}/Cuno.toml"),
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n\
+             [[build.rule]]\ninputs = [\"gen/*.hin\"]\n\
+             command = [\"tools/tool.exe\", \"slow\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n\
+             [[build.rule]]\ninputs = [\"gen/*.cin\"]\n\
+             command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.cpp\"]\n",
+        )
+        .file(
+            &format!("{dir}/src/lib.cpp"),
+            "#include \"answer.h\"\n#include <which.h>\n\
+             int lib() { return answer() - 41; }\nint which_lib() { return WHICH; }\n",
+        )
+        .file(&format!("{dir}/include/lib.h"), "int lib();\nint which_lib();\n")
+        // A name in both its public headers and its generated files.
+        .file(&format!("{dir}/include/which.h"), "#define WHICH 1\n")
+        .file(&format!("{dir}/gen/which.hin"), "#define WHICH 2\n")
+        .file(&format!("{dir}/gen/answer.hin"), "#pragma once\nint answer();\n")
+        .file(
+            &format!("{dir}/gen/answer.cin"),
+            "#include \"answer.h\"\nint answer() { return 42; }\n",
+        );
+    let tools = p.path().join(dir).join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(tools.join("tool.exe"), tool()).unwrap();
+    p
+}
+
+/// A dependency allowed to run its rules runs each once, in its own root
+/// with paths from there, into its generated-files directory in the
+/// project's output directory; the C++ source they make is compiled into
+/// its library, and the package that uses it includes the header they
+/// make. Built again, nothing runs.
+///
+/// Mutation: run a dependency's rules in the project's root; leave what
+/// they make out of its body; leave its generated-files directory off the
+/// dependent's include path; let a dependent compile before them; or run
+/// them again when nothing changed; this test fails.
+#[test]
+fn an_allowed_dependency_s_rules_run_in_its_own_root() {
+    let Some(name) = compiler() else { return };
+    let p = dependent(", allow-build = true");
+    let run = p.cuno(&["-q", "run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42 1 1");
+    assert_eq!(
+        runs_in(&p.path().join("lib")),
+        ["gen/answer.cin", "gen/answer.hin", "gen/which.hin"]
+    );
+    assert!(p.path().join("target/debug/gen/lib/answer.h").is_file());
+
+    let run = p.cuno(&["-q", "run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(runs_in(&p.path().join("lib")), Vec::<String>::new());
+}
+
+/// `cuno check` and `cuno lint` build no dependency, but run an allowed
+/// dependency's rules, so a source that includes what they make is checked
+/// and analysed on a project never built; compile_commands.json has the
+/// dependency's generated-files directory on the include path.
+///
+/// Mutation: run no dependency rule in a check, or in lint (where
+/// clang-tidy is found); or leave the directory out of
+/// compile_commands.json; this test fails.
+#[test]
+fn check_and_lint_run_an_allowed_dependency_s_rules() {
+    let Some(name) = compiler() else { return };
+    let p = dependent(", allow-build = true");
+    let run = p.cuno(&["check", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let commands = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    // JSON doubles each `\`.
+    assert!(commands.contains(r#"\\gen\\lib""#), "{commands}");
+
+    if require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let p = dependent(", allow-build = true");
+    let run = p.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(p.path().join("target/debug/gen/lib/answer.h").is_file());
+}
+
+/// A dependency with rules and no `allow-build = true` in the project's
+/// own `[dependencies]` stops a build, a check and lint before anything
+/// runs, with exit code 3, naming it and how to allow it.
+///
+/// Mutation: run a dependency's rules without the permission, or look for
+/// it only when dependencies are built; this test fails.
+#[test]
+fn a_dependency_s_rules_run_only_when_allowed() {
+    let Some(name) = compiler() else { return };
+    let lint = require_llvm_tool("clang-tidy").is_some();
+    for entry in ["", ", allow-build = false"] {
+        let p = dependent(entry);
+        for command in ["build", "check", "lint"] {
+            if command == "lint" && !lint {
+                continue;
+            }
+            let run = p.cuno(&[command, "--compiler", name]);
+            assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+            assert!(
+                run.stderr.contains(
+                    "the dependency `lib` has custom rules, which run only with `allow-build = true`"
+                ) && run
+                    .stderr
+                    .contains("add `allow-build = true` to `lib` in [dependencies]"),
+                "{command}: {}",
+                run.stderr
+            );
+            assert_eq!(runs_in(&p.path().join("lib")), Vec::<String>::new());
+        }
+    }
+}
+
+/// Only the project's own permission counts: a dependency's dependency
+/// allowed by that dependency alone is refused, naming who uses it; named
+/// in the project's own `[dependencies]` with `allow-build = true`, its
+/// rules run, and what they make is on the include path of every package
+/// above it.
+///
+/// Mutation: count the permission a dependency gives its own dependencies;
+/// or put a dependency's generated-files directory only on its direct
+/// dependents' include path; this test fails.
+#[test]
+fn only_the_project_allows_a_dependency_s_dependency() {
+    let Some(name) = compiler() else { return };
+    let main = "#include <cstdio>\n#include \"answer.h\"\n#include <mid.h>\n\
+                int main() { std::printf(\"%d %d\\n\", answer(), mid()); }\n";
+    let with_mid = |dependencies: &str| {
+        let p = project(dependencies, main)
+            .file(
+                "mid/Cuno.toml",
+                "[package]\nname = \"mid\"\nversion = \"0.1.0\"\n[lib]\n\
+                 [dependencies]\nlib = { path = \"../lib\", allow-build = true }\n",
+            )
+            .file("mid/src/mid.cpp", "int mid() { return 2; }\n")
+            .file("mid/include/mid.h", "int mid();\n");
+        with_generating_lib(p, "lib")
+    };
+
+    let p = with_mid("[dependencies]\nmid = { path = \"mid\" }\n");
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "the dependency `lib` (used by `mid`) has custom rules, which run only when this project allows them"
+        ) && run.stderr.contains(
+            "add `lib` to [dependencies] from the same source, with `allow-build = true`"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(runs_in(&p.path().join("lib")), Vec::<String>::new());
+
+    let p = with_mid(
+        "[dependencies]\nmid = { path = \"mid\" }\nlib = { path = \"lib\", allow-build = true }\n",
+    );
+    let run = p.cuno(&["-q", "run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42 2");
+
+    // `top` uses `mid`, which uses `lib`: `top` includes what `lib`'s rules
+    // make, two levels down.
+    let p = with_mid(
+        "[dependencies]\ntop = { path = \"top\" }\nlib = { path = \"lib\", allow-build = true }\n",
+    )
+    .file(
+        "top/Cuno.toml",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\n[lib]\n\
+         [dependencies]\nmid = { path = \"../mid\" }\n",
+    )
+    .file(
+        "top/src/top.cpp",
+        "#include \"answer.h\"\nint top() { return answer() + 1; }\n",
+    )
+    .file("top/include/top.h", "int top();\n");
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// [`dependent`] with `lib`'s Cuno.toml rewritten by `edit`.
+fn dependent_with(edit: impl Fn(&str) -> String) -> Project {
+    let p = dependent(", allow-build = true");
+    let manifest = p.path().join("lib/Cuno.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, edit(&text)).unwrap();
+    p
+}
+
+/// An allowed dependency's rules follow the build as the package's own
+/// do: a release build runs them into the release directory; a rule that
+/// fails fails the build and lint naming the dependency, with its output;
+/// and an output no rule makes any more is removed before anything
+/// compiles, by a build and by lint.
+///
+/// Mutation: plan a dependency's rules for the dev profile alone; name the
+/// project, or nothing, for a dependency's failed rule, in a build or in
+/// lint; or keep a dependency's orphans in a build or in lint; this test
+/// fails.
+#[test]
+fn an_allowed_dependency_s_rules_follow_the_build() {
+    let Some(name) = compiler() else { return };
+    let lint = require_llvm_tool("clang-tidy").is_some();
+
+    let p = dependent(", allow-build = true");
+    let run = p.cuno(&["-q", "run", "--release", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(p.path().join("target/release/gen/lib/answer.h").is_file());
+    assert!(!p.path().join("target/debug/gen/lib").exists());
+
+    let failing = dependent_with(|toml| toml.replacen("\"copy\"", "\"fail\"", 1));
+    for command in ["build", "lint"] {
+        if command == "lint" && !lint {
+            continue;
+        }
+        let run = failing.cuno(&[command, "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("boom") && run.stderr.contains("could not compile `lib`"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+
+    for command in ["build", "lint"] {
+        if command == "lint" && !lint {
+            continue;
+        }
+        let p = dependent(", allow-build = true");
+        let run = p.cuno(&[command, "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+        let gen_dir = p.path().join("target/debug/gen/lib");
+        assert!(gen_dir.join("answer.cpp").is_file());
+        let manifest = p.path().join("lib/Cuno.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text.replace("{stem}.cpp", "{stem}_gen.cpp")).unwrap();
+        let run = p.cuno(&[command, "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+        assert!(!gen_dir.join("answer.cpp").exists(), "{command}");
+        assert!(gen_dir.join("answer_gen.cpp").is_file(), "{command}");
+    }
+}
+
+/// A dependency's generated-files directory is on the include path of the
+/// packages that depend on it and of no other, right before that
+/// dependency's public headers, in compile_commands.json as in the build;
+/// a refusal names the rule's place in the dependency's Cuno.toml.
+///
+/// Mutation: put a dependency's generated-files directory on every
+/// package's include path, or anywhere but right before its public
+/// headers; or drop the place from the refusal; this test fails.
+#[test]
+fn a_dependency_s_generated_files_are_searched_where_it_is() {
+    let Some(name) = compiler() else { return };
+    let p = dependent(", allow-build = true")
+        .file(
+            "other/Cuno.toml",
+            "[package]\nname = \"other\"\nversion = \"0.1.0\"\n[lib]\n",
+        )
+        .file("other/src/other.cpp", "int other() { return 3; }\n")
+        .file("other/include/other.h", "int other();\n");
+    let manifest = p.path().join("Cuno.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replace(
+            "[dependencies]\n",
+            "[dependencies]\nother = { path = \"other\" }\n",
+        ),
+    )
+    .unwrap();
+    let run = p.cuno(&["build", "-v", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let other = run
+        .stderr
+        .lines()
+        .find(|line| line.contains("other.cpp"))
+        .unwrap_or_else(|| panic!("{}", run.stderr));
+    assert!(!other.contains(r"gen\lib"), "{other}");
+
+    let text = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    let commands: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let main = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["file"].as_str().unwrap().ends_with("main.cpp"))
+        .unwrap();
+    let dirs: Vec<PathBuf> = main["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| {
+            let a = a.as_str()?;
+            a.strip_prefix("/I")
+                .or_else(|| a.strip_prefix("-I"))
+                .map(PathBuf::from)
+        })
+        .collect();
+    let at = |dir: PathBuf| dirs.iter().position(|d| *d == dir);
+    let generated = at(p.path().join("target/debug/gen/lib")).unwrap_or_else(|| panic!("{dirs:?}"));
+    let public = at(p.path().join("lib/include")).unwrap_or_else(|| panic!("{dirs:?}"));
+    assert_eq!(generated + 1, public, "{dirs:?}");
+
+    let refused = dependent("");
+    let run = refused.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains(r"lib\Cuno.toml"), "{}", run.stderr);
 }

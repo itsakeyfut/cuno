@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob f0ca5594a2acef70240ebf9fc12ae6a5c3492321 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob b9fcb452e35dbc8d2eb7c74972471f75f28a213a -->
 
 # Configuration Files
 
@@ -337,7 +337,7 @@ Dependency packages. The key is the package's name and the value is an inline ta
 | `url` | URL of an archive (.zip / .tar.gz) |
 | `path` | A local package. A path relative to the directory of this `Cuno.toml`, or an absolute path |
 | `version` | A condition the fetched package's version must satisfy |
-| `allow-build` | Whether the dependency's custom rules ([build.md](build.md#custom-rules)) may run (`true` / `false`). `false` by default |
+| `allow-build` | Whether the dependency's custom rules ([build.md](build.md#custom-rules)) may run (`true` / `false`). `false` by default. Only what is written in the user's project's `Cuno.toml` takes effect; what is written in a dependency's `Cuno.toml` does not permit that dependency's own dependencies |
 
 - Exactly one of `git`, `url` and `path` is required.
 

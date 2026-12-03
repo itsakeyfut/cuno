@@ -154,6 +154,10 @@ pub struct Dependency {
     /// (`docs/en/specs/dependencies.md`, "When sources are fetched and what
     /// is used").
     pub location: Location,
+    /// `allow-build`: whether its custom rules may run. Only the project's
+    /// own `Cuno.toml` gives this permission (`docs/en/specs/build.md`,
+    /// "Custom rules", "A dependency's rules").
+    pub allow_build: bool,
 }
 
 /// Where a dependency comes from (`docs/en/specs/dependencies.md`,
@@ -674,7 +678,7 @@ struct RawDependencyTable {
     default_features: Option<toml::Value>,
     optional: Option<toml::Value>,
     package: Option<toml::Value>,
-    allow_build: Option<toml::Value>,
+    allow_build: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1219,9 +1223,6 @@ impl Check<'_> {
             ("default-features", &table.default_features),
             ("optional", &table.optional),
             ("package", &table.package),
-            // A dependency's custom rules run with it, which comes with
-            // #501's change (`build.md`, "Custom rules").
-            ("allow-build", &table.allow_build),
         ] {
             if value.is_some() {
                 let path = format!("{prefix}.{field}");
@@ -1335,6 +1336,7 @@ impl Check<'_> {
             source,
             version,
             location: self.doc.locate(&prefix),
+            allow_build: table.allow_build.unwrap_or(false),
         })
     }
 
@@ -3091,23 +3093,25 @@ indent-width = 2
         );
     }
 
-    /// `allow-build` on a dependency is refused as not available yet, not
-    /// warned about as unknown: the spec names it, and a dependency's rules
-    /// come with it later (`build.md`, "Custom rules").
+    /// `allow-build` is read as written, `false` when it is not, and a
+    /// value that is not a boolean is an error naming it.
     ///
-    /// Mutation: drop `allow-build` from the keys a dependency takes, or
-    /// accept it; this test fails.
+    /// Mutation: read it as `true` when it is not written, drop it, or
+    /// accept a string; this test fails.
     #[test]
-    fn allow_build_is_not_available_yet() {
-        let err = read(&with(
-            "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n",
-        ))
-        .unwrap_err();
-        assert!(
-            err.message
-                .contains("`allow-build` in a dependency is not available yet"),
-            "{err}"
-        );
+    fn allow_build_is_read() {
+        let allowed = |entry: &str| {
+            read(&with(&format!(
+                "[dependencies]\nlib = {{ path = \"lib\"{entry} }}\n"
+            )))
+            .map(|m| m.value.dependencies["lib"].allow_build)
+            .map_err(|e| e.message)
+        };
+        assert_eq!(allowed(""), Ok(false));
+        assert_eq!(allowed(", allow-build = true"), Ok(true));
+        assert_eq!(allowed(", allow-build = false"), Ok(false));
+        let err = allowed(", allow-build = \"yes\"").unwrap_err();
+        assert!(err.contains("dependencies.lib"), "{err}");
     }
 
     /// Mutation: keep or stop warning about a compiler table under a nested
