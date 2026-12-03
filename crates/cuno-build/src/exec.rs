@@ -134,6 +134,7 @@ pub fn execute(
                     let waited: Vec<&Path> = step
                         .after
                         .iter()
+                        .filter(|&&a| is_an_input(&graph.steps[a].kind))
                         .map(|&a| graph.steps[a].output.as_path())
                         .collect();
                     let done = done.clone();
@@ -279,7 +280,8 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         stdout: Vec::new(),
         stderr: format!("{message}\n").into_bytes(),
     };
-    let written = std::iter::once(step.output.as_path()).chain(step.kind.also_required());
+    let written = std::iter::once(step.output.as_path())
+        .chain(step.kind.also_required().iter().map(PathBuf::as_path));
     for dir in written.filter_map(Path::parent) {
         if let Err(e) = std::fs::create_dir_all(dir) {
             return failed(format!("could not create {}: {e}", dir.display()));
@@ -291,17 +293,24 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     // removed source's object would stay in the library; lib.exe and
     // llvm-lib rewrite it anyway. A DLL's link starts with no import library:
     // cl makes none for a DLL that exports nothing, and would leave the last
-    // one there as if it were this one's.
-    let stale = match &step.kind {
-        StepKind::Archive { .. } => Some(step.output.as_path()),
-        StepKind::LinkShared { import, .. } => Some(import.as_path()),
-        StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => None,
+    // one there as if it were this one's. A rule starts with none of its
+    // outputs, so one it did not write this time is never taken for one it
+    // did (`docs/en/specs/build.md`, "Custom rules").
+    let stale: Vec<&Path> = match &step.kind {
+        StepKind::Archive { .. } => vec![step.output.as_path()],
+        StepKind::LinkShared { import, .. } => vec![import.as_path()],
+        StepKind::Rule { also, .. } => std::iter::once(step.output.as_path())
+            .chain(also.iter().map(PathBuf::as_path))
+            .chain(step.headers.as_ref().map(|h| h.file()))
+            .collect(),
+        StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => Vec::new(),
     };
-    if let Some(stale) = stale
-        && let Err(e) = std::fs::remove_file(stale)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return failed(format!("could not remove {}: {e}", stale.display()));
+    for stale in stale {
+        if let Err(e) = std::fs::remove_file(stale)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return failed(format!("could not remove {}: {e}", stale.display()));
+        }
     }
     let output = spawner
         .run(step, env, cwd)
@@ -337,13 +346,57 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             );
             return output;
         }
+        // A rule that succeeded without writing an output it declares has
+        // not done what `Cuno.toml` says (`build.md`, "Custom rules").
+        StepKind::Rule {
+            ref input,
+            ref also,
+        } if output.success => {
+            let missing: Vec<&PathBuf> = std::iter::once(&step.output)
+                .chain(also)
+                .filter(|path| !path.is_file())
+                .collect();
+            if !missing.is_empty() {
+                let mut output = output;
+                output.success = false;
+                for path in missing {
+                    output.stderr.extend(
+                        format!(
+                            "the rule for {} did not write {}\n",
+                            input.display(),
+                            path.display()
+                        )
+                        .into_bytes(),
+                    );
+                }
+                return output;
+            }
+        }
         StepKind::Check { .. }
         | StepKind::Compile { .. }
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
-        | StepKind::LinkShared { .. } => {}
+        | StepKind::LinkShared { .. }
+        | StepKind::Rule { .. } => {}
     }
     output
+}
+
+/// Whether what a step of `kind` writes is an input of the steps that wait
+/// for it. A rule's output is not: a compile waits for every rule of its
+/// package only so it runs after them, and a generated header it reads is
+/// named among the headers it read, so editing one shader recompiles
+/// nothing that does not include what it makes (`build.md`, "Custom
+/// rules", "Deciding what changed").
+fn is_an_input(kind: &StepKind) -> bool {
+    match kind {
+        StepKind::Rule { .. } => false,
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Link { .. }
+        | StepKind::Archive { .. }
+        | StepKind::LinkShared { .. } => true,
+    }
 }
 
 /// `output` without what a step prints on every run and the user has no use

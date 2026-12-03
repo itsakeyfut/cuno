@@ -91,7 +91,10 @@ fn compile_commands(
         // cannot be left out of what lint analyses unnoticed.
         let source = match &step.kind {
             StepKind::Compile { source } | StepKind::Check { source } => source,
-            StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
+            StepKind::Link { .. }
+            | StepKind::Archive { .. }
+            | StepKind::LinkShared { .. }
+            | StepKind::Rule { .. } => {
                 continue;
             }
         };
@@ -258,8 +261,13 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Build | Goal::Run { .. } => false,
         Goal::Test => true,
     };
+    // The package's custom rules for this build, and where they write,
+    // which its compiles then search for what they generate (`build.md`,
+    // "Custom rules").
+    let rules = manifest.rules(crate::input::target_os(host), profile);
+    let gen_dir = Layout::new(target_dir, profile, root, host).gen_dir(&manifest.package.name);
     let compile = |lang: Lang, purpose: Purpose| {
-        compile_settings(
+        let mut settings = compile_settings(
             Some(package),
             tool.selected.kind,
             profile,
@@ -268,7 +276,13 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             bundled,
             purpose.test,
             purpose.mode,
-        )
+        );
+        if !rules.is_empty() {
+            // After `src/`, which is cuno's own first.
+            let at = settings.include_dirs.len().min(1);
+            settings.include_dirs.insert(at, gen_dir.clone());
+        }
+        settings
     };
 
     let sources = sources::classify(root, manifest, target_dir, host)?;
@@ -363,6 +377,28 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let mut built = Vec::new();
     // Where each package's steps start, for naming the one that failed.
     let mut owners = Vec::new();
+    // A dependency's rules run only with the user's permission, which
+    // comes with `allow-build`; until then none runs, and none is skipped
+    // without a word, a check's included, which builds no dependency
+    // (`build.md`, "Custom rules", "A dependency's rules").
+    for dependency in request.package.dependencies_in_build_order() {
+        let theirs = dependency
+            .manifest
+            .rules(crate::input::target_os(host), profile);
+        if let Some(rule) = theirs.first() {
+            return Err(BuildError::Rule(Box::new(cuno_manifest::ConfigError {
+                message: format!(
+                    "the dependency `{}` has custom rules, and a dependency's rules do not run yet",
+                    dependency.manifest.package.name
+                ),
+                location: Some(rule.location.clone()),
+                help: Some(
+                    "they run with `allow-build = true` on the dependency, in a later release"
+                        .to_owned(),
+                ),
+            })));
+        }
+    }
     let linking = !matches!(goal, Goal::Check { .. });
     if linking {
         for dependency in request.package.dependencies_in_build_order() {
@@ -377,6 +413,21 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         }
     }
     owners.push((graph.steps.len(), package.clone()));
+    // Before any of the package's compiles, which wait for them all.
+    let rule_steps = crate::rules::plan(
+        &rules,
+        root,
+        &gen_dir,
+        target_dir.as_path(),
+        tool.env,
+        host.name_case(),
+    )?;
+    // What no rule makes any more goes before anything runs, so an include
+    // cannot find it (`build.md`, "Custom rules").
+    crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
+    let rules_start = graph.steps.len();
+    graph.steps.extend(rule_steps);
+    let rule_indices: Vec<usize> = (rules_start..graph.steps.len()).collect();
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
     for products in products {
@@ -396,6 +447,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         });
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
+        make_compiles_wait(&mut graph, offset, &rule_indices);
     }
 
     // Every path the plan would write, measured before anything runs, so a
@@ -405,7 +457,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let scratch = test.then(|| longest_scratch(&layout));
     if host == HostOs::Windows
         && let Some(error) = too_long(
-            graph.steps.iter().map(|step| step.output.as_path()),
+            graph.steps.iter().flat_map(|step| {
+                std::iter::once(step.output.as_path())
+                    .chain(step.kind.also_required().iter().map(PathBuf::as_path))
+            }),
             scratch,
         )
     {
@@ -578,7 +633,10 @@ fn plan_dependency(
         let file = match &step.kind {
             StepKind::Archive { .. } => step.output.clone(),
             StepKind::LinkShared { import, .. } => import.clone(),
-            StepKind::Compile { .. } | StepKind::Check { .. } | StepKind::Link { .. } => continue,
+            StepKind::Compile { .. }
+            | StepKind::Check { .. }
+            | StepKind::Link { .. }
+            | StepKind::Rule { .. } => continue,
         };
         built.push(BuiltLibrary {
             package: name.clone(),
@@ -599,7 +657,27 @@ fn make_links_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
             StepKind::Link { .. } | StepKind::LinkShared { .. } => {
                 step.after.extend_from_slice(steps);
             }
-            StepKind::Compile { .. } | StepKind::Check { .. } | StepKind::Archive { .. } => {}
+            StepKind::Compile { .. }
+            | StepKind::Check { .. }
+            | StepKind::Archive { .. }
+            | StepKind::Rule { .. } => {}
+        }
+    }
+}
+
+/// Makes every compile and check from `offset` on in `graph` wait for
+/// `steps`, the package's rule steps, whose outputs it may include.
+fn make_compiles_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
+    for step in graph.steps.iter_mut().skip(offset) {
+        // A match, so a new kind has to say whether it reads what rules make.
+        match step.kind {
+            StepKind::Compile { .. } | StepKind::Check { .. } => {
+                step.after.extend_from_slice(steps);
+            }
+            StepKind::Link { .. }
+            | StepKind::Archive { .. }
+            | StepKind::LinkShared { .. }
+            | StepKind::Rule { .. } => {}
         }
     }
 }
@@ -735,7 +813,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
                     true
                 }
-                StepKind::Compile { .. } | StepKind::Check { .. } => false,
+                StepKind::Compile { .. } | StepKind::Check { .. } | StepKind::Rule { .. } => false,
             });
         return Err(BuildError::Failed {
             package: failed_package,

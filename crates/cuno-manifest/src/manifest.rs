@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 use crate::glob::Glob;
 use crate::read::{Doc, key};
+use crate::rule::{Placeholder, Rule, Template, output_error};
 use crate::{ConfigError, ConfigWarning, LocatedDir, Location, Project, resolve_path, shown_path};
 
 /// A value read from a file, with what cuno read past.
@@ -238,6 +239,9 @@ pub struct BuildTable {
     pub exceptions: Option<bool>,
     /// `rtti`.
     pub rtti: Option<bool>,
+    /// `[[build.rule]]`, in the order written; the layers' rules are added
+    /// to `[build]`'s (`build.md`, "Custom rules").
+    pub rules: Vec<Rule>,
 }
 
 /// `[profile.<name>]`.
@@ -602,7 +606,7 @@ struct RawBuild {
     precompiled_header: Option<toml::Value>,
     unity: Option<toml::Value>,
     target_dir: Option<PathBuf>,
-    rule: Option<toml::Value>,
+    rule: Option<Vec<RawRule>>,
     msvc: Option<RawFlags>,
     clang: Option<RawFlags>,
     #[serde(rename = "clang-cl")]
@@ -615,6 +619,15 @@ struct RawBuild {
 #[serde(expecting = "a table")]
 struct RawFlags {
     flags: Option<Vec<String>>,
+}
+
+/// One `[[build.rule]]` as written.
+#[derive(Deserialize, Default)]
+#[serde(expecting = "a table")]
+struct RawRule {
+    inputs: Option<Vec<String>>,
+    command: Option<Vec<String>>,
+    outputs: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -661,6 +674,7 @@ struct RawDependencyTable {
     default_features: Option<toml::Value>,
     optional: Option<toml::Value>,
     package: Option<toml::Value>,
+    allow_build: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -943,9 +957,6 @@ impl Check<'_> {
         let constraints = self.constraints(toolchain.version)?;
 
         let mut build = raw.build.unwrap_or_default();
-        if build.rule.is_some() {
-            return Err(self.not_yet("build.rule", "`[[build.rule]]`"));
-        }
         let target_dir = build
             .target_dir
             .take()
@@ -1179,6 +1190,7 @@ impl Check<'_> {
                     "default-features",
                     "optional",
                     "package",
+                    "allow-build",
                 ];
                 for field in table.keys().filter(|k| !KNOWN.contains(&k.as_str())) {
                     self.unknown.push(format!("{prefix}.{}", key(field)));
@@ -1207,6 +1219,9 @@ impl Check<'_> {
             ("default-features", &table.default_features),
             ("optional", &table.optional),
             ("package", &table.package),
+            // A dependency's custom rules run with it, which comes with
+            // #501's change (`build.md`, "Custom rules").
+            ("allow-build", &table.allow_build),
         ] {
             if value.is_some() {
                 let path = format!("{prefix}.{field}");
@@ -1462,11 +1477,6 @@ impl Check<'_> {
         if raw.target_dir.take().is_some() {
             self.ignored(&format!("{prefix}.target-dir"), only_in_build);
         }
-        // Ignoring a rule would build something other than written
-        // (manifest.md, "Implemented in MVP"), wherever it is.
-        if raw.rule.take().is_some() {
-            return Err(self.not_yet(&format!("{prefix}.rule"), "`[[build.rule]]`"));
-        }
         for (name, flags) in [
             ("msvc", raw.msvc.take()),
             ("clang", raw.clang.take()),
@@ -1569,7 +1579,97 @@ impl Check<'_> {
             )?,
             exceptions: raw.exceptions,
             rtti: raw.rtti,
+            rules: self.rules(&format!("{prefix}.rule"), raw.rule)?,
         })
+    }
+
+    /// Each `[[build.rule]]` under `path`, checked as the spec lists:
+    /// every key there and none empty, every pattern a pattern, every
+    /// placeholder known and used where it can be (`build.md`, "Custom
+    /// rules").
+    fn rules(&self, path: &str, raw: Option<Vec<RawRule>>) -> Result<Vec<Rule>, ConfigError> {
+        let file = self.doc.file.display();
+        let mut rules = Vec::new();
+        for (i, raw) in raw.unwrap_or_default().into_iter().enumerate() {
+            let at = format!("{path}.{i}");
+            let required = |key: &str, values: Option<Vec<String>>| match values {
+                Some(values) if !values.is_empty() => Ok(values),
+                Some(_) => Err(self.error(
+                    &format!("{at}.{key}"),
+                    format!("`{key}` of the rule in {file} is empty"),
+                )),
+                None => Err(self.error(&at, format!("the rule in {file} has no `{key}`"))),
+            };
+            let inputs = required("inputs", raw.inputs)?;
+            let command = required("command", raw.command)?;
+            let outputs = required("outputs", raw.outputs)?;
+            let inputs = self.globs(&format!("{at}.inputs"), Some(inputs))?;
+            let template = |key: &str, j: usize, written: &str| {
+                Template::parse(written).map_err(|why| {
+                    self.error(
+                        &format!("{at}.{key}.{j}"),
+                        format!(
+                            "\"{written}\" in `{key}` of the rule in {file} cannot be read: {why}"
+                        ),
+                    )
+                })
+            };
+            let command = command
+                .iter()
+                .enumerate()
+                .map(|(j, arg)| template("command", j, arg))
+                .collect::<Result<Vec<_>, _>>()?;
+            // The program is found before any input is known, so it cannot
+            // depend on one, and an empty one names nothing.
+            let program = &command[0];
+            if program.pieces.is_empty() || program.placeholders().next().is_some() {
+                return Err(self.error(
+                    &format!("{at}.command.0"),
+                    format!(
+                        "the rule's program \"{}\" in {file} is empty or holds a placeholder",
+                        program.written
+                    ),
+                ));
+            }
+            let outputs = outputs
+                .iter()
+                .enumerate()
+                .map(|(j, out)| {
+                    let parsed = template("outputs", j, out)?;
+                    match output_error(&parsed) {
+                        Some(why) => Err(self.error(
+                            &format!("{at}.outputs.{j}"),
+                            format!(
+                                "\"{out}\" in `outputs` of the rule in {file} is no output: {why}"
+                            ),
+                        )),
+                        None => Ok(parsed),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            // `{out}` is one path: with several outputs it would be none of them.
+            if outputs.len() > 1
+                && let Some(j) = command
+                    .iter()
+                    .position(|arg| arg.placeholders().any(|p| p == Placeholder::Out))
+            {
+                return Err(self.doc.error(
+                    &format!("{at}.command.{j}"),
+                    format!(
+                        "the rule in {file} uses `{{out}}` and has {} outputs",
+                        outputs.len()
+                    ),
+                    Some("name each output's path from `{gendir}` instead".to_owned()),
+                ));
+            }
+            rules.push(Rule {
+                inputs,
+                command,
+                outputs,
+                location: self.doc.locate(&at),
+            });
+        }
+        Ok(rules)
     }
 
     fn opt_level(
@@ -2005,6 +2105,7 @@ indent-width = 2
                 runtime: Some(Runtime::Static),
                 exceptions: Some(false),
                 rtti: Some(false),
+                rules: Vec::new(),
             }
         );
         assert_eq!(
@@ -2375,11 +2476,6 @@ indent-width = 2
                 "[dependencies]\nfmt = 3\n",
                 5,
                 "is neither a table nor a version",
-            ),
-            (
-                "[[build.rule]]\nx = 1\n",
-                4,
-                "`[[build.rule]]` is not available yet",
             ),
             (
                 "[profile.bench]\nopt-level = 3\n",
@@ -2839,9 +2935,183 @@ indent-width = 2
         }
     }
 
-    /// Mutation: keep, or warn about rather than reject, a rule under a
-    /// nested build table; keep or stop warning about a compiler table
-    /// there; or accept `catch2` / `doctest`; this test fails.
+    /// A rule is read with its inputs, command and outputs, and the rules
+    /// of `[platform.<OS>.build]` and `[profile.<name>.build]` are added to
+    /// `[build]`'s, in that order, for the build they apply to
+    /// (`build.md`, "Custom rules").
+    ///
+    /// Mutation: replace `[build]`'s rules with a layer's, read a layer
+    /// that does not apply, or change the order; this test fails.
+    #[test]
+    fn rules_are_read_and_added_layer_by_layer() {
+        let m = read(&with(
+            "[[build.rule]]\n\
+             inputs = [\"shaders/**/*.glsl\"]\n\
+             command = [\"glslc\", \"{in}\", \"-o\", \"{out}\"]\n\
+             outputs = [\"{dir}/{stem}.spv\"]\n\
+             [[platform.windows.build.rule]]\n\
+             inputs = [\"win/*.rc\"]\n\
+             command = [\"rc\", \"{in}\"]\n\
+             outputs = [\"{stem}.res\"]\n\
+             [[platform.linux.build.rule]]\n\
+             inputs = [\"linux/*.x\"]\n\
+             command = [\"x\", \"{in}\"]\n\
+             outputs = [\"{stem}.y\"]\n\
+             [[profile.release.build.rule]]\n\
+             inputs = [\"data/*.json\"]\n\
+             command = [\"pack\", \"{in}\", \"{gendir}\"]\n\
+             outputs = [\"{stem}.bin\"]\n",
+        ))
+        .unwrap()
+        .value;
+        let first = &m.build.rules[0];
+        assert_eq!(first.inputs, [Glob::parse("shaders/**/*.glsl").unwrap()]);
+        assert_eq!(
+            first
+                .command
+                .iter()
+                .map(|t| t.written.as_str())
+                .collect::<Vec<_>>(),
+            ["glslc", "{in}", "-o", "{out}"]
+        );
+        assert_eq!(first.outputs[0].written, "{dir}/{stem}.spv");
+        assert_eq!(first.location.line, 4);
+        let programs = |os, profile| {
+            m.rules(os, profile)
+                .iter()
+                .map(|r| r.command[0].written.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            programs(Os::Windows, Profile::Release),
+            ["glslc", "rc", "pack"]
+        );
+        assert_eq!(programs(Os::Windows, Profile::Dev), ["glslc", "rc"]);
+        assert_eq!(programs(Os::Linux, Profile::Dev), ["glslc", "x"]);
+    }
+
+    /// Every case the spec makes an error when the settings are read is
+    /// one, a configuration error (exit code 3) at the rule's key
+    /// (`build.md`, "Custom rules", "Errors").
+    ///
+    /// Mutation: accept any one of these cases; this test fails.
+    #[test]
+    fn a_rule_is_refused_where_the_spec_says() {
+        let rule = |inputs: &str, command: &str, outputs: &str| {
+            let mut text = String::from("[[build.rule]]\n");
+            for (key, value) in [
+                ("inputs", inputs),
+                ("command", command),
+                ("outputs", outputs),
+            ] {
+                if !value.is_empty() {
+                    text.push_str(&format!("{key} = {value}\n"));
+                }
+            }
+            read(&with(&text)).unwrap_err()
+        };
+        let ok_in = "[\"*.x\"]";
+        let ok_cmd = "[\"t\", \"{in}\"]";
+        let ok_out = "[\"{stem}.y\"]";
+        for (err, why) in [
+            (rule("", ok_cmd, ok_out), "has no `inputs`"),
+            (rule(ok_in, "", ok_out), "has no `command`"),
+            (rule(ok_in, ok_cmd, ""), "has no `outputs`"),
+            (
+                rule("[]", ok_cmd, ok_out),
+                "`inputs` of the rule in Cuno.toml is empty",
+            ),
+            (
+                rule(ok_in, "[]", ok_out),
+                "`command` of the rule in Cuno.toml is empty",
+            ),
+            (
+                rule(ok_in, ok_cmd, "[]"),
+                "`outputs` of the rule in Cuno.toml is empty",
+            ),
+            (rule("[\"a//b\"]", ok_cmd, ok_out), "is not a pattern"),
+            (
+                rule(ok_in, "[\"t\", \"{nope}\"]", ok_out),
+                "`{nope}` is not a placeholder",
+            ),
+            (rule(ok_in, "[\"t\", \"{in\"]", ok_out), "with no `}`"),
+            (
+                rule(ok_in, ok_cmd, "[\"{in}.y\"]"),
+                "cannot be used in an output",
+            ),
+            (
+                rule(ok_in, ok_cmd, "[\"{gendir}/y\"]"),
+                "cannot be used in an output",
+            ),
+            (
+                rule(ok_in, ok_cmd, "[\"{depfile}\"]"),
+                "cannot be used in an output",
+            ),
+            (rule(ok_in, ok_cmd, "[\"\"]"), "is empty"),
+            (
+                rule(ok_in, "[\"\", \"{in}\"]", ok_out),
+                "is empty or holds a placeholder",
+            ),
+            (
+                rule(ok_in, "[\"{stem}\", \"{in}\"]", ok_out),
+                "is empty or holds a placeholder",
+            ),
+            (
+                rule("[\"C:/x/*.x\"]", ok_cmd, ok_out),
+                "starts with a drive",
+            ),
+            (rule(ok_in, ok_cmd, "[\"../y\"]"), "has `..`"),
+            (rule(ok_in, ok_cmd, "[\"C:/y\"]"), "is absolute"),
+            (
+                rule(ok_in, "[\"t\", \"{out}\"]", "[\"{stem}.h\", \"{stem}.c\"]"),
+                "uses `{out}` and has 2 outputs",
+            ),
+        ] {
+            assert!(err.message.contains(why), "{why}: {err}");
+            assert!(err.location.as_ref().unwrap().line >= 4, "{why}: {err}");
+        }
+    }
+
+    /// A key a rule does not know is warned about, as any unknown key is
+    /// (`manifest.md`, "Unknown keys"), and the rule is still read.
+    #[test]
+    fn an_unknown_key_in_a_rule_is_warned_about() {
+        let loaded = read(&with(
+            "[[build.rule]]\ninputs = [\"*.x\"]\ncommand = [\"t\"]\noutputs = [\"y\"]\nwhen = 1\n",
+        ))
+        .unwrap();
+        assert_eq!(loaded.value.build.rules.len(), 1);
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("`build.rule.0.when`")),
+            "{:?}",
+            loaded.warnings
+        );
+    }
+
+    /// `allow-build` on a dependency is refused as not available yet, not
+    /// warned about as unknown: the spec names it, and a dependency's rules
+    /// come with it later (`build.md`, "Custom rules").
+    ///
+    /// Mutation: drop `allow-build` from the keys a dependency takes, or
+    /// accept it; this test fails.
+    #[test]
+    fn allow_build_is_not_available_yet() {
+        let err = read(&with(
+            "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n",
+        ))
+        .unwrap_err();
+        assert!(
+            err.message
+                .contains("`allow-build` in a dependency is not available yet"),
+            "{err}"
+        );
+    }
+
+    /// Mutation: keep or stop warning about a compiler table under a nested
+    /// build table, or accept `catch2` / `doctest`; this test fails.
     #[test]
     fn nested_build_tables_take_only_the_shared_keys() {
         for name in ["msvc", "clang", "clang-cl", "gcc", "safec"] {
@@ -2858,15 +3128,6 @@ indent-width = 2
                 loaded.warnings[0]
             );
             assert!(loaded.value.compiler_flags.is_empty());
-        }
-        for table in ["platform.windows.build", "profile.dev.build"] {
-            let err = read(&with(&format!("[[{table}.rule]]\nx = 1\n"))).unwrap_err();
-            assert!(
-                err.message
-                    .contains("`[[build.rule]]` is not available yet"),
-                "{err}"
-            );
-            assert_eq!(err.location.unwrap().line, 4);
         }
         for framework in ["catch2", "doctest"] {
             let err = read(&with(&format!("[test]\nframework = \"{framework}\"\n"))).unwrap_err();

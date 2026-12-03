@@ -123,6 +123,11 @@ pub enum BuildError {
         /// Its length in UTF-16 units.
         length: usize,
     },
+    /// A custom rule that cannot be planned: a pattern that matches no
+    /// file, two inputs making one output, a program not found, a
+    /// dependency's rules (`docs/en/specs/build.md`, "Custom rules"). It
+    /// carries the rule's place in `Cuno.toml`.
+    Rule(Box<cuno_manifest::ConfigError>),
 }
 
 /// Which path a compiler's tools could not open, for
@@ -144,6 +149,9 @@ pub enum NotAscii {
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            // The message and the rule's place in `Cuno.toml`, as any error
+            // about the configuration shows them.
+            BuildError::Rule(error) => write!(f, "{error}"),
             BuildError::NoExecutable { .. } => f.write_str("no executable to build"),
             BuildError::EmptyBody { kind } => write!(
                 f,
@@ -232,6 +240,7 @@ impl std::error::Error for BuildError {}
 impl CunoError for BuildError {
     fn exit_class(&self) -> ExitClass {
         match self {
+            BuildError::Rule(_) => ExitClass::Setup,
             BuildError::Failed { .. } => ExitClass::Failure,
             BuildError::SeveralBins { .. } | BuildError::NoSuchBin { .. } => ExitClass::Usage,
             BuildError::NoExecutable { .. }
@@ -252,6 +261,7 @@ impl CunoError for BuildError {
 
     fn help(&self) -> Option<String> {
         match self {
+            BuildError::Rule(error) => error.help.clone(),
             BuildError::NoExecutable { default } => {
                 Some(format!("add {default}, or list one in [[bin]]"))
             }

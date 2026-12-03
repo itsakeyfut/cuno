@@ -213,6 +213,13 @@ impl Layout {
         self.profile_dir.join("test")
     }
 
+    /// `<profile dir>/gen/<package>`, where `package`'s custom rules write,
+    /// in the program and the test build alike (`docs/en/specs/build.md`,
+    /// "Custom rules").
+    pub fn gen_dir(&self, package: &str) -> PathBuf {
+        self.profile_dir.join("gen").join(package)
+    }
+
     /// The object file for `source` of `package`:
     /// `obj/<package>/<source's path in the project>.obj`, so two sources
     /// of the same name in different directories, or `util.c` beside

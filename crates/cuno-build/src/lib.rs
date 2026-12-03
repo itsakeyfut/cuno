@@ -13,6 +13,7 @@ mod graph;
 mod input;
 pub mod layout;
 pub mod pipeline;
+mod rules;
 pub mod sources;
 mod state;
 pub mod toolchain;

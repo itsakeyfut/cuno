@@ -34,6 +34,11 @@ impl Glob {
         if written.starts_with('/') {
             return Err("it starts with `/`; write it from the project root".to_owned());
         }
+        // `C:x` names whatever directory drive C: is in, not the project.
+        let bytes = written.as_bytes();
+        if bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return Err("it starts with a drive; write it from the project root".to_owned());
+        }
         let mut segments = Vec::new();
         for part in written.split('/') {
             if part.is_empty() {
@@ -53,6 +58,22 @@ impl Glob {
             written: written.to_owned(),
             segments,
         })
+    }
+
+    /// The directories every match lies under: the leading names with no
+    /// `*` or `?`, the last name aside, joined by `/` (`shaders` for
+    /// `shaders/**/*.glsl`; empty for `*.glsl`). A search for matches need
+    /// look nowhere else.
+    pub fn base(&self) -> String {
+        let leading = &self.segments[..self.segments.len() - 1];
+        leading
+            .iter()
+            .map_while(|segment| match segment {
+                Segment::Name(name) if !name.contains(['*', '?']) => Some(name.as_str()),
+                Segment::Name(_) | Segment::Any => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/")
     }
 
     /// Whether `relative`, a path from the project root with `/` between
@@ -186,5 +207,34 @@ mod tests {
             assert!(Glob::parse(bad).is_err(), "{bad:?}");
         }
         assert_eq!(glob("src/**").to_string(), "src/**");
+    }
+
+    /// A pattern's base is its literal leading directories, never the
+    /// file name and never past a wildcard.
+    ///
+    /// Mutation: include the last name, or go past a name with `*`; this
+    /// test fails.
+    #[test]
+    fn a_pattern_s_base_is_its_literal_leading_directories() {
+        assert_eq!(glob("shaders/**/*.glsl").base(), "shaders");
+        assert_eq!(glob("a/b/*.proto").base(), "a/b");
+        assert_eq!(glob("a/x*/b/c.h").base(), "a");
+        assert_eq!(glob("*.glsl").base(), "");
+        assert_eq!(glob("a/b.glsl").base(), "a");
+        assert_eq!(glob("**/x").base(), "");
+    }
+
+    /// A pattern starting with a drive names a directory outside the
+    /// project, as one starting with `/` does, and is refused.
+    ///
+    /// Mutation: accept a drive; this test fails.
+    #[test]
+    fn a_pattern_with_a_drive_is_refused() {
+        let why = Glob::parse("C:/x/*.txt").unwrap_err();
+        assert!(why.contains("starts with a drive"), "{why}");
+        assert!(Glob::parse("c:x").is_err());
+        assert!(Glob::parse("x:/y").is_err());
+        assert!(Glob::parse("a:b").is_err());
+        assert!(Glob::parse("ab:c").is_ok());
     }
 }

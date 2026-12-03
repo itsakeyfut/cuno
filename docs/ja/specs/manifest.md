@@ -106,7 +106,6 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - 独自プロファイル（`inherits`、および `dev` / `release` 以外の `--profile`）
 - `[lib] sources`
-- `[[build.rule]]`（カスタムルール。`[platform.<OS>.build]` / `[profile.<name>.build]` の下に書いた場合も同じ）
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]` の `link`・`features`・`system`、`version` だけの依存（段階 2）
 
@@ -336,6 +335,7 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 | `url` | 圧縮ファイル（.zip / .tar.gz）の URL |
 | `path` | ローカルのパッケージ。この `Cuno.toml` のディレクトリからの相対パスか、絶対パス |
 | `version` | 取得したパッケージの版が満たすべき条件 |
+| `allow-build` | その依存のカスタムルール（[build.md](build.md#カスタムルール)）を実行してよいか（`true` / `false`）。既定は `false` |
 
 - `git`・`url`・`path` のどれか 1 つが要る。
 
@@ -507,5 +507,4 @@ rr = "run --release"
 ## 未決
 
 - `[target.<ビルド対象環境>]` の全項目
-- カスタムルール `[[build.rule]]` の全項目（方針は [build.md](build.md)）
 - ワークスペースの記述方法

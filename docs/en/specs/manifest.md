@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 8178f7a5e7324f4c1684767c5da6ed30a57e705e -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob f0ca5594a2acef70240ebf9fc12ae6a5c3492321 -->
 
 # Configuration Files
 
@@ -108,7 +108,6 @@ Items and values outside MVP fall into two categories by their behavior when spe
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
 - `[lib] sources`
-- `[[build.rule]]` (custom rules; the same when written under `[platform.<OS>.build]` / `[profile.<name>.build]`)
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link`, `features` and `system` in `[dependencies]`, and dependencies with only `version` (stage 2)
 
@@ -338,6 +337,7 @@ Dependency packages. The key is the package's name and the value is an inline ta
 | `url` | URL of an archive (.zip / .tar.gz) |
 | `path` | A local package. A path relative to the directory of this `Cuno.toml`, or an absolute path |
 | `version` | A condition the fetched package's version must satisfy |
+| `allow-build` | Whether the dependency's custom rules ([build.md](build.md#custom-rules)) may run (`true` / `false`). `false` by default |
 
 - Exactly one of `git`, `url` and `path` is required.
 
@@ -509,5 +509,4 @@ Command aliases (same as Cargo). Written as `alias = "expanded command"`. Existi
 ## Open questions
 
 - All items of `[target.<target>]`
-- All items of custom rules `[[build.rule]]` (policy in [build.md](build.md))
 - How to describe workspaces
