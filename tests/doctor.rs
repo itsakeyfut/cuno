@@ -473,18 +473,18 @@ fn the_toolchain_settings_constrain_the_selection() {
 /// A C++23 project is a problem on a cl older than 19.52 and fine on a newer
 /// one: what the build would refuse, doctor reports.
 ///
-/// Mutation: check another edition than the project's, or drop the check;
+/// Mutation: check another standard than the project's, or drop the check;
 /// this test fails on a cl older than 19.52 (as on CI).
 #[test]
-fn an_edition_the_compiler_lacks_is_a_problem() {
+fn a_standard_the_compiler_lacks_is_a_problem() {
     use cuno_core::CunoError;
-    use cuno_toolchain::flags::{Edition, check_edition};
+    use cuno_toolchain::flags::{Standard, check_standard};
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
     let msvc = selected("msvc");
     let healthy = healthy(&msvc, "--compiler");
-    let (code, expected) = match check_edition(msvc.kind, msvc.version, Edition::Cxx23) {
+    let (code, expected) = match check_standard(msvc.kind, msvc.version, Standard::Cxx23) {
         Ok(()) => (0, healthy),
         Err(error) => {
             // After the Selected line and the executable's line.
@@ -803,13 +803,13 @@ fn a_configured_tool_that_does_not_run_is_a_problem() {
         .assert(1, "", &expected);
 }
 
-/// The standard library checks compile as the project's C++ edition: a
+/// The standard library checks compile as the project's C++ standard: a
 /// `src/yvals_core.h` that fails naming the `__cplusplus` it sees tells
-/// which edition reached them.
+/// which standard reached them.
 ///
-/// Mutation: probe every project as one fixed edition; this test fails.
+/// Mutation: probe every project as one fixed standard; this test fails.
 #[test]
-fn the_checks_use_the_projects_edition() {
+fn the_checks_use_the_projects_standard() {
     if !llvm_tools_here() || require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
     }

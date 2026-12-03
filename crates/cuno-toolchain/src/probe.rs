@@ -21,7 +21,7 @@ pub struct ProbeInputs<'a> {
     /// A directory outside the project to write the probe file in.
     pub scratch: &'a Path,
     /// The compile input for a C++ source: the probe compiles C++, so a C
-    /// package's is made with `Lang::Cxx` and a C++ edition, or a C
+    /// package's is made with `Lang::Cxx` and a C++ standard, or a C
     /// standard switch would be rejected. [`check`] is given the build's and
     /// runs it in check mode, [`check_tidy`] compile_commands.json's and
     /// runs it compiled, as that file plans it; each sets the mode itself,
@@ -182,7 +182,7 @@ mod tests {
     use crate::Output;
     use crate::compiler::CompilerKind;
     use crate::flags::{
-        BuildSettings, Edition, Lang, OptLevel, ProfileSettings, Runtime, TARGET_SWITCH, Warnings,
+        BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, TARGET_SWITCH, Warnings,
     };
     use crate::msvc::MsvcToolset;
     use crate::select::Source;
@@ -311,7 +311,7 @@ mod tests {
         CompileInput {
             kind,
             lang: Lang::Cxx,
-            edition: Edition::Cxx20,
+            standard: Standard::Cxx20,
             build: &settings.0,
             profile: &settings.1,
             include_dirs: &[],
@@ -567,7 +567,7 @@ mod tests {
 
     /// With MSVC selected, clang-tidy reads the build's command as
     /// clang-cl's, so a standard switch clang-cl does not know is given as
-    /// clang-cl's own: `edition = "c++23"` reaches clang-tidy as C++23
+    /// clang-cl's own: `cxx-std = "c++23"` reaches clang-tidy as C++23
     /// (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
     ///
     /// Mutation: give clang-tidy the command without the clang-cl reading;
@@ -577,7 +577,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let settings = no_rtti();
         let mut compile = input(CompilerKind::Msvc, &settings, Mode::Check);
-        compile.edition = Edition::Cxx23;
+        compile.standard = Standard::Cxx23;
         let run = answers(true, "", "");
         let tidy = LlvmChoice {
             path: "clang-tidy".into(),

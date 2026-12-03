@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use cuno_core::Env;
 use cuno_toolchain::flags::{
-    BuildSettings, CompileInput, Edition, Lang, Mode, OptLevel, ProfileSettings, Runtime, Warnings,
+    BuildSettings, CompileInput, Lang, Mode, OptLevel, ProfileSettings, Runtime, Standard, Warnings,
 };
 use cuno_toolchain::llvm::{ExplicitPaths, find_llvm_tools};
 use cuno_toolchain::msvc::{self, SystemRegistry};
@@ -89,7 +89,7 @@ fn probe(
     let input = CompileInput {
         kind: selected.kind,
         lang: Lang::Cxx,
-        edition: Edition::Cxx20,
+        standard: Standard::Cxx20,
         build: &build,
         profile: &profile,
         include_dirs: &[],

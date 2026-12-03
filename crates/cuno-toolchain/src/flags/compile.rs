@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::{BuildSettings, Edition, Lang, OptLevel, ProfileSettings, Runtime, Warnings};
+use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
 use crate::{ToolchainError, Version};
 
@@ -36,9 +36,9 @@ pub struct CompileInput<'a> {
     /// This source's language, from its extension (`docs/en/specs/project-layout.md`,
     /// "Target files").
     pub lang: Lang,
-    /// The standard for this source: the package's edition when `lang` is the
+    /// The standard for this source: the package's standard when `lang` is the
     /// package's language, otherwise that language's default.
-    pub edition: Edition,
+    pub standard: Standard,
     /// The resolved build settings.
     pub build: &'a BuildSettings,
     /// The resolved profile.
@@ -81,7 +81,7 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         out.push(&["/Zc:__cplusplus"]);
     }
 
-    out.push(&[standard(input.kind, input.edition)]);
+    out.push(&[std_flag(input.kind, input.standard)]);
 
     out.push(match (build.warnings, input.kind) {
         (Warnings::Default, _) => &[][..],
@@ -258,72 +258,72 @@ pub fn dependency_args(kind: CompilerKind, file: &Path) -> Vec<OsString> {
 /// `/std:c++latest` is already C++26 on current cl and clang-cl, and
 /// clang-cl ignores `/std:c++23` and `/std:c23`, so it gets clang's own
 /// through `/clang:`. C23 is `c2x`, which Clang 17 also accepts.
-pub(super) fn standard(kind: CompilerKind, edition: Edition) -> &'static str {
-    match (kind, edition) {
-        (CompilerKind::Clang | CompilerKind::Gcc, Edition::Cxx17) => "-std=c++17",
-        (CompilerKind::Clang | CompilerKind::Gcc, Edition::Cxx20) => "-std=c++20",
-        (CompilerKind::Clang | CompilerKind::Gcc, Edition::Cxx23) => "-std=c++23",
-        (CompilerKind::Clang | CompilerKind::Gcc, Edition::C11) => "-std=c11",
-        (CompilerKind::Clang | CompilerKind::Gcc, Edition::C17) => "-std=c17",
-        (CompilerKind::Clang | CompilerKind::Gcc, Edition::C23) => "-std=c2x",
-        (CompilerKind::ClangCl, Edition::Cxx23) => "/clang:-std=c++23",
-        (CompilerKind::ClangCl, Edition::C23) => "/clang:-std=c2x",
-        (CompilerKind::Msvc, Edition::Cxx23) => "/std:c++23",
-        (CompilerKind::Msvc, Edition::C23) => "/std:clatest",
-        (CompilerKind::Msvc | CompilerKind::ClangCl, Edition::Cxx17) => "/std:c++17",
-        (CompilerKind::Msvc | CompilerKind::ClangCl, Edition::Cxx20) => "/std:c++20",
-        (CompilerKind::Msvc | CompilerKind::ClangCl, Edition::C11) => "/std:c11",
-        (CompilerKind::Msvc | CompilerKind::ClangCl, Edition::C17) => "/std:c17",
+pub(super) fn std_flag(kind: CompilerKind, standard: Standard) -> &'static str {
+    match (kind, standard) {
+        (CompilerKind::Clang | CompilerKind::Gcc, Standard::Cxx17) => "-std=c++17",
+        (CompilerKind::Clang | CompilerKind::Gcc, Standard::Cxx20) => "-std=c++20",
+        (CompilerKind::Clang | CompilerKind::Gcc, Standard::Cxx23) => "-std=c++23",
+        (CompilerKind::Clang | CompilerKind::Gcc, Standard::C11) => "-std=c11",
+        (CompilerKind::Clang | CompilerKind::Gcc, Standard::C17) => "-std=c17",
+        (CompilerKind::Clang | CompilerKind::Gcc, Standard::C23) => "-std=c2x",
+        (CompilerKind::ClangCl, Standard::Cxx23) => "/clang:-std=c++23",
+        (CompilerKind::ClangCl, Standard::C23) => "/clang:-std=c2x",
+        (CompilerKind::Msvc, Standard::Cxx23) => "/std:c++23",
+        (CompilerKind::Msvc, Standard::C23) => "/std:clatest",
+        (CompilerKind::Msvc | CompilerKind::ClangCl, Standard::Cxx17) => "/std:c++17",
+        (CompilerKind::Msvc | CompilerKind::ClangCl, Standard::Cxx20) => "/std:c++20",
+        (CompilerKind::Msvc | CompilerKind::ClangCl, Standard::C11) => "/std:c11",
+        (CompilerKind::Msvc | CompilerKind::ClangCl, Standard::C17) => "/std:c17",
     }
 }
 
-/// Whether `kind` at `version` accepts `edition`. cl only warns about a
+/// Whether `kind` at `version` accepts `standard`. cl only warns about a
 /// `/std` it does not know and compiles with the old standard, so this is
 /// decided from its version (`docs/en/specs/toolchain.md`, "Language
 /// standards"): `/std:c++23` from cl 19.52, the oldest checked, and
 /// `/std:clatest` from 19.37 (Visual Studio 2022 17.7). Every Clang cuno
-/// supports accepts every edition; GCC accepts `-std=c++23` from 11, and
+/// supports accepts every standard; GCC accepts `-std=c++23` from 11, and
 /// refuses it before, which this says in cuno's words.
-pub fn check_edition(
+pub fn check_standard(
     kind: CompilerKind,
     version: Version,
-    edition: Edition,
+    standard: Standard,
 ) -> Result<(), ToolchainError> {
     let needed = match kind {
         // cl ignores a `/std` it does not know, so its version decides.
-        CompilerKind::Msvc => match edition {
-            Edition::Cxx23 => Version {
+        CompilerKind::Msvc => match standard {
+            Standard::Cxx23 => Version {
                 major: 19,
                 minor: 52,
                 patch: 0,
             },
-            Edition::C23 => Version {
+            Standard::C23 => Version {
                 major: 19,
                 minor: 37,
                 patch: 0,
             },
             _ => return Ok(()),
         },
-        CompilerKind::Gcc => match edition {
-            Edition::Cxx23 => Version {
+        CompilerKind::Gcc => match standard {
+            Standard::Cxx23 => Version {
                 major: 11,
                 minor: 0,
                 patch: 0,
             },
             _ => return Ok(()),
         },
-        // Every supported Clang accepts every edition (as `c2x` for C23).
+        // Every supported Clang accepts every standard (as `c2x` for C23).
         CompilerKind::Clang | CompilerKind::ClangCl => return Ok(()),
     };
 
     if version >= needed {
         return Ok(());
     }
-    Err(ToolchainError::EditionNotSupported {
+    Err(ToolchainError::StandardNotSupported {
         compiler: kind.name(),
         version,
-        key: edition.lang().standard_key(),
-        edition: edition.as_str(),
+        key: standard.lang().standard_key(),
+        standard: standard.as_str(),
         needed,
     })
 }
@@ -397,7 +397,7 @@ mod tests {
     /// The settings of one case, which a row changes from the defaults.
     struct Case {
         lang: Lang,
-        edition: Edition,
+        standard: Standard,
         build: BuildSettings,
         profile: ProfileSettings,
         include_dirs: Vec<PathBuf>,
@@ -408,7 +408,7 @@ mod tests {
         fn new() -> Case {
             Case {
                 lang: Lang::Cxx,
-                edition: Edition::Cxx20,
+                standard: Standard::Cxx20,
                 build: build(),
                 profile: profile(),
                 include_dirs: vec![],
@@ -420,7 +420,7 @@ mod tests {
             let input = CompileInput {
                 kind,
                 lang: self.lang,
-                edition: self.edition,
+                standard: self.standard,
                 build: &self.build,
                 profile: &self.profile,
                 include_dirs: &self.include_dirs,
@@ -483,7 +483,7 @@ mod tests {
     fn c_case() -> Case {
         let mut case = Case::new();
         case.lang = Lang::C;
-        case.edition = Edition::C17;
+        case.standard = Standard::C17;
         case
     }
 
@@ -532,7 +532,7 @@ mod tests {
         let rows: Vec<Row> = vec![
             (
                 "c++17",
-                |c| c.edition = Edition::Cxx17,
+                |c| c.standard = Standard::Cxx17,
                 [
                     (&["/std:c++20"], &["/std:c++17"]),
                     (&["/std:c++20"], &["/std:c++17"]),
@@ -542,7 +542,7 @@ mod tests {
             ),
             (
                 "c++23",
-                |c| c.edition = Edition::Cxx23,
+                |c| c.standard = Standard::Cxx23,
                 [
                     (&["/std:c++20"], &["/std:c++23"]),
                     (&["/std:c++20"], &["/clang:-std=c++23"]),
@@ -731,25 +731,25 @@ mod tests {
         }
     }
 
-    /// Mutation: give a C source a C++-only flag, or map a C edition wrongly;
+    /// Mutation: give a C source a C++-only flag, or map a C standard wrongly;
     /// this test fails.
     #[test]
     fn c_sources_get_the_c_standard_and_no_cxx_only_flag() {
-        for (edition, msvc, clang) in [
-            (Edition::C11, "/std:c11", "-std=c11"),
-            (Edition::C17, "/std:c17", "-std=c17"),
-            (Edition::C23, "/std:clatest", "-std=c2x"),
+        for (standard, msvc, clang) in [
+            (Standard::C11, "/std:c11", "-std=c11"),
+            (Standard::C17, "/std:c17", "-std=c17"),
+            (Standard::C23, "/std:clatest", "-std=c2x"),
         ] {
             let mut case = Case::new();
             case.lang = Lang::C;
-            case.edition = edition;
+            case.standard = standard;
             case.build.exceptions = false;
             case.build.rtti = false;
             for kind in DRIVERS {
                 let flags = case.flags(kind);
-                let expected = match (kind, edition) {
+                let expected = match (kind, standard) {
                     (CompilerKind::Clang | CompilerKind::Gcc, _) => clang,
-                    (CompilerKind::ClangCl, Edition::C23) => "/clang:-std=c2x",
+                    (CompilerKind::ClangCl, Standard::C23) => "/clang:-std=c2x",
                     _ => msvc,
                 };
                 assert!(flags.iter().any(|f| f == expected), "{kind:?} {flags:?}");
@@ -767,7 +767,7 @@ mod tests {
                 ] {
                     assert!(
                         !flags.iter().any(|f| f == cxx_only),
-                        "{kind:?} {edition:?} {flags:?}"
+                        "{kind:?} {standard:?} {flags:?}"
                     );
                 }
             }
@@ -851,10 +851,10 @@ mod tests {
             let input = CompileInput {
                 kind,
                 lang,
-                edition: if lang == Lang::C {
-                    Edition::C17
+                standard: if lang == Lang::C {
+                    Standard::C17
                 } else {
-                    Edition::Cxx20
+                    Standard::Cxx20
                 },
                 build: &case.build,
                 profile: &case.profile,
@@ -981,7 +981,7 @@ mod tests {
             let input = CompileInput {
                 kind,
                 lang: Lang::Cxx,
-                edition: Edition::Cxx20,
+                standard: Standard::Cxx20,
                 build: &case.build,
                 profile: &case.profile,
                 include_dirs: &[],
@@ -997,7 +997,7 @@ mod tests {
     /// is new enough, hold Clang to a version, let a GCC before 11 take
     /// `c++23`, or hold GCC 10 to C23; this test fails.
     #[test]
-    fn an_edition_cl_does_not_know_is_an_error() {
+    fn an_standard_cl_does_not_know_is_an_error() {
         let v = |minor| Version {
             major: 19,
             minor,
@@ -1008,9 +1008,9 @@ mod tests {
             minor: 0,
             patch: 0,
         };
-        assert!(check_edition(CompilerKind::Msvc, v(52), Edition::Cxx23).is_ok());
-        assert!(check_edition(CompilerKind::Msvc, v(37), Edition::C23).is_ok());
-        let err = check_edition(CompilerKind::Msvc, v(51), Edition::Cxx23).unwrap_err();
+        assert!(check_standard(CompilerKind::Msvc, v(52), Standard::Cxx23).is_ok());
+        assert!(check_standard(CompilerKind::Msvc, v(37), Standard::C23).is_ok());
+        let err = check_standard(CompilerKind::Msvc, v(51), Standard::Cxx23).unwrap_err();
         assert_eq!(
             err.to_string(),
             "msvc 19.51.0 does not support cxx-std = \"c++23\""
@@ -1019,13 +1019,13 @@ mod tests {
             cuno_core::CunoError::help(&err).as_deref(),
             Some("use msvc 19.52.0 or newer, or choose another standard or compiler")
         );
-        assert!(check_edition(CompilerKind::Msvc, v(36), Edition::C23).is_err());
-        assert!(check_edition(CompilerKind::Msvc, v(29), Edition::Cxx20).is_ok());
+        assert!(check_standard(CompilerKind::Msvc, v(36), Standard::C23).is_err());
+        assert!(check_standard(CompilerKind::Msvc, v(29), Standard::Cxx20).is_ok());
         for kind in [CompilerKind::Clang, CompilerKind::ClangCl] {
-            for edition in [Edition::Cxx23, Edition::C23] {
+            for standard in [Standard::Cxx23, Standard::C23] {
                 assert!(
-                    check_edition(kind, old, edition).is_ok(),
-                    "{kind:?} {edition:?}"
+                    check_standard(kind, old, standard).is_ok(),
+                    "{kind:?} {standard:?}"
                 );
             }
         }
@@ -1034,13 +1034,13 @@ mod tests {
             minor: 0,
             patch: 0,
         };
-        assert!(check_edition(CompilerKind::Gcc, gcc(11), Edition::Cxx23).is_ok());
-        let err = check_edition(CompilerKind::Gcc, gcc(10), Edition::Cxx23).unwrap_err();
+        assert!(check_standard(CompilerKind::Gcc, gcc(11), Standard::Cxx23).is_ok());
+        let err = check_standard(CompilerKind::Gcc, gcc(10), Standard::Cxx23).unwrap_err();
         assert_eq!(
             err.to_string(),
             "gcc 10.0.0 does not support cxx-std = \"c++23\""
         );
-        assert!(check_edition(CompilerKind::Gcc, gcc(10), Edition::C23).is_ok());
+        assert!(check_standard(CompilerKind::Gcc, gcc(10), Standard::C23).is_ok());
     }
 
     /// Each driver is asked for its header dependencies in its own way, the
