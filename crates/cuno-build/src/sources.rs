@@ -473,9 +473,26 @@ pub fn classify(
             Some(Source { path, lang })
         })
         .collect::<Vec<_>>();
+    Ok(Sources {
+        bins,
+        body,
+        integration_tests,
+        test_helpers,
+        warnings,
+    })
+}
+
+/// Refuses a library body its kind cannot use: any source in a
+/// header-only library, none in a static or shared one (`project-layout.md`,
+/// "Libraries"). `body` is the classified body with what the package's
+/// rules generate added, which is why [`classify`] does not ask this itself
+/// (`build.md`, "Custom rules", "What is done with the files made").
+pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(), BuildError> {
+    let root = paths::lexical(root);
     // Nothing of the body would reach a package that depends on a library
-    // of headers alone (`project-layout.md`, "Libraries"). The body is in
-    // path order, so the first is the first by path.
+    // of headers alone (`project-layout.md`, "Libraries"). The classified
+    // body is in path order and comes first, so the first is the first by
+    // path of the package's own, or else the first a rule made.
     if let Some(lib) = &manifest.lib
         && lib.kind == LibKind::HeaderOnly
         && let Some(first) = body.first()
@@ -495,13 +512,7 @@ pub fn classify(
             kind: lib.kind.as_str(),
         });
     }
-    Ok(Sources {
-        bins,
-        body,
-        integration_tests,
-        test_helpers,
-        warnings,
-    })
+    Ok(())
 }
 
 /// A test executable: the package's in-source tests, or one source
@@ -1207,7 +1218,7 @@ path = \"tools/b.cpp\"
                 &cuno_manifest::OutputDir::for_tests(root.join("target")),
                 HostOs::Windows,
             )
-            .map(|s| s.body.len())
+            .and_then(|s| check_body(&root, &m, &s.body).map(|()| s.body.len()))
             .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e)))
         };
         assert_eq!(classified("[lib]\n", &["src/util.cpp"]), Ok(1));

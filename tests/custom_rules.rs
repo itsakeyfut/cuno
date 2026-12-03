@@ -566,53 +566,131 @@ fn a_dependency_with_rules_is_refused() {
     }
 }
 
-/// Two rules that turn `gen/*.hin` into headers and `gen/*.cin` into C++
-/// sources, and a `main.cpp` that calls what the generated source defines.
+/// Rules that turn `gen/*.hin` into headers, `gen/*.cin` into C++
+/// sources, and `gen/*.two` into a C++ source and, as its second output, a
+/// C source; a `main.cpp` that prints what the generated sources define.
 fn generating_project() -> Project {
     project(
         "[[build.rule]]\ninputs = [\"gen/*.hin\"]\n\
          command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n\
          [[build.rule]]\ninputs = [\"gen/*.cin\"]\n\
-         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.cpp\"]\n",
-        "#include <cstdio>\n#include \"answer.h\"\nint main() { std::printf(\"%d\\n\", answer()); }\n",
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.cpp\"]\n\
+         [[build.rule]]\ninputs = [\"gen/*.two\"]\n\
+         command = [\"tools/tool.exe\", \"two\", \"{in}\", \"{gendir}/{stem}_a.cpp\", \"{gendir}/{stem}_b.c\"]\n\
+         outputs = [\"{stem}_a.cpp\", \"{stem}_b.c\"]\n",
+        "#include <cstdio>\n#include \"answer.h\"\n\
+         int main() { std::printf(\"%d %d %d\\n\", answer(), from_cpp(), from_c()); }\n",
     )
-    .file("gen/answer.hin", "#pragma once\nint answer();\n")
+    .file(
+        "gen/answer.hin",
+        "#pragma once\nint answer();\nint from_cpp();\nextern \"C\" int from_c();\n",
+    )
     .file(
         "gen/answer.cin",
         "#include \"answer.h\"\nint answer() { return 42; }\n",
     )
+    // One input both outputs are copied from: each defines the function its
+    // own language sees, and the other's guard leaves the rest out.
+    .file(
+        "gen/both.two",
+        "#ifdef __cplusplus\nint from_cpp() { return 1; }\n#else\nint from_c(void) { return 2; }\n#endif\n",
+    )
 }
 
-/// A C++ source a rule makes is compiled with the package's body and
-/// linked into its program, also when the output directory is outside the
-/// project, where its object is named from the generated-files directory.
+/// The C++ and C sources rules make, a rule's second output's included,
+/// are compiled with the package's body and linked into its program, in
+/// every profile, by `cuno check`, and into its tests; also when the output
+/// directory is outside the project, where their objects are named from
+/// the generated-files directory.
 ///
-/// Mutation: leave generated sources out of the body, or name their
-/// objects from the project root alone; this test fails.
+/// Mutation: leave generated sources out of the body, out of a release
+/// build or a check, or leave out a rule's second output or a C one; this
+/// test fails.
 #[test]
 fn a_generated_source_is_compiled_with_the_package() {
     let Some(name) = compiler() else { return };
-    let p = generating_project();
-    let run = p.cuno(&["-q", "run", "--compiler", name]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(run.stdout.trim(), "42");
+    let p = generating_project().file(
+        "tests/t.cpp",
+        "#include <cuno/test.h>\n#include \"answer.h\"\ncuno_test(gen) { cuno_check_eq(answer(), 42); }\n",
+    );
+    for profile in [&[][..], &["--release"][..]] {
+        let mut args = vec!["-q", "run", "--compiler", name];
+        args.extend(profile);
+        let run = p.cuno(&args);
+        assert_eq!(run.code, Some(0), "{profile:?}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42 1 2", "{profile:?}");
+    }
+    for command in ["check", "test"] {
+        let run = p.cuno(&[command, "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+    }
+    // A check compiles each source once, so a missing one is a missing line.
+    let run = p.cuno(&["check", "-v", "--compiler", name]);
+    for source in ["answer.cpp", "both_a.cpp", "both_b.c"] {
+        assert!(run.stderr.contains(source), "{source}: {}", run.stderr);
+    }
 
     let elsewhere = p.path().parent().unwrap().join("elsewhere");
     let elsewhere = elsewhere.to_string_lossy().into_owned();
     let run = p.cuno(&["-q", "run", "--compiler", name, "--target-dir", &elsewhere]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(run.stdout.trim(), "42");
+    assert_eq!(run.stdout.trim(), "42 1 2");
+}
+
+/// The library body checks count what rules make: a static library whose
+/// only source is generated builds, and a header-only library whose rule
+/// makes a source is refused, naming it, with exit code 3, by a build and
+/// by lint's compile_commands.json alike.
+///
+/// Mutation: check the body before generated sources are added; this test
+/// fails.
+#[test]
+fn a_library_body_counts_what_rules_make() {
+    let Some(name) = compiler() else { return };
+    let rule = "[[build.rule]]\ninputs = [\"gen/*.cin\"]\n\
+                command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.cpp\"]\n";
+    let library = |kind: &str| {
+        let p = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!(
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\nkind = \"{kind}\"\n{rule}"
+                ),
+            )
+            .file("include/app/app.h", "int answer();\n")
+            .file("gen/answer.cin", "int answer() { return 42; }\n");
+        let tools = p.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join("tool.exe"), tool()).unwrap();
+        p
+    };
+    let p = library("static");
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(p.path().join("target/debug/lib/app.lib").is_file());
+
+    let p = library("header-only");
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("target/debug/gen/app/answer.cpp is a source of the package body"),
+        "{}",
+        run.stderr
+    );
 }
 
 /// `cuno lint` runs the rules first, on a project never built, so a source
 /// that includes what they make is analysed; compile_commands.json
-/// describes the generated source and the generated-files directory, and
-/// lint does not analyse the generated source, which is not the package's
-/// code.
+/// describes the generated source, and the generated-files directory right
+/// after `src/` as the build has it; lint does not analyse the generated
+/// source, which is not the package's code. A rule no longer made is
+/// removed before the rules run, as a build removes it.
 ///
 /// Mutation: run no rules in lint; leave the generated source or the
-/// generated-files directory out of compile_commands.json; or analyse the
-/// generated source; this test fails.
+/// generated-files directory out of compile_commands.json, or put the
+/// directory anywhere but after `src/`; analyse the generated source; or
+/// leave an output no rule makes; this test fails.
 #[test]
 fn lint_runs_the_rules_and_leaves_what_they_make_alone() {
     if require_llvm_tool("clang-tidy").is_none() {
@@ -623,9 +701,120 @@ fn lint_runs_the_rules_and_leaves_what_they_make_alone() {
     let run = p.cuno(&["lint", "--compiler", name]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(run.stderr.contains("Linted 1 file"), "{}", run.stderr);
-    let commands = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
-    assert!(commands.contains("answer.cpp"), "{commands}");
-    // An argument that ends at the directory is the include path; the
-    // generated source's own path goes on past it. JSON doubles each `\`.
-    assert!(commands.contains(r#"\\gen\\app""#), "{commands}");
+
+    let text = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    let commands: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let entries = commands.as_array().unwrap();
+    let files: Vec<&str> = entries
+        .iter()
+        .map(|e| e["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().any(|f| f.ends_with(r"gen\app\answer.cpp")),
+        "{files:?}"
+    );
+    // Each entry's include directories, as `/I` (cl) or `-I` (clang) has them.
+    let src = p.path().join("src");
+    let gen_dir = gen_dir(&p);
+    for entry in entries {
+        let dirs: Vec<PathBuf> = entry["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| {
+                let a = a.as_str()?;
+                a.strip_prefix("/I")
+                    .or_else(|| a.strip_prefix("-I"))
+                    .map(PathBuf::from)
+            })
+            .collect();
+        assert_eq!(dirs[..2], [src.clone(), gen_dir.clone()], "{entry}");
+    }
+
+    // The header rule's output renamed: the old header goes.
+    let manifest = p.path().join("Cuno.toml");
+    let toml = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, toml.replacen("{stem}.h\"", "{stem}.hh\"", 1)).unwrap();
+    let run = p.cuno(&["lint", "--compiler", name]);
+    assert!(!gen_dir.join("answer.h").exists(), "{}", run.stderr);
+    assert!(gen_dir.join("answer.hh").is_file(), "{}", run.stderr);
+}
+
+/// A rule that fails stops `cuno lint` with exit code 1 and its output
+/// shown, before anything is analysed; compile_commands.json is written
+/// all the same, as a build writes it (`build.md`, "Output").
+///
+/// Mutation: go on past a failed rule; drop its output; or write
+/// compile_commands.json only after the rules ran; this test fails.
+#[test]
+fn a_rule_that_fails_stops_lint_after_compile_commands_is_written() {
+    if require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let Some(name) = compiler() else { return };
+    let p = project(
+        "[[build.rule]]\ninputs = [\"gen/*.hin\"]\n\
+         command = [\"tools/tool.exe\", \"fail\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+        MAIN,
+    )
+    .file("gen/a.hin", "");
+    let run = p.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(run.stderr.contains("boom"), "{}", run.stderr);
+    assert!(!run.stderr.contains("Linted"), "{}", run.stderr);
+    assert!(p.path().join("compile_commands.json").is_file());
+}
+
+/// A dependency's rules stop `cuno lint` as they stop a build, with exit
+/// code 3, naming it, before anything runs.
+///
+/// Mutation: plan lint's rules or compile_commands.json without looking at
+/// the dependencies' rules; this test fails.
+#[test]
+fn a_dependency_with_rules_stops_lint() {
+    if require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let Some(name) = compiler() else { return };
+    let p = project("[dependencies]\nlib = { path = \"lib\" }\n", MAIN)
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n\
+             [[build.rule]]\ninputs = [\"*.txt\"]\ncommand = [\"x\", \"{in}\"]\noutputs = [\"{stem}.y\"]\n",
+        )
+        .file("lib/src/lib.cpp", "int lib() { return 1; }\n")
+        .file("lib/include/lib.h", "int lib();\n")
+        .file("lib/a.txt", "a");
+    let run = p.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the dependency `lib` has custom rules"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A build of another profile goes on when the dev build's rules cannot be
+/// planned, which only compile_commands.json needs, and says why the file
+/// was not written.
+///
+/// Mutation: say nothing when the dev rules cannot be planned; this test
+/// fails.
+#[test]
+fn a_dev_rule_that_cannot_be_planned_only_warns_in_another_profile() {
+    let Some(name) = compiler() else { return };
+    let p = project(
+        "[[profile.dev.build.rule]]\ninputs = [\"none/*.x\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+        MAIN,
+    );
+    let run = p.cuno(&["build", "--release", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("warning: could not write compile_commands.json")
+            && run.stderr.contains("matches no file"),
+        "{}",
+        run.stderr
+    );
 }

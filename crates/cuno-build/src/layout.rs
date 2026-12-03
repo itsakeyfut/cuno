@@ -259,7 +259,11 @@ impl Layout {
         };
         // A source a custom rule made sits in the package's generated-files
         // directory, which may be outside the project; its object is named
-        // from there, under `gen` (`build.md`, "Custom rules").
+        // from there, under `gen` (`build.md`, "Custom rules"). Asked
+        // before the project root, which holds the default output directory:
+        // asked after, the object would be named `target/<profile>/gen/...`.
+        // No source of the package's own is named `gen/...`, since its
+        // places are `src/` and `tests/`.
         let generated = |dir: &Path| {
             paths::relative(dir, &self.gen_dir(package), case).map(|r| Path::new("gen").join(r))
         };
@@ -504,6 +508,29 @@ mod tests {
         );
         let outside = std::panic::catch_unwind(|| dev.object("app", Path::new("D:/q/a.cpp")));
         assert!(outside.is_err());
+    }
+
+    /// A source a rule made is named from the generated-files directory,
+    /// under `gen`, whether the output directory is in the project or not.
+    ///
+    /// Mutation: ask the project root first, or name it from the root
+    /// alone; this test fails.
+    #[test]
+    fn a_generated_source_is_named_from_the_generated_files_directory() {
+        for target in ["C:/p/target", "D:/elsewhere"] {
+            let dev = Layout::new(
+                &cuno_manifest::OutputDir::for_tests(Path::new(target)),
+                Profile::Dev,
+                Path::new("C:/p"),
+                HostOs::Windows,
+            );
+            let source = dev.gen_dir("app").join("sub/a.cpp");
+            assert_eq!(
+                dev.object("app", &source),
+                Path::new(target).join("debug/obj/app/gen/sub/a.cpp.obj"),
+                "{target}"
+            );
+        }
     }
 
     /// A target directory written with `..` is resolved, so the executable

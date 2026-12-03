@@ -42,6 +42,10 @@ pub fn write_compile_commands(
     let sources = sources::classify(package.root(), &package.manifest, target_dir, host)?;
     refuse_dependency_rules(package, host, Profile::Dev)?;
     let generated = dev_rules(package, target_dir, host, tool.env)?;
+    let body: Vec<_> = (sources.body.iter().cloned())
+        .chain(crate::rules::generated_sources(&generated.0))
+        .collect();
+    sources::check_body(package.root(), &package.manifest, &body)?;
     Ok(compile_commands(
         package, target_dir, host, tool, bundled, &sources, &generated,
     ))
@@ -102,7 +106,9 @@ fn refuse_dependency_rules(
 /// Runs the package's dev rules that are not up to date, as a build would,
 /// printing what they print to `shell`: `cuno lint` analyses sources that
 /// may include what they make (`build.md`, "Custom rules", "Commands that
-/// run rules").
+/// run rules"). It refuses a dependency's rules and removes what no rule
+/// makes any more, as a build does; a rule that fails is
+/// [`BuildError::Failed`], its output already printed.
 pub fn run_rules(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
@@ -118,6 +124,8 @@ pub fn run_rules(
     if steps.is_empty() {
         return Ok(());
     }
+    // The rules write into the output directory, so it is marked cuno's as a
+    // build marks it; one it cannot mark is only one `cuno clean` refuses.
     let _ = layout::claim(target_dir);
     let records = Records::new(
         tool.identity.iter().map(OsString::as_os_str),
@@ -152,6 +160,16 @@ pub fn run_rules(
     })
 }
 
+/// Puts the generated-files directory on a package's include path second,
+/// after `src/`, which `input` puts first for a package (`build.md`,
+/// "Compiling"): the build and compile_commands.json both call this, so a
+/// header an editor finds is the one compiled. A source in `src/` that
+/// includes a name found in both gets `src/`'s.
+fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
+    let at = include_dirs.len().min(1);
+    include_dirs.insert(at, gen_dir.to_path_buf());
+}
+
 /// compile_commands.json from sources already classified, with the same
 /// settings whatever is built (`editor_settings`); the sources it describes.
 fn compile_commands(
@@ -170,9 +188,7 @@ fn compile_commands(
     let for_editors = |lang, _: Purpose| {
         let mut settings = editor_settings(Some(package), tool.selected.kind, lang, host, bundled);
         if !rule_steps.is_empty() {
-            // After `src/`, as the build has it.
-            let at = settings.include_dirs.len().min(1);
-            settings.include_dirs.insert(at, gen_dir.clone());
+            include_generated(&mut settings.include_dirs, gen_dir);
         }
         settings
     };
@@ -216,8 +232,9 @@ fn compile_commands(
                 continue;
             }
         };
-        // A generated source is described here for editors; lint analyses
-        // only the package's code places, which it is never in.
+        // A generated source is described too; `cuno lint` analyses only
+        // the described sources in the package's code places
+        // (`sources::code_files`), which leave the output directory out.
         if !described.contains(source) {
             described.push(source.clone());
         }
@@ -398,9 +415,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             purpose.mode,
         );
         if !rules.is_empty() {
-            // After `src/`, which is cuno's own first.
-            let at = settings.include_dirs.len().min(1);
-            settings.include_dirs.insert(at, gen_dir.clone());
+            include_generated(&mut settings.include_dirs, &gen_dir);
         }
         settings
     };
@@ -531,6 +546,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     with_generated
         .body
         .extend(crate::rules::generated_sources(&rule_steps));
+    sources::check_body(root, &request.package.manifest, &with_generated.body)?;
     let rules_start = graph.steps.len();
     graph.steps.extend(rule_steps);
     let rule_indices: Vec<usize> = (rules_start..graph.steps.len()).collect();
@@ -676,6 +692,8 @@ fn plan_dependency(
         request.target_dir,
         request.host,
     )?;
+    // A dependency's rules do not run yet, so its body is what it has.
+    sources::check_body(dependency.root(), &dependency.manifest, &sources.body)?;
     // Its executables are not built (`dependencies.md`, "Writing
     // `[dependencies]`").
     sources.bins.clear();
@@ -831,11 +849,11 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             &generated,
         )
     });
-    match written {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => shell.warning(format!("could not write {}: {e}", compdb::FILE)),
-        // The dev build's rules cannot be planned, though this build's can.
-        Err(e) => shell.warning(format!("could not write {}: {e}", compdb::FILE)),
+    // The dev build's rules may fail to plan where this build's did not;
+    // compile_commands.json is the editors', so this build goes on.
+    let written = written.map_err(|e| e.to_string());
+    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
+        shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
 
     // So that `cuno clean` knows the output directory is cuno's; one it

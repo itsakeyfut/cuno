@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob e2bd56da7f87bb57337580b131e011dcf18dba38 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob e65c342c32663d130d517250dae46ceed15e36eb -->
 
 # Build
 
@@ -56,6 +56,7 @@ Include paths that cuno always adds, separately from `include-dirs` in `Cuno.tom
 | Path | Reason |
 |---|---|
 | `src/` | So that headers of the package body can be referenced like `#include "calc.h"` |
+| The rules' generated-files directory (only when the package has rules) | So that headers made by rules can be referenced ([Custom rules](#custom-rules)). It comes after `src/`, so when both have the same name, the one in `src/` is found |
 | `include/` | The public headers of a `[lib]` package (`[lib] public-headers`; [project-layout.md](project-layout.md#libraries)) |
 | Public header directories of dependencies | So that the headers of dependencies (dependencies of dependencies included) can be referenced ([dependencies.md](dependencies.md#building-together-with-dependencies)) |
 | Bundled header location (`<cuno home>/include/<cuno version>/`) | **Always added, even in normal builds**, so that writing `#include <cuno/test.h>` without wrapping it in `#ifdef CUNO_TEST` does not break the normal build |
@@ -91,7 +92,7 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `warnings` `default` / `all` / `pedantic` | None / `/W4` / `/W4 /permissive-` | None / `/W4` / `/W4 -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| Include paths (`src/`, the public header directories of `[lib]`, the public header directories of dependencies ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, the public header directories of dependencies ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -254,6 +255,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
   - Reason: left there, a header that is no longer made would still be found by an include, and the build would pass where it is and fail in a fresh checkout.
 - **What is done with the files made** (decided by extension):
   - A C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`; [project-layout.md](project-layout.md#target-files)) is compiled as a source of the package's body. It goes into `compile_commands.json` too. `cuno fmt` and `cuno lint` do not process it.
+    - It also counts as a source of the body in the checks on a library's body ([project-layout.md](project-layout.md#libraries)). A `static` / `shared` library whose only sources are generated ones can be built, and a rule of a `header-only` library that makes a C/C++ source is an error.
   - The generated-files directory is added to the include path of the package's compiles, and, for a library, of the compiles of the packages that use it.
   - Anything else (`.spv`, say) is only made.
 - **Order**: the package's rule steps finish before any compile of the package. No order is set between rules (one rule's output cannot be another's input: `inputs` never match the output directory).
@@ -287,6 +289,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
   - When the content is the same as last time, the file is not rewritten, so that an editor watching it does not reanalyze after every build.
   - **Content is always fixed**: it contains the commands for "the `dev` profile with `CUNO_TEST` defined". The content does not change regardless of which profile is built. Each compile's output (`output`) names where that test build's object is (see [Output directory](#output-directory)). The normal build's object is compiled without `CUNO_TEST`, so naming it would point at something else. Entry files are not part of a test build ([project-layout.md](project-layout.md)), but they are listed so that editors and clang-tidy can analyse them; their `output` is where the test build's layout would put them (no build makes anything there). Files under `tests/` are listed too. The bundled runtime (`cuno/test_main.c`) is not listed, because it is not the user's source.
     - Reason: editor completion and clang-tidy can analyze in-source test code as well (just as rust-analyzer analyzes test code). If the content changed with every build, the editor's analysis results would fluctuate.
+    - The sources made by rules and the generated-files directory ([Custom rules](#custom-rules)) are also written where the `dev` build makes them. Files are there only after `build` / `run` / `test` / `check` has run in the `dev` profile, or after `cuno lint`. If only another profile such as `--release` has been built, the editor cannot find the generated headers.
+      - Reason: to keep the content fixed regardless of profile. Running the `dev` rules on every build of another profile would let them be found, but it would mean running programs for a profile that is not being built.
   - The header dependency arguments ([Always-on flags](#always-on-flags)) are left out of each compile's command. They make the compiler write a file that cuno uses to decide what changed, and have no bearing on what the source means.
   - It is written to a new file beside it, named after the cuno process (`compile_commands.json.<process id>.partial`), then renamed. Two builds running at once never use the same one. Whatever is already at that name (such as a link a project put there) is removed first; if it cannot be, nothing is written and the warning above is given. Either way, nothing is written through it.
   - If the file cannot be written, cuno prints a warning (`warning: could not write compile_commands.json: <reason>`) and the build continues.
