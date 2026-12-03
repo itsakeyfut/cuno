@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dev-tools.md @ blob 1548cd26e32878a6a34c4e0c2def349e792bf09b -->
+<!-- translated-from: docs/ja/specs/dev-tools.md @ blob 0f1bd645ea7c42fb7a58cf584e043bef55f2bc3f -->
 
 # Development Tools
 
@@ -34,8 +34,8 @@
 | `cuno lint` | C/C++ files in the places where the package's code lives (excluding `[lint] exclude`). Sources are analyzed with their commands from compile_commands.json, and headers through the sources that include them. Test code (with `CUNO_TEST` enabled) is also analyzed |
 
 - Target extensions: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`.
-- `.h` is treated as the language given by `[package] lang` (because pointer placement in the cuno default style differs between C and C++).
-- Formatting uses the style for the language given by `[package] lang` for every file, `.c` and `.cpp` included. A `.c` bundled in a C++ package also gets `int* p`.
+- `.h` is treated as the package's language ([manifest.md](manifest.md#package)) (because pointer placement in the cuno default style differs between C and C++).
+- Formatting uses the style for the package's language for every file, `.c` and `.cpp` included. A `.c` bundled in a C++ package also gets `int* p`.
   - Rationale: `Language: C`, which splits styles per language in `.clang-format`, was added in a newer clang-format, and it cannot be confirmed that the minimum version, 17, reads it. Settling on a form that cannot be split means editor formatting and `cuno fmt` always give the same result.
 - `exclude` patterns (shared by `[fmt]` / `[lint]`) are globs matched against the path from the project root. `*` matches zero or more characters without crossing a directory separator, `**` matches zero or more directories, and `?` matches one character other than a separator. Separators are written as `/`. On Windows, matching is case-insensitive. Examples: `third_party/**`, `src/generated/*.cpp`.
   - A value that cannot be read as a pattern (such as `***`) is an error (exit code 3) that shows the line of the configuration file it is written on.

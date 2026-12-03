@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob b1a8996303e903f7f383bdadef6d705fa581fab5 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob fa371f6713246cb2458c9141e7cbdfa27d1469d6 -->
 
 # Commands
 
@@ -124,7 +124,6 @@ Values of `--color`:
 - On Windows, if `<path>` depends on the drive (`/x`, which starts with `\` or `/` without a drive, or `C:x`, which has no separator after the drive), it is an error (exit code 3) and nothing is created: ``error: the path is `<path>`, which depends on the current drive`` and `help: write an absolute path, or a path relative to the current directory`.
   - Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([manifest.md](manifest.md)).
 - The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++; [manifest.md](manifest.md)).
-- The former options `--lang` / `--edition` are not accepted. Giving one is an error (exit code 2) that points to `--std`: `` error: `--edition` was replaced by `--std` `` (with `` `--lang` `` in place of `` `--edition` `` when `--lang` is given) and `` help: name the standard, which also chooses the language: `--std c17` or `--std c++20` ``. Nothing is created.
 - A valid `--compiler` name is written as it is. Whether that compiler is on this machine is not checked (if it is not found, the first build reports it as a selection error; [toolchain.md](toolchain.md)). An unknown name and `safec` give the same error as the build commands' `--compiler` (exit code 3), and nothing is created.
   - Rationale: the detected compiler is not written when none is given, because `Cuno.toml` is shared by the team and the build would fail for a member who lacks that compiler. A per-machine choice goes in `.cuno/config.toml` or the user-level config.
 - `--lib` creates a library package ([project-layout.md](project-layout.md#libraries)). What it creates is listed in "Files generated with `--lib`" below.
@@ -191,7 +190,7 @@ Values of `--vcs`:
 
 ### `cuno init [path]`
 
-Makes an existing directory (the current directory by default) into a package. The options are those of `cuno new` (`--std`, `--compiler`, `--name`, `--vcs`, `--lib`). The package name rules, the handling of `--std` and `--compiler`, the error for the former options `--lang` / `--edition`, and the rejection of a `[path]` that depends on the drive are also those of `cuno new`.
+Makes an existing directory (the current directory by default) into a package. The options are those of `cuno new` (`--std`, `--compiler`, `--name`, `--vcs`, `--lib`). The package name rules, the handling of `--std` and `--compiler`, and the rejection of a `[path]` that depends on the drive are also those of `cuno new`.
 
 What it writes depends on what the directory holds.
 

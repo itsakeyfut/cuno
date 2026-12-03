@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 1a377166134fc4c9e88523bcf68254795825a029 -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 3ebd20afd949badadc63acb61db54b0d8e64fbdd -->
 
 # Configuration Files
 
@@ -161,9 +161,6 @@ The rules of the standard keys:
 - **The package's language**: C if only `c-std` is written; C++ otherwise (only `cxx-std`, both, or neither). The package's language decides the default entry file (`src/main.c` or `src/main.cpp`), which language `.h` files are treated as ([dev-tools.md](dev-tools.md)), and what `cuno new` creates.
   - Even a package meant to be C becomes a C++ package when it writes both (its default entry file is `src/main.cpp`, and `.h` is C++). To keep it a C package, do not write `cxx-std`.
   - Rationale: the language need not be written in a separate key. Most C packages have only C sources and write only `c-std`.
-- **The former keys** (`lang` / `edition`): replaced by `c-std` / `cxx-std`. A `Cuno.toml` that writes only `lang` and `edition` is still read as before (`lang` is the package's language, `edition` that language's standard), with the warning `` warning: `lang` and `edition` are replaced by `c-std` and `cxx-std`; write `<key> = "<standard>"` `` (the exit code does not change). `<key> = "<standard>"` is the new form of the values written (`c-std = "c23"` for `lang = "c"` and `edition = "c23"`).
-  - Writing both the former keys and the new ones is an error (exit code 3): `` error: [package] has both `lang`/`edition` and `c-std`/`cxx-std` `` and `` help: keep `c-std` / `cxx-std` and remove `lang` and `edition` ``.
-  - The former keys will become an error in a later release.
 
 ### `[toolchain]`
 

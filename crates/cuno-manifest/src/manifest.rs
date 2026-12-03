@@ -74,9 +74,8 @@ pub struct Package {
     pub name: String,
     /// `version`.
     pub version: semver::Version,
-    /// The package's language: C when only `c-std` is written (or, from
-    /// the former keys, `lang = "c"`), else C++ (`docs/en/specs/manifest.md`,
-    /// "`[package]`").
+    /// The package's language: C when only `c-std` is written, else C++
+    /// (`docs/en/specs/manifest.md`, "`[package]`").
     pub lang: Lang,
     /// `c-std`, as written.
     pub c_std: Option<Standard>,
@@ -623,9 +622,6 @@ struct RawPackage {
     c_std: Option<String>,
     #[serde(rename = "cxx-std")]
     cxx_std: Option<String>,
-    // The former keys, read with a warning until #519.
-    lang: Option<String>,
-    edition: Option<String>,
     description: Option<String>,
     license: Option<String>,
 }
@@ -1479,66 +1475,19 @@ impl Check<'_> {
 
     /// The package's language and each language's standard as written
     /// (`docs/en/specs/manifest.md`, "`[package]`"): from `c-std` and
-    /// `cxx-std`, or, until the former keys become an error (#519), from
-    /// `lang` and `edition` with a warning naming what to write instead.
+    /// `cxx-std`.
     fn standards(
-        &mut self,
+        &self,
         raw: &RawPackage,
     ) -> Result<(Lang, Option<Standard>, Option<Standard>), ConfigError> {
         let c_std = self.read_standard("c-std", &raw.c_std, Lang::C)?;
         let cxx_std = self.read_standard("cxx-std", &raw.cxx_std, Lang::Cxx)?;
-        // The warning and the error point at `edition` when it is written.
-        let former = if raw.edition.is_some() {
-            "package.edition"
-        } else if raw.lang.is_some() {
-            "package.lang"
+        let lang = if c_std.is_some() && cxx_std.is_none() {
+            Lang::C
         } else {
-            let lang = if c_std.is_some() && cxx_std.is_none() {
-                Lang::C
-            } else {
-                Lang::Cxx
-            };
-            return Ok((lang, c_std, cxx_std));
+            Lang::Cxx
         };
-        if c_std.is_some() || cxx_std.is_some() {
-            return Err(self.doc.error(
-                former,
-                "[package] has both `lang`/`edition` and `c-std`/`cxx-std`".to_owned(),
-                Some("keep `c-std` / `cxx-std` and remove `lang` and `edition`".to_owned()),
-            ));
-        }
-        let lang = self
-            .choice("package.lang", raw.lang.clone(), Lang::parse, Lang::ALL)?
-            .unwrap_or(Lang::Cxx);
-        let edition = self.choice(
-            "package.edition",
-            raw.edition.clone(),
-            Standard::parse,
-            Standard::ALL,
-        )?;
-        if let Some(edition) = edition
-            && edition.lang() != lang
-        {
-            return Err(self.error(
-                "package.edition",
-                format!(
-                    "`package.edition` \"{}\" in {} is not a {} standard",
-                    edition.as_str(),
-                    self.doc.file.display(),
-                    lang.as_str()
-                ),
-            ));
-        }
-        let message = format!(
-            "`lang` and `edition` are replaced by `c-std` and `cxx-std`; write `{} = \"{}\"`",
-            standard_key(lang),
-            edition.unwrap_or(lang.default_standard()).as_str()
-        );
-        self.warnings.push(self.doc.warning(former, message));
-        Ok(match lang {
-            Lang::C => (lang, edition, None),
-            Lang::Cxx => (lang, None, edition),
-        })
+        Ok((lang, c_std, cxx_std))
     }
 
     /// `key`, the standard of `lang`'s sources, as written: a standard of
@@ -2289,7 +2238,7 @@ indent-width = 2
         assert_eq!((m.fmt, m.lint), (Fmt::default(), Lint::default()));
     }
 
-    /// Mutation: change a default of `[[bin]]` or the edition C gets; this
+    /// Mutation: change a default of `[[bin]]` or the standard C gets; this
     /// test fails.
     #[test]
     fn a_bin_and_a_c_package_get_their_defaults() {
@@ -2327,16 +2276,6 @@ indent-width = 2
                 "`c-std` is the standard of C, and \"c++20\" is one of C++",
             ),
             (
-                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nlang = \"c\"\nc-std = \"c17\"\n",
-                4,
-                "[package] has both `lang`/`edition` and `c-std`/`cxx-std`",
-            ),
-            (
-                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nc-std = \"c17\"\nlang = \"c\"\nedition = \"c11\"\n",
-                6,
-                "[package] has both `lang`/`edition` and `c-std`/`cxx-std`",
-            ),
-            (
                 "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[build]\nrtti = \"yes\"\n",
                 5,
                 "invalid type",
@@ -2371,21 +2310,6 @@ indent-width = 2
                 "[package]\nname = \"a\"\nversion = \"1.0\"\n",
                 3,
                 "not a version",
-            ),
-            (
-                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nlang = \"c\"\nedition = \"c++20\"\n",
-                5,
-                "is not a c standard",
-            ),
-            (
-                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nlang = \"rust\"\n",
-                4,
-                "not one of c, c++",
-            ),
-            (
-                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"c++98\"\n",
-                4,
-                "not one of",
             ),
         ];
         let appended: &[(&str, usize, &str)] = &[
@@ -2814,72 +2738,6 @@ indent-width = 2
             );
             assert!(!m.profile_build.contains_key(&Profile::Dev));
         }
-    }
-
-    /// The former `lang` and `edition` are read as they were, with a
-    /// warning naming what to write instead; written with the new keys,
-    /// they are an error.
-    ///
-    /// Mutation: read the former keys without the warning, name the wrong
-    /// key or standard in it, or accept them beside the new keys; this test
-    /// fails.
-    #[test]
-    fn the_former_keys_are_read_with_a_warning() {
-        let package = |keys: &str| format!("[package]\nname = \"a\"\nversion = \"1.0.0\"\n{keys}");
-        for (keys, lang, standard, write) in [
-            (
-                "lang = \"c\"\nedition = \"c23\"\n",
-                Lang::C,
-                Standard::C23,
-                "c-std = \"c23\"",
-            ),
-            ("lang = \"c\"\n", Lang::C, Standard::C17, "c-std = \"c17\""),
-            (
-                "edition = \"c++17\"\n",
-                Lang::Cxx,
-                Standard::Cxx17,
-                "cxx-std = \"c++17\"",
-            ),
-        ] {
-            let loaded = read(&package(keys)).unwrap();
-            assert_eq!(
-                (
-                    loaded.value.package.lang,
-                    loaded.value.package.standard(lang)
-                ),
-                (lang, standard),
-                "{keys}"
-            );
-            let [warning] = &loaded.warnings[..] else {
-                panic!("{keys}: {:?}", loaded.warnings)
-            };
-            // At `edition` when it is written, the line that changes most.
-            assert_eq!(
-                warning.location.as_ref().map(|l| l.line),
-                Some(if keys.ends_with("edition = \"c23\"\n") {
-                    5
-                } else {
-                    4
-                }),
-                "{keys}"
-            );
-            assert_eq!(
-                warning.message,
-                format!(
-                    "`lang` and `edition` are replaced by `c-std` and `cxx-std`; write `{write}`"
-                ),
-                "{keys}"
-            );
-        }
-        let err = read(&package("edition = \"c++17\"\ncxx-std = \"c++20\"\n")).unwrap_err();
-        assert_eq!(
-            err.message,
-            "[package] has both `lang`/`edition` and `c-std`/`cxx-std`"
-        );
-        assert_eq!(
-            err.help.as_deref(),
-            Some("keep `c-std` / `cxx-std` and remove `lang` and `edition`")
-        );
     }
 
     /// A compiler is asked for the package's language's standard, written

@@ -29,7 +29,8 @@ macro_rules! choices {
 }
 
 choices!(
-    /// `[package] lang`.
+    /// A source's language, and a package's (`docs/en/specs/manifest.md`,
+    /// "`[package]`").
     Lang { /// C.
     C = "c", /// C++.
     Cxx = "c++" }
