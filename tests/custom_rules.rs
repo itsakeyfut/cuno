@@ -4,8 +4,8 @@
 //!
 //! The rules run `tool`, a small C program built once per test run with
 //! cuno itself, then copied into each project as `tools/tool.exe`. It
-//! appends its `<in>` argument, as it received it, to `runs.log` in the
-//! directory it runs in, then by mode:
+//! writes its `<in>` argument, as it received it, to a new file of its own
+//! under `runs/` in the directory it runs in, then by mode:
 //! - `copy <in> <out> [<depfile> <extra>]` copies `<in>` to `<out>`, and
 //!   writes `<out>: <in> <extra>` to `<depfile>` when given;
 //! - `slow` does the same after waiting 1.5 s;
@@ -46,8 +46,15 @@ static int copy(const char *from, const char *to) {
 }
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
-    FILE *log = fopen("runs.log", "a");
-    if (log) { fprintf(log, "%s\n", argv[2]); fclose(log); }
+    /* A file of its own per run, made new: rules run at once, and appends
+       from two processes to one file can lose a line on Windows. */
+    CreateDirectoryA("runs", NULL);
+    for (int i = 0; i < 100000; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "runs/%d.log", i);
+        FILE *log = fopen(name, "wx");
+        if (log) { fprintf(log, "%s\n", argv[2]); fclose(log); break; }
+    }
     if (strcmp(argv[1], "fail") == 0) { fprintf(stderr, "boom\n"); return 1; }
     if (strcmp(argv[1], "skip") == 0) return 0;
     if (strcmp(argv[1], "half") == 0) return copy(argv[2], argv[3]);
@@ -115,10 +122,18 @@ fn build(p: &Project) -> Run {
 /// The `<in>` arguments the tool ran with since the log was last taken,
 /// exactly as it received them, sorted.
 fn runs(p: &Project) -> Vec<String> {
-    let log = p.path().join("runs.log");
-    let text = std::fs::read_to_string(&log).unwrap_or_default();
-    let _ = std::fs::remove_file(&log);
-    let mut runs: Vec<String> = text.lines().map(str::to_owned).collect();
+    let dir = p.path().join("runs");
+    let mut runs = Vec::new();
+    for entry in std::fs::read_dir(&dir).into_iter().flatten() {
+        let path = entry.unwrap().path();
+        runs.extend(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .map(str::to_owned),
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
     runs.sort();
     runs
 }
