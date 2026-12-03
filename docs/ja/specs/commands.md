@@ -122,7 +122,6 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 - Windows で、`<パス>` がドライブに依存する形（ドライブを書かずに `\` や `/` で始まる `/x`、ドライブの後に区切りがない `C:x`）ならエラー（終了コード 3）にし、何も作らない。``error: the path is `<パス>`, which depends on the current drive`` と `help: write an absolute path, or a path relative to the current directory`。
   - 理由: どこに作るかが、そのときのドライブやドライブごとのカレントディレクトリで変わる。`--target-dir` などのパスと同じ扱い（[manifest.md](manifest.md)）。
 - `--std` の規格を、その言語のキー（C なら `c-std`、C++ なら `cxx-std`）として `Cuno.toml` に書く（[manifest.md](manifest.md)）。
-- 以前のオプション `--lang` / `--edition` は使えない。指定するとエラー（終了コード 2）で、`--std` を案内する: `` error: `--edition` was replaced by `--std` ``（`--lang` を指定したときは `` `--edition` `` の代わりに `` `--lang` ``）と `` help: name the standard, which also chooses the language: `--std c17` or `--std c++20` ``。何も作らない。
 - `--compiler` は、名前が正しければそのまま書く。そのコンパイラがこのマシンにあるかは調べない（見つからなければ、最初のビルドが選択のエラーで示す。[toolchain.md](toolchain.md)）。知らない名前と `safec` は、ビルド系コマンドの `--compiler` と同じエラー（終了コード 3）で、何も作らない。
   - 理由: 指定しないときに検出したコンパイラを書かないのは、`Cuno.toml` がチームで共有するファイルで、そのコンパイラのないメンバーのビルドが失敗するため。マシンごとの選択は `.cuno/config.toml` かユーザー単位の設定に書く。
 - `--lib` を付けると、ライブラリのパッケージを作る（[project-layout.md](project-layout.md#ライブラリ)）。作るものは下の「`--lib` で生成するもの」。
@@ -189,7 +188,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 ### `cuno init [パス]`
 
-既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--std`、`--compiler`、`--name`、`--vcs`、`--lib`）。パッケージ名の規則、`--std` と `--compiler` の扱い、以前のオプション `--lang` / `--edition` のエラー、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
+既存のディレクトリ（既定はカレントディレクトリ）をパッケージにする。オプションは `cuno new` と同じ（`--std`、`--compiler`、`--name`、`--vcs`、`--lib`）。パッケージ名の規則、`--std` と `--compiler` の扱い、ドライブに依存する `[パス]` をエラーにすることも `cuno new` と同じ。
 
 ディレクトリの中身で、書くものを決める。
 

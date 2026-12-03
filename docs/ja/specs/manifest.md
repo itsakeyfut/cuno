@@ -159,9 +159,6 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 - **パッケージの言語**: `c-std` だけを書けば C、それ以外（`cxx-std` だけ、両方、どちらもなし）は C++。パッケージの言語は、既定のエントリファイル（`src/main.c` か `src/main.cpp`）、`.h` をどちらの言語として扱うか（[dev-tools.md](dev-tools.md)）、`cuno new` が作るものを決める。
   - C のつもりのパッケージでも、両方を書けば C++ のパッケージになる（既定のエントリファイルは `src/main.cpp`、`.h` は C++）。C のパッケージにする場合は `cxx-std` を書かない。
   - 理由: 言語を別のキーで書かずに済む。C のパッケージの多くは C のソースだけを持ち、`c-std` だけを書く。
-- **以前のキー**（`lang` / `edition`）: `c-std` / `cxx-std` に置き換わった。`lang` と `edition` だけを書いた `Cuno.toml` は今までどおり読み（`lang` がパッケージの言語、`edition` がその言語の規格）、警告 `` warning: `lang` and `edition` are replaced by `c-std` and `cxx-std`; write `<キー> = "<規格>"` `` を出す（終了コードは変えない）。`<キー> = "<規格>"` は、書かれた値に当たる新しい書き方（`lang = "c"` と `edition = "c23"` なら `c-std = "c23"`）。
-  - 以前のキーと新しいキーを両方書いた場合はエラー（終了コード 3）: `` error: [package] has both `lang`/`edition` and `c-std`/`cxx-std` `` と `` help: keep `c-std` / `cxx-std` and remove `lang` and `edition` ``。
-  - 以前のキーは、後のリリースでエラーにする。
 
 ### `[toolchain]`
 

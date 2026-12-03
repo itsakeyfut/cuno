@@ -75,11 +75,6 @@ pub enum NewError {
         /// What was given.
         given: String,
     },
-    /// `--lang` or `--edition`, which `--std` replaced.
-    ReplacedOption {
-        /// The option, as typed (`--lang`).
-        option: &'static str,
-    },
     /// A file or directory that could not be made.
     Write {
         /// The file or directory, in full.
@@ -106,9 +101,6 @@ impl fmt::Display for NewError {
             NewError::UnknownStandard { given } => {
                 write!(f, "`{given}` is not a standard cuno knows")
             }
-            NewError::ReplacedOption { option } => {
-                write!(f, "`{option}` was replaced by `--std`")
-            }
             NewError::Write { path, reason } => {
                 write!(f, "cannot write {}: {reason}", path.display())
             }
@@ -125,8 +117,7 @@ impl CunoError for NewError {
             | NewError::ReservedName { .. }
             | NewError::NotALibraryName { .. }
             | NewError::Exists { .. }
-            | NewError::UnknownStandard { .. }
-            | NewError::ReplacedOption { .. } => ExitClass::Usage,
+            | NewError::UnknownStandard { .. } => ExitClass::Usage,
             NewError::DriveRelative(error) => error.exit_class(),
             NewError::Write { .. } => ExitClass::Setup,
         }
@@ -152,10 +143,6 @@ impl CunoError for NewError {
                     .collect();
                 Some(format!("use one of {}", all.join(", ")))
             }
-            NewError::ReplacedOption { .. } => Some(
-                "name the standard, which also chooses the language: `--std c17` or `--std c++20`"
-                    .to_owned(),
-            ),
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
             NewError::NotALibraryName { .. } => Some("name the package with --name".to_owned()),
             NewError::DriveRelative(error) => error.help(),
@@ -307,22 +294,8 @@ pub fn not_a_library_name(name: &str) -> Option<&'static str> {
 }
 
 /// `--std` as given (`commands.md`, "`cuno new <path>`"): a standard cuno
-/// knows, or the error that names it. `--lang` and `--edition`, given,
-/// are refused before it, pointing at `--std`; with both, `--lang` is the
-/// one named, as `commands.md` words it.
-pub fn standard_option(
-    std: Option<&str>,
-    lang: Option<&str>,
-    edition: Option<&str>,
-) -> Result<Option<Standard>, NewError> {
-    if lang.is_some() {
-        return Err(NewError::ReplacedOption { option: "--lang" });
-    }
-    if edition.is_some() {
-        return Err(NewError::ReplacedOption {
-            option: "--edition",
-        });
-    }
+/// knows, or the error that names it.
+pub fn standard_option(std: Option<&str>) -> Result<Option<Standard>, NewError> {
     std.map(|given| {
         Standard::parse(given).ok_or_else(|| NewError::UnknownStandard {
             given: given.to_owned(),
@@ -963,44 +936,22 @@ version = \"0.1.0\"
 mod tests {
     use super::*;
 
-    /// `--std` is read as a standard cuno knows, or refused naming the
-    /// list; `--lang` and `--edition` are refused pointing at `--std`, all
-    /// as usage errors.
+    /// `--std` is read as a standard cuno knows, or refused as a usage
+    /// error naming the list, C first.
     ///
-    /// Mutation: accept an unknown standard, accept `--lang` or
-    /// `--edition`, or point them elsewhere; this test fails.
+    /// Mutation: accept an unknown standard, or list C++ first; this test
+    /// fails.
     #[test]
-    fn std_parses_and_the_replaced_options_are_refused() {
-        assert_eq!(standard_option(None, None, None).unwrap(), None);
-        assert_eq!(
-            standard_option(Some("c23"), None, None).unwrap(),
-            Some(Standard::C23)
-        );
-        let err = standard_option(Some("c99"), None, None).unwrap_err();
+    fn std_is_a_standard_cuno_knows() {
+        assert_eq!(standard_option(None).unwrap(), None);
+        assert_eq!(standard_option(Some("c23")).unwrap(), Some(Standard::C23));
+        let err = standard_option(Some("c99")).unwrap_err();
         assert_eq!(err.to_string(), "`c99` is not a standard cuno knows");
         assert_eq!(
             err.help().as_deref(),
             Some("use one of c11, c17, c23, c++17, c++20, c++23")
         );
         assert_eq!(err.exit_class(), ExitClass::Usage);
-        for (lang, edition, option) in [
-            (Some("c"), None, "--lang"),
-            (None, Some("c17"), "--edition"),
-            (Some("c"), Some("c17"), "--lang"),
-        ] {
-            let err = standard_option(Some("c17"), lang, edition).unwrap_err();
-            assert_eq!(
-                err.to_string(),
-                format!("`{option}` was replaced by `--std`")
-            );
-            assert_eq!(
-                err.help().as_deref(),
-                Some(
-                    "name the standard, which also chooses the language: `--std c17` or `--std c++20`"
-                )
-            );
-            assert_eq!(err.exit_class(), ExitClass::Usage);
-        }
     }
 
     /// Every compiler `--compiler` names is written under its own name, in

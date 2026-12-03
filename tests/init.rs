@@ -317,13 +317,13 @@ fn git_is_initialised_only_outside_a_repository() {
 ///
 /// Mutation: write anything before refusing (`Cuno.toml` before the
 /// `.gitignore` is found unusable, or the sample before a file there is
-/// found), stop naming at 5 sources, accept `--lang` or `--edition`, or
-/// change a message; this test fails.
+/// found), stop naming at 5 sources, or change a message; this test
+/// fails.
 #[test]
 fn every_refusal_writes_nothing() {
     // The files the directory holds, the arguments, the error, and its help.
     type Case<'a> = (&'a [(&'a str, &'a [u8])], &'a [&'a str], &'a str, &'a str);
-    let cases: [Case; 12] = [
+    let cases: [Case; 10] = [
         (
             &[("main.cpp", b""), ("lib/util.cpp", b"")],
             &[],
@@ -385,18 +385,6 @@ fn every_refusal_writes_nothing() {
             &["--name", "1app"],
             "error: `1app` is not a valid package name\n",
             "help: a package name starts with a letter and has only letters, digits, - and _\n",
-        ),
-        (
-            &[],
-            &["--lang", "c"],
-            "error: `--lang` was replaced by `--std`\n",
-            "help: name the standard, which also chooses the language: `--std c17` or `--std c++20`\n",
-        ),
-        (
-            &[],
-            &["--edition", "c17"],
-            "error: `--edition` was replaced by `--std`\n",
-            "help: name the standard, which also chooses the language: `--std c17` or `--std c++20`\n",
         ),
         (
             &[],

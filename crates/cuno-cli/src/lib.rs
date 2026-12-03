@@ -117,11 +117,6 @@ enum Command {
         /// clang-cl / gcc); none is written when not given
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
-        // Replaced by --std; taken only to be refused with a pointer to it.
-        #[arg(long, hide = true)]
-        lang: Option<String>,
-        #[arg(long, hide = true)]
-        edition: Option<String>,
         /// The package's name (default: the directory's)
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
@@ -146,11 +141,6 @@ enum Command {
         /// clang-cl / gcc); none is written when not given
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
-        // Replaced by --std; taken only to be refused with a pointer to it.
-        #[arg(long, hide = true)]
-        lang: Option<String>,
-        #[arg(long, hide = true)]
-        edition: Option<String>,
         /// The package's name (default: the directory's)
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
@@ -801,8 +791,6 @@ fn dispatch(
             path,
             std,
             compiler,
-            lang,
-            edition,
             name,
             vcs,
             lib,
@@ -813,7 +801,7 @@ fn dispatch(
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::NewArgs {
                 path,
-                std: new::standard_option(std.as_deref(), lang.as_deref(), edition.as_deref())
+                std: new::standard_option(std.as_deref())
                     .map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
                 name,
                 vcs: if vcs == "none" {
@@ -831,8 +819,6 @@ fn dispatch(
             path,
             std,
             compiler,
-            lang,
-            edition,
             name,
             vcs,
             lib,
@@ -843,7 +829,7 @@ fn dispatch(
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::InitArgs {
                 path: path.unwrap_or_else(|| PathBuf::from(".")),
-                std: new::standard_option(std.as_deref(), lang.as_deref(), edition.as_deref())
+                std: new::standard_option(std.as_deref())
                     .map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
                 name,
                 vcs: if vcs == "none" {
