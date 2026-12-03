@@ -183,7 +183,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - 依存のパッケージは、ルートと同じビルドで、ルートの出力先の中にビルドする（オブジェクトは `obj/<依存の名前>/`、ライブラリは [project-layout.md](project-layout.md#ライブラリ) のとおり）。依存の依存から順に。
 - 依存のコンパイルに使う設定:
-  - 依存自身の `Cuno.toml` から: `[package]` の `lang`・`edition`、`[build]`・`[platform.<OS>.build]`（OS はルートのビルド対象）・`[build.<コンパイラ>]`（ルートが選んだコンパイラ）の `defines`・`include-dirs`・`warnings`・`warnings-as-errors`・`flags`・`links`・`lib-dirs`・`link-flags`、`[lib]`。
+  - 依存自身の `Cuno.toml` から: `[package]` の `c-std`・`cxx-std`、`[build]`・`[platform.<OS>.build]`（OS はルートのビルド対象）・`[build.<コンパイラ>]`（ルートが選んだコンパイラ）の `defines`・`include-dirs`・`warnings`・`warnings-as-errors`・`flags`・`links`・`lib-dirs`・`link-flags`、`[lib]`。
   - ルートから: コンパイラ、プロファイル（`opt-level`・`debug-info`・`debug-assertions`・`lto`）、`runtime`・`exceptions`・`rtti`。
     - 理由: これらはバイナリの互換性を決める。依存ごとに違うと、リンクできないか、黙って誤動作する（#419）。
   - ルートの `defines`・`include-dirs`・`flags` などは、依存には渡さない。

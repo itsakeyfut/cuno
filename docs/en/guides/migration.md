@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/guides/migration.md @ blob be9521ebe335664f42df28a164a7fc075cc1af51 -->
+<!-- translated-from: docs/ja/guides/migration.md @ blob cabe4d964db373564c9d7a965b178ba9ace2161c -->
 
 # Migrating from other tools
 
@@ -30,7 +30,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [manifest.md](../specs/
 | `target_compile_options` | Warning level and similar go in `[build]` entries (`warnings`, `warnings-as-errors`, etc.). Raw flags go in `flags` per compiler, such as `[build.msvc]` |
 | `target_link_libraries(app d3d12)` (system libraries) | `links` in `[build]`. Search paths go in `lib-dirs` |
 | `PUBLIC` / `PRIVATE` / `INTERFACE` of `target_link_libraries` | No equivalent. Currently a package's settings apply to that whole package. A library's public headers are handled by `public-headers` in `[lib]` in M6 |
-| `set(CMAKE_CXX_STANDARD 20)` | `edition` in `[package]` (`c++20`, etc.) |
+| `set(CMAKE_CXX_STANDARD 20)` | `cxx-std` in `[package]` (`c++20`, etc.; for C, `c-std`) |
 | `-DCMAKE_BUILD_TYPE=Release` | `cuno build --release`. Settings go in `[profile.release]` |
 | Generator expressions such as `$<CONFIG:Debug>` | No equivalent. Write per-configuration settings in `[profile.dev.build]` / `[profile.release.build]`, per-compiler settings in tables such as `[build.msvc]`, and per-OS settings in tables such as `[platform.windows.build]` |
 | `if(WIN32)` / `if(MSVC)` | `[platform.windows.build]`, `[build.msvc]` |
@@ -177,7 +177,7 @@ cuno takes Cargo as its model, so many things work the same way.
 | `buildoptions` | `flags` in `[build.msvc]` and the like |
 | `configurations { "Debug", "Release" }` and `filter "configurations:Debug"` | `[profile.dev.build]` / `[profile.release.build]` |
 | `filter "system:windows"` | `[platform.windows.build]` |
-| `cppdialect "C++20"` | `edition` in `[package]` |
+| `cppdialect "C++20"` | `cxx-std` in `[package]` |
 | `staticruntime "On"` | `runtime = "static"` in `[build]` |
 | `prebuildcommands` / custom Lua logic | Not yet supported (M7, `[[build.rule]]` and Lua build scripts) |
 
@@ -190,7 +190,7 @@ cuno takes Cargo as its model, so many things work the same way.
 | `executable('app', sources)` | Write nothing. `src/main.cpp` becomes the default executable |
 | `meson test` | `cuno test` |
 | `--buildtype=release` | `cuno build --release` |
-| `default_options: ['cpp_std=c++20']` | `edition` in `[package]` |
+| `default_options: ['cpp_std=c++20']` | `cxx-std` in `[package]` |
 | `warning_level=3`, `werror=true` | `warnings`, `warnings-as-errors` in `[build]` |
 | `meson_options.txt` | No equivalent. Write values in `Cuno.toml`, and per-machine settings in `.cuno/config.toml` |
 | `dependency('zlib')`, wraps | Not yet supported (M6 / M7) |

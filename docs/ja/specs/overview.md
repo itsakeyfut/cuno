@@ -35,7 +35,7 @@ cuno run          # ビルドして実行
 
 - 作業が重い場合の最低ラインは `cuno new` / `cuno test` / `cuno run`。
 - MVP に含むコマンドの全体は `new` / `build` / `run` / `check` / `clean` / `test` / `fmt` / `lint` / `doctor`（[commands.md](commands.md)）。
-- C と C++ の両方を扱う（`cuno new --lang c`、既定は C++）。
+- C と C++ の両方を扱う（`cuno new --std c17`、既定は C++）。
 - Debug / Release を切り替えられる（`--release`）。
 
 ## 非ゴール（MVP 外。MVP 直後以降で扱う）

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/guides/compilers.md @ blob 6e5e48d785e31ff650f3f0be55ecc4f64cddf398 -->
+<!-- translated-from: docs/ja/guides/compilers.md @ blob 74940c4979877fc0043dadfe13b240017b4bcad1 -->
 
 # Compiler guide
 
@@ -72,7 +72,7 @@ gcc = ">=13"
 
 ### Minimum versions
 
-| Compiler | Minimum version | Needed for `edition` |
+| Compiler | Minimum version | Needed for `c-std` / `cxx-std` |
 |---|---|---|
 | MSVC | cl.exe 19.29 (VS 2019 16.11) | `c++23` needs cl 19.52 or later, `c23` needs cl 19.37 or later |
 | Clang | 17, and one that the MSVC standard library in use accepts | — |
