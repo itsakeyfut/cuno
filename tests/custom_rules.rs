@@ -3,17 +3,21 @@
 //! runs or when a rule runs (`docs/en/specs/build.md`, "Custom rules").
 //!
 //! The rules run `tool`, a small C program built once per test run with
-//! cuno itself, then copied into each project as `tools/tool.exe`:
-//! `tool <mode> <in> <out> [<depfile> <extra>]` appends `<in>` to
-//! `runs.log` in the directory it runs in, then in mode `copy` copies `<in>`
-//! to `<out>` and writes `<out>: <in> <extra>` to `<depfile>` when given;
-//! mode `slow` does the same after waiting 1.5 s; mode `skip` writes
-//! nothing; mode `fail` prints `boom` and exits 1.
+//! cuno itself, then copied into each project as `tools/tool.exe`. It
+//! appends its `<in>` argument, as it received it, to `runs.log` in the
+//! directory it runs in, then by mode:
+//! - `copy <in> <out> [<depfile> <extra>]` copies `<in>` to `<out>`, and
+//!   writes `<out>: <in> <extra>` to `<depfile>` when given;
+//! - `slow` does the same after waiting 1.5 s;
+//! - `two <in> <out> <out2>` copies `<in>` to both;
+//! - `half <in> <out> <out2>` copies it to `<out>` alone;
+//! - `skip` writes nothing; `fail` prints `boom` and exits 1.
 #![cfg(windows)]
 
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
@@ -29,21 +33,31 @@ const COMPILERS: [(&str, Compiler); 3] = [
 const TOOL: &str = r#"#include <stdio.h>
 #include <string.h>
 #include <windows.h>
-int main(int argc, char **argv) {
-    if (argc < 4) return 2;
-    FILE *log = fopen("runs.log", "a");
-    if (log) { fprintf(log, "%s\n", argv[2]); fclose(log); }
-    if (strcmp(argv[1], "fail") == 0) { fprintf(stderr, "boom\n"); return 1; }
-    if (strcmp(argv[1], "skip") == 0) return 0;
-    if (strcmp(argv[1], "slow") == 0) Sleep(1500);
-    FILE *in = fopen(argv[2], "rb");
-    FILE *out = fopen(argv[3], "wb");
+static int copy(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb");
+    FILE *out = fopen(to, "wb");
     if (!in || !out) { fprintf(stderr, "cannot open\n"); return 3; }
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
     fclose(in);
     fclose(out);
+    return 0;
+}
+int main(int argc, char **argv) {
+    if (argc < 4) return 2;
+    FILE *log = fopen("runs.log", "a");
+    if (log) { fprintf(log, "%s\n", argv[2]); fclose(log); }
+    if (strcmp(argv[1], "fail") == 0) { fprintf(stderr, "boom\n"); return 1; }
+    if (strcmp(argv[1], "skip") == 0) return 0;
+    if (strcmp(argv[1], "half") == 0) return copy(argv[2], argv[3]);
+    if (strcmp(argv[1], "two") == 0) {
+        int r = copy(argv[2], argv[3]);
+        return r ? r : copy(argv[2], argv[4]);
+    }
+    if (strcmp(argv[1], "slow") == 0) Sleep(1500);
+    int r = copy(argv[2], argv[3]);
+    if (r) return r;
     if (argc >= 6) {
         FILE *d = fopen(argv[4], "w");
         fprintf(d, "%s: %s %s\n", argv[3], argv[2], argv[5]);
@@ -78,7 +92,7 @@ fn tool() -> &'static [u8] {
 }
 
 /// A C++ package with `rules` after its `[package]`, `tools/tool.exe`, and
-/// a `main.cpp` that includes nothing generated unless `main` says so.
+/// `main` as its `main.cpp`.
 fn project(rules: &str, main: &str) -> Project {
     let p = Project::new()
         .file(
@@ -98,20 +112,13 @@ fn build(p: &Project) -> Run {
     p.cuno(&["build", "--compiler", compiler().unwrap()])
 }
 
-/// The inputs the tool ran on since the log was last taken, in order.
+/// The `<in>` arguments the tool ran with since the log was last taken,
+/// exactly as it received them, sorted.
 fn runs(p: &Project) -> Vec<String> {
     let log = p.path().join("runs.log");
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
-    let mut runs: Vec<String> = text
-        .lines()
-        .map(|line| {
-            Path::new(line)
-                .strip_prefix(p.path())
-                .map(|r| r.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| line.to_owned())
-        })
-        .collect();
+    let mut runs: Vec<String> = text.lines().map(str::to_owned).collect();
     runs.sort();
     runs
 }
@@ -120,9 +127,8 @@ fn gen_dir(p: &Project) -> PathBuf {
     p.path().join("target/debug/gen/app")
 }
 
-/// A file written now is dated an hour back, as `Project::file` dates
-/// them, after a change: a build does not record a step whose input
-/// changed within its settle margin (`build.md`, "Deciding what changed").
+/// Writes `contents` to `path` and dates it `ago` seconds back, outside a
+/// build's settle margin (`build.md`, "Deciding what changed").
 fn rewrite(path: &Path, contents: &str, ago: u64) {
     std::fs::write(path, contents).unwrap();
     std::fs::File::options()
@@ -133,15 +139,16 @@ fn rewrite(path: &Path, contents: &str, ago: u64) {
         .unwrap();
 }
 
-/// A rule runs once per input its patterns match, puts each output where
-/// `{dir}` and `{stem}` say under the output directory, and runs again
-/// only for an input that changed or a file its depfile named. A rule
-/// with no depfile runs again when its input changes too, the input being
-/// recorded by itself.
+/// A rule runs once per input its patterns match, gets its input as a path
+/// from the project root with `/`, puts each output where `{dir}` and
+/// `{stem}` say under the generated-files directory, and runs again only
+/// for an input that changed or a file its depfile named. A rule with no
+/// depfile runs again when its input changes too, the input being recorded
+/// by itself.
 ///
-/// Mutation: leave the input out of what a rule records; leave the
-/// depfile's files out of it; or drop `{dir}` from an output; this test
-/// fails.
+/// Mutation: pass `{in}` as an absolute path; leave the input out of what a
+/// rule records; leave the depfile's files out of it; or drop `{dir}` from
+/// an output; this test fails.
 #[test]
 fn a_rule_runs_once_per_input_and_again_only_when_what_it_read_changed() {
     if compiler().is_none() {
@@ -168,10 +175,6 @@ fn a_rule_runs_once_per_input_and_again_only_when_what_it_read_changed() {
         runs(&p),
         ["data/d.txt", "shaders/a.glsl", "shaders/ui/b.vert.glsl"]
     );
-
-    rewrite(&p.path().join("data/d.txt"), "d2", 3600);
-    assert_eq!(build(&p).code, Some(0));
-    assert_eq!(runs(&p), ["data/d.txt"], "a rule with no depfile");
     let out = gen_dir(&p);
     assert_eq!(
         std::fs::read_to_string(out.join("shaders/a.spv")).unwrap(),
@@ -184,6 +187,10 @@ fn a_rule_runs_once_per_input_and_again_only_when_what_it_read_changed() {
 
     assert_eq!(build(&p).code, Some(0));
     assert_eq!(runs(&p), Vec::<String>::new(), "nothing changed");
+
+    rewrite(&p.path().join("data/d.txt"), "d2", 3600);
+    assert_eq!(build(&p).code, Some(0));
+    assert_eq!(runs(&p), ["data/d.txt"], "a rule with no depfile");
 
     rewrite(&p.path().join("shaders/a.glsl"), "a2", 3600);
     assert_eq!(build(&p).code, Some(0));
@@ -198,35 +205,208 @@ fn a_rule_runs_once_per_input_and_again_only_when_what_it_read_changed() {
     assert_eq!(runs(&p), ["shaders/a.glsl", "shaders/ui/b.vert.glsl"]);
 }
 
-/// A header a rule makes is found by the package's sources: the output
-/// directory is on their include path, and the rule runs before them. The
-/// rule takes 1.5 s, so a compile that did not wait for it would start
-/// first and miss the header.
+/// A rule with several outputs, named from `{gendir}`, `{dir}` and `{stem}`
+/// in its command, runs again when one of its later outputs is gone, and
+/// fails when it does not write one.
 ///
-/// Mutation: leave the output directory off the include path, or let a
-/// compile start before the package's rules; this test fails.
+/// Mutation: leave a rule's later outputs out of what counts as written,
+/// of what is checked after it runs, or of what is removed before; or
+/// expand `{gendir}`, `{dir}` or `{stem}` wrongly in a command; this test
+/// fails.
+#[test]
+fn a_rule_with_several_outputs_answers_for_each() {
+    if compiler().is_none() {
+        return;
+    }
+    let rules = |mode: &str| {
+        format!(
+            "[[build.rule]]\ninputs = [\"data/**/*.txt\"]\n\
+             command = [\"tools/tool.exe\", \"{mode}\", \"{{in}}\", \"{{gendir}}/{{dir}}/{{stem}}.a\", \"{{gendir}}/{{dir}}/{{stem}}.b\"]\n\
+             outputs = [\"{{dir}}/{{stem}}.a\", \"{{dir}}/{{stem}}.b\"]\n"
+        )
+    };
+    let p = project(&rules("two"), MAIN).file("data/x/n.txt", "n");
+    let first = build(&p);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    let second = gen_dir(&p).join("data/x/n.b");
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "n");
+    runs(&p);
+
+    std::fs::remove_file(&second).unwrap();
+    assert_eq!(build(&p).code, Some(0));
+    assert_eq!(runs(&p), ["data/x/n.txt"], "its second output was gone");
+
+    rewrite(
+        &p.path().join("Cuno.toml"),
+        &format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}",
+            rules("half")
+        ),
+        3600,
+    );
+    let run = build(&p);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("did not write") && run.stderr.contains("n.b"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A program named without a path is found in `PATH`'s directories, with
+/// `.exe` added even when the name has a dot of its own.
+///
+/// Mutation: never find a program on `PATH`, or add `.exe` only to a name
+/// with no dot; this test fails.
+#[test]
+fn a_program_is_found_on_path() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"tool3.12\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/x.txt", "x");
+    let bin = p.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("tool3.12.exe"), tool()).unwrap();
+    let path = format!(
+        "{};{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["build", "--compiler", compiler().unwrap()]);
+    let run = p.run_command_with(cmd, &[("PATH", &path)]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(runs(&p), ["data/x.txt"]);
+}
+
+/// A header a rule makes is found by the package's sources, in a build and
+/// in a check: the generated-files directory is on their include path,
+/// and the rule runs before them. The rule takes 1.5 s, so a compile that
+/// did not wait for it would start first and miss the header.
+///
+/// Mutation: leave the generated-files directory off the include path, let
+/// a compile or a check start before the package's rules, or plan no rules
+/// for a check; this test fails.
 #[test]
 fn a_generated_header_is_found_by_the_package_sources() {
     let Some(name) = compiler() else { return };
-    let p = project(
-        "[[build.rule]]\n\
+    let rules = "[[build.rule]]\n\
          inputs = [\"data/*.txt\"]\n\
          command = [\"tools/tool.exe\", \"slow\", \"{in}\", \"{out}\"]\n\
-         outputs = [\"{stem}.h\"]\n",
-        "#include <cstdio>\n#include \"answer.h\"\nint main() { std::printf(\"%d\\n\", ANSWER); }\n",
-    )
-    .file("data/answer.txt", "#define ANSWER 42\n");
+         outputs = [\"{stem}.h\"]\n";
+    let main = "#include <cstdio>\n#include \"answer.h\"\nint main() { std::printf(\"%d\\n\", ANSWER); }\n";
+    let p = project(rules, main).file("data/answer.txt", "#define ANSWER 42\n");
     let run = p.cuno(&["-q", "run", "--compiler", name]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout.trim(), "42");
+
+    let checked = project(rules, main).file("data/answer.txt", "#define ANSWER 42\n");
+    let run = checked.cuno(&["check", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// What a rule makes no longer, once its input is gone, is removed before
+/// the rules run, so an include cannot find it: the source that includes
+/// it fails to compile rather than building against it.
+///
+/// Mutation: keep the generated-files directory as it is; this test fails.
+#[test]
+fn an_output_no_rule_makes_is_removed() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+        "#include \"a.h\"\nint main() { return A; }\n",
+    )
+    .file("data/a.txt", "#define A 0\n")
+    .file("data/b.txt", "#define B 0\n");
+    assert_eq!(build(&p).code, Some(0));
+    std::fs::remove_file(p.path().join("data/a.txt")).unwrap();
+    let run = build(&p);
+    assert!(!gen_dir(&p).join("a.h").exists());
+    assert!(gen_dir(&p).join("b.h").exists());
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+}
+
+/// Editing a rule's input recompiles nothing that does not include what
+/// it makes: a compile waits for the rules, but their outputs are not its
+/// inputs.
+///
+/// Mutation: record a rule's output as an input of every compile that
+/// waits for it; this test fails.
+#[test]
+fn a_rule_s_change_recompiles_only_what_reads_its_output() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/x.txt", "x1");
+    assert_eq!(build(&p).code, Some(0));
+    rewrite(&p.path().join("data/x.txt"), "x2", 3600);
+    let run = p.cuno(&["build", "-v", "--compiler", compiler().unwrap()]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(run.stderr.contains("tool.exe"), "{}", run.stderr);
+    assert!(!run.stderr.contains("main.cpp"), "{}", run.stderr);
+}
+
+/// A rule under `[profile.release.build]` runs in a release build only.
+///
+/// Mutation: plan `[build]`'s rules alone, or every layer's; this test
+/// fails.
+#[test]
+fn a_profile_s_rule_runs_in_that_profile_only() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[profile.release.build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/x.txt", "x");
+    assert_eq!(build(&p).code, Some(0));
+    assert_eq!(runs(&p), Vec::<String>::new(), "a dev build");
+    let run = p.cuno(&["build", "--release", "--compiler", compiler().unwrap()]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(runs(&p), ["data/x.txt"], "a release build");
+}
+
+/// A pattern never matches a file in the output directory.
+///
+/// Mutation: walk into the output directory for inputs; this test fails.
+#[test]
+fn an_input_is_never_in_the_output_directory() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"**/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{dir}/{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/x.txt", "x")
+    .file("target/old/y.txt", "y");
+    assert_eq!(build(&p).code, Some(0));
+    assert_eq!(runs(&p), ["data/x.txt"]);
 }
 
 /// What the spec finds when the build is planned stops it with exit code 3,
-/// naming the rule's place in `Cuno.toml`, before anything runs.
+/// naming the rule's place in `Cuno.toml` and how to fix it, before
+/// anything runs.
 ///
-/// Mutation: accept a pattern that matches nothing, two inputs making one
-/// output, a program not found, or a C/C++ source as an output; or run
-/// rules before planning them all; this test fails.
+/// Mutation: accept any one of these cases, run rules before planning
+/// them all, or drop the help; this test fails.
 #[test]
 fn what_planning_finds_stops_the_build_before_anything_runs() {
     if compiler().is_none() {
@@ -236,31 +416,52 @@ fn what_planning_finds_stops_the_build_before_anything_runs() {
         format!(
             "[[build.rule]]\ninputs = [\"shaders/*.glsl\"]\n\
              command = [\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{{stem}}.spv\"]\n\
-             [[build.rule]]\ninputs = [{inputs}]\ncommand = [\"{program}\", \"copy\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{outputs}\"]\n"
+             [[build.rule]]\ninputs = [{inputs}]\ncommand = [\"{program}\", \"copy\", \"{{in}}\", \"{{gendir}}\"]\noutputs = [{outputs}]\n"
         )
     };
     for (rules, why) in [
         (
-            rule("\"none/*.x\"", "tools/tool.exe", "{stem}.y"),
+            rule("\"none/*.x\"", "tools/tool.exe", "\"{stem}.y\""),
             "`none/*.x` in `inputs` of the rule matches no file",
         ),
         (
-            rule("\"a/*.x\", \"b/*.x\"", "tools/tool.exe", "{stem}.y"),
+            rule("\"a/*.x\", \"b/*.x\"", "tools/tool.exe", "\"{stem}.y\""),
             "would both make",
         ),
         (
-            rule("\"a/*.x\"", "no-such-tool-cuno", "{stem}.y"),
+            rule("\"a/*.x\"", "tools/tool.exe", "\"{stem}.y\", \"{stem}.Y\""),
+            "twice for a/x.x",
+        ),
+        (
+            rule("\"shaders/*.glsl\"", "tools/tool.exe", "\"{stem}.spv\""),
+            "would both make",
+        ),
+        (
+            rule("\"a/*.x\"", "tools/tool.exe", "\"s.spv/{stem}.y\""),
+            "which shaders/s.glsl makes as a file",
+        ),
+        (
+            rule("\"top.x\"", "tools/tool.exe", "\"{dir}\""),
+            "is the generated-files directory itself",
+        ),
+        (
+            rule("\"a/*.x\"", "no-such-tool-cuno", "\"{stem}.y\""),
             "is not found on PATH",
         ),
         (
-            rule("\"a/*.x\"", "tools/tool.exe", "{stem}.cpp"),
+            rule("\"a/*.x\"", "tools/tool.exe", "\"{stem}.cpp\""),
+            "a C/C++ source",
+        ),
+        (
+            rule("\"a/*.x\"", "tools/tool.exe", "\"{stem}.C\""),
             "a C/C++ source",
         ),
     ] {
         let p = project(&rules, MAIN)
             .file("shaders/s.glsl", "s")
             .file("a/x.x", "a")
-            .file("b/x.x", "b");
+            .file("b/x.x", "b")
+            .file("top.x", "t");
         let run = build(&p);
         assert_eq!(run.code, Some(3), "{why}: {}", run.stderr);
         assert!(run.stderr.contains(why), "{why}: {}", run.stderr);
@@ -269,6 +470,7 @@ fn what_planning_finds_stops_the_build_before_anything_runs() {
             "{why}: {}",
             run.stderr
         );
+        assert!(run.stderr.contains("\nhelp: "), "{why}: {}", run.stderr);
         assert_eq!(runs(&p), Vec::<String>::new(), "{why}: a rule ran");
     }
 }
@@ -328,16 +530,15 @@ fn an_old_output_does_not_pass_for_a_new_one() {
     assert!(run.stderr.contains("did not write"), "{}", run.stderr);
 }
 
-/// A dependency's rules do not run yet: a dependency that has some stops
-/// the build with exit code 3, naming it, before anything runs.
+/// A dependency's rules do not run yet: a dependency that has some stops a
+/// build, and a check, which builds no dependency, with exit code 3,
+/// naming it, before anything runs.
 ///
-/// Mutation: plan a dependency without looking at its rules; this test
-/// fails.
+/// Mutation: plan a dependency without looking at its rules, or look only
+/// when dependencies are built; this test fails.
 #[test]
 fn a_dependency_with_rules_is_refused() {
-    if compiler().is_none() {
-        return;
-    }
+    let Some(name) = compiler() else { return };
     let p = project("[dependencies]\nlib = { path = \"lib\" }\n", MAIN)
         .file(
             "lib/Cuno.toml",
@@ -347,11 +548,13 @@ fn a_dependency_with_rules_is_refused() {
         .file("lib/src/lib.cpp", "int lib() { return 1; }\n")
         .file("lib/include/lib.h", "int lib();\n")
         .file("lib/a.txt", "a");
-    let run = build(&p);
-    assert_eq!(run.code, Some(3), "{}", run.stderr);
-    assert!(
-        run.stderr.contains("the dependency `lib` has custom rules"),
-        "{}",
-        run.stderr
-    );
+    for command in ["build", "check"] {
+        let run = p.cuno(&[command, "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("the dependency `lib` has custom rules"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
 }

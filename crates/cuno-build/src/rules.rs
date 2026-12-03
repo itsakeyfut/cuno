@@ -1,7 +1,7 @@
 //! The steps of a package's custom rules: one per input of each
 //! `[[build.rule]]` (`docs/en/specs/build.md`, "Custom rules").
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -21,10 +21,10 @@ const DEPFILE_SUFFIX: &str = ".cuno-deps";
 const SOURCE_EXTENSIONS: [&str; 4] = ["c", "cpp", "cc", "cxx"];
 
 /// The steps of `rules`, run in `root` with the build's `env`, writing
-/// into `gen_dir`. A file in `target_dir` is never an input. Refused, with
-/// nothing run, as the spec says at planning: a pattern that matches no
-/// file, two inputs that make one output, a program that is not found,
-/// and for now an output that is a C/C++ source.
+/// into `gen_dir`. A file in `target_dir` is never an input. What the spec
+/// finds when planning is refused before anything runs (`build.md`,
+/// "Custom rules", "Errors"); so, for now, is an output that is a C/C++
+/// source.
 pub fn plan(
     rules: &[&Rule],
     root: &Path,
@@ -34,9 +34,10 @@ pub fn plan(
     case: NameCase,
 ) -> Result<Vec<Step>, BuildError> {
     let mut steps = Vec::new();
-    // Each output, folded as the host compares names, with the input that
-    // makes it, so a second one is named beside the first.
+    // Each output, folded as the host compares names, with the input and
+    // rule that make it, so a second one is named beside the first.
     let mut made: HashMap<OsString, (String, &Rule)> = HashMap::new();
+    let mut every_output: Vec<(PathBuf, String, &Rule)> = Vec::new();
     for &rule in rules {
         let program = program(rule, root, env)?;
         for input in inputs(rule, root, target_dir, case)? {
@@ -49,22 +50,32 @@ pub fn plan(
                 Some((stem, _)) if !stem.is_empty() => stem.to_owned(),
                 _ => name.to_owned(),
             };
-            let outputs: Vec<PathBuf> = rule
-                .outputs
-                .iter()
-                .map(|output| {
-                    let written = output.expand(|p| match p {
-                        Placeholder::Stem => stem.clone(),
-                        Placeholder::Dir => dir.clone(),
-                        // The manifest lets an output hold no other.
-                        Placeholder::In
-                        | Placeholder::Out
-                        | Placeholder::OutDir
-                        | Placeholder::DepFile => String::new(),
-                    });
-                    gen_dir.join(joined(&written))
-                })
-                .collect();
+            let mut outputs: Vec<PathBuf> = Vec::new();
+            for output in &rule.outputs {
+                let written = joined(&output.expand(|p| match p {
+                    Placeholder::Stem => stem.clone(),
+                    Placeholder::Dir => dir.clone(),
+                    // The manifest lets an output hold no other.
+                    Placeholder::In
+                    | Placeholder::Out
+                    | Placeholder::GenDir
+                    | Placeholder::DepFile => String::new(),
+                }));
+                // `{dir}` alone, for an input in the root, is no file.
+                if written.is_empty() {
+                    return Err(rule_error(
+                        rule,
+                        format!(
+                            "the output \"{}\" of the rule for {input} is the generated-files directory itself",
+                            output.written
+                        ),
+                        "give the output a file name, with `{stem}`",
+                    ));
+                }
+                // Separators as the file system writes them, so the path compares
+                // equal to the same file found by walking the directory.
+                outputs.push(paths::lexical(&gen_dir.join(&written)));
+            }
             for output in &outputs {
                 if let Some(ext) = output.extension().and_then(|e| e.to_str())
                     && SOURCE_EXTENSIONS.iter().any(|s| case.same(s, ext))
@@ -79,14 +90,22 @@ pub fn plan(
                     ));
                 }
                 let key = case.fold(output.as_os_str());
-                if let Some((first, _)) = made.get(&key) {
-                    return Err(rule_error(
-                        rule,
-                        format!("{first} and {input} would both make {}", output.display()),
-                        "give each output a name that differs by input, with `{dir}` or `{stem}`",
-                    ));
+                if let Some((first, other)) = made.get(&key) {
+                    let (message, help) = if *first == input && std::ptr::eq(*other, rule) {
+                        (
+                            format!("the rule makes {} twice for {input}", output.display()),
+                            "give each output of an input its own name",
+                        )
+                    } else {
+                        (
+                            format!("{first} and {input} would both make {}", output.display()),
+                            "give each output a name that differs by input, with `{dir}` or `{stem}`",
+                        )
+                    };
+                    return Err(rule_error(rule, message, help));
                 }
                 made.insert(key, (input.clone(), rule));
+                every_output.push((output.clone(), input.clone(), rule));
             }
             let depfile = {
                 let mut name = outputs[0].as_os_str().to_owned();
@@ -94,12 +113,12 @@ pub fn plan(
                 PathBuf::from(name)
             };
             let value = |p: Placeholder| match p {
-                Placeholder::In => input_path.display().to_string(),
+                Placeholder::In => input.clone(),
                 Placeholder::Stem => stem.clone(),
                 Placeholder::Dir => dir.clone(),
-                Placeholder::Out => outputs[0].display().to_string(),
-                Placeholder::OutDir => gen_dir.display().to_string(),
-                Placeholder::DepFile => depfile.display().to_string(),
+                Placeholder::Out => shown(&outputs[0], root, case),
+                Placeholder::GenDir => shown(gen_dir, root, case),
+                Placeholder::DepFile => shown(&depfile, root, case),
             };
             let args: Vec<OsString> = rule.command[1..]
                 .iter()
@@ -131,7 +150,85 @@ pub fn plan(
             });
         }
     }
+    // A file cannot be both an output and a directory another output is
+    // made in: whichever ran second would fail, or not, by the order.
+    for (output, input, rule) in &every_output {
+        let mut parent = output.parent();
+        while let Some(dir) = parent.filter(|dir| *dir != gen_dir) {
+            if let Some((other, _)) = made.get(&case.fold(dir.as_os_str())) {
+                return Err(rule_error(
+                    rule,
+                    format!(
+                        "{} for {input} would be made inside {}, which {other} makes as a file",
+                        output.display(),
+                        dir.display()
+                    ),
+                    "give the outputs names that do not nest",
+                ));
+            }
+            parent = dir.parent();
+        }
+    }
     Ok(steps)
+}
+
+/// `path` as a rule's command receives it: from `root`, with `/` between
+/// names, so what a tool makes of it does not depend on where the project
+/// is; absolute, still with `/`, when it lies outside (`build.md`,
+/// "Custom rules", "Placeholders").
+fn shown(path: &Path, root: &Path, case: NameCase) -> String {
+    let path = match paths::relative(path, root, case) {
+        Some(relative) => relative,
+        None => path.to_owned(),
+    };
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// Removes from `gen_dir` every file no step in `steps` keeps: an output
+/// of a rule whose input or rule is gone, which an include would still
+/// find (`build.md`, "Custom rules", "Generated-files directory"). Kept are
+/// each step's outputs, its dependency file and the records beside its
+/// first output. Directories left empty are removed too.
+pub fn remove_orphans(gen_dir: &Path, steps: &[Step], case: NameCase) -> Result<(), BuildError> {
+    if !gen_dir.is_dir() {
+        return Ok(());
+    }
+    let mut kept = HashSet::new();
+    for step in steps {
+        let written = std::iter::once(&step.output)
+            .chain(step.kind.also_required())
+            .cloned()
+            .chain(crate::state::kept_beside(&step.output))
+            .chain(step.headers.as_ref().map(|h| h.file().to_owned()));
+        for path in written {
+            kept.insert(case.fold(paths::lexical(&path).as_os_str()));
+        }
+    }
+    let unreadable = |dir: &Path, e: std::io::Error| BuildError::Unreadable {
+        dir: dir.display().to_string(),
+        reason: e.to_string(),
+    };
+    // Depth first, so a directory is looked at after what it holds.
+    let mut dirs = vec![gen_dir.to_owned()];
+    let mut visited = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| unreadable(&dir, e))? {
+            let entry = entry.map_err(|e| unreadable(&dir, e))?;
+            let path = entry.path();
+            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if is_dir {
+                dirs.push(path);
+            } else if !kept.contains(&case.fold(paths::lexical(&path).as_os_str())) {
+                std::fs::remove_file(&path).map_err(|e| unreadable(&dir, e))?;
+            }
+        }
+        visited.push(dir);
+    }
+    // Deepest first; one that is not empty, or is the root, stays.
+    for dir in visited.iter().rev().filter(|dir| *dir != gen_dir) {
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(())
 }
 
 /// The program of `rule`'s command: a name with no `/` or `\` looked for
@@ -154,8 +251,14 @@ fn program(rule: &Rule, root: &Path, env: &Env) -> Result<PathBuf, BuildError> {
             "write its path from the project root",
         ));
     }
-    let has_extension = Path::new(&written).extension().is_some();
-    let names: Vec<String> = if has_extension {
+    // As CreateProcess looks for a name, with `.exe` added first unless it
+    // has it already, so `python3.12` finds `python3.12.exe`. `PATHEXT` is
+    // not read: a `.bat` or `.cmd` cannot be started without a shell, which a
+    // rule does not use.
+    let is_exe = written
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+    let names: Vec<String> = if is_exe {
         vec![written.clone()]
     } else {
         vec![format!("{written}.exe"), written.clone()]
@@ -237,6 +340,9 @@ fn matches(
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
+            // A link to a directory is not followed, as it could lead back
+            // into itself; a link to a file is a file, whose content is the
+            // input either way.
             if kind.is_dir() {
                 pending.push((entry.path(), path));
             } else if (kind.is_file() || entry.path().is_file()) && glob.matches(&path, case) {

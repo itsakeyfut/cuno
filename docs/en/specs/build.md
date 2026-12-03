@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 10a35129a8de3acadd8718c2a34a39394c58b279 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 2019f9489c5135f1a72427ec83d3f9b6bb27236f -->
 
 # Build
 
@@ -229,40 +229,43 @@ outputs = ["shaders/{stem}.spv"]                         # Files made for each i
 
 [[build.rule]]
 inputs  = ["proto/*.proto"]
-command = ["protoc", "--cpp_out={outdir}", "-Iproto", "{in}"]
+command = ["protoc", "--cpp_out={gendir}", "-Iproto", "{in}"]
 outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compiled with the package
 ```
 
 | Key | Description |
 |---|---|
 | `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([dev-tools.md](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
-| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH`, one with them is a path from the project root |
-| `outputs` | An array of the files made for each input. Paths from the rule's output directory, with no `..` and not absolute |
+| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
+| `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
 
 - `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`).
-- **Placeholders** (written between `{` and `}`) are replaced for each input. `command` may use `{in}`, `{stem}`, `{dir}`, `{out}`, `{outdir}` and `{depfile}`; `outputs` may use `{stem}` and `{dir}`.
+- **Placeholders** (written between `{` and `}`) are replaced for each input. `command` may use `{in}`, `{stem}`, `{dir}`, `{out}`, `{gendir}` and `{depfile}`; `outputs` may use `{stem}` and `{dir}`.
+  - Those that are paths (`{in}`, `{out}`, `{gendir}`, `{depfile}`) are relative to the project root, separated by `/` (`data/logo.png`, `target/debug/gen/app/logo.h`). Only when the output directory is outside the project are they absolute (separated by `/`).
+    - Reason: the command runs in the project root, so relative paths work as they are. With absolute paths, what a tool makes from a path (a symbol name from `xxd -i`, say) would change with where the project is placed.
   - `{in}`: the input's path.
   - `{stem}`: the input's file name without its last extension (`a.vert` for `a.vert.glsl`).
   - `{dir}`: the input's directory, as a path from the project root (`shaders/ui` for `shaders/ui/a.glsl`). Empty for a file in the root, in which case a `{dir}/` in `outputs` disappears.
   - `{out}`: the output's path. Only when `outputs` has one entry.
-  - `{outdir}`: the rule's output directory (below).
-  - `{depfile}`: the path of a dependency file cuno provides. If the command writes there, in Makefile form, the files it read, cuno judges changes by those as well. If it is not used, changes are judged by the input alone.
+  - `{gendir}`: the rule's generated-files directory (below).
+  - `{depfile}`: the path of a dependency file cuno provides. If the command writes there, in Makefile form, the files it read, cuno judges changes by those as well. If it is not used, changes are judged by the input alone. If it is used and the command does not write it, the rule runs every time (what it read is not known).
   - `{{` and `}}` are `{` and `}` themselves.
-- **Output directory**: `<target-dir>/<profile>/gen/<package name>/`. `cuno clean` removes it.
+- **Generated-files directory**: `<target-dir>/<profile>/gen/<package name>/`. `cuno clean` removes it. Before the rules run, the files there that no current rule makes (because an input was removed or a rule changed) are removed.
+  - Reason: left there, a header that is no longer made would still be found by an include, and the build would pass where it is and fail in a fresh checkout.
 - **What is done with the files made** (decided by extension):
   - A C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`; [project-layout.md](project-layout.md#target-files)) is compiled as a source of the package's body. It goes into `compile_commands.json` too. `cuno fmt` and `cuno lint` do not process it.
-  - The output directory is added to the include path of the package's compiles, and, for a library, of the compiles of the packages that use it.
+  - The generated-files directory is added to the include path of the package's compiles, and, for a library, of the compiles of the packages that use it.
   - Anything else (`.spv`, say) is only made.
 - **Order**: the package's rule steps finish before any compile of the package. No order is set between rules (one rule's output cannot be another's input: `inputs` never match the output directory).
-- **Deciding what changed**: as for any other step ([Deciding what changed](#deciding-what-changed)). When the command after replacement, the input and the files written to `{depfile}` are as last time, and every output is there, the rule does not run. An update of the command's program itself (a new `glslc`) is not seen.
+- **Deciding what changed**: as for any other step ([Deciding what changed](#deciding-what-changed)). When the command after replacement, the input and the files written to `{depfile}` are as last time, and every output is there, the rule does not run. An update of the command's program itself (a new `glslc`) is not seen. When a rule's output changes, only the sources that read it (included it) are compiled again. That a compile runs after the rules is not, by itself, an input of it.
 - **Commands that run rules**: `build`, `run`, `test`, `check` and `lint` run the rules that are not up to date before their own work. `fmt` does not.
 - **Layering**: the `[[build.rule]]` of `[platform.<OS>.build]` and `[profile.<name>.build]` are added to `[build]`'s (they do not replace them).
-- **A dependency's rules**: a dependency package's rules run only when the user writes `allow-build = true` on that dependency ([manifest.md](manifest.md#dependencies)). If a dependency without it has rules, it is an error (exit code 3) before anything runs, naming the dependency and saying that `allow-build = true` lets them run.
+- **A dependency's rules**: a dependency package's rules run only when the user writes `allow-build = true` on that dependency ([manifest.md](manifest.md#dependencies)). If a dependency without it has rules, it is an error (exit code 3) before anything runs, naming the dependency and saying that `allow-build = true` lets them run. The same holds for a command that does not build dependencies, such as `check`.
   - Reason: a rule can run any program. A fetched package must not run programs the user does not know of on every build. Build scripts (the third layer) use the same permission.
 - **Errors** ([design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):
-  - When the settings are read (exit code 3, naming which rule in `Cuno.toml`): `inputs`, `command` or `outputs` missing or empty. An unknown placeholder, a placeholder where it cannot be used, or `{out}` when `outputs` has two or more entries. `..` or an absolute path in `outputs`. A glob that cannot be read.
-  - When the build is planned (exit code 3, before anything runs): a pattern in `inputs` that matches no file. Two inputs (of one rule or of two) that make the same output. The command's program not found (a name is looked for only in `PATH`'s absolute directories, never in the project's).
-  - When it runs (exit code 1, as a failed compile): the command fails, or it succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`).
+  - When the settings are read (exit code 3, naming which rule in `Cuno.toml`): `inputs`, `command` or `outputs` missing or empty. A program that is empty or holds a placeholder. An unknown placeholder, a placeholder where it cannot be used, or `{out}` when `outputs` has two or more entries. `..`, an absolute path or an empty output in `outputs`. A glob that cannot be read (one starting with a drive letter (`C:`) or `/` included).
+  - When the build is planned (exit code 3, before anything runs): a pattern in `inputs` that matches no file. Two outputs (of one input, or of two inputs or two rules) that are the same file. An output that overlaps another output's directory (`out` and `out/x.h`). An output that is the generated-files directory itself (an output of `{dir}` alone for an input in the root). The command's program not found (a name is looked for only in `PATH`'s absolute directories, never in the project's).
+  - When it runs (exit code 1, as a failed compile): the command fails, or it succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`). The outputs and the dependency file are removed before it runs, so what an earlier run left is never taken for this run's.
 - The command's output is shown as a compiler's is ([commands.md](commands.md#format)). With `-v`, the command run is shown.
 
 ## Output

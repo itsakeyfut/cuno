@@ -674,6 +674,7 @@ struct RawDependencyTable {
     default_features: Option<toml::Value>,
     optional: Option<toml::Value>,
     package: Option<toml::Value>,
+    allow_build: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1189,6 +1190,7 @@ impl Check<'_> {
                     "default-features",
                     "optional",
                     "package",
+                    "allow-build",
                 ];
                 for field in table.keys().filter(|k| !KNOWN.contains(&k.as_str())) {
                     self.unknown.push(format!("{prefix}.{}", key(field)));
@@ -1217,6 +1219,9 @@ impl Check<'_> {
             ("default-features", &table.default_features),
             ("optional", &table.optional),
             ("package", &table.package),
+            // A dependency's custom rules run with it, which comes with
+            // #501's change (`build.md`, "Custom rules").
+            ("allow-build", &table.allow_build),
         ] {
             if value.is_some() {
                 let path = format!("{prefix}.{field}");
@@ -1614,6 +1619,18 @@ impl Check<'_> {
                 .enumerate()
                 .map(|(j, arg)| template("command", j, arg))
                 .collect::<Result<Vec<_>, _>>()?;
+            // The program is found before any input is known, so it cannot
+            // depend on one, and an empty one names nothing.
+            let program = &command[0];
+            if program.pieces.is_empty() || program.placeholders().next().is_some() {
+                return Err(self.error(
+                    &format!("{at}.command.0"),
+                    format!(
+                        "the rule's program \"{}\" in {file} is empty or holds a placeholder",
+                        program.written
+                    ),
+                ));
+            }
             let outputs = outputs
                 .iter()
                 .enumerate()
@@ -1642,7 +1659,7 @@ impl Check<'_> {
                         "the rule in {file} uses `{{out}}` and has {} outputs",
                         outputs.len()
                     ),
-                    Some("name each output's path from `{outdir}` instead".to_owned()),
+                    Some("name each output's path from `{gendir}` instead".to_owned()),
                 ));
             }
             rules.push(Rule {
@@ -2942,7 +2959,7 @@ indent-width = 2
              outputs = [\"{stem}.y\"]\n\
              [[profile.release.build.rule]]\n\
              inputs = [\"data/*.json\"]\n\
-             command = [\"pack\", \"{in}\", \"{outdir}\"]\n\
+             command = [\"pack\", \"{in}\", \"{gendir}\"]\n\
              outputs = [\"{stem}.bin\"]\n",
         ))
         .unwrap()
@@ -3022,6 +3039,27 @@ indent-width = 2
                 rule(ok_in, ok_cmd, "[\"{in}.y\"]"),
                 "cannot be used in an output",
             ),
+            (
+                rule(ok_in, ok_cmd, "[\"{gendir}/y\"]"),
+                "cannot be used in an output",
+            ),
+            (
+                rule(ok_in, ok_cmd, "[\"{depfile}\"]"),
+                "cannot be used in an output",
+            ),
+            (rule(ok_in, ok_cmd, "[\"\"]"), "is empty"),
+            (
+                rule(ok_in, "[\"\", \"{in}\"]", ok_out),
+                "is empty or holds a placeholder",
+            ),
+            (
+                rule(ok_in, "[\"{stem}\", \"{in}\"]", ok_out),
+                "is empty or holds a placeholder",
+            ),
+            (
+                rule("[\"C:/x/*.x\"]", ok_cmd, ok_out),
+                "starts with a drive",
+            ),
             (rule(ok_in, ok_cmd, "[\"../y\"]"), "has `..`"),
             (rule(ok_in, ok_cmd, "[\"C:/y\"]"), "is absolute"),
             (
@@ -3047,9 +3085,28 @@ indent-width = 2
             loaded
                 .warnings
                 .iter()
-                .any(|w| w.message.contains("build.rule.0.when") || w.message.contains("when")),
+                .any(|w| w.message.contains("`build.rule.0.when`")),
             "{:?}",
             loaded.warnings
+        );
+    }
+
+    /// `allow-build` on a dependency is refused as not available yet, not
+    /// warned about as unknown: the spec names it, and a dependency's rules
+    /// come with it later (`build.md`, "Custom rules").
+    ///
+    /// Mutation: drop `allow-build` from the keys a dependency takes, or
+    /// accept it; this test fails.
+    #[test]
+    fn allow_build_is_not_available_yet() {
+        let err = read(&with(
+            "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n",
+        ))
+        .unwrap_err();
+        assert!(
+            err.message
+                .contains("`allow-build` in a dependency is not available yet"),
+            "{err}"
         );
     }
 

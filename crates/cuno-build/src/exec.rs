@@ -134,6 +134,7 @@ pub fn execute(
                     let waited: Vec<&Path> = step
                         .after
                         .iter()
+                        .filter(|&&a| is_an_input(&graph.steps[a].kind))
                         .map(|&a| graph.steps[a].output.as_path())
                         .collect();
                     let done = done.clone();
@@ -300,6 +301,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         StepKind::LinkShared { import, .. } => vec![import.as_path()],
         StepKind::Rule { also, .. } => std::iter::once(step.output.as_path())
             .chain(also.iter().map(PathBuf::as_path))
+            .chain(step.headers.as_ref().map(|h| h.file()))
             .collect(),
         StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => Vec::new(),
     };
@@ -378,6 +380,23 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         | StepKind::Rule { .. } => {}
     }
     output
+}
+
+/// Whether what a step of `kind` writes is an input of the steps that wait
+/// for it. A rule's output is not: a compile waits for every rule of its
+/// package only so it runs after them, and a generated header it reads is
+/// named among the headers it read, so editing one shader recompiles
+/// nothing that does not include what it makes (`build.md`, "Custom
+/// rules", "Deciding what changed").
+fn is_an_input(kind: &StepKind) -> bool {
+    match kind {
+        StepKind::Rule { .. } => false,
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Link { .. }
+        | StepKind::Archive { .. }
+        | StepKind::LinkShared { .. } => true,
+    }
 }
 
 /// `output` without what a step prints on every run and the user has no use

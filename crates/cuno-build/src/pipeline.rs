@@ -377,28 +377,31 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let mut built = Vec::new();
     // Where each package's steps start, for naming the one that failed.
     let mut owners = Vec::new();
+    // A dependency's rules run only with the user's permission, which
+    // comes with `allow-build`; until then none runs, and none is skipped
+    // without a word, a check's included, which builds no dependency
+    // (`build.md`, "Custom rules", "A dependency's rules").
+    for dependency in request.package.dependencies_in_build_order() {
+        let theirs = dependency
+            .manifest
+            .rules(crate::input::target_os(host), profile);
+        if let Some(rule) = theirs.first() {
+            return Err(BuildError::Rule(Box::new(cuno_manifest::ConfigError {
+                message: format!(
+                    "the dependency `{}` has custom rules, and a dependency's rules do not run yet",
+                    dependency.manifest.package.name
+                ),
+                location: Some(rule.location.clone()),
+                help: Some(
+                    "they run with `allow-build = true` on the dependency, in a later release"
+                        .to_owned(),
+                ),
+            })));
+        }
+    }
     let linking = !matches!(goal, Goal::Check { .. });
     if linking {
         for dependency in request.package.dependencies_in_build_order() {
-            // A dependency's rules run only with the user's permission,
-            // which comes with `allow-build`; until then none runs, and
-            // none is silently skipped (`build.md`, "Custom rules").
-            let theirs = dependency
-                .manifest
-                .rules(crate::input::target_os(host), profile);
-            if let Some(rule) = theirs.first() {
-                return Err(BuildError::Rule(Box::new(cuno_manifest::ConfigError {
-                    message: format!(
-                        "the dependency `{}` has custom rules, and a dependency's rules do not run yet",
-                        dependency.manifest.package.name
-                    ),
-                    location: Some(rule.location.clone()),
-                    help: Some(
-                        "they run with `allow-build = true` on the dependency, in a later release"
-                            .to_owned(),
-                    ),
-                })));
-            }
             owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
             plan_dependency(
                 request,
@@ -419,6 +422,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         tool.env,
         host.name_case(),
     )?;
+    // What no rule makes any more goes before anything runs, so an include
+    // cannot find it (`build.md`, "Custom rules").
+    crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
     let rules_start = graph.steps.len();
     graph.steps.extend(rule_steps);
     let rule_indices: Vec<usize> = (rules_start..graph.steps.len()).collect();

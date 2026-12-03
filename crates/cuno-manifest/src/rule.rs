@@ -13,10 +13,11 @@ pub enum Placeholder {
     Stem,
     /// `{dir}`: the input's directory, from the project root.
     Dir,
-    /// `{out}`: the output's path, when the rule has one.
+    /// `{out}`: the path of the rule's one output; the manifest refuses it
+    /// in a rule with several, where it would name only the first.
     Out,
-    /// `{outdir}`: the rule's output directory.
-    OutDir,
+    /// `{gendir}`: the rule's generated-files directory.
+    GenDir,
     /// `{depfile}`: the dependency file cuno reads after the command.
     DepFile,
 }
@@ -28,7 +29,7 @@ impl Placeholder {
         Placeholder::Stem,
         Placeholder::Dir,
         Placeholder::Out,
-        Placeholder::OutDir,
+        Placeholder::GenDir,
         Placeholder::DepFile,
     ];
 
@@ -39,7 +40,7 @@ impl Placeholder {
             Placeholder::Stem => "stem",
             Placeholder::Dir => "dir",
             Placeholder::Out => "out",
-            Placeholder::OutDir => "outdir",
+            Placeholder::GenDir => "gendir",
             Placeholder::DepFile => "depfile",
         }
     }
@@ -49,7 +50,7 @@ impl Placeholder {
     pub fn in_outputs(self) -> bool {
         match self {
             Placeholder::Stem | Placeholder::Dir => true,
-            Placeholder::In | Placeholder::Out | Placeholder::OutDir | Placeholder::DepFile => {
+            Placeholder::In | Placeholder::Out | Placeholder::GenDir | Placeholder::DepFile => {
                 false
             }
         }
@@ -233,10 +234,10 @@ mod tests {
     #[test]
     fn a_template_reads_placeholders_and_doubled_braces() {
         assert_eq!(
-            parsed("--out={outdir}/{stem}.h"),
+            parsed("--out={gendir}/{stem}.h"),
             [
                 Piece::Text("--out=".to_owned()),
-                Piece::Placeholder(Placeholder::OutDir),
+                Piece::Placeholder(Placeholder::GenDir),
                 Piece::Text("/".to_owned()),
                 Piece::Placeholder(Placeholder::Stem),
                 Piece::Text(".h".to_owned()),
@@ -292,6 +293,9 @@ mod tests {
         for (written, why) in [
             ("{in}.spv", "cannot be used in an output"),
             ("{out}", "cannot be used in an output"),
+            ("{gendir}/x", "cannot be used in an output"),
+            ("{depfile}", "cannot be used in an output"),
+            ("", "is empty"),
             ("../x", "has `..`"),
             ("a/../x", "has `..`"),
             ("a\\x", "has a `\\`"),
