@@ -148,6 +148,11 @@ pub fn execute(
                                 return Report::UpToDate(records.saved_output(step));
                             }
                             let _ = done.send((i, Report::Starting));
+                            // A rule runs in its own package's root.
+                            let cwd = match &step.kind {
+                                StepKind::Rule { dir, .. } => dir.as_path(),
+                                _ => cwd,
+                            };
                             let (output, ahead) =
                                 perform(step, &waited, env, cwd, spawner, records);
                             Report::Ran(output, ahead)
@@ -351,6 +356,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         StepKind::Rule {
             ref input,
             ref also,
+            ..
         } if output.success => {
             let missing: Vec<&PathBuf> = std::iter::once(&step.output)
                 .chain(also)

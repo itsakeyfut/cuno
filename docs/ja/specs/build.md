@@ -57,6 +57,7 @@
 | ルールの生成先のディレクトリ（パッケージにルールがあるときだけ） | ルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)）。`src/` の後なので、同じ名前があれば `src/` のものが見つかる |
 | `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[project-layout.md](project-layout.md#ライブラリ)） |
 | 依存の公開ヘッダのディレクトリ | 依存（依存の依存を含む）のヘッダを参照できるように（[dependencies.md](dependencies.md#依存とともにビルドする)） |
+| ルールを実行した依存の生成先のディレクトリ | 依存のルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)の「依存のルール」）。依存の公開ヘッダのディレクトリの後 |
 | 同梱ヘッダの場所（`<管理ディレクトリ>/include/<cuno のバージョン>/`） | **通常ビルドでも常に追加**する。`#include <cuno/test.h>` を `#ifdef CUNO_TEST` で囲まずに書いても、通常ビルドがエラーにならないように |
 
 ## 設定とフラグの対応
@@ -90,7 +91,7 @@
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、ルールを実行した依存の生成先のディレクトリ、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -260,7 +261,14 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
 - **差分判定**: ほかの手順と同じ（[変更の判定](#変更の判定)）。置き換えたあとのコマンド、入力、`{depfile}` に書かれたファイルが前回と同じで、出力がすべてあれば実行しない。コマンドのプログラム自体の更新（`glslc` の入れ替え）は見ない。ルールの出力が変わって再コンパイルするのは、それを読んだ（include した）ソースだけ。コンパイルがルールの後に走ることは、それ自体では入力にならない。
 - **実行するコマンド**: `build` / `run` / `test` / `check` / `lint` は、自分の仕事の前に、最新でないルールを実行する。`fmt` は実行しない。
 - **重ね合わせ**: `[platform.<OS>.build]` / `[profile.<name>.build]` の `[[build.rule]]` は、`[build]` のルールに足される（置き換えない）。
-- **依存のルール**: 依存のパッケージのルールは、利用者がその依存に `allow-build = true` を書いたときだけ実行する（[manifest.md](manifest.md#dependencies)）。書いていない依存にルールがあれば、何も実行せずにエラー（終了コード 3）にし、その依存の名前と、`allow-build = true` を書けば実行することを示す。`check` のように依存をビルドしないコマンドでも同じ。
+- **依存のルール**: 依存のパッケージのルールは、利用者のプロジェクトの `Cuno.toml` の `[dependencies]` で、その依存に `allow-build = true` を書いたときだけ実行する（[manifest.md](manifest.md#dependencies)）。
+  - 数えるのは利用者のプロジェクトに書いた許可だけ。依存の `Cuno.toml` に書かれた `allow-build` は、その依存の依存の許可にならない。依存の依存のルールを実行するには、利用者がそれを自分の `[dependencies]` に同じ取得元で書き、`allow-build = true` を付ける（同じ名前の依存は 1 つにまとまる。[dependencies.md](dependencies.md)）。
+    - 理由: 許可は、利用者が知らないプログラムを実行しないためのもの。依存の作者が書いた許可を数えると、利用者が許可していないパッケージの作者が、利用者の同意なしにプログラムを実行させられる。
+  - ルールのある依存が許可されていなければ、何も実行せずにエラー（終了コード 3）にする。`check` のように依存をビルドしないコマンドでも同じ。
+    - 利用者の `[dependencies]` にある依存: `` error: the dependency `<名前>` has custom rules, which run only with `allow-build = true` `` と `` help: add `allow-build = true` to `<名前>` in [dependencies] if you trust what its rules run ``。
+    - 依存の依存: `` error: the dependency `<名前>` (used by `<使う側の名前>`) has custom rules, which run only when this project allows them `` と `` help: add `<名前>` to [dependencies] from the same source, with `allow-build = true` ``。
+  - 許可した依存のルールは、その依存のルートで実行する。プレースホルダのパス（`{in}`・`{dir}`・`{out}`・`{gendir}`・`{depfile}`）は、その依存のルートからのパスになる。生成先は `<target-dir>/<プロファイル>/gen/<依存の名前>/`（出力先は利用者のプロジェクトのもの）。作ったファイルの扱い（上記）は同じで、C/C++ のソースはその依存の本体としてコンパイルし、生成先のディレクトリはその依存と、それに直接または間接に依存するパッケージの include パスに足す。
+  - `check` と `lint` も、依存のコンパイルはしないが、許可した依存のルールは実行する。利用者のソースが、依存のルールが作ったヘッダを include することがあるため。
   - 理由: ルールは任意のプログラムを実行できる。取得したパッケージが、ビルドのたびに利用者の知らないプログラムを実行しないようにする。ビルドスクリプト（3 層目）にも同じ許可を使う。
 - **エラー**（[設計原則 9](../concept.md#9-複雑な設定も書け黙って間違えない)。黙って何もしない、を作らない）:
   - 設定を読むとき（終了コード 3、`Cuno.toml` のどのルールかを示す）: `inputs`・`command`・`outputs` のどれかがない、または空。プログラムが空か、プレースホルダを含む。知らないプレースホルダ、使えない場所のプレースホルダ、`outputs` が 2 つ以上なのに `{out}`。`outputs` に `..` や絶対パス、空の出力。読めない glob（ドライブ文字（`C:`）や `/` で始まるものを含む）。

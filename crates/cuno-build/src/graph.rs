@@ -64,6 +64,10 @@ pub enum StepKind {
         input: PathBuf,
         /// The rule's other outputs.
         also: Vec<PathBuf>,
+        /// The root of the package whose rule it is, where it runs: its
+        /// paths are written from there (`build.md`, "Custom rules", "A
+        /// dependency's rules").
+        dir: PathBuf,
     },
 }
 
