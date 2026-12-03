@@ -148,7 +148,9 @@ pub fn execute(
                                 return Report::UpToDate(records.saved_output(step));
                             }
                             let _ = done.send((i, Report::Starting));
-                            // A rule runs in its own package's root.
+                            // A rule runs in its own package's root, the
+                            // directory its relative paths are written from
+                            // (`rules::plan`), not the project's.
                             let cwd = match &step.kind {
                                 StepKind::Rule { dir, .. } => dir.as_path(),
                                 _ => cwd,

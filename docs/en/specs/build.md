@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 547f1e0de928349117337067f6cf0a5f9fe5a8e2 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob ed095e67cdfb6723339c94dd5d6c0ae22fd0a119 -->
 
 # Build
 
@@ -58,8 +58,8 @@ Include paths that cuno always adds, separately from `include-dirs` in `Cuno.tom
 | `src/` | So that headers of the package body can be referenced like `#include "calc.h"` |
 | The rules' generated-files directory (only when the package has rules) | So that headers made by rules can be referenced ([Custom rules](#custom-rules)). It comes after `src/`, so when both have the same name, the one in `src/` is found |
 | `include/` | The public headers of a `[lib]` package (`[lib] public-headers`; [project-layout.md](project-layout.md#libraries)) |
+| Generated-files directories of dependencies whose rules ran | So that headers made by dependencies' rules can be referenced ("A dependency's rules" under [Custom rules](#custom-rules)). For each dependency, it is placed right before that dependency's public header directories. This is the same order as the dependency's own compile (`src/`, the generated-files directory, then the public headers), so even when a header of the same name is in both, the dependency and the package using it find the same one |
 | Public header directories of dependencies | So that the headers of dependencies (dependencies of dependencies included) can be referenced ([dependencies.md](dependencies.md#building-together-with-dependencies)) |
-| Generated-files directories of dependencies whose rules ran | So that headers made by dependencies' rules can be referenced ("A dependency's rules" under [Custom rules](#custom-rules)). They come after the public header directories of dependencies |
 | Bundled header location (`<cuno home>/include/<cuno version>/`) | **Always added, even in normal builds**, so that writing `#include <cuno/test.h>` without wrapping it in `#ifdef CUNO_TEST` does not break the normal build |
 
 ## Settings and flags
@@ -93,7 +93,7 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `warnings` `default` / `all` / `pedantic` | None / `/W4` / `/W4 /permissive-` | None / `/W4` / `/W4 -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, the public header directories of dependencies ([dependencies.md](dependencies.md#building-together-with-dependencies)), the generated-files directories of dependencies whose rules ran, the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, for each dependency, the generated-files directory of a dependency whose rules ran and that dependency's public header directories ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -269,7 +269,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
   - If a dependency with rules is not permitted, it is an error (exit code 3) before anything runs. The same holds for a command that does not build dependencies, such as `check`.
     - A dependency in the user's `[dependencies]`: `` error: the dependency `<name>` has custom rules, which run only with `allow-build = true` `` and `` help: add `allow-build = true` to `<name>` in [dependencies] if you trust what its rules run ``.
     - A dependency of a dependency: `` error: the dependency `<name>` (used by `<dependent's name>`) has custom rules, which run only when this project allows them `` and `` help: add `<name>` to [dependencies] from the same source, with `allow-build = true` ``.
-  - A permitted dependency's rules run in that dependency's root. The placeholder paths (`{in}`, `{dir}`, `{out}`, `{gendir}`, `{depfile}`) are paths from that dependency's root. The generated-files directory is `<target-dir>/<profile>/gen/<dependency name>/` (the output directory is the user's project's). What is done with the files made (above) is the same: a C/C++ source is compiled as part of that dependency's body, and the generated-files directory is added to the include path of that dependency and of every package that depends on it, directly or not.
+  - A permitted dependency's rules run in that dependency's root. The placeholder paths follow the rule above, with that dependency's root in place of the project root. `{in}` and `{dir}` are relative to that dependency's root, and because the generated-files directory is outside the dependency's root (in the user's project's output directory), `{out}`, `{gendir}` and `{depfile}` are absolute. The generated-files directory is `<target-dir>/<profile>/gen/<dependency name>/` (the output directory is the user's project's). What is done with the files made (above) is the same: a C/C++ source is compiled as part of that dependency's body, and the generated-files directory is added to the include path of that dependency and of every package that depends on it, directly or not.
   - `check` and `lint` do not compile dependencies, but they still run permitted dependencies' rules, because the user's sources may include headers made by a dependency's rules.
   - Reason: a rule can run any program. A fetched package must not run programs the user does not know of on every build. Build scripts (the third layer) use the same permission.
 - **Errors** ([design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):

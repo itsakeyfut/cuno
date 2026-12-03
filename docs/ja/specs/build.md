@@ -56,8 +56,8 @@
 | `src/` | パッケージ本体のヘッダを `#include "calc.h"` のように参照できるように |
 | ルールの生成先のディレクトリ（パッケージにルールがあるときだけ） | ルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)）。`src/` の後なので、同じ名前があれば `src/` のものが見つかる |
 | `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[project-layout.md](project-layout.md#ライブラリ)） |
+| ルールを実行した依存の生成先のディレクトリ | 依存のルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)の「依存のルール」）。依存ごとに、その依存の公開ヘッダのディレクトリの直前に置く。依存自身のコンパイル（`src/`、生成先、公開ヘッダの順）と同じ順なので、同じ名前のヘッダが両方にあっても、依存とそれを使う側が同じものを見つける |
 | 依存の公開ヘッダのディレクトリ | 依存（依存の依存を含む）のヘッダを参照できるように（[dependencies.md](dependencies.md#依存とともにビルドする)） |
-| ルールを実行した依存の生成先のディレクトリ | 依存のルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)の「依存のルール」）。依存の公開ヘッダのディレクトリの後 |
 | 同梱ヘッダの場所（`<管理ディレクトリ>/include/<cuno のバージョン>/`） | **通常ビルドでも常に追加**する。`#include <cuno/test.h>` を `#ifdef CUNO_TEST` で囲まずに書いても、通常ビルドがエラーにならないように |
 
 ## 設定とフラグの対応
@@ -91,7 +91,7 @@
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、ルールを実行した依存の生成先のディレクトリ、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存ごとに、ルールを実行した依存の生成先のディレクトリとその依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -267,7 +267,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
   - ルールのある依存が許可されていなければ、何も実行せずにエラー（終了コード 3）にする。`check` のように依存をビルドしないコマンドでも同じ。
     - 利用者の `[dependencies]` にある依存: `` error: the dependency `<名前>` has custom rules, which run only with `allow-build = true` `` と `` help: add `allow-build = true` to `<名前>` in [dependencies] if you trust what its rules run ``。
     - 依存の依存: `` error: the dependency `<名前>` (used by `<使う側の名前>`) has custom rules, which run only when this project allows them `` と `` help: add `<名前>` to [dependencies] from the same source, with `allow-build = true` ``。
-  - 許可した依存のルールは、その依存のルートで実行する。プレースホルダのパス（`{in}`・`{dir}`・`{out}`・`{gendir}`・`{depfile}`）は、その依存のルートからのパスになる。生成先は `<target-dir>/<プロファイル>/gen/<依存の名前>/`（出力先は利用者のプロジェクトのもの）。作ったファイルの扱い（上記）は同じで、C/C++ のソースはその依存の本体としてコンパイルし、生成先のディレクトリはその依存と、それに直接または間接に依存するパッケージの include パスに足す。
+  - 許可した依存のルールは、その依存のルートで実行する。プレースホルダのパスは、上の規則を、プロジェクトのルートの代わりにその依存のルートに当てはめたもの。`{in}` と `{dir}` はその依存のルートからの相対パスになり、生成先は依存のルートの外（利用者のプロジェクトの出力先）にあるので、`{out}`・`{gendir}`・`{depfile}` は絶対パスになる。生成先は `<target-dir>/<プロファイル>/gen/<依存の名前>/`（出力先は利用者のプロジェクトのもの）。作ったファイルの扱い（上記）は同じで、C/C++ のソースはその依存の本体としてコンパイルし、生成先のディレクトリはその依存と、それに直接または間接に依存するパッケージの include パスに足す。
   - `check` と `lint` も、依存のコンパイルはしないが、許可した依存のルールは実行する。利用者のソースが、依存のルールが作ったヘッダを include することがあるため。
   - 理由: ルールは任意のプログラムを実行できる。取得したパッケージが、ビルドのたびに利用者の知らないプログラムを実行しないようにする。ビルドスクリプト（3 層目）にも同じ許可を使う。
 - **エラー**（[設計原則 9](../concept.md#9-複雑な設定も書け黙って間違えない)。黙って何もしない、を作らない）:

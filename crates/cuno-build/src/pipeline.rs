@@ -132,8 +132,8 @@ fn dependency_rules<'p>(
                     "add `allow-build = true` to `{name}` in [dependencies] if you trust what its rules run"
                 ),
             ),
-            // Only the project's own permission counts: a dependency that
-            // allows its own dependencies has not been allowed by anyone.
+            // Only the project's own permission counts (`build.md`,
+            // "Custom rules", "A dependency's rules").
             None => (
                 Some(format!(
                     "the dependency `{name}` (used by `{}`) has custom rules, which run only when this project allows them",
@@ -170,7 +170,8 @@ fn dependency_rules<'p>(
 }
 
 /// The first package of `root`'s graph, in build order, that depends on
-/// `name` directly.
+/// `name` directly, for a dependency `root` does not name itself; the
+/// root's own name is never reached, and only keeps this total.
 fn used_by<'p>(root: &'p ResolvedPackage, name: &str) -> &'p str {
     root.dependencies_in_build_order()
         .into_iter()
@@ -185,7 +186,8 @@ fn used_by<'p>(root: &'p ResolvedPackage, name: &str) -> &'p str {
 }
 
 /// Whether `package` depends on `rules`' package, directly or not, and so
-/// searches what its rules make.
+/// has its generated-files directory on its include path. Names identify
+/// packages: the resolution keeps one package per name.
 fn depends_on(package: &ResolvedPackage, rules: &DependencyRules<'_>) -> bool {
     package
         .dependencies_in_build_order()
@@ -193,23 +195,29 @@ fn depends_on(package: &ResolvedPackage, rules: &DependencyRules<'_>) -> bool {
         .any(|d| d.manifest.package.name == rules.name())
 }
 
-/// Puts the generated-files directories of `package`'s dependencies whose
-/// rules run on its include path, after the dependencies' public headers
-/// and before the bundled headers, which `input` puts last (`build.md`,
-/// "Default include paths"): the build and compile_commands.json both call
-/// this, so a header an editor finds is the one compiled.
+/// Puts the generated-files directory of each of `package`'s dependencies
+/// whose rules run on its include path, right before that dependency's
+/// public headers, as the dependency compiles itself (`src/`, then its
+/// generated files, then its public headers), so a name in both is found
+/// in the same place by the library and by the packages that use it
+/// (`build.md`, "Default include paths"). A dependency with no public
+/// headers in the path gets it before the bundled headers, which `input`
+/// puts last; `include-dirs` are not in this list. The build and
+/// compile_commands.json both call this, so a header an editor finds is
+/// the one compiled.
 fn include_dependency_generated(
     include_dirs: &mut Vec<PathBuf>,
     package: &ResolvedPackage,
     rules: &[DependencyRules<'_>],
 ) {
-    let dirs: Vec<PathBuf> = rules
-        .iter()
-        .filter(|r| depends_on(package, r))
-        .map(|r| r.gen_dir.clone())
-        .collect();
-    let at = include_dirs.len().saturating_sub(1);
-    include_dirs.splice(at..at, dirs);
+    for theirs in rules.iter().filter(|r| depends_on(package, r)) {
+        let public = (theirs.package.manifest.lib.as_ref())
+            .map(|lib| &lib.public_headers[..])
+            .unwrap_or_default();
+        let at = (include_dirs.iter().position(|dir| public.contains(dir)))
+            .unwrap_or(include_dirs.len().saturating_sub(1));
+        include_dirs.insert(at, theirs.gen_dir.clone());
+    }
 }
 
 /// Runs the dev rules that are not up to date, the package's and those of
@@ -231,7 +239,9 @@ pub fn run_rules(
     let rules = dev_rules(package, target_dir, host, tool.env)?;
     let case = host.name_case();
     let mut steps = Vec::new();
-    // Where each package's steps start, for naming the one that failed.
+    // Where each package's steps start, in the order they are added, for
+    // naming the package whose step failed: the last that starts at or
+    // before it.
     let mut owners = Vec::new();
     for theirs in &rules.dependencies {
         crate::rules::remove_orphans(&theirs.gen_dir, &theirs.steps, case)?;
@@ -821,7 +831,7 @@ impl LinkInputs {
 }
 
 /// The dependencies' rule steps once in the graph: each dependency's
-/// rules, and the range of the graph its steps take.
+/// rules, and the range of indices into `graph.steps` its steps take.
 struct RanRules<'a, 'p> {
     rules: &'a [DependencyRules<'p>],
     ranges: Vec<std::ops::Range<usize>>,
@@ -839,7 +849,8 @@ impl RanRules<'_, '_> {
             .collect()
     }
 
-    /// `package`'s own rules and their steps, when it has some.
+    /// `package`'s own rules and the indices of their steps in the graph,
+    /// when it has some.
     fn own(&self, package: &ResolvedPackage) -> Option<(&DependencyRules<'_>, Vec<usize>)> {
         self.rules
             .iter()
@@ -982,7 +993,8 @@ fn make_links_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
 }
 
 /// Makes every compile and check from `offset` on in `graph` wait for
-/// `steps`, the package's rule steps, whose outputs it may include.
+/// `steps`, the rule steps of the package and of the packages it depends
+/// on, whose outputs it may include.
 fn make_compiles_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
     for step in graph.steps.iter_mut().skip(offset) {
         // A match, so a new kind has to say whether it reads what rules make.
