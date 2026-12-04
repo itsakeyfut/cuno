@@ -233,11 +233,14 @@ fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
 
 /// An exit code as a person reads it: a Windows crash code, which comes out
 /// negative, in hexadecimal (`0xC0000005`) as it is documented and searched
-/// for (`testing.md`, "Output").
+/// for, then its name when cuno names it (`testing.md`, "Output").
 fn exit_code(code: Option<i32>) -> String {
     match code {
         None => "no exit code".to_owned(),
-        Some(c) if c < 0 => format!("exit code 0x{:08X}", c as u32),
+        Some(c) if c < 0 => match cuno_core::program::exit_code_name(c) {
+            Some(name) => format!("exit code 0x{:08X}, {name}", c as u32),
+            None => format!("exit code 0x{:08X}", c as u32),
+        },
         Some(c) => format!("exit code {c}"),
     }
 }
@@ -1216,12 +1219,14 @@ mod tests {
 
     /// Output that does not end with a line break is ended with one, so the
     /// report's next line starts on its own; a Windows crash code is shown
-    /// in hexadecimal; a test that cannot be started fails saying so; a
-    /// skip with no reason reads `skipped`; zero jobs runs one at a time.
+    /// in hexadecimal, with its name when cuno names it; a test that cannot
+    /// be started fails saying so; a skip with no reason reads `skipped`;
+    /// zero jobs runs one at a time.
     ///
     /// Mutation: print output as it came, show a crash code in decimal,
-    /// drop the note of a test that cannot start, print `skipped ()`, or
-    /// start no worker for zero jobs; this test fails.
+    /// drop a crash code's name or name one cuno does not, drop the note of
+    /// a test that cannot start, print `skipped ()`, or start no worker for
+    /// zero jobs; this test fails.
     #[test]
     fn the_report_stays_readable() {
         let mut fake = Fake::default();
@@ -1259,9 +1264,13 @@ mod tests {
         assert_eq!((summary.failed, summary.skipped), (2, 1), "{text}");
         assert!(text.contains("no newline\n---- crash ----\n"), "{text}");
         assert!(
-            text.contains("the test ended without reporting a result (exit code 0xC0000005)"),
+            text.contains(
+                "the test ended without reporting a result (exit code 0xC0000005, access violation)"
+            ),
             "{text}"
         );
+        // A crash code cuno does not name is the code alone.
+        assert_eq!(exit_code(Some(-2)), "exit code 0xFFFFFFFE");
         assert!(text.contains("test quiet skip ... skipped\n"), "{text}");
 
         let mut fake = Fake::default();
