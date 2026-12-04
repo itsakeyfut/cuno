@@ -254,8 +254,8 @@ fn each_test_executable_holds_its_own_tests() {
 /// A macro test is named by a string, spaces and non-ASCII included, and
 /// two C files of one name in two directories, each with a test on the
 /// same line, both register and run,
-/// with and without link-time optimisation (testing.md, "Macro API",
-/// "Common rules").
+/// with and without link-time optimisation (testing.md, "Macro API (C /
+/// C++17)", "Common rules").
 ///
 /// Mutations, each failing this test: register under the line instead of
 /// the name; leave `CUNO_TEST_UNIT` out of the MSVC registration's name (a
