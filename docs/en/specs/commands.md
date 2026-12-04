@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob fa371f6713246cb2458c9141e7cbdfa27d1469d6 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob fce4d04ceb2a81be51c7664a1feaee0406316e84 -->
 
 # Commands
 
@@ -256,6 +256,23 @@ What it writes depends on what the directory holds.
 
 - The program is given the environment variables cuno received, as they are (not the Windows environment resolved for the compiler). stdin, stdout and stderr stay connected.
 - The exit code is the program's exit code ([Exit codes](#exit-codes)).
+- When the program ends with one of the crash exit codes in the table below, the exit code is still returned as it is, and one line is written to standard error: `` error: `target\debug\app.exe` crashed with exit code 0xC0000005, access violation `` (the path as in the `Running` line). With an exit code not in the table, nothing is written. `cuno test` gives the same names to the exit code of a test that ended without writing its result ([testing.md](testing.md#output)).
+  - Reason: a crash exit code cannot be read without knowing Windows' exception codes (NTSTATUS). Codes not in the table get no name because they cannot be told apart from an ordinary exit (`abort()` in an MSVC Debug build ends with `3`, the same as `exit(3)`). `0xC000013A`, from stopping with `Ctrl+C`, is not in the table, because the user knows they stopped it.
+
+| Exit code | Name | Common causes |
+|---|---|---|
+| `0xC0000005` | `access violation` | Accessing null or freed memory |
+| `0xC00000FD` | `stack overflow` | Recursion too deep, a large local array |
+| `0xC0000094` | `integer division by zero` | Dividing an integer by 0 |
+| `0xC0000095` | `integer overflow` | `INT_MIN / -1` |
+| `0xC000001D` | `illegal instruction` | An instruction the CPU does not have (a build for another CPU) |
+| `0xC0000096` | `privileged instruction` | An instruction not usable in user mode |
+| `0xC0000374` | `heap corruption` | A double free, writing outside an allocation |
+| `0xC0000409` | `fast fail` | `abort()` in a Release build, `__fastfail`, a failed security check |
+| `0x80000003` | `breakpoint` | `__debugbreak()` without a debugger |
+| `0xC0000135` | `DLL not found` | A DLL that is needed cannot be found |
+| `0xC0000139` | `entry point not found` | A function the program needs is missing from a DLL (a different version of the DLL) |
+| `0xC0000142` | `DLL initialization failed` | A DLL failed to initialize |
 
 ### `cuno test [filter]`
 

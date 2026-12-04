@@ -252,6 +252,23 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 
 - プログラムには cuno が受け取った環境変数をそのまま渡す（コンパイラ用に解決した Windows の環境ではない）。標準入力・標準出力・標準エラー出力はつないだまま。
 - 終了コードはプログラムの終了コード（[終了コード](#終了コード)）。
+- プログラムが下の表のクラッシュの終了コードで終わったときは、終了コードはそのまま返し、標準エラーに `` error: `target\debug\app.exe` crashed with exit code 0xC0000005, access violation `` の 1 行を出す（パスは `Running` の行と同じ）。表にない終了コードでは何も出さない。`cuno test` も、結果を書かずに終わったテストの終了コードに同じ名前を付ける（[testing.md](testing.md#出力)）。
+  - 理由: クラッシュの終了コードは、Windows の例外コード（NTSTATUS）を知らないと読めない。表にないコードに名前を付けないのは、普通の終了と区別できないため（MSVC の Debug ビルドの `abort()` は `3` で終わり、`exit(3)` と同じ）。`Ctrl+C` で止めた `0xC000013A` は、利用者が止めたことが分かっているので表に入れない。
+
+| 終了コード | 名前 | よくある原因 |
+|---|---|---|
+| `0xC0000005` | `access violation` | null や解放済みのメモリへのアクセス |
+| `0xC00000FD` | `stack overflow` | 深すぎる再帰、大きなローカル配列 |
+| `0xC0000094` | `integer division by zero` | 整数の 0 での除算 |
+| `0xC0000095` | `integer overflow` | `INT_MIN / -1` |
+| `0xC000001D` | `illegal instruction` | CPU が持たない命令（ほかの CPU 向けのビルド） |
+| `0xC0000096` | `privileged instruction` | ユーザーモードで使えない命令 |
+| `0xC0000374` | `heap corruption` | 二重解放、確保した範囲の外への書き込み |
+| `0xC0000409` | `fast fail` | Release ビルドの `abort()`、`__fastfail`、セキュリティチェックの失敗 |
+| `0x80000003` | `breakpoint` | デバッガなしでの `__debugbreak()` |
+| `0xC0000135` | `DLL not found` | 必要な DLL が見つからない |
+| `0xC0000139` | `entry point not found` | DLL に必要な関数がない（DLL の版の違い） |
+| `0xC0000142` | `DLL initialization failed` | DLL の初期化の失敗 |
 
 ### `cuno test [絞り込み]`
 
