@@ -199,6 +199,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 - すべて標準エラーに出す（`Compiling` などほかの表示と同じ）。標準出力は、将来プログラムが読む形式の出力のために空けておく。
 - テスト実行ファイルごとに、`Running` の行、`running <件数> tests`、各テストの行、失敗の詳細、`test result:` の行の順に出す。
+  - 件数が 1 のときは `running 1 test` と単数にする。0 を含むそれ以外は `tests`（`running 0 tests`）。cuno のほかの表示（`(and 1 more line)`、[commands.md](commands.md#形式)）と同じく、数に合わせる。
 - cuno が色を付けるとき（[commands.md](commands.md#全コマンドで使えるもの) の `--color` と、その順位）、各テストの行の結果の語に色を付ける: `ok` は緑、`FAILED` は赤、`skipped` は黄（理由は色なし）。`test result:` の行の結果の語も同じ色にする。テストの名前と、テスト実行ファイルが出力したものには色を付けない。
   - 理由: 多くのテストの中から失敗を目で探せるように。色はほかの cuno の表示（`error` は赤、`warning` は黄、`Compiling` などは緑）と同じ太字の色。
 - 各テストの行は、終わった順に出す（並列に実行するため、名前の順とは限らない）。スキップしたテストは、理由があれば `test slow path ... skipped (理由)` と示す。
