@@ -395,8 +395,8 @@ fn a_release_run_from_a_subdirectory() {
 /// Two in-source tests in `calc.c`, written with the C header.
 const C_CALC: &str = "#include <cuno/test.h>\n\
      int add(int a, int b) { return a + b; }\n\
-     cuno_test(adds) { cuno_check_eq(add(1, 2), 3); }\n\
-     cuno_test(adds_zero) { cuno_check_eq(add(0, 0), 0); }\n";
+     cuno_test(\"adds\") { cuno_check_eq(add(1, 2), 3); }\n\
+     cuno_test(\"adds_zero\") { cuno_check_eq(add(0, 0), 0); }\n";
 
 /// Two in-source tests in `calc.cpp`, written with the C++ header.
 const CXX_CALC: &str = "int add(int a, int b) { return a + b; }\n\
@@ -425,7 +425,7 @@ const SHAPES: [(&str, &str, Files); 3] = [
             ("src/calc.c", C_CALC),
             (
                 "tests/adds.c",
-                "#include <cuno/test.h>\nint add(int a, int b);\ncuno_test(adds_from_tests) { cuno_check_eq(add(1, 1), 2); }\n",
+                "#include <cuno/test.h>\nint add(int a, int b);\ncuno_test(\"adds_from_tests\") { cuno_check_eq(add(1, 1), 2); }\n",
             ),
         ],
     ),

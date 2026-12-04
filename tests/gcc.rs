@@ -305,7 +305,7 @@ fn paths_that_are_not_ascii_build_or_are_refused() {
     std::fs::create_dir_all(app.join("tests")).unwrap();
     std::fs::write(
         app.join("tests/試験.c"),
-        "#include <cuno/test.h>\nint twice(int x);\ncuno_test(doubles) { cuno_check_eq(twice(2), 4); }\n",
+        "#include <cuno/test.h>\nint twice(int x);\ncuno_test(\"doubles\") { cuno_check_eq(twice(2), 4); }\n",
     )
     .unwrap();
     let temps: &[(&str, &Path)] = &[("TMP", &temp), ("TEMP", &temp)];

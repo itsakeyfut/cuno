@@ -208,6 +208,9 @@ pub fn compile_args(
         (Lang::C, false) => args.extend(["-x".into(), "c".into()]),
         (Lang::Cxx, false) => args.extend(["-x".into(), "c++".into()]),
     }
+    if let Some(unit) = test_unit(input, source) {
+        args.push(format!("/DCUNO_TEST_UNIT={unit}").into());
+    }
     args.push(source.into());
     if let (Mode::Compile, Some(object)) = (input.mode, object) {
         if msvc_style {
@@ -219,6 +222,27 @@ pub fn compile_args(
         }
     }
     args
+}
+
+/// The value of `CUNO_TEST_UNIT` for `source`, given only where the macro
+/// test API needs it: a test build of C compiled by MSVC, whose
+/// registrations each need a program-wide name that differs between files
+/// (`docs/en/specs/testing.md`, "Common rules"). It is made from the
+/// source's path as passed, so it is the same on every run and differs
+/// between the sources of one link.
+fn test_unit(input: &CompileInput<'_>, source: &Path) -> Option<String> {
+    if !(input.test && input.kind == CompilerKind::Msvc && input.lang == Lang::C) {
+        return None;
+    }
+    // FNV-1a, 64 bits.
+    let hash = source
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    Some(format!("u{hash:016x}"))
 }
 
 /// The arguments that make `kind` color its diagnostics when cuno colors
@@ -990,6 +1014,53 @@ mod tests {
             };
             let args = strings(compile_args(&input, Path::new("a.cpp"), None));
             assert_eq!(args.last().map(String::as_str), Some("a.cpp"), "{kind:?}");
+        }
+    }
+
+    /// `CUNO_TEST_UNIT` is given to a test build of C by MSVC alone, and
+    /// differs between two sources while staying the same for one.
+    ///
+    /// Mutation: give it to C++, to clang-cl, to GCC or Clang, or to a
+    /// normal build; give every source one value; this test fails.
+    #[test]
+    fn only_msvc_c_test_builds_get_a_unit() {
+        let case = Case::new();
+        let unit = |kind, lang, test, source: &str| {
+            let input = CompileInput {
+                kind,
+                lang,
+                standard: if lang == Lang::C {
+                    Standard::C17
+                } else {
+                    Standard::Cxx17
+                },
+                build: &case.build,
+                profile: &case.profile,
+                include_dirs: &[],
+                test,
+                mode: Mode::Compile,
+            };
+            strings(compile_args(&input, Path::new(source), None))
+                .into_iter()
+                .find(|a| a.starts_with("/DCUNO_TEST_UNIT="))
+        };
+        let a = unit(CompilerKind::Msvc, Lang::C, true, "src/a.c");
+        let b = unit(CompilerKind::Msvc, Lang::C, true, "src/b.c");
+        assert!(a.is_some(), "{a:?}");
+        assert_ne!(a, b);
+        assert_eq!(a, unit(CompilerKind::Msvc, Lang::C, true, "src/a.c"));
+        for (kind, lang, test) in [
+            (CompilerKind::Msvc, Lang::Cxx, true),
+            (CompilerKind::Msvc, Lang::C, false),
+            (CompilerKind::ClangCl, Lang::C, true),
+            (CompilerKind::Clang, Lang::C, true),
+            (CompilerKind::Gcc, Lang::C, true),
+        ] {
+            assert_eq!(
+                unit(kind, lang, test, "src/a.c"),
+                None,
+                "{kind:?} {lang:?} {test}"
+            );
         }
     }
 

@@ -4,7 +4,7 @@
  *
  *     #include <cuno/test.h>
  *
- *     cuno_test(add_works) {
+ *     cuno_test("add works") {
  *         cuno_check_eq(add(1, 2), 3);     // goes on after a failure
  *         cuno_require_eq(add(0, 0), 0);   // ends the test on a failure
  *     }
@@ -138,41 +138,60 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
  * function's pointer in the CRT's initialiser section, .CRT$XCU. That
  * pointer has an external name the linker is told to keep (/include):
  * nothing refers to it, so with /GL and /LTCG the linker would otherwise
- * drop it, and the test with it (testing.md, "Common rules"). */
+ * drop it, and the test with it (testing.md, "Common rules").
+ *
+ * A test's name is a string, which cannot name anything, so every name a
+ * test defines is made from its line (`id`): two tests on one line of one
+ * file are a compile error. __COUNTER__ is not used: Clang warns about it
+ * under -Wpedantic. The MSVC C pointer's external name must also differ
+ * between files, so it carries CUNO_TEST_UNIT, which cuno defines for each
+ * C file it compiles with MSVC. */
+#define CUNO_TEST_CAT2(a, b) a##b
+#define CUNO_TEST_CAT(a, b) CUNO_TEST_CAT2(a, b)
+#define CUNO_TEST_STR2(x) #x
+#define CUNO_TEST_STR(x) CUNO_TEST_STR2(x)
 #if defined(__cplusplus)
-#define CUNO_TEST_REGISTER(name)                                                               \
-    static const int cuno_test_registered_##name =                                             \
-        (cuno_test_register_macro(#name, __FILE__, __LINE__, cuno_test_run_##name), 0);
+#define CUNO_TEST_REGISTER(name, id)                                                           \
+    static const int CUNO_TEST_CAT(cuno_test_registered_, id) =                                \
+        (cuno_test_register_macro(name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id)), \
+         0);
 #elif defined(_MSC_VER) && !defined(__clang__)
+#if defined(CUNO_TEST) && !defined(CUNO_TEST_UNIT)
+#error "cuno_test: CUNO_TEST_UNIT is not defined; build the tests with cuno test"
+#endif
 #pragma section(".CRT$XCU", read)
 #if defined(_M_IX86)
 #define CUNO_TEST_SYMBOL_PREFIX "_"
 #else
 #define CUNO_TEST_SYMBOL_PREFIX ""
 #endif
-#define CUNO_TEST_REGISTER(name)                                                               \
-    static void cuno_test_init_##name(void) {                                                  \
-        cuno_test_register_macro(#name, __FILE__, __LINE__, cuno_test_run_##name);             \
+#define CUNO_TEST_GLOBAL(id)                                                                   \
+    CUNO_TEST_CAT(CUNO_TEST_CAT(cuno_test_initialiser_, CUNO_TEST_UNIT), CUNO_TEST_CAT(_, id))
+#define CUNO_TEST_REGISTER(name, id)                                                           \
+    static void CUNO_TEST_CAT(cuno_test_init_, id)(void) {                                     \
+        cuno_test_register_macro(name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id)); \
     }                                                                                          \
-    __pragma(comment(linker, "/include:" CUNO_TEST_SYMBOL_PREFIX "cuno_test_initialiser_" #name)) \
-    __declspec(allocate(".CRT$XCU")) void (*cuno_test_initialiser_##name)(void) =             \
-        cuno_test_init_##name;
+    __pragma(comment(linker, "/include:" CUNO_TEST_SYMBOL_PREFIX CUNO_TEST_STR(               \
+                                 CUNO_TEST_GLOBAL(id))))                                       \
+    __declspec(allocate(".CRT$XCU")) void (*CUNO_TEST_GLOBAL(id))(void) =                     \
+        CUNO_TEST_CAT(cuno_test_init_, id);
 #else
-#define CUNO_TEST_REGISTER(name)                                                               \
-    __attribute__((constructor)) static void cuno_test_init_##name(void) {                     \
-        cuno_test_register_macro(#name, __FILE__, __LINE__, cuno_test_run_##name);             \
+#define CUNO_TEST_REGISTER(name, id)                                                           \
+    __attribute__((constructor)) static void CUNO_TEST_CAT(cuno_test_init_, id)(void) {        \
+        cuno_test_register_macro(name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id)); \
     }
 #endif
 
 #ifdef CUNO_TEST
-#define cuno_test(name)                                                                        \
-    static void cuno_test_body_##name(void);                                                   \
-    static void cuno_test_run_##name(void *context) {                                          \
+#define cuno_test(name) CUNO_TEST_AT(name, __LINE__)
+#define CUNO_TEST_AT(name, id)                                                                 \
+    static void CUNO_TEST_CAT(cuno_test_body_, id)(void);                                      \
+    static void CUNO_TEST_CAT(cuno_test_run_, id)(void *context) {                             \
         (void)context;                                                                         \
-        cuno_test_body_##name();                                                               \
+        CUNO_TEST_CAT(cuno_test_body_, id)();                                                  \
     }                                                                                          \
-    CUNO_TEST_REGISTER(name)                                                                   \
-    static void cuno_test_body_##name(void)
+    CUNO_TEST_REGISTER(name, id)                                                               \
+    static void CUNO_TEST_CAT(cuno_test_body_, id)(void)
 #else
 /* Marked unused for Clang, which warns about an unused static function in
  * the file being compiled, inline or not. */
@@ -181,7 +200,8 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 #else
 #define CUNO_TEST_UNUSED
 #endif
-#define cuno_test(name) CUNO_TEST_UNUSED static inline void cuno_test_body_##name(void)
+#define cuno_test(name)                                                                        \
+    CUNO_TEST_UNUSED static inline void CUNO_TEST_CAT(cuno_test_body_, __LINE__)(void)
 #endif
 
 #define CUNO_TEST_TRUTH(e, expected, fatal)                                                    \

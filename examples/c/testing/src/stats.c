@@ -21,12 +21,12 @@ int mean(const int *values, int count) {
 #ifdef CUNO_TEST
 #include <cuno/test.h>
 
-cuno_test(at_least_zero_turns_a_negative_count_into_zero) {
+cuno_test("at least zero turns a negative count into zero") {
     cuno_check_eq(at_least_zero(-3), 0);
     cuno_check_eq(at_least_zero(4), 4);
 }
 
-cuno_test(mean_of_no_values_is_zero) {
+cuno_test("mean of no values is zero") {
     int values[] = {5};
     cuno_check_eq(mean(values, 0), 0);
     cuno_check_eq(mean(values, -1), 0);

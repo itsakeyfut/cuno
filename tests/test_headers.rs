@@ -92,6 +92,15 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
             }
             if flags.test {
                 cmd.arg("/DCUNO_TEST");
+                // What cuno gives each C file it compiles with cl
+                // (testing.md, "Common rules"): a value of its own.
+                if compiler == Compiler::Msvc && !cxx {
+                    let unit: String = object
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    cmd.arg(format!("/DCUNO_TEST_UNIT=u_{unit}"));
+                }
             }
             if flags.lto {
                 cmd.args(match compiler {
@@ -285,7 +294,7 @@ const C_TESTS: &str = r#"#include <cuno/test.h>
 
 static int add(int a, int b) { return a + b; }
 
-cuno_test(c_passes) {
+cuno_test("c_passes") {
     cuno_check_eq(add(1, 2), 3);
     cuno_check(add(1, 1) == 2);
     cuno_check_false(add(1, 1) == 3);
@@ -294,18 +303,18 @@ cuno_test(c_passes) {
     cuno_check_ne((const char *)0, "x");
 }
 
-cuno_test(c_check_goes_on) {
+cuno_test("c_check_goes_on") {
     cuno_info("context %d", 7);
     cuno_check_eq(add(1, 2), 4);
     cuno_check_ge(1, 2);
 }
 
-cuno_test(c_require_ends) {
+cuno_test("c_require_ends") {
     cuno_require_eq(add(0, 0), 1);
     cuno_check(1 == 2);
 }
 
-cuno_test(c_skips) {
+cuno_test("c_skips") {
     cuno_skip("not today");
 }
 "#;
@@ -313,13 +322,13 @@ cuno_test(c_skips) {
 const CXX17_TESTS: &str = r#"#include <cuno/test.h>
 #include <vector>
 
-cuno_test(cxx17_passes) {
+cuno_test("cxx17_passes") {
     std::vector<int> v{1};
     cuno_check_eq(v.size(), 1u);
     cuno_check_eq(nullptr, nullptr);
 }
 
-cuno_test(cxx17_fails) {
+cuno_test("cxx17_fails") {
     cuno_require_false(true);
 }
 "#;
@@ -559,22 +568,50 @@ fn every_registration_is_listed_with_its_place() {
     }
 }
 
-/// The macro API's registrations are marked `macro`, so that cuno can
-/// refuse one compiled more than once (a test in a header). On MSVC the
-/// linker refuses it first: each C test's registration has a name of its
-/// own there, kept through link-time optimisation (testing.md, "Common
-/// rules").
+/// A C test build by MSVC without `CUNO_TEST_UNIT`, one made outside cuno,
+/// stops with the header's own message rather than with a link error or a
+/// test that silently does not register (testing.md, "Common rules").
 ///
-/// Mutation: mark a macro registration `modern` (Clang and clang-cl), or
-/// make the MSVC registration pointer static again (the header's test links
-/// on MSVC); this test fails.
+/// Mutation: remove the header's `#error`; this test fails.
+#[test]
+fn an_msvc_c_test_build_needs_its_unit() {
+    let p = Project::new().file(
+        "t.c",
+        "#include <cuno/test.h>\ncuno_test(\"x\") { cuno_check(1); }\n",
+    );
+    let Some(mut cmd) = require_driver(Compiler::Msvc, Language::C) else {
+        return;
+    };
+    cmd.args(["/nologo", "/c", "/utf-8", "/DCUNO_TEST"])
+        .arg(format!("/I{}", headers().display()))
+        .arg(p.path().join("t.c"))
+        .arg("/Fot.obj");
+    let run = p.run_command(cmd);
+    assert_ne!(run.code, Some(0));
+    assert!(
+        run.stdout
+            .contains("cuno_test: CUNO_TEST_UNIT is not defined; build the tests with cuno test"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+}
+
+/// The macro API's registrations are marked `macro`, so that cuno can
+/// refuse one compiled more than once (a test in a header). Every compiler
+/// lists both: on MSVC each C file's registration has a name of its own,
+/// made with its `CUNO_TEST_UNIT` (testing.md, "Common rules").
+///
+/// Mutation: mark a macro registration `modern`, leave `CUNO_TEST_UNIT` out
+/// of the MSVC name (a link error), or make that name `selectany` (one
+/// registration silently gone); this test fails.
 #[test]
 fn a_macro_test_in_a_header_is_listed_or_refused() {
     for compiler in COMPILERS {
         let p = Project::new()
             .file(
                 "shared.h",
-                "#include <cuno/test.h>\ncuno_test(in_header) {}\n",
+                "#include <cuno/test.h>\ncuno_test(\"in_header\") {}\n",
             )
             .file("a.c", "#include \"shared.h\"\n")
             .file("b.c", "#include \"shared.h\"\n");
@@ -584,16 +621,6 @@ fn a_macro_test_in_a_header_is_listed_or_refused() {
             continue;
         };
         let who = compiler.name();
-        if compiler == Compiler::Msvc {
-            assert_ne!(run.code, Some(0), "{who}");
-            assert!(
-                run.stdout.contains("LNK2005")
-                    && run.stdout.contains("cuno_test_initialiser_in_header"),
-                "{who}: {}",
-                run.stdout
-            );
-            continue;
-        }
         assert_eq!(run.code, Some(0), "{who}: {}{}", run.stdout, run.stderr);
         assert_eq!(
             list(&p, &exe),
@@ -616,7 +643,7 @@ fn registration_survives_link_time_optimisation() {
         let p = Project::new()
             .file(
                 "c.c",
-                "#include <cuno/test.h>\ncuno_test(in_c) { cuno_check(1); }\n",
+                "#include <cuno/test.h>\ncuno_test(\"in_c\") { cuno_check(1); }\n",
             )
             .file(
                 "cxx.cpp",
@@ -720,7 +747,7 @@ static cuno::test::suite tests = [] {
 "#;
 
 const EDGE_C: &str = r#"#include <cuno/test.h>
-cuno_test(c_floats) {
+cuno_test("c_floats") {
     cuno_info("x=%Lg", 1.5L);
     cuno_check_approx(1.5, 2.0, 0.25);
     cuno_check_eq(0.5, 0.25);
@@ -922,7 +949,7 @@ fn a_build_finds_the_bundled_headers() {
             .file(
                 "src/main.c",
                 "#include <stdio.h>\n#include <cuno/test.h>\n\
-                 cuno_test(t) { cuno_check(1); }\n\
+                 cuno_test(\"t\") { cuno_check(1); }\n\
                  int main(void) { puts(\"ran\"); return 0; }\n",
             );
         let run = p.cuno(&["-q", "run", "--compiler", name]);
@@ -954,7 +981,7 @@ fn a_build_finds_the_bundled_headers() {
 const OPS_C: &str = r#"#include <math.h>
 #include <cuno/test.h>
 enum color { RED, GREEN };
-cuno_test(c_ops) {
+cuno_test("c_ops") {
     char c = 'x';
     enum color e = GREEN;
     cuno_check_ne(1, 1);
@@ -967,15 +994,15 @@ cuno_test(c_ops) {
     cuno_check_eq(e, RED);
     cuno_check_approx(1.0, 1.5, 0.5);
 }
-cuno_test(c_nan) {
+cuno_test("c_nan") {
     cuno_check_ne(NAN, NAN);
     cuno_check_eq(NAN, 1.0);
     cuno_check_le(NAN, 1.0);
     cuno_check_ge(NAN, 1.0);
 }
-cuno_test(c_require_ne) { cuno_require_ne(1, 1); cuno_check(0); }
-cuno_test(c_require_approx) { cuno_require_approx(1.0, 2.0, 0.5); cuno_check(0); }
-cuno_test(c_skip_after_failure) { cuno_check(0); cuno_skip("later"); }
+cuno_test("c_require_ne") { cuno_require_ne(1, 1); cuno_check(0); }
+cuno_test("c_require_approx") { cuno_require_approx(1.0, 2.0, 0.5); cuno_check(0); }
+cuno_test("c_skip_after_failure") { cuno_check(0); cuno_skip("later"); }
 "#;
 
 const OPS_CPP: &str = r#"#include <cuno/test.hpp>
@@ -1153,17 +1180,17 @@ fn names_and_paths_need_not_fit_the_code_page() {
 }
 
 /// A test may be named like the runtime's own functions: the names the
-/// macros make never are one.
+/// macros make come from the line, never from the test's name.
 ///
-/// Mutation: name the registration function `cuno_test_register_<name>`
-/// again; `cuno_test(macro)` then does not compile.
+/// Mutation: register every test under one fixed name instead of its own;
+/// this test fails.
 #[test]
 fn a_test_may_be_named_after_the_runtime() {
     for compiler in COMPILERS {
         let p = Project::new().file(
             "n.c",
             "#include <cuno/test.h>\n\
-             cuno_test(macro) {}\ncuno_test(register) {}\ncuno_test(info) {}\n",
+             cuno_test(\"macro\") {}\ncuno_test(\"register\") {}\ncuno_test(\"info\") {}\n",
         );
         let Some(exe) = build(&p, compiler, &[("n.c", TEST)], true, "n") else {
             continue;

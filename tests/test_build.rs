@@ -188,7 +188,7 @@ static cuno::test::suite tests = [] {
 
 const C_TEST: &str = r#"#include <cuno/test.h>
 int sub(int a, int b);
-cuno_test(sub_from_c) { cuno_check_eq(sub(2, 2), 0); }
+cuno_test("sub_from_c") { cuno_check_eq(sub(2, 2), 0); }
 "#;
 
 /// On every compiler, the in-source tests build into one executable, and
@@ -248,6 +248,68 @@ fn each_test_executable_holds_its_own_tests() {
         }
         let program: PathBuf = p.path().join("target").join("debug").join("calc.exe");
         assert!(!program.exists(), "{name}: the program was built");
+    }
+}
+
+/// A macro test is named by a string, spaces and non-ASCII included, and
+/// two C files each with a test on the same line both register and run,
+/// with and without link-time optimisation (testing.md, "Macro API",
+/// "Common rules").
+///
+/// Mutations, each failing this test: register under the line instead of
+/// the name; leave `CUNO_TEST_UNIT` out of the MSVC registration's name (a
+/// link error); make that name `selectany` (one of the two tests silently
+/// gone); give every source one `CUNO_TEST_UNIT`.
+#[test]
+fn a_macro_test_is_named_by_a_string_in_every_file() {
+    for (name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            continue;
+        }
+        for lto in [false, true] {
+            let p = Project::new()
+                .file(
+                    "Cuno.toml",
+                    &format!(
+                        "[package]\nname = \"vec\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                         [profile.dev]\nlto = {lto}\n"
+                    ),
+                )
+                .file("src/main.c", "int main(void) { return 0; }\n")
+                .file(
+                    "src/a.c",
+                    "#include <cuno/test.h>\n\n\
+                     cuno_test(\"vector push 🧠\") { cuno_check_eq(1 + 1, 2); }\n\
+                     cuno_test(\"a: second\") { cuno_check(1); }\n",
+                )
+                .file(
+                    "src/b.c",
+                    "#include <cuno/test.h>\n\n\
+                     cuno_test(\"b: same line\") { cuno_check_eq(2 * 2, 4); }\n",
+                );
+            let tests = build_tests(&p, name);
+            let at = format!("{name}, lto = {lto}");
+            assert_eq!(tests.len(), 1, "{at}");
+            let mut listed = listed_where(&p, &tests[0].path, false);
+            listed.sort();
+            assert_eq!(
+                listed,
+                ["a: second", "b: same line", "vector push 🧠"],
+                "{at}"
+            );
+            for test_name in &listed {
+                let mut cmd = Command::new(&tests[0].path);
+                cmd.args(["--exact", test_name]);
+                let result = p.path().join("result.txt");
+                let run =
+                    p.run_command_with(cmd, &[("CUNO_TEST_RESULT", result.to_str().unwrap())]);
+                assert_eq!(
+                    (run.code, std::fs::read_to_string(&result).unwrap()),
+                    (Some(0), "done\n".to_owned()),
+                    "{at}: {test_name}"
+                );
+            }
+        }
     }
 }
 
@@ -342,9 +404,9 @@ fn the_runner_judges_what_the_build_made() {
                 "tests/fails.c",
                 "#include <cuno/test.h>\n#include <stdio.h>\n#include <stdlib.h>\n\
                  int sub(int a, int b);\n\
-                 cuno_test(sub_is_wrong) { puts(\"said by the test\"); cuno_check_eq(sub(3, 1), 1); }\n\
-                 cuno_test(crashes) { abort(); }\n\
-                 cuno_test(skipped_one) { cuno_skip(\"later\"); }\n",
+                 cuno_test(\"sub_is_wrong\") { puts(\"said by the test\"); cuno_check_eq(sub(3, 1), 1); }\n\
+                 cuno_test(\"crashes\") { abort(); }\n\
+                 cuno_test(\"skipped_one\") { cuno_skip(\"later\"); }\n",
             )
             .file("tests/common/helper.cpp", HELPER);
         let tests = build_tests(&p, name);

@@ -260,11 +260,11 @@ fn generated_library(name: &str, compiler: Compiler) {
         ),
         (
             "c++17",
-            ["test add_adds ... ok", "test add_is_public ... ok"],
+            ["test add adds ... ok", "test add is public ... ok"],
         ),
-        ("c11", ["test add_adds ... ok", "test add_is_public ... ok"]),
-        ("c17", ["test add_adds ... ok", "test add_is_public ... ok"]),
-        ("c23", ["test add_adds ... ok", "test add_is_public ... ok"]),
+        ("c11", ["test add adds ... ok", "test add is public ... ok"]),
+        ("c17", ["test add adds ... ok", "test add is public ... ok"]),
+        ("c23", ["test add adds ... ok", "test add is public ... ok"]),
     ] {
         let at = format!("{standard} {name}");
         let p = Project::new();

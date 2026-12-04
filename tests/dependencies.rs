@@ -74,7 +74,7 @@ fn graph() -> Project {
         ),
         (
             "geo/tests/geo.cpp",
-            "#include <cstdlib>\n#include <cstring>\n\n#include <cuno/test.h>\n\n#include <geo/geo.h>\n\ncuno_test(add_reaches_base) { cuno_check_eq(geo::add(2, 3), 600); }\n\ncuno_test(path_is_kept) {\n    const char *path = std::getenv(\"PATH\");\n    cuno_check(path != nullptr && std::strstr(path, \"cuno-path-marker\") != nullptr);\n}\n",
+            "#include <cstdlib>\n#include <cstring>\n\n#include <cuno/test.h>\n\n#include <geo/geo.h>\n\ncuno_test(\"add_reaches_base\") { cuno_check_eq(geo::add(2, 3), 600); }\n\ncuno_test(\"path_is_kept\") {\n    const char *path = std::getenv(\"PATH\");\n    cuno_check(path != nullptr && std::strstr(path, \"cuno-path-marker\") != nullptr);\n}\n",
         ),
         (
             "hdr/Cuno.toml",

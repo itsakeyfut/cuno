@@ -587,7 +587,7 @@ fn a_generated_source_is_compiled_with_the_package() {
     let Some(name) = compiler() else { return };
     let p = generating_project().file(
         "tests/t.cpp",
-        "#include <cuno/test.h>\n#include \"answer.h\"\ncuno_test(gen) { cuno_check_eq(answer(), 42); }\n",
+        "#include <cuno/test.h>\n#include \"answer.h\"\ncuno_test(\"gen\") { cuno_check_eq(answer(), 42); }\n",
     );
     for profile in [&[][..], &["--release"][..]] {
         let mut args = vec!["-q", "run", "--compiler", name];
