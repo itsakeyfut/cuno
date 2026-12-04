@@ -16,4 +16,4 @@ mod shell;
 pub use env::{Env, NameCase};
 pub use error::{CunoError, ExitClass};
 pub use home::{HomeError, cuno_home};
-pub use shell::{ColorChoice, Shell, Verbosity, colors, without_color};
+pub use shell::{ColorChoice, Shell, Style, Verbosity, colors, without_color};
