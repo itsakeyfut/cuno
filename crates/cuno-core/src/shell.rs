@@ -338,12 +338,15 @@ fn styles_shown_text(parameters: &[u8]) -> bool {
 
 /// Characters that are not control characters yet are written escaped in
 /// cuno's messages: Unicode's `Bidi_Control`, which reorders how a line is
-/// displayed, and the invisible U+200B and U+FEFF. U+200C and U+200D are
-/// not among them: emoji and scripts such as Persian need them
-/// (`docs/en/specs/commands.md`, "Format").
-const HIDDEN: [char; 14] = [
-    '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
-    '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+/// displayed, the line and paragraph separators, which show one line as
+/// two, and the invisible U+200B, U+2060-U+2064, U+00AD, U+180E and U+FEFF.
+/// U+200C, U+200D and the tag characters are not among them: emoji and
+/// scripts such as Persian need them (`docs/en/specs/commands.md`,
+/// "Format").
+const HIDDEN: [char; 23] = [
+    '\u{00ad}', '\u{180e}', '\u{2028}', '\u{2029}', '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}',
+    '\u{2064}', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}',
+    '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
 ];
 
 /// `text`, which may hold a value cuno did not write, with every control
@@ -620,11 +623,14 @@ main.cpp(1): note
     #[test]
     fn a_bidi_control_in_a_message_is_shown_escaped() {
         // The spec's list, written out on its own.
-        let spec: Vec<u32> = [0x061c, 0x200b, 0x200e, 0x200f, 0xfeff]
-            .into_iter()
-            .chain(0x202a..=0x202e)
-            .chain(0x2066..=0x2069)
-            .collect();
+        let spec: Vec<u32> = [
+            0x00ad, 0x061c, 0x180e, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0xfeff,
+        ]
+        .into_iter()
+        .chain(0x202a..=0x202e)
+        .chain(0x2060..=0x2064)
+        .chain(0x2066..=0x2069)
+        .collect();
         let mut hidden: Vec<u32> = HIDDEN.iter().map(|&c| c as u32).collect();
         hidden.sort();
         let mut spec_sorted = spec.clone();
@@ -641,7 +647,7 @@ main.cpp(1): note
             );
         }
         let (mut sh, out) = shell(Some(ColorChoice::Never), &[], false);
-        let kept = "family 👨\u{200d}👩\u{200d}👧, می\u{200c}خواهم, 日本語";
+        let kept = "family 👨\u{200d}👩\u{200d}👧, flag 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}, می\u{200c}خواهم, 日本語";
         sh.warning(kept);
         sh.tool_output("a\u{202e}b\n".as_bytes(), false);
         assert_eq!(out.text(), format!("warning: {kept}\na\u{202e}b\n"));
