@@ -418,6 +418,8 @@ expect "a pin written in a comment does not stand in for a tag" "1" \
     "$(flow '- uses: actions/checkout@v7 # uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9')"
 expect "a local action climbing out of .github/actions fails" "1" \
     "$(flow '- uses: ./.github/actions/../../x')"
+expect "a pin inside another value does not stand in for a tag" "1" \
+    "$(flow '- {name: "reuses: a@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", uses: actions/checkout@v7}')"
 empty="$(mktemp -d)"
 bash "$here/check-pinned-actions.sh" "$empty" > /dev/null 2>&1
 expect "a directory with no workflow fails" "1" "$?"

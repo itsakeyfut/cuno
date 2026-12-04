@@ -42,6 +42,14 @@ while IFS= read -r file; do
         # on the line: a pinned value written in a comment, or a later
         # key, must not stand in for the one that is used.
         text="$(printf '%s' "${hit#*:}" | sed -E 's/[[:space:]]#.*$//')"
+        # `uses` more than once (a second key, or the word inside another
+        # value such as `reuses`) cannot be read surely: refused, not
+        # guessed at.
+        if [ "$(printf '%s' "$text" | grep -o 'uses' | wc -l)" -ne 1 ]; then
+            echo "$file:$line: more than one \`uses\` on the line; put each on its own"
+            bad=1
+            continue
+        fi
         value="${text#*uses}"
         value="$(printf '%s' "$value" | sed -E "s/^[\"']?[[:space:]]*:[[:space:]]*//")"
         action="$(printf '%s' "$value" | sed -E "s/^[\"']//; s/[\"']?[[:space:]]*([,}].*)?$//; s/[\"'].*$//")"
