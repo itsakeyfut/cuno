@@ -671,23 +671,29 @@ mod tests {
     /// the result line, and nothing else does: not a test's name, not a
     /// skip's reason. Without, no escape is written at all.
     ///
-    /// Mutation: color a name or a reason; drop the color from `FAILED`, or
-    /// from the result line; or color without color; this test fails.
+    /// Mutation: color a name, a reason or the `failures:` header; drop the
+    /// color from `FAILED`, or from either result line; give a skip with no
+    /// reason another color; or color without color; this test fails.
     #[test]
     fn only_the_verdicts_are_colored() {
         let mut fake = Fake::default();
         fake.lists.insert(
             PathBuf::from("C:/p/target/app.exe"),
-            Ok(listing(&["adds", "fails", "skips"])),
+            Ok(listing(&["adds", "fails", "skips", "skips bare"])),
         );
         fake.tests.insert("adds".into(), passing());
         fake.tests.insert(
+            "skips bare".into(),
+            Script {
+                records: Some("skip\t\n"),
+                code: Some(0),
+                ..Script::default()
+            },
+        );
+        fake.tests.insert(
             "fails".into(),
             Script {
-                records: Some(
-                    "done
-",
-                ),
+                records: Some("done\n"),
                 code: Some(1),
                 ..Script::default()
             },
@@ -695,10 +701,7 @@ mod tests {
         fake.tests.insert(
             "skips".into(),
             Script {
-                records: Some(
-                    "skip	slow
-",
-                ),
+                records: Some("skip\tslow\n"),
                 code: Some(0),
                 ..Script::default()
             },
@@ -715,18 +718,40 @@ mod tests {
             Some(cuno_core::ColorChoice::Always),
         );
         for line in [
-            "test adds ... [1;32mok[0m",
-            "test fails ... [1;31mFAILED[0m",
-            "test skips ... [1;33mskipped[0m (slow)",
-            "test result: [1;31mFAILED[0m. 1 passed; 1 failed; 1 skipped; finished in T",
+            "test adds ... \x1b[1;32mok\x1b[0m",
+            "test fails ... \x1b[1;31mFAILED\x1b[0m",
+            "test skips ... \x1b[1;33mskipped\x1b[0m (slow)",
+            "test skips bare ... \x1b[1;33mskipped\x1b[0m",
+            "test result: \x1b[1;31mFAILED\x1b[0m. 1 passed; 1 failed; 2 skipped; finished in T",
         ] {
             assert!(
                 colored.lines().any(|l| l == line),
                 "{line:?} in {colored:?}"
             );
         }
+        // Nothing else is colored but the `Running` status: six words,
+        // each opened and reset.
+        assert_eq!(colored.matches('\x1b').count(), 12, "{colored:?}");
         let (_, plain) = run_with(&fake, &exes, 1, false, None);
-        assert!(!plain.contains(''), "{plain:?}");
+        assert!(!plain.contains('\x1b'), "{plain:?}");
+        // A run where all passed: its result line is green.
+        let mut passed = Fake::default();
+        passed
+            .lists
+            .insert(PathBuf::from("C:/p/target/app.exe"), Ok(listing(&["adds"])));
+        passed.tests.insert("adds".into(), passing());
+        let scratch = tempfile::tempdir().unwrap();
+        let (_, green) = run_in(
+            &passed,
+            &exes,
+            1,
+            false,
+            None,
+            scratch.path(),
+            Some(cuno_core::ColorChoice::Always),
+        );
+        let line = "test result: \x1b[1;32mok\x1b[0m. 1 passed; 0 failed; 0 skipped; finished in T";
+        assert!(green.lines().any(|l| l == line), "{green:?}");
     }
 
     /// The report reads as `testing.md`, "Output", shows: the `Running`
