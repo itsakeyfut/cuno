@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 995bda743cd91ba6a5e3889190d9bc7b6df0af7c -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 55e33cfdab8482bca73123bbaa426110880ac5c8 -->
 
 # Commands
 
@@ -366,12 +366,17 @@ What it writes depends on what the directory holds.
 - Output (in the form of [Output](#output)):
 
 ```
+   Compiling mylib v0.2.0 (path ../mylib)
    Compiling app v0.1.0 (msvc 19.52.37029)
      Running `cl.exe /nologo /utf-8 ... /c src\main.cpp /Fo...`
     Finished `dev` profile [unoptimized + debuginfo] in 1.24s
 ```
 
-  - One `Compiling` line (the package's name and version, the compiler and its version) before compiling starts. When everything is up to date and nothing runs, it is not printed, and only the `Finished` line is.
+  - One `Compiling` line for each package, before its first step starts. Dependencies build first, so their lines come first.
+    - The project's package: its name and version, the compiler and its version.
+    - A dependency: its name, version and source, written as `cuno tree` writes it (`(path ../mylib)` and the like).
+    - A package that is up to date and runs nothing gets no line. When everything is up to date and nothing runs, only the `Finished` line is printed.
+    - Reason: which dependencies were compiled, and when something fails, whose step it was, can be seen before reading the error.
   - With `-v`, a `Running` line with the command before each step (a compile, a link) starts.
   - A `Finished` line at the end. Inside the brackets is `unoptimized` when `opt-level` is `0` and `optimized` otherwise, followed by `+ debuginfo` when `debug-info` is on.
   - With `-q`, only errors, warnings and the compilers' output are shown.
