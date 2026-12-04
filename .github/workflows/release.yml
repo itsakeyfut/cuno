@@ -16,10 +16,9 @@
 #    nothing is published unless both pass.
 # 3. `release`, in the `crates-io` environment (which asks the owner to
 #    approve), publishes a final release's crates to crates.io without
-#    building them, attests the zip's build provenance, then tags
-#    `v<version>` and creates the GitHub release
-#    with the changelog section as its notes and the zip, checksum and
-#    install.ps1 attached: a candidate as a pre-release, an older line's
+#    building them, attests the build provenance of what it attaches, then
+#    tags `v<version>` and creates the GitHub release with the changelog
+#    section as its notes and the zip, checksum and install.ps1 attached: a candidate as a pre-release, an older line's
 #    final as not the latest. A re-run on the same commit finishes what is
 #    not done: a version already tagged here whose GitHub release is not
 #    published (.github/scripts/release-unfinished.sh) is released again,
@@ -200,14 +199,19 @@ jobs:
         with:
           name: release-binary
           path: dist
-      # GitHub's build provenance for the zip, recorded apart from what the
-      # release serves, so a rewritten zip and .sha256 can still be told
-      # apart (docs/en/specs/distribution.md). Before the release is
-      # published, so a published zip always has it.
-      - name: Attest the zip's build provenance
+      # GitHub's build provenance for what is attached, recorded apart from
+      # what the release serves, so a rewritten zip and .sha256 can still be
+      # told apart (docs/en/specs/distribution.md). Before the release is
+      # published, so what is published always has it.
+      - name: Attest the release files' build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.zip
+          # Everything the release attaches: the installer is run as it is
+          # downloaded, and the checksum is what it checks the zip with.
+          subject-path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/install.ps1
       # The tag, then the release, each finished rather than redone on a
       # re-run; see the script's header.
       - name: Tag and create the GitHub release
