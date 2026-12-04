@@ -213,6 +213,71 @@ fn together(name: &str, compiler: Compiler) {
 /// Mutation: swallow a resolution error, resolve none for `lint` or
 /// `doctor`, print no warning, check no dependency's `[toolchain.version]`,
 /// or name the root for a dependency's failed compile; this test fails.
+/// Each package gets its own `Compiling` line before its first step, a
+/// dependency's naming its source as `cuno tree` does, dependencies first;
+/// a package with nothing to run gets none (commands.md, "`cuno build` /
+/// `cuno check`").
+///
+/// Mutation: print only the project's line, give an up-to-date
+/// dependency a line, or drop a dependency's source; this test fails.
+#[test]
+fn each_compiled_package_has_its_own_line() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.2.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("lib/include/lib/lib.h", "#pragma once\nint twice(int x);\n")
+        .file("lib/src/lib.c", "int twice(int x) { return 2 * x; }\n")
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nlib = { path = \"../lib\" }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <lib/lib.h>\nint main(void) { return twice(0); }\n",
+        );
+    let build = |p: &Project| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["build", "--compiler", name])
+            .current_dir(p.path().join("app"));
+        let run = p.run_command_with(cmd, &[]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        run.stderr
+            .lines()
+            .filter(|l| l.trim_start().starts_with("Compiling"))
+            .map(|l| l.trim_start().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let first = build(&p);
+    assert_eq!(first.len(), 2, "{name}: {first:?}");
+    assert_eq!(first[0], "Compiling lib v0.2.0 (path ../lib)", "{name}");
+    assert!(
+        first[1].starts_with("Compiling app v0.1.0 ("),
+        "{name}: {first:?}"
+    );
+    // Nothing changed: no package has a step to run.
+    assert_eq!(build(&p), Vec::<String>::new(), "{name}");
+    // Only the project's source changed: only its line.
+    let p = p.file(
+        "app/src/main.c",
+        "#include <lib/lib.h>\nint main(void) { return twice(1) - 2; }\n",
+    );
+    let only_app = build(&p);
+    assert_eq!(only_app.len(), 1, "{name}: {only_app:?}");
+    assert!(
+        only_app[0].starts_with("Compiling app v0.1.0 ("),
+        "{name}: {only_app:?}"
+    );
+}
+
 #[test]
 fn a_graph_s_problems_reach_the_user() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {

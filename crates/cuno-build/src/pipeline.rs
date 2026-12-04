@@ -460,6 +460,9 @@ pub struct Request<'a> {
     pub toolchain: Toolchain<'a>,
     /// What runs the steps.
     pub spawner: &'a dyn Spawner,
+    /// Each dependency's source as `cuno tree` shows it, by name, for its
+    /// `Compiling` line (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+    pub sources: &'a std::collections::BTreeMap<String, String>,
 }
 
 /// What a build made that its command goes on to use.
@@ -1071,14 +1074,31 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         include,
         host.name_case(),
     );
-    // Printed when the first step starts, so a build with nothing to do
-    // shows only its Finished line (commands.md, "Output").
-    let mut first_status = Some(format!(
+    // Each package's line, printed when its first step starts, so a package
+    // with nothing to do shows none and a build with nothing to do only its
+    // Finished line: the project's names its compiler, a dependency its
+    // source as `cuno tree` shows it (commands.md, "`cuno build` / `cuno check`").
+    let own_line = format!(
         "{package} v{} ({} {})",
         manifest.package.version,
         tool.selected.kind.name(),
         tool.selected.version
-    ));
+    );
+    let dependency_line = |name: &str| {
+        let version = request
+            .package
+            .dependencies_in_build_order()
+            .into_iter()
+            .find(|d| d.manifest.package.name == name)
+            .map(|d| d.manifest.package.version.to_string())
+            .unwrap_or_default();
+        match request.sources.get(name) {
+            Some(source) => format!("{name} v{version} ({source})"),
+            None => format!("{name} v{version}"),
+        }
+    };
+    let mut announced = std::collections::BTreeSet::new();
+    let mut first_status = true;
     let mut dated_ahead = std::collections::BTreeSet::new();
     // What up-to-date steps printed last time, each with whether cuno
     // asked its compiler for color.
@@ -1092,10 +1112,25 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         Some(&records),
         &mut |event| match event {
             Event::Started(step) => {
-                if let Some(line) = first_status.take() {
+                // The package the step belongs to, by where it is in the
+                // graph: the step is one of `graph.steps`.
+                let owner = graph
+                    .steps
+                    .iter()
+                    .position(|s| std::ptr::eq(s, step))
+                    .and_then(|i| owners.iter().rev().find(|(start, _)| *start <= i))
+                    .map_or(package, |(_, name)| name);
+                if announced.insert(owner.clone()) {
+                    let line = if owner == package {
+                        own_line.clone()
+                    } else {
+                        dependency_line(owner)
+                    };
                     shell.status(verb, line);
-                    for (asked, saved) in replayed.drain(..) {
-                        shell.tool_output(&saved, asked);
+                    if std::mem::take(&mut first_status) {
+                        for (asked, saved) in replayed.drain(..) {
+                            shell.tool_output(&saved, asked);
+                        }
                     }
                 }
                 if shell.verbose() {
@@ -1114,7 +1149,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             // (commands.md, "Format").
             Event::Replayed(step, saved) => {
                 let asked = !step.color.is_empty();
-                if first_status.is_some() {
+                if first_status {
                     replayed.push((asked, saved.to_vec()));
                 } else {
                     shell.tool_output(saved, asked);
@@ -1542,6 +1577,7 @@ mod tests {
                 identity: vec![OsString::from("22.1.8")],
             },
             spawner: fake,
+            sources: &std::collections::BTreeMap::new(),
         };
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);
