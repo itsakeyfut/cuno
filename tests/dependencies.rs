@@ -205,7 +205,8 @@ fn together(name: &str, compiler: Compiler) {
 }
 
 /// Each package gets its own `Compiling` line before its first step, a
-/// dependency's naming its source as `cuno tree` does, dependencies first;
+/// dependency's naming its source as `cuno tree` does, dependencies first
+/// with one job;
 /// a package with nothing to run gets none, and what an up-to-date step of
 /// a package printed last time comes under that package's line
 /// (commands.md, "`cuno build` / `cuno check`").
@@ -244,7 +245,9 @@ fn each_compiled_package_has_its_own_line() {
     // The `Compiling` lines, and `warning` where the warning is.
     let build = |p: &Project| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-        cmd.args(["build", "--compiler", name])
+        // One job, so steps start in build order and the order of the
+        // lines is the spec's rather than the threads'.
+        cmd.args(["build", "-j", "1", "--compiler", name])
             .current_dir(p.path().join("app"));
         let run = p.run_command_with(cmd, &[]);
         assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
