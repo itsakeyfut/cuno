@@ -175,7 +175,7 @@ pub fn build(
             .into_iter()
             .map(|test| cuno_test::TestExecutable {
                 path: test.path,
-                integration: test.file.is_some(),
+                tests_file: test.file.clone(),
             })
             .collect();
         // Beside the test build's own output, so `cuno clean` removes

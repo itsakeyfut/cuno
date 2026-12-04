@@ -204,7 +204,9 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - 各テストの行は、終わった順に出す（並列に実行するため、名前の順とは限らない）。スキップしたテストは、理由があれば `test slow path ... skipped (理由)` と示す。
 - 失敗の詳細は `failures:` の下に、テストごとに `---- 名前 ----` の後、失敗した確認（`ファイル:行: メッセージ`。ファイルはプロジェクトのルートからの相対パス）、`info` の補足、捕まえた標準出力・標準エラー出力の順に出す。結果のファイルを書かずに終わったテストは、終了コードを `the test ended without reporting a result (exit code 3)` のように示す。Windows でクラッシュを表す終了コード（`0xC0000005` など、負の値になるもの）は 16 進で示す。[commands.md](commands.md#cuno-run) の表にあるものは、続けて名前を示す（`the test ended without reporting a result (exit code 0xC0000005, access violation)`）。表にないものはコードだけを示す。`--list` が 0 以外で終わったときの終了コードも同じ。
 - `--nocapture` では、各テストの出力を、そのテストの行の直後にまとめて出す。並列に実行していても、2 つのテストの出力が混ざることはない。
-- 一覧を取れないテスト実行ファイル（起動できない、`--list` が 0 以外で終わる、同じ名前のテストが別の位置にある、1 つの翻訳単位が同じ位置から同じ名前を 2 回以上登録した、ヘッダ内のマクロ API のテスト）は、`error:` で示し、そのテスト実行ファイルのテストは実行しない。
+- 一覧を取れないテスト実行ファイル（起動できない、`--list` が 0 以外で終わる、同じ名前のテストが別の位置にある、1 つの翻訳単位が同じ位置から同じ名前を 2 回以上登録した、ヘッダ内のマクロ API のテスト、`tests/` のファイルなのに cuno に登録したテストが 1 つもない）は、`error:` で示し、そのテスト実行ファイルのテストは実行しない。
+  - `tests/` のファイルのテストが 0 件の場合は `` error: `tests/calc_test.cpp` registers no test with cuno `` と `help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet` を出す。名前の絞り込みの前に、そのファイル自身が登録したテストを数える（絞り込みで 0 件になるのは誤りではない。`tests/` のサブディレクトリの補助ファイルが登録したテストは数えない）。
+    - 理由: 他のフレームワーク（GoogleTest の `TEST` など）で書いたテストは cuno に登録されず、そのままでは `running 0 tests` の成功になり、1 つも実行されないまま成功と報告される。`tests/` のファイルはテストを書くための場所なので、0 件は誤りとして扱う。ソースのテスト実行ファイル（テストを書いていないソースを含む）は 0 件でもよい。
 
 ## 後（MVP 外）
 

@@ -70,9 +70,10 @@ impl Launcher for SystemLauncher {
 pub struct TestExecutable {
     /// Where it is.
     pub path: PathBuf,
-    /// Whether it is made from an integration test (a file under `tests/`),
-    /// and so runs only the tests placed there (`testing.md`, "Execution").
-    pub integration: bool,
+    /// The integration test (a file under `tests/`) it is made from, if it
+    /// is one: it runs only the tests placed there, and must place one
+    /// (`testing.md`, "Execution", "Output"). `None` for the sources' tests.
+    pub tests_file: Option<PathBuf>,
 }
 
 /// One run of a package's tests.
@@ -291,7 +292,7 @@ fn list(
         record::registrations(&text).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
     select::tests_to_run(
         &registrations,
-        exe.integration,
+        exe.tests_file.as_deref(),
         r.filter,
         r.root,
         r.tests_dir,
@@ -666,7 +667,7 @@ mod tests {
     fn exe(path: &str) -> TestExecutable {
         TestExecutable {
             path: PathBuf::from(path),
-            integration: false,
+            tests_file: None,
         }
     }
 
@@ -1026,7 +1027,7 @@ mod tests {
             exe("C:/p/broken.exe"),
             TestExecutable {
                 path: PathBuf::from("C:/p/tests-a.exe"),
-                integration: true,
+                tests_file: Some(PathBuf::from("C:/p/tests/a.cpp")),
             },
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
@@ -1050,6 +1051,47 @@ mod tests {
             "{text}"
         );
         assert!(!summary.succeeded());
+    }
+
+    /// A file under `tests/` that registers no test itself is an error with
+    /// its help line, counted as unlisted, filter or not, so the run does
+    /// not succeed; the next executable still runs (`testing.md`, "Output").
+    ///
+    /// Mutation: skip the check when a filter is given, or drop it; this
+    /// test fails.
+    #[test]
+    fn a_tests_file_with_no_test_is_counted() {
+        let mut fake = Fake::default();
+        fake.lists.insert(
+            PathBuf::from("C:/p/tests-empty.exe"),
+            Ok("test\tin source\tC:/p/src/a.cpp\t1\tmodern\t1\n".into()),
+        );
+        fake.lists
+            .insert(PathBuf::from("C:/p/app.exe"), Ok(listing(&["in source"])));
+        fake.tests.insert("in source".into(), passing());
+        let exes = [
+            TestExecutable {
+                path: PathBuf::from("C:/p/tests-empty.exe"),
+                tests_file: Some(PathBuf::from("C:/p/tests/empty.cpp")),
+            },
+            exe("C:/p/app.exe"),
+        ];
+        for filter in [None, Some("source")] {
+            let (summary, text) = run_with(&fake, &exes, 1, false, filter);
+            assert_eq!(
+                (summary.unlisted, summary.passed),
+                (1, 1),
+                "{filter:?}: {text}"
+            );
+            assert!(
+                text.contains(
+                    "error: `tests/empty.cpp` registers no test with cuno\n\
+                     help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet\n"
+                ),
+                "{filter:?}: {text}"
+            );
+            assert!(!summary.succeeded());
+        }
     }
 
     /// Under `--nocapture` a failed test's output follows its line and is

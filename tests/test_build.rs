@@ -416,7 +416,7 @@ fn the_runner_judges_what_the_build_made() {
             .iter()
             .map(|t| cuno_test::TestExecutable {
                 path: t.path.clone(),
-                integration: t.file.is_some(),
+                tests_file: t.file.clone(),
             })
             .collect();
         let scratch = tempfile::tempdir().unwrap();
