@@ -1399,10 +1399,22 @@ impl Check<'_> {
                 for field in table.keys().filter(|k| !KNOWN.contains(&k.as_str())) {
                     self.unknown.push(format!("{prefix}.{}", key(field)));
                 }
-                RawDependencyTable::deserialize(toml::Value::Table(table)).map_err(|e| {
+                RawDependencyTable::deserialize(toml::Value::Table(table.clone())).map_err(|e| {
+                    // The key whose value is of the wrong type, found by
+                    // reading each alone: the error itself names it only on
+                    // lines of its own, which a message cannot hold
+                    // (`docs/en/specs/commands.md`, "Output").
+                    let wrong = table.iter().find(|&(k, v)| {
+                        let alone = toml::Table::from_iter([(k.clone(), v.clone())]);
+                        RawDependencyTable::deserialize(toml::Value::Table(alone)).is_err()
+                    });
+                    let path = match wrong {
+                        Some((k, _)) => format!("{prefix}.{}", key(k)),
+                        None => prefix.clone(),
+                    };
                     self.error(
-                        &prefix,
-                        format!("`{prefix}` in {}: {e}", self.doc.file.display()),
+                        &path,
+                        format!("`{path}` in {}: {}", self.doc.file.display(), e.message()),
                     )
                 })?
             }
@@ -2022,6 +2034,30 @@ mod tests {
         // repository written as `<user>@<host>:<path>`.
         assert!(said(Branch, "a:b").is_some());
         assert_eq!(said(Git, "git@host:r.git"), None);
+    }
+
+    /// A dependency's value of the wrong type is named by its key, at its
+    /// line, in a message of one line (`docs/en/specs/commands.md`,
+    /// "Output").
+    ///
+    /// Mutation: format the error's `Display`, which holds line breaks, or
+    /// place it at the dependency rather than the key; this test fails.
+    #[test]
+    fn a_dependency_value_of_the_wrong_type_names_its_key() {
+        let err = read(&with(
+            "[dependencies.x]\ngit = \"https://h/x.git\"\ntag = 3\n",
+        ))
+        .unwrap_err();
+        assert!(
+            err.message.starts_with("`dependencies.x.tag` in ")
+                && err
+                    .message
+                    .ends_with(": invalid type: integer `3`, expected a string"),
+            "{}",
+            err.message
+        );
+        assert!(!err.message.contains('\n'), "{:?}", err.message);
+        assert_eq!(err.location.as_ref().map(|l| l.line), Some(6));
     }
 
     /// A `git` or `url` value holding credentials is refused without being
