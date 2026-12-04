@@ -465,6 +465,11 @@ pub fn steps(
         if let Err(error) = dependency_accepts(dependency, &selected, cwd) {
             report(sink, boxed(error))?;
         }
+        // Its sources compile with its own standards, which the compiler
+        // has to take as the root's (`toolchain.md`, "Language standards").
+        for error in unsupported_standards(&selected, &dependency.manifest.package) {
+            report(sink, boxed(in_dependency(dependency, cwd, &error)))?;
+        }
     }
     // A Clang borrows a toolset, named here; cl's own is its `Selected`
     // line.
@@ -557,6 +562,26 @@ fn dependency_accepts(
             "select a {name} it accepts, or another compiler, with --compiler or [toolchain] compiler"
         )),
     })
+}
+
+/// `error`, about a standard `dependency` names, with its name and the
+/// place of its `Cuno.toml` before it (`toolchain.md`, "Language
+/// standards").
+fn in_dependency(
+    dependency: &ResolvedPackage,
+    cwd: &Path,
+    error: &ToolchainError,
+) -> cuno_manifest::ConfigError {
+    cuno_manifest::ConfigError {
+        message: format!(
+            "`{}` ({}): {error}",
+            dependency.manifest.package.name,
+            cuno_manifest::shown_path(&dependency.root().join(cuno_manifest::MANIFEST), cwd)
+                .display()
+        ),
+        location: None,
+        help: error.help(),
+    }
 }
 
 /// Every step a build takes before compiling ([`steps`]), stopping at the
@@ -969,6 +994,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A dependency's standard the compiler cannot take stops the build as
+    /// the root's would, naming the dependency and its `Cuno.toml`, though
+    /// the root's own standard is one it takes.
+    ///
+    /// Mutation: check the root's standards alone, or leave the dependency
+    /// unnamed; this test fails.
+    #[test]
+    fn a_dependency_s_standard_is_checked_too() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("gcc"), "").unwrap();
+        let env = Env::from_pairs(
+            [("PATH".into(), dir.path().as_os_str().to_owned())],
+            NameCase::host(),
+        );
+        let lib_root = dir.path().join("lib");
+        let lib = ResolvedPackage::new(
+            &lib_root,
+            manifest(
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\ncxx-std = \"c++23\"\n[lib]\n",
+            ),
+        );
+        let mut root = ResolvedPackage::new(
+            dir.path(),
+            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+        );
+        root.dependencies.push(std::sync::Arc::new(lib));
+        let choices = Choices {
+            cli: Some("gcc".to_owned()),
+            ..Default::default()
+        };
+        let runner = Gcc10 {
+            asked_headers: false.into(),
+        };
+        let mut sink = Recording {
+            go_on: false,
+            problems: 0,
+        };
+        let error = steps(
+            ReadyFor::Doctor,
+            None,
+            &choices,
+            Some(&root),
+            Profile::Dev,
+            dir.path(),
+            &env,
+            HostOs::Other,
+            dir.path(),
+            &runner,
+            &cuno_toolchain::msvc::SystemRegistry,
+            &mut sink,
+        )
+        .err()
+        .expect("the dependency's C++23 stops it");
+        let shown = cuno_manifest::shown_path(&lib_root.join("Cuno.toml"), dir.path());
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "`lib` ({}): gcc 10.2.0 does not support cxx-std = \"c++23\"",
+                shown.display()
+            )
+        );
+        assert_eq!(
+            error.help().as_deref(),
+            Some("use gcc 11.0.0 or newer, or choose another standard or compiler")
+        );
     }
 
     /// What each command makes ready decides whether every GCC is run to be

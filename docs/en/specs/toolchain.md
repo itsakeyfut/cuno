@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob 58bf1b4df14a14a3c252b363ba5242efc7a6bffc -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 4882b792361bd03b3e9631415c6d840cd81aa435 -->
 
 # Toolchain
 
@@ -41,7 +41,7 @@ All three major families are supported.
 | C++ | C++17 | C++20 |
 | C | C11 | C17 |
 
-- If the compiler in use does not accept the standard specified in `c-std` / `cxx-std` (e.g. `c++23` below cl 19.52, `c23` below cl 19.37, `c++23` below GCC 11), it is an error, and cuno indicates the required compiler version. What is checked is each key that is written, and the standard of the package's language ([manifest.md](manifest.md#package); C with `c-std` alone, C++ otherwise), the default if it is not written. The default of the other language, when not written, is not checked (there are often no sources in that language). cl only warns about a `/std` it does not know and ignores it, so whether it is accepted is decided from the compiler's version.
+- If the compiler in use does not accept the standard specified in `c-std` / `cxx-std` (e.g. `c++23` below cl 19.52, `c23` below cl 19.37, `c++23` below GCC 11), it is an error, and cuno indicates the required compiler version. What is checked is each key that is written, and the standard of the package's language ([manifest.md](manifest.md#package); C with `c-std` alone, C++ otherwise), the default if it is not written. The default of the other language, when not written, is not checked (there are often no sources in that language). A dependency's standards are checked the same way, from `c-std` / `cxx-std` in that dependency's `Cuno.toml` (its sources are compiled with them; [dependencies.md](dependencies.md#building-together-with-dependencies)). One the compiler does not accept is an error with the dependency's name and the place of its `Cuno.toml` before it (`` error: `<name>` (<path>): <the error above> ``). cl only warns about a `/std` it does not know and ignores it, so whether it is accepted is decided from the compiler's version.
 - The mapping from `c-std` / `cxx-std` to each compiler's standard flag is in [build.md](build.md#settings-and-flags).
 
 ### Minimum compiler versions
