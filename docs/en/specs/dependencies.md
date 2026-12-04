@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 0f05e363c5d0202ba574f9e608b68e8ca1ff8298 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob f8e2620e3870ee66fa3bd6f6a0f78c0e04a73227 -->
 
 # Dependency Management
 
@@ -50,6 +50,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL``
   - Rationale: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
   - When an `https://` download redirects, it may redirect only to `https://` (never to `file://`).
+- A value of `git` or `url` cannot hold credentials. One with an `@` after `://` and before the first `/`, `?` or `#` (`https://user:token@host/...`, `https://token@host/...`) is an error (exit code 3). An `ssh://` URL may still name a user alone, with no `:` (`ssh://git@host/...`), and the `<user>@<host>:<path>` form may be written (it has no place for a password). The error does not show the value. This check comes before the other checks on a value (their errors show it).
+  ``error: `dependencies.<dependency>.<key>` in <file> holds credentials, which cuno would show in its output and record in Cuno.lock``
+  - For `git`, `help: let git supply them with a credential helper, or use an ssh:// URL and a key`; for `url`, `help: download the archive and name it with file://, or use a git dependency`.
+  - Rationale: a source is shown by `cuno tree`, by the `Compiling` line and by the error of a failed fetch, and is recorded in the committed `Cuno.lock`. A secret would stay in CI logs and in the repository.
+  - A URL's query (after `?`) is not checked, and is shown and recorded as written. A query is not necessarily a secret (it can name a version or a format), and refusing or masking it would break correct URLs. A signed URL with an expiry cannot be fetched again later, so it does not suit a dependency.
 - A fetched package's `Cuno.toml` cannot name a `file://` `url`, and its `git` must be in a remote form (`https://`, `ssh://`, `<user>@<host>:<path>`). Anything else (`file://`, `C:/repo`, `\\server\share`, `repo` and the like, which git reads as a path on this machine, and `http://` and `git://`, which do not verify the other end) is an error (exit code 3). Loosening this later keeps compatibility; tightening it would not.
   ``error: `dependencies.<dependency>` in <file> is <source>, which a fetched package may not name``
   - Rationale: the dependencies of a fetched package are written by somebody else. Pointed at a shared folder, Windows would connect to it with the user's credentials. Only the root and its own path dependencies may name a source at hand or on a share.
