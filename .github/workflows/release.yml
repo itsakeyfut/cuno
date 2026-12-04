@@ -16,7 +16,8 @@
 #    nothing is published unless both pass.
 # 3. `release`, in the `crates-io` environment (which asks the owner to
 #    approve), publishes a final release's crates to crates.io without
-#    building them, attests the build provenance of what it attaches, then
+#    building them, with release-plz's own release binary checked against
+#    its SHA-256, attests the build provenance of what it attaches, then
 #    tags `v<version>` and creates the GitHub release with the changelog
 #    section as its notes and the zip, checksum and install.ps1 attached: a candidate as a pre-release, an older line's
 #    final as not the latest. A re-run on the same commit finishes what is
@@ -178,23 +179,39 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      # release-plz's own prebuilt binary, checked against the SHA-256 below,
+      # never built here: this job holds the credentials, and a build from
+      # source would run its dependencies' build scripts with them
+      # (docs/en/specs/distribution.md, "Release process"). No token is
+      # given to this step. The SHA-256 is the release asset's own, as the
+      # release API records it.
+      - name: Install release-plz
+        if: env.KIND != 'candidate'
+        env:
+          RELEASE_PLZ_VERSION: 0.4.3
+          RELEASE_PLZ_SHA256: 4a4cfa92ea2abaee02b40daa596a95ca2725816a6a32cb03a8f48ddead287681
+        run: |
+          asset=release-plz-x86_64-unknown-linux-musl.tar.gz
+          url="https://github.com/release-plz/release-plz/releases/download/release-plz-v$RELEASE_PLZ_VERSION/$asset"
+          dir="$RUNNER_TEMP/release-plz"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$dir/$asset" "$url"
+          echo "$RELEASE_PLZ_SHA256  $dir/$asset" | sha256sum --check --strict
+          tar -xzf "$dir/$asset" -C "$dir" release-plz
+          echo "$dir" >> "$GITHUB_PATH"
       # release-plz.toml sets publish_no_verify: the crates were built by
       # `verify`, without this job's credentials.
       - name: Publish the crates (token)
         if: ${{ env.KIND != 'candidate' && env.HAS_TOKEN == 'true' }}
-        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
-        with:
-          command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: release-plz release --git-token "$GITHUB_TOKEN" --forge github
       - name: Publish the crates (Trusted Publishing)
         if: ${{ env.KIND != 'candidate' && env.HAS_TOKEN != 'true' }}
-        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
-        with:
-          command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: release-plz release --git-token "$GITHUB_TOKEN" --forge github
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-binary

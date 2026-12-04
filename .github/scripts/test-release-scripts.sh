@@ -420,6 +420,15 @@ expect "a local action climbing out of .github/actions fails" "1" \
     "$(flow '- uses: ./.github/actions/../../x')"
 expect "a pin inside another value does not stand in for a tag" "1" \
     "$(flow '- {name: "reuses: a@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", uses: actions/checkout@v7}')"
+# release.yml: nothing in the job holding the credentials builds a tool
+# from source (docs/en/specs/distribution.md, "Release process"):
+# release-plz is its checked release binary, not release-plz/action, which
+# installs it with cargo-binstall and its compile fallback.
+release_yml="$here/../workflows/release.yml"
+builds=$(grep -cE 'release-plz/action|cargo-binstall|cargo binstall|cargo install' "$release_yml")
+expect "the release job installs no tool by building it" "0" "$builds"
+expect "release-plz is checked against its SHA-256 before it runs" "1" \
+    "$(grep -c 'sha256sum --check' "$release_yml")"
 empty="$(mktemp -d)"
 bash "$here/check-pinned-actions.sh" "$empty" > /dev/null 2>&1
 expect "a directory with no workflow fails" "1" "$?"
