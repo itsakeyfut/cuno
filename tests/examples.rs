@@ -431,6 +431,7 @@ examples! {
     cpp_hello = "cpp/hello",
     cpp_include_dirs = "cpp/include-dirs",
     cpp_layered_settings = "cpp/layered-settings",
+    cpp_libraries = "cpp/libraries",
     cpp_multi_file = "cpp/multi-file",
     cpp_per_compiler_flags = "cpp/per-compiler-flags",
     cpp_several_bins = "cpp/several-bins",

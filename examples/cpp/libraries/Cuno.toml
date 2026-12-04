@@ -1,0 +1,8 @@
+[package]
+name = "libraries"
+version = "0.1.0"
+
+[dependencies]
+shapes = { path = "shapes" }
+greet = { path = "greet" }
+units = { path = "units" }
