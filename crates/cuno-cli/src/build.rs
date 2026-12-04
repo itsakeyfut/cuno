@@ -161,6 +161,7 @@ pub fn build(
         started,
         toolchain: Toolchain::new(&selected, &prepared),
         spawner: &SystemSpawner,
+        sources: &settings.dependency_sources,
     };
     // Beside compile_commands.json, so editors format and analyse as cuno
     // does (dev-tools.md, "Configuration"); a file that cannot be written

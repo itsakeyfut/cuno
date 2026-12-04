@@ -98,6 +98,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         started: Instant::now(),
         toolchain: Toolchain::new(&selected, &prepared),
         spawner: &SystemSpawner,
+        sources: &settings.dependency_sources,
     };
     let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut shell = Shell::new(Box::new(Captured(output.clone())), None, &env, false);

@@ -166,6 +166,13 @@ pub struct Settings {
     pub color: Option<ColorChoice>,
     /// `[term] verbose` of the configuration files.
     pub verbose: bool,
+    /// Each dependency's source as `cuno tree` shows it, by name: empty
+    /// until the dependencies are resolved, and for a project with none
+    /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`"). Kept
+    /// here, beside [`Settings::project`] that resolving also fills, so the
+    /// build is handed it as a value: `cuno-build` may not depend on
+    /// `cuno-deps` (`docs/en/specs/architecture.md`).
+    pub dependency_sources: BTreeMap<String, String>,
 }
 
 impl Settings {
@@ -401,6 +408,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .and_then(|c| c.verbose)
             .or(user.verbose)
             .unwrap_or(false),
+        dependency_sources: BTreeMap::new(),
         project: project.map(|(project, manifest, _)| ResolvedPackage {
             project,
             manifest,

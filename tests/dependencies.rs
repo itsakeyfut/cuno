@@ -204,6 +204,97 @@ fn together(name: &str, compiler: Compiler) {
     }
 }
 
+/// Each package gets its own `Compiling` line before its first step, a
+/// dependency's naming its source as `cuno tree` does, dependencies first;
+/// a package with nothing to run gets none, and what an up-to-date step of
+/// a package printed last time comes under that package's line
+/// (commands.md, "`cuno build` / `cuno check`").
+///
+/// Mutation: print only the project's line, give an up-to-date
+/// dependency a line, drop a dependency's source, or print a replayed
+/// warning as soon as any package's line is out; this test fails.
+#[test]
+fn each_compiled_package_has_its_own_line() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    // `app` warns of a variable it does not use, every compile.
+    let main = |n: u32| {
+        format!(
+            "#include <lib/lib.h>\nint main(void) {{ int unused; return twice({n}) - {}; }}\n",
+            2 * n
+        )
+    };
+    let p = Project::new()
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.2.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("lib/include/lib/lib.h", "#pragma once\nint twice(int x);\n")
+        .file("lib/src/lib.c", "int twice(int x) { return 2 * x; }\n")
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nlib = { path = \"../lib\" }\n",
+        )
+        .file("app/src/main.c", &main(0));
+    // The `Compiling` lines, and `warning` where the warning is.
+    let build = |p: &Project| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["build", "--compiler", name])
+            .current_dir(p.path().join("app"));
+        let run = p.run_command_with(cmd, &[]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        run.stderr
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_start();
+                if l.starts_with("Compiling") {
+                    Some(l.split(" (").next().unwrap_or(l).to_owned())
+                } else if l.contains("warning") && l.contains("unused") {
+                    Some("warning".to_owned())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = build(&p);
+    assert_eq!(
+        first,
+        ["Compiling lib v0.2.0", "Compiling app v0.1.0", "warning"],
+        "{name}"
+    );
+    // Nothing changed: no package has a step to run, and the warning is
+    // shown again with no line.
+    assert_eq!(build(&p), ["warning"], "{name}");
+    // Only the project's source changed: only its line.
+    let p = p.file("app/src/main.c", &main(1));
+    assert_eq!(build(&p), ["Compiling app v0.1.0", "warning"], "{name}");
+    // Only the library changed: `app` only relinks, and its compile's
+    // warning, shown again, comes under its own line.
+    let p = p.file("lib/src/lib.c", "int twice(int x) { return x + x; }\n");
+    assert_eq!(
+        build(&p),
+        ["Compiling lib v0.2.0", "Compiling app v0.1.0", "warning"],
+        "{name}"
+    );
+    // The source as `cuno tree` shows it.
+    let p = p.file("lib/src/lib.c", "int twice(int x) { return x * 2; }\n");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["build", "--compiler", name])
+        .current_dir(p.path().join("app"));
+    let run = p.run_command_with(cmd, &[]);
+    assert!(
+        run.stderr.contains("Compiling lib v0.2.0 (path ../lib)\n"),
+        "{name}: {}",
+        run.stderr
+    );
+}
+
 /// The errors and warnings of a graph reach the user from each command that
 /// resolves it: a dependency that is not there (exit code 3, from `build`,
 /// `lint` and `doctor`), one that refuses the compiler selected (exit code
