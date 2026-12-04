@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/testing.md @ blob fbdc0f1058ad06e10bd8025e01fcf18e0f262f84 -->
+<!-- translated-from: docs/ja/specs/testing.md @ blob 27de90f9ac8f4bc27fb758743a2f5592a3465827 -->
 
 # Testing
 
@@ -102,7 +102,7 @@ static cuno::test::suite tests = [] {
 
 int add(int a, int b) { return a + b; }
 
-cuno_test(add_works) {
+cuno_test("add works") {
     cuno_check_eq(add(1, 2), 3);     /* continues even on failure */
     cuno_require_eq(add(0, 0), 0);   /* aborts this test on failure */
 }
@@ -112,7 +112,7 @@ cuno_test(add_works) {
 
 | Macro | Purpose |
 |---|---|
-| `cuno_test(name)` | Defines one test. The name is an identifier |
+| `cuno_test("name")` | Defines one test. The name is a string literal and may hold spaces and non-ASCII characters (not empty, no line breaks) |
 | `cuno_check(expr)` / `cuno_require(expr)` | Whether the expression is true. check continues, require aborts |
 | `cuno_check_false(expr)` / `cuno_require_false(expr)` | Whether the expression is false |
 | `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge(a, b)` | Comparisons. Display the values of both sides on failure (`cuno_require_` versions also exist) |
@@ -122,7 +122,7 @@ cuno_test(add_works) {
 
 ### Common rules
 
-- **Enabling define**: In test builds, cuno defines `CUNO_TEST`.
+- **Enabling define**: In test builds, cuno defines `CUNO_TEST`. When compiling a C file with MSVC, it also defines a value unique to that file as `CUNO_TEST_UNIT` (see MSVC's C under "Registration" below).
 - **Warnings in normal builds**: No warnings caused by tests (unused functions, etc.) are emitted.
 - **Normal builds and the runtime**: Normal builds do not link the bundled runtime. In normal builds, the C++20-and-later entry point carries its own do-nothing versions of the runtime's functions (because GCC, when not optimizing, also compiles the tests inside a suite that is never called, and they refer to the runtime). So linking objects compiled without `CUNO_TEST` and the runtime into one program makes the definitions of the same names collide under GCC, which is a link error. cuno's builds never produce this combination (a test build compiles every source with `CUNO_TEST`).
 - **Builds with exceptions disabled**: Game development often builds with exceptions disabled. Aborting a test via `require` / `cuno_require_*` must work even with exceptions disabled.
@@ -139,8 +139,10 @@ cuno_test(add_works) {
   - Whether two locations are in the same file is decided by the file system, not by how the path is spelled (same as [project-layout.md](project-layout.md)). The same header included under different spellings, such as `"util.h"` and `"../src/util.h"`, is the same location.
   - If a test with the same name exists at a different location, it is an error as a duplicate.
 - **Tests in headers**: The modern API registers them only once via the identity rule above. The macro API does not support tests in headers; when multiple registrations from the same location are detected, it reports an error with guidance.
-  - With MSVC in C, the name of a macro-API test becomes a single program-wide name (symbol), so two tests with the same name in different places, and tests in headers, become link errors rather than cuno's guidance.
-    - Reason: this keeps the linker from discarding the registration functions. If they were discarded, an optimized build (`lto = true`) would run no tests at all and still be reported as a success.
+  - With MSVC in C, a macro-API registration has a single program-wide name (symbol). That name is made from the file's own `CUNO_TEST_UNIT` and the test's line. Without `CUNO_TEST_UNIT` (a test build made outside cuno), the header makes it a compile error (`#error`).
+    - Reason: this keeps the linker from discarding the registration functions. If they were discarded, an optimized build (`lto = true`) would run no tests at all and still be reported as a success. The name cannot be made from the test's name (a string), and made from the line alone it would clash, as a link error, with a test on the same line in another file. Allowing the duplicate (`selectany`) where there is no per-file value makes one of the tests vanish silently.
+  - The internal names of a macro-API test are made from its line. Two tests on the same line of one file are a compile error.
+    - Reason: Clang warns about `__COUNTER__` under `-Wpedantic` (`warnings = "pedantic"`), and the warning cannot be suppressed for a `cuno_test` wrapped in a user's macro.
 - **Not provided (for now)**: Subcases (doctest's SUBCASE) and a dedicated fixture mechanism. Shared logic is written as ordinary functions.
 
 ## Execution

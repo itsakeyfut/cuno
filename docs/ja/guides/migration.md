@@ -91,7 +91,7 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 | `ctest -R pattern` | `cuno test pattern`（名前に含む文字列で絞り込む） |
 | `ctest -j8` | `cuno test -j 8`。テストは並列に動き（並列数の既定は CPU コア数）、1 つずつ別のプロセスで動く |
 | `ctest --output-on-failure` | 何もしない。失敗したテストの出力は既定で表示される。常に表示するなら `cuno test --nocapture` |
-| GoogleTest の `TEST(Suite, Name)` | `test("name", [] { ... })`（C++20）、`cuno_test(name)`（C / C++17） |
+| GoogleTest の `TEST(Suite, Name)` | `test("name", [] { ... })`（C++20）、`cuno_test("name")`（C / C++17） |
 | `EXPECT_EQ(a, b)` / `ASSERT_EQ(a, b)` | `expect(eq(a, b))` / `require(eq(a, b))`、または `cuno_check_eq(a, b)` / `cuno_require_eq(a, b)` |
 | Catch2 の `CHECK` / `REQUIRE`、doctest の `CHECK` / `REQUIRE` | `expect` / `require`、または `cuno_check` / `cuno_require` |
 | 浮動小数点数の比較（`EXPECT_NEAR`、`Approx`） | `approx(a, b, 誤差)`、`cuno_check_approx(a, b, 誤差)` |
