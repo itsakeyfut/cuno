@@ -107,8 +107,9 @@ const APP: &str = "# the app\r\n[package]\r\nname = \"app\" # its name\r\nversio
 /// nowhere, `http://` included, whose own error would show the URL
 /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
 ///
-/// Mutation: drop the check, check it after the `https://` check, or give
-/// the error no help line; this test fails.
+/// Mutation: drop the check, check it after the `https://` check, give
+/// the error no help line, or show a name holding credentials given to
+/// `cuno add`; this test fails.
 #[test]
 fn a_source_holding_credentials_is_refused_unshown() {
     for url in [
@@ -159,6 +160,11 @@ fn a_source_holding_credentials_is_refused_unshown() {
         run.stderr
     );
     assert_eq!(read(&p, "app/Cuno.toml"), APP);
+    // A repository given where the name goes.
+    let run = cuno_in(&p, "app", &["add", "https://x:SECRET@example.com/y.git"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains("holds credentials"), "{}", run.stderr);
+    assert!(!run.stderr.contains("SECRET"), "{}", run.stderr);
 }
 
 /// M6's criterion: `cuno add --git` adds a library from Git without the

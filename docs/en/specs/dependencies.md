@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob f8e2620e3870ee66fa3bd6f6a0f78c0e04a73227 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 6abcca0225b3badbf9280598dec30acf911bd7ab -->
 
 # Dependency Management
 
@@ -50,7 +50,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL``
   - Rationale: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
   - When an `https://` download redirects, it may redirect only to `https://` (never to `file://`).
-- A value of `git` or `url` cannot hold credentials. One with an `@` after `://` and before the first `/`, `?` or `#` (`https://user:token@host/...`, `https://token@host/...`) is an error (exit code 3). An `ssh://` URL may still name a user alone, with no `:` (`ssh://git@host/...`), and the `<user>@<host>:<path>` form may be written (it has no place for a password). The error does not show the value. This check comes before the other checks on a value (their errors show it).
+- A value of `git` or `url` cannot hold credentials. The value is split into a scheme (such as `https:`: a letter, then letters, digits, `+`, `-` or `.`, ending in `:`; it may be absent), the `/` and `\` that follow (any number of them; git and curl send `https:///user:token@host` as credentials too), and what comes after up to the first `/`, `?` or `#`; one with an `@` there (`https://user:token@host/...`, `https://token@host/...`) is an error (exit code 3). Where ssh takes a user name (a scheme containing `ssh`, such as `ssh://` and `git+ssh://`, or the `<user>@<host>:<path>` form with no scheme), a user name alone may be written (with no `:`, `%3A` or `@`: `ssh://git@host/...`, `git@host:repo.git`), since it has no place for a password. The error does not show the value. A repository holding credentials written where `cuno add` takes the name is not shown either. This check comes before the other checks on a value (their errors show it).
   ``error: `dependencies.<dependency>.<key>` in <file> holds credentials, which cuno would show in its output and record in Cuno.lock``
   - For `git`, `help: let git supply them with a credential helper, or use an ssh:// URL and a key`; for `url`, `help: download the archive and name it with file://, or use a git dependency`.
   - Rationale: a source is shown by `cuno tree`, by the `Compiling` line and by the error of a failed fetch, and is recorded in the committed `Cuno.lock`. A secret would stay in CI logs and in the repository.

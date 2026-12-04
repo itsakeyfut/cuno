@@ -880,18 +880,36 @@ impl DependencyRefusal {
     }
 }
 
-/// Whether `url` names credentials: an `@` after `://` and before the first
-/// `/`, `?` or `#`, but for an `ssh://` user name with no `:`. A value with
-/// no `://` (`git@host:repo.git`) has no place for a password.
-fn holds_credentials(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
+/// Whether `value` names credentials where git or curl would send them:
+/// past an optional scheme (`https:`), any `/` or `\` and up to the first
+/// `/`, `?` or `#`, an `@`; but for a user name alone (no `:`, `%3A` or
+/// `@`) where ssh takes one, after a scheme holding `ssh` or in the
+/// `<user>@<host>:<path>` form, which has no place for a password
+/// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
+fn holds_credentials(value: &str) -> bool {
+    // A scheme: a letter, then letters, digits, `+`, `-` or `.`.
+    let (scheme, rest) = match value.split_once(':') {
+        Some((scheme, rest))
+            if scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) =>
+        {
+            (Some(scheme), rest)
+        }
+        _ => (None, value),
     };
+    // `https:///u:p@h` sends `u:p` to `h`, as `https://u:p@h` does.
+    let rest = rest.trim_start_matches(['/', '\\']);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let Some((user, _)) = authority.rsplit_once('@') else {
         return false;
     };
-    !(scheme.eq_ignore_ascii_case("ssh") && !user.contains(':'))
+    let ssh = scheme.is_none_or(|s| s.to_ascii_lowercase().contains("ssh"));
+    let bare = !user.is_empty()
+        && !user.contains([':', '@'])
+        && !user.to_ascii_lowercase().contains("%3a");
+    !(ssh && bare)
 }
 
 /// Why `value`, written for `key`, is refused, or `None`; checked in this
@@ -2013,8 +2031,10 @@ mod tests {
     /// `[dependencies]`").
     ///
     /// Mutation: drop the check, allow `ssh://` a password, look past the
-    /// first `/`, check it after the `https://` check, or give it no help;
-    /// this test fails.
+    /// first `/`, `?` or `#`, stop at the extra `/` of `https:///`, take the
+    /// first `@` rather than the last, compare the scheme's case, check
+    /// only values with `://`, check it after the `https://` check, or give
+    /// it no help; this test fails.
     #[test]
     fn a_url_holding_credentials_is_refused_unshown() {
         use DependencyKey::{Git, Url};
@@ -2025,6 +2045,15 @@ mod tests {
             (Url, "https://u:SECRET@h/x.zip"),
             (Url, "http://u:SECRET@h/x.zip"),
             (Url, "file://SECRET@h/x.zip"),
+            // As git and curl read them, the secret still sent.
+            (Git, "https:///u:SECRET@h/r.git"),
+            (Url, "http:u:SECRET@h/x.zip"),
+            (Url, "//u:SECRET@h/x.zip"),
+            (Url, "u:SECRET@h/x.zip"),
+            (Git, "u:SECRET@h:r.git"),
+            (Git, "ssh://u%3ASECRET@h/r.git"),
+            (Git, "ssh://u@x:SECRET@h/r.git"),
+            (Git, "https://h\\u:SECRET@x/r.git"),
         ] {
             let refusal = dependency_value_refusal(key, value);
             assert_eq!(refusal, Some(DependencyRefusal::Credentials), "{value}");
@@ -2037,6 +2066,12 @@ mod tests {
             (Git, "https://h/r.git?x=@y"),
             (Url, "https://h/a@b/x.zip"),
             (Url, "https://h/x.zip#@"),
+            (Url, "https://h?x=@y"),
+            (Url, "https://h#@x"),
+            (Git, "SSH://git@h/r.git"),
+            (Git, "git+ssh://git@h/r.git"),
+            (Git, "https://[::1]/r.git"),
+            (Url, "file:///D:/x.zip"),
         ] {
             assert_eq!(dependency_value_refusal(key, value), None, "{value}");
         }

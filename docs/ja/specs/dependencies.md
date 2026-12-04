@@ -48,7 +48,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `dependencies.<依存>.url` in <ファイル> is "<URL>", which is not an https:// or file:// URL``
   - 理由: `http://` は途中で中身を入れ替えられる。`file://` は手元や社内の配布物を使うためで、Git の依存と同じく受け付ける。
   - `https://` の取得が別の場所へ転送されるとき、転送先も `https://` だけ（`file://` へは転送させない）。
-- `git` と `url` の値に資格情報を書けない。`://` の後、最初の `/`・`?`・`#` までに `@` があるもの（`https://user:token@host/...`、`https://token@host/...`）はエラー（終了コード 3）。ただし `ssh://` は、`:` を含まないユーザー名だけ（`ssh://git@host/...`）を書ける。`<ユーザー>@<ホスト>:<パス>` の形も書ける（パスワードを書く場所がない）。エラーは値を示さない。この確かめは、値についてのほかの確かめより先に行う（ほかのエラーは値を示すため）。
+- `git` と `url` の値に資格情報を書けない。値をスキーム（`https:` など、英字で始まり英数字と `+` `-` `.` が続き `:` で終わるもの。なくてもよい）、続く `/` と `\`（いくつでも。git と curl は `https:///user:token@host` も資格情報として送る）、その後の最初の `/`・`?`・`#` までに分け、そこに `@` があるもの（`https://user:token@host/...`、`https://token@host/...`）はエラー（終了コード 3）。ただし、ssh がユーザー名を取る形（スキームに `ssh` を含むもの、たとえば `ssh://`・`git+ssh://`、またはスキームのない `<ユーザー>@<ホスト>:<パス>`）では、ユーザー名だけ（`:`・`%3A`・`@` を含まない。`ssh://git@host/...`、`git@host:repo.git`）を書ける（パスワードを書く場所がない）。エラーは値を示さない。`cuno add` の名前の位置に書いた、資格情報を含むリポジトリも同じく示さない。この確かめは、値についてのほかの確かめより先に行う（ほかのエラーは値を示すため）。
   ``error: `dependencies.<依存>.<キー>` in <ファイル> holds credentials, which cuno would show in its output and record in Cuno.lock``
   - `git` では `help: let git supply them with a credential helper, or use an ssh:// URL and a key`、`url` では `help: download the archive and name it with file://, or use a git dependency`。
   - 理由: 取得元は `cuno tree`、`Compiling` の行、取得の失敗のエラーに表示され、コミットする `Cuno.lock` に記録される。CI のログやリポジトリに秘密が残る。
