@@ -2058,6 +2058,17 @@ mod tests {
         );
         assert!(!err.message.contains('\n'), "{:?}", err.message);
         assert_eq!(err.location.as_ref().map(|l| l.line), Some(6));
+        // A name holding a `.` stays one part of the path, and is found.
+        let err = read(&with(
+            "[dependencies]\nok = { path = \"o\" }\n\"a.b\" = { path = 1 }\n",
+        ))
+        .unwrap_err();
+        assert!(
+            err.message.starts_with("`dependencies.\"a.b\".path` in "),
+            "{}",
+            err.message
+        );
+        assert_eq!(err.location.as_ref().map(|l| l.line), Some(6));
     }
 
     /// A `git` or `url` value holding credentials is refused without being
