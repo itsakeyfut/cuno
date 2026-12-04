@@ -102,6 +102,71 @@ fn msvc() -> bool {
 /// own `Cuno.toml` may have.
 const APP: &str = "# the app\r\n[package]\r\nname = \"app\" # its name\r\nversion = \"0.1.0\"\r\n";
 
+/// A source holding credentials is refused with exit code 3 and a help
+/// line, from `Cuno.toml` and from `cuno add`, and the secret is printed
+/// nowhere, `http://` included, whose own error would show the URL
+/// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
+///
+/// Mutation: drop the check, check it after the `https://` check, give
+/// the error no help line, or show a name holding credentials given to
+/// `cuno add`; this test fails.
+#[test]
+fn a_source_holding_credentials_is_refused_unshown() {
+    for url in [
+        "https://user:SECRET@example.com/x.zip",
+        "http://user:SECRET@example.com/x.zip",
+    ] {
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                &format!("{APP}\r\n[dependencies]\r\nx = {{ url = \"{url}\" }}\r\n"),
+            )
+            .file("app/src/main.cpp", "int main() { return 0; }\n");
+        let run = cuno_in(&p, "app", &["tree"]);
+        assert_eq!(run.code, Some(3), "{url}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("holds credentials"),
+            "{url}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains("help: download the archive"),
+            "{}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("SECRET") && !run.stdout.contains("SECRET"),
+            "{}",
+            run.stderr
+        );
+    }
+    let p = Project::new()
+        .file("app/Cuno.toml", APP)
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let run = cuno_in(
+        &p,
+        "app",
+        &["add", "--git", "https://SECRET@example.com/x.git"],
+    );
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("help: let git supply them"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.contains("SECRET") && !run.stdout.contains("SECRET"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(read(&p, "app/Cuno.toml"), APP);
+    // A repository given where the name goes.
+    let run = cuno_in(&p, "app", &["add", "https://x:SECRET@example.com/y.git"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains("holds credentials"), "{}", run.stderr);
+    assert!(!run.stderr.contains("SECRET"), "{}", run.stderr);
+}
+
 /// M6's criterion: `cuno add --git` adds a library from Git without the
 /// user giving a hash, and the build uses it. The rest of `Cuno.toml`,
 /// its comments and line endings, stays; the line says what was added.

@@ -253,7 +253,7 @@ pub(crate) fn add(
             return Err(boxed(ConfigError {
                 message: format!("{option} {}", refusal.said_of(value)),
                 location: None,
-                help: None,
+                help: refusal.help(key).map(str::to_owned),
                 quoted: Vec::new(),
             }));
         }
@@ -301,11 +301,21 @@ pub(crate) fn add(
         // A name alone, which clap lets through: what stage 2's index will
         // take.
         _ => {
+            let name = name.unwrap_or_default();
+            // A repository written where the name goes is not shown if it
+            // holds credentials (`docs/en/specs/dependencies.md`, "Writing
+            // `[dependencies]`").
+            let refusal = cuno_manifest::dependency_value_refusal(DependencyKey::Git, &name);
+            if let Some(refusal @ cuno_manifest::DependencyRefusal::Credentials) = refusal {
+                return Err(boxed(ConfigError {
+                    message: format!("the name given {}", refusal.said_of(&name)),
+                    location: None,
+                    help: refusal.help(DependencyKey::Git).map(str::to_owned),
+                    quoted: Vec::new(),
+                }));
+            }
             return Err(boxed(ConfigError {
-                message: format!(
-                    "adding `{}` by its name alone is not available yet",
-                    name.unwrap_or_default()
-                ),
+                message: format!("adding `{name}` by its name alone is not available yet"),
                 location: None,
                 help: Some("give --git, --url or --path".to_owned()),
                 quoted: Vec::new(),

@@ -48,6 +48,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `dependencies.<依存>.url` in <ファイル> is "<URL>", which is not an https:// or file:// URL``
   - 理由: `http://` は途中で中身を入れ替えられる。`file://` は手元や社内の配布物を使うためで、Git の依存と同じく受け付ける。
   - `https://` の取得が別の場所へ転送されるとき、転送先も `https://` だけ（`file://` へは転送させない）。
+- `git` と `url` の値に資格情報を書けない。値をスキーム（`https:` など、英字で始まり英数字と `+` `-` `.` が続き `:` で終わるもの。なくてもよい）、続く `/` と `\`（いくつでも。git と curl は `https:///user:token@host` も資格情報として送る）、その後の最初の `/`・`?`・`#` までに分け、そこに `@` があるもの（`https://user:token@host/...`、`https://token@host/...`）はエラー（終了コード 3）。ただし、ssh がユーザー名を取る形（スキームに `ssh` を含むもの、たとえば `ssh://`・`git+ssh://`、またはスキームのない `<ユーザー>@<ホスト>:<パス>`）では、ユーザー名だけ（`:`・`%3A`・`@` を含まない。`ssh://git@host/...`、`git@host:repo.git`）を書ける（パスワードを書く場所がない）。エラーは値を示さない。`cuno add` の名前の位置に書いた、資格情報を含むリポジトリも同じく示さない。この確かめは、値についてのほかの確かめより先に行う（ほかのエラーは値を示すため）。
+  ``error: `dependencies.<依存>.<キー>` in <ファイル> holds credentials, which cuno would show in its output and record in Cuno.lock``
+  - `git` では `help: let git supply them with a credential helper, or use an ssh:// URL and a key`、`url` では `help: download the archive and name it with file://, or use a git dependency`。
+  - 理由: 取得元は `cuno tree`、`Compiling` の行、取得の失敗のエラーに表示され、コミットする `Cuno.lock` に記録される。CI のログやリポジトリに秘密が残る。
+  - URL のクエリ（`?` の後）は確かめず、書いたとおり表示し記録する。クエリは秘密とは限らず（版や形式の指定もある）、拒否も伏せ字も正しい URL を壊す。期限付きの署名付き URL は、後で取得し直せないので依存には向かない。
 - 取得したパッケージの `Cuno.toml` は、`file://` の `url` を書けず、`git` は遠隔の形（`https://`、`ssh://`、`<ユーザー>@<ホスト>:<パス>`）だけを書ける。それ以外（`file://`、`C:/repo`、`\\server\share`、`repo` など、git が手元のパスとして読むもの、そして相手を確かめない `http://`・`git://`）はエラー（終了コード 3）。後から緩めるのは互換を保てるが、締めるのは保てない。
   ``error: `dependencies.<依存>` in <ファイル> is <取得元>, which a fetched package may not name``
   - 理由: 取得したパッケージの依存は、ほかの人が書いたもの。共有フォルダを指されると、Windows はそこへ利用者の資格情報で接続する。手元や共有フォルダの取得元は、ルートとその手元のパスの依存だけが書ける。
