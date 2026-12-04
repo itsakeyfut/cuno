@@ -90,8 +90,25 @@ pub struct ProbeCompile {
     pub cwd: PathBuf,
 }
 
-/// The probe's compile, or `None` for a C package, which uses no C++
-/// standard library (`toolchain.md`, "Minimum compiler versions"). The
+/// Whether the build compiles C++ against the standard library: always
+/// outside a project, and in one whose language, or a compiled (not
+/// header-only) dependency's, is C++ (`toolchain.md`, "Minimum compiler
+/// versions").
+fn compiles_cxx(package: Option<&ResolvedPackage>) -> bool {
+    let Some(package) = package else { return true };
+    package.manifest.package.lang == Lang::Cxx
+        || package
+            .dependencies_in_build_order()
+            .iter()
+            .any(|dependency| {
+                dependency.manifest.package.lang == Lang::Cxx
+                    && (dependency.manifest.lib.as_ref())
+                        .is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
+            })
+}
+
+/// The probe's compile, or `None` when the build compiles no C++ against
+/// the standard library (a C package whose compiled dependencies are C too). The
 /// probe compiles C++, so the flags are a C++ input's, never the test
 /// build's. `cwd` is where it runs only outside a project; in one, it runs
 /// in the root, as the build does.
@@ -105,7 +122,7 @@ pub fn probe_compile(
     bundled: &Path,
 ) -> Option<ProbeCompile> {
     let project = package.map(|p| (p.root(), &p.manifest));
-    if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C) {
+    if !compiles_cxx(package) {
         return None;
     }
     let settings = compile_settings(
@@ -162,6 +179,8 @@ pub fn tidy_compile(
 ) -> Option<TidyCompile> {
     let project = package.map(|p| (p.root(), &p.manifest));
     // The check asks the MSVC standard library, which GCC does not use.
+    // Lint analyses the package's own code alone, so a C package is passed
+    // over even with a C++ dependency.
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C)
         || !selected.kind.uses_msvc_stl()
     {
@@ -1018,6 +1037,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The standard library is checked when the build compiles C++ against
+    /// it: outside a project, for a C++ package, and for a C package with a
+    /// compiled C++ dependency, direct or not; not for a C package whose
+    /// dependencies are C or header-only.
+    ///
+    /// Mutation: look at the package's own language alone, count a
+    /// header-only dependency, or only direct ones; this test fails.
+    #[test]
+    fn the_standard_library_is_checked_when_cxx_is_compiled() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = |name: &str, keys: &str| {
+            ResolvedPackage::new(
+                dir.path().join(name),
+                manifest(&format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{keys}"
+                )),
+            )
+        };
+        let c_with = |dependencies: Vec<ResolvedPackage>| {
+            let mut app = package("app", "c-std = \"c17\"\n");
+            app.dependencies
+                .extend(dependencies.into_iter().map(std::sync::Arc::new));
+            app
+        };
+        assert!(compiles_cxx(None));
+        assert!(compiles_cxx(Some(&package("app", ""))));
+        assert!(!compiles_cxx(Some(&c_with(vec![]))));
+        assert!(!compiles_cxx(Some(&c_with(vec![package(
+            "clib",
+            "c-std = \"c17\"\n[lib]\n"
+        )]))));
+        assert!(!compiles_cxx(Some(&c_with(vec![package(
+            "headers",
+            "[lib]\nkind = \"header-only\"\n"
+        )]))));
+        assert!(compiles_cxx(Some(&c_with(vec![package("cxx", "[lib]\n")]))));
+        // A C++ dependency of a C one.
+        let mut clib = package("clib", "c-std = \"c17\"\n[lib]\n");
+        clib.dependencies
+            .push(std::sync::Arc::new(package("cxx", "[lib]\n")));
+        assert!(compiles_cxx(Some(&c_with(vec![clib]))));
     }
 
     /// Every dependency's standards are checked, direct or not, each refusal
