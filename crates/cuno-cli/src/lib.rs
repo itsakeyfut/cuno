@@ -489,7 +489,7 @@ pub fn run(process: Process) -> i32 {
     // and its code returned: 0 for the first two and 2 for a usage error, as
     // the spec's exit codes require. What clap makes carries its styles
     // whatever color the command is given; whether they are written is
-    // decided per stream, in `write_styled`.
+    // decided per stream, in `print_clap`.
     let cli = match Cli::command().try_get_matches_from(&args) {
         // Formatted against the command, as `Cli::parse` does, so such an
         // error would carry the usage line too.
@@ -543,10 +543,17 @@ fn print_clap(
     } else {
         (stdout, stdout_color)
     };
-    // clap quotes the argument as it is, so its text is escaped as cuno's
-    // messages are, its own color kept (`commands.md`, "Format"). A failed
-    // write (a closed stream) is ignored, as clap ignores it: the exit code
-    // stays clap's.
+    // A usage error quotes the argument as it is, so its text is escaped as
+    // cuno's messages are, its own color kept (`commands.md`, "Format").
+    // Help and version, the "errors" on standard output, hold no value
+    // cuno did not write and are written as clap made them. Without color,
+    // clap's own rendering drops any escape sequence, the argument's
+    // included. A failed write (a closed stream) is ignored, as clap
+    // ignores it: the exit code stays clap's.
+    if !error.use_stderr() {
+        let _ = write_styled(out.as_mut(), &error.render(), color);
+        return error.exit_code();
+    }
     let colored = color == clap::ColorChoice::Always;
     let rendered = error.render();
     let text = if colored {

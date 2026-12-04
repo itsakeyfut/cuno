@@ -313,6 +313,10 @@ fn an_argument_clap_quotes_is_escaped() {
         plain.stderr
     );
     assert!(!plain.stderr.contains('\u{2028}'), "{:?}", plain.stderr);
+    // Without color, clap drops an escape sequence from what it quotes.
+    let dropped = p.cuno(&["--color", "never", "q\x1b]0;t\x07z"]);
+    assert!(dropped.stderr.contains("'qz'"), "{:?}", dropped.stderr);
+    assert!(!dropped.stderr.contains('\x1b'), "{:?}", dropped.stderr);
     let colored = p.cuno(&["--color", "always", "bu\u{2028}il\u{202e}d"]);
     assert_eq!(colored.code, Some(2), "{}", colored.stderr);
     assert!(colored.stderr.contains('\x1b'), "{:?}", colored.stderr);
