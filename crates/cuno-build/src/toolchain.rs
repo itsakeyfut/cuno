@@ -90,29 +90,35 @@ pub struct ProbeCompile {
     pub cwd: PathBuf,
 }
 
-/// Whether the build compiles C++ against the standard library: always
-/// outside a project, and in one whose language, or a compiled (not
-/// header-only) dependency's, is C++ (`toolchain.md`, "Minimum compiler
-/// versions").
-fn compiles_cxx(package: Option<&ResolvedPackage>) -> bool {
-    let Some(package) = package else { return true };
-    package.manifest.package.lang == Lang::Cxx
-        || package
-            .dependencies_in_build_order()
-            .iter()
-            .any(|dependency| {
-                dependency.manifest.package.lang == Lang::Cxx
-                    && (dependency.manifest.lib.as_ref())
-                        .is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
-            })
+/// The packages whose C++ the build compiles against the standard
+/// library, each with its own settings: the package itself when it is C++,
+/// and every compiled (not header-only) C++ dependency, direct or not
+/// (`toolchain.md`, "Minimum compiler versions").
+fn cxx_compilers(package: &ResolvedPackage) -> Vec<&ResolvedPackage> {
+    let compiled_cxx = |p: &&ResolvedPackage| {
+        p.manifest.package.lang == Lang::Cxx
+            && (p.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
+    };
+    let own = (package.manifest.package.lang == Lang::Cxx).then_some(package);
+    own.into_iter()
+        .chain(
+            package
+                .dependencies_in_build_order()
+                .into_iter()
+                .filter(compiled_cxx),
+        )
+        .collect()
 }
 
-/// The probe's compile, or `None` when the build compiles no C++ against
-/// the standard library (a C package whose compiled dependencies are C too). The
+/// The probe's compiles: one with each set of C++ settings the build
+/// compiles with against the standard library, so each answers what that
+/// compile would, `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` and the
+/// flags included; none for a package that compiles no C++ (`toolchain.md`,
+/// "Minimum compiler versions"). Outside a project, the defaults'. The
 /// probe compiles C++, so the flags are a C++ input's, never the test
 /// build's. `cwd` is where it runs only outside a project; in one, it runs
 /// in the root, as the build does.
-pub fn probe_compile(
+pub fn probe_compiles(
     selected: &Selected,
     prepared: &Prepared,
     package: Option<&ResolvedPackage>,
@@ -120,26 +126,28 @@ pub fn probe_compile(
     cwd: &Path,
     host: HostOs,
     bundled: &Path,
-) -> Option<ProbeCompile> {
-    let project = package.map(|p| (p.root(), &p.manifest));
-    if !compiles_cxx(package) {
-        return None;
-    }
-    let settings = compile_settings(
-        package,
-        selected.kind,
-        profile,
-        Lang::Cxx,
-        host,
-        bundled,
-        false,
-        Mode::Check,
-    );
-    Some(ProbeCompile {
+) -> Vec<ProbeCompile> {
+    let compile = |of: Option<&ResolvedPackage>, cwd: &Path| ProbeCompile {
         env: prepared.env.clone(),
-        settings,
-        cwd: project.map_or_else(|| cwd.to_owned(), |(root, _)| root.to_owned()),
-    })
+        settings: compile_settings(
+            of,
+            selected.kind,
+            profile,
+            Lang::Cxx,
+            host,
+            bundled,
+            false,
+            Mode::Check,
+        ),
+        cwd: cwd.to_owned(),
+    };
+    match package {
+        None => vec![compile(None, cwd)],
+        Some(package) => cxx_compilers(package)
+            .into_iter()
+            .map(|of| compile(Some(of), package.root()))
+            .collect(),
+    }
 }
 
 /// What `cuno doctor`'s clang-tidy check analyses: the probe as
@@ -165,8 +173,9 @@ impl TidyCompile {
     }
 }
 
-/// The clang-tidy check's compile, or `None` for a C package, which uses no
-/// C++ standard library: the same cases as [`probe_compile`], with
+/// The clang-tidy check's compile, or `None` for a C package, whose own
+/// code, all lint analyses, compiles against no C++ standard library, even
+/// when a dependency's does (unlike [`probe_compiles`]); with
 /// compile_commands.json's settings and the `INCLUDE` and cl version it
 /// writes.
 pub fn tidy_compile(
@@ -179,8 +188,9 @@ pub fn tidy_compile(
 ) -> Option<TidyCompile> {
     let project = package.map(|p| (p.root(), &p.manifest));
     // The check asks the MSVC standard library, which GCC does not use.
-    // Lint analyses the package's own code alone, so a C package is passed
-    // over even with a C++ dependency.
+    // Lint analyses the package's own code alone (`dev-tools.md`, "Target
+    // files"), so a C package is passed over even with a C++ dependency,
+    // unlike the probe.
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C)
         || !selected.kind.uses_msvc_stl()
     {
@@ -524,12 +534,17 @@ pub fn steps(
     // home there is no such path, and no probe.
     if let Some(bundled) = bundled_include(settings, env)
         && stl::applies(&selected)
-        && let Some(compile) =
-            probe_compile(&selected, &prepared, package, profile, cwd, host, &bundled)
     {
-        match probe(&selected, &compile, temp, ready_for.command(), runner) {
-            Ok(()) => sink.status("Accepted", "by the MSVC standard library".to_owned()),
-            Err(error) => report(sink, error)?,
+        let compiles = probe_compiles(&selected, &prepared, package, profile, cwd, host, &bundled);
+        let mut accepted = !compiles.is_empty();
+        for compile in &compiles {
+            if let Err(error) = probe(&selected, compile, temp, ready_for.command(), runner) {
+                accepted = false;
+                report(sink, error)?;
+            }
+        }
+        if accepted {
+            sink.status("Accepted", "by the MSVC standard library".to_owned());
         }
     }
     // A compiler with no check still writes in the temporary directory (cl
@@ -792,8 +807,8 @@ mod tests {
         let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n");
         let root = Path::new("C:/p");
         let cxx_package = ResolvedPackage::new(root, cxx.clone());
-        for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
-            let stl = probe_compile(
+        let probes = |project| {
+            probe_compiles(
                 &selected,
                 &prepared,
                 project,
@@ -802,28 +817,68 @@ mod tests {
                 HostOs::Windows,
                 bundled,
             )
-            .unwrap();
-            assert_eq!(stl.cwd, want);
+        };
+        for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
+            let stl = probes(project);
+            assert_eq!(stl.len(), 1);
+            assert_eq!(stl[0].cwd, want);
             let tidy =
                 tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).unwrap();
             assert_eq!(tidy.cwd, want);
         }
         let c_package = ResolvedPackage::new(root, c.clone());
         let project = Some(&c_package);
+        assert!(probes(project).is_empty());
         assert!(
-            probe_compile(
+            tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).is_none()
+        );
+        // A C package with a C++ dependency: the probe runs with the
+        // dependency's settings, its own flags and defines and not the
+        // package's, in the root; lint's clang-tidy check still does not.
+        let mut with_cxx = ResolvedPackage::new(
+            root,
+            manifest(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\
+                 [build.clang]\nflags = [\"-std=gnu17\"]\n",
+            ),
+        );
+        with_cxx
+            .dependencies
+            .push(std::sync::Arc::new(ResolvedPackage::new(
+                "C:/dep",
+                manifest(
+                    "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n[lib]\n\
+                     [build]\ndefines = [\"DEP_ONLY\"]\n",
+                ),
+            )));
+        let stl = probes(Some(&with_cxx));
+        assert_eq!(stl.len(), 1);
+        assert_eq!(stl[0].cwd, root);
+        assert!(
+            stl[0]
+                .settings
+                .build
+                .defines
+                .iter()
+                .any(|d| d == "DEP_ONLY"),
+            "{:?}",
+            stl[0].settings.build.defines
+        );
+        assert!(
+            !format!("{:?}", stl[0].settings).contains("gnu17"),
+            "{:?}",
+            stl[0].settings
+        );
+        assert!(
+            tidy_compile(
                 &selected,
                 &prepared,
-                project,
-                Profile::Dev,
+                Some(&with_cxx),
                 cwd,
                 HostOs::Windows,
                 bundled
             )
             .is_none()
-        );
-        assert!(
-            tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).is_none()
         );
     }
 
@@ -1039,15 +1094,16 @@ mod tests {
         }
     }
 
-    /// The standard library is checked when the build compiles C++ against
-    /// it: outside a project, for a C++ package, and for a C package with a
-    /// compiled C++ dependency, direct or not; not for a C package whose
-    /// dependencies are C or header-only.
+    /// The standard library is checked with the settings of every package
+    /// whose C++ the build compiles: a C++ package's own, and each compiled
+    /// C++ dependency's, direct or not, one with no `[lib]` included; not a
+    /// C package's, a C dependency's or a header-only one's.
     ///
-    /// Mutation: look at the package's own language alone, count a
-    /// header-only dependency, or only direct ones; this test fails.
+    /// Mutation: check the package's own language alone, count a
+    /// header-only dependency, leave out one with no `[lib]`, or only direct
+    /// ones; this test fails.
     #[test]
-    fn the_standard_library_is_checked_when_cxx_is_compiled() {
+    fn the_standard_library_is_checked_for_each_cxx_compile() {
         let dir = tempfile::tempdir().unwrap();
         let package = |name: &str, keys: &str| {
             ResolvedPackage::new(
@@ -1057,29 +1113,30 @@ mod tests {
                 )),
             )
         };
-        let c_with = |dependencies: Vec<ResolvedPackage>| {
-            let mut app = package("app", "c-std = \"c17\"\n");
-            app.dependencies
-                .extend(dependencies.into_iter().map(std::sync::Arc::new));
-            app
+        let names = |p: &ResolvedPackage| -> Vec<String> {
+            cxx_compilers(p)
+                .iter()
+                .map(|p| p.manifest.package.name.clone())
+                .collect()
         };
-        assert!(compiles_cxx(None));
-        assert!(compiles_cxx(Some(&package("app", ""))));
-        assert!(!compiles_cxx(Some(&c_with(vec![]))));
-        assert!(!compiles_cxx(Some(&c_with(vec![package(
+        assert_eq!(names(&package("app", "")), ["app"]);
+        let mut app = package("app", "c-std = \"c17\"\n");
+        app.dependencies.push(std::sync::Arc::new(package(
             "clib",
-            "c-std = \"c17\"\n[lib]\n"
-        )]))));
-        assert!(!compiles_cxx(Some(&c_with(vec![package(
+            "c-std = \"c17\"\n[lib]\n",
+        )));
+        app.dependencies.push(std::sync::Arc::new(package(
             "headers",
-            "[lib]\nkind = \"header-only\"\n"
-        )]))));
-        assert!(compiles_cxx(Some(&c_with(vec![package("cxx", "[lib]\n")]))));
-        // A C++ dependency of a C one.
-        let mut clib = package("clib", "c-std = \"c17\"\n[lib]\n");
-        clib.dependencies
-            .push(std::sync::Arc::new(package("cxx", "[lib]\n")));
-        assert!(compiles_cxx(Some(&c_with(vec![clib]))));
+            "[lib]\nkind = \"header-only\"\n",
+        )));
+        app.dependencies
+            .push(std::sync::Arc::new(package("nolib", "")));
+        let mut mid = package("mid", "c-std = \"c17\"\n[lib]\n");
+        mid.dependencies
+            .push(std::sync::Arc::new(package("deep", "[lib]\n")));
+        app.dependencies.push(std::sync::Arc::new(mid));
+        assert_eq!(names(&app), ["nolib", "deep"]);
+        assert!(names(&package("app", "c-std = \"c17\"\n")).is_empty());
     }
 
     /// Every dependency's standards are checked, direct or not, each refusal

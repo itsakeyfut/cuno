@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob e81acaec30eaa905324832e35f88a8b0b28d2bde -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 902878595546c3776d85d5d155d79e1fae9fdaf2 -->
 
 # Toolchain
 
@@ -71,10 +71,11 @@ A compiler must accept a C++20 specification.
 
   | Command | What is checked | C package (only `c-std` in `[package]`) |
   |---|---|---|
-  | Build commands | The selected Clang | Not checked (the C++ standard library is not used). But checked when a dependency's package language is C++ (header-only libraries excepted), since that dependency's sources are compiled with the C++ standard library |
+  | Build commands | The selected Clang | Not checked (the C++ standard library is not used). But checked, with that dependency's settings, when a dependency's package language is C++ (header-only libraries excepted), since that dependency's sources are compiled with the C++ standard library |
   | `cuno lint` | clang-tidy | Not checked (what is analysed is the package's own code; the same with a C++ dependency) |
   | `cuno doctor` (inside or outside a project) | The selected Clang and clang-tidy | The selected Clang is checked under the same condition as the build commands. clang-tidy is not checked |
 
+  - The check is made once for each set of settings the build compiles with against the C++ standard library, with those settings: the C++ package's own, and each compiled C++ dependency's (dependencies of dependencies included). A dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build.
   - When GCC is selected, none of these checks run, because GCC does not use the MSVC standard library.
 
   - A Clang that is not selected (Clang while MSVC is selected, etc.) is not checked.
