@@ -974,8 +974,16 @@ impl Check<'_> {
                     Some("is not a clang-tidy option name")
                 } else {
                     match &value {
-                        toml::Value::String(s) if s.chars().any(char::is_control) => {
-                            Some("holds a control character, such as a line break")
+                        // LLVM's YAML reader refuses a control character and
+                        // these three, so the whole file would be unread.
+                        toml::Value::String(s)
+                            if s.chars().any(|c| {
+                                c.is_control() || matches!(c, '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}')
+                            }) =>
+                        {
+                            Some(
+                                "holds a character clang-tidy cannot read in its configuration, such as a line break",
+                            )
                         }
                         toml::Value::String(s) => {
                             texts.insert(option, s.clone());
@@ -989,6 +997,11 @@ impl Check<'_> {
                             texts.insert(option, b.to_string());
                             None
                         }
+                        // `[lint.check-options.a.b]` is the check `a`
+                        // with a table `b`.
+                        toml::Value::Table(_) => Some(
+                            "is a table, not a value: a check name holding a `.` is quoted, as in `[lint.check-options.\"clang-analyzer-core.NullDereference\"]`",
+                        ),
                         _ => Some("is not a string, an integer or a boolean"),
                     }
                 };
@@ -2997,8 +3010,10 @@ indent-width = 2
     ///
     /// Mutation: accept an unknown style or preset, a zero width or a
     /// string for `use-tabs`, a `*` in a check option's check, an option
-    /// name or value type clang-tidy's file cannot hold, or a line break in
-    /// a value, or ignore an unknown key silently; this test fails.
+    /// name or value type clang-tidy's file cannot hold, a control
+    /// character or U+FEFF in a value, an unquoted odd key in an error's
+    /// place, or a check name's `.` unexplained, or ignore an unknown key
+    /// silently; this test fails.
     #[test]
     fn fmt_and_lint_values_are_checked() {
         for (rest, key) in [
@@ -3034,7 +3049,39 @@ indent-width = 2
             ),
             (
                 "[lint]\ncheck-options.a.X = \"p\\nq\"\n",
-                "holds a control character",
+                "clang-tidy cannot read",
+            ),
+            (
+                "[lint]\ncheck-options.a.X = \"p\\tq\"\n",
+                "clang-tidy cannot read",
+            ),
+            (
+                "[lint]\ncheck-options.a.X = \"p\\u007Fq\"\n",
+                "clang-tidy cannot read",
+            ),
+            (
+                "[lint]\ncheck-options.a.X = \"p\\uFEFFq\"\n",
+                "clang-tidy cannot read",
+            ),
+            (
+                "[lint]\ncheck-options.a.X = \"p\\uFFFEq\"\n",
+                "clang-tidy cannot read",
+            ),
+            (
+                "[lint]\ncheck-options.\"a.b\".\"x y\" = 1\n",
+                "lint.check-options.\"a.b\".\"x y\"",
+            ),
+            (
+                "[lint]\ncheck-options.\"1a\".X = 1\n",
+                "is not a clang-tidy check name",
+            ),
+            (
+                "[lint]\ncheck-options.a.\"1X\" = 1\n",
+                "is not a clang-tidy option name",
+            ),
+            (
+                "[lint]\ncheck-options.clang-analyzer-core.X.Y = 1\n",
+                "a check name holding a `.` is quoted",
             ),
             // A wrong type names what was expected, at its line.
             ("[fmt]\nuse-tabs = \"no\"\n", "expected a boolean"),

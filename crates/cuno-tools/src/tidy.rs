@@ -929,8 +929,9 @@ warn = [\"bugprone-easily-swappable-parameters\"]
     /// value as the text clang-tidy reads, quoted, a `'` in it doubled; with
     /// none written there is no `CheckOptions` key.
     ///
-    /// Mutation: leave the options out, or write a value unquoted or with
-    /// its `'` kept single; this test fails.
+    /// Mutation: leave the options out, write a value unquoted or with its
+    /// `'` kept single, or write `CheckOptions:` for a check with no option;
+    /// this test fails.
     #[test]
     fn check_options_reach_the_file() {
         let text = clang_tidy_file(&lint(
@@ -952,6 +953,10 @@ warn = [\"bugprone-easily-swappable-parameters\"]
             "{text}"
         );
         assert!(!clang_tidy_file(&lint("")).contains("CheckOptions"));
+        // A check with no option: a bare `CheckOptions:` is a file
+        // clang-tidy refuses.
+        let text = clang_tidy_file(&lint("[lint.check-options.abc]\n"));
+        assert!(!text.contains("CheckOptions"), "{text}");
     }
 
     /// A runner whose clang-tidy exports one fix, to `file`, and finds

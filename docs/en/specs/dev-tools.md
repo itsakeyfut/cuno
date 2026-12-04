@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dev-tools.md @ blob 4d5d8f3fc5beb8cafd79c9d10e50a1bc76d344f8 -->
+<!-- translated-from: docs/ja/specs/dev-tools.md @ blob a989ee775efbdbe6ba3b6fdc9191a1c71fd1ed2d -->
 
 # Development Tools
 
@@ -203,7 +203,7 @@ LineThreshold = 80
 
 - Only a check's options can be written; the other keys of `.clang-tidy` (`Checks`, `HeaderFilterRegex`, `ExtraArgs` and so on) cannot. Which checks run is decided by `preset` / `allow` / `warn` / `deny`, and the conditions of the analysis by the build settings in `Cuno.toml`.
   - Rationale: if `.clang-tidy` could change those, an analysis under conditions different from `Cuno.toml` would go unnoticed.
-- A check name follows the same rule as `allow` / `warn` / `deny`, except that `*` cannot be used (an option belongs to one check). An option name is letters and digits only, starting with a letter. A value is a string, an integer or a boolean, and a string must not contain a control character (including a line break). An option that takes several values is written as one string separated by `;`, as clang-tidy writes it (e.g. `"strcpy;sprintf"`). Anything else is an error (exit code 3) that shows its line.
+- A check name follows the same rule as `allow` / `warn` / `deny`, except that `*` cannot be used (an option belongs to one check). A check name containing `.` is written in quotes (`[lint.check-options."clang-analyzer-core.NullDereference"]`; unquoted, TOML splits the table at the `.`). An option name is letters and digits only, starting with a letter. A value is a string, an integer or a boolean, and a string must not contain a control character (including a line break) or U+FEFF, U+FFFE or U+FFFF (with which clang-tidy cannot read its configuration file). An option that takes several values is written as one string separated by `;`, as clang-tidy writes it (e.g. `"strcpy;sprintf"`). Anything else is an error (exit code 3) that shows its line.
 - Whether an option name or value is right, and whether the check has that option, is for clang-tidy to judge. The options of a check that does not run have no effect.
 
 #### Exit codes
