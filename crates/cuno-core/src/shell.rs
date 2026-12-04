@@ -336,12 +336,27 @@ fn styles_shown_text(parameters: &[u8]) -> bool {
     true
 }
 
-/// `text`, which may hold a value cuno did not write, with every control
-/// character but a newline, a tab and a CR right before a newline written
-/// as `\xNN` below U+0080 and `\u{NN}` above (`docs/en/specs/commands.md`,
+/// Characters that are not control characters yet are written escaped in
+/// cuno's messages: Unicode's `Bidi_Control`, which reorders how a line is
+/// displayed, the line and paragraph separators, which show one line as
+/// two, and the invisible U+200B, U+2060-U+2064, U+206A-U+206F, U+00AD,
+/// U+180E and U+FEFF.
+/// U+200C, U+200D and the tag characters are not among them: emoji and
+/// scripts such as Persian need them (`docs/en/specs/commands.md`,
 /// "Format").
+const HIDDEN: [char; 29] = [
+    '\u{206a}', '\u{206b}', '\u{206c}', '\u{206d}', '\u{206e}', '\u{206f}', '\u{00ad}', '\u{180e}',
+    '\u{2028}', '\u{2029}', '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}', '\u{061c}',
+    '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+];
+
+/// `text`, which may hold a value cuno did not write, with every control
+/// character but a newline, a tab and a CR right before a newline, and
+/// every one of [`HIDDEN`], written as `\xNN` below U+0080 and `\u{NN}`
+/// above (`docs/en/specs/commands.md`, "Format").
 fn escaped_text(text: &str) -> Cow<'_, str> {
-    let plain = |c: char| !c.is_control() || c == '\n' || c == '\t';
+    let plain = |c: char| (!c.is_control() && !HIDDEN.contains(&c)) || c == '\n' || c == '\t';
     if text.chars().all(plain) {
         return Cow::Borrowed(text);
     }
@@ -598,6 +613,47 @@ main.cpp(1): note
             "\x1b[1;31merror\x1b[0m: unknown `\\x1b]0;x\\x07`\r\n\tbelow\\u{9b}\\x7f\\x0dend\n\
              \x1b[1;32m   Compiling\x1b[0m a\\x1b[2Jb\n"
         );
+    }
+
+    /// cuno's own lines show each bidirectional control, U+200B and U+FEFF
+    /// escaped, so a value cannot reorder or hide part of a message; the
+    /// joiners an emoji or a script needs, and other text, pass. A tool's
+    /// output, handled as bytes, is left alone.
+    ///
+    /// Mutation: escape only control characters, drop one of the set, or
+    /// escape U+200D or U+200C; this test fails.
+    #[test]
+    fn a_bidi_control_in_a_message_is_shown_escaped() {
+        // The spec's list, written out on its own.
+        let spec: Vec<u32> = [
+            0x00ad, 0x061c, 0x180e, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0xfeff,
+        ]
+        .into_iter()
+        .chain(0x202a..=0x202e)
+        .chain(0x2060..=0x2064)
+        .chain(0x2066..=0x2069)
+        .chain(0x206a..=0x206f)
+        .collect();
+        let mut hidden: Vec<u32> = HIDDEN.iter().map(|&c| c as u32).collect();
+        hidden.sort();
+        let mut spec_sorted = spec.clone();
+        spec_sorted.sort();
+        assert_eq!(hidden, spec_sorted);
+        for c in HIDDEN {
+            let (mut sh, out) = shell(Some(ColorChoice::Never), &[], false);
+            sh.error(format!("unknown `a{c}b`"));
+            assert_eq!(
+                out.text(),
+                format!("error: unknown `a\\u{{{:x}}}b`\n", c as u32),
+                "{:x}",
+                c as u32
+            );
+        }
+        let (mut sh, out) = shell(Some(ColorChoice::Never), &[], false);
+        let kept = "family 👨\u{200d}👩\u{200d}👧, flag 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}, می\u{200c}خواهم, 日本語";
+        sh.warning(kept);
+        sh.tool_output("a\u{202e}b\n".as_bytes(), false);
+        assert_eq!(out.text(), format!("warning: {kept}\na\u{202e}b\n"));
     }
 
     /// A tool's output goes through the shell escaped, its color kept only

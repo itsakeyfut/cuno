@@ -294,3 +294,21 @@ fn a_value_named_in_an_error_cannot_rewrite_the_terminal() {
     );
     assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
 }
+
+/// A `Cuno.toml` value cuno names in an error cannot reorder how the error
+/// reads: a bidirectional override is shown escaped (`commands.md`,
+/// "Format").
+///
+/// Mutation: escape only control characters; this test fails.
+#[test]
+fn a_value_named_in_an_error_cannot_reorder_it() {
+    let run = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"a\\u202eb\"\nversion = \"0.1.0\"\n",
+        )
+        .cuno(&["build"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains(r#""a\u{202e}b""#), "{}", run.stderr);
+    assert!(!run.stderr.contains('\u{202e}'), "{:?}", run.stderr);
+}
