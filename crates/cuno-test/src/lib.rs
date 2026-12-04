@@ -70,9 +70,10 @@ impl Launcher for SystemLauncher {
 pub struct TestExecutable {
     /// Where it is.
     pub path: PathBuf,
-    /// Whether it is made from an integration test (a file under `tests/`),
-    /// and so runs only the tests placed there (`testing.md`, "Execution").
-    pub integration: bool,
+    /// The integration test (a file under `tests/`) it is made from, if it
+    /// is one: it runs only the tests placed there, and must place one
+    /// (`testing.md`, "Execution", "Output"). `None` for the sources' tests.
+    pub tests_file: Option<PathBuf>,
 }
 
 /// One run of a package's tests.
@@ -291,7 +292,7 @@ fn list(
         record::registrations(&text).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
     select::tests_to_run(
         &registrations,
-        exe.integration,
+        exe.tests_file.as_deref(),
         r.filter,
         r.root,
         r.tests_dir,
@@ -666,7 +667,7 @@ mod tests {
     fn exe(path: &str) -> TestExecutable {
         TestExecutable {
             path: PathBuf::from(path),
-            integration: false,
+            tests_file: None,
         }
     }
 
@@ -1026,7 +1027,7 @@ mod tests {
             exe("C:/p/broken.exe"),
             TestExecutable {
                 path: PathBuf::from("C:/p/tests-a.exe"),
-                integration: true,
+                tests_file: Some(PathBuf::from("C:/p/tests/a.cpp")),
             },
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
