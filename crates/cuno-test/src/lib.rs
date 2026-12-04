@@ -380,7 +380,9 @@ fn run_executable(
                 shell.raw(format!("info: {info}\n").as_bytes());
             }
             if let Some(note) = &outcome.note {
-                shell.raw(format!("{note}\n").as_bytes());
+                // cuno's words, holding the executable's path and an OS
+                // error: escaped as a message is (`commands.md`, "Format").
+                shell.text(&format!("{note}\n"));
             }
             // Already shown after the test's line under `--nocapture`.
             if !r.nocapture {
@@ -1269,8 +1271,8 @@ mod tests {
     ///
     /// Mutation: print output as it came, show a crash code in decimal,
     /// drop a crash code's name or name one cuno does not, drop the note of
-    /// a test that cannot start, print `skipped ()`, or start no worker for
-    /// zero jobs; this test fails.
+    /// a test that cannot start or write its path raw, print `skipped ()`,
+    /// or start no worker for zero jobs; this test fails.
     #[test]
     fn the_report_stays_readable() {
         let mut fake = Fake::default();
@@ -1333,6 +1335,16 @@ mod tests {
             text.contains("---- t ----\ncannot run app.exe: gone\n"),
             "{text}"
         );
+        // The path in that note is a value cuno did not write: escaped, as
+        // the `Running` line shows it (`commands.md`, "Format").
+        fake.lists
+            .insert(PathBuf::from("C:/p/a\u{202e}b.exe"), Ok(listing(&["t"])));
+        let (_, text) = run_with(&fake, &[exe("C:/p/a\u{202e}b.exe")], 1, false, None);
+        assert!(
+            text.contains("cannot run a\\u{202e}b.exe: gone\n"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{202e}'), "{text:?}");
     }
 
     /// The system launcher gives a process exactly the environment it is

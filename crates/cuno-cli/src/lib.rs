@@ -543,9 +543,20 @@ fn print_clap(
     } else {
         (stdout, stdout_color)
     };
-    // A failed write (a closed stream) is ignored, as clap ignores it: the
-    // exit code stays clap's.
-    let _ = write_styled(out.as_mut(), &error.render(), color);
+    // clap quotes the argument as it is, so its text is escaped as cuno's
+    // messages are, its own color kept (`commands.md`, "Format"). A failed
+    // write (a closed stream) is ignored, as clap ignores it: the exit code
+    // stays clap's.
+    let colored = color == clap::ColorChoice::Always;
+    let rendered = error.render();
+    let text = if colored {
+        rendered.ansi().to_string()
+    } else {
+        rendered.to_string()
+    };
+    let _ = out
+        .write_all(cuno_core::escaped_message(&text, colored).as_bytes())
+        .and_then(|()| out.flush());
     error.exit_code()
 }
 
