@@ -259,6 +259,15 @@ impl CunoError for ToolchainError {
         ExitClass::Setup
     }
 
+    fn detail(&self) -> Vec<String> {
+        match self {
+            ToolchainError::VswhereFailed { detail } => quoted(detail),
+            ToolchainError::ProbeFailed { output, .. }
+            | ToolchainError::GccUnreadable { output, .. } => quoted(output),
+            _ => Vec::new(),
+        }
+    }
+
     fn help(&self) -> Option<String> {
         match self {
             ToolchainError::UnknownCompiler { .. } | ToolchainError::UnsupportedCompiler { .. } => {
@@ -333,22 +342,33 @@ impl CunoError for ToolchainError {
 /// rest (`docs/en/specs/commands.md`, "Format").
 const MAX_QUOTED_LINES: usize = 20;
 
-/// `line`, then `output` quoted below it (`docs/en/specs/commands.md`,
-/// "Format"): its trailing whitespace dropped; nothing, and no `:`, when
-/// nothing is left; its first [`MAX_QUOTED_LINES`] lines and a count of the
-/// rest when it is longer.
+/// `line`, the message, ending in `:` when `output` has something to quote
+/// below it ([`quoted`]; `docs/en/specs/commands.md`, "Format").
 fn with_output(line: String, output: &str) -> String {
+    if output.trim_end().is_empty() {
+        line
+    } else {
+        format!("{line}:")
+    }
+}
+
+/// The lines that follow a message quoting `output`: its trailing
+/// whitespace dropped; none when nothing is left; its first
+/// [`MAX_QUOTED_LINES`] lines and a count of the rest when it is longer.
+/// They are lines of their own, as a message's text is one line
+/// (`docs/en/specs/commands.md`, "Format").
+fn quoted(output: &str) -> Vec<String> {
     let output = output.trim_end();
     if output.is_empty() {
-        return line;
+        return Vec::new();
     }
     let lines: Vec<&str> = output.lines().collect();
     let shown = lines.len().min(MAX_QUOTED_LINES);
-    let mut out = format!("{line}:\n{}", lines[..shown].join("\n"));
+    let mut out: Vec<String> = lines[..shown].iter().map(|l| (*l).to_owned()).collect();
     match lines.len() - shown {
         0 => {}
-        1 => out.push_str("\n(and 1 more line)"),
-        rest => out.push_str(&format!("\n(and {rest} more lines)")),
+        1 => out.push("(and 1 more line)".to_owned()),
+        rest => out.push(format!("(and {rest} more lines)")),
     }
     out
 }
@@ -587,7 +607,7 @@ mod tests {
             ),
         ];
         for (error, in_message, in_help) in cases {
-            let message = error.to_string();
+            let message = shown(&error);
             let help = error.help().unwrap();
             assert!(message.contains(in_message), "{message}");
             assert!(help.contains(in_help), "{help}");
@@ -595,12 +615,19 @@ mod tests {
     }
 
     fn unreadable(output: &str) -> String {
-        ToolchainError::GccUnreadable {
+        shown(&ToolchainError::GccUnreadable {
             path: PathBuf::from("gcc.exe"),
             asked: "where its headers are",
             output: output.to_owned(),
-        }
-        .to_string()
+        })
+    }
+
+    /// `error` as it is shown: its message, then each line after it.
+    fn shown(error: &ToolchainError) -> String {
+        std::iter::once(error.to_string())
+            .chain(error.detail())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn numbered(n: usize) -> String {
@@ -666,11 +693,10 @@ mod tests {
     #[test]
     fn the_probe_failure_quotes_by_the_same_rule() {
         let failed = |output: &str| {
-            ToolchainError::ProbeFailed {
+            shown(&ToolchainError::ProbeFailed {
                 compiler: "clang",
                 output: output.to_owned(),
-            }
-            .to_string()
+            })
         };
         let line = "could not tell whether clang works with the MSVC standard library";
         assert_eq!(failed(""), line);
@@ -688,10 +714,9 @@ mod tests {
     #[test]
     fn the_vswhere_failure_quotes_by_the_same_rule() {
         let failed = |detail: &str| {
-            ToolchainError::VswhereFailed {
+            shown(&ToolchainError::VswhereFailed {
                 detail: detail.to_owned(),
-            }
-            .to_string()
+            })
         };
         assert_eq!(failed(""), "vswhere.exe failed");
         assert_eq!(

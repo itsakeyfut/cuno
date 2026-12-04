@@ -169,9 +169,20 @@ impl Shell {
         self.paint(style, text)
     }
 
+    /// A line that follows a message (the place in `Cuno.toml`, a tool's
+    /// output quoted as the reason), written escaped as a message is, with
+    /// no label: a message's own text is one line
+    /// (`docs/en/specs/commands.md`, "Format").
+    pub fn detail(&mut self, line: impl Display) {
+        let line = line.to_string();
+        let line = escaped_text(&line);
+        self.write(format_args!("{line}"));
+    }
+
     /// cuno's own `text` that holds a value cuno did not write, such as a
     /// path in a question, written with that value escaped as a message's
-    /// are, with no label and no newline added (`docs/en/specs/commands.md`,
+    /// are, newlines included, with no label and no newline added: cuno
+    /// writes its own line breaks itself (`docs/en/specs/commands.md`,
     /// "Format").
     pub fn text(&mut self, text: &str) {
         self.raw(escaped_text(text).as_bytes());
@@ -364,16 +375,27 @@ const HIDDEN: [char; 29] = [
 /// every one of [`HIDDEN`], written as `\xNN` below U+0080 and `\u{NN}`
 /// above (`docs/en/specs/commands.md`, "Format").
 fn escaped_text(text: &str) -> Cow<'_, str> {
-    escaped_message(text, false)
+    escaped_str(text, false, false)
 }
 
 /// `text` escaped as cuno's messages are, for text that cuno did not color
-/// itself but that may hold color it allows, such as clap's usage errors:
-/// when `color`, a color sequence (the ones a tool's output may keep) is
-/// kept and every other one escaped
+/// itself but that may hold color it allows, and that is put together over
+/// several lines by whoever wrote it, such as clap's usage errors: its
+/// newlines are kept, and when `color`, a color sequence (the ones a tool's
+/// output may keep) is kept and every other one escaped
 /// (`docs/en/specs/commands.md`, "Format").
 pub fn escaped_message(text: &str, color: bool) -> Cow<'_, str> {
-    let plain = |c: char| (!c.is_control() && !HIDDEN.contains(&c)) || c == '\n' || c == '\t';
+    escaped_str(text, color, true)
+}
+
+/// `text` with every control character but a tab (and, with `newlines`, a
+/// newline and a CR right before one) and every one of [`HIDDEN`] escaped,
+/// a color sequence kept when `color`. A message's own text is one line, so
+/// it keeps no newline: one inside a value would start a line that reads as
+/// cuno's own (`docs/en/specs/commands.md`, "Format").
+fn escaped_str(text: &str, color: bool, newlines: bool) -> Cow<'_, str> {
+    let plain =
+        |c: char| (!c.is_control() && !HIDDEN.contains(&c)) || c == '\t' || (newlines && c == '\n');
     if text.chars().all(plain) {
         return Cow::Borrowed(text);
     }
@@ -395,7 +417,7 @@ pub fn escaped_message(text: &str, color: bool) -> Cow<'_, str> {
         }
         match c {
             c if plain(c) => out.push(c),
-            '\r' if chars.peek().map(|&(_, c)| c) == Some('\n') => out.push(c),
+            '\r' if newlines && chars.peek().map(|&(_, c)| c) == Some('\n') => out.push(c),
             c if (c as u32) < 0x80 => out.push_str(&format!("\\x{:02x}", c as u32)),
             c => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
         }
@@ -627,21 +649,39 @@ main.cpp(1): note
     }
 
     /// cuno's own lines show a value's control characters escaped, C1
-    /// included, keep their newlines, tabs and CRLF, show DEL as `\x7f`,
-    /// and still paint the label.
+    /// included, newlines and CRs too, as a message's text is one line;
+    /// keep tabs, show DEL as `\x7f`, and still paint the label.
     ///
     /// Mutation: write the message of an error or a status line as it is,
-    /// keep a lone CR, escape the CR of a CRLF, or show DEL as `\u{7f}`;
-    /// this test fails.
+    /// keep a newline or a CR, or show DEL as `\u{7f}`; this test fails.
     #[test]
     fn a_value_in_a_message_is_shown_escaped() {
         let (mut sh, out) = shell(Some(ColorChoice::Always), &[], false);
         sh.error("unknown `\x1b]0;x\x07`\r\n\tbelow\u{9b}\x7f\rend");
         sh.status("Compiling", "a\x1b[2Jb");
+        sh.help("a\nhelp: forged");
         assert_eq!(
             out.text(),
-            "\x1b[1;31merror\x1b[0m: unknown `\\x1b]0;x\\x07`\r\n\tbelow\\u{9b}\\x7f\\x0dend\n\
-             \x1b[1;32m   Compiling\x1b[0m a\\x1b[2Jb\n"
+            "\x1b[1;31merror\x1b[0m: unknown `\\x1b]0;x\\x07`\\x0d\\x0a\tbelow\\u{9b}\\x7f\\x0dend\n\
+             \x1b[1;32m   Compiling\x1b[0m a\\x1b[2Jb\n\
+             \x1b[1;36mhelp\x1b[0m: a\\x0ahelp: forged\n"
+        );
+    }
+
+    /// The lines after a message are lines of their own, escaped as the
+    /// message is, with no label; clap's text keeps its own newlines.
+    ///
+    /// Mutation: write a detail line as it is, give it a label, or escape
+    /// clap's newlines; this test fails.
+    #[test]
+    fn a_detail_is_a_line_of_its_own() {
+        let (mut sh, out) = shell(Some(ColorChoice::Never), &[], false);
+        sh.error("unknown key");
+        sh.detail(" --> a\nb.toml:1:1");
+        assert_eq!(out.text(), "error: unknown key\n --> a\\x0ab.toml:1:1\n");
+        assert_eq!(
+            escaped_message("error: bad 'x'\n\nUsage: cuno\r\n", false),
+            "error: bad 'x'\n\nUsage: cuno\r\n"
         );
     }
 
@@ -714,11 +754,8 @@ main.cpp(1): note
     #[test]
     fn text_is_written_escaped_as_it_is() {
         let (mut sh, out) = shell(Some(ColorChoice::Always), &[], false);
-        sh.text("This removes:\n  C:\\a\u{202e}b\nContinue? [y/N] ");
-        assert_eq!(
-            out.text(),
-            "This removes:\n  C:\\a\\u{202e}b\nContinue? [y/N] "
-        );
+        sh.text("  C:\\a\u{202e}b\nhelp: x");
+        assert_eq!(out.text(), "  C:\\a\\u{202e}b\\x0ahelp: x");
     }
 
     /// A tool's output goes through the shell escaped, its color kept only

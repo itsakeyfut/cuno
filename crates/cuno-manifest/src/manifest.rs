@@ -2678,7 +2678,7 @@ indent-width = 2
         let loaded = load_manifest(&project, dir.path()).unwrap();
         assert_eq!(loaded.value.package.name, "app");
         assert_eq!(
-            loaded.warnings[0].to_string(),
+            loaded.warnings[0].lines(),
             "unknown key `build.nope` in Cuno.toml, ignored\n --> Cuno.toml:5:1"
         );
         let missing = Project {
@@ -3272,7 +3272,7 @@ indent-width = 2
             "[platform.\"a.b\".build]\ndefines = [\"X\"]\nnope = 1\n",
         ))
         .unwrap();
-        let shown: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
+        let shown: Vec<String> = loaded.warnings.iter().map(|w| w.lines()).collect();
         assert_eq!(
             shown,
             ["unknown key `platform.\"a.b\"` in Cuno.toml, ignored\n --> Cuno.toml:4:11"]

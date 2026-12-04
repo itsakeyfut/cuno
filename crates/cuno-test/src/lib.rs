@@ -382,7 +382,8 @@ fn run_executable(
             if let Some(note) = &outcome.note {
                 // cuno's words, holding the executable's path and an OS
                 // error: escaped as a message is (`commands.md`, "Format").
-                shell.text(&format!("{note}\n"));
+                shell.text(note);
+                shell.raw(b"\n");
             }
             // Already shown after the test's line under `--nocapture`.
             if !r.nocapture {

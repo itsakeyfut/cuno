@@ -245,7 +245,10 @@ pub fn default(
     let found = detected.found(settings.msvc_path());
     if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
         shell.warning(&error);
-        if let Some(help) = error.help() {
+        for line in error.detail() {
+            shell.detail(line);
+        }
+        for help in error.helps() {
             shell.help(help);
         }
     }

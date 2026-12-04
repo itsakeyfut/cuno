@@ -135,14 +135,18 @@ fn uninstall_with(
         if !input.is_terminal {
             return Err(boxed(SelfError::NoAnswer));
         }
-        let mut question = format!("This removes:\n  {}\n", home.display());
+        // The paths come from `CUNO_HOME` and the executable's place: each
+        // line is written escaped, cuno's own line breaks between them, so
+        // the question cannot read otherwise than it is.
+        let mut lines = vec!["This removes:".to_owned(), format!("  {}", home.display())];
         if method == Method::Installer {
-            question += &format!("  {} from PATH\n", bin.display());
+            lines.push(format!("  {} from PATH", bin.display()));
         }
-        question += "Continue? [y/N] ";
-        // The paths come from `CUNO_HOME` and the executable's place:
-        // escaped, so the question cannot read otherwise than it is.
-        shell.text(&question);
+        for line in lines {
+            shell.text(&line);
+            shell.raw(b"\n");
+        }
+        shell.text("Continue? [y/N] ");
         let mut answer = String::new();
         // An unreadable answer is no answer: nothing is removed.
         let _ = input.stdin.read_line(&mut answer);

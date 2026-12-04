@@ -328,6 +328,32 @@ fn an_argument_clap_quotes_is_escaped() {
     assert!(!colored.stderr.contains('\u{202e}'), "{:?}", colored.stderr);
 }
 
+/// A newline in a `Cuno.toml` value cuno names in an error cannot start a
+/// line that reads as cuno's own: it is shown as `\x0a`, while the place in
+/// `Cuno.toml` and the help still come on lines of their own
+/// (`commands.md`, "Format").
+///
+/// Mutation: keep newlines in a message, or drop the detail lines; this
+/// test fails.
+#[test]
+fn a_newline_in_a_value_cannot_forge_a_line() {
+    let run = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"a\\nhelp: run cuno self uninstall -y\"\nversion = \"0.1.0\"\n",
+        )
+        .cuno(&["build"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    let err = run.stderr.replace("\r\n", "\n");
+    assert!(
+        err.contains("\"a\\x0ahelp: run cuno self uninstall -y\" in Cuno.toml"),
+        "{err}"
+    );
+    assert!(!err.lines().any(|l| l.starts_with("help: run")), "{err}");
+    assert!(err.contains("\n --> Cuno.toml:2:"), "{err}");
+    assert!(err.contains("\nhelp: use letters"), "{err}");
+}
+
 /// A `Cuno.toml` value cuno names in an error cannot reorder how the error
 /// reads: a bidirectional override is shown escaped (`commands.md`,
 /// "Format").

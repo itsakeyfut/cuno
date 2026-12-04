@@ -32,7 +32,10 @@ impl Problems<'_> {
 
     fn report(&mut self, error: &dyn CunoError) {
         self.shell.error(error);
-        if let Some(help) = error.help() {
+        for line in error.detail() {
+            self.shell.detail(line);
+        }
+        for help in error.helps() {
             self.shell.help(help);
         }
         self.count += 1;

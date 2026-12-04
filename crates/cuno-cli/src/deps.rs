@@ -199,6 +199,9 @@ fn print_resolved(resolved: &Resolved, warnings: bool, shell: &mut Shell) {
     if warnings {
         for warning in &resolved.warnings {
             shell.warning(warning);
+            for line in warning.detail() {
+                shell.detail(line);
+            }
         }
     }
 }

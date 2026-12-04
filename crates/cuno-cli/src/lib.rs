@@ -613,6 +613,9 @@ fn resolve_settings(inputs: Inputs<'_>, shell: &mut Shell) -> Result<Settings, C
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
         shell.warning(warning);
+        for line in warning.detail() {
+            shell.detail(line);
+        }
     }
     Ok(loaded.value)
 }
@@ -704,6 +707,9 @@ pub(crate) fn with_dependencies(
         }
         for warning in &resolved.warnings {
             shell.warning(warning);
+            for line in warning.detail() {
+                shell.detail(line);
+            }
         }
         settings.project = Some(resolved.root);
     }
@@ -718,6 +724,9 @@ fn resolve_user_settings(env: &Env, cwd: &Path, shell: &mut Shell) -> Result<(),
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
         shell.warning(warning);
+        for line in warning.detail() {
+            shell.detail(line);
+        }
     }
     Ok(())
 }
@@ -1130,7 +1139,10 @@ fn written_compiler(
 /// (docs/en/specs/architecture.md, "What goes in `cuno-core`").
 fn report(shell: &mut Shell, error: &dyn CunoError) -> i32 {
     shell.error(error);
-    if let Some(help) = error.help() {
+    for line in error.detail() {
+        shell.detail(line);
+    }
+    for help in error.helps() {
         shell.help(help);
     }
     error.exit_class().code()

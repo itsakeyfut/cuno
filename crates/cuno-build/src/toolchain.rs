@@ -677,6 +677,10 @@ impl CunoError for InDependency {
     fn help(&self) -> Option<String> {
         self.error.help()
     }
+
+    fn detail(&self) -> Vec<String> {
+        self.error.detail()
+    }
 }
 
 /// What `selected` refuses of the standards of `package`'s dependencies,

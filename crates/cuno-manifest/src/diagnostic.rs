@@ -54,16 +54,14 @@ pub fn shown_path(file: &Path, cwd: &Path) -> PathBuf {
     file.strip_prefix(cwd).unwrap_or(file).to_owned()
 }
 
-fn write_located(
-    f: &mut fmt::Formatter<'_>,
-    message: &str,
-    location: &Option<Location>,
-) -> fmt::Result {
-    f.write_str(message)?;
-    if let Some(location) = location {
-        write!(f, "\n --> {location}")?;
-    }
-    Ok(())
+/// The line after a message that says where it is, ` --> file:line:col`,
+/// when it is in a file: a message's own text is one line
+/// (`docs/en/specs/commands.md`, "Format").
+fn located(location: &Option<Location>) -> Vec<String> {
+    location
+        .iter()
+        .map(|location| format!(" --> {location}"))
+        .collect()
 }
 
 /// Something in a configuration file cuno reads past.
@@ -75,9 +73,26 @@ pub struct ConfigWarning {
     pub location: Option<Location>,
 }
 
+impl ConfigWarning {
+    /// The lines after the message: where it is.
+    pub fn detail(&self) -> Vec<String> {
+        located(&self.location)
+    }
+
+    /// The message and the lines after it, as they are shown, one under
+    /// the other.
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> String {
+        std::iter::once(self.message.clone())
+            .chain(self.detail())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 impl fmt::Display for ConfigWarning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_located(f, &self.message, &self.location)
+        f.write_str(&self.message)
     }
 }
 
@@ -94,7 +109,7 @@ pub struct ConfigError {
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_located(f, &self.message, &self.location)
+        f.write_str(&self.message)
     }
 }
 
@@ -107,6 +122,10 @@ impl CunoError for ConfigError {
 
     fn help(&self) -> Option<String> {
         self.help.clone()
+    }
+
+    fn detail(&self) -> Vec<String> {
+        located(&self.location)
     }
 }
 
@@ -147,8 +166,9 @@ mod tests {
         };
         assert_eq!(
             warning.to_string(),
-            "unknown key `build.wanings` in Cuno.toml, ignored\n --> Cuno.toml:2:1"
+            "unknown key `build.wanings` in Cuno.toml, ignored"
         );
+        assert_eq!(warning.detail(), [" --> Cuno.toml:2:1"]);
         let error = ConfigError {
             message: "cannot read Cuno.toml".into(),
             location: None,

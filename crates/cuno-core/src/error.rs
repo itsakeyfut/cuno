@@ -45,6 +45,20 @@ pub trait CunoError: std::error::Error {
     fn help(&self) -> Option<String> {
         None
     }
+
+    /// Every `help:` line, in order: [`CunoError::help`] alone unless an
+    /// error has more to say than one line can, as a message's text and
+    /// each help are one line (`docs/en/specs/commands.md`, "Format").
+    fn helps(&self) -> Vec<String> {
+        self.help().into_iter().collect()
+    }
+
+    /// The lines that follow the message, before the help: the place in
+    /// `Cuno.toml`, a tool's output quoted as the reason. The message itself
+    /// is one line (`docs/en/specs/commands.md`, "Format").
+    fn detail(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
