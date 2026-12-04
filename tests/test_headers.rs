@@ -568,6 +568,59 @@ fn every_registration_is_listed_with_its_place() {
     }
 }
 
+/// On every compiler, in C and C++17, a macro test is named by a string
+/// with spaces and non-ASCII characters, and tests on the same line of two
+/// files both register and run by that name.
+///
+/// Mutation: register under the line instead of the name, or drop
+/// `CUNO_TEST_UNIT` from the MSVC registration's name; this test fails.
+#[test]
+fn a_string_name_registers_on_every_compiler() {
+    for compiler in COMPILERS {
+        let p = Project::new()
+            .file(
+                "a.c",
+                "#include <cuno/test.h>\ncuno_test(\"vector push 🧠\") { cuno_check(1); }\n",
+            )
+            .file(
+                "b.c",
+                "#include <cuno/test.h>\ncuno_test(\"b: same line\") { cuno_check(1); }\n",
+            )
+            .file(
+                "c.cpp",
+                "#include <cuno/test.h>\ncuno_test(\"c++17: 足し算\") { cuno_check(1); }\n",
+            );
+        let cxx17 = Flags {
+            std: Std::Cxx17,
+            ..TEST
+        };
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[("a.c", TEST), ("b.c", TEST), ("c.cpp", cxx17)],
+            true,
+            "s",
+        ) else {
+            continue;
+        };
+        let who = compiler.name();
+        let mut listed: Vec<String> = names(&p, &exe).lines().map(str::to_owned).collect();
+        listed.sort();
+        assert_eq!(
+            listed,
+            ["b: same line", "c++17: 足し算", "vector push 🧠"],
+            "{who}"
+        );
+        for name in &listed {
+            assert_eq!(
+                exact(&p, &exe, name),
+                (Some(0), "done".to_owned()),
+                "{who}: {name}"
+            );
+        }
+    }
+}
+
 /// A C test build by MSVC without `CUNO_TEST_UNIT`, one made outside cuno,
 /// stops with the header's own message rather than with a link error or a
 /// test that silently does not register (testing.md, "Common rules").
