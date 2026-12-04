@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/testing.md @ blob 27de90f9ac8f4bc27fb758743a2f5592a3465827 -->
+<!-- translated-from: docs/ja/specs/testing.md @ blob 40639a472fc5093f45a4adecc7504d8c1beccf33 -->
 
 # Testing
 
@@ -139,10 +139,11 @@ cuno_test("add works") {
   - Whether two locations are in the same file is decided by the file system, not by how the path is spelled (same as [project-layout.md](project-layout.md)). The same header included under different spellings, such as `"util.h"` and `"../src/util.h"`, is the same location.
   - If a test with the same name exists at a different location, it is an error as a duplicate.
 - **Tests in headers**: The modern API registers them only once via the identity rule above. The macro API does not support tests in headers; when multiple registrations from the same location are detected, it reports an error with guidance.
-  - With MSVC in C, a macro-API registration has a single program-wide name (symbol). That name is made from the file's own `CUNO_TEST_UNIT` and the test's line. Without `CUNO_TEST_UNIT` (a test build made outside cuno), the header makes it a compile error (`#error`).
-    - Reason: this keeps the linker from discarding the registration functions. If they were discarded, an optimized build (`lto = true`) would run no tests at all and still be reported as a success. The name cannot be made from the test's name (a string), and made from the line alone it would clash, as a link error, with a test on the same line in another file. Allowing the duplicate (`selectany`) where there is no per-file value makes one of the tests vanish silently.
-  - The internal names of a macro-API test are made from its line. Two tests on the same line of one file are a compile error.
-    - Reason: Clang warns about `__COUNTER__` under `-Wpedantic` (`warnings = "pedantic"`), and the warning cannot be suppressed for a `cuno_test` wrapped in a user's macro.
+  - With MSVC in C, a macro-API registration has a single program-wide name (symbol). That name is made from the file's own `CUNO_TEST_UNIT` and the internal number below. Without `CUNO_TEST_UNIT` (a test build made outside cuno), the header makes it a compile error (`#error`).
+    - Reason: this keeps the linker from discarding the registration functions. If they were discarded, an optimized build (`lto = true`) would run no tests at all and still be reported as a success. The name cannot be made from the test's name (a string), and made from the internal number alone it would clash, as a link error, with a test in another file (the number counts from 0 in every file). Allowing the duplicate (`selectany`) where there is no per-file value makes one of the tests vanish silently.
+  - The internal names of a macro-API test are made from a number unique within the translation unit (`__COUNTER__`). Several tests made by one macro on one line (a test per type, for example) can be written, and so can a test on the same line as one in an included file.
+    - Clang warns about `__COUNTER__` under `-Wpedantic` (`warnings = "pedantic"`), so `cuno_test` turns that warning off around itself alone. A `cuno_test` passed as an argument to a user's own macro (wrapped in `#define ONLY_ON_DESKTOP(decl) decl`, for example) is expanded before that, so under Clang's `warnings = "pedantic"` it warns (an error under `warnings-as-errors`).
+    - Reason: made from the line, tests made by one macro on one line, and a test on the same line as one in an included file, would be a compile error on every compiler. The warning appears only when wrapped, under Clang's pedantic, and is visible.
 - **Not provided (for now)**: Subcases (doctest's SUBCASE) and a dedicated fixture mechanism. Shared logic is written as ordinary functions.
 
 ## Execution

@@ -252,14 +252,16 @@ fn each_test_executable_holds_its_own_tests() {
 }
 
 /// A macro test is named by a string, spaces and non-ASCII included, and
-/// two C files each with a test on the same line both register and run,
+/// two C files of one name in two directories, each with a test on the
+/// same line, both register and run,
 /// with and without link-time optimisation (testing.md, "Macro API",
 /// "Common rules").
 ///
 /// Mutations, each failing this test: register under the line instead of
 /// the name; leave `CUNO_TEST_UNIT` out of the MSVC registration's name (a
 /// link error), or leave it out and make the name `selectany` (one of the
-/// two tests silently gone); give every source one `CUNO_TEST_UNIT`.
+/// two tests silently gone); give every source one `CUNO_TEST_UNIT`, or
+/// make it from the file name alone.
 #[test]
 fn a_macro_test_is_named_by_a_string_in_every_file() {
     for (name, compiler) in COMPILERS {
@@ -277,13 +279,13 @@ fn a_macro_test_is_named_by_a_string_in_every_file() {
                 )
                 .file("src/main.c", "int main(void) { return 0; }\n")
                 .file(
-                    "src/a.c",
+                    "src/a/m.c",
                     "#include <cuno/test.h>\n\n\
                      cuno_test(\"vector push 🧠\") { cuno_check_eq(1 + 1, 2); }\n\
                      cuno_test(\"a: second\") { cuno_check(1); }\n",
                 )
                 .file(
-                    "src/b.c",
+                    "src/b/m.c",
                     "#include <cuno/test.h>\n\n\
                      cuno_test(\"b: same line\") { cuno_check_eq(2 * 2, 4); }\n",
                 );

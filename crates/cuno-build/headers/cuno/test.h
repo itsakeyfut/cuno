@@ -141,15 +141,37 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
  * drop it, and the test with it (testing.md, "Common rules").
  *
  * A test's name is a string, which cannot name anything, so every name a
- * test defines is made from its line (`id`): two tests on one line of one
- * file are a compile error. __COUNTER__ is not used: Clang warns about it
- * under -Wpedantic. The MSVC C pointer's external name must also differ
- * between files, so it carries CUNO_TEST_UNIT, which cuno defines for each
- * C file it compiles with MSVC. */
+ * test defines is made from __COUNTER__ (`id`), unique in the translation
+ * unit, so tests made by one macro on one line, or in a file included at
+ * the same line, each get their own. `id` is expanded once, in cuno_test,
+ * and passed down, so a test's body, run function and registration share
+ * it; CUNO_TEST_CAT pastes through a second macro so that it is expanded
+ * first. Clang warns about __COUNTER__ under -Wpedantic, so cuno_test
+ * turns that warning off around itself (and the warning about a warning
+ * group an older Clang does not know); a cuno_test inside a user's own
+ * macro is expanded before that, and still warns (testing.md, "Common
+ * rules").
+ *
+ * The MSVC C pointer's external name must also differ between files, so it
+ * carries CUNO_TEST_UNIT, which cuno defines for each C file of a test
+ * build it compiles with MSVC (only MSVC's C takes this branch: clang-cl,
+ * Clang and GCC use the constructor attribute). Without it the header
+ * stops rather than fall back to a name two files could share, which would
+ * not link, or to selectany, which would drop a test silently. */
 #define CUNO_TEST_CAT2(a, b) a##b
 #define CUNO_TEST_CAT(a, b) CUNO_TEST_CAT2(a, b)
 #define CUNO_TEST_STR2(x) #x
 #define CUNO_TEST_STR(x) CUNO_TEST_STR2(x)
+#if defined(__clang__)
+#define CUNO_TEST_COUNTER_QUIET                                                                \
+    _Pragma("clang diagnostic push")                                                           \
+    _Pragma("clang diagnostic ignored \"-Wunknown-warning-option\"")                           \
+    _Pragma("clang diagnostic ignored \"-Wc2y-extensions\"")
+#define CUNO_TEST_COUNTER_LOUD _Pragma("clang diagnostic pop")
+#else
+#define CUNO_TEST_COUNTER_QUIET
+#define CUNO_TEST_COUNTER_LOUD
+#endif
 #if defined(__cplusplus)
 #define CUNO_TEST_REGISTER(name, id)                                                           \
     static const int CUNO_TEST_CAT(cuno_test_registered_, id) =                                \
@@ -183,7 +205,8 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 #endif
 
 #ifdef CUNO_TEST
-#define cuno_test(name) CUNO_TEST_AT(name, __LINE__)
+#define cuno_test(name)                                                                        \
+    CUNO_TEST_COUNTER_QUIET CUNO_TEST_AT(name, __COUNTER__) CUNO_TEST_COUNTER_LOUD
 #define CUNO_TEST_AT(name, id)                                                                 \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void);                                      \
     static void CUNO_TEST_CAT(cuno_test_run_, id)(void *context) {                             \
@@ -201,7 +224,8 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 #define CUNO_TEST_UNUSED
 #endif
 #define cuno_test(name)                                                                        \
-    CUNO_TEST_UNUSED static inline void CUNO_TEST_CAT(cuno_test_body_, __LINE__)(void)
+    CUNO_TEST_COUNTER_QUIET CUNO_TEST_UNUSED static inline void CUNO_TEST_CAT(                 \
+        cuno_test_body_, __COUNTER__)(void) CUNO_TEST_COUNTER_LOUD
 #endif
 
 #define CUNO_TEST_TRUTH(e, expected, fatal)                                                    \

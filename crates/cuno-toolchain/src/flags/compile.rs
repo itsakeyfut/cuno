@@ -227,9 +227,13 @@ pub fn compile_args(
 /// The value of `CUNO_TEST_UNIT` for `source`, given only where the macro
 /// test API needs it: a test build of C compiled by MSVC, whose
 /// registrations each need a program-wide name that differs between files
-/// (`docs/en/specs/testing.md`, "Common rules"). It is made from the
-/// source's path as passed, so it is the same on every run and differs
-/// between the sources of one link.
+/// (`docs/en/specs/testing.md`, "Common rules"). It is a hash of the
+/// source's path as passed, which the build passes absolute: the same on
+/// every run, so a rebuild finds no change in the command, and different
+/// for every source of one link, files of one name in two directories
+/// included. A hash rather than the path itself, which may hold characters
+/// an identifier cannot; two sources that happened to share one would
+/// fail to link (`LNK2005`), not lose a test.
 fn test_unit(input: &CompileInput<'_>, source: &Path) -> Option<String> {
     if !(input.test && input.kind == CompilerKind::Msvc && input.lang == Lang::C) {
         return None;
@@ -1021,11 +1025,12 @@ mod tests {
     /// differs between two sources while staying the same for one.
     ///
     /// Mutation: give it to C++, to clang-cl, to GCC or Clang, or to a
-    /// normal build; give every source one value; this test fails.
+    /// normal build; give every source one value, or make it from the file
+    /// name alone; leave it out of a check; this test fails.
     #[test]
     fn only_msvc_c_test_builds_get_a_unit() {
         let case = Case::new();
-        let unit = |kind, lang, test, source: &str| {
+        let unit_in = |mode, kind, lang, test, source: &str| {
             let input = CompileInput {
                 kind,
                 lang,
@@ -1038,17 +1043,31 @@ mod tests {
                 profile: &case.profile,
                 include_dirs: &[],
                 test,
-                mode: Mode::Compile,
+                mode,
             };
             strings(compile_args(&input, Path::new(source), None))
                 .into_iter()
                 .find(|a| a.starts_with("/DCUNO_TEST_UNIT="))
         };
-        let a = unit(CompilerKind::Msvc, Lang::C, true, "src/a.c");
-        let b = unit(CompilerKind::Msvc, Lang::C, true, "src/b.c");
+        let unit =
+            |kind, lang, test, source: &str| unit_in(Mode::Compile, kind, lang, test, source);
+        let a = unit(CompilerKind::Msvc, Lang::C, true, "C:/p/src/a/m.c");
+        let b = unit(CompilerKind::Msvc, Lang::C, true, "C:/p/src/b/m.c");
         assert!(a.is_some(), "{a:?}");
+        // Files of one name in two directories differ too.
         assert_ne!(a, b);
-        assert_eq!(a, unit(CompilerKind::Msvc, Lang::C, true, "src/a.c"));
+        assert_eq!(a, unit(CompilerKind::Msvc, Lang::C, true, "C:/p/src/a/m.c"));
+        // A check compiles as the build does, with the same value.
+        assert_eq!(
+            a,
+            unit_in(
+                Mode::Check,
+                CompilerKind::Msvc,
+                Lang::C,
+                true,
+                "C:/p/src/a/m.c"
+            )
+        );
         for (kind, lang, test) in [
             (CompilerKind::Msvc, Lang::Cxx, true),
             (CompilerKind::Msvc, Lang::C, false),

@@ -1232,28 +1232,110 @@ fn names_and_paths_need_not_fit_the_code_page() {
     }
 }
 
-/// A test may be named like the runtime's own functions: the names the
-/// macros make come from the line, never from the test's name.
+/// Tests made by one macro on one line, and a test on the same line as one
+/// in an included file, each register on every compiler, in C and C++17,
+/// and in a normal build compile (testing.md, "Common rules").
 ///
-/// Mutation: register every test under one fixed name instead of its own;
-/// this test fails.
+/// Mutation: make the internal names from `__LINE__` instead of
+/// `__COUNTER__`; this test fails.
 #[test]
-fn a_test_may_be_named_after_the_runtime() {
+fn tests_made_by_a_macro_or_an_include_each_register() {
+    let x = "#include <cuno/test.h>\n\
+             #define ROUNDTRIP(T) cuno_test(\"roundtrip \" #T) { cuno_check(sizeof(T) > 0); }\n\
+             #define TYPES(X) X(int) X(long)\n\
+             TYPES(ROUNDTRIP)\n";
     for compiler in COMPILERS {
-        let p = Project::new().file(
-            "n.c",
-            "#include <cuno/test.h>\n\
-             cuno_test(\"macro\") {}\ncuno_test(\"register\") {}\ncuno_test(\"info\") {}\n",
-        );
-        let Some(exe) = build(&p, compiler, &[("n.c", TEST)], true, "n") else {
+        let p = Project::new()
+            .file("x.c", x)
+            .file("x17.cpp", x)
+            .file(
+                "h.inc",
+                "#include <cuno/test.h>\ncuno_test(\"in inc\") {}\n",
+            )
+            .file("i.c", "#include \"h.inc\"\ncuno_test(\"includer\") {}\n");
+        let cxx17 = Flags {
+            std: Std::Cxx17,
+            ..TEST
+        };
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[("x.c", TEST), ("x17.cpp", cxx17), ("i.c", TEST)],
+            true,
+            "m",
+        ) else {
             continue;
         };
+        let who = compiler.name();
+        let mut listed: Vec<String> = names(&p, &exe).lines().map(str::to_owned).collect();
+        listed.sort();
         assert_eq!(
-            names(&p, &exe),
-            "macro\nregister\ninfo\n",
-            "{}",
-            compiler.name()
+            listed,
+            [
+                "in inc",
+                "includer",
+                "roundtrip int",
+                "roundtrip int",
+                "roundtrip long",
+                "roundtrip long"
+            ],
+            "{who}"
         );
+        let normal = Flags {
+            test: false,
+            ..TEST
+        };
+        for source in ["x.c", "i.c"] {
+            let object = format!("normal-{source}.obj");
+            let run =
+                p.run_command(compile(compiler, normal, &p.path().join(source), &object).unwrap());
+            assert_eq!(
+                run.code,
+                Some(0),
+                "{who} {source}: {}{}",
+                run.stdout,
+                run.stderr
+            );
+        }
+    }
+}
+
+/// Under Clang's `-Wpedantic -Werror`, which `warnings = "pedantic"` and
+/// `warnings-as-errors` pass, a test compiles in C and C++17, test build or
+/// not: `cuno_test` silences Clang's warning about `__COUNTER__` around
+/// itself (testing.md, "Common rules").
+///
+/// Mutation: drop the `_Pragma` that silences `-Wc2y-extensions`; this test
+/// fails.
+#[test]
+fn a_test_is_quiet_under_clangs_pedantic() {
+    let p = Project::new().file(
+        "p.c",
+        "#include <cuno/test.h>\ncuno_test(\"plain\") { cuno_check(1); }\n",
+    );
+    for (language, std) in [(Language::C, "-std=c11"), (Language::Cxx, "-std=c++17")] {
+        for test in [true, false] {
+            let Some(mut cmd) = require_driver(Compiler::Clang, language) else {
+                return;
+            };
+            if language == Language::Cxx {
+                cmd.args(["-x", "c++"]);
+            }
+            cmd.args([std, "-Wpedantic", "-Werror", "-fsyntax-only", "-I"])
+                .arg(headers())
+                .arg(p.path().join("p.c"));
+            if test {
+                cmd.arg("-DCUNO_TEST");
+            }
+            let run = p.run_command(cmd);
+            assert_eq!(
+                run.code,
+                Some(0),
+                "{std} test={test}: {}{}",
+                run.stdout,
+                run.stderr
+            );
+        }
     }
 }
 
