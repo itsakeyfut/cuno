@@ -429,6 +429,14 @@ builds=$(grep -cE 'release-plz/action|cargo-binstall|cargo binstall|cargo instal
 expect "the release job installs no tool by building it" "0" "$builds"
 expect "release-plz is checked against its SHA-256 before it runs" "1" \
     "$(grep -c 'sha256sum --check' "$release_yml")"
+# And the check stops the step: it comes before the binary is extracted,
+# and nothing lets a failed check go on.
+check_line="$(grep -n 'sha256sum --check' "$release_yml" | cut -d: -f1)"
+extract_line="$(grep -n 'tar -xzf' "$release_yml" | cut -d: -f1)"
+expect "release-plz is checked before it is extracted" "yes" \
+    "$([ -n "$check_line" ] && [ -n "$extract_line" ] && [ "$check_line" -lt "$extract_line" ] && echo yes || echo no)"
+expect "a failed check is not let through" "0" \
+    "$(grep 'sha256sum --check' "$release_yml" | grep -cE '\|\||; *true|set \+e')"
 empty="$(mktemp -d)"
 bash "$here/check-pinned-actions.sh" "$empty" > /dev/null 2>&1
 expect "a directory with no workflow fails" "1" "$?"
