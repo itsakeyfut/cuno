@@ -70,6 +70,9 @@ allow = []             # 無効にするチェック
 warn = []              # 警告にするチェック
 deny = []              # エラーにするチェック
 exclude = []           # 解析しないファイル
+
+[lint.check-options.readability-identifier-naming]  # チェックのオプション（clang-tidy の CheckOptions）
+# ClassCase = "CamelCase"
 ```
 
 ### `[fmt]`
@@ -124,6 +127,7 @@ exclude = []           # 解析しないファイル
 | `warn` | `[]` | 警告にするチェック |
 | `deny` | `[]` | エラーにするチェック |
 | `exclude` | `[]` | 解析しないファイルのパターン |
+| `check-options` | `{}` | チェックごとのオプション |
 
 `preset` の値:
 
@@ -181,6 +185,24 @@ exclude = []           # 解析しないファイル
    - 理由: 除外は誤検知の多さや好みによるもので、グループを指定しただけで、終了コード 1 を出すチェックが増えないようにする。
 
 例: `warn = ["modernize-*"]` と `allow = ["modernize-use-auto"]` なら、`modernize-use-auto` だけ無効で、他の `modernize-*` は警告。
+
+#### check-options
+
+`[lint.check-options.<チェック名>]` に、そのチェックのオプションを clang-tidy の名前のまま書く。cuno はこれを `.clang-tidy` の `CheckOptions` として渡す（`cuno lint` にも、生成する `.clang-tidy` にも）。
+
+```toml
+[lint.check-options.readability-identifier-naming]
+ClassCase = "CamelCase"
+FunctionCase = "lower_case"
+
+[lint.check-options.readability-function-size]
+LineThreshold = 80
+```
+
+- 書けるのはチェックのオプションだけで、`.clang-tidy` の他のキー（`Checks`、`HeaderFilterRegex`、`ExtraArgs` など）は書けない。どのチェックを動かすかは `preset` / `allow` / `warn` / `deny` が、解析の条件は `Cuno.toml` のビルド設定が決める。
+  - 理由: それらを `.clang-tidy` で変えられると、`Cuno.toml` と違う条件で解析されても気づけない。
+- チェック名は `allow` / `warn` / `deny` と同じ規則で、`*` は使えない（オプションは 1 つのチェックのもの）。オプション名は英字で始まる英数字だけ。値は文字列・整数・真偽値で、文字列は制御文字（改行を含む）を含まないこと。複数の値を取るオプションは、clang-tidy の書き方どおり `;` で区切った文字列で書く（例: `"strcpy;sprintf"`）。そうでなければエラー（終了コード 3）で、その行を示す。
+- オプション名や値が正しいか、そのチェックにあるオプションかは clang-tidy が判断する。動いていないチェックのオプションは効果がない。
 
 #### 終了コード
 

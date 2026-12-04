@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dev-tools.md @ blob 0f1bd645ea7c42fb7a58cf584e043bef55f2bc3f -->
+<!-- translated-from: docs/ja/specs/dev-tools.md @ blob 4d5d8f3fc5beb8cafd79c9d10e50a1bc76d344f8 -->
 
 # Development Tools
 
@@ -72,6 +72,9 @@ allow = []             # checks to disable
 warn = []              # checks to report as warnings
 deny = []              # checks to report as errors
 exclude = []           # files not to analyze
+
+[lint.check-options.readability-identifier-naming]  # options of a check (clang-tidy's CheckOptions)
+# ClassCase = "CamelCase"
 ```
 
 ### `[fmt]`
@@ -126,6 +129,7 @@ Values of `style`:
 | `warn` | `[]` | Checks to report as warnings |
 | `deny` | `[]` | Checks to report as errors |
 | `exclude` | `[]` | Patterns of files not to analyze |
+| `check-options` | `{}` | Options for each check |
 
 Values of `preset`:
 
@@ -183,6 +187,24 @@ Check names are clang-tidy group names.
    - Rationale: exclusions are made for frequent false positives or for taste, and naming a group alone should not add checks that produce exit code 1.
 
 Example: with `warn = ["modernize-*"]` and `allow = ["modernize-use-auto"]`, only `modernize-use-auto` is disabled, and the other `modernize-*` checks are warnings.
+
+#### check-options
+
+`[lint.check-options.<check name>]` holds that check's options, named as clang-tidy names them. cuno passes them as the `CheckOptions` of `.clang-tidy` (both to `cuno lint` and in the generated `.clang-tidy`).
+
+```toml
+[lint.check-options.readability-identifier-naming]
+ClassCase = "CamelCase"
+FunctionCase = "lower_case"
+
+[lint.check-options.readability-function-size]
+LineThreshold = 80
+```
+
+- Only a check's options can be written; the other keys of `.clang-tidy` (`Checks`, `HeaderFilterRegex`, `ExtraArgs` and so on) cannot. Which checks run is decided by `preset` / `allow` / `warn` / `deny`, and the conditions of the analysis by the build settings in `Cuno.toml`.
+  - Rationale: if `.clang-tidy` could change those, an analysis under conditions different from `Cuno.toml` would go unnoticed.
+- A check name follows the same rule as `allow` / `warn` / `deny`, except that `*` cannot be used (an option belongs to one check). An option name is letters and digits only, starting with a letter. A value is a string, an integer or a boolean, and a string must not contain a control character (including a line break). An option that takes several values is written as one string separated by `;`, as clang-tidy writes it (e.g. `"strcpy;sprintf"`). Anything else is an error (exit code 3) that shows its line.
+- Whether an option name or value is right, and whether the check has that option, is for clang-tidy to judge. The options of a check that does not run have no effect.
 
 #### Exit codes
 
