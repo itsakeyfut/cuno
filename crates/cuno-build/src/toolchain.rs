@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::scratch;
 use cuno_core::{CunoError, Env, Shell};
-use cuno_manifest::{Lang, Profile, ResolvedPackage, Settings};
+use cuno_manifest::{Lang, LibKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
 use cuno_toolchain::gcc::find_gcc;
@@ -351,8 +351,9 @@ fn report(sink: &mut dyn Steps, error: Box<dyn CunoError>) -> Result<(), Box<dyn
 }
 
 /// Every step a compiler takes before it builds, in order: detect, select,
-/// check the standard, prepare the environment, probe the standard library,
-/// and, for a build, check the temporary directory. Each finding goes to
+/// check the standards (the package's and its dependencies'), prepare the
+/// environment, probe the standard library, and, for a build, check the
+/// temporary directory. Each finding goes to
 /// `sink`, which decides whether a problem stops the rest; a step that
 /// needs one that failed does not run. The build commands take these
 /// through [`ready`] and `cuno doctor` directly, so the two cannot disagree
@@ -465,11 +466,9 @@ pub fn steps(
         if let Err(error) = dependency_accepts(dependency, &selected, cwd) {
             report(sink, boxed(error))?;
         }
-        // Its sources compile with its own standards, which the compiler
-        // has to take as the root's (`toolchain.md`, "Language standards").
-        for error in unsupported_standards(&selected, &dependency.manifest.package) {
-            report(sink, boxed(in_dependency(dependency, cwd, &error)))?;
-        }
+    }
+    for error in dependency_standards(package, &selected, cwd) {
+        report(sink, boxed(error))?;
     }
     // A Clang borrows a toolset, named here; cl's own is its `Selected`
     // line.
@@ -562,6 +561,31 @@ fn dependency_accepts(
             "select a {name} it accepts, or another compiler, with --compiler or [toolchain] compiler"
         )),
     })
+}
+
+/// What `selected` refuses of the standards of `package`'s dependencies,
+/// direct or not, each named: their sources compile with their own
+/// standards, which the compiler has to take as the root's. A header-only
+/// dependency is passed over, since nothing compiles at its standard
+/// (`toolchain.md`, "Language standards").
+fn dependency_standards(
+    package: Option<&ResolvedPackage>,
+    selected: &Selected,
+    cwd: &Path,
+) -> Vec<cuno_manifest::ConfigError> {
+    let compiled = |dependency: &&ResolvedPackage| {
+        (dependency.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
+    };
+    package
+        .map_or_else(Vec::new, ResolvedPackage::dependencies_in_build_order)
+        .into_iter()
+        .filter(compiled)
+        .flat_map(|dependency| {
+            unsupported_standards(selected, &dependency.manifest.package)
+                .into_iter()
+                .map(move |error| in_dependency(dependency, cwd, &error))
+        })
+        .collect()
 }
 
 /// `error`, about a standard `dependency` names, with its name and the
@@ -994,6 +1018,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every dependency's standards are checked, direct or not, each refusal
+    /// named, a dependency with two refused standards giving two; an old cl
+    /// refuses them as it refuses the root's; a header-only dependency is
+    /// passed over, since nothing compiles at its standard.
+    ///
+    /// Mutation: check only the first dependency, or only direct ones; stop
+    /// at a dependency's first refusal; check a header-only dependency; or
+    /// check on some compilers only; this test fails.
+    #[test]
+    fn every_compiled_dependency_s_standards_are_checked() {
+        let cl = Selected {
+            kind: CompilerKind::Msvc,
+            version: Version::find_in("19.36.0").unwrap(),
+            ..selected()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let package = |name: &str, keys: &str| {
+            ResolvedPackage::new(
+                dir.path().join(name),
+                manifest(&format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{keys}"
+                )),
+            )
+        };
+        // app -> first; app -> fine -> deep; app -> headers. Only `deep` is
+        // refused, twice;
+        // `headers` would be, were it compiled.
+        let mut fine = package("fine", "cxx-std = \"c++20\"\n[lib]\n");
+        fine.dependencies.push(std::sync::Arc::new(package(
+            "deep",
+            "cxx-std = \"c++23\"\nc-std = \"c23\"\n[lib]\n",
+        )));
+        let headers = package(
+            "headers",
+            "cxx-std = \"c++23\"\n[lib]\nkind = \"header-only\"\n",
+        );
+        let mut app = package("app", "");
+        // First in build order, so the refused one is not.
+        app.dependencies.push(std::sync::Arc::new(package(
+            "first",
+            "c-std = \"c17\"\n[lib]\n",
+        )));
+        app.dependencies.push(std::sync::Arc::new(fine));
+        app.dependencies.push(std::sync::Arc::new(headers));
+        let shown = |name: &str| {
+            cuno_manifest::shown_path(&dir.path().join(name).join("Cuno.toml"), dir.path())
+                .display()
+                .to_string()
+        };
+        let refused: Vec<String> = dependency_standards(Some(&app), &cl, dir.path())
+            .iter()
+            .map(|e| e.message.clone())
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                format!(
+                    "`deep` ({}): msvc 19.36.0 does not support cxx-std = \"c++23\"",
+                    shown("deep")
+                ),
+                format!(
+                    "`deep` ({}): msvc 19.36.0 does not support c-std = \"c23\"",
+                    shown("deep")
+                ),
+            ]
+        );
     }
 
     /// A dependency's standard the compiler cannot take stops the build as
