@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/testing.md @ blob a5d3096b7847f456480b991311da3f568b62a609 -->
+<!-- translated-from: docs/ja/specs/testing.md @ blob 031938b0d6927ec05766f601877fc70aa91b92e2 -->
 
 # Testing
 
@@ -201,6 +201,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 - Everything goes to standard error (like `Compiling` and the other status lines). Standard output is kept free for future output meant to be read by programs.
 - For each test executable, the output is, in order: the `Running` line, `running <n> tests`, each test's line, the failure details, and the `test result:` line.
+  - With one test the line is singular, `running 1 test`; any other count, 0 included, says `tests` (`running 0 tests`). It agrees in number, as cuno's other output does (`(and 1 more line)`, [commands.md](commands.md#format)).
 - When cuno colors its output (`--color` and its precedence in [commands.md](commands.md#available-for-all-commands)), the verdict word of each test's line is colored: `ok` green, `FAILED` red, `skipped` yellow (the reason uncolored). The verdict word of the `test result:` line gets the same color. A test's name and what the test executable printed are not colored.
   - Reason: so a failure can be found by eye among many tests. The colors are the same bold colors as cuno's other output (`error` red, `warning` yellow, `Compiling` and the like green).
 - Each test's line is printed in the order the tests finish (tests run in parallel, so this is not necessarily name order). A skipped test with a reason is shown as `test slow path ... skipped (reason)`.

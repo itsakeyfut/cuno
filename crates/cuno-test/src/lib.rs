@@ -317,7 +317,9 @@ fn run_executable(
 ) {
     let exe = &r.executables[index];
     let started = Instant::now();
-    shell.raw(format!("\nrunning {} tests\n", names.len()).as_bytes());
+    // Singular for one, plural for any other count (`testing.md`, "Output").
+    let plural = if names.len() == 1 { "" } else { "s" };
+    shell.raw(format!("\nrunning {} test{plural}\n", names.len()).as_bytes());
     let queue: Mutex<VecDeque<(usize, &String)>> = Mutex::new(names.iter().enumerate().collect());
     let (sender, receiver) = mpsc::channel::<Outcome>();
     let mut failures: Vec<Outcome> = Vec::new();
@@ -1047,7 +1049,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("running 1 tests\ntest adds one ... ok\n"),
+            text.contains("running 1 test\ntest adds one ... ok\n"),
             "{text}"
         );
         assert!(!summary.succeeded());
