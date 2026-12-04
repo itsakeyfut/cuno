@@ -846,6 +846,9 @@ pub enum DependencyRefusal {
     /// cannot take, such as "git cannot take as a reference name", or the
     /// form cuno allows, such as "is not an https:// or file:// URL".
     Because(&'static str),
+    /// A URL holding credentials, which is never shown
+    /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
+    Credentials,
 }
 
 impl DependencyRefusal {
@@ -855,13 +858,47 @@ impl DependencyRefusal {
         match self {
             DependencyRefusal::Empty => "is empty".to_owned(),
             DependencyRefusal::Because(why) => format!("is \"{value}\", which {why}"),
+            DependencyRefusal::Credentials => {
+                "holds credentials, which cuno would show in its output and record in Cuno.lock"
+                    .to_owned()
+            }
         }
     }
+
+    /// The help line for a refusal of a value written for `key`, where
+    /// there is one.
+    pub fn help(self, key: DependencyKey) -> Option<&'static str> {
+        match (self, key) {
+            (DependencyRefusal::Credentials, DependencyKey::Url) => {
+                Some("download the archive and name it with file://, or use a git dependency")
+            }
+            (DependencyRefusal::Credentials, _) => {
+                Some("let git supply them with a credential helper, or use an ssh:// URL and a key")
+            }
+            (DependencyRefusal::Empty | DependencyRefusal::Because(_), _) => None,
+        }
+    }
+}
+
+/// Whether `url` names credentials: an `@` after `://` and before the first
+/// `/`, `?` or `#`, but for an `ssh://` user name with no `:`. A value with
+/// no `://` (`git@host:repo.git`) has no place for a password.
+fn holds_credentials(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let Some((user, _)) = authority.rsplit_once('@') else {
+        return false;
+    };
+    !(scheme.eq_ignore_ascii_case("ssh") && !user.contains(':'))
 }
 
 /// Why `value`, written for `key`, is refused, or `None`; checked in this
 /// order, the first that applies answering:
 /// - empty;
+/// - for `git` and `url`, credentials, before anything whose message
+///   would show the value;
 /// - a leading `-`, which git would read as an option; and for a reference
 ///   name (`tag`, `rev`, `branch`), `..`, white space or a character git
 ///   reads as a pattern or a mapping (`:` `*` `?` `[` `\` `^` `~`). A
@@ -874,6 +911,9 @@ impl DependencyRefusal {
 pub fn dependency_value_refusal(key: DependencyKey, value: &str) -> Option<DependencyRefusal> {
     if value.trim().is_empty() {
         return Some(DependencyRefusal::Empty);
+    }
+    if matches!(key, DependencyKey::Git | DependencyKey::Url) && holds_credentials(value) {
+        return Some(DependencyRefusal::Credentials);
     }
     let (reference, tool) = match key {
         DependencyKey::Git => (false, "git cannot take as a repository"),
@@ -1449,7 +1489,7 @@ impl Check<'_> {
                         self.doc.file.display(),
                         refusal.said_of(value)
                     ),
-                    None,
+                    refusal.help(key).map(str::to_owned),
                 ));
             }
         }
@@ -1964,6 +2004,54 @@ mod tests {
         // repository written as `<user>@<host>:<path>`.
         assert!(said(Branch, "a:b").is_some());
         assert_eq!(said(Git, "git@host:r.git"), None);
+    }
+
+    /// A `git` or `url` value holding credentials is refused without being
+    /// shown, before the check whose message would show it; a bare `ssh://`
+    /// user, the `<user>@<host>:<path>` form and an `@` past the host are
+    /// not credentials (`docs/en/specs/dependencies.md`, "Writing
+    /// `[dependencies]`").
+    ///
+    /// Mutation: drop the check, allow `ssh://` a password, look past the
+    /// first `/`, check it after the `https://` check, or give it no help;
+    /// this test fails.
+    #[test]
+    fn a_url_holding_credentials_is_refused_unshown() {
+        use DependencyKey::{Git, Url};
+        for (key, value) in [
+            (Git, "https://u:SECRET@h/r.git"),
+            (Git, "https://SECRET@h/r.git"),
+            (Git, "ssh://u:SECRET@h/r.git"),
+            (Url, "https://u:SECRET@h/x.zip"),
+            (Url, "http://u:SECRET@h/x.zip"),
+            (Url, "file://SECRET@h/x.zip"),
+        ] {
+            let refusal = dependency_value_refusal(key, value);
+            assert_eq!(refusal, Some(DependencyRefusal::Credentials), "{value}");
+            let said = refusal.unwrap().said_of(value);
+            assert!(!said.contains("SECRET"), "{value}: {said}");
+        }
+        for (key, value) in [
+            (Git, "ssh://git@h/r.git"),
+            (Git, "git@h:r.git"),
+            (Git, "https://h/r.git?x=@y"),
+            (Url, "https://h/a@b/x.zip"),
+            (Url, "https://h/x.zip#@"),
+        ] {
+            assert_eq!(dependency_value_refusal(key, value), None, "{value}");
+        }
+        assert!(
+            DependencyRefusal::Credentials
+                .help(Git)
+                .unwrap()
+                .contains("credential helper")
+        );
+        assert!(
+            DependencyRefusal::Credentials
+                .help(Url)
+                .unwrap()
+                .contains("file://")
+        );
     }
 
     /// Mutation: allow a leading digit, `-` or `_`, another character, or

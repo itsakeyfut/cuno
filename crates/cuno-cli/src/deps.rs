@@ -253,7 +253,7 @@ pub(crate) fn add(
             return Err(boxed(ConfigError {
                 message: format!("{option} {}", refusal.said_of(value)),
                 location: None,
-                help: None,
+                help: refusal.help(key).map(str::to_owned),
                 quoted: Vec::new(),
             }));
         }
