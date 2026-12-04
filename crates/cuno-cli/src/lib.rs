@@ -612,7 +612,7 @@ fn resolve_settings(inputs: Inputs<'_>, shell: &mut Shell) -> Result<Settings, C
     let loaded = cuno_manifest::resolve(inputs)?;
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
-        shell.warning(warning);
+        shell.warning_lines(&warning.message, warning.detail());
     }
     Ok(loaded.value)
 }
@@ -703,7 +703,7 @@ pub(crate) fn with_dependencies(
             shell.status(verb, text);
         }
         for warning in &resolved.warnings {
-            shell.warning(warning);
+            shell.warning_lines(&warning.message, warning.detail());
         }
         settings.project = Some(resolved.root);
     }
@@ -717,7 +717,7 @@ fn resolve_user_settings(env: &Env, cwd: &Path, shell: &mut Shell) -> Result<(),
     let loaded = cuno_manifest::resolve_user(env, cwd)?;
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
-        shell.warning(warning);
+        shell.warning_lines(&warning.message, warning.detail());
     }
     Ok(())
 }
@@ -1129,10 +1129,7 @@ fn written_compiler(
 /// The one place an error is shown and turned into an exit code
 /// (docs/en/specs/architecture.md, "What goes in `cuno-core`").
 fn report(shell: &mut Shell, error: &dyn CunoError) -> i32 {
-    shell.error(error);
-    if let Some(help) = error.help() {
-        shell.help(help);
-    }
+    shell.report(error);
     error.exit_class().code()
 }
 

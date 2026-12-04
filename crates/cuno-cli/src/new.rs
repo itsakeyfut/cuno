@@ -125,15 +125,10 @@ impl CunoError for NewError {
 
     fn help(&self) -> Option<String> {
         match self {
-            NewError::InvalidName { from_directory, .. } => {
-                let rule =
-                    "a package name starts with a letter and has only letters, digits, - and _";
-                Some(if *from_directory {
-                    format!("{rule}\nhelp: name the package with --name")
-                } else {
-                    rule.to_owned()
-                })
-            }
+            NewError::InvalidName { .. } => Some(
+                "a package name starts with a letter and has only letters, digits, - and _"
+                    .to_owned(),
+            ),
             NewError::UnknownStandard { .. } => {
                 // C first, as `commands.md` and the `--std` help list them.
                 let all: Vec<&str> = [Lang::C, Lang::Cxx]
@@ -148,6 +143,19 @@ impl CunoError for NewError {
             NewError::DriveRelative(error) => error.help(),
             NewError::Exists { .. } | NewError::Write { .. } => None,
         }
+    }
+
+    fn helps(&self) -> Vec<String> {
+        let mut helps: Vec<String> = self.help().into_iter().collect();
+        // A name taken from the directory: say how to give another.
+        if let NewError::InvalidName {
+            from_directory: true,
+            ..
+        } = self
+        {
+            helps.push("name the package with --name".to_owned());
+        }
+        helps
     }
 }
 
@@ -496,7 +504,7 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
                 Ok(output) if output.status.success() => write(".gitignore", GITIGNORE)?,
                 Ok(output) => {
                     let said = String::from_utf8_lossy(&output.stderr);
-                    shell.warning(format!("git init failed: {}", said.trim()));
+                    shell.quoting(true, "git init failed", &said);
                 }
                 Err(_) => {
                     shell.warning("git was not found; the package is not under version control")
@@ -903,7 +911,7 @@ version = \"0.1.0\"
                 Ok(output) if output.status.success() => true,
                 Ok(output) => {
                     let said = String::from_utf8_lossy(&output.stderr);
-                    shell.warning(format!("git init failed: {}", said.trim()));
+                    shell.quoting(true, "git init failed", &said);
                     false
                 }
                 Err(_) => {
@@ -1212,12 +1220,14 @@ mod tests {
             name: "my game".into(),
             from_directory: true,
         };
-        assert!(
-            from_dir
-                .help()
-                .unwrap()
-                .ends_with("\nhelp: name the package with --name")
+        assert_eq!(
+            from_dir.helps(),
+            [
+                "a package name starts with a letter and has only letters, digits, - and _",
+                "name the package with --name"
+            ]
         );
+        assert_eq!(named.helps().len(), 1);
         let exists = NewError::Exists {
             path: PathBuf::from("app"),
         };

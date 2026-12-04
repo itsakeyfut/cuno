@@ -54,16 +54,14 @@ pub fn shown_path(file: &Path, cwd: &Path) -> PathBuf {
     file.strip_prefix(cwd).unwrap_or(file).to_owned()
 }
 
-fn write_located(
-    f: &mut fmt::Formatter<'_>,
-    message: &str,
-    location: &Option<Location>,
-) -> fmt::Result {
-    f.write_str(message)?;
-    if let Some(location) = location {
-        write!(f, "\n --> {location}")?;
-    }
-    Ok(())
+/// The line after a message that says where it is, ` --> file:line:col`,
+/// when it is in a file: a message's own text is one line
+/// (`docs/en/specs/commands.md`, "Format").
+fn located(location: &Option<Location>) -> Vec<String> {
+    location
+        .iter()
+        .map(|location| format!(" --> {location}"))
+        .collect()
 }
 
 /// Something in a configuration file cuno reads past.
@@ -75,11 +73,25 @@ pub struct ConfigWarning {
     pub location: Option<Location>,
 }
 
-impl fmt::Display for ConfigWarning {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_located(f, &self.message, &self.location)
+impl ConfigWarning {
+    /// The lines after the message: where it is.
+    pub fn detail(&self) -> Vec<String> {
+        located(&self.location)
+    }
+
+    /// The message and the lines after it, as they are shown, one under
+    /// the other.
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> String {
+        std::iter::once(self.message.clone())
+            .chain(self.detail())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
+
+// No `Display`: a warning is shown as its message and its `detail` lines
+// (`Shell::warning_lines`), never as one string that would lose the place.
 
 /// A configuration cuno cannot use: a setup problem, exit code 3.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,11 +102,15 @@ pub struct ConfigError {
     pub location: Option<Location>,
     /// How to fix it, when there is more to say than the message.
     pub help: Option<String>,
+    /// A tool's output given as the reason (git's, when a fetch fails),
+    /// shown on lines of its own after the place: a message's text is one
+    /// line (`docs/en/specs/commands.md`, "Format").
+    pub quoted: Vec<String>,
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_located(f, &self.message, &self.location)
+        f.write_str(&self.message)
     }
 }
 
@@ -107,6 +123,12 @@ impl CunoError for ConfigError {
 
     fn help(&self) -> Option<String> {
         self.help.clone()
+    }
+
+    fn detail(&self) -> Vec<String> {
+        let mut lines = located(&self.location);
+        lines.extend(self.quoted.iter().cloned());
+        lines
     }
 }
 
@@ -146,13 +168,15 @@ mod tests {
             location: Some(Location::at(file, text, 8)),
         };
         assert_eq!(
-            warning.to_string(),
-            "unknown key `build.wanings` in Cuno.toml, ignored\n --> Cuno.toml:2:1"
+            warning.message,
+            "unknown key `build.wanings` in Cuno.toml, ignored"
         );
+        assert_eq!(warning.detail(), [" --> Cuno.toml:2:1"]);
         let error = ConfigError {
             message: "cannot read Cuno.toml".into(),
             location: None,
             help: Some("check it".into()),
+            quoted: Vec::new(),
         };
         assert_eq!(error.to_string(), "cannot read Cuno.toml");
         assert_eq!(error.help().as_deref(), Some("check it"));
@@ -166,6 +190,7 @@ mod tests {
             message: String::new(),
             location: None,
             help: None,
+            quoted: Vec::new(),
         };
         assert_eq!(error.exit_class(), ExitClass::Setup);
     }

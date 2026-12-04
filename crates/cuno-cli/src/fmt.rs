@@ -96,11 +96,13 @@ pub fn fmt(
 
     // Every file that could not be formatted, each left as it was.
     for failure in &formatted.failed {
-        shell.error(format!(
-            "could not format `{}`: {}",
-            relative(root, &failure.file),
-            failure.reason
-        ));
+        // clang-format's own output after the first line comes on lines of
+        // its own (`commands.md`, "Format").
+        shell.quoting(
+            false,
+            format!("could not format `{}`", relative(root, &failure.file)),
+            &failure.reason,
+        );
     }
     let failed = !formatted.failed.is_empty();
     let changed = formatted.changed;

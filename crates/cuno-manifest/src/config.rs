@@ -133,6 +133,7 @@ pub fn load_config(path: &Path, shown: &Path, base: &Path) -> Result<Loaded<Conf
             message: format!("cannot read {}: {e}", path.display()),
             location: None,
             help: None,
+            quoted: Vec::new(),
         }),
     }
 }
@@ -149,6 +150,7 @@ pub fn write_user_compiler(path: &Path, name: &str) -> Result<(), ConfigError> {
         message,
         location: None,
         help: None,
+        quoted: Vec::new(),
     };
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -398,7 +400,7 @@ mod tests {
         // Reported as reading reports it: with where.
         std::fs::write(&path, "[toolchain\n").unwrap();
         let err = write_user_compiler(&path, "gcc").unwrap_err();
-        assert!(err.to_string().contains("config.toml:1:"), "{err}");
+        assert!(err.detail()[0].contains("config.toml:1:"), "{err}");
         std::fs::write(&path, "toolchain = \"clang\"\n").unwrap();
         let err = write_user_compiler(&path, "gcc").unwrap_err();
         assert!(err.to_string().contains("is not a table"), "{err}");

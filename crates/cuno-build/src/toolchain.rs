@@ -642,6 +642,7 @@ fn dependency_accepts(
         help: Some(format!(
             "select a {name} it accepts, or another compiler, with --compiler or [toolchain] compiler"
         )),
+        quoted: Vec::new(),
     })
 }
 
@@ -676,6 +677,14 @@ impl CunoError for InDependency {
 
     fn help(&self) -> Option<String> {
         self.error.help()
+    }
+
+    fn helps(&self) -> Vec<String> {
+        self.error.helps()
+    }
+
+    fn detail(&self) -> Vec<String> {
+        self.error.detail()
     }
 }
 
@@ -721,6 +730,8 @@ fn in_dependency(
         ),
         location: None,
         help: error.help(),
+        // What the error quotes keeps its lines (`commands.md`, "Format").
+        quoted: error.detail(),
     }
 }
 
@@ -971,6 +982,38 @@ mod tests {
         );
         assert_eq!(named.help(), named.error.help());
         assert_eq!(named.exit_class(), named.error.exit_class());
+        // And the lines a failure quotes, and every help, pass through.
+        let quoting = InDependency {
+            name: "dep".to_owned(),
+            manifest: PathBuf::from("dep/Cuno.toml"),
+            error: boxed(ToolchainError::ProbeFailed {
+                compiler: "clang",
+                output: "fatal error: x\nnote: y".to_owned(),
+            }),
+        };
+        assert_eq!(quoting.detail(), ["fatal error: x", "note: y"]);
+        #[derive(Debug)]
+        struct TwoHelps;
+        impl std::fmt::Display for TwoHelps {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("two")
+            }
+        }
+        impl std::error::Error for TwoHelps {}
+        impl CunoError for TwoHelps {
+            fn exit_class(&self) -> cuno_core::ExitClass {
+                cuno_core::ExitClass::Setup
+            }
+            fn helps(&self) -> Vec<String> {
+                vec!["first".into(), "second".into()]
+            }
+        }
+        let helping = InDependency {
+            name: "dep".to_owned(),
+            manifest: PathBuf::from("dep/Cuno.toml"),
+            error: boxed(TwoHelps),
+        };
+        assert_eq!(helping.helps(), ["first", "second"]);
         assert!(
             stl[0]
                 .settings

@@ -33,17 +33,38 @@ impl ExitClass {
     }
 }
 
-/// An error any cuno crate can return to `cuno-cli`, which reports it in one
-/// place, `error: <Display>` then `help: <help>` when there is one, and
-/// returns [`ExitClass::code`] for the binary to exit with
-/// (`crates/cuno-cli/src/lib.rs`, `report`).
+/// An error any cuno crate can return to `cuno-cli`, which reports it with
+/// [`crate::Shell::report`]: `error: <Display>`, each [`CunoError::detail`]
+/// line, then each [`CunoError::helps`] line; and returns
+/// [`ExitClass::code`] for the binary to exit with.
+///
+/// The `Display` and every help are one line each: a newline in them is
+/// shown escaped, as `\x0a`, so that a value cannot start a line that reads
+/// as cuno's own (`docs/en/specs/commands.md`, "Format"). A second line goes
+/// in [`CunoError::detail`], a second help in [`CunoError::helps`]; an error
+/// that wraps another passes both on.
 pub trait CunoError: std::error::Error {
     /// Which exit code this error leads to.
     fn exit_class(&self) -> ExitClass;
 
-    /// How to fix the problem, shown on a `help:` line.
+    /// How to fix the problem, shown on a `help:` line. Override this for
+    /// one help; [`CunoError::helps`] is what is shown.
     fn help(&self) -> Option<String> {
         None
+    }
+
+    /// Every `help:` line, in order, and what is shown: [`CunoError::help`]
+    /// alone by default. Override it, starting from `help()`, only for an
+    /// error with a second help.
+    fn helps(&self) -> Vec<String> {
+        self.help().into_iter().collect()
+    }
+
+    /// The lines that follow the message, before the help: the place in
+    /// `Cuno.toml`, a tool's output quoted as the reason. The message itself
+    /// is one line (`docs/en/specs/commands.md`, "Format").
+    fn detail(&self) -> Vec<String> {
+        Vec::new()
     }
 }
 

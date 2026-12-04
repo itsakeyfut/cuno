@@ -87,6 +87,7 @@ pub fn remove_dependencies(
                 message: format!("`{missing}` is not a dependency in {}", file.display()),
                 location: None,
                 help: Some("cuno tree shows the dependencies".to_owned()),
+                quoted: Vec::new(),
             });
         }
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -138,6 +139,7 @@ fn edit<T>(
         message: format!("cannot read {}: {e}", file.display()),
         location: None,
         help: None,
+        quoted: Vec::new(),
     };
     // The reader's own parse first, so a broken file is reported as every
     // command reports it, with its line and column; the editor's own parse

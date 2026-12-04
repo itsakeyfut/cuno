@@ -625,7 +625,12 @@ mod tests {
         );
         let err = find_installations(&env, &fake).unwrap_err();
         assert!(matches!(err, ToolchainError::VswhereFailed { .. }), "{err}");
-        assert!(err.to_string().contains("access denied"), "{err}");
+        assert!(
+            cuno_core::CunoError::detail(&err)
+                .join(" ")
+                .contains("access denied"),
+            "{err}"
+        );
     }
 
     /// Mutation: treat a vswhere that cannot start as no installations; this

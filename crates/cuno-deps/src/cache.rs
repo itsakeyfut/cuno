@@ -174,6 +174,7 @@ impl<'a> Cache<'a> {
                 message: format!("{} is not a .zip or .tar.gz archive", wanted.url),
                 location: None,
                 help: Some("cuno reads .zip and .tar.gz archives".to_owned()),
+                quoted: Vec::new(),
             });
         };
         let url_dir = self.sources.join("url");
@@ -195,6 +196,7 @@ impl<'a> Cache<'a> {
             message: format!("cannot fetch {}: {why}", wanted.what()),
             location: None,
             help: None,
+            quoted: Vec::new(),
         })?;
         std::fs::create_dir_all(&url_dir).map_err(|e| unwritable(&url_dir, &e))?;
         // A name of this download's own, so that no other download, in this
@@ -207,11 +209,13 @@ impl<'a> Cache<'a> {
                 message: format!("could not fetch {}: {e}", wanted.what()),
                 location: None,
                 help: Some("check the URL, and that it can be reached".to_owned()),
+                quoted: Vec::new(),
             })?;
         let sha256 = cuno_fetch::sha256(&file.path()).map_err(|e| ConfigError {
             message: e.to_string(),
             location: None,
             help: None,
+            quoted: Vec::new(),
         })?;
         if let Some(recorded) = recorded
             && *recorded != sha256
@@ -226,6 +230,7 @@ impl<'a> Cache<'a> {
                     "run cuno update {} if the change is expected",
                     wanted.name
                 )),
+                quoted: Vec::new(),
             });
         }
         let mut start = [0u8; 4];
@@ -241,6 +246,7 @@ impl<'a> Cache<'a> {
                 ),
                 location: None,
                 help: Some("check that the URL serves the archive it names".to_owned()),
+                quoted: Vec::new(),
             });
         }
         let dir = dir_of(&sha256);
@@ -275,11 +281,13 @@ impl<'a> Cache<'a> {
                 ),
                 location: None,
                 help: Some("check that the URL serves the archive it names".to_owned()),
+                quoted: Vec::new(),
             }),
             Err(e) => Err(ConfigError {
                 message: format!("cannot run {}: {e}", tar.display()),
                 location: None,
                 help: None,
+                quoted: Vec::new(),
             }),
         }
     }
@@ -306,6 +314,7 @@ impl<'a> Cache<'a> {
                     ),
                     location: None,
                     help: Some("cuno cannot use this archive on Windows".to_owned()),
+                    quoted: Vec::new(),
                 });
             }
         }
@@ -345,6 +354,7 @@ impl<'a> Cache<'a> {
                 "install Git (https://git-scm.com/downloads) and make sure it is on PATH"
                     .to_owned(),
             ),
+            quoted: Vec::new(),
         })
     }
 
@@ -400,6 +410,7 @@ impl<'a> Cache<'a> {
                     ),
                     location: None,
                     help: Some("check the `tag`, `rev` or `branch` written for it".to_owned()),
+                    quoted: Vec::new(),
                 },
             })
     }
@@ -447,6 +458,7 @@ impl<'a> Cache<'a> {
                         "run cuno update {} if the change is expected",
                         wanted.name
                     )),
+                    quoted: Vec::new(),
                 });
             }
         }
@@ -632,6 +644,7 @@ fn holds(dir: &Path, id: CacheId<'_>) -> Result<bool, ConfigError> {
         message: format!("{what} at {}", dir.display()),
         location: None,
         help: Some(format!("remove {} and build again", dir.display())),
+        quoted: Vec::new(),
     };
     match std::fs::read_to_string(id_file(dir)) {
         Ok(made_for) if id.is(&made_for) => Ok(true),
@@ -694,6 +707,7 @@ fn not_cached(wanted: &Wanted<'_>) -> ConfigError {
         ),
         location: None,
         help: Some("build without --offline to fetch it".to_owned()),
+        quoted: Vec::new(),
     }
 }
 
@@ -702,13 +716,20 @@ fn not_cached(wanted: &Wanted<'_>) -> ConfigError {
 fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
     ConfigError {
         message: format!(
-            "could not fetch {}: `{}` failed\n{}",
+            "could not fetch {}: `{}` failed",
             wanted.what(),
-            failed.command,
-            failed.output
+            failed.command
         ),
         location: None,
         help: Some("check the URL, and that git can reach it".to_owned()),
+        // git's output on the lines that follow (`dependencies.md`), each
+        // a line of its own, as a message's text is one line.
+        quoted: failed
+            .output
+            .trim_end()
+            .lines()
+            .map(str::to_owned)
+            .collect(),
     }
 }
 
@@ -720,12 +741,40 @@ fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
         help: Some(
             "make the cuno home writable, or set CUNO_HOME to a directory that is".to_owned(),
         ),
+        quoted: Vec::new(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed git command is one line naming it, and git's output comes
+    /// on the lines after it (`dependencies.md`), each a line of its own.
+    ///
+    /// Mutation: put git's output back in the message; this test fails.
+    #[test]
+    fn a_git_failure_quotes_git_on_lines_of_their_own() {
+        let wanted = Wanted {
+            name: "x",
+            url: "file:///nowhere",
+        };
+        let error = failed(
+            &wanted,
+            GitFailure {
+                command: "git fetch".into(),
+                output: "fatal: not a repository\nfatal: could not read\n".into(),
+            },
+        );
+        assert_eq!(
+            error.to_string(),
+            "could not fetch `x` from file:///nowhere: `git fetch` failed"
+        );
+        assert_eq!(
+            cuno_core::CunoError::detail(&error),
+            ["fatal: not a repository", "fatal: could not read"]
+        );
+    }
 
     /// A commit or a SHA-256 recorded in another case is the same id; a
     /// URL is not.

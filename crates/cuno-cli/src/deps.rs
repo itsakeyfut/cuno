@@ -136,6 +136,7 @@ fn read(file: &Path) -> Result<String, ConfigError> {
         message: format!("cannot read {}: {e}", file.display()),
         location: None,
         help: None,
+        quoted: Vec::new(),
     })
 }
 
@@ -146,6 +147,7 @@ fn write(file: &Path, text: &str) -> Result<(), ConfigError> {
         message: format!("cannot write {}: {e}", file.display()),
         location: None,
         help: None,
+        quoted: Vec::new(),
     };
     let mut beside = file.as_os_str().to_owned();
     beside.push(".tmp");
@@ -198,7 +200,7 @@ fn print_resolved(resolved: &Resolved, warnings: bool, shell: &mut Shell) {
     }
     if warnings {
         for warning in &resolved.warnings {
-            shell.warning(warning);
+            shell.warning_lines(&warning.message, warning.detail());
         }
     }
 }
@@ -252,6 +254,7 @@ pub(crate) fn add(
                 message: format!("{option} {}", refusal.said_of(value)),
                 location: None,
                 help: None,
+                quoted: Vec::new(),
             }));
         }
     }
@@ -262,6 +265,7 @@ pub(crate) fn add(
             message: format!("--version \"{text}\" is not a version requirement: {e}"),
             location: None,
             help: None,
+            quoted: Vec::new(),
         }));
     }
     let path = match &added.path {
@@ -304,6 +308,7 @@ pub(crate) fn add(
                 ),
                 location: None,
                 help: Some("give --git, --url or --path".to_owned()),
+                quoted: Vec::new(),
             }));
         }
     };
@@ -448,6 +453,7 @@ pub(crate) fn update(
                 ),
                 location: None,
                 help: Some("cuno tree shows the dependencies".to_owned()),
+                quoted: Vec::new(),
             }));
         }
     };

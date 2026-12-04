@@ -206,6 +206,7 @@ fn home_dir(env: &Env) -> Result<PathBuf, ConfigError> {
         message: e.to_string(),
         location: None,
         help: e.help(),
+        quoted: Vec::new(),
     })
 }
 
@@ -292,6 +293,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             help: Some(
                 "write an absolute path, or a path relative to the current directory".to_owned(),
             ),
+            quoted: Vec::new(),
         };
         if dir.as_os_str().is_empty() {
             return Err(invalid("which is empty".to_owned()));
@@ -321,6 +323,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 message: format!("{source} is empty"),
                 location: Some(dir.location),
                 help: Some("write the output directory, such as \"target\"".to_owned()),
+                quoted: Vec::new(),
             });
         }
         let resolved = plain_output_dir(&dir.path, &source, Some(&dir.location))?;
@@ -345,6 +348,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 help: Some(
                     "set it in the user-level config, CUNO_TARGET_DIR or --target-dir to put the output outside the project".to_owned(),
                 ),
+                quoted: Vec::new(),
             });
         }
         layers.push((resolved, source));
@@ -427,6 +431,7 @@ fn plain_output_dir(
         ),
         location: location.cloned(),
         help: Some(r"write the output directory without \\?\".to_owned()),
+        quoted: Vec::new(),
     })
 }
 
@@ -454,6 +459,7 @@ fn check_output_dir(
         help: Some(
             "choose a directory inside the project, such as `target`; `cuno clean` deletes the output directory".to_owned(),
         ),
+        quoted: Vec::new(),
     })
 }
 
@@ -1035,7 +1041,11 @@ mod tests {
             .map(|w| w.message.split('`').nth(1).unwrap())
             .collect();
         assert_eq!(keys, ["package.a", "b", "c"]);
-        assert!(warnings[1].to_string().contains(".cuno"), "{}", warnings[1]);
+        assert!(
+            warnings[1].lines().contains(".cuno"),
+            "{}",
+            warnings[1].lines()
+        );
     }
 
     /// Mutation: invent a home when none can be found; this test fails.

@@ -31,10 +31,7 @@ impl Problems<'_> {
     }
 
     fn report(&mut self, error: &dyn CunoError) {
-        self.shell.error(error);
-        if let Some(help) = error.help() {
-            self.shell.help(help);
-        }
+        self.shell.report(error);
         self.count += 1;
     }
 }
@@ -121,7 +118,9 @@ pub fn doctor(
                 format!("{} {version} (not selected)", kind.name())
             }
             Availability::NotFound => format!("{} not found", kind.name()),
-            Availability::Unusable(error) => format!("{} not usable: {error}", kind.name()),
+            Availability::Unusable(error) => {
+                format!("{} not usable: {}", kind.name(), error.summary())
+            }
             // The user's own setting is wrong: a problem even for a
             // compiler not in use (commands.md, "`cuno doctor`").
             Availability::ConfiguredUnusable(error) => {

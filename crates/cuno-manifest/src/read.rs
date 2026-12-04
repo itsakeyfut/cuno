@@ -91,6 +91,7 @@ impl<'a> Doc<'a> {
             message,
             location: Some(self.locate(path)),
             help,
+            quoted: Vec::new(),
         }
     }
 
@@ -179,6 +180,7 @@ fn toml_error(text: &str, file: &Path, error: &toml::de::Error) -> ConfigError {
             error.span().map_or(0, |span| span.start),
         )),
         help: None,
+        quoted: Vec::new(),
     }
 }
 
@@ -231,7 +233,7 @@ mod tests {
         assert_eq!(line("bin"), 4);
         assert_eq!(line("nothing.here"), 1);
         assert_eq!(
-            doc.unknown("build.wanings").to_string(),
+            doc.unknown("build.wanings").lines(),
             "unknown key `build.wanings` in Cuno.toml, ignored\n --> Cuno.toml:2:1"
         );
     }
