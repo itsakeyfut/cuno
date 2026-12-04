@@ -101,9 +101,9 @@ pub fn shown(file: &str, root: &Path, case: NameCase) -> String {
 /// The names to run, in the order first registered: every test of
 /// `registrations` (or, for an executable made from `tests_file`, a file
 /// under `tests/`, those placed under `root`'s `tests_dir`, the name the
-/// build gives that directory) whose name contains `filter`. A file under
-/// `tests/` placing none, before the filter, is an error (`testing.md`,
-/// "Output").
+/// build gives that directory) whose name contains `filter`. A
+/// `tests_file` that registers no test itself, before the filter, is an
+/// error, whatever its helpers register (`testing.md`, "Output").
 pub fn tests_to_run(
     registrations: &[Registration],
     tests_file: Option<&Path>,
@@ -157,8 +157,13 @@ pub fn tests_to_run(
             tests_file.is_none() || Place::of(Path::new(&r.file), case).within(&tests_place)
         })
         .collect();
+    // The file itself must register a test: a helper under `tests/` that
+    // registers one is linked into every such executable, and would hide a
+    // file that registers none (one written for another framework).
     if let Some(file) = tests_file
-        && placed.is_empty()
+        && !registrations
+            .iter()
+            .any(|r| Place::of(Path::new(&r.file), case).same(&Place::of(file, case)))
     {
         return Err(ListError::NoTest {
             file: shown(&file.to_string_lossy(), root, case),
@@ -323,11 +328,12 @@ mod tests {
             tests_to_run(&list, None, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["adds", "in source", "helper"]
         );
-        // The directory is the one the build names, not `tests` by itself.
+        // The directory is the one the build names, not `tests` by itself
+        // (here `src`, so the executable's own file is one under it).
         assert_eq!(
             tests_to_run(
                 &list,
-                Some(Path::new("C:/p/src/x.cpp")),
+                Some(Path::new("C:/p/src/calc.cpp")),
                 None,
                 Path::new(ROOT),
                 "src",
@@ -343,7 +349,8 @@ mod tests {
     /// the sources' executable with none (`testing.md`, "Output").
     ///
     /// Mutation: count after the filter, check the sources' executable too,
-    /// or let it pass; this test fails.
+    /// count a helper's test as the file's own, compare the file as spelled,
+    /// show it without the host's case, or let it pass; this test fails.
     #[test]
     fn a_tests_file_with_no_test_is_refused() {
         let root = Path::new(ROOT);
@@ -366,6 +373,23 @@ mod tests {
                     .contains("tests for another framework are not run")
             );
         }
+        // A helper's test does not stand in for the file's own.
+        let helper_only = [registration("h", "C:/p/tests/common/h.cpp", 1, false)];
+        assert!(matches!(
+            tests_to_run(&helper_only, Some(file), None, root, "tests", CASE),
+            Err(ListError::NoTest { .. })
+        ));
+        // Spelled in another case on a case-insensitive host, it is the same
+        // file, and shown relative to the root.
+        let spelled = Path::new("C:/P/Tests/Calc_Test.cpp");
+        assert_eq!(
+            tests_to_run(&helper_only, Some(spelled), None, root, "tests", CASE).unwrap_err(),
+            ListError::NoTest {
+                file: "Tests/Calc_Test.cpp".to_owned()
+            }
+        );
+        let own = [registration("adds", "C:/p/Tests/calc_test.cpp", 3, false)];
+        assert!(tests_to_run(&own, Some(file), None, root, "tests", CASE).is_ok());
         let placed = [registration("adds", "C:/p/tests/calc_test.cpp", 3, false)];
         assert_eq!(
             tests_to_run(

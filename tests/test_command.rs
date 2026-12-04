@@ -180,35 +180,38 @@ fn the_filter_and_nocapture() {
 
 /// A file under `tests/` that registers no test with cuno, as one written
 /// for another framework does, fails the run with its name instead of
-/// passing having run nothing; the other executables still run
-/// (`testing.md`, "Output").
+/// passing having run nothing, on every compiler; the other executables
+/// still run (`testing.md`, "Output").
 ///
 /// Mutation: drop the check; this test fails.
 #[test]
 fn a_tests_file_with_no_test_fails() {
-    let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
-        return;
-    };
-    let p = project("").file(
-        "tests/calc_test.cpp",
-        "// Written for another framework: nothing registers with cuno.\n\
-         int add(int a, int b);\n\
-         static int registered = add(1, 1);\n",
-    );
-    let run = p.cuno(&["test", "--compiler", name]);
-    assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
-    let err = run.stderr.replace("\r\n", "\n");
-    for line in [
-        "error: `tests/calc_test.cpp` registers no test with cuno\n",
-        "help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet\n",
-        "test add works ... ok\n",
-        "test from tests ... ok\n",
-    ] {
-        assert!(err.contains(line), "{name}: {line:?}\n{err}");
+    for (name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        // Stands in for a GoogleTest file: it uses the package, so it
+        // links, and registers nothing with cuno.
+        let p = project("").file(
+            "tests/calc_test.cpp",
+            "int add(int a, int b);\n
+             static int registered = add(1, 1);\n",
+        );
+        let run = p.cuno(&["test", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
+        let err = run.stderr.replace("\r\n", "\n");
+        for line in [
+            "error: `tests/calc_test.cpp` registers no test with cuno\n",
+            "help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet\n",
+            "test add works ... ok\n",
+            "test from tests ... ok\n",
+        ] {
+            assert!(err.contains(line), "{name}: {line:?}\n{err}");
+        }
+        // Filtered to nothing, the file is still refused.
+        let filtered = p.cuno(&["test", "--compiler", name, "works"]);
+        assert_eq!(filtered.code, Some(1), "{name}:\n{}", filtered.stderr);
     }
-    // Filtered to nothing, the file is still refused.
-    let filtered = p.cuno(&["test", "--compiler", name, "works"]);
-    assert_eq!(filtered.code, Some(1), "{name}:\n{}", filtered.stderr);
 }
 
 /// A test build that does not compile exits 1 and runs nothing, as a
