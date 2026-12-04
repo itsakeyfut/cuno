@@ -38,11 +38,18 @@ while IFS= read -r file; do
     # meets grep's `line:text`.
     while IFS= read -r hit; do
         line="${hit%%:*}"
-        value="$(printf '%s' "${hit#*:}" | sed -E "s/.*uses[\"']?[[:space:]]*:[[:space:]]*//")"
-        action="$(printf '%s' "$value" | sed -E "s/^[\"']//; s/[\"']?[[:space:]]*([,}#].*)?$//; s/[\"'].*$//")"
+        # The comment dropped first, then the value after the first `uses`
+        # on the line: a pinned value written in a comment, or a later
+        # key, must not stand in for the one that is used.
+        text="$(printf '%s' "${hit#*:}" | sed -E 's/[[:space:]]#.*$//')"
+        value="${text#*uses}"
+        value="$(printf '%s' "$value" | sed -E "s/^[\"']?[[:space:]]*:[[:space:]]*//")"
+        action="$(printf '%s' "$value" | sed -E "s/^[\"']//; s/[\"']?[[:space:]]*([,}].*)?$//; s/[\"'].*$//")"
         ok=0
         case "$action" in
             '') ;;
+            # Under .github/actions, with no `..` to climb out of it.
+            *..*) ;;
             ./*) [ -d "$root/${action#./}" ] && case "${action#./}" in .github/actions/*) ok=1 ;; esac ;;
             docker://*) printf '%s' "$action" | grep -Eq '@sha256:[0-9a-f]{64}$' && ok=1 ;;
             *) printf '%s' "$action" | grep -Eq '@[0-9a-f]{40}$' && ok=1 ;;
