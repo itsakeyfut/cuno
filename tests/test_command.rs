@@ -170,7 +170,7 @@ fn the_filter_and_nocapture() {
         assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
         let err = run.stderr.replace("\r\n", "\n");
         assert!(
-            err.contains("running 1 tests\ntest add works ... ok\nfrom add works\n"),
+            err.contains("running 1 test\ntest add works ... ok\nfrom add works\n"),
             "{name}:\n{err}"
         );
         assert!(err.contains("running 0 tests\n"), "{name}:\n{err}");
