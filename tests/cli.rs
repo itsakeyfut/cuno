@@ -295,6 +295,39 @@ fn a_value_named_in_an_error_cannot_rewrite_the_terminal() {
     assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
 }
 
+/// An argument clap quotes in a usage error cannot reorder the error or add
+/// a line to it: its bidirectional controls and line separators are shown
+/// escaped, and clap's own color stays when cuno colors (`commands.md`,
+/// "Format").
+///
+/// Mutation: write clap's rendered error as it is, or drop its color; this
+/// test fails.
+#[test]
+fn an_argument_clap_quotes_is_escaped() {
+    let p = Project::new();
+    let plain = p.cuno(&["--color", "never", "bu\u{2028}il\u{202e}d"]);
+    assert_eq!(plain.code, Some(2), "{}", plain.stderr);
+    assert!(
+        plain.stderr.contains("'bu\\u{2028}il\\u{202e}d'"),
+        "{}",
+        plain.stderr
+    );
+    assert!(!plain.stderr.contains('\u{2028}'), "{:?}", plain.stderr);
+    // Without color, clap drops an escape sequence from what it quotes.
+    let dropped = p.cuno(&["--color", "never", "q\x1b]0;t\x07z"]);
+    assert!(dropped.stderr.contains("'qz'"), "{:?}", dropped.stderr);
+    assert!(!dropped.stderr.contains('\x1b'), "{:?}", dropped.stderr);
+    let colored = p.cuno(&["--color", "always", "bu\u{2028}il\u{202e}d"]);
+    assert_eq!(colored.code, Some(2), "{}", colored.stderr);
+    assert!(colored.stderr.contains('\x1b'), "{:?}", colored.stderr);
+    assert!(
+        colored.stderr.contains("bu\\u{2028}il\\u{202e}d"),
+        "{:?}",
+        colored.stderr
+    );
+    assert!(!colored.stderr.contains('\u{202e}'), "{:?}", colored.stderr);
+}
+
 /// A `Cuno.toml` value cuno names in an error cannot reorder how the error
 /// reads: a bidirectional override is shown escaped (`commands.md`,
 /// "Format").

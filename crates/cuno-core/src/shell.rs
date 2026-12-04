@@ -169,6 +169,14 @@ impl Shell {
         self.paint(style, text)
     }
 
+    /// cuno's own `text` that holds a value cuno did not write, such as a
+    /// path in a question, written with that value escaped as a message's
+    /// are, with no label and no newline added (`docs/en/specs/commands.md`,
+    /// "Format").
+    pub fn text(&mut self, text: &str) {
+        self.raw(escaped_text(text).as_bytes());
+    }
+
     /// `bytes` written as they are, nothing escaped: for text cuno wrote
     /// itself, and for the output of a program the user asked cuno to run
     /// (`cuno test`, `cuno run`), which can reach the terminal directly
@@ -356,16 +364,38 @@ const HIDDEN: [char; 29] = [
 /// every one of [`HIDDEN`], written as `\xNN` below U+0080 and `\u{NN}`
 /// above (`docs/en/specs/commands.md`, "Format").
 fn escaped_text(text: &str) -> Cow<'_, str> {
+    escaped_message(text, false)
+}
+
+/// `text` escaped as cuno's messages are, for text that cuno did not color
+/// itself but that may hold color it allows, such as clap's usage errors:
+/// when `color`, a color sequence (the ones a tool's output may keep) is
+/// kept and every other one escaped
+/// (`docs/en/specs/commands.md`, "Format").
+pub fn escaped_message(text: &str, color: bool) -> Cow<'_, str> {
     let plain = |c: char| (!c.is_control() && !HIDDEN.contains(&c)) || c == '\n' || c == '\t';
     if text.chars().all(plain) {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let kept = if c == '\x1b' && color {
+            color_sequence(&text.as_bytes()[at..])
+        } else {
+            0
+        };
+        if kept > 0 {
+            // A color sequence is ASCII, so it ends on a character.
+            out.push_str(&text[at..at + kept]);
+            while chars.peek().is_some_and(|&(next, _)| next < at + kept) {
+                chars.next();
+            }
+            continue;
+        }
         match c {
             c if plain(c) => out.push(c),
-            '\r' if chars.peek() == Some(&'\n') => out.push(c),
+            '\r' if chars.peek().map(|&(_, c)| c) == Some('\n') => out.push(c),
             c if (c as u32) < 0x80 => out.push_str(&format!("\\x{:02x}", c as u32)),
             c => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
         }
@@ -654,6 +684,41 @@ main.cpp(1): note
         sh.warning(kept);
         sh.tool_output("a\u{202e}b\n".as_bytes(), false);
         assert_eq!(out.text(), format!("warning: {kept}\na\u{202e}b\n"));
+    }
+
+    /// Text cuno did not color itself, such as clap's usage errors, keeps a
+    /// color sequence only when `color`; any other sequence, every other
+    /// control character and the hidden characters are escaped either way.
+    ///
+    /// Mutation: keep color with `color` false, keep a sequence that is not
+    /// color, or leave U+202E as it is; this test fails.
+    #[test]
+    fn a_message_keeps_only_its_color() {
+        let text = "\x1b[1;31merror:\x1b[0m '\x1b[1;33ma\u{202e}b\x1b[0m' \x1b]0;t\x07\r\n";
+        assert_eq!(
+            escaped_message(text, true),
+            "\x1b[1;31merror:\x1b[0m '\x1b[1;33ma\\u{202e}b\x1b[0m' \\x1b]0;t\\x07\r\n"
+        );
+        assert_eq!(
+            escaped_message(text, false),
+            "\\x1b[1;31merror:\\x1b[0m '\\x1b[1;33ma\\u{202e}b\\x1b[0m' \\x1b]0;t\\x07\r\n"
+        );
+        // A hidden sequence (concealed text) is not color.
+        assert_eq!(escaped_message("\x1b[8mx", true), "\\x1b[8mx");
+    }
+
+    /// cuno's own text written through `text` has its values escaped, with
+    /// no label and no newline added.
+    ///
+    /// Mutation: write it with `raw`; this test fails.
+    #[test]
+    fn text_is_written_escaped_as_it_is() {
+        let (mut sh, out) = shell(Some(ColorChoice::Always), &[], false);
+        sh.text("This removes:\n  C:\\a\u{202e}b\nContinue? [y/N] ");
+        assert_eq!(
+            out.text(),
+            "This removes:\n  C:\\a\\u{202e}b\nContinue? [y/N] "
+        );
     }
 
     /// A tool's output goes through the shell escaped, its color kept only

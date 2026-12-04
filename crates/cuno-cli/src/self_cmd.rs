@@ -140,7 +140,9 @@ fn uninstall_with(
             question += &format!("  {} from PATH\n", bin.display());
         }
         question += "Continue? [y/N] ";
-        shell.raw(question.as_bytes());
+        // The paths come from `CUNO_HOME` and the executable's place:
+        // escaped, so the question cannot read otherwise than it is.
+        shell.text(&question);
         let mut answer = String::new();
         // An unreadable answer is no answer: nothing is removed.
         let _ = input.stdin.read_line(&mut answer);
@@ -464,6 +466,43 @@ mod tests {
             };
             (code, out.text())
         }
+    }
+
+    /// The question shows the home it would remove with its value escaped,
+    /// so a `CUNO_HOME` holding a bidirectional override cannot make it read
+    /// as another path (`docs/en/specs/commands.md`, "Format").
+    ///
+    /// Mutation: write the question with `raw`; this test fails.
+    #[test]
+    fn the_question_shows_the_home_escaped() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("ho\u{202e}me");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("config.toml"), "").unwrap();
+        let env = Env::from_pairs(
+            [
+                ("CUNO_HOME".into(), home.clone().into_os_string()),
+                (
+                    "USERPROFILE".into(),
+                    dir.path().join("user").into_os_string(),
+                ),
+                (
+                    "CARGO_HOME".into(),
+                    dir.path().join("cargo").into_os_string(),
+                ),
+            ],
+            NameCase::Insensitive,
+        );
+        let s = Setup {
+            exe: dir.path().join(r"tools\cuno.exe"),
+            dir,
+            env,
+        };
+        let (code, out) = s.run(false, "n\n", true);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("ho\\u{202e}me"), "{out}");
+        assert!(!out.contains('\u{202e}'), "{out:?}");
+        assert!(home.exists());
     }
 
     /// Without `-y`, nothing is removed until the answer is yes; with no
