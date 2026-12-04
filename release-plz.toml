@@ -14,5 +14,6 @@ publish_timeout = "10m"
 # which holds no credential; publishing does not build them again, so no
 # build script of cuno's crates or their dependencies runs while the
 # publishing token is held (docs/en/specs/distribution.md, "Release
-# process"). How release-plz itself is installed is a separate matter.
+# process"). release-plz itself is not built there either: the workflow
+# runs its official release binary, checked against a SHA-256.
 publish_no_verify = true
