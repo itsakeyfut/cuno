@@ -619,6 +619,17 @@ main.cpp(1): note
     /// escape U+200D or U+200C; this test fails.
     #[test]
     fn a_bidi_control_in_a_message_is_shown_escaped() {
+        // The spec's list, written out on its own.
+        let spec: Vec<u32> = [0x061c, 0x200b, 0x200e, 0x200f, 0xfeff]
+            .into_iter()
+            .chain(0x202a..=0x202e)
+            .chain(0x2066..=0x2069)
+            .collect();
+        let mut hidden: Vec<u32> = HIDDEN.iter().map(|&c| c as u32).collect();
+        hidden.sort();
+        let mut spec_sorted = spec.clone();
+        spec_sorted.sort();
+        assert_eq!(hidden, spec_sorted);
         for c in HIDDEN {
             let (mut sh, out) = shell(Some(ColorChoice::Never), &[], false);
             sh.error(format!("unknown `a{c}b`"));
