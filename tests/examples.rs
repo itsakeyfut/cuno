@@ -229,6 +229,15 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
         assert_eq!(run.code, Some(0), "{}: {}", at(command), run.stderr);
     }
     assert_compiled_with(project.path(), compiler, &at("build"));
+    // A committed Cuno.lock is what cuno writes: the build left it as the
+    // example has it (`docs/en/specs/dependencies.md`, "`Cuno.lock`").
+    if let Ok(committed) = std::fs::read(example.join("Cuno.lock")) {
+        assert!(
+            std::fs::read(project.path().join("Cuno.lock")).ok() == Some(committed),
+            "{}: the build rewrote Cuno.lock",
+            at("build")
+        );
+    }
     if let Some(want) = &tests {
         let run = project.cuno(&["-q", "test", "--compiler", name]);
         let err = run.stderr.replace("\r\n", "\n");
