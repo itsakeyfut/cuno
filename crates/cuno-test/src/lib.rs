@@ -237,7 +237,7 @@ fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
 fn exit_code(code: Option<i32>) -> String {
     match code {
         None => "no exit code".to_owned(),
-        Some(c) if c < 0 => match cuno_core::program::crash_name(c) {
+        Some(c) if c < 0 => match cuno_core::program::exit_code_name(c) {
             Some(name) => format!("exit code 0x{:08X}, {name}", c as u32),
             None => format!("exit code 0x{:08X}", c as u32),
         },

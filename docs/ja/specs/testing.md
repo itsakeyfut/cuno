@@ -199,7 +199,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - cuno が色を付けるとき（[commands.md](commands.md#全コマンドで使えるもの) の `--color` と、その順位）、各テストの行の結果の語に色を付ける: `ok` は緑、`FAILED` は赤、`skipped` は黄（理由は色なし）。`test result:` の行の結果の語も同じ色にする。テストの名前と、テスト実行ファイルが出力したものには色を付けない。
   - 理由: 多くのテストの中から失敗を目で探せるように。色はほかの cuno の表示（`error` は赤、`warning` は黄、`Compiling` などは緑）と同じ太字の色。
 - 各テストの行は、終わった順に出す（並列に実行するため、名前の順とは限らない）。スキップしたテストは、理由があれば `test slow path ... skipped (理由)` と示す。
-- 失敗の詳細は `failures:` の下に、テストごとに `---- 名前 ----` の後、失敗した確認（`ファイル:行: メッセージ`。ファイルはプロジェクトのルートからの相対パス）、`info` の補足、捕まえた標準出力・標準エラー出力の順に出す。結果のファイルを書かずに終わったテストは、終了コードを `the test ended without reporting a result (exit code 3)` のように示す。Windows でクラッシュを表す終了コード（`0xC0000005` など、負の値になるもの）は 16 進で示す。[commands.md](commands.md#cuno-run) の表にあるものは、続けて名前を示す（`the test ended without reporting a result (exit code 0xC0000005, access violation)`）。表にないものはコードだけを示す。
+- 失敗の詳細は `failures:` の下に、テストごとに `---- 名前 ----` の後、失敗した確認（`ファイル:行: メッセージ`。ファイルはプロジェクトのルートからの相対パス）、`info` の補足、捕まえた標準出力・標準エラー出力の順に出す。結果のファイルを書かずに終わったテストは、終了コードを `the test ended without reporting a result (exit code 3)` のように示す。Windows でクラッシュを表す終了コード（`0xC0000005` など、負の値になるもの）は 16 進で示す。[commands.md](commands.md#cuno-run) の表にあるものは、続けて名前を示す（`the test ended without reporting a result (exit code 0xC0000005, access violation)`）。表にないものはコードだけを示す。`--list` が 0 以外で終わったときの終了コードも同じ。
 - `--nocapture` では、各テストの出力を、そのテストの行の直後にまとめて出す。並列に実行していても、2 つのテストの出力が混ざることはない。
 - 一覧を取れないテスト実行ファイル（起動できない、`--list` が 0 以外で終わる、同じ名前のテストが別の位置にある、1 つの翻訳単位が同じ位置から同じ名前を 2 回以上登録した、ヘッダ内のマクロ API のテスト）は、`error:` で示し、そのテスト実行ファイルのテストは実行しない。
 

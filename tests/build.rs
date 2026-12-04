@@ -608,9 +608,9 @@ fn run_shows_the_executable_relative_and_nothing_when_quiet() {
         .assert(0, "", "");
 }
 
-/// A program that crashes is said to have, with its code's name, and its
+/// A program that crashes is reported with its exit code's name, and its
 /// code is still `cuno run`'s; one that exits with a code cuno does not
-/// name, `3` here, is not.
+/// name, `3` here, is not reported.
 ///
 /// Mutation: say it for every code that is not 0, or for none; or return
 /// another code after a crash; this test fails.
@@ -627,9 +627,9 @@ fn run_names_a_crash_and_passes_its_code_on() {
          return *p;\n}\n",
     );
     project.cuno(&["-q", "run", "--compiler", name]).assert(
-        -1_073_741_819,
+        0xC000_0005_u32 as i32,
         "",
-        "error: `target\\debug\\app.exe` crashed with exit code 0xC0000005, access violation\n",
+        "error: `target\\debug\\app.exe` ended with exit code 0xC0000005, access violation\n",
     );
     project
         .cuno(&["-q", "run", "--compiler", name, "--", "x"])

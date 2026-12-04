@@ -231,13 +231,13 @@ pub fn build(
                 reason: e.to_string(),
             }) as Box<dyn CunoError>
         })?;
-    // A crash cuno names is said; the code is returned all the same
-    // (commands.md, "`cuno run`").
+    // An exit code cuno names, a crash or a DLL that failed to load, is
+    // said; the code is returned all the same (commands.md, "`cuno run`").
     if let Some(code) = status.code()
-        && let Some(name) = cuno_core::program::crash_name(code)
+        && let Some(name) = cuno_core::program::exit_code_name(code)
     {
         shell.error(format!(
-            "`{}` crashed with exit code 0x{:08X}, {name}",
+            "`{}` ended with exit code 0x{:08X}, {name}",
             shown.display(),
             code as u32
         ));
