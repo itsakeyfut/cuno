@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/testing.md @ blob 05c36ffba3908370fdd1e0b2d7760e94eab0135b -->
+<!-- translated-from: docs/ja/specs/testing.md @ blob a8e1a44c72d189752bb730f2cdabc67b177507da -->
 
 # Testing
 
@@ -198,6 +198,8 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 - Everything goes to standard error (like `Compiling` and the other status lines). Standard output is kept free for future output meant to be read by programs.
 - For each test executable, the output is, in order: the `Running` line, `running <n> tests`, each test's line, the failure details, and the `test result:` line.
+- When cuno colors its output (`--color` and its precedence in [commands.md](commands.md#available-for-all-commands)), the verdict word of each test's line is colored: `ok` green, `FAILED` red, `skipped` yellow (the reason uncolored). The verdict word of the `test result:` line gets the same color. A test's name and what the test executable printed are not colored.
+  - Reason: so a failure can be found by eye among many tests. The colors are the same bold colors as cuno's other output (`error` red, `warning` yellow, `Compiling` and the like green).
 - Each test's line is printed in the order the tests finish (tests run in parallel, so this is not necessarily name order). A skipped test with a reason is shown as `test slow path ... skipped (reason)`.
 - The failure details go under `failures:`, per test: `---- name ----`, then the failed checks (`file:line: message`, with the file as a path relative to the project root), then the `info` notes, then the captured standard output and standard error. A test that ended without writing the result file shows its exit code, as in `the test ended without reporting a result (exit code 3)`. On Windows, exit codes that mean a crash (such as `0xC0000005`, the ones that come out negative) are shown in hexadecimal.
 - With `--nocapture`, each test's output is printed all together right after that test's line. Even when tests run in parallel, the output of two tests is never mixed.

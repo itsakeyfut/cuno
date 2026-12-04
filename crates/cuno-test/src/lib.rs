@@ -16,7 +16,7 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use cuno_core::scratch::Scratch;
-use cuno_core::{Env, NameCase, Shell};
+use cuno_core::{Env, NameCase, Shell, Style};
 
 use crate::record::{Ending, Report};
 
@@ -336,11 +336,16 @@ fn run_executable(
         drop(sender);
         // Printed here alone, one test at a time, so outputs never mix.
         for outcome in receiver {
+            // The verdict word alone is colored (`testing.md`, "Output").
             let status = match &outcome.verdict {
-                Verdict::Passed => "ok".to_owned(),
-                Verdict::Skipped(reason) if reason.is_empty() => "skipped".to_owned(),
-                Verdict::Skipped(reason) => format!("skipped ({reason})"),
-                Verdict::Failed => "FAILED".to_owned(),
+                Verdict::Passed => shell.styled(Style::Good, "ok"),
+                Verdict::Skipped(reason) if reason.is_empty() => {
+                    shell.styled(Style::Note, "skipped")
+                }
+                Verdict::Skipped(reason) => {
+                    format!("{} ({reason})", shell.styled(Style::Note, "skipped"))
+                }
+                Verdict::Failed => shell.styled(Style::Bad, "FAILED"),
             };
             shell.raw(format!("test {} ... {status}\n", outcome.name).as_bytes());
             if r.nocapture {
@@ -378,7 +383,11 @@ fn run_executable(
             }
         }
     }
-    let verdict = if failed == 0 { "ok" } else { "FAILED" };
+    let verdict = if failed == 0 {
+        shell.styled(Style::Good, "ok")
+    } else {
+        shell.styled(Style::Bad, "FAILED")
+    };
     shell.raw(
         format!(
             "\ntest result: {verdict}. {passed} passed; {failed} failed; {skipped} skipped; finished in {:.2}s\n",
@@ -604,7 +613,7 @@ mod tests {
         filter: Option<&str>,
     ) -> (Summary, String) {
         let scratch = tempfile::tempdir().unwrap();
-        run_in(fake, exes, jobs, nocapture, filter, scratch.path())
+        run_in(fake, exes, jobs, nocapture, filter, scratch.path(), None)
     }
 
     /// [`run_with`] in the scratch directory `scratch`.
@@ -615,10 +624,11 @@ mod tests {
         nocapture: bool,
         filter: Option<&str>,
         scratch: &Path,
+        color: Option<cuno_core::ColorChoice>,
     ) -> (Summary, String) {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let out = Captured::default();
-        let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);
+        let mut shell = Shell::new(Box::new(out.clone()), color, &env, false);
         let summary = run(
             &TestRun {
                 executables: exes,
@@ -655,6 +665,93 @@ mod tests {
             path: PathBuf::from(path),
             integration: false,
         }
+    }
+
+    /// With color, each verdict word takes its color, in the test lines and
+    /// the result line, and nothing else does: not a test's name, not a
+    /// skip's reason. Without, no escape is written at all.
+    ///
+    /// Mutation: color a name, a reason or the `failures:` header; drop the
+    /// color from `FAILED`, or from either result line; give a skip with no
+    /// reason another color; or color without color; this test fails.
+    #[test]
+    fn only_the_verdicts_are_colored() {
+        let mut fake = Fake::default();
+        fake.lists.insert(
+            PathBuf::from("C:/p/target/app.exe"),
+            Ok(listing(&["adds", "fails", "skips", "skips bare"])),
+        );
+        fake.tests.insert("adds".into(), passing());
+        fake.tests.insert(
+            "skips bare".into(),
+            Script {
+                records: Some("skip\t\n"),
+                code: Some(0),
+                ..Script::default()
+            },
+        );
+        fake.tests.insert(
+            "fails".into(),
+            Script {
+                records: Some("done\n"),
+                code: Some(1),
+                ..Script::default()
+            },
+        );
+        fake.tests.insert(
+            "skips".into(),
+            Script {
+                records: Some("skip\tslow\n"),
+                code: Some(0),
+                ..Script::default()
+            },
+        );
+        let exes = [exe("C:/p/target/app.exe")];
+        let scratch = tempfile::tempdir().unwrap();
+        let (_, colored) = run_in(
+            &fake,
+            &exes,
+            1,
+            false,
+            None,
+            scratch.path(),
+            Some(cuno_core::ColorChoice::Always),
+        );
+        for line in [
+            "test adds ... \x1b[1;32mok\x1b[0m",
+            "test fails ... \x1b[1;31mFAILED\x1b[0m",
+            "test skips ... \x1b[1;33mskipped\x1b[0m (slow)",
+            "test skips bare ... \x1b[1;33mskipped\x1b[0m",
+            "test result: \x1b[1;31mFAILED\x1b[0m. 1 passed; 1 failed; 2 skipped; finished in T",
+        ] {
+            assert!(
+                colored.lines().any(|l| l == line),
+                "{line:?} in {colored:?}"
+            );
+        }
+        // Nothing else is colored but the `Running` status: six words,
+        // each opened and reset.
+        assert_eq!(colored.matches('\x1b').count(), 12, "{colored:?}");
+        let (_, plain) = run_with(&fake, &exes, 1, false, None);
+        assert!(!plain.contains('\x1b'), "{plain:?}");
+        // A run where all passed: its result line is green.
+        let mut passed = Fake::default();
+        passed
+            .lists
+            .insert(PathBuf::from("C:/p/target/app.exe"), Ok(listing(&["adds"])));
+        passed.tests.insert("adds".into(), passing());
+        let scratch = tempfile::tempdir().unwrap();
+        let (_, green) = run_in(
+            &passed,
+            &exes,
+            1,
+            false,
+            None,
+            scratch.path(),
+            Some(cuno_core::ColorChoice::Always),
+        );
+        let line = "test result: \x1b[1;32mok\x1b[0m. 1 passed; 0 failed; 0 skipped; finished in T";
+        assert!(green.lines().any(|l| l == line), "{green:?}");
     }
 
     /// The report reads as `testing.md`, "Output", shows: the `Running`
@@ -1087,6 +1184,7 @@ mod tests {
             false,
             None,
             scratch.path(),
+            None,
         );
         assert_eq!(first.passed, 1);
         // Results left where a shared scratch directory would hold them.
@@ -1106,6 +1204,7 @@ mod tests {
             false,
             None,
             scratch.path(),
+            None,
         );
         assert_eq!(second.failed, 1, "{text}");
         let left: Vec<_> = std::fs::read_dir(scratch.path())

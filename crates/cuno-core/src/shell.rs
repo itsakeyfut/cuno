@@ -157,6 +157,18 @@ impl Shell {
         self.write(format_args!("{verb} {message}"));
     }
 
+    /// `text` in `style`'s color when this shell colors, else as it is:
+    /// for a word in a line cuno writes itself, such as a test's verdict
+    /// (`docs/en/specs/testing.md`, "Output").
+    pub fn styled(&self, style: Style, text: &str) -> String {
+        let style = match style {
+            Style::Good => BOLD_GREEN,
+            Style::Bad => BOLD_RED,
+            Style::Note => BOLD_YELLOW,
+        };
+        self.paint(style, text)
+    }
+
     /// `bytes` written as they are, nothing escaped: for text cuno wrote
     /// itself, and for the output of a program the user asked cuno to run
     /// (`cuno test`, `cuno run`), which can reach the terminal directly
@@ -200,6 +212,18 @@ impl Shell {
             text.to_owned()
         }
     }
+}
+
+/// The colors a word of cuno's own output takes ([`Shell::styled`]), the
+/// ones its labels use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Green, as the status words: something went well.
+    Good,
+    /// Red, as `error`: something failed.
+    Bad,
+    /// Yellow, as `warning`: something to notice.
+    Note,
 }
 
 /// `bytes`, another program's output, with every C0 control character and
@@ -431,6 +455,26 @@ warning: unused key
 main.cpp(1): note
 "
         );
+    }
+
+    /// A styled word takes its style's bold color when the shell colors,
+    /// and is the bare word when it does not.
+    ///
+    /// Mutation: color with color off, or give two styles one color; this
+    /// test fails.
+    #[test]
+    fn a_styled_word_is_colored_only_when_the_shell_colors() {
+        let (on, _) = shell(Some(ColorChoice::Always), &[], false);
+        let (off, _) = shell(Some(ColorChoice::Never), &[], false);
+        assert_eq!(on.styled(Style::Good, "ok"), "\x1b[1;32mok\x1b[0m");
+        assert_eq!(on.styled(Style::Bad, "FAILED"), "\x1b[1;31mFAILED\x1b[0m");
+        assert_eq!(
+            on.styled(Style::Note, "skipped"),
+            "\x1b[1;33mskipped\x1b[0m"
+        );
+        for style in [Style::Good, Style::Bad, Style::Note] {
+            assert_eq!(off.styled(style, "word"), "word");
+        }
     }
 
     /// Mutation: change a label in `error`, `warning`, `help` or `status`,
