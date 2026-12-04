@@ -992,7 +992,28 @@ mod tests {
             }),
         };
         assert_eq!(quoting.detail(), ["fatal error: x", "note: y"]);
-        assert_eq!(quoting.helps(), quoting.error.helps());
+        #[derive(Debug)]
+        struct TwoHelps;
+        impl std::fmt::Display for TwoHelps {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("two")
+            }
+        }
+        impl std::error::Error for TwoHelps {}
+        impl CunoError for TwoHelps {
+            fn exit_class(&self) -> cuno_core::ExitClass {
+                cuno_core::ExitClass::Setup
+            }
+            fn helps(&self) -> Vec<String> {
+                vec!["first".into(), "second".into()]
+            }
+        }
+        let helping = InDependency {
+            name: "dep".to_owned(),
+            manifest: PathBuf::from("dep/Cuno.toml"),
+            error: boxed(TwoHelps),
+        };
+        assert_eq!(helping.helps(), ["first", "second"]);
         assert!(
             stl[0]
                 .settings
