@@ -191,10 +191,13 @@ pub fn lint(
         ));
     }
     for (source, why) in &linted.failed {
-        shell.error(format!(
-            "could not lint `{}`: {why}",
-            relative(root, source)
-        ));
+        // clang-tidy's own output after the first line comes on lines of
+        // its own (`commands.md`, "Format").
+        shell.quoting(
+            false,
+            format!("could not lint `{}`", relative(root, source)),
+            why,
+        );
     }
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });

@@ -167,6 +167,7 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
             ),
             location: None,
             help: Some("update cuno with cuno self update".to_owned()),
+            quoted: Vec::new(),
         });
     }
     if raw.version != 1 {
@@ -277,6 +278,7 @@ fn unreadable(file: &Path, cwd: &Path, why: &str) -> ConfigError {
         message: format!("cannot read {}: {why}", shown_path(file, cwd).display()),
         location: None,
         help: Some(format!("remove {LOCKFILE} to have it written again")),
+        quoted: Vec::new(),
     }
 }
 

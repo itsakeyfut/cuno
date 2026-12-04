@@ -749,6 +749,7 @@ pub fn load_manifest(project: &Project, cwd: &Path) -> Result<Loaded<Manifest>, 
         message: format!("cannot read {}: {e}", path.display()),
         location: None,
         help: None,
+        quoted: Vec::new(),
     })?;
     parse_manifest(&text, &shown_path(&path, cwd), &project.root)
 }
@@ -1430,6 +1431,7 @@ impl Check<'_> {
                 message: format!("{} has no `[package]` table", self.doc.file.display()),
                 location: Some(self.doc.locate("package")),
                 help: Some("add `[package]` with `name` and `version`".to_owned()),
+                quoted: Vec::new(),
             });
         };
         let (lang, c_std, cxx_std) = self.standards(&raw)?;
@@ -1543,6 +1545,7 @@ impl Check<'_> {
                 message: e.to_string(),
                 location: Some(self.doc.locate(&path)),
                 help: e.help(),
+                quoted: Vec::new(),
             })?);
         }
         Ok(constraints)
@@ -3249,7 +3252,7 @@ indent-width = 2
                     .message
                     .contains(&format!("platform.windows.build.{name}")),
                 "{}",
-                loaded.warnings[0]
+                loaded.warnings[0].lines()
             );
             assert!(loaded.value.compiler_flags.is_empty());
         }

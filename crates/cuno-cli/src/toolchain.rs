@@ -50,7 +50,7 @@ impl Detail {
     }
 
     fn unusable(error: &ToolchainError) -> Detail {
-        Detail::Unavailable(format!("not usable: {error}"))
+        Detail::Unavailable(format!("not usable: {}", error.summary()))
     }
 
     fn not_found() -> Detail {
@@ -244,13 +244,7 @@ pub fn default(
     let detected = ready::detect(Some(settings), env, host, &runner, kind.found_by_running());
     let found = detected.found(settings.msvc_path());
     if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
-        shell.warning(&error);
-        for line in error.detail() {
-            shell.detail(line);
-        }
-        for help in error.helps() {
-            shell.help(help);
-        }
+        shell.report_warning(&error);
     }
     Ok(0)
 }

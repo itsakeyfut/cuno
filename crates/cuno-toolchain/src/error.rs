@@ -254,6 +254,26 @@ const GCC: &str = crate::compiler::CompilerKind::Gcc.name();
 /// How to install the GCC cuno uses: MSYS2's UCRT64 environment.
 const MSYS2_GCC: &str = "https://www.msys2.org/, then `pacman -S mingw-w64-ucrt-x86_64-gcc`";
 
+impl ToolchainError {
+    /// The error on one line, for a place that has one line to give it (a
+    /// row of `cuno toolchain list`, `cuno doctor`'s `Info` line): the
+    /// message and the first line it quotes, with a count of the rest.
+    pub fn summary(&self) -> String {
+        let detail = self.detail();
+        match detail.split_first() {
+            None => self.to_string(),
+            Some((first, [])) => format!("{self} {first}"),
+            Some((first, rest)) => {
+                let more = match rest.len() {
+                    1 => "1 more line".to_owned(),
+                    n => format!("{n} more lines"),
+                };
+                format!("{self} {first} (and {more})")
+            }
+        }
+    }
+}
+
 impl CunoError for ToolchainError {
     fn exit_class(&self) -> ExitClass {
         ExitClass::Setup
@@ -703,6 +723,29 @@ mod tests {
         assert_eq!(
             failed(&numbered(25)),
             format!("{line}:\n{}\n(and 5 more lines)", numbered(20).trim_end())
+        );
+    }
+
+    /// Where an error has one line (a row of `cuno toolchain list`), its
+    /// summary keeps the reason it quotes: the first line, and a count of
+    /// the rest.
+    ///
+    /// Mutation: give the bare message; this test fails.
+    #[test]
+    fn a_summary_keeps_the_reason() {
+        let failed = |output: &str| {
+            ToolchainError::ProbeFailed {
+                compiler: "clang",
+                output: output.to_owned(),
+            }
+            .summary()
+        };
+        let line = "could not tell whether clang works with the MSVC standard library";
+        assert_eq!(failed(""), line);
+        assert_eq!(failed("fatal error: x"), format!("{line}: fatal error: x"));
+        assert_eq!(
+            failed("fatal error: x\nnote: y\nnote: z"),
+            format!("{line}: fatal error: x (and 2 more lines)")
         );
     }
 

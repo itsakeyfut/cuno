@@ -38,7 +38,7 @@ impl fmt::Display for FormatError {
             f,
             "could not format {}: {}",
             self.file.display(),
-            self.reason
+            self.reason.trim().lines().next().unwrap_or_default()
         )
     }
 }
@@ -48,6 +48,17 @@ impl std::error::Error for FormatError {}
 impl CunoError for FormatError {
     fn exit_class(&self) -> ExitClass {
         ExitClass::Failure
+    }
+
+    /// The rest of what clang-format said, past the first line the message
+    /// holds (`docs/en/specs/commands.md`, "Format").
+    fn detail(&self) -> Vec<String> {
+        self.reason
+            .trim()
+            .lines()
+            .skip(1)
+            .map(str::to_owned)
+            .collect()
     }
 }
 
@@ -64,7 +75,7 @@ impl fmt::Display for StyleRefused {
         write!(
             f,
             "clang-format refuses the configuration from [fmt] in Cuno.toml: {}",
-            self.reason
+            self.reason.trim().lines().next().unwrap_or_default()
         )
     }
 }
@@ -78,6 +89,18 @@ impl CunoError for StyleRefused {
 
     fn help(&self) -> Option<String> {
         Some("correct [fmt.clang-format] in Cuno.toml".to_owned())
+    }
+
+    /// The rest of what clang-format said, past the first line the message
+    /// holds: a message's text is one line (`docs/en/specs/commands.md`,
+    /// "Format").
+    fn detail(&self) -> Vec<String> {
+        self.reason
+            .trim()
+            .lines()
+            .skip(1)
+            .map(str::to_owned)
+            .collect()
     }
 }
 
@@ -344,6 +367,34 @@ fn flow(value: &toml::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// clang-format's reason, when it is more than one line, keeps its
+    /// first line in the message and the rest on lines of their own, for
+    /// a refused style and a file it could not format alike.
+    ///
+    /// Mutation: put the whole reason in the message, or drop the rest;
+    /// this test fails.
+    #[test]
+    fn a_long_reason_is_split_into_lines() {
+        let reason = "a.c:1:1: error: boom\nint x\n^\n".to_owned();
+        let refused = StyleRefused {
+            reason: reason.clone(),
+        };
+        assert_eq!(
+            refused.to_string(),
+            "clang-format refuses the configuration from [fmt] in Cuno.toml: a.c:1:1: error: boom"
+        );
+        assert_eq!(refused.detail(), ["int x", "^"]);
+        let failed = FormatError {
+            file: "a.c".into(),
+            reason,
+        };
+        assert_eq!(
+            failed.to_string(),
+            "could not format a.c: a.c:1:1: error: boom"
+        );
+        assert_eq!(failed.detail(), ["int x", "^"]);
+    }
 
     fn fmt(extra: &str) -> Fmt {
         let toml = format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{extra}");

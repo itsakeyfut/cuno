@@ -177,6 +177,7 @@ pub fn identify(
             ),
             location: None,
             help: Some("a dependency must be a package".to_owned()),
+            quoted: Vec::new(),
         });
     }
     let manifest = load_manifest(&Project { root: dir }, options.cwd)?.value;
@@ -343,6 +344,7 @@ pub fn write_lockfile(root: &Path, lock: &Lock, cwd: &Path) -> Result<(), Config
         message: format!("cannot write {}: {e}", shown_path(&file, cwd).display()),
         location: None,
         help: None,
+        quoted: Vec::new(),
     })
 }
 
@@ -383,6 +385,7 @@ fn needs_update(why: &str) -> ConfigError {
         message: format!("{LOCKFILE} needs to be updated ({why}), but --locked was given"),
         location: None,
         help: Some("run the command without --locked to update it".to_owned()),
+        quoted: Vec::new(),
     }
 }
 
@@ -942,6 +945,7 @@ fn error(location: Option<&Location>, message: String, help: impl Into<String>) 
         message,
         location: location.cloned(),
         help: Some(help.into()),
+        quoted: Vec::new(),
     }
 }
 

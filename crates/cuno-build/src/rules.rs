@@ -361,5 +361,6 @@ fn rule_error(rule: &Rule, message: String, help: &str) -> BuildError {
         message,
         location: Some(rule.location.clone()),
         help: Some(help.to_owned()),
+        quoted: Vec::new(),
     }))
 }

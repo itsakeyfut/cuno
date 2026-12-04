@@ -91,6 +91,7 @@ pub fn wrong_case(file: &Path) -> ConfigError {
         ),
         location: None,
         help: Some(format!("rename it to {MANIFEST}")),
+        quoted: Vec::new(),
     }
 }
 
@@ -155,6 +156,7 @@ pub fn resolve_path(value: &Path, base: &Path) -> Result<PathBuf, ConfigError> {
             help: Some(
                 "write an absolute path, or a path relative to the file it is in".to_owned(),
             ),
+            quoted: Vec::new(),
         });
     }
     Ok(base.join(value))

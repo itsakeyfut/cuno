@@ -149,6 +149,7 @@ fn dependency_rules<'p>(
                 message,
                 location: Some(rule.location.clone()),
                 help: Some(help),
+                quoted: Vec::new(),
             })));
         }
         let gen_dir = layout.gen_dir(name);

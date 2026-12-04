@@ -504,7 +504,7 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
                 Ok(output) if output.status.success() => write(".gitignore", GITIGNORE)?,
                 Ok(output) => {
                     let said = String::from_utf8_lossy(&output.stderr);
-                    shell.warning(format!("git init failed: {}", said.trim()));
+                    shell.quoting(true, "git init failed", &said);
                 }
                 Err(_) => {
                     shell.warning("git was not found; the package is not under version control")
@@ -911,7 +911,7 @@ version = \"0.1.0\"
                 Ok(output) if output.status.success() => true,
                 Ok(output) => {
                     let said = String::from_utf8_lossy(&output.stderr);
-                    shell.warning(format!("git init failed: {}", said.trim()));
+                    shell.quoting(true, "git init failed", &said);
                     false
                 }
                 Err(_) => {

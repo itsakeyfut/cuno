@@ -133,6 +133,7 @@ pub fn load_config(path: &Path, shown: &Path, base: &Path) -> Result<Loaded<Conf
             message: format!("cannot read {}: {e}", path.display()),
             location: None,
             help: None,
+            quoted: Vec::new(),
         }),
     }
 }
@@ -149,6 +150,7 @@ pub fn write_user_compiler(path: &Path, name: &str) -> Result<(), ConfigError> {
         message,
         location: None,
         help: None,
+        quoted: Vec::new(),
     };
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,

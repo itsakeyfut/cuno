@@ -91,6 +91,7 @@ impl<'a> Doc<'a> {
             message,
             location: Some(self.locate(path)),
             help,
+            quoted: Vec::new(),
         }
     }
 
@@ -179,6 +180,7 @@ fn toml_error(text: &str, file: &Path, error: &toml::de::Error) -> ConfigError {
             error.span().map_or(0, |span| span.start),
         )),
         help: None,
+        quoted: Vec::new(),
     }
 }
 

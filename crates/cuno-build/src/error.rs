@@ -266,6 +266,13 @@ impl CunoError for BuildError {
         }
     }
 
+    fn helps(&self) -> Vec<String> {
+        match self {
+            BuildError::Rule(error) => error.helps(),
+            _ => self.help().into_iter().collect(),
+        }
+    }
+
     fn help(&self) -> Option<String> {
         match self {
             BuildError::Rule(error) => error.help.clone(),

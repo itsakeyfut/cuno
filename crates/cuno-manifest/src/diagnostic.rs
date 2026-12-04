@@ -90,11 +90,8 @@ impl ConfigWarning {
     }
 }
 
-impl fmt::Display for ConfigWarning {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
+// No `Display`: a warning is shown as its message and its `detail` lines
+// (`Shell::warning_lines`), never as one string that would lose the place.
 
 /// A configuration cuno cannot use: a setup problem, exit code 3.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +102,10 @@ pub struct ConfigError {
     pub location: Option<Location>,
     /// How to fix it, when there is more to say than the message.
     pub help: Option<String>,
+    /// A tool's output given as the reason (git's, when a fetch fails),
+    /// shown on lines of its own after the place: a message's text is one
+    /// line (`docs/en/specs/commands.md`, "Format").
+    pub quoted: Vec<String>,
 }
 
 impl fmt::Display for ConfigError {
@@ -125,7 +126,9 @@ impl CunoError for ConfigError {
     }
 
     fn detail(&self) -> Vec<String> {
-        located(&self.location)
+        let mut lines = located(&self.location);
+        lines.extend(self.quoted.iter().cloned());
+        lines
     }
 }
 
@@ -165,7 +168,7 @@ mod tests {
             location: Some(Location::at(file, text, 8)),
         };
         assert_eq!(
-            warning.to_string(),
+            warning.message,
             "unknown key `build.wanings` in Cuno.toml, ignored"
         );
         assert_eq!(warning.detail(), [" --> Cuno.toml:2:1"]);
@@ -173,6 +176,7 @@ mod tests {
             message: "cannot read Cuno.toml".into(),
             location: None,
             help: Some("check it".into()),
+            quoted: Vec::new(),
         };
         assert_eq!(error.to_string(), "cannot read Cuno.toml");
         assert_eq!(error.help().as_deref(), Some("check it"));
@@ -186,6 +190,7 @@ mod tests {
             message: String::new(),
             location: None,
             help: None,
+            quoted: Vec::new(),
         };
         assert_eq!(error.exit_class(), ExitClass::Setup);
     }
