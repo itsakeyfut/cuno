@@ -706,7 +706,9 @@ pub(crate) fn with_dependencies(
             shell.warning_lines(&warning.message, warning.detail());
         }
         // For each dependency's `Compiling` line, as `cuno tree` shows it
-        // (commands.md, "`cuno build` / `cuno check`"); the project's own has none.
+        // (commands.md, "`cuno build` / `cuno check`"). The lock's root
+        // entry shows as empty and is left out: the project's line names its
+        // compiler instead.
         settings.dependency_sources = resolved
             .lock
             .packages

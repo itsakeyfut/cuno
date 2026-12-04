@@ -167,8 +167,11 @@ pub struct Settings {
     /// `[term] verbose` of the configuration files.
     pub verbose: bool,
     /// Each dependency's source as `cuno tree` shows it, by name: empty
-    /// until `cuno-deps` resolves the dependencies, and for a project with
-    /// none (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+    /// until the dependencies are resolved, and for a project with none
+    /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`"). Kept
+    /// here, beside [`Settings::project`] that resolving also fills, so the
+    /// build is handed it as a value: `cuno-build` may not depend on
+    /// `cuno-deps` (`docs/en/specs/architecture.md`).
     pub dependency_sources: BTreeMap<String, String>,
 }
 

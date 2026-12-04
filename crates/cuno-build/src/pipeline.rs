@@ -286,14 +286,8 @@ pub fn run_rules(
         },
     );
     result.map_err(|failed| BuildError::Failed {
-        package: failed
-            .0
-            .first()
-            .and_then(|&i| owners.iter().rev().find(|(start, _)| *start <= i))
-            .map_or_else(
-                || package.manifest.package.name.clone(),
-                |(_, name)| name.clone(),
-            ),
+        package: owner_of(&owners, failed.0.first().copied())
+            .map_or_else(|| package.manifest.package.name.clone(), str::to_owned),
         link: false,
     })
 }
@@ -460,9 +454,23 @@ pub struct Request<'a> {
     pub toolchain: Toolchain<'a>,
     /// What runs the steps.
     pub spawner: &'a dyn Spawner,
-    /// Each dependency's source as `cuno tree` shows it, by name, for its
-    /// `Compiling` line (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+    /// Each dependency's source as `cuno tree` shows it, by its package
+    /// name, for its `Compiling` line; the project itself has no entry
+    /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
     pub sources: &'a std::collections::BTreeMap<String, String>,
+}
+
+/// The package step `index` belongs to: `owners` holds where each
+/// package's steps start in the graph, in the order they were planned, so
+/// the last start at or before the step is its package. `None` with no
+/// step.
+fn owner_of(owners: &[(usize, String)], index: Option<usize>) -> Option<&str> {
+    let index = index?;
+    owners
+        .iter()
+        .rev()
+        .find(|(start, _)| *start <= index)
+        .map(|(_, name)| name.as_str())
 }
 
 /// What a build made that its command goes on to use.
@@ -1084,6 +1092,10 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         tool.selected.kind.name(),
         tool.selected.version
     );
+    // Names are unique in a resolved graph (dependencies.md), so a
+    // dependency is found, and its source looked up, by name; every owner
+    // but the project is one of `dependencies_in_build_order`, so its
+    // version is always there.
     let dependency_line = |name: &str| {
         let version = request
             .package
@@ -1097,12 +1109,15 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             None => format!("{name} v{version}"),
         }
     };
+    // The step's index in the graph: `exec` hands back one of
+    // `graph.steps`, so its address finds it.
+    let index_of = |step: &Step| graph.steps.iter().position(|s| std::ptr::eq(s, step));
     let mut announced = std::collections::BTreeSet::new();
-    let mut first_status = true;
     let mut dated_ahead = std::collections::BTreeSet::new();
     // What up-to-date steps printed last time, each with whether cuno
-    // asked its compiler for color.
-    let mut replayed: Vec<(bool, Vec<u8>)> = Vec::new();
+    // asked its compiler for color, held under its package until that
+    // package's line is printed, so it reads as the package's own.
+    let mut held: Vec<(String, bool, Vec<u8>)> = Vec::new();
     let result = exec::execute(
         &graph,
         tool.env,
@@ -1112,25 +1127,20 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         Some(&records),
         &mut |event| match event {
             Event::Started(step) => {
-                // The package the step belongs to, by where it is in the
-                // graph: the step is one of `graph.steps`.
-                let owner = graph
-                    .steps
-                    .iter()
-                    .position(|s| std::ptr::eq(s, step))
-                    .and_then(|i| owners.iter().rev().find(|(start, _)| *start <= i))
-                    .map_or(package, |(_, name)| name);
-                if announced.insert(owner.clone()) {
+                let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
+                if announced.insert(owner.to_owned()) {
                     let line = if owner == package {
                         own_line.clone()
                     } else {
                         dependency_line(owner)
                     };
                     shell.status(verb, line);
-                    if std::mem::take(&mut first_status) {
-                        for (asked, saved) in replayed.drain(..) {
-                            shell.tool_output(&saved, asked);
-                        }
+                    let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut held)
+                        .into_iter()
+                        .partition(|(o, ..)| o == owner);
+                    held = others;
+                    for (_, asked, saved) in mine {
+                        shell.tool_output(&saved, asked);
                     }
                 }
                 if shell.verbose() {
@@ -1144,15 +1154,16 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 shell.tool_output(&output.stdout, asked);
                 shell.tool_output(&output.stderr, asked);
             }
-            // Held until the status line, which comes before the first
-            // step that runs, so it shows where a step that ran would
-            // (commands.md, "Format").
+            // Under its package's line, as a step of it that ran would
+            // show it (commands.md, "Format"): now if the line is out,
+            // else held until it is.
             Event::Replayed(step, saved) => {
                 let asked = !step.color.is_empty();
-                if first_status {
-                    replayed.push((asked, saved.to_vec()));
-                } else {
+                let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
+                if announced.contains(owner) {
                     shell.tool_output(saved, asked);
+                } else {
+                    held.push((owner.to_owned(), asked, saved.to_vec()));
                 }
             }
             // Once a file per build, though every step that reads it is
@@ -1171,16 +1182,16 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             }
         },
     );
-    // A build that ran nothing shows them before its Finished line.
-    for (asked, saved) in replayed {
+    // A package that ran nothing shows what it printed before the Finished
+    // line, with no line of its own.
+    for (_, asked, saved) in held {
         shell.tool_output(&saved, asked);
     }
     if let Err(failed) = result {
         let first = failed.0.first().copied();
         // The package of the step that failed, a dependency's included.
-        let failed_package = first
-            .and_then(|i| owners.iter().rev().find(|(start, _)| *start <= i))
-            .map_or_else(|| package.clone(), |(_, name)| name.clone());
+        let failed_package =
+            owner_of(&owners, first).map_or_else(|| package.clone(), str::to_owned);
         let link = first
             .as_ref()
             // A match, so a new kind has to say whether its failure is a

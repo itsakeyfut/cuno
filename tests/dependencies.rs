@@ -204,22 +204,15 @@ fn together(name: &str, compiler: Compiler) {
     }
 }
 
-/// The errors and warnings of a graph reach the user from each command that
-/// resolves it: a dependency that is not there (exit code 3, from `build`,
-/// `lint` and `doctor`), one that refuses the compiler selected (exit code
-/// 3), one that does not compile (named), and one whose setting the root
-/// overrides (a warning).
-///
-/// Mutation: swallow a resolution error, resolve none for `lint` or
-/// `doctor`, print no warning, check no dependency's `[toolchain.version]`,
-/// or name the root for a dependency's failed compile; this test fails.
 /// Each package gets its own `Compiling` line before its first step, a
 /// dependency's naming its source as `cuno tree` does, dependencies first;
-/// a package with nothing to run gets none (commands.md, "`cuno build` /
-/// `cuno check`").
+/// a package with nothing to run gets none, and what an up-to-date step of
+/// a package printed last time comes under that package's line
+/// (commands.md, "`cuno build` / `cuno check`").
 ///
 /// Mutation: print only the project's line, give an up-to-date
-/// dependency a line, or drop a dependency's source; this test fails.
+/// dependency a line, drop a dependency's source, or print a replayed
+/// warning as soon as any package's line is out; this test fails.
 #[test]
 fn each_compiled_package_has_its_own_line() {
     let Some((name, _)) = COMPILERS
@@ -227,6 +220,13 @@ fn each_compiled_package_has_its_own_line() {
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
+    };
+    // `app` warns of a variable it does not use, every compile.
+    let main = |n: u32| {
+        format!(
+            "#include <lib/lib.h>\nint main(void) {{ int unused; return twice({n}) - {}; }}\n",
+            2 * n
+        )
     };
     let p = Project::new()
         .file(
@@ -240,10 +240,8 @@ fn each_compiled_package_has_its_own_line() {
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
              [dependencies]\nlib = { path = \"../lib\" }\n",
         )
-        .file(
-            "app/src/main.c",
-            "#include <lib/lib.h>\nint main(void) { return twice(0); }\n",
-        );
+        .file("app/src/main.c", &main(0));
+    // The `Compiling` lines, and `warning` where the warning is.
     let build = |p: &Project| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
         cmd.args(["build", "--compiler", name])
@@ -252,32 +250,60 @@ fn each_compiled_package_has_its_own_line() {
         assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
         run.stderr
             .lines()
-            .filter(|l| l.trim_start().starts_with("Compiling"))
-            .map(|l| l.trim_start().to_owned())
+            .filter_map(|l| {
+                let l = l.trim_start();
+                if l.starts_with("Compiling") {
+                    Some(l.split(" (").next().unwrap_or(l).to_owned())
+                } else if l.contains("warning") && l.contains("unused") {
+                    Some("warning".to_owned())
+                } else {
+                    None
+                }
+            })
             .collect::<Vec<_>>()
     };
     let first = build(&p);
-    assert_eq!(first.len(), 2, "{name}: {first:?}");
-    assert_eq!(first[0], "Compiling lib v0.2.0 (path ../lib)", "{name}");
-    assert!(
-        first[1].starts_with("Compiling app v0.1.0 ("),
-        "{name}: {first:?}"
+    assert_eq!(
+        first,
+        ["Compiling lib v0.2.0", "Compiling app v0.1.0", "warning"],
+        "{name}"
     );
-    // Nothing changed: no package has a step to run.
-    assert_eq!(build(&p), Vec::<String>::new(), "{name}");
+    // Nothing changed: no package has a step to run, and the warning is
+    // shown again with no line.
+    assert_eq!(build(&p), ["warning"], "{name}");
     // Only the project's source changed: only its line.
-    let p = p.file(
-        "app/src/main.c",
-        "#include <lib/lib.h>\nint main(void) { return twice(1) - 2; }\n",
+    let p = p.file("app/src/main.c", &main(1));
+    assert_eq!(build(&p), ["Compiling app v0.1.0", "warning"], "{name}");
+    // Only the library changed: `app` only relinks, and its compile's
+    // warning, shown again, comes under its own line.
+    let p = p.file("lib/src/lib.c", "int twice(int x) { return x + x; }\n");
+    assert_eq!(
+        build(&p),
+        ["Compiling lib v0.2.0", "Compiling app v0.1.0", "warning"],
+        "{name}"
     );
-    let only_app = build(&p);
-    assert_eq!(only_app.len(), 1, "{name}: {only_app:?}");
+    // The source as `cuno tree` shows it.
+    let p = p.file("lib/src/lib.c", "int twice(int x) { return x * 2; }\n");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["build", "--compiler", name])
+        .current_dir(p.path().join("app"));
+    let run = p.run_command_with(cmd, &[]);
     assert!(
-        only_app[0].starts_with("Compiling app v0.1.0 ("),
-        "{name}: {only_app:?}"
+        run.stderr.contains("Compiling lib v0.2.0 (path ../lib)\n"),
+        "{name}: {}",
+        run.stderr
     );
 }
 
+/// The errors and warnings of a graph reach the user from each command that
+/// resolves it: a dependency that is not there (exit code 3, from `build`,
+/// `lint` and `doctor`), one that refuses the compiler selected (exit code
+/// 3), one that does not compile (named), and one whose setting the root
+/// overrides (a warning).
+///
+/// Mutation: swallow a resolution error, resolve none for `lint` or
+/// `doctor`, print no warning, check no dependency's `[toolchain.version]`,
+/// or name the root for a dependency's failed compile; this test fails.
 #[test]
 fn a_graph_s_problems_reach_the_user() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
