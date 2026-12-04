@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob a122d114edb1515aec307739b352732bd596da92 -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob ecdb14eb0a93480d907197e5c1334a90c29c8b32 -->
 
 # Distribution and Operation of cuno Itself
 
@@ -18,6 +18,8 @@
   - The release attaches `cuno-<version>-x86_64-pc-windows-msvc.zip` (with `cuno.exe`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level) and `cuno-<version>-x86_64-pc-windows-msvc.zip.sha256`, which holds its SHA-256.
   - The binary is not code-signed. Windows SmartScreen may show a warning the first time it is run.
     - Reason: signing requires obtaining and managing a certificate, which would become a prerequisite for every release. It will be reconsidered when supporting winget and similar channels.
+  - The zip, its `.sha256` and `install.ps1` carry GitHub's build provenance attestation. `gh attestation verify cuno-<version>-x86_64-pc-windows-msvc.zip -R itsakeyfut/cuno --signer-workflow itsakeyfut/cuno/.github/workflows/release.yml` confirms it was made by this repository's release workflow (without `--signer-workflow`, an attestation from any workflow of this repository passes). `install.ps1` does not check it (so that `gh` is not required).
+    - Reason: the `.sha256` is served from the same place as the zip, so whoever can rewrite the one can rewrite the other. The attestation is recorded by GitHub, and checked apart from what is served.
   - A final release also publishes all crates to crates.io (installable with `cargo install --locked cuno`). Release candidates are not published to crates.io ([Release process](#release-process)).
 - Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
 - For Rust users: `cargo install --locked cuno`. `--locked` installs with the dependency versions cuno was tested with (the `Cargo.lock` included in the published package). Without it, cargo picks the newest compatible versions at install time, which may be untested or include a malicious update.
@@ -124,7 +126,7 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
 - Tags starting with `v` that are not of the form `v<x.y.z>` or `v<x.y.z>-rc.<n>` are not counted as released versions. A tag of that form with a part longer than nine digits, though, makes the run fail without publishing anything, so that no released version is overlooked.
 - A final release is made the latest release only when it is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
   - Reason: the one-liner installs the latest release, so if a patch version of an older release line became the latest, new installs would get the older release line. Unless told otherwise, GitHub makes a newly created release the latest.
-- Publishing to crates.io does not run dependencies' build scripts or procedural macros while holding the publishing credentials. The build is checked first, in a separate job that holds no credentials.
+- Publishing to crates.io does not run the build scripts or procedural macros of cuno's crates and their dependencies while holding the publishing credentials. The build is checked first, in a separate job that holds no credentials. How the publishing tool (release-plz) itself is installed is a separate matter.
 - Publishing to crates.io is normally done by Trusted Publishing, holding no credential. Trusted Publishing cannot publish a crate's first version, though, so before a final release that includes a crate added since the previous final release, the owner puts a crates.io API token that can publish new crates in the `crates-io` environment's `CARGO_REGISTRY_TOKEN`, then runs it. After publishing, the new crates are set up for Trusted Publishing and the token is deleted.
   - Run without a token, the release fails at the new crate, since the crates are published in dependency order, leaving only the crates before it published. The owner then publishes the remaining crates by hand, in dependency order, from the same commit of the release branch, sets the new crates up for Trusted Publishing, and runs the workflow again to make the tag and the release.
     - Reason: a final release that adds a crate is rare, and every final release runs only after the owner approves it. A check in the workflow against a forgotten token would also stop a final release with no new crate whenever crates.io cannot be asked.

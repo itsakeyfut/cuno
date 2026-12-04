@@ -378,4 +378,53 @@ expect "an older line's final is published as not the latest" \
 d="$(fresh)"
 expect "an unknown kind stops the run before the tag is made" "exit 1" "$(publish "$d" nightly)"
 
+# check-pinned-actions.sh: the repository's own workflows, then one file of
+# a single `uses:` line each.
+pinned() {
+    local dir
+    dir="$(mktemp -d)"
+    printf 'jobs:\n  a:\n    steps:\n      - uses: %s\n' "$1" > "$dir/w.yml"
+    bash "$here/check-pinned-actions.sh" "$dir" > /dev/null 2>&1
+    echo "$?"
+    rm -rf "$dir"
+}
+bash "$here/check-pinned-actions.sh" > /dev/null 2>&1
+expect "every action this repository uses is pinned" "0" "$?"
+expect "an action pinned to a commit passes" "0" \
+    "$(pinned 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0')"
+expect "a local action passes" "0" "$(pinned './.github/actions/llvm')"
+expect "an action pinned to a tag fails" "1" "$(pinned 'actions/checkout@v7')"
+expect "an action pinned to a short commit fails" "1" "$(pinned 'actions/cache@55cc834')"
+expect "an action pinned to nothing fails" "1" "$(pinned 'actions/checkout')"
+expect "a quoted pin passes" "0" "$(pinned '"actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"')"
+expect "an image pinned by digest passes" "0" \
+    "$(pinned "docker://alpine@sha256:$(printf 'a%.0s' $(seq 64))")"
+expect "an image pinned by tag fails" "1" "$(pinned 'docker://alpine:3')"
+expect "a local action outside .github/actions fails" "1" "$(pinned './elsewhere')"
+# Forms of the key the first version of the check did not see.
+flow() {
+    local dir
+    dir="$(mktemp -d)"
+    printf 'jobs:\n  a:\n    steps:\n      %s\n' "$1" > "$dir/w.yml"
+    bash "$here/check-pinned-actions.sh" "$dir" > /dev/null 2>&1
+    echo "$?"
+    rm -rf "$dir"
+}
+expect "a tag in a flow mapping fails" "1" "$(flow '- { uses: actions/checkout@v7 }')"
+expect "a tag after another key in a flow mapping fails" "1" \
+    "$(flow '- {name: x, uses: actions/checkout@v7}')"
+expect "a tag under a quoted key fails" "1" "$(flow '- "uses": actions/checkout@v7')"
+expect "a pin written in a comment does not stand in for a tag" "1" \
+    "$(flow '- uses: actions/checkout@v7 # uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9')"
+expect "a local action climbing out of .github/actions fails" "1" \
+    "$(flow '- uses: ./.github/actions/../../x')"
+expect "a pin inside another value does not stand in for a tag" "1" \
+    "$(flow '- {name: "reuses: a@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", uses: actions/checkout@v7}')"
+empty="$(mktemp -d)"
+bash "$here/check-pinned-actions.sh" "$empty" > /dev/null 2>&1
+expect "a directory with no workflow fails" "1" "$?"
+bash "$here/check-pinned-actions.sh" "$empty/missing" > /dev/null 2>&1
+expect "a missing directory fails" "1" "$?"
+rm -rf "$empty"
+
 exit "$failed"
