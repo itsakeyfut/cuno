@@ -15,6 +15,8 @@
   - リリースごとに `v<バージョン>` のタグを付け、`CHANGELOG.md` のそのバージョンの節をリリースノートにする。
   - 添付するのは `cuno-<バージョン>-x86_64-pc-windows-msvc.zip`（`cuno.exe`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、その SHA-256 を書いた `cuno-<バージョン>-x86_64-pc-windows-msvc.zip.sha256`。
   - バイナリにコード署名はしない。初めて実行するときに Windows の SmartScreen が警告することがある。
+  - zip には、GitHub のビルドの出どころの証明（build provenance attestation）を付ける。`gh attestation verify cuno-<バージョン>-x86_64-pc-windows-msvc.zip -R itsakeyfut/cuno` で、このリポジトリのリリースのワークフローが作ったものかを確かめられる。`install.ps1` はこれを確かめない（`gh` を必須にしないため）。
+    - 理由: `.sha256` は zip と同じ場所から配るので、配布元が書き換えられると両方とも書き換えられる。証明は GitHub が記録するもので、配布物と別に確かめられる。
     - 理由: 証明書の取得と管理が要り、それがリリースの前提になる。winget などに対応するときにあらためて検討する。
   - 正式版のリリースでは、全クレートを crates.io にも公開する（`cargo install --locked cuno` で入る）。候補版は crates.io に出さない（[リリースの流れ](#リリースの流れ)）。
 - Windows: PowerShell のワンライナー（[下記](#powershell-のワンライナー)）。winget / Scoop は後で対応する。

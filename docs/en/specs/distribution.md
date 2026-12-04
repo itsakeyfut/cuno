@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob a122d114edb1515aec307739b352732bd596da92 -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 693828bcc797b17adf37bd8cae71e4ddee49e777 -->
 
 # Distribution and Operation of cuno Itself
 
@@ -17,6 +17,8 @@
   - Each release is tagged `v<version>`, and the section of `CHANGELOG.md` for that version becomes the release notes.
   - The release attaches `cuno-<version>-x86_64-pc-windows-msvc.zip` (with `cuno.exe`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level) and `cuno-<version>-x86_64-pc-windows-msvc.zip.sha256`, which holds its SHA-256.
   - The binary is not code-signed. Windows SmartScreen may show a warning the first time it is run.
+  - The zip carries GitHub's build provenance attestation. `gh attestation verify cuno-<version>-x86_64-pc-windows-msvc.zip -R itsakeyfut/cuno` confirms it was made by this repository's release workflow. `install.ps1` does not check it (so that `gh` is not required).
+    - Reason: the `.sha256` is served from the same place as the zip, so whoever can rewrite the one can rewrite the other. The attestation is recorded by GitHub, and checked apart from what is served.
     - Reason: signing requires obtaining and managing a certificate, which would become a prerequisite for every release. It will be reconsidered when supporting winget and similar channels.
   - A final release also publishes all crates to crates.io (installable with `cargo install --locked cuno`). Release candidates are not published to crates.io ([Release process](#release-process)).
 - Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
