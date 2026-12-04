@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 55e33cfdab8482bca73123bbaa426110880ac5c8 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob f43a0d0a001e7b131d927a575f151626cb011e34 -->
 
 # Commands
 
@@ -372,7 +372,7 @@ What it writes depends on what the directory holds.
     Finished `dev` profile [unoptimized + debuginfo] in 1.24s
 ```
 
-  - One `Compiling` line for each package, before its first step starts. Dependencies build first, so their lines come first.
+  - One `Compiling` line for each package, before its first step starts. The lines come in the order each package's first step starts. With `-j 1` steps start in build order, so a dependency's line comes first; in parallel, the project's compiles, which do not wait for a dependency, can start first and put its line first (the link waits for the dependency).
     - The project's package: its name and version, the compiler and its version.
     - A dependency: its name, version and source, written as `cuno tree` writes it (`(path ../mylib)` and the like).
     - A package that is up to date and runs nothing gets no line. When everything is up to date and nothing runs, only the `Finished` line is printed.
