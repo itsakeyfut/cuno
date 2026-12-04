@@ -603,8 +603,8 @@ fn an_msvc_c_test_build_needs_its_unit() {
 /// made with its `CUNO_TEST_UNIT` (testing.md, "Common rules").
 ///
 /// Mutation: mark a macro registration `modern`, leave `CUNO_TEST_UNIT` out
-/// of the MSVC name (a link error), or make that name `selectany` (one
-/// registration silently gone); this test fails.
+/// of the MSVC name (a link error), or leave it out and make the name
+/// `selectany` (one registration silently gone); this test fails.
 #[test]
 fn a_macro_test_in_a_header_is_listed_or_refused() {
     for compiler in COMPILERS {

@@ -258,8 +258,8 @@ fn each_test_executable_holds_its_own_tests() {
 ///
 /// Mutations, each failing this test: register under the line instead of
 /// the name; leave `CUNO_TEST_UNIT` out of the MSVC registration's name (a
-/// link error); make that name `selectany` (one of the two tests silently
-/// gone); give every source one `CUNO_TEST_UNIT`.
+/// link error), or leave it out and make the name `selectany` (one of the
+/// two tests silently gone); give every source one `CUNO_TEST_UNIT`.
 #[test]
 fn a_macro_test_is_named_by_a_string_in_every_file() {
     for (name, compiler) in COMPILERS {
