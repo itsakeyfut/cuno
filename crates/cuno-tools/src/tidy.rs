@@ -131,11 +131,29 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
 /// asked on its command line: `cuno lint` asks, and keeps the package's.
 pub fn clang_tidy_file(lint: &Lint) -> String {
     let config = clang_tidy_config(lint);
-    format!(
+    let mut text = format!(
         "{MARKER}\nChecks: '{}'\nWarningsAsErrors: '{}'\nHeaderFilterRegex: ''\nFormatStyle: file\n",
         config.checks.join(","),
         config.warnings_as_errors.join(","),
-    )
+    );
+    // Each check's options, in name order so the same `Cuno.toml` writes
+    // the same file; a value single-quoted, its `'` doubled, as YAML reads
+    // it (`docs/en/specs/dev-tools.md`, "check-options").
+    let options: Vec<_> = lint
+        .check_options
+        .iter()
+        .flat_map(|(check, options)| options.iter().map(move |(o, v)| (check, o, v)))
+        .collect();
+    if !options.is_empty() {
+        text.push_str("CheckOptions:\n");
+        for (check, option, value) in options {
+            text.push_str(&format!(
+                "  {check}.{option}: '{}'\n",
+                value.replace('\'', "''")
+            ));
+        }
+    }
+    text
 }
 
 /// Whether `config` turns any check on; clang-tidy refuses to run with
@@ -905,6 +923,35 @@ warn = [\"bugprone-easily-swappable-parameters\"]
         assert!(lines[1].starts_with("Checks: '-*,bugprone-*,"), "{text}");
         assert_eq!(lines[2], "WarningsAsErrors: 'bugprone-*'");
         assert_eq!(lines[3], "HeaderFilterRegex: ''");
+    }
+
+    /// `[lint.check-options]` reaches the file as `CheckOptions`, each
+    /// value as the text clang-tidy reads, quoted, a `'` in it doubled; with
+    /// none written there is no `CheckOptions` key.
+    ///
+    /// Mutation: leave the options out, or write a value unquoted or with
+    /// its `'` kept single; this test fails.
+    #[test]
+    fn check_options_reach_the_file() {
+        let text = clang_tidy_file(&lint(
+            "[lint.check-options.readability-identifier-naming]\n\
+             ClassCase = \"Camel'Case\"\n\
+             [lint.check-options.readability-function-size]\n\
+             LineThreshold = 80\n\
+             IgnoreMacros = true\n",
+        ));
+        let tail: Vec<&str> = text.lines().skip_while(|l| *l != "CheckOptions:").collect();
+        assert_eq!(
+            tail,
+            [
+                "CheckOptions:",
+                "  readability-function-size.IgnoreMacros: 'true'",
+                "  readability-function-size.LineThreshold: '80'",
+                "  readability-identifier-naming.ClassCase: 'Camel''Case'",
+            ],
+            "{text}"
+        );
+        assert!(!clang_tidy_file(&lint("")).contains("CheckOptions"));
     }
 
     /// A runner whose clang-tidy exports one fix, to `file`, and finds

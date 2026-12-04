@@ -88,6 +88,32 @@ fn warnings_pass_and_deny_fails() {
     }
 }
 
+/// A check's option in `[lint.check-options]` reaches clang-tidy: with
+/// `LineThreshold = 1`, `readability-function-size` reports `main`, and
+/// without it reports nothing (`docs/en/specs/dev-tools.md`,
+/// "check-options").
+///
+/// Mutation: leave `CheckOptions` out of the configuration written for
+/// clang-tidy; this test fails.
+#[test]
+fn a_check_option_reaches_clang_tidy() {
+    let Some(name) = compilers().into_iter().next() else {
+        return;
+    };
+    let lint = "preset = \"none\"\nwarn = [\"readability-function-size\"]\nexclude = [\"src/third_party/**\"]\n";
+    let finding = "[readability-function-size]";
+    let run = package(lint).cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    assert!(!run.stderr.contains(finding), "{name}: {}", run.stderr);
+
+    let project = package(&format!(
+        "{lint}\n[lint.check-options.readability-function-size]\nLineThreshold = 1\n"
+    ));
+    let run = project.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    assert!(run.stderr.contains(finding), "{name}: {}", run.stderr);
+}
+
 /// A source that does not compile is an error, exit 1.
 ///
 /// Mutation: drop clang-tidy's compile errors as noise; this test fails.

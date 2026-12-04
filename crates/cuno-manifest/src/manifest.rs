@@ -338,6 +338,20 @@ fn unreadable_by_clang_format(path: &str, table: &toml::Table) -> Option<(String
     None
 }
 
+/// `key` as one part of a dotted TOML path: bare when TOML reads it so,
+/// else quoted, so the location is found whatever the key holds.
+fn quoted_key(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    if bare {
+        key.to_owned()
+    } else {
+        format!("\"{}\"", key.replace('\\', r"\\").replace('"', r#"\""#))
+    }
+}
+
 /// [`unreadable_by_clang_format`] for one value.
 fn unreadable_value(path: &str, value: &toml::Value) -> Option<(String, String)> {
     match value {
@@ -396,6 +410,9 @@ pub struct Lint {
     pub deny: Vec<String>,
     /// `exclude`: patterns of files not to analyse.
     pub exclude: Vec<Glob>,
+    /// `check-options`: each check's options by name, each value the text
+    /// clang-tidy reads (`docs/en/specs/dev-tools.md`, "check-options").
+    pub check_options: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for Lint {
@@ -406,6 +423,7 @@ impl Default for Lint {
             warn: Vec::new(),
             deny: Vec::new(),
             exclude: Vec::new(),
+            check_options: BTreeMap::new(),
         }
     }
 }
@@ -611,6 +629,7 @@ struct RawLint {
     warn: Option<Vec<String>>,
     deny: Option<Vec<String>>,
     exclude: Option<Vec<String>>,
+    check_options: Option<BTreeMap<String, toml::Table>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -918,6 +937,72 @@ impl Check<'_> {
         Ok(names)
     }
 
+    /// `check-options`: a check name as `allow` takes one but with no `*`,
+    /// an option name of letters and digits, and a string with no control
+    /// character, an integer or a boolean, each turned into the text
+    /// clang-tidy reads. Anything else is an error at its place: it would
+    /// break the `.clang-tidy` written from it (`docs/en/specs/dev-tools.md`,
+    /// "check-options").
+    fn check_options(
+        &self,
+        written: Option<BTreeMap<String, toml::Table>>,
+    ) -> Result<BTreeMap<String, BTreeMap<String, String>>, ConfigError> {
+        let mut checks = BTreeMap::new();
+        for (check, options) in written.unwrap_or_default() {
+            let at = format!("lint.check-options.{}", quoted_key(&check));
+            // A leading `-` would read as a negation, and an option is
+            // one check's, so no `*`.
+            let name = check.starts_with(|c: char| c.is_ascii_alphabetic())
+                && check
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            if !name {
+                return Err(self.error(
+                    &at,
+                    format!(
+                        "`{at}` in {} is not a clang-tidy check name",
+                        self.doc.file.display()
+                    ),
+                ));
+            }
+            let mut texts = BTreeMap::new();
+            for (option, value) in options {
+                let at = format!("{at}.{}", quoted_key(&option));
+                let why = if !(option.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && option.chars().all(|c| c.is_ascii_alphanumeric()))
+                {
+                    Some("is not a clang-tidy option name")
+                } else {
+                    match &value {
+                        toml::Value::String(s) if s.chars().any(char::is_control) => {
+                            Some("holds a control character, such as a line break")
+                        }
+                        toml::Value::String(s) => {
+                            texts.insert(option, s.clone());
+                            None
+                        }
+                        toml::Value::Integer(n) => {
+                            texts.insert(option, n.to_string());
+                            None
+                        }
+                        toml::Value::Boolean(b) => {
+                            texts.insert(option, b.to_string());
+                            None
+                        }
+                        _ => Some("is not a string, an integer or a boolean"),
+                    }
+                };
+                if let Some(why) = why {
+                    return Err(
+                        self.error(&at, format!("`{at}` in {} {why}", self.doc.file.display()))
+                    );
+                }
+            }
+            checks.insert(check, texts);
+        }
+        Ok(checks)
+    }
+
     /// `exclude`'s patterns, a malformed one an error at its place.
     fn globs(&self, path: &str, written: Option<Vec<String>>) -> Result<Vec<Glob>, ConfigError> {
         written
@@ -1186,6 +1271,7 @@ impl Check<'_> {
             warn: self.check_names("lint.warn", raw_lint.warn)?,
             deny: self.check_names("lint.deny", raw_lint.deny)?,
             exclude: self.globs("lint.exclude", raw_lint.exclude)?,
+            check_options: self.check_options(raw_lint.check_options)?,
         };
 
         Ok(Manifest {
@@ -2910,8 +2996,9 @@ indent-width = 2
     /// an unknown key there is a warning, the rest still read.
     ///
     /// Mutation: accept an unknown style or preset, a zero width or a
-    /// string for `use-tabs`, or ignore an unknown key silently; this test
-    /// fails.
+    /// string for `use-tabs`, a `*` in a check option's check, an option
+    /// name or value type clang-tidy's file cannot hold, or a line break in
+    /// a value, or ignore an unknown key silently; this test fails.
     #[test]
     fn fmt_and_lint_values_are_checked() {
         for (rest, key) in [
@@ -2933,6 +3020,22 @@ indent-width = 2
                 "is not a clang-tidy check name",
             ),
             ("[lint]\nexclude = [\"src\\\\x\"]\n", "is not a pattern"),
+            (
+                "[lint]\ncheck-options.\"bugprone-*\".X = 1\n",
+                "is not a clang-tidy check name",
+            ),
+            (
+                "[lint]\ncheck-options.a.\"x-y\" = 1\n",
+                "is not a clang-tidy option name",
+            ),
+            (
+                "[lint]\ncheck-options.a.X = [\"p\"]\n",
+                "is not a string, an integer or a boolean",
+            ),
+            (
+                "[lint]\ncheck-options.a.X = \"p\\nq\"\n",
+                "holds a control character",
+            ),
             // A wrong type names what was expected, at its line.
             ("[fmt]\nuse-tabs = \"no\"\n", "expected a boolean"),
         ] {
