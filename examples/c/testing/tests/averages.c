@@ -4,7 +4,7 @@
 
 #include "stats.h"
 
-cuno_test(mean_rounds_down) {
+cuno_test("mean rounds down") {
     int values[] = {1, 2, 4};
     cuno_require_eq(sum(values, 3), 7);
     cuno_check_eq(mean(values, 3), 2);

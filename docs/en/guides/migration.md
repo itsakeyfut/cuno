@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/guides/migration.md @ blob cabe4d964db373564c9d7a965b178ba9ace2161c -->
+<!-- translated-from: docs/ja/guides/migration.md @ blob ec5d49f2979d3abb0a27fe771ebc12c6e06f6e57 -->
 
 # Migrating from other tools
 
@@ -93,7 +93,7 @@ cuno tests are written with the bundled headers and run with `cuno test`. How to
 | `ctest -R pattern` | `cuno test pattern` (filters by a substring of the name) |
 | `ctest -j8` | `cuno test -j 8`. Tests run in parallel (by default as many at once as there are CPU cores), each in its own process |
 | `ctest --output-on-failure` | Nothing to do. The output of failed tests is shown by default. To always show it, use `cuno test --nocapture` |
-| GoogleTest's `TEST(Suite, Name)` | `test("name", [] { ... })` (C++20), `cuno_test(name)` (C / C++17) |
+| GoogleTest's `TEST(Suite, Name)` | `test("name", [] { ... })` (C++20), `cuno_test("name")` (C / C++17) |
 | `EXPECT_EQ(a, b)` / `ASSERT_EQ(a, b)` | `expect(eq(a, b))` / `require(eq(a, b))`, or `cuno_check_eq(a, b)` / `cuno_require_eq(a, b)` |
 | Catch2's `CHECK` / `REQUIRE`, doctest's `CHECK` / `REQUIRE` | `expect` / `require`, or `cuno_check` / `cuno_require` |
 | Floating-point comparison (`EXPECT_NEAR`, `Approx`) | `approx(a, b, tolerance)`, `cuno_check_approx(a, b, tolerance)` |

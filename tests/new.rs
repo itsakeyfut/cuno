@@ -122,10 +122,10 @@ fn generated_package(name: &str, compiler: Compiler) {
     for (standard, test_line) in [
         ("c++20", "test add adds ... ok"),
         ("c++23", "test add adds ... ok"),
-        ("c++17", "test add_adds ... ok"),
-        ("c11", "test add_adds ... ok"),
-        ("c17", "test add_adds ... ok"),
-        ("c23", "test add_adds ... ok"),
+        ("c++17", "test add adds ... ok"),
+        ("c11", "test add adds ... ok"),
+        ("c17", "test add adds ... ok"),
+        ("c23", "test add adds ... ok"),
     ] {
         let p = Project::new();
         let made = p.cuno(&["new", "app", "--std", standard, "--vcs", "none"]);
