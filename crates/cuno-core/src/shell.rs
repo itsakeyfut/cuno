@@ -339,14 +339,16 @@ fn styles_shown_text(parameters: &[u8]) -> bool {
 /// Characters that are not control characters yet are written escaped in
 /// cuno's messages: Unicode's `Bidi_Control`, which reorders how a line is
 /// displayed, the line and paragraph separators, which show one line as
-/// two, and the invisible U+200B, U+2060-U+2064, U+00AD, U+180E and U+FEFF.
+/// two, and the invisible U+200B, U+2060-U+2064, U+206A-U+206F, U+00AD,
+/// U+180E and U+FEFF.
 /// U+200C, U+200D and the tag characters are not among them: emoji and
 /// scripts such as Persian need them (`docs/en/specs/commands.md`,
 /// "Format").
-const HIDDEN: [char; 23] = [
-    '\u{00ad}', '\u{180e}', '\u{2028}', '\u{2029}', '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}',
-    '\u{2064}', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}',
-    '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+const HIDDEN: [char; 29] = [
+    '\u{206a}', '\u{206b}', '\u{206c}', '\u{206d}', '\u{206e}', '\u{206f}', '\u{00ad}', '\u{180e}',
+    '\u{2028}', '\u{2029}', '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}', '\u{061c}',
+    '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
 ];
 
 /// `text`, which may hold a value cuno did not write, with every control
@@ -630,6 +632,7 @@ main.cpp(1): note
         .chain(0x202a..=0x202e)
         .chain(0x2060..=0x2064)
         .chain(0x2066..=0x2069)
+        .chain(0x206a..=0x206f)
         .collect();
         let mut hidden: Vec<u32> = HIDDEN.iter().map(|&c| c as u32).collect();
         hidden.sort();
