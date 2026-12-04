@@ -183,7 +183,7 @@ fn the_filter_and_nocapture() {
 /// passing having run nothing; the other executables still run
 /// (`testing.md`, "Output").
 ///
-/// Mutation: drop the check, or count after the filter; this test fails.
+/// Mutation: drop the check; this test fails.
 #[test]
 fn a_tests_file_with_no_test_fails() {
     let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
