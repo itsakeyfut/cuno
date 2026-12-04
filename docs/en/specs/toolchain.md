@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob 902878595546c3776d85d5d155d79e1fae9fdaf2 -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 371a49b0fbd51b4debbad11ff59b13508ea4bc3b -->
 
 # Toolchain
 
@@ -75,7 +75,9 @@ A compiler must accept a C++20 specification.
   | `cuno lint` | clang-tidy | Not checked (what is analysed is the package's own code; the same with a C++ dependency) |
   | `cuno doctor` (inside or outside a project) | The selected Clang and clang-tidy | The selected Clang is checked under the same condition as the build commands. clang-tidy is not checked |
 
-  - The check is made once for each set of settings the build compiles with against the C++ standard library, with those settings: the C++ package's own, and each compiled C++ dependency's (dependencies of dependencies included). A dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build.
+  - The check is made for each package whose language is C++, with that package's settings: the package itself (when it is C++), and each compiled dependency that is C++ (dependencies of dependencies included, header-only libraries excepted). A dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build. The `.cpp` files of a package whose language is C are not covered by this check.
+  - `cuno check` compiles no dependency, so it makes no check with a dependency's settings.
+  - A check with a dependency's settings that fails is an error with the dependency's name and the place of its `Cuno.toml` before it (`` error: `<name>` (<path>): <the error above> ``).
   - When GCC is selected, none of these checks run, because GCC does not use the MSVC standard library.
 
   - A Clang that is not selected (Clang while MSVC is selected, etc.) is not checked.

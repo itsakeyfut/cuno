@@ -88,13 +88,17 @@ pub struct ProbeCompile {
     /// Where the build runs: the project root, or the current directory
     /// outside a project, so a relative path in the flags means the same.
     pub cwd: PathBuf,
+    /// The dependency whose settings these are, and its `Cuno.toml`, which
+    /// a failure names; `None` for the package itself.
+    pub dependency: Option<(String, PathBuf)>,
 }
 
 /// The packages whose C++ the build compiles against the standard
 /// library, each with its own settings: the package itself when it is C++,
-/// and every compiled (not header-only) C++ dependency, direct or not
-/// (`toolchain.md`, "Minimum compiler versions").
-fn cxx_compilers(package: &ResolvedPackage) -> Vec<&ResolvedPackage> {
+/// and, with `dependencies`, every compiled (not header-only) C++
+/// dependency, direct or not (`toolchain.md`, "Minimum compiler
+/// versions").
+fn cxx_compilers(package: &ResolvedPackage, dependencies: bool) -> Vec<&ResolvedPackage> {
     let compiled_cxx = |p: &&ResolvedPackage| {
         p.manifest.package.lang == Lang::Cxx
             && (p.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
@@ -105,6 +109,7 @@ fn cxx_compilers(package: &ResolvedPackage) -> Vec<&ResolvedPackage> {
             package
                 .dependencies_in_build_order()
                 .into_iter()
+                .filter(|_| dependencies)
                 .filter(compiled_cxx),
         )
         .collect()
@@ -118,16 +123,26 @@ fn cxx_compilers(package: &ResolvedPackage) -> Vec<&ResolvedPackage> {
 /// probe compiles C++, so the flags are a C++ input's, never the test
 /// build's. `cwd` is where it runs only outside a project; in one, it runs
 /// in the root, as the build does.
+#[allow(clippy::too_many_arguments)]
 pub fn probe_compiles(
     selected: &Selected,
     prepared: &Prepared,
     package: Option<&ResolvedPackage>,
+    dependencies: bool,
     profile: Profile,
     cwd: &Path,
     host: HostOs,
     bundled: &Path,
 ) -> Vec<ProbeCompile> {
     let compile = |of: Option<&ResolvedPackage>, cwd: &Path| ProbeCompile {
+        dependency: of
+            .filter(|of| package.is_some_and(|p| !std::ptr::eq(*of, p)))
+            .map(|of| {
+                (
+                    of.manifest.package.name.clone(),
+                    of.root().join(cuno_manifest::MANIFEST),
+                )
+            }),
         env: prepared.env.clone(),
         settings: compile_settings(
             of,
@@ -143,7 +158,7 @@ pub fn probe_compiles(
     };
     match package {
         None => vec![compile(None, cwd)],
-        Some(package) => cxx_compilers(package)
+        Some(package) => cxx_compilers(package, dependencies)
             .into_iter()
             .map(|of| compile(Some(of), package.root()))
             .collect(),
@@ -279,8 +294,12 @@ pub struct Ready {
 /// the temporary directory itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadyFor {
-    /// `cuno build`, `run`, `check` and `test`: the compiler runs.
+    /// `cuno build`, `run` and `test`: the compiler runs, on the
+    /// dependencies too.
     Build,
+    /// `cuno check`: the compiler runs on the package alone, which builds
+    /// no dependency.
+    Check,
     /// `cuno lint`: only clang-tidy runs.
     Lint,
     /// `cuno doctor`: every compiler is looked for, for its `Info` line.
@@ -292,6 +311,7 @@ impl ReadyFor {
     fn command(self) -> &'static str {
         match self {
             ReadyFor::Build => "build",
+            ReadyFor::Check => "check",
             ReadyFor::Lint => "lint",
             ReadyFor::Doctor => "doctor",
         }
@@ -302,7 +322,7 @@ impl ReadyFor {
     /// found, so a build searches for it only when it is wanted).
     fn looks_for_every_compiler(self) -> bool {
         match self {
-            ReadyFor::Build | ReadyFor::Lint => false,
+            ReadyFor::Build | ReadyFor::Check | ReadyFor::Lint => false,
             ReadyFor::Doctor => true,
         }
     }
@@ -312,8 +332,19 @@ impl ReadyFor {
     /// clang-tidy, and doctor runs nothing more.
     fn runs_the_compiler(self) -> bool {
         match self {
-            ReadyFor::Build => true,
+            ReadyFor::Build | ReadyFor::Check => true,
             ReadyFor::Lint | ReadyFor::Doctor => false,
+        }
+    }
+
+    /// Whether the dependencies' C++ is compiled, so the standard library
+    /// is asked about their settings too: by a build, and by doctor, which
+    /// answers for one. A check builds no dependency (`toolchain.md`,
+    /// "Minimum compiler versions").
+    fn compiles_dependencies(self) -> bool {
+        match self {
+            ReadyFor::Build | ReadyFor::Doctor => true,
+            ReadyFor::Check | ReadyFor::Lint => false,
         }
     }
 }
@@ -535,11 +566,28 @@ pub fn steps(
     if let Some(bundled) = bundled_include(settings, env)
         && stl::applies(&selected)
     {
-        let compiles = probe_compiles(&selected, &prepared, package, profile, cwd, host, &bundled);
+        let compiles = probe_compiles(
+            &selected,
+            &prepared,
+            package,
+            ready_for.compiles_dependencies(),
+            profile,
+            cwd,
+            host,
+            &bundled,
+        );
         let mut accepted = !compiles.is_empty();
         for compile in &compiles {
             if let Err(error) = probe(&selected, compile, temp, ready_for.command(), runner) {
                 accepted = false;
+                let error = match &compile.dependency {
+                    Some((name, manifest)) => boxed(InDependency {
+                        name: name.clone(),
+                        manifest: cuno_manifest::shown_path(manifest, cwd).to_path_buf(),
+                        error,
+                    }),
+                    None => error,
+                };
                 report(sink, error)?;
             }
         }
@@ -595,6 +643,40 @@ fn dependency_accepts(
             "select a {name} it accepts, or another compiler, with --compiler or [toolchain] compiler"
         )),
     })
+}
+
+/// A probe's failure with a dependency's settings, named with the
+/// dependency and its `Cuno.toml`, as a refused standard of it is
+/// (`toolchain.md`, "Minimum compiler versions").
+#[derive(Debug)]
+struct InDependency {
+    name: String,
+    manifest: PathBuf,
+    error: Box<dyn CunoError>,
+}
+
+impl std::fmt::Display for InDependency {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` ({}): {}",
+            self.name,
+            self.manifest.display(),
+            self.error
+        )
+    }
+}
+
+impl std::error::Error for InDependency {}
+
+impl CunoError for InDependency {
+    fn exit_class(&self) -> cuno_core::ExitClass {
+        self.error.exit_class()
+    }
+
+    fn help(&self) -> Option<String> {
+        self.error.help()
+    }
 }
 
 /// What `selected` refuses of the standards of `package`'s dependencies,
@@ -812,6 +894,7 @@ mod tests {
                 &selected,
                 &prepared,
                 project,
+                true,
                 Profile::Dev,
                 cwd,
                 HostOs::Windows,
@@ -854,6 +937,40 @@ mod tests {
         let stl = probes(Some(&with_cxx));
         assert_eq!(stl.len(), 1);
         assert_eq!(stl[0].cwd, root);
+        // Named for the dependency, which a failure says.
+        assert_eq!(
+            stl[0].dependency,
+            Some(("dep".to_owned(), Path::new("C:/dep").join("Cuno.toml")))
+        );
+        assert_eq!(probes(Some(&cxx_package))[0].dependency, None);
+        // A check builds no dependency: nothing to ask of it.
+        let checked = probe_compiles(
+            &selected,
+            &prepared,
+            Some(&with_cxx),
+            false,
+            Profile::Dev,
+            cwd,
+            HostOs::Windows,
+            bundled,
+        );
+        assert!(checked.is_empty());
+        // A failure with a dependency's settings names it, and keeps the
+        // failure's own help and exit code.
+        let named = InDependency {
+            name: "dep".to_owned(),
+            manifest: PathBuf::from("dep/Cuno.toml"),
+            error: boxed(ToolchainError::UnknownCompiler {
+                name: "x".to_owned(),
+                source: "--compiler".to_owned(),
+            }),
+        };
+        assert_eq!(
+            named.to_string(),
+            "`dep` (dep/Cuno.toml): --compiler names `x`, which is not a compiler cuno knows"
+        );
+        assert_eq!(named.help(), named.error.help());
+        assert_eq!(named.exit_class(), named.error.exit_class());
         assert!(
             stl[0]
                 .settings
@@ -1114,7 +1231,7 @@ mod tests {
             )
         };
         let names = |p: &ResolvedPackage| -> Vec<String> {
-            cxx_compilers(p)
+            cxx_compilers(p, true)
                 .iter()
                 .map(|p| p.manifest.package.name.clone())
                 .collect()
@@ -1283,18 +1400,34 @@ mod tests {
     /// the temporary directory for lint or doctor; this test fails.
     #[test]
     fn what_each_command_makes_ready_for() {
-        let answers: Vec<(ReadyFor, bool, bool)> =
-            [ReadyFor::Build, ReadyFor::Lint, ReadyFor::Doctor]
-                .into_iter()
-                .map(|r| (r, r.looks_for_every_compiler(), r.runs_the_compiler()))
-                .collect();
+        let answers: Vec<(ReadyFor, bool, bool)> = [
+            ReadyFor::Build,
+            ReadyFor::Check,
+            ReadyFor::Lint,
+            ReadyFor::Doctor,
+        ]
+        .into_iter()
+        .map(|r| (r, r.looks_for_every_compiler(), r.runs_the_compiler()))
+        .collect();
         assert_eq!(
             answers,
             [
                 (ReadyFor::Build, false, true),
+                (ReadyFor::Check, false, true),
                 (ReadyFor::Lint, false, false),
                 (ReadyFor::Doctor, true, false),
             ]
         );
+        // A check builds no dependency, so their C++ is not asked about.
+        let dependencies: Vec<bool> = [
+            ReadyFor::Build,
+            ReadyFor::Check,
+            ReadyFor::Lint,
+            ReadyFor::Doctor,
+        ]
+        .into_iter()
+        .map(ReadyFor::compiles_dependencies)
+        .collect();
+        assert_eq!(dependencies, [true, false, false, true]);
     }
 }
