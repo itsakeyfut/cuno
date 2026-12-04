@@ -88,41 +88,81 @@ pub struct ProbeCompile {
     /// Where the build runs: the project root, or the current directory
     /// outside a project, so a relative path in the flags means the same.
     pub cwd: PathBuf,
+    /// The dependency whose settings these are, and its `Cuno.toml`, which
+    /// a failure names; `None` for the package itself.
+    pub dependency: Option<(String, PathBuf)>,
 }
 
-/// The probe's compile, or `None` for a C package, which uses no C++
-/// standard library (`toolchain.md`, "Minimum compiler versions"). The
+/// The packages whose C++ the build compiles against the standard
+/// library, each with its own settings: the package itself when it is C++,
+/// and, with `dependencies`, every compiled (not header-only) C++
+/// dependency, direct or not (`toolchain.md`, "Minimum compiler
+/// versions").
+fn cxx_compilers(package: &ResolvedPackage, dependencies: bool) -> Vec<&ResolvedPackage> {
+    let compiled_cxx = |p: &&ResolvedPackage| {
+        p.manifest.package.lang == Lang::Cxx
+            && (p.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
+    };
+    let own = (package.manifest.package.lang == Lang::Cxx).then_some(package);
+    own.into_iter()
+        .chain(
+            package
+                .dependencies_in_build_order()
+                .into_iter()
+                .filter(|_| dependencies)
+                .filter(compiled_cxx),
+        )
+        .collect()
+}
+
+/// The probe's compiles: one with each set of C++ settings the build
+/// compiles with against the standard library, so each answers what that
+/// compile would, `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` and the
+/// flags included; none for a package that compiles no C++ (`toolchain.md`,
+/// "Minimum compiler versions"). Outside a project, the defaults'. The
 /// probe compiles C++, so the flags are a C++ input's, never the test
 /// build's. `cwd` is where it runs only outside a project; in one, it runs
 /// in the root, as the build does.
-pub fn probe_compile(
+#[allow(clippy::too_many_arguments)]
+pub fn probe_compiles(
     selected: &Selected,
     prepared: &Prepared,
     package: Option<&ResolvedPackage>,
+    dependencies: bool,
     profile: Profile,
     cwd: &Path,
     host: HostOs,
     bundled: &Path,
-) -> Option<ProbeCompile> {
-    let project = package.map(|p| (p.root(), &p.manifest));
-    if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C) {
-        return None;
-    }
-    let settings = compile_settings(
-        package,
-        selected.kind,
-        profile,
-        Lang::Cxx,
-        host,
-        bundled,
-        false,
-        Mode::Check,
-    );
-    Some(ProbeCompile {
+) -> Vec<ProbeCompile> {
+    let compile = |of: Option<&ResolvedPackage>, cwd: &Path| ProbeCompile {
+        dependency: of
+            .filter(|of| package.is_some_and(|p| !std::ptr::eq(*of, p)))
+            .map(|of| {
+                (
+                    of.manifest.package.name.clone(),
+                    of.root().join(cuno_manifest::MANIFEST),
+                )
+            }),
         env: prepared.env.clone(),
-        settings,
-        cwd: project.map_or_else(|| cwd.to_owned(), |(root, _)| root.to_owned()),
-    })
+        settings: compile_settings(
+            of,
+            selected.kind,
+            profile,
+            Lang::Cxx,
+            host,
+            bundled,
+            false,
+            Mode::Check,
+        ),
+        cwd: cwd.to_owned(),
+    };
+    match package {
+        None => vec![compile(None, cwd)],
+        Some(package) => cxx_compilers(package, dependencies)
+            .into_iter()
+            .map(|of| compile(Some(of), package.root()))
+            .collect(),
+    }
 }
 
 /// What `cuno doctor`'s clang-tidy check analyses: the probe as
@@ -148,8 +188,9 @@ impl TidyCompile {
     }
 }
 
-/// The clang-tidy check's compile, or `None` for a C package, which uses no
-/// C++ standard library: the same cases as [`probe_compile`], with
+/// The clang-tidy check's compile, or `None` for a C package, whose own
+/// code, all lint analyses, compiles against no C++ standard library, even
+/// when a dependency's does (unlike [`probe_compiles`]); with
 /// compile_commands.json's settings and the `INCLUDE` and cl version it
 /// writes.
 pub fn tidy_compile(
@@ -162,6 +203,9 @@ pub fn tidy_compile(
 ) -> Option<TidyCompile> {
     let project = package.map(|p| (p.root(), &p.manifest));
     // The check asks the MSVC standard library, which GCC does not use.
+    // Lint analyses the package's own code alone (`dev-tools.md`, "Target
+    // files"), so a C package is passed over even with a C++ dependency,
+    // unlike the probe.
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C)
         || !selected.kind.uses_msvc_stl()
     {
@@ -250,8 +294,12 @@ pub struct Ready {
 /// the temporary directory itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadyFor {
-    /// `cuno build`, `run`, `check` and `test`: the compiler runs.
+    /// `cuno build`, `run` and `test`: the compiler runs, on the
+    /// dependencies too.
     Build,
+    /// `cuno check`: the compiler runs on the package alone, which builds
+    /// no dependency.
+    Check,
     /// `cuno lint`: only clang-tidy runs.
     Lint,
     /// `cuno doctor`: every compiler is looked for, for its `Info` line.
@@ -263,6 +311,7 @@ impl ReadyFor {
     fn command(self) -> &'static str {
         match self {
             ReadyFor::Build => "build",
+            ReadyFor::Check => "check",
             ReadyFor::Lint => "lint",
             ReadyFor::Doctor => "doctor",
         }
@@ -273,7 +322,7 @@ impl ReadyFor {
     /// found, so a build searches for it only when it is wanted).
     fn looks_for_every_compiler(self) -> bool {
         match self {
-            ReadyFor::Build | ReadyFor::Lint => false,
+            ReadyFor::Build | ReadyFor::Check | ReadyFor::Lint => false,
             ReadyFor::Doctor => true,
         }
     }
@@ -283,8 +332,19 @@ impl ReadyFor {
     /// clang-tidy, and doctor runs nothing more.
     fn runs_the_compiler(self) -> bool {
         match self {
-            ReadyFor::Build => true,
+            ReadyFor::Build | ReadyFor::Check => true,
             ReadyFor::Lint | ReadyFor::Doctor => false,
+        }
+    }
+
+    /// Whether the dependencies' C++ is compiled, so the standard library
+    /// is asked about their settings too: by a build, and by doctor, which
+    /// answers for one. A check builds no dependency (`toolchain.md`,
+    /// "Minimum compiler versions").
+    fn compiles_dependencies(self) -> bool {
+        match self {
+            ReadyFor::Build | ReadyFor::Doctor => true,
+            ReadyFor::Check | ReadyFor::Lint => false,
         }
     }
 }
@@ -505,12 +565,34 @@ pub fn steps(
     // home there is no such path, and no probe.
     if let Some(bundled) = bundled_include(settings, env)
         && stl::applies(&selected)
-        && let Some(compile) =
-            probe_compile(&selected, &prepared, package, profile, cwd, host, &bundled)
     {
-        match probe(&selected, &compile, temp, ready_for.command(), runner) {
-            Ok(()) => sink.status("Accepted", "by the MSVC standard library".to_owned()),
-            Err(error) => report(sink, error)?,
+        let compiles = probe_compiles(
+            &selected,
+            &prepared,
+            package,
+            ready_for.compiles_dependencies(),
+            profile,
+            cwd,
+            host,
+            &bundled,
+        );
+        let mut accepted = !compiles.is_empty();
+        for compile in &compiles {
+            if let Err(error) = probe(&selected, compile, temp, ready_for.command(), runner) {
+                accepted = false;
+                let error = match &compile.dependency {
+                    Some((name, manifest)) => boxed(InDependency {
+                        name: name.clone(),
+                        manifest: cuno_manifest::shown_path(manifest, cwd).to_path_buf(),
+                        error,
+                    }),
+                    None => error,
+                };
+                report(sink, error)?;
+            }
+        }
+        if accepted {
+            sink.status("Accepted", "by the MSVC standard library".to_owned());
         }
     }
     // A compiler with no check still writes in the temporary directory (cl
@@ -561,6 +643,40 @@ fn dependency_accepts(
             "select a {name} it accepts, or another compiler, with --compiler or [toolchain] compiler"
         )),
     })
+}
+
+/// A probe's failure with a dependency's settings, named with the
+/// dependency and its `Cuno.toml`, as a refused standard of it is
+/// (`toolchain.md`, "Minimum compiler versions").
+#[derive(Debug)]
+struct InDependency {
+    name: String,
+    manifest: PathBuf,
+    error: Box<dyn CunoError>,
+}
+
+impl std::fmt::Display for InDependency {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` ({}): {}",
+            self.name,
+            self.manifest.display(),
+            self.error
+        )
+    }
+}
+
+impl std::error::Error for InDependency {}
+
+impl CunoError for InDependency {
+    fn exit_class(&self) -> cuno_core::ExitClass {
+        self.error.exit_class()
+    }
+
+    fn help(&self) -> Option<String> {
+        self.error.help()
+    }
 }
 
 /// What `selected` refuses of the standards of `package`'s dependencies,
@@ -773,38 +889,113 @@ mod tests {
         let c = manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n");
         let root = Path::new("C:/p");
         let cxx_package = ResolvedPackage::new(root, cxx.clone());
-        for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
-            let stl = probe_compile(
+        let probes = |project| {
+            probe_compiles(
                 &selected,
                 &prepared,
                 project,
+                true,
                 Profile::Dev,
                 cwd,
                 HostOs::Windows,
                 bundled,
             )
-            .unwrap();
-            assert_eq!(stl.cwd, want);
+        };
+        for (project, want) in [(None, cwd), (Some(&cxx_package), root)] {
+            let stl = probes(project);
+            assert_eq!(stl.len(), 1);
+            assert_eq!(stl[0].cwd, want);
             let tidy =
                 tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).unwrap();
             assert_eq!(tidy.cwd, want);
         }
         let c_package = ResolvedPackage::new(root, c.clone());
         let project = Some(&c_package);
+        assert!(probes(project).is_empty());
         assert!(
-            probe_compile(
+            tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).is_none()
+        );
+        // A C package with a C++ dependency: the probe runs with the
+        // dependency's settings, its own flags and defines and not the
+        // package's, in the root; lint's clang-tidy check still does not.
+        let mut with_cxx = ResolvedPackage::new(
+            root,
+            manifest(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\
+                 [build.clang]\nflags = [\"-std=gnu17\"]\n",
+            ),
+        );
+        with_cxx
+            .dependencies
+            .push(std::sync::Arc::new(ResolvedPackage::new(
+                "C:/dep",
+                manifest(
+                    "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n[lib]\n\
+                     [build]\ndefines = [\"DEP_ONLY\"]\n",
+                ),
+            )));
+        let stl = probes(Some(&with_cxx));
+        assert_eq!(stl.len(), 1);
+        assert_eq!(stl[0].cwd, root);
+        // Named for the dependency, which a failure says.
+        assert_eq!(
+            stl[0].dependency,
+            Some(("dep".to_owned(), Path::new("C:/dep").join("Cuno.toml")))
+        );
+        assert_eq!(probes(Some(&cxx_package))[0].dependency, None);
+        // A check builds no dependency: nothing to ask of it.
+        let checked = probe_compiles(
+            &selected,
+            &prepared,
+            Some(&with_cxx),
+            false,
+            Profile::Dev,
+            cwd,
+            HostOs::Windows,
+            bundled,
+        );
+        assert!(checked.is_empty());
+        // A failure with a dependency's settings names it, and keeps the
+        // failure's own help and exit code.
+        let named = InDependency {
+            name: "dep".to_owned(),
+            manifest: PathBuf::from("dep/Cuno.toml"),
+            error: boxed(ToolchainError::UnknownCompiler {
+                name: "x".to_owned(),
+                source: "--compiler".to_owned(),
+            }),
+        };
+        assert_eq!(
+            named.to_string(),
+            "`dep` (dep/Cuno.toml): --compiler names `x`, which is not a compiler cuno knows"
+        );
+        assert_eq!(named.help(), named.error.help());
+        assert_eq!(named.exit_class(), named.error.exit_class());
+        assert!(
+            stl[0]
+                .settings
+                .build
+                .defines
+                .iter()
+                .any(|d| d == "DEP_ONLY"),
+            "{:?}",
+            stl[0].settings.build.defines
+        );
+        assert!(
+            !format!("{:?}", stl[0].settings).contains("gnu17"),
+            "{:?}",
+            stl[0].settings
+        );
+        assert!(
+            tidy_compile(
                 &selected,
                 &prepared,
-                project,
-                Profile::Dev,
+                Some(&with_cxx),
                 cwd,
                 HostOs::Windows,
                 bundled
             )
             .is_none()
-        );
-        assert!(
-            tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).is_none()
         );
     }
 
@@ -1020,6 +1211,51 @@ mod tests {
         }
     }
 
+    /// The standard library is checked with the settings of every package
+    /// whose C++ the build compiles: a C++ package's own, and each compiled
+    /// C++ dependency's, direct or not, one with no `[lib]` included; not a
+    /// C package's, a C dependency's or a header-only one's.
+    ///
+    /// Mutation: check the package's own language alone, count a
+    /// header-only dependency, leave out one with no `[lib]`, or only direct
+    /// ones; this test fails.
+    #[test]
+    fn the_standard_library_is_checked_for_each_cxx_compile() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = |name: &str, keys: &str| {
+            ResolvedPackage::new(
+                dir.path().join(name),
+                manifest(&format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{keys}"
+                )),
+            )
+        };
+        let names = |p: &ResolvedPackage| -> Vec<String> {
+            cxx_compilers(p, true)
+                .iter()
+                .map(|p| p.manifest.package.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&package("app", "")), ["app"]);
+        let mut app = package("app", "c-std = \"c17\"\n");
+        app.dependencies.push(std::sync::Arc::new(package(
+            "clib",
+            "c-std = \"c17\"\n[lib]\n",
+        )));
+        app.dependencies.push(std::sync::Arc::new(package(
+            "headers",
+            "[lib]\nkind = \"header-only\"\n",
+        )));
+        app.dependencies
+            .push(std::sync::Arc::new(package("nolib", "")));
+        let mut mid = package("mid", "c-std = \"c17\"\n[lib]\n");
+        mid.dependencies
+            .push(std::sync::Arc::new(package("deep", "[lib]\n")));
+        app.dependencies.push(std::sync::Arc::new(mid));
+        assert_eq!(names(&app), ["nolib", "deep"]);
+        assert!(names(&package("app", "c-std = \"c17\"\n")).is_empty());
+    }
+
     /// Every dependency's standards are checked, direct or not, each refusal
     /// named, a dependency with two refused standards giving two; an old cl
     /// refuses them as it refuses the root's; a header-only dependency is
@@ -1164,18 +1400,34 @@ mod tests {
     /// the temporary directory for lint or doctor; this test fails.
     #[test]
     fn what_each_command_makes_ready_for() {
-        let answers: Vec<(ReadyFor, bool, bool)> =
-            [ReadyFor::Build, ReadyFor::Lint, ReadyFor::Doctor]
-                .into_iter()
-                .map(|r| (r, r.looks_for_every_compiler(), r.runs_the_compiler()))
-                .collect();
+        let answers: Vec<(ReadyFor, bool, bool)> = [
+            ReadyFor::Build,
+            ReadyFor::Check,
+            ReadyFor::Lint,
+            ReadyFor::Doctor,
+        ]
+        .into_iter()
+        .map(|r| (r, r.looks_for_every_compiler(), r.runs_the_compiler()))
+        .collect();
         assert_eq!(
             answers,
             [
                 (ReadyFor::Build, false, true),
+                (ReadyFor::Check, false, true),
                 (ReadyFor::Lint, false, false),
                 (ReadyFor::Doctor, true, false),
             ]
         );
+        // A check builds no dependency, so their C++ is not asked about.
+        let dependencies: Vec<bool> = [
+            ReadyFor::Build,
+            ReadyFor::Check,
+            ReadyFor::Lint,
+            ReadyFor::Doctor,
+        ]
+        .into_iter()
+        .map(ReadyFor::compiles_dependencies)
+        .collect();
+        assert_eq!(dependencies, [true, false, false, true]);
     }
 }

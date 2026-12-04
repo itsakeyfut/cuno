@@ -113,7 +113,11 @@ pub fn build(
     let toolchain::Ready {
         selected, prepared, ..
     } = toolchain::ready(
-        toolchain::ReadyFor::Build,
+        // A check builds no dependency, so their settings are not probed.
+        match goal {
+            Goal::Check { .. } => toolchain::ReadyFor::Check,
+            Goal::Build | Goal::Run { .. } | Goal::Test { .. } => toolchain::ReadyFor::Build,
+        },
         &settings,
         package,
         profile,
