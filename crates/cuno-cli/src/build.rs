@@ -231,6 +231,17 @@ pub fn build(
                 reason: e.to_string(),
             }) as Box<dyn CunoError>
         })?;
+    // A crash cuno names is said; the code is returned all the same
+    // (commands.md, "`cuno run`").
+    if let Some(code) = status.code()
+        && let Some(name) = cuno_core::program::crash_name(code)
+    {
+        shell.error(format!(
+            "`{}` crashed with exit code 0x{:08X}, {name}",
+            shown.display(),
+            code as u32
+        ));
+    }
     // `None` only for a signal, which Windows does not have; the exit code
     // for one is to be decided with the hosts that do (roadmap M8).
     Ok(status.code().unwrap_or(1))

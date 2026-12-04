@@ -29,11 +29,85 @@ pub fn shown<'a>(path: &'a Path, cwd: &Path) -> &'a Path {
     path.strip_prefix(cwd).unwrap_or(path)
 }
 
+/// The Windows crash exit codes cuno names, and their names
+/// (`docs/en/specs/commands.md`, "`cuno run`").
+const CRASHES: [(u32, &str); 12] = [
+    (0xC000_0005, "access violation"),
+    (0xC000_00FD, "stack overflow"),
+    (0xC000_0094, "integer division by zero"),
+    (0xC000_0095, "integer overflow"),
+    (0xC000_001D, "illegal instruction"),
+    (0xC000_0096, "privileged instruction"),
+    (0xC000_0374, "heap corruption"),
+    (0xC000_0409, "fast fail"),
+    (0x8000_0003, "breakpoint"),
+    (0xC000_0135, "DLL not found"),
+    (0xC000_0139, "entry point not found"),
+    (0xC000_0142, "DLL initialization failed"),
+];
+
+/// The name of the crash a program's exit `code` means, if it is one cuno
+/// names. Any other code has none, `3` among them: an MSVC Debug build's
+/// `abort()` ends with it, and so does `exit(3)` (`commands.md`, "`cuno
+/// run`").
+pub fn crash_name(code: i32) -> Option<&'static str> {
+    CRASHES
+        .iter()
+        .find(|(c, _)| *c == code as u32)
+        .map(|(_, name)| *name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::NameCase;
     use std::ffi::OsStr;
+
+    /// Each crash code in the spec's table is named as it says; an exit
+    /// code that is not a crash cuno names, `3`, Ctrl+C's `0xC000013A`, or
+    /// `-1`, is not.
+    ///
+    /// Mutation: drop or rename an entry, or name `3`; this test fails.
+    #[test]
+    fn a_crash_code_is_named_and_no_other() {
+        let named: Vec<(u32, Option<&str>)> = [
+            0xC000_0005u32,
+            0xC000_00FD,
+            0xC000_0094,
+            0xC000_0095,
+            0xC000_001D,
+            0xC000_0096,
+            0xC000_0374,
+            0xC000_0409,
+            0x8000_0003,
+            0xC000_0135,
+            0xC000_0139,
+            0xC000_0142,
+        ]
+        .into_iter()
+        .map(|c| (c, crash_name(c as i32)))
+        .collect();
+        assert_eq!(
+            named,
+            [
+                (0xC000_0005, Some("access violation")),
+                (0xC000_00FD, Some("stack overflow")),
+                (0xC000_0094, Some("integer division by zero")),
+                (0xC000_0095, Some("integer overflow")),
+                (0xC000_001D, Some("illegal instruction")),
+                (0xC000_0096, Some("privileged instruction")),
+                (0xC000_0374, Some("heap corruption")),
+                (0xC000_0409, Some("fast fail")),
+                (0x8000_0003, Some("breakpoint")),
+                (0xC000_0135, Some("DLL not found")),
+                (0xC000_0139, Some("entry point not found")),
+                (0xC000_0142, Some("DLL initialization failed")),
+            ]
+        );
+        for code in [0, 1, 3, 0xC000_013Au32 as i32, -1] {
+            assert_eq!(crash_name(code), None, "{code:#x}");
+        }
+    }
 
     /// The command runs the program with its arguments in the root, with
     /// the variables given and nothing else.

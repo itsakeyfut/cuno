@@ -126,8 +126,8 @@ fn a_test_writes_where_the_build_measured() {
 /// with its place, its values and its output, the crash with its exit
 /// code, and the other tests still run.
 ///
-/// Mutation: exit 0 on a failure, trust a crashed test's exit code, or
-/// hide a failure's output; this test fails.
+/// Mutation: exit 0 on a failure, trust a crashed test's exit code, drop
+/// the crash code's name, or hide a failure's output; this test fails.
 #[test]
 fn a_failing_test_exits_1_with_its_output() {
     let extra = "test(\"add is wrong\", [] { std::puts(\"said before failing\"); expect(eq(add(2, 2), 5)); });\n\
@@ -145,7 +145,7 @@ fn a_failing_test_exits_1_with_its_output() {
             "test add is wrong ... FAILED\n",
             "test crashes ... FAILED\n",
             "---- add is wrong ----\nsrc/calc.cpp:8: eq failed\n  left:  4\n  right: 5\nsaid before failing\n",
-            "---- crashes ----\nthe test ended without reporting a result (exit code 0xC0000005)\n",
+            "---- crashes ----\nthe test ended without reporting a result (exit code 0xC0000005, access violation)\n",
             "test result: FAILED. 1 passed; 2 failed; 0 skipped; finished in ",
             "test from tests ... ok\n",
         ] {

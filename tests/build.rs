@@ -608,6 +608,34 @@ fn run_shows_the_executable_relative_and_nothing_when_quiet() {
         .assert(0, "", "");
 }
 
+/// A program that crashes is said to have, with its code's name, and its
+/// code is still `cuno run`'s; one that exits with a code cuno does not
+/// name, `3` here, is not.
+///
+/// Mutation: say it for every code that is not 0, or for none; or return
+/// another code after a crash; this test fails.
+#[test]
+fn run_names_a_crash_and_passes_its_code_on() {
+    let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
+        return;
+    };
+    let project = Project::new().file("Cuno.toml", MANIFEST).file(
+        "src/main.cpp",
+        "int main(int argc, char**) {\n    \
+         if (argc > 1) return 3;\n    \
+         volatile int* p = nullptr;\n    \
+         return *p;\n}\n",
+    );
+    project.cuno(&["-q", "run", "--compiler", name]).assert(
+        -1_073_741_819,
+        "",
+        "error: `target\\debug\\app.exe` crashed with exit code 0xC0000005, access violation\n",
+    );
+    project
+        .cuno(&["-q", "run", "--compiler", name, "--", "x"])
+        .assert(3, "", "");
+}
+
 /// With several executables, `cuno run` needs `--bin`, and refuses a name
 /// that is not one, both with the candidates, exit 2, and before building
 /// anything; `--bin` runs the one it names.
