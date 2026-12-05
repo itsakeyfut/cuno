@@ -430,9 +430,7 @@ fn add_from_index(
             quoted: Vec::new(),
         })
     };
-    if !cuno_manifest::valid_package_name(name) {
-        return Err(refused(format!("`{name}` is not a package name")));
-    }
+    // The name is checked by `index_version`, before it becomes a path.
     // The condition is not shown: it may be anything pasted after `@`, a
     // URL with credentials included.
     let requirement = match condition {
