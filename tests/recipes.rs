@@ -73,6 +73,7 @@ fn mini(version: &str, extra: bool) -> Source<'_> {
             "CMakeLists.txt",
             format!(
                 "cmake_minimum_required(VERSION 3.15)\nproject(mini CXX)\n\
+                 find_package(Fake QUIET)\n\
                  add_library(mini SHARED mini.cpp)\n\
                  target_compile_definitions(mini PRIVATE MINI_BUILD MINI_ANSWER=${{MINI_ANSWER}})\n\
                  target_include_directories(mini PRIVATE include)\n\
@@ -287,12 +288,22 @@ fn real_exe(exe: &Path) -> PathBuf {
 /// cuno with `args` in `p/app`; with `path`, `PATH` as it gives it and the
 /// user's own flags and CMake settings, which must not reach a recipe's
 /// build (`dependencies.md`, "Building"): each would break it if it did,
-/// a launcher that does not exist, an install moved under `DESTDIR`, and
-/// one named in lower case as Windows lets it be.
+/// a launcher that does not exist, an install moved under `DESTDIR`, one
+/// named in lower case as Windows lets it be, and a package that stops the
+/// configure, where `find_package(Fake)` would find it by `Fake_ROOT` or
+/// `Fake_DIR`.
 fn cuno(p: &Project, args: &[&str], path: Option<&str>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
     cmd.args(args).current_dir(p.path().join("app"));
     let destdir = p.path().join("destdir").display().to_string();
+    let fake = p.path().join("fake");
+    std::fs::create_dir_all(&fake).unwrap();
+    std::fs::write(
+        fake.join("FakeConfig.cmake"),
+        "message(FATAL_ERROR \"the user's Fake was found\")\n",
+    )
+    .unwrap();
+    let fake = fake.display().to_string();
     match path {
         Some(path) => p.run_command_with(
             cmd,
@@ -302,6 +313,8 @@ fn cuno(p: &Project, args: &[&str], path: Option<&str>) -> Run {
                 ("CXXFLAGS", "-DCUNO_USER_FLAG"),
                 ("cmake_cxx_compiler_launcher", "cuno-no-such-launcher"),
                 ("DESTDIR", &destdir),
+                ("Fake_ROOT", &fake),
+                ("Fake_DIR", &fake),
             ],
         ),
         None => p.run_command(cmd),
@@ -372,7 +385,9 @@ support::per_compiler! {
     /// Mutation: plan no recipe for a check, build with another compiler or
     /// target, drop the recipe's options or `RelWithDebInfo` or the
     /// runtime or the compiler's version, run the `cmake` on `PATH`, keep
-    /// the user's variables (in any case), give GCC no static runtime, name
+    /// the user's variables (in any case, `Fake_ROOT` and `Fake_DIR`
+    /// included), let CMake read its package registries,
+    /// give GCC no static runtime, name
     /// a static library as a shared one, let the dependency's compiles not
     /// wait, leave the DLL where CMake installed it, lock it as version 1,
     /// or have the second build configure it again; this test fails.
@@ -459,6 +474,13 @@ fn built_and_linked(name: &str, compiler: Compiler) {
         !cached(&p, "mini", "CUNO_COMPILER_VERSION").is_empty(),
         "{name}"
     );
+    // A package registered on the machine is not looked at.
+    for registry in [
+        "CMAKE_FIND_USE_PACKAGE_REGISTRY",
+        "CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY",
+    ] {
+        assert_eq!(cached(&p, "mini", registry), "OFF", "{name}: {registry}");
+    }
     let target = cached(&p, "mini", "CMAKE_CXX_COMPILER_TARGET");
     match compiler {
         Compiler::Clang | Compiler::ClangCl => {

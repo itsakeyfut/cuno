@@ -223,9 +223,10 @@ pub fn execute(
     }
 }
 
-/// Variables CMake reads besides its own `CMAKE_*`, each of which would make
-/// a recipe build something other than `Cuno.toml` asks for: flags it
-/// starts from, another compiler, another install prefix.
+/// Variables CMake reads besides those [`package_search`]
+/// tells, each of which would make a recipe build something other than
+/// `Cuno.toml` asks for: flags it starts from, another compiler, another
+/// install prefix.
 const CMAKE_READS: &[&str] = &[
     "CC",
     "CXX",
@@ -233,24 +234,58 @@ const CMAKE_READS: &[&str] = &[
     "CXXFLAGS",
     "CPPFLAGS",
     "LDFLAGS",
-    "ASM",
-    "ASMFLAGS",
     "RC",
     "RCFLAGS",
+    "OBJC",
+    "OBJCFLAGS",
+    "OBJCXX",
+    "OBJCXXFLAGS",
+    "CUDACXX",
+    "CUDAFLAGS",
+    "CUDAHOSTCXX",
+    "CUDAARCHS",
+    "HIPCXX",
+    "HIPFLAGS",
+    "HIPHOSTCXX",
+    "HIPARCHS",
+    "ISPC",
+    "ISPCFLAGS",
+    "SYCLCXX",
+    "SYCLFLAGS",
+    "ACPP_TARGETS",
+    "HIPSYCL_TARGETS",
+    "SWIFTC",
+    "CSFLAGS",
+    "FC",
+    "FFLAGS",
+    // The options ml64 reads itself, as cl reads `CL`.
+    "ML",
     "DESTDIR",
-    "PKG_CONFIG_PATH",
     "VERBOSE",
     "MAKEFLAGS",
 ];
 
-/// `env` without what would change a recipe's CMake build: every `CMAKE_*`
-/// variable and [`CMAKE_READS`], the user's as the tool-option variables
-/// are for the compiler (`docs/en/specs/dependencies.md`, "Building").
+/// Whether `name`, in upper case, is one of a family CMake or pkg-config
+/// reads: `CMAKE_PREFIX_PATH` and the like, `find_package`'s
+/// `<package>_ROOT` and `<package>_DIR`, pkg-config's own, and the
+/// assembler of each dialect with its flags (`ASM_MASMFLAGS`).
+fn package_search(name: &str) -> bool {
+    name.starts_with("CMAKE_")
+        || name.starts_with("ASM")
+        || name.ends_with("_ROOT")
+        || name.ends_with("_DIR")
+        || name.starts_with("PKG_CONFIG")
+}
+
+/// `env` without what would change a recipe's CMake build: what
+/// [`package_search`] tells and [`CMAKE_READS`], the user's as the
+/// tool-option variables are for the compiler
+/// (`docs/en/specs/dependencies.md`, "Building").
 fn without_cmake_settings(env: &Env) -> Env {
     let named: Vec<String> = env
         .vars()
         .filter_map(|(name, _)| name.to_str())
-        .filter(|name| name.to_ascii_uppercase().starts_with("CMAKE_"))
+        .filter(|name| package_search(&name.to_ascii_uppercase()))
         .map(str::to_owned)
         .collect();
     let names: Vec<&str> = named
@@ -582,15 +617,29 @@ mod tests {
     /// A recipe's CMake runs without every `CMAKE_*` variable, in any case,
     /// and without each other variable CMake reads; the rest are kept.
     ///
-    /// Mutation: keep `CMAKE_*`, compare its case, or drop any row of
-    /// `CMAKE_READS`; this test fails.
+    /// Mutation: keep `CMAKE_*`, `ASM*`, `*_ROOT`, `*_DIR` or `PKG_CONFIG*`,
+    /// compare their case, or drop any row of `CMAKE_READS`; this test
+    /// fails. Removing `VCToolsInstallDir` (no `_` before `Dir`), which
+    /// clang-cl reads, fails it too.
     #[test]
     fn a_recipe_build_runs_without_the_user_s_cmake_settings() {
         use std::ffi::OsString;
-        let user: Vec<(OsString, OsString)> = ["CMAKE_GENERATOR", "cmake_toolchain_file"]
+        let removed = [
+            "CMAKE_GENERATOR",
+            "cmake_toolchain_file",
+            "Zlib_Root",
+            "OpenSSL_DIR",
+            "pkg_config_libdir",
+            "PKG_CONFIG_PATH",
+            "asm_masmflags",
+            "ASM_NASM",
+            "ASMFLAGS",
+        ];
+        let kept = ["PATH", "INCLUDE", "CMAKEX", "VCToolsInstallDir", "ROOT"];
+        let user: Vec<(OsString, OsString)> = removed
             .iter()
             .chain(CMAKE_READS)
-            .chain(&["PATH", "INCLUDE", "CMAKEX"])
+            .chain(&kept)
             .map(|name| (OsString::from(name), OsString::from("x")))
             .collect();
         let env = Env::from_pairs(user, cuno_core::NameCase::Insensitive);
@@ -599,8 +648,8 @@ mod tests {
             .vars()
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(left.len(), 3, "{left:?}");
-        for kept in ["PATH", "INCLUDE", "CMAKEX"] {
+        assert_eq!(left.len(), kept.len(), "{left:?}");
+        for kept in kept {
             assert!(cleaned.get(kept).is_some(), "{kept}: {left:?}");
         }
     }

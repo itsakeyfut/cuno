@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 5a745a64c845fafa4f8591062d468dd69263d9f4 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 8a2b2fdc791a2853c6bb98dbe53f727e693d5736 -->
 
 # Dependency Management
 
@@ -260,6 +260,13 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - Rationale: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
 - The library is built with the same compiler (kind and version) and the same runtime (`/MD`, `/MT` and so on) as the package. clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`). With GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do.
   - Rationale: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
+- CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
+  - Those starting with `CMAKE_`, those ending in `_ROOT` or `_DIR` (`<package>_ROOT` and `<package>_DIR`, which `find_package` searches), and those starting with `PKG_CONFIG`.
+  - Those starting with `ASM` (the assembler and its flags, including those of each dialect, such as `ASM_MASM`, `ASM_MASMFLAGS` and `ASM_NASM`).
+  - Compilers and flags: `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `RC`, `RCFLAGS`, and for other languages `OBJC`, `OBJCFLAGS`, `OBJCXX`, `OBJCXXFLAGS`, `CUDACXX`, `CUDAFLAGS`, `CUDAHOSTCXX`, `CUDAARCHS`, `HIPCXX`, `HIPFLAGS`, `HIPHOSTCXX`, `HIPARCHS`, `ISPC`, `ISPCFLAGS`, `SYCLCXX`, `SYCLFLAGS`, `ACPP_TARGETS`, `HIPSYCL_TARGETS`, `SWIFTC`, `CSFLAGS`, `FC` and `FFLAGS`. `ML`, the options ml64 reads itself.
+  - `DESTDIR`, `VERBOSE` and `MAKEFLAGS`.
+  - CMake's package registries (the user's and the system's) are not used either (`CMAKE_FIND_USE_PACKAGE_REGISTRY` and `CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY` set to `OFF`).
+  - Rationale: a library built against what is on the machine, or with its flags, rather than what the recipe means would go unnoticed. `PATH` is given (CMake finds the resource compiler and other tools on `PATH`), so `find_package` finding a library near a directory on `PATH` is not prevented.
 - When the configure runs again because something changed, it starts with the previous build and install emptied.
   - Rationale: a header or DLL an earlier version or compiler left would let a build succeed against a header the current version does not have.
 - `cuno check` and `cuno lint` build a recipe dependency too (its headers are made by its install).
