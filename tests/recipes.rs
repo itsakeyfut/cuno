@@ -80,7 +80,7 @@ fn project(requirement: &str, sha: Option<&str>, index: bool) -> Project {
         )
         .file(
             "pack/mini-1.0.0/mini.c",
-            "#include \"mini.h\"\nint mini_answer(void) { return 42; }\n",
+            "#include \"mini.h\"\n#ifdef CUNO_USER_FLAG\n#error the user's CFLAGS reached the recipe's build\n#endif\nint mini_answer(void) { return 42; }\n",
         )
         .file(
             "app/Cuno.toml",
@@ -190,7 +190,16 @@ fn cuno(p: &Project, args: &[&str], path: Option<&str>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
     cmd.args(args).current_dir(p.path().join("app"));
     match path {
-        Some(path) => p.run_command_with(cmd, &[("PATH", path)]),
+        // The user's own flags and CMake settings, which must not reach a
+        // recipe's build (`dependencies.md`, "Building").
+        Some(path) => p.run_command_with(
+            cmd,
+            &[
+                ("PATH", path),
+                ("CFLAGS", "-DCUNO_USER_FLAG"),
+                ("CMAKE_BUILD_PARALLEL_LEVEL", "1"),
+            ],
+        ),
         None => p.run_command(cmd),
     }
 }
@@ -200,13 +209,13 @@ support::per_compiler! {
     /// index's recipe: CMake, from cuno's home and not `PATH`, builds it with
     /// the package's compiler; its line names the index; the package links it
     /// and runs with its DLL beside it; `Cuno.lock` records version 2 with
-    /// `index` and the archive's `sha256`; and a build with nothing changed
-    /// runs CMake no more.
+    /// `index` and the archive's `sha256`; the user's `CFLAGS` do not reach
+    /// CMake; and a build with nothing changed runs CMake no more.
     ///
     /// Mutation: build it with another compiler than the package's, run the
-    /// `cmake` on `PATH`, leave its DLL where CMake installed it, lock it as
-    /// version 1, or have the second build configure it again; this test
-    /// fails.
+    /// `cmake` on `PATH`, keep the user's variables, leave its DLL where CMake
+    /// installed it, lock it as version 1, or have the second build
+    /// configure it again; this test fails.
     a_recipe_library_is_built_and_linked = built_and_linked,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
 }

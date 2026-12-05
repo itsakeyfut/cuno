@@ -552,6 +552,32 @@ mod tests {
         );
     }
 
+    /// `[index] path` is read from the user's config, resolved against its
+    /// base; in a project's it is an unknown key, warned about at its line
+    /// and ignored (`docs/en/specs/manifest.md`, "`[index]`").
+    ///
+    /// Mutation: read it in a project's config too, keep it unresolved, or
+    /// ignore it without the warning; this test fails.
+    #[test]
+    fn the_index_is_the_user_s_alone() {
+        let text = "[index]\npath = \"recipes\"\n";
+        let user = read(text).unwrap();
+        assert_eq!(user.value.index, Some(base().join("recipes")));
+        assert!(user.warnings.is_empty());
+        let project =
+            parse_config(text, Path::new("config.toml"), &base(), Layer::Project).unwrap();
+        assert_eq!(project.value.index, None);
+        let shown: Vec<(usize, &str)> = project
+            .warnings
+            .iter()
+            .map(|w| (w.location.as_ref().unwrap().line, w.message.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [(2, "unknown key `index.path` in config.toml, ignored")]
+        );
+    }
+
     /// Mutation: accept any of these, or report it elsewhere; this test
     /// fails. Each is a setup problem (exit code 3).
     #[test]
