@@ -605,13 +605,15 @@ fn a_recipe_s_build_follows_its_version() {
     );
 }
 
-/// A recipe dependency with no index set, no recipe for its name, a recipe
+/// A recipe dependency the bundled index has no recipe for, no recipe for
+/// its name in a local index, a recipe
 /// naming another, no version meeting its requirement, or a source whose
 /// SHA-256 is not the recipe's is an error with exit code 3, saying which,
 /// and nothing is built; `cuno tree` needs no CMake
 /// (`docs/en/specs/dependencies.md`, "The index and recipes").
 ///
-/// Mutation: build without an index, skip the name check, take a version
+/// Mutation: read the local index when none is set, skip the name check,
+/// take a version
 /// that does not meet the requirement, skip the SHA-256 check, or fetch
 /// the tools to resolve; this test fails.
 #[test]
@@ -620,7 +622,8 @@ fn a_recipe_that_cannot_be_used_is_an_error() {
     for (p, says) in [
         (
             project("1", None, false),
-            "error: `mini` needs a recipe index, and none is set",
+            // No `[index] path`: the bundled index, which has no `mini`.
+            "error: the recipe index has no recipe for `mini`",
         ),
         (
             project("2", None, true),
@@ -855,4 +858,35 @@ fn recipe_builds_are_held_in_one_order() {
         let build = build.join().unwrap();
         assert_eq!(build.code, Some(0), "{}", build.stderr);
     });
+}
+
+/// SDL3 is in the index bundled in cuno: with no `[index] path` and no
+/// network, `sdl3 = "3"` resolves to its recipe's version from the archive
+/// the cache holds under the recipe's digest (`docs/en/specs/dependencies.md`,
+/// "The index and recipes").
+///
+/// Mutation: read nothing bundled, or bundle SDL3 under another digest;
+/// this test fails.
+#[test]
+fn the_bundled_index_has_sdl3() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nsdl3 = \"3\"\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let sha = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427";
+    let cached = p.home().join("sources/url").join(&sha[..16]);
+    std::fs::create_dir_all(cached.join("SDL3-3.4.22")).unwrap();
+    std::fs::write(p.home().join(format!("sources/url/{}.id", &sha[..16])), sha).unwrap();
+    let tree = cuno(&p, &["tree", "--offline"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(
+        tree.stdout.contains("sdl3 v3.4.22 (index)"),
+        "{}",
+        tree.stdout
+    );
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(lock.contains(&format!("sha256 = \"{sha}\"")), "{lock}");
 }

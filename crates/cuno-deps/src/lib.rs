@@ -78,8 +78,9 @@ pub struct ResolveOptions<'a> {
     /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
     /// to learn a package's name, so that it is not fetched twice.
     pub prefetched: &'a [(String, LockedSource)],
-    /// The recipe index `[index] path` names, if any
-    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    /// The directory `[index] path` names, read in place of the index
+    /// bundled in cuno (`docs/en/specs/dependencies.md`, "The index and
+    /// recipes").
     pub index: Option<&'a Path>,
     /// Where a library from a recipe is built and installed, each in a
     /// directory of its name: under the build's output directory.
@@ -880,17 +881,6 @@ impl Resolver<'_> {
     ) -> Result<(ResolvedPackage, Origin), ConfigError> {
         let name = entry.name;
         let at = Some(&entry.dependency.location);
-        let Some(index) = self.options.index else {
-            return Err(ConfigError {
-                message: format!("`{name}` needs a recipe index, and none is set"),
-                location: at.cloned(),
-                help: Some(format!(
-                    "set [index] path in {}",
-                    shown_path(&self.options.home.join("config.toml"), self.options.cwd).display()
-                )),
-                quoted: Vec::new(),
-            });
-        };
         let plain = |message: String| ConfigError {
             message,
             location: at.cloned(),
@@ -903,7 +893,7 @@ impl Resolver<'_> {
                 "the recipe index has no recipe for `{name}`, which is not a package name"
             )));
         }
-        let recipe = recipe::read(index, name)
+        let recipe = recipe::read(self.options.index, name)
             .map_err(plain)?
             .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
         if recipe.name != name {
