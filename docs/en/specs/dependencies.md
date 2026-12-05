@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 6abcca0225b3badbf9280598dec30acf911bd7ab -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 4bd216a0ef635f41086caab9a4fd164acb8eea56 -->
 
 # Dependency Management
 
@@ -220,6 +220,36 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - `dynamic`: Dynamic linking. Loads the dependency at run time as a DLL / shared library.
 - **Licenses**: cuno displays dependency licenses. When distributing with static linking could be a problem, as with LGPL (FFmpeg, etc.), cuno warns.
 
+## Stage 2: using existing libraries through recipes
+
+### Writing dependencies
+
+- `Cuno.toml` holds only the name and the version requirement (and features). The source's URL and how to build it are not written there.
+  ```toml
+  [dependencies]
+  sdl3 = "3.4"
+  ```
+- The source and how to build it come from the index's recipe, and the version chosen and the source's checksum are recorded in `Cuno.lock` (the same experience as Cargo's dependencies from crates.io).
+
+### The index and recipes
+
+- The index is a Git repository separate from cuno's own. Users do not touch it; cuno keeps a copy in cuno home and reads it. How it is fetched and refreshed, and how the commit used is recorded, are decided in #491 (open).
+- One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
+- The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
+- `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
+- Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
+
+### Building
+
+- The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used.
+  - Rationale: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
+- The library is built with the same compiler (kind and version) and the same runtime (`/MD`, `/MT` and so on) as the package.
+- The configuration is always optimized with debug information (CMake's `RelWithDebInfo`), whatever the profile.
+  - Rationale: one build serves both `dev` and `release`, and the debugger can follow into the library. The cost is that the library's own asserts do not fire even in `dev`.
+- The header directories, the libraries to link and the DLLs the recipe names are used as the dependency. A DLL is placed as a cuno-format shared dependency's is ("Building together with dependencies" above).
+- The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content, the version, the source's SHA-256, the compiler's kind and version, the runtime, the features, and the CMake version.
+  - Rationale: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
+
 ## features (conditional features)
 
 - Same mechanism as Cargo.
@@ -248,6 +278,5 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 ## Open questions
 
 - Whether to replace fetching Git sources with the `git` command by a Rust git library (the equivalent of Cargo's libgit2). To be decided when an environment without git, or a need for cuno to handle authentication, comes up
-- Recipe format (including how to split the declarative part from the Lua escape hatch)
 - Rules for deciding license warnings
-- Binary cache storage location and cache key (compiler, version, flags, features, etc.)
+- How the index is fetched and refreshed, and how the commit used is recorded (#491)
