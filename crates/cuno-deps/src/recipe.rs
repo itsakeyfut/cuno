@@ -22,7 +22,7 @@ pub struct Recipe {
     /// The CMake cache variables every version is built with.
     pub options: BTreeMap<String, String>,
     /// Each feature's settings, laid over the options when it is on
-    /// (`docs/en/specs/dependencies.md`, "features").
+    /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
     pub features: BTreeMap<String, BTreeMap<String, String>>,
     /// Its versions, as written.
     pub versions: Vec<RecipeVersion>,
@@ -331,7 +331,7 @@ mod tests {
     /// A feature's settings are laid over the recipe's and the version's
     /// when it is on, and only then; one may not set what cuno sets, and two
     /// may not set one option to different values, though to the same one
-    /// they may (`docs/en/specs/dependencies.md`, "features").
+    /// they may (`docs/en/specs/dependencies.md`, "features (conditional features)").
     ///
     /// Mutation: lay the features under the version's options, apply one
     /// that is off, accept `CMAKE_*` in a feature, or let two features

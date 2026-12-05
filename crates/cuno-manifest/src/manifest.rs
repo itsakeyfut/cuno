@@ -200,7 +200,7 @@ pub struct Dependency {
     pub allow_build: bool,
     /// `features`: the recipe's features to turn on, as written; only on a
     /// dependency from the recipe index (`docs/en/specs/dependencies.md`,
-    /// "features").
+    /// "features (conditional features)").
     pub features: Vec<String>,
 }
 
@@ -2903,7 +2903,22 @@ indent-width = 2
                 "`dependencies.fmt.features` in Cuno.toml is for a library from the recipe index",
             ),
             (
+                "[dependencies]\nfmt = { git = \"https://h/f.git\", features = [\"x\"] }\n",
+                5,
+                "`dependencies.fmt.features` in Cuno.toml is for a library from the recipe index",
+            ),
+            (
+                "[dependencies]\nfmt = { url = \"https://h/f.zip\", features = [\"x\"] }\n",
+                5,
+                "`dependencies.fmt.features` in Cuno.toml is for a library from the recipe index",
+            ),
+            (
                 "[dependencies]\nfmt = { version = \"1\", features = \"x\" }\n",
+                5,
+                "`dependencies.fmt.features` in Cuno.toml is not a list of feature names",
+            ),
+            (
+                "[dependencies]\nfmt = { version = \"1\", features = [1] }\n",
                 5,
                 "`dependencies.fmt.features` in Cuno.toml is not a list of feature names",
             ),

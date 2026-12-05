@@ -329,7 +329,7 @@ pub fn resolve(
     // or a URL is kept for the next, never fetched twice.
     let mut pins = BTreeMap::new();
     // The features of a library several packages asked for, united: the
-    // library is built once with them all (`dependencies.md`, "features").
+    // library is built once with them all (`dependencies.md`, "features (conditional features)").
     let mut feature_pins: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut seen = Seen::default();
     let mut deciding = true;
@@ -356,14 +356,19 @@ pub fn resolve(
                     seen = resolver.seen;
                     continue;
                 }
-                Some(Restart::Features(name, features)) => {
-                    feature_pins.insert(name, features);
-                    seen = resolver.seen;
-                    continue;
-                }
                 None => return Err(e),
             },
         };
+        // Features asked of a library built without them, all those of
+        // the pass at once: built again with them (`dependencies.md`,
+        // "features (conditional features)").
+        if !resolver.asked.is_empty() {
+            for (name, features) in std::mem::take(&mut resolver.asked) {
+                feature_pins.entry(name).or_default().extend(features);
+            }
+            seen = resolver.seen;
+            continue;
+        }
         if resolver.deciding {
             deciding = false;
             seen = resolver.seen;
@@ -383,9 +388,7 @@ pub fn resolve(
         });
     }
     Err(ConfigError {
-        message: format!(
-            "the versions of the libraries from the recipe index were not settled in {PASSES} passes"
-        ),
+        message: format!("the libraries from the recipe index were not settled in {PASSES} passes"),
         location: None,
         help: None,
         quoted: Vec::new(),
@@ -423,9 +426,33 @@ fn resolver<'a>(
         pins,
         feature_pins: BTreeMap::new(),
         restart: None,
+        asked: BTreeMap::new(),
         deciding: false,
         seen: Seen::default(),
     }
+}
+
+/// The error for the first of `features`, as `at` writes them, that
+/// `name`'s recipe lacks (`dependencies.md`, "features (conditional features)").
+fn unknown_feature(
+    name: &str,
+    recipe: &recipe::Recipe,
+    features: &[String],
+    at: &Location,
+) -> Option<ConfigError> {
+    let unknown = features
+        .iter()
+        .find(|f| !recipe.features.contains_key(*f))?;
+    let known: Vec<&str> = recipe.features.keys().map(String::as_str).collect();
+    Some(error(
+        Some(at),
+        format!("the recipe of `{name}` has no feature `{unknown}`"),
+        if known.is_empty() {
+            "it has none".to_owned()
+        } else {
+            format!("its features: {}", known.join(", "))
+        },
+    ))
 }
 
 /// Why a pass of [`resolve`] stops for another: a library from the index
@@ -433,8 +460,6 @@ fn resolver<'a>(
 enum Restart {
     /// A version meeting every requirement on it.
     Version(String, semver::Version),
-    /// The features every package asked of it, united.
-    Features(String, BTreeSet<String>),
 }
 
 /// What one resolution has fetched from Git or a URL, by what was asked
@@ -625,6 +650,9 @@ struct Resolver<'a> {
     /// What an earlier choice for a library from the index did not meet,
     /// and what does: the resolution is run again with it pinned.
     restart: Option<Restart>,
+    /// Features this pass found asked of a library built without them,
+    /// with those it was built with: the next pass builds it with all.
+    asked: BTreeMap<String, BTreeSet<String>>,
     /// A pass that only decides versions: a recipe's archive is not
     /// fetched.
     deciding: bool,
@@ -759,16 +787,28 @@ impl Resolver<'_> {
                     if let Some(known) = self.done.get_mut(name) {
                         known.requirements = all;
                     }
-                    // Features it was not built with: built again with
-                    // those it has and these.
+                    // Features it was not built with, checked here, where
+                    // they are written: built again with those it has and
+                    // these, once the pass ends.
                     let built: BTreeSet<String> = (self.done[name].package.recipe.iter())
                         .flat_map(|r| r.features.iter().cloned())
                         .collect();
                     if !dependency.features.iter().all(|f| built.contains(f)) {
-                        let mut all = built;
-                        all.extend(dependency.features.iter().cloned());
-                        self.restart = Some(Restart::Features(name.clone(), all));
-                        return Err(error(None, format!("`{name}` is resolved again"), ""));
+                        let recipe = recipe::read(self.options.index, name)
+                            .map_err(|message| error(Some(&dependency.location), message, ""))?;
+                        if let Some(recipe) = &recipe
+                            && let Some(e) = unknown_feature(
+                                name,
+                                recipe,
+                                &dependency.features,
+                                &dependency.location,
+                            )
+                        {
+                            return Err(e);
+                        }
+                        let asked = self.asked.entry(name.clone()).or_default();
+                        asked.extend(built);
+                        asked.extend(dependency.features.iter().cloned());
                     }
                     out.push(Arc::clone(&self.done[name].package));
                     continue;
@@ -1169,22 +1209,18 @@ impl Resolver<'_> {
         );
         let root = archived.package.clone();
         let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
-        // Those this package asks for, and those others did in an earlier
-        // pass.
+        // Those this package asks for, checked where they are written, and
+        // those others did in an earlier pass.
+        if let Some(e) = unknown_feature(
+            name,
+            &recipe,
+            &entry.dependency.features,
+            &entry.dependency.location,
+        ) {
+            return Err(e);
+        }
         let mut features: BTreeSet<String> = entry.dependency.features.iter().cloned().collect();
         features.extend(self.feature_pins.get(name).into_iter().flatten().cloned());
-        if let Some(unknown) = features.iter().find(|f| !recipe.features.contains_key(*f)) {
-            let known: Vec<&str> = recipe.features.keys().map(String::as_str).collect();
-            return Err(error(
-                at,
-                format!("the recipe of `{name}` has no feature `{unknown}`"),
-                if known.is_empty() {
-                    "it has none".to_owned()
-                } else {
-                    format!("its features: {}", known.join(", "))
-                },
-            ));
-        }
         let build = RecipeBuild {
             source: root.clone(),
             dir: self.options.recipes_dir.join(name),

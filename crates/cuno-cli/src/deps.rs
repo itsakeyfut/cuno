@@ -673,7 +673,7 @@ fn render_tree(resolved: &Resolved) -> String {
             .get(name)
             .map(|p| cuno_deps::shown_source(&p.source))
             .unwrap_or_default();
-        // A recipe's features turned on (`dependencies.md`, "features").
+        // A recipe's features turned on (`dependencies.md`, "features (conditional features)").
         let features = match package.recipe.as_ref().map(|r| r.features.as_slice()) {
             Some(features) if !features.is_empty() => format!(" [{}]", features.join(", ")),
             _ => String::new(),

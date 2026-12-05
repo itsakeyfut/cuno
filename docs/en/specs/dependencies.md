@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 9ea729d901b84434d19953e8cd6dda0013bd2c95 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 327a8cd8b20cc179a2c7b471a32442154b5ac461 -->
 
 # Dependency Management
 
@@ -63,7 +63,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
 - The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
   - Rationale: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
-- Stage 2 keys such as `link`, `features` and `system` are an error (not available yet, exit code 3). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
+- Keys not available yet, such as `link`, `system` and `default-features`, are an error (exit code 3). `features` may be written only on a dependency from the recipe index ("features" below). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
   - Rationale: using a shared package as static would need its package body compiled again with `<NAME>_API` empty, making a library with another name (on MSVC-style toolchains, a static library and an import library have the same file name). Stage 1 keeps to one form.
 - A dependency package must have a `[lib]`. If it does not, it is an error (exit code 3). A dependency's executables and tests are not built.
 - A relative path in `path` is resolved from the directory of the `Cuno.toml` it is written in. A `path` inside a Git or URL dependency can be used only when it points inside that fetched source; pointing outside it is an error (exit code 3).
