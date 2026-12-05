@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob cc317c9c7b15bfefa53bcf93a6c847a44e565efc -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 5a745a64c845fafa4f8591062d468dd69263d9f4 -->
 
 # Dependency Management
 
@@ -243,7 +243,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
 - The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
 - `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
-- The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements (the wording is decided in #564).
+- The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
+  ``error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all`` and `help: change one of these requirements`
 - A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
   - Rationale: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
 - Errors (all exit code 3):
