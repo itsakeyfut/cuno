@@ -310,17 +310,42 @@ fn cuno(p: &Project, args: &[&str], path: Option<&str>) -> Run {
 
 /// The line of `name` in `p`'s CMake cache for `recipe`, after the `=`.
 fn cached(p: &Project, recipe: &str, name: &str) -> String {
-    let cache = std::fs::read_to_string(
-        p.path()
-            .join(format!("app/target/recipes/{recipe}/build/CMakeCache.txt")),
-    )
-    .unwrap();
+    let cache =
+        std::fs::read_to_string(latest_build(p, recipe).join("build/CMakeCache.txt")).unwrap();
     cache
         .lines()
         .find(|l| l.starts_with(&format!("{name}:")))
         .and_then(|l| l.split_once('='))
         .map(|(_, value)| value.to_owned())
         .unwrap_or_default()
+}
+
+/// The builds of `recipe` kept in `p`'s cuno home, one per key.
+fn builds(p: &Project, recipe: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(p.home().join("builds")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| {
+            d.is_dir()
+                && d.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(&format!("{recipe}-")))
+        })
+        .collect()
+}
+
+/// The build of `recipe` configured last.
+fn latest_build(p: &Project, recipe: &str) -> PathBuf {
+    builds(p, recipe)
+        .into_iter()
+        .max_by_key(|d| {
+            std::fs::metadata(d.join("build/CMakeCache.txt"))
+                .and_then(|m| m.modified())
+                .ok()
+        })
+        .expect("a build in cuno home")
 }
 
 /// Runs `p`'s built `app` with `PATH` holding only Windows' own directory:
@@ -642,4 +667,112 @@ fn a_recipe_that_cannot_be_used_is_an_error() {
         tree.stdout
     );
     assert!(!p.home().join("tools").exists());
+}
+
+/// Whether `run`, a build with `-v`, ran CMake's configure.
+fn configured(run: &Run) -> bool {
+    run.stderr.contains("--fresh")
+}
+
+/// A recipe's build is kept in cuno home by everything handed to it: a
+/// second project with the same settings and a build after `cuno clean`
+/// run no CMake, while another runtime or another recipe option builds
+/// anew in a directory of its own; a directory whose `.id` names another
+/// key is built again; and a build another cuno holds is waited for,
+/// saying so (`docs/en/specs/dependencies.md`, "Building").
+///
+/// Mutation: build in the project, leave the runtime or the options out of
+/// the key, trust a directory by its name without its `.id`, or skip the
+/// lock; this test fails.
+#[test]
+fn a_recipe_build_is_shared_by_its_key() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = project("1", None, true);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+    let main = std::fs::read_to_string(p.path().join("app/src/main.c")).unwrap();
+    let p = p
+        .file("other/Cuno.toml", &toml.replace("\"app\"", "\"other\""))
+        .file("other/src/main.c", &main);
+    let in_dir = |dir: &str, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(args).current_dir(p.path().join(dir));
+        p.run_command_with(cmd, &[("PATH", path.as_str())])
+    };
+    let build = ["build", "-v", "--compiler", name];
+    let first = in_dir("app", &build);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    assert!(configured(&first), "{}", first.stderr);
+    // Another project, the same settings: nothing to build in cuno home.
+    let other = in_dir("other", &build);
+    assert_eq!(other.code, Some(0), "{}", other.stderr);
+    assert!(!configured(&other), "{}", other.stderr);
+    let run = in_dir("other", &["run", "--compiler", name]);
+    assert_eq!(run.stdout.trim(), "42", "{}", run.stderr);
+    // After cuno clean, a copy and no CMake.
+    assert_eq!(in_dir("app", &["clean"]).code, Some(0));
+    let cleaned = in_dir("app", &build);
+    assert_eq!(cleaned.code, Some(0), "{}", cleaned.stderr);
+    assert!(!configured(&cleaned), "{}", cleaned.stderr);
+    assert_eq!(builds(&p, "mini").len(), 1);
+    // Another runtime: a build of its own.
+    std::fs::write(
+        p.path().join("other/Cuno.toml"),
+        toml.replace("\"app\"", "\"other\"").replace(
+            "[dependencies]",
+            "[build]\nruntime = \"static\"\n\n[dependencies]",
+        ),
+    )
+    .unwrap();
+    let static_runtime = in_dir("other", &build);
+    assert_eq!(static_runtime.code, Some(0), "{}", static_runtime.stderr);
+    assert!(configured(&static_runtime), "{}", static_runtime.stderr);
+    assert_eq!(builds(&p, "mini").len(), 2);
+    // Another option of the recipe: a build of its own.
+    let file = p.path().join("idx/mi/mini.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("MINI_ANSWER = \"42\"", "MINI_ANSWER = \"43\""),
+    )
+    .unwrap();
+    let option = in_dir("app", &build);
+    assert_eq!(option.code, Some(0), "{}", option.stderr);
+    assert!(configured(&option), "{}", option.stderr);
+    assert_eq!(builds(&p, "mini").len(), 3);
+    let run = in_dir("app", &["run", "--compiler", name]);
+    assert_eq!(run.stdout.trim(), "43", "{}", run.stderr);
+    // An `.id` naming another key: built again.
+    let dir = latest_build(&p, "mini");
+    let mut id = dir.as_os_str().to_owned();
+    id.push(".id");
+    std::fs::write(PathBuf::from(id), "another key\n").unwrap();
+    let rebuilt = in_dir("app", &build);
+    assert_eq!(rebuilt.code, Some(0), "{}", rebuilt.stderr);
+    assert!(configured(&rebuilt), "{}", rebuilt.stderr);
+    // Held by another cuno: waited for, and said.
+    let mut lock = dir.as_os_str().to_owned();
+    lock.push(".lock");
+    let held = cuno_core::held::open_exclusively(&PathBuf::from(lock)).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        drop(held);
+    });
+    let waited = in_dir("app", &build);
+    release.join().unwrap();
+    assert_eq!(waited.code, Some(0), "{}", waited.stderr);
+    assert!(
+        waited
+            .stderr
+            .contains("Waiting for mini v1.0.0, which another cuno is building"),
+        "{}",
+        waited.stderr
+    );
 }

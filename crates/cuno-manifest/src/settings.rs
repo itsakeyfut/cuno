@@ -73,8 +73,13 @@ pub struct ResolvedPackage {
 pub struct RecipeBuild {
     /// The fetched source, the directory holding its `CMakeLists.txt`.
     pub source: PathBuf,
-    /// Where it is built and installed: `build/` and `install/` under it.
+    /// This project's copy of what it installs, under the output
+    /// directory: `install/` under it.
     pub dir: PathBuf,
+    /// Where builds are kept across projects, each in a directory of its
+    /// key (`docs/en/specs/dependencies.md`, "Building"): cuno home's
+    /// `builds/`.
+    pub builds: PathBuf,
     /// The CMake cache variables the recipe sets, in name order.
     pub options: std::collections::BTreeMap<String, String>,
     /// The libraries in the install's `lib/` a dependent links, by name.
@@ -86,12 +91,8 @@ pub struct RecipeBuild {
 }
 
 impl RecipeBuild {
-    /// Where CMake builds it.
-    pub fn build_dir(&self) -> PathBuf {
-        self.dir.join("build")
-    }
-
-    /// Where CMake installs it: its `include/`, `lib/` and `bin/`.
+    /// This project's copy of what CMake installed: its `include/`,
+    /// `lib/` and `bin/`.
     pub fn install_dir(&self) -> PathBuf {
         self.dir.join("install")
     }

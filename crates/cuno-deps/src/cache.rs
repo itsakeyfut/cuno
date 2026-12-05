@@ -515,16 +515,8 @@ fn exclusive(dir: &Path) -> Result<std::fs::File, ConfigError> {
     if let Some(parent) = lock.parent() {
         std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
     }
-    let started = std::time::Instant::now();
-    loop {
-        match open_exclusively(&lock) {
-            Ok(file) => return Ok(file),
-            Err(e) if is_held(&e) && started.elapsed() < crate::GIT_TIMEOUT => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(e) => return Err(unwritable(&lock, &e)),
-        }
-    }
+    cuno_core::held::hold(&lock, Some(crate::GIT_TIMEOUT), &mut || {})
+        .map_err(|e| unwritable(&lock, &e))
 }
 
 /// A directory of its own in `dir` for one download, removed when dropped.
@@ -559,39 +551,6 @@ fn package_in(dir: &Path) -> PathBuf {
         [only] if only.is_dir() => only.clone(),
         _ => dir.to_owned(),
     }
-}
-
-/// `path` opened for this process alone: no other may open it until it is
-/// closed.
-#[cfg(windows)]
-fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .share_mode(0)
-        .open(path)
-}
-
-/// Elsewhere, not yet exclusive: the hosts cuno builds on besides Windows
-/// come with M8.
-#[cfg(not(windows))]
-fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-}
-
-/// Whether `e` says another process holds the file: Windows' sharing
-/// violation.
-fn is_held(e: &std::io::Error) -> bool {
-    const ERROR_SHARING_VIOLATION: i32 = 32;
-    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
 }
 
 /// `reference` as an error names it.

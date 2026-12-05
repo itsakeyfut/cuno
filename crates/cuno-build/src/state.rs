@@ -645,7 +645,7 @@ fn framed(bytes: &mut Vec<u8>, part: &[u8]) {
 
 /// 64-bit FNV-1a: fixed, so a hash recorded by one run means the same to
 /// the next, which the standard library's hasher does not promise.
-fn fnv(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         hash ^= u64::from(b);

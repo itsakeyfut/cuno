@@ -964,6 +964,7 @@ impl Resolver<'_> {
         let build = RecipeBuild {
             source: root.clone(),
             dir: self.options.recipes_dir.join(name),
+            builds: self.options.home.join("builds"),
             options: recipe.options_for(chosen),
             links: recipe.links.clone(),
             cmake,

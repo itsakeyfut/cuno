@@ -268,7 +268,7 @@ pub fn run_rules(
                 recipe,
                 &mut graph,
                 &mut Vec::new(),
-            );
+            )?;
         }
     }
     if graph.steps.is_empty() {
@@ -282,6 +282,7 @@ pub fn run_rules(
         &tool.include,
         host.name_case(),
     );
+    let _recipes = hold_recipe_homes(package, tool, Profile::Dev, host, shell)?;
     let result = exec::execute(
         &graph,
         tool.env,
@@ -911,7 +912,7 @@ fn plan_dependency(
     ran: &RanRules<'_, '_>,
 ) -> Result<(), BuildError> {
     if let Some(recipe) = &dependency.recipe {
-        plan_recipe(
+        return plan_recipe(
             &request.toolchain,
             request.profile,
             request.host,
@@ -920,7 +921,6 @@ fn plan_dependency(
             graph,
             built,
         );
-        return Ok(());
     }
     let tool = &request.toolchain;
     let name = &dependency.manifest.package.name;
@@ -1024,6 +1024,132 @@ fn plan_dependency(
     Ok(())
 }
 
+/// Where `dependency`'s build is kept in cuno home for `tool` and `profile`,
+/// and the key it is kept by: every input of the build, one per line
+/// (`docs/en/specs/dependencies.md`, "Building"). The directory is named by
+/// the key's first 16 digits; the whole key is its `.id`.
+fn recipe_home(
+    tool: &Toolchain<'_>,
+    profile: Profile,
+    host: HostOs,
+    dependency: &ResolvedPackage,
+    recipe: &RecipeBuild,
+) -> (PathBuf, String) {
+    let package = &dependency.manifest.package;
+    let kind = dependency
+        .manifest
+        .lib
+        .as_ref()
+        .map(|lib| lib.kind.as_str());
+    let mut key = vec![
+        format!("kind {}", kind.unwrap_or("")),
+        format!("links {}", recipe.links.join(" ")),
+    ];
+    key.extend((recipe.options.iter()).map(|(k, v)| format!("option {k}={v}")));
+    key.push(format!("version {}", package.version));
+    // The archive's SHA-256 is in the source's directory name.
+    key.push(format!("source {}", recipe.source.display()));
+    key.push(format!("compiler {}", tool.selected.kind.name()));
+    key.push(format!("program {}", tool.selected.executable.display()));
+    key.push(format!("compiler-version {}", tool.selected.version));
+    key.extend((tool.identity.iter()).map(|i| format!("identity {}", i.to_string_lossy())));
+    key.push(format!(
+        "runtime {:?}",
+        recipe_runtime(tool, profile, host, dependency)
+    ));
+    // Their versions are in their directories' names.
+    key.push(format!("cmake {}", recipe.cmake.display()));
+    key.push(format!("ninja {}", recipe.ninja.display()));
+    let key = key.join("\n") + "\n";
+    let digits = format!("{:016x}", crate::state::fnv(key.as_bytes()));
+    let dir = (recipe.builds).join(format!("{}-{}-{digits}", package.name, package.version));
+    (dir, key)
+}
+
+/// The runtime the package's compiles use for `dependency`: the root's,
+/// which the dependency was given when it was resolved.
+fn recipe_runtime(
+    tool: &Toolchain<'_>,
+    profile: Profile,
+    host: HostOs,
+    dependency: &ResolvedPackage,
+) -> cuno_toolchain::flags::Runtime {
+    (dependency.manifest)
+        .build_settings(
+            crate::input::target_os(host),
+            cuno_manifest::CompilerName::from(tool.selected.kind),
+            profile,
+        )
+        .runtime
+}
+
+/// Makes `dir`'s `.id` say `key`: a directory made for another key whose
+/// first digits are the same is emptied first, so nothing of it is used.
+fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError> {
+    let mut id = dir.as_os_str().to_owned();
+    id.push(".id");
+    let id = PathBuf::from(id);
+    if std::fs::read_to_string(&id).is_ok_and(|made_for| made_for == key) {
+        return Ok(());
+    }
+    let unwritable = |path: &Path, e: std::io::Error| BuildError::NotPlaced {
+        file: path.display().to_string(),
+        reason: e.to_string(),
+    };
+    if let Err(e) = std::fs::remove_dir_all(dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(unwritable(dir, e));
+    }
+    if let Some(parent) = id.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, e))?;
+    }
+    std::fs::write(&id, key).map_err(|e| unwritable(&id, e))
+}
+
+/// Holds the cuno-home build of every recipe `package` uses until the
+/// guards are dropped, so two cunos never build one at once; one another
+/// cuno holds is waited for, saying so (`docs/en/specs/dependencies.md`,
+/// "Building").
+fn hold_recipe_homes(
+    package: &ResolvedPackage,
+    tool: &Toolchain<'_>,
+    profile: Profile,
+    host: HostOs,
+    shell: &mut Shell,
+) -> Result<Vec<std::fs::File>, BuildError> {
+    let mut held = Vec::new();
+    for dependency in package.dependencies_in_build_order() {
+        let Some(recipe) = &dependency.recipe else {
+            continue;
+        };
+        let (dir, _) = recipe_home(tool, profile, host, dependency, recipe);
+        let mut lock = dir.as_os_str().to_owned();
+        lock.push(".lock");
+        let lock = PathBuf::from(lock);
+        let failed = |e: std::io::Error| BuildError::NotPlaced {
+            file: lock.display().to_string(),
+            reason: e.to_string(),
+        };
+        if let Some(parent) = lock.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        let package = &dependency.manifest.package;
+        let file = cuno_core::held::hold(&lock, None, &mut || {
+            shell.status(
+                "Waiting",
+                format!(
+                    "for {} v{}, which another cuno is building",
+                    package.name, package.version
+                ),
+            );
+        })
+        .map_err(failed)?;
+        held.push(file);
+    }
+    Ok(held)
+}
+
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its
 /// build and install, with the package's compiler and runtime, optimized
 /// with debug information whatever the profile; what it installs is linked
@@ -1038,7 +1164,7 @@ fn plan_recipe(
     recipe: &RecipeBuild,
     graph: &mut Graph,
     built: &mut Vec<BuiltLibrary>,
-) {
+) -> Result<(), BuildError> {
     let kind = tool.selected.kind;
     let name = &dependency.manifest.package.name;
     let shared = dependency
@@ -1046,18 +1172,15 @@ fn plan_recipe(
         .lib
         .as_ref()
         .is_some_and(|lib| lib.kind == LibKind::Shared);
-    // The runtime the package's compiles use: the root's, which the
-    // dependency was given when it was resolved.
-    let runtime = (dependency.manifest)
-        .build_settings(
-            crate::input::target_os(host),
-            cuno_manifest::CompilerName::from(kind),
-            profile,
-        )
-        .runtime;
+    let runtime = recipe_runtime(tool, profile, host, dependency);
     let compiler = cmake_compiler(kind, &tool.selected.executable, runtime);
-    let build_dir = recipe.build_dir();
-    let install = recipe.install_dir();
+    // Built and installed in cuno home, under the build's key, then copied
+    // into the project (`dependencies.md`, "Building").
+    let (home, key) = recipe_home(tool, profile, host, dependency, recipe);
+    claim_recipe_home(&home, &key)?;
+    let build_dir = home.join("build");
+    let install = home.join("install");
+    let copy = recipe.install_dir();
     let define = |key: &str, value: &dyn AsRef<std::ffi::OsStr>| {
         let mut arg = OsString::from(format!("-D{key}="));
         arg.push(value.as_ref());
@@ -1145,6 +1268,8 @@ fn plan_recipe(
         .next()
         .expect("a recipe links at least one library");
     let also: Vec<PathBuf> = libraries.collect();
+    // The same files in the project's copy.
+    let copied = |file: &Path| copy.join(file.strip_prefix(&install).expect("installed under it"));
     let install_step = graph.steps.len();
     graph.steps.push(step(
         vec![
@@ -1158,15 +1283,35 @@ fn plan_recipe(
         also.clone(),
         Vec::new(),
     ));
-    for file in std::iter::once(first).chain(also) {
+    // The copy starts from an empty directory, so nothing an earlier key
+    // installed is used; it runs again whenever the install in cuno home
+    // changed, which it waits for.
+    let copy_step = graph.steps.len();
+    graph.steps.push(step(
+        vec![
+            "-E".into(),
+            "copy_directory".into(),
+            install.clone().into(),
+            copy.clone().into(),
+        ],
+        copied(&first),
+        vec![install_step],
+        also.iter().map(|f| copied(f)).collect(),
+        vec![copy.clone()],
+    ));
+    for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
             package: name.clone(),
             // A DLL took in the C++ runtime it needs; a static library may
             // hold C++, which only GCC's link has to be told.
-            library: DependencyLibrary { file, cxx: !shared },
-            step: install_step,
+            library: DependencyLibrary {
+                file: copied(file),
+                cxx: !shared,
+            },
+            step: copy_step,
         });
     }
+    Ok(())
 }
 
 /// The steps that install the recipes `package` uses, directly or not: its
@@ -1365,6 +1510,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     // asked its compiler for color, held under its package until that
     // package's line is printed, so it reads as the package's own.
     let mut held: Vec<(String, bool, Vec<u8>)> = Vec::new();
+    // Until the build is done, so no other cuno builds a recipe this one is
+    // building in cuno home (`dependencies.md`, "Building").
+    let _recipes = hold_recipe_homes(request.package, tool, profile, host, shell)?;
     let result = exec::execute(
         &graph,
         tool.env,
@@ -2458,5 +2606,186 @@ defines = [\"X=1\"]
     fn lengths_are_counted_in_utf16_units() {
         let dir = format!(r"C:\{}", "日".repeat(100));
         assert!(too_long_of([sized(&dir, 259).as_path()]).is_none());
+    }
+
+    /// Every input of a recipe's build changes the directory it is kept in,
+    /// one at a time: its options, links and version, its source, the
+    /// compiler's kind, path, version and environment, the runtime, and
+    /// CMake and Ninja; the same inputs give the same directory, and the
+    /// whole key is what its `.id` checks (`dependencies.md`, "Building").
+    ///
+    /// Mutation: leave any of these out of the key; this test fails.
+    #[test]
+    fn a_recipe_s_key_holds_every_input_of_its_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let versioned = |version: &str, extra: &str| {
+            let toml = format!(
+                "[package]\nname = \"mini\"\nversion = \"{version}\"\n\n[lib]\nkind = \"shared\"\n{extra}"
+            );
+            cuno_manifest::parse_manifest(&toml, &dir.path().join("Cuno.toml"), dir.path())
+                .unwrap()
+                .value
+        };
+        let manifest = |extra: &str| versioned("1.0.0", extra);
+        let recipe = RecipeBuild {
+            source: PathBuf::from("H/sources/url/0123/mini-1.0.0"),
+            dir: PathBuf::from("T/recipes/mini"),
+            builds: PathBuf::from("H/builds"),
+            options: [("A".to_owned(), "1".to_owned())].into_iter().collect(),
+            links: vec!["mini".to_owned()],
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
+        };
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let toolchain = |selected: &'static Selected, identity: &str| Toolchain {
+            selected,
+            env: Box::leak(Box::new(env.clone())),
+            include: Vec::new(),
+            identity: vec![OsString::from(identity)],
+        };
+        let base = clang(Version::find_in("22.1.8").unwrap());
+        let key = |tool: &Toolchain<'_>, manifest: Manifest, recipe: &RecipeBuild| {
+            let package = ResolvedPackage::new(dir.path(), manifest);
+            recipe_home(tool, Profile::Dev, HostOs::Windows, &package, recipe)
+        };
+        let (home, text) = key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe);
+        assert_eq!(
+            key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe).0,
+            home
+        );
+        assert!(home.starts_with("H/builds"), "{}", home.display());
+        assert!(
+            home.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("mini-1.0.0-")
+        );
+        assert!(text.contains("INCLUDE=a"), "{text}");
+        let other_compiler = |kind: CompilerKind, exe: &str, version: &str| -> &'static Selected {
+            Box::leak(Box::new(Selected {
+                kind,
+                executable: PathBuf::from(exe),
+                version: Version::find_in(version).unwrap(),
+                msvc: None,
+                source: cuno_toolchain::select::Source::CommandLine,
+            }))
+        };
+        let with = |change: &dyn Fn(&mut RecipeBuild)| {
+            let mut changed = recipe.clone();
+            change(&mut changed);
+            changed
+        };
+        let changes: Vec<(&str, PathBuf)> = vec![
+            (
+                "an option",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest(""),
+                    &with(&|r| {
+                        r.options
+                            .insert("A".to_owned(), "2".to_owned())
+                            .map_or((), |_| ())
+                    }),
+                )
+                .0,
+            ),
+            (
+                "links",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest(""),
+                    &with(&|r| r.links.push("more".to_owned())),
+                )
+                .0,
+            ),
+            (
+                "the source",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest(""),
+                    &with(&|r| r.source = PathBuf::from("H/sources/url/4567/mini-1.0.0")),
+                )
+                .0,
+            ),
+            (
+                "CMake",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest(""),
+                    &with(&|r| r.cmake = PathBuf::from("H/tools/cmake-4.6.0/cmake.exe")),
+                )
+                .0,
+            ),
+            (
+                "Ninja",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest(""),
+                    &with(&|r| r.ninja = PathBuf::from("H/tools/ninja-1.14.0/ninja.exe")),
+                )
+                .0,
+            ),
+            (
+                "the compiler's environment",
+                key(&toolchain(base, "INCLUDE=b"), manifest(""), &recipe).0,
+            ),
+            (
+                "the compiler's version",
+                key(
+                    &toolchain(
+                        other_compiler(CompilerKind::Clang, "clang.exe", "22.1.9"),
+                        "INCLUDE=a",
+                    ),
+                    manifest(""),
+                    &recipe,
+                )
+                .0,
+            ),
+            (
+                "the compiler's path",
+                key(
+                    &toolchain(
+                        other_compiler(CompilerKind::Clang, "C:/other/clang.exe", "22.1.8"),
+                        "INCLUDE=a",
+                    ),
+                    manifest(""),
+                    &recipe,
+                )
+                .0,
+            ),
+            (
+                "the compiler",
+                key(
+                    &toolchain(
+                        other_compiler(CompilerKind::ClangCl, "clang.exe", "22.1.8"),
+                        "INCLUDE=a",
+                    ),
+                    manifest(""),
+                    &recipe,
+                )
+                .0,
+            ),
+            (
+                "the runtime",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest("\n[build]\nruntime = \"static\"\n"),
+                    &recipe,
+                )
+                .0,
+            ),
+            (
+                "the version",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    versioned("1.0.1", ""),
+                    &recipe,
+                )
+                .0,
+            ),
+        ];
+        for (what, changed) in changes {
+            assert_ne!(changed, home, "{what} is not in the key");
+        }
     }
 }
