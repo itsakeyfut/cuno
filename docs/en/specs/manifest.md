@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 1c18728922553f285884dfe809f1881c309d38ec -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob cf81cc0c068f42a996be6c2378ba4c764ead6bcf -->
 
 # Configuration Files
 
@@ -457,6 +457,9 @@ verbose = false                # Whether to show verbose output (true / false)
 [index]                        # Recipe index (user config only)
 path = "D:/recipes"            # Use a local directory as the index
 
+[vendor]                       # Vendored dependencies (project config only)
+dir = "vendor"                 # Where cuno vendor copied the sources
+
 [alias]                        # Command aliases
 b = "build"
 rr = "run --release"
@@ -516,6 +519,16 @@ For cross-compilation. Per target, write the locations of required tools, etc. (
 - It can be written only in the user config. Written in a project's `.cuno/config.toml`, it is warned about and ignored like an unknown key.
   - Rationale: it is for whoever writes recipes to check them on their machine; placed in a project, the recipes used would differ for each person building it.
 - A relative path is resolved from the cuno home (as other user-level settings are).
+
+#### `[vendor]`
+
+| Item | Default | Description |
+|---|---|---|
+| `dir` | none | The directory `cuno vendor` copied the dependencies' sources to. When set, no dependency is fetched and they are used from it ([dependencies.md](dependencies.md#vendor-dependencies-kept-in-the-repository)) |
+
+- It can be written only in a project's `.cuno/config.toml`. Written in the user config, it is warned about and ignored like an unknown key.
+  - Rationale: which dependencies are kept where belongs to the project, not to a machine.
+- A relative path is resolved from the project root. Pointing outside the project is an error (exit code 3).
 
 #### `[alias]`
 

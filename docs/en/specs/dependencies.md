@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 693918124a5bd80bbf940ed90540f379eff131f0 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob e40fafb6b1babe0d246ca5a12587feefc407514c -->
 
 # Dependency Management
 
@@ -229,6 +229,13 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - `static`: Static linking. Embeds the dependency in the executable. Default.
   - `dynamic`: Dynamic linking. Loads the dependency at run time as a DLL / shared library.
 - **Licenses**: cuno displays dependency licenses. When distributing with static linking could be a problem, as with LGPL (FFmpeg, etc.), cuno warns.
+  - A license is an SPDX expression, written as `[package] license` for a cuno-format package and as `license` in a recipe. When none is written, nothing is shown or warned about.
+  - It is shown at the end of each line of `cuno tree` ([commands.md](commands.md#cuno-tree)).
+  - The build commands (`build`, `run`, `check`, `test`, `lint`) warn, for each dependency they build, in these cases. The build is not stopped.
+    - An LGPL dependency (an identifier starting with `LGPL-`) linked statically (a static recipe, or a cuno-format package with `kind = "static"`). ``warning: `<name>` is under <license> and is linked statically; distributing the program carries obligations under that license`` and `help: check what <license> asks of a program that links it statically`.
+    - A GPL or AGPL dependency (an identifier starting with `GPL-` or `AGPL-`), however it is linked. ``warning: `<name>` is under <license>, which extends to a program distributed with it`` and `help: check what <license> asks of a program that links it`.
+    - No warning when the expression offers another license through `OR` (when one of its choices meets neither case). An identifier with an exception through `WITH` (`GPL-2.0-or-later WITH GCC-exception-3.1` and the like) meets neither.
+    - Rationale: an LGPL library linked statically has to be distributed so that the user can replace it, and the GPL extends to the whole program. Either way the build succeeds, and the problem first shows when the program is distributed. Warning about dependencies with no license written would warn about every package of one's own.
 
 ## Stage 2: using existing libraries through recipes
 
@@ -251,6 +258,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
 - The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
   ``error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all`` and `help: change one of these requirements`
+- A recipe may write its library's license as an SPDX expression in `license` ("Linking" above).
 - A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
   - Rationale: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
 - Errors (all exit code 3):
@@ -351,6 +359,19 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - When the graph has a dependency using a library as installed and another building it from its recipe, it is an error (exit code 3). ``error: two different `<name>` are needed: <dependency> needs the installed one, <dependency> needs it built from its recipe`` (in the order they were found) and `help: write system = true in both, or in neither`.
   - Rationale: there is one library ("Versions" above). Quietly making either match would let the result depend on which dependency was found first.
 - The installed library has to meet the `version` requirement of every dependency using it. For one it does not meet, the error is the one above, ``error: the installed `<name>` at <path> is <version>, which does not meet <condition>``, at that dependency.
+
+## vendor (dependencies kept in the repository)
+
+- `cuno vendor` copies the sources of the dependencies that are fetched into the project's `vendor/`, and writes `[vendor] dir = "vendor"` in the project's `.cuno/config.toml` ([commands.md](commands.md#cuno-vendor)). With `vendor/` and `Cuno.lock` committed, another machine builds without fetching any dependency.
+- What is copied: the cuno-format packages from `git` and `url`, and the sources of the libraries built from recipes, each to `vendor/<name>-<version>/`. `path` dependencies and installed libraries (`system = true`) are not copied. CMake and Ninja are not copied (they are in each machine's cuno home; `cuno fetch` fetches them).
+  - Rationale: the repository stays small and independent of the OS; the tools need fetching once per machine.
+- When `[vendor] dir` is set, no dependency is fetched: the versions `Cuno.lock` records are used from `vendor/<name>-<version>/`. `Cuno.lock` is used as it is (not checked against what `vendor/` holds).
+  - A dependency not there is an error (exit code 3). ``error: `<name>` v<version> is not in vendor/`` and `help: run cuno vendor to copy it`.
+  - What would change `Cuno.lock` (a dependency added, a version requirement changed) is an error until `cuno vendor` is run again.
+- The sources in `vendor/` may be edited, and the build uses them as edited (the build follows changes). A library from a recipe built from `vendor/` has that place in its build's key (the build in cuno home of the fetched source is not used).
+  - Rationale: changing vendored code is common, and refusing it would force a switch to a `path` dependency.
+- Running `cuno vendor` again copies anew as `Cuno.lock` records. If a dependency has been edited, nothing is overwritten and it is an error (exit code 3). ``error: vendor/<name>-<version> has changes cuno vendor would overwrite`` and `help: move the changes elsewhere, or remove vendor/<name>-<version>`. The directory of a dependency no longer used is removed (an error likewise if it has been edited).
+  - Edits are found by comparing each file with the source fetched again.
 
 ## Binary cache
 

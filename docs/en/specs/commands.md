@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob c92353ac9a20907c316ca6b0e400a16ff24b1bf4 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob 51af16debac8a7583a7e2a34412ded1807037d01 -->
 
 # Commands
 
@@ -585,6 +585,7 @@ Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it 
 ### `cuno tree`
 
 - Displays the dependency graph, indented from the root (standard output). Children are in name order. When the same package appears a second time, it is marked `(*)` and what lies below it is omitted. The source is shown as `git <URL>#<first 12 digits of the commit>`, `url <URL>` or `path <path>`. For a package inside a source, `:<path inside the source>` follows it (to tell apart two packages in the same repository).
+- When a license is written, its SPDX expression ends the line ([dependencies.md](dependencies.md#linking)).
 - The fetching and `Cuno.lock` lines (status lines) go to standard error.
   ```
   app v0.1.0
@@ -592,6 +593,13 @@ Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it 
   └── mylib v1.0.0 (url https://example.com/mylib-1.0.zip)
       └── fmt v1.2.0 (*)
   ```
+
+### `cuno vendor`
+
+- Fetches the dependencies, copies their sources to `vendor/`, and writes `[vendor] dir = "vendor"` in `.cuno/config.toml` (created when missing; its other lines and comments are kept). What is copied and how it is used: [dependencies.md](dependencies.md#vendor-dependencies-kept-in-the-repository).
+- Each copy shows `   Vendoring <name> v<version> (<source>)`. Nothing is shown when nothing is copied.
+- `Cuno.lock` is written when missing. `--offline` and `--locked` are as for a build.
+- The exit code is 0 on success, and 3 when it cannot copy, such as when a dependency has been edited.
 
 ### `cuno fetch`
 
