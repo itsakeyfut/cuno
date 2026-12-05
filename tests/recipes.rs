@@ -1810,8 +1810,12 @@ fn an_installed_library_is_one_library_for_the_graph() {
 /// (`docs/en/specs/dependencies.md`, "Building together with
 /// dependencies"). On every compiler here.
 ///
+/// With exceptions off, they are ordinary headers, so the library's `try`
+/// stops the build as the program's own would.
+///
 /// Mutation: pass its headers as ordinary include paths, leave out
-/// `/external:W0`, or define its macro; this test fails.
+/// `/external:W0`, define its macro, or keep them system headers with
+/// exceptions off; this test fails.
 #[test]
 fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
     let mut p = Project::new();
@@ -1831,6 +1835,11 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
     std::fs::write(
         root.join("Include/fake.h"),
         "static inline int fake_value(int unused) { return 4; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Include/fake_try.hpp"),
+        "inline int fake_try(int x) {\n    try {\n        if (x < 0) throw x;\n    } catch (int) {\n        return 0;\n    }\n    return x;\n}\n",
     )
     .unwrap();
     let sdk = root.display().to_string();
@@ -1870,6 +1879,29 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
             "{name}: {}",
             failed.stderr
         );
+        std::fs::remove_dir_all(p.path().join("app/target")).unwrap();
+
+        // With exceptions off, the library's `try` stops the build as the
+        // program's own would: its headers are ordinary ones then.
+        std::fs::remove_file(p.path().join("app/src/main.c")).unwrap();
+        p = p
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nexceptions = false\n\n\
+                 [dependencies]\nfake = { version = \"1\", system = true }\n",
+            )
+            .file(
+                "app/src/main.cpp",
+                "#include <fake_try.hpp>\n\nint main() { return fake_try(1) - 1; }\n",
+            );
+        let stopped = run(&p);
+        assert_eq!(stopped.code, Some(1), "{name}: {}", stopped.stderr);
+        assert!(
+            stopped.stderr.contains("fake_try.hpp"),
+            "{name}: {}",
+            stopped.stderr
+        );
+        std::fs::remove_file(p.path().join("app/src/main.cpp")).unwrap();
         std::fs::remove_dir_all(p.path().join("app/target")).unwrap();
     }
 }
