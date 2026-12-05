@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob 371a49b0fbd51b4debbad11ff59b13508ea4bc3b -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 425d45ac9430cf4597ad4b5333ef4e72d63cca67 -->
 
 # Toolchain
 
@@ -150,8 +150,9 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
   | `LIBPATH` | `<MSVC>\lib\x64` |
   | `PATH` (prepended) | `<MSVC>\bin\Hostx64\x64`, `<SDK>\bin\<version>\x64` |
 
-- **Environment variables compilers and linkers read for themselves are not passed on.** `CL` / `_CL_` (options of cl.exe and clang-cl), `LINK` / `_LINK_` (options of link.exe and lld-link), and `CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH` (the include paths of Clang and GCC), `LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH` (where GCC looks for libraries and its own programs), and `DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` (an additional header dependency file GCC writes) are removed from the environment of the build, the standard library check, `cuno doctor` and GCC's detection. The build commands warn about each one that was set (`warning: CL is set in the environment and is not used`, `help: write the flags in Cuno.toml`).
+- **Environment variables compilers and linkers read for themselves are not passed on.** `CL` / `_CL_` (options of cl.exe and clang-cl), `LINK` / `_LINK_` (options of link.exe and lld-link), `CCC_OVERRIDE_OPTIONS` (edits clang and clang-cl make to their own command line), and `CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH` (the include paths of Clang and GCC), `LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH` (where GCC looks for libraries and its own programs), and `DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` (an additional header dependency file GCC writes) are removed from the environment of the build, the standard library check, `cuno doctor` and GCC's detection. The build commands warn about each one that was set (`warning: CL is set in the environment and is not used`, `help: write the flags in Cuno.toml`).
   - Rationale: they add flags without appearing on the command line, so the build would run with flags other than `Cuno.toml`'s and report success (with `_CL_=-DNDEBUG`, for example, `NDEBUG` is defined in the dev profile too), and `-v` would not show them. They are not an error so that a user who sets `CL=/MP` globally need not unset it every time they use cuno.
+  - `SOURCE_DATE_EPOCH` (which GCC and Clang take `__DATE__` and `__TIME__` from) is passed on: it adds no flags, and a user sets it on purpose, for a reproducible build.
 
 - **Developer Command Prompt variables are removed**: `VSINSTALLDIR`, `VCINSTALLDIR`, `VCToolsInstallDir`, `EXTERNAL_INCLUDE`, `WindowsSdkDir`, `WindowsSDKVersion`, `UniversalCRTSdkDir`, `UCRTVersion`. clang / clang-cl look for the toolset and linker through them, so running cuno from another Visual Studio's Developer Command Prompt would succeed with a toolset other than the one cuno chose.
 - Of what `vcvars64.bat` sets, the following is not set (using it fails with an error):
