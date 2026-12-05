@@ -288,7 +288,20 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   [dependencies]
   sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
   ```
-- レシピ側で、各 feature をライブラリのビルドオプションに対応付ける。
+- レシピは、`[features.<名前>]` に、その feature で足すビルドの設定（CMake の設定）を書く。
+  ```toml
+  [features.vulkan]
+  SDL_VULKAN = "ON"
+  ```
+  - 書ける設定は `[options]` と同じ（`CMAKE_`・`CUNO_` で始まるものは書けない）。有効な feature の設定を、`[options]` と版ごとの `options` の後に重ねる。
+  - 2 つの feature が同じ設定に違う値を書くレシピは、読むときにエラー（終了コード 3）。両方を有効にしたときの値が決まらないため。
+- `features` は、レシピインデックスの依存（`version` だけで書いたもの）にだけ書ける。`path`・`git`・`url` の依存に書くとエラー（終了コード 3）。
+- レシピにない feature を求めるとエラー（終了コード 3）。``error: the recipe of `<名前>` has no feature `<feature>` `` と `help: its features: <一覧>`（feature のないレシピでは `help: it has none`）。
+- グラフの中で、同じライブラリに複数のパッケージが features を求めたときは、そのすべて（和）を有効にして 1 回ビルドする。
+  - 理由: ライブラリは 1 つの版を 1 回ビルドする（上の「バージョン」）。feature は機能を足すものなので、求めていない feature が入っても、求めたパッケージは動く。
+- 既定で有効な feature（Cargo の `default`）はない。依存の `default-features` は、まだ使えないものとしてエラー。
+  - 理由: レシピの `[options]` が基本の設定で、features はそこに足すだけ。後から足しても、今の `Cuno.toml` は変わらない。
+- 有効な features は、ビルドのキー（上の「ビルド」）に入る。`Cuno.lock` には記録しない（`Cuno.toml` から決まる）。`cuno tree` は、有効な features を `sdl3 v3.4.22 (index) [audio, vulkan]` のように示す。
 
 ## システムライブラリ（Vulkan SDK 等）
 
@@ -300,6 +313,28 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ```
   - `true`: インストール済みのものを使う（`VULKAN_SDK` 等の環境変数から検出）。
   - `false`: レシピからソースビルドする。既定値。
+- レシピは、`[system]` に、インストール済みのものの見つけ方を書く。
+  ```toml
+  [system]
+  env = "VULKAN_SDK"     # インストール先を示す環境変数
+  include = "Include"    # ヘッダのディレクトリ（インストール先からの相対パス）
+  lib = "Lib"            # ライブラリのディレクトリ（同じ）
+  version = "directory"  # 版の読み方
+  ```
+  - `version` の値:
+    - `directory`: インストール先のディレクトリの名前の、先頭の 3 つの数を版とする（`C:\VulkanSDK\1.4.341.1` なら `1.4.341`）。
+  - リンクするライブラリは `links`（ソースビルドと同じ）。DLL は写さない（ドライバや OS が置いたものを読む）。
+- `system = true` で使うとき:
+  - 環境変数がないか、指すディレクトリがなければエラー（終了コード 3）。``error: `<名前>` is to be the installed one, but <環境変数> is not set``（指すディレクトリがないときは ``..., but <環境変数> names <パス>, which does not exist``）と `help: install <名前>, or set <環境変数> to where it is`。
+  - 版を読めないか、`version` の条件を満たさなければエラー（終了コード 3）。``error: the installed `<名前>` at <パス> is <版>, which does not meet <条件>``（読めないときは ``error: cannot read the version of the installed `<名前>` from <パス>``）。
+  - `Cuno.lock` には、インストール済みを使うことと、見つけた版を記録する。版が変われば `Cuno.lock` も変わる（`--locked` ではエラー）。
+  - インストール先のパスはコンパイルとリンクのコマンドに現れ、ヘッダとライブラリはビルドの記録が比べるので、別のインストールに替えればビルドし直す。
+    - 理由: インストール先がビルドの判定に入らないと、SDK を替えても前のビルドを使い、成功と報告する。
+  - `cuno tree` は `vulkan v1.4.341 (system)` と示す。
+- `[system]` のないレシピに `system = true` を書くとエラー（終了コード 3）。``error: the recipe of `<名前>` does not say how to find an installed one`` と `help: remove system = true to build it from source`。
+- `[[version]]` のないレシピ（Vulkan のように、ソースからビルドできないもの）は、`system = true` でしか使えない。書かなければエラー（終了コード 3）。``error: `<名前>` cannot be built from source`` と `help: write <名前> = { version = "<条件>", system = true }`。
+  - 理由: `Cuno.toml` を読めば、マシンに入っているものに頼っていると分かるように。
+  - `cuno add <名前>` は、このレシピでは、インストール済みの版で `<名前> = { version = "<版>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
 
 ## バイナリキャッシュ
 
