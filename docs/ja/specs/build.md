@@ -93,6 +93,7 @@
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
 | テストのビルドの C のファイル（ファイルごとの値。[testing.md](testing.md#共通ルール)） | `/DCUNO_TEST_UNIT=<値>`（ソースの直前） | — | — | — |
 | インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存ごとに、ルールを実行した依存の生成先のディレクトリとその依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| レシピインデックスのライブラリの公開ヘッダのディレクトリ（システムヘッダとして。上のインクルードパスの後。`exceptions` か `rtti` が `false` なら、上のインクルードパスに加える。[dependencies.md](dependencies.md#依存とともにビルドする)） | `/external:I<dir>`（1 つ以上あれば `/external:W0` を 1 回） | `/external:I<dir>`（同じ） | `-isystem<dir>` | `-isystem<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |

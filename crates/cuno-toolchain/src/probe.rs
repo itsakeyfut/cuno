@@ -315,6 +315,7 @@ mod tests {
             build: &settings.0,
             profile: &settings.1,
             include_dirs: &[],
+            system_include_dirs: &[],
             test: false,
             mode,
         }

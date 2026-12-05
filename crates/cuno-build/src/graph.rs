@@ -376,6 +376,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 .include_dirs
                 .iter()
                 .chain(&settings.build.include_dirs)
+                .chain(&settings.system_include_dirs)
                 .cloned()
                 .collect(),
             looked_for: Vec::new(),

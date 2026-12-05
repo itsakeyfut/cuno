@@ -64,6 +64,11 @@ pub struct ResolvedPackage {
     /// "Stage 2: using existing libraries through recipes"): its
     /// `manifest` then holds only its name, version and `[lib]`.
     pub recipe: Option<RecipeBuild>,
+    /// Whether it is a library from the recipe index, built from its recipe
+    /// or installed: its headers are not cuno's to warn about
+    /// (`docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    pub from_index: bool,
 }
 
 /// What a library from a recipe is built from and with, resolved before the
@@ -110,6 +115,7 @@ impl ResolvedPackage {
             manifest,
             dependencies: Vec::new(),
             recipe: None,
+            from_index: false,
         }
     }
 
@@ -464,6 +470,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             manifest,
             dependencies: Vec::new(),
             recipe: None,
+            from_index: false,
         }),
     };
     Ok(Loaded {

@@ -1395,6 +1395,7 @@ impl Resolver<'_> {
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
         resolved.recipe = Some(build);
+        resolved.from_index = true;
         let origin = Origin {
             source: LockedSource::Index {
                 // Not where the index is, which is the machine's
@@ -1524,7 +1525,9 @@ impl Resolver<'_> {
             source: LockedSource::System,
             fetched: None,
         };
-        Ok((ResolvedPackage::new(root, manifest), origin))
+        let mut resolved = ResolvedPackage::new(root, manifest);
+        resolved.from_index = true;
+        Ok((resolved, origin))
     }
 
     /// The version `Cuno.lock` records for `name` from the index, unless it

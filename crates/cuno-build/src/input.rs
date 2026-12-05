@@ -27,6 +27,10 @@ pub struct CompileSettings {
     pub profile: ProfileSettings,
     /// The include directories cuno adds, before `include-dirs`.
     pub include_dirs: Vec<PathBuf>,
+    /// A recipe library's public headers, as system headers, after all the
+    /// others (`docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    pub system_include_dirs: Vec<PathBuf>,
     /// Whether `CUNO_TEST` is defined.
     pub test: bool,
     /// Compile or check.
@@ -43,6 +47,7 @@ impl CompileSettings {
             build: &self.build,
             profile: &self.profile,
             include_dirs: &self.include_dirs,
+            system_include_dirs: &self.system_include_dirs,
             test: self.test,
             mode: self.mode,
         }
@@ -135,10 +140,25 @@ pub fn compile_settings(
         .map(|p| p.dependencies_in_build_order())
         .unwrap_or_default();
     let mut dependency_headers = Vec::new();
+    let mut system_headers = Vec::new();
     for dependency in &dependencies {
         let Some(lib) = &dependency.manifest.lib else {
             continue;
         };
+        // A library from the recipe index: headers the user cannot edit,
+        // and no `<NAME>_API`, which they do not use. Not as system headers
+        // where exceptions or RTTI are off, as compilers let code using
+        // them through there (`docs/en/specs/dependencies.md`, "Building
+        // together with dependencies").
+        if dependency.from_index {
+            let headers = if build.exceptions && build.rtti {
+                &mut system_headers
+            } else {
+                &mut dependency_headers
+            };
+            headers.extend(lib.public_headers.iter().cloned());
+            continue;
+        }
         let value = match lib.kind {
             LibKind::Shared => "__declspec(dllimport)",
             LibKind::Static | LibKind::HeaderOnly => "",
@@ -162,6 +182,7 @@ pub fn compile_settings(
             .chain(dependency_headers)
             .chain([bundled.to_owned()])
             .collect(),
+        system_include_dirs: system_headers,
         test,
         mode,
     }
@@ -266,6 +287,76 @@ defines = ["RELEASE_ONLY"]
         );
         assert_eq!(release.build.flags, ["/DMSVC_ONLY"]);
         assert_eq!(release.profile, m.profile_settings(Profile::Release));
+    }
+
+    /// A library from the recipe index, reached directly or through a
+    /// cuno package, has its headers as system headers and no macro, while
+    /// the cuno package keeps both as before; with `rtti` or `exceptions`
+    /// off, its headers are ordinary ones (`docs/en/specs/dependencies.md`,
+    /// "Building together with dependencies").
+    ///
+    /// Mutation: treat only a direct dependency as from the index, define
+    /// its macro, make the cuno package's headers system ones, or keep the
+    /// system headers with RTTI or exceptions off; this test fails.
+    #[test]
+    fn a_recipe_library_s_headers_are_system_ones_however_it_is_reached() {
+        let package = |name: &str, root: &str, extra: &str| {
+            let toml = format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\npublic-headers = [\"include\"]\n{extra}"
+            );
+            let m = cuno_manifest::parse_manifest(
+                &toml,
+                &Path::new(root).join("Cuno.toml"),
+                Path::new(root),
+            )
+            .unwrap()
+            .value;
+            ResolvedPackage::new(root, m)
+        };
+        let mut fake = package("fake", "C:/sdk", "");
+        fake.from_index = true;
+        let mut mid = package("mid", "C:/mid", "");
+        mid.dependencies = vec![std::sync::Arc::new(fake)];
+        let app = |extra: &str| {
+            let mut app = package("app", "C:/p", extra);
+            app.dependencies = vec![std::sync::Arc::new(mid.clone())];
+            app
+        };
+        let of = |p: &ResolvedPackage| {
+            compile_settings(
+                Some(p),
+                CompilerKind::Gcc,
+                Profile::Dev,
+                Lang::Cxx,
+                HostOs::Windows,
+                Path::new(BUNDLED),
+                false,
+                Mode::Compile,
+            )
+        };
+        let on = of(&app(""));
+        assert_eq!(on.system_include_dirs, [PathBuf::from("C:/sdk/include")]);
+        assert!(on.include_dirs.contains(&PathBuf::from("C:/mid/include")));
+        assert!(!on.include_dirs.contains(&PathBuf::from("C:/sdk/include")));
+        assert!(
+            on.build.defines.iter().any(|d| d == "MID_API="),
+            "{:?}",
+            on.build.defines
+        );
+        assert!(
+            !on.build.defines.iter().any(|d| d.starts_with("FAKE_API")),
+            "{:?}",
+            on.build.defines
+        );
+        for off in [
+            "\n[build]\nrtti = false\n",
+            "\n[build]\nexceptions = false\n",
+        ] {
+            let off = of(&app(off));
+            assert!(off.system_include_dirs.is_empty(), "{off:?}");
+            assert!(off.include_dirs.contains(&PathBuf::from("C:/sdk/include")));
+            assert!(!off.build.defines.iter().any(|d| d.starts_with("FAKE_API")));
+        }
     }
 
     /// A library's compiles define `<NAME>_API` empty, after the user's

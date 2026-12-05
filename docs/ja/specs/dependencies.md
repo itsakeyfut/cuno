@@ -200,7 +200,13 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - 依存の `[profile.*]`（`[profile.<名前>.build]` を含む）は使わず、あれば ``warning: <依存> has [profile.<名前>], which a dependency's build does not use`` を示す。
 - 依存する側のコンパイル:
   - インクルードパスに、依存（依存の依存を含む）の公開ヘッダのディレクトリを、`src/` と自身の公開ヘッダの後、同梱ヘッダの前に加える。依存の `src/` は加えない。
-  - 依存（依存の依存を含む）ごとに `<NAME>_API` を定義する。shared の依存は `__declspec(dllimport)`、static と header-only の依存は空。
+    - レシピインデックスのライブラリ（レシピからビルドしたものとインストール済みのもの）の公開ヘッダのディレクトリは、システムヘッダとして加える（[build.md](build.md#設定とフラグの対応)）。利用者の警告の設定、`warnings-as-errors`、clang-tidy の指摘は、その中のヘッダには当たらない。cuno 形式の依存（`path`・`git`・`url`）は、これまでどおりのインクルードパス。
+    - 理由: cuno 形式でない作者のヘッダで、利用者は直せない。Windows SDK や標準ライブラリのヘッダがシステムヘッダとして扱われるのと揃える。
+    - ただし、`exceptions` か `rtti` が `false` のパッケージでは、通常のインクルードパスに加える。
+      - 理由: システムヘッダの中では、MSVC・clang・clang-cl が例外や RTTI を使うコードを止めない（clang はコンパイラ自身の規則で、フラグでは戻せない）。ビルドが通り、実行時に落ちる（[build.md](build.md#設定とフラグの対応) の、`exceptions = false`・`rtti = false` でビルドを止める保証が崩れる）。
+    - ヘッダの中のマクロを利用者のコードで展開したときの警告と、ヘッダ自身の `#pragma` による警告の扱いは、コンパイラによって違う。
+  - 依存（依存の依存を含む）ごとに `<NAME>_API` を定義する。shared の依存は `__declspec(dllimport)`、static と header-only の依存は空。レシピインデックスのライブラリには定義しない。
+    - 理由: そのヘッダは cuno の `<NAME>_API` の約束を使わない。定義すると、利用者のプログラムの同じ名前とぶつかる。
 - 依存する側のリンク:
   - static の依存はそのライブラリのファイルを、shared の依存はその import ライブラリを、パスで渡す（`links` は使わない）。依存する側を先に、それが使う依存をその後に並べる（GCC の `ld` は、後に並んだものから未解決のシンボルを探す）。
   - 依存の `links` と `lib-dirs` も渡す（静的ライブラリが使うシステムのライブラリ）。

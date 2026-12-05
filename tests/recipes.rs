@@ -491,6 +491,19 @@ fn built_and_linked(name: &str, compiler: Compiler) {
     ] {
         assert_eq!(cached(&p, "mini", registry), "OFF", "{name}: {registry}");
     }
+    // Its headers reach the program as system headers, with no macro
+    // (`dependencies.md`, "Building together with dependencies").
+    let commands = std::fs::read_to_string(p.path().join("app/compile_commands.json")).unwrap();
+    let system = if matches!(compiler, Compiler::Msvc | Compiler::ClangCl) {
+        "/external:I"
+    } else {
+        "-isystem"
+    };
+    assert!(
+        commands.contains(system) && commands.contains("recipes"),
+        "{name}: {commands}"
+    );
+    assert!(!commands.contains("MINI_API"), "{name}: {commands}");
     let target = cached(&p, "mini", "CMAKE_CXX_COMPILER_TARGET");
     match compiler {
         Compiler::Clang | Compiler::ClangCl => {
@@ -1788,4 +1801,107 @@ fn an_installed_library_is_one_library_for_the_graph() {
         unmet.stderr
     );
     assert!(!unmet.stderr.contains("help:"), "{}", unmet.stderr);
+}
+
+/// A recipe library's headers are system headers: a warning they trip,
+/// at the level the program builds with and with `warnings-as-errors`, does
+/// not fail the program, while the same warning in its own code does; and
+/// no `<NAME>_API` is defined for it, so the program may use the name
+/// (`docs/en/specs/dependencies.md`, "Building together with
+/// dependencies"). On every compiler here.
+///
+/// With exceptions off, they are ordinary headers, so the library's `try`
+/// stops the build as the program's own would.
+///
+/// Mutation: pass its headers as ordinary include paths, leave out
+/// `/external:W0`, define its macro, or keep them system headers with
+/// exceptions off; this test fails.
+#[test]
+fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
+    let mut p = Project::new();
+    set_index(&p);
+    let idx = p.path().join("idx/fa");
+    std::fs::create_dir_all(&idx).unwrap();
+    std::fs::write(
+        idx.join("fake.toml"),
+        "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"kernel32\"]\n\n\
+         [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
+    )
+    .unwrap();
+    let root = p.path().join("sdk").join("1.0.0");
+    std::fs::create_dir_all(root.join("Include")).unwrap();
+    std::fs::create_dir_all(root.join("Lib")).unwrap();
+    // An unused parameter: a warning at cuno's default level everywhere.
+    std::fs::write(
+        root.join("Include/fake.h"),
+        "static inline int fake_value(int unused) { return 4; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Include/fake_try.hpp"),
+        "inline int fake_try(int x) {\n    try {\n        if (x < 0) throw x;\n    } catch (int) {\n        return 0;\n    }\n    return x;\n}\n",
+    )
+    .unwrap();
+    let sdk = root.display().to_string();
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                    [build]\nwarnings-as-errors = true\n\n[dependencies]\nfake = { version = \"1\", system = true }\n";
+    let clean = "#include <stdio.h>\n#include <fake.h>\n#define FAKE_API \"mine\"\n\n\
+                 int main(void) {\n    printf(\"%d %s\\n\", fake_value(0), FAKE_API);\n    return 0;\n}\n";
+    let own = "#include <fake.h>\n\nstatic int mine(int unused) { return 0; }\n\n\
+               int main(void) {\n    return mine(0) + fake_value(0) - 4;\n}\n";
+    for (name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            continue;
+        }
+        let run = |p: &Project| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+            cmd.args(["run", "--compiler", name])
+                .current_dir(p.path().join("app"));
+            p.run_command_with(cmd, &[("FAKE_SDK", &sdk)])
+        };
+        p = p
+            .file("app/Cuno.toml", manifest)
+            .file("app/src/main.c", clean);
+        let ran = run(&p);
+        assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+        assert_eq!(ran.stdout.trim(), "4 mine", "{name}");
+        // The same warning in the program's own code still fails it.
+        p = p.file("app/src/main.c", own);
+        let failed = run(&p);
+        assert_eq!(failed.code, Some(1), "{name}: {}", failed.stderr);
+        assert!(
+            failed.stderr.contains("main.c"),
+            "{name}: {}",
+            failed.stderr
+        );
+        assert!(
+            !failed.stderr.contains("fake.h"),
+            "{name}: {}",
+            failed.stderr
+        );
+        std::fs::remove_dir_all(p.path().join("app/target")).unwrap();
+
+        // With exceptions off, the library's `try` stops the build as the
+        // program's own would: its headers are ordinary ones then.
+        std::fs::remove_file(p.path().join("app/src/main.c")).unwrap();
+        p = p
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nexceptions = false\n\n\
+                 [dependencies]\nfake = { version = \"1\", system = true }\n",
+            )
+            .file(
+                "app/src/main.cpp",
+                "#include <fake_try.hpp>\n\nint main() { return fake_try(1) - 1; }\n",
+            );
+        let stopped = run(&p);
+        assert_eq!(stopped.code, Some(1), "{name}: {}", stopped.stderr);
+        assert!(
+            stopped.stderr.contains("fake_try.hpp"),
+            "{name}: {}",
+            stopped.stderr
+        );
+        std::fs::remove_file(p.path().join("app/src/main.cpp")).unwrap();
+        std::fs::remove_dir_all(p.path().join("app/target")).unwrap();
+    }
 }
