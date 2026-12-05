@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 4bd216a0ef635f41086caab9a4fd164acb8eea56 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 2a1fe23312a370f3cca0fe61494258a4dd667645 -->
 
 # Dependency Management
 
@@ -137,7 +137,9 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
     - Rationale: fetched sources are in the cuno home, and a path relative to the root differs from machine to machine. The committed `Cuno.lock` should not differ from person to person.
   - Not recorded: the compiler, the runtime, the profile, the build settings.
     - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
-- Stage 2 adds the recipe's version and the selected features to the same entry.
+- A stage 2 recipe dependency records `version`, the fetched source's `sha256`, and `index`, the index its recipe came from. A local index set by `[index] path` is `index = "local"` (no machine's path is written). How a remote index and its commit are recorded is decided in #491. The selected features are added to the same entry in #492.
+- A `Cuno.lock` holding a recipe dependency is written as `version = 2`; one holding none stays `version = 1`.
+  - Rationale: a project that uses no recipe can still be read by an older cuno.
 - Adding a key raises `version`. An unknown key is an error, not discarded.
   - If `version` is newer than the ones cuno knows, ``error: Cuno.lock was written by a newer cuno (version <version> of the format)`` and `help: update cuno with cuno self update` (exit code 3). The user is not told to delete it.
   - Rationale: if an older cuno silently dropped new keys and wrote the file again, it would report success with the record lost.
@@ -237,6 +239,12 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
 - The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
 - `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
+- The version is the newest one in the library's file that meets the requirement in `Cuno.toml`. If the version `Cuno.lock` records meets it, that one is used.
+- Errors (all exit code 3):
+  - No index: ``error: `<name>` needs a recipe index, and none is set`` and `help: set [index] path in <cuno home>/config.toml` (the remote index is #491)
+  - No recipe: ``error: the recipe index has no recipe for `<name>` ``
+  - No version meeting the requirement: ``error: the recipe index has no version of `<name>` matching <condition>``
+  - The source's SHA-256 differs: ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256``
 - Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
 
 ### Building
@@ -247,6 +255,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - The configuration is always optimized with debug information (CMake's `RelWithDebInfo`), whatever the profile.
   - Rationale: one build serves both `dev` and `release`, and the debugger can follow into the library. The cost is that the library's own asserts do not fire even in `dev`.
 - The header directories, the libraries to link and the DLLs the recipe names are used as the dependency. A DLL is placed as a cuno-format shared dependency's is ("Building together with dependencies" above).
+- Output is as for a cuno-format dependency, with the source shown as `index local` (`Compiling <name> v<version> (index local)`, and the same in `cuno tree`). The first fetch of CMake prints a `Fetching CMake <version>` line.
+- If CMake's configure, build or install fails, its output is shown, followed by ``error: could not compile `<name>` `` as for a failed build (exit code 1). If CMake or Ninja cannot be fetched, it is an error (exit code 3).
 - The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content, the version, the source's SHA-256, the compiler's kind and version, the runtime, the features, and the CMake version.
   - Rationale: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
 

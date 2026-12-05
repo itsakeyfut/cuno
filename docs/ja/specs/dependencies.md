@@ -135,7 +135,9 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
     - 理由: 取得したソースは cuno home の中にあり、ルートからの相対パスはマシンごとに変わる。コミットした `Cuno.lock` が人によって変わらないようにする。
   - 記録しないもの: コンパイラ、ランタイム、プロファイル、ビルドの設定。
     - 理由: ロックはソースを固定するもので、ビルドの設定ごとに別のロックを持つと、統合も更新も難しくなる（Conan 1 が同じ理由でやめた）。
-- 段階 2 は、レシピの版と、選んだ features を同じ項目に足す。
+- 段階 2 のレシピの依存は、`version` と、取得したソースの `sha256`、レシピを引いたインデックス `index` を記録する。`[index] path` の手元のインデックスは `index = "local"`（マシンごとのパスを書かない）。リモートのインデックスと、そのコミットの記録は #491 で決める。選んだ features は #492 で同じ項目に足す。
+- レシピの依存を含む `Cuno.lock` は `version = 2`、含まないものは `version = 1` のまま書く。
+  - 理由: レシピを使わないプロジェクトは、古い cuno でもそのまま読める。
 - キーを足すときは `version` を上げる。知らないキーは、捨てずにエラーにする。
   - `version` が cuno の知るものより新しければ ``error: Cuno.lock was written by a newer cuno (version <版> of the format)`` と `help: update cuno with cuno self update`（終了コード 3）。消すようには案内しない。
   - 理由: 古い cuno が新しいキーを黙って捨てて書き直すと、記録が失われたまま成功と報告する。
@@ -235,6 +237,12 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 1 ライブラリ 1 ファイル（`<名前の先頭 2 文字>/<名前>.toml`）。ビルドの方法を 1 回書き、版ごとに上流の配布物の URL と SHA-256 を並べる。版によって設定が違うときは、その版の中で上書きする。
 - ソースは上流の配布物を使う。cuno はソースを預からない（預かるのは段階 3）。取得したソースは SHA-256 を照らし合わせ、違えばエラー（終了コード 3）。何もビルドしない。
 - 利用者の `config.toml` の `[index] path` で、手元のディレクトリをインデックスとして使える（レシピを作って確かめるため）。
+- 版は、そのライブラリのファイルにある版のうち、`Cuno.toml` の条件を満たす最も新しいもの。`Cuno.lock` の記録が条件を満たしていれば、それを使う。
+- エラー（どれも終了コード 3）:
+  - インデックスがない: ``error: `<名前>` needs a recipe index, and none is set`` と `help: set [index] path in <管理ディレクトリ>/config.toml`（リモートのインデックスは #491）
+  - レシピがない: ``error: the recipe index has no recipe for `<名前>` ``
+  - 条件を満たす版がない: ``error: the recipe index has no version of `<名前>` matching <条件>``
+  - ソースの SHA-256 が違う: ``error: the source of `<名前>` v<版> from <URL> does not match the recipe's sha256``
 - レシピに Lua は要らない。SDL3 は CMake の設定だけで書けることを確かめた。レシピで書けないものが現れたら、Lua の逃げ道（#489）を設計する。
 
 ### ビルド
@@ -245,6 +253,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 構成は、プロファイルによらず常に最適化とデバッグ情報（CMake の `RelWithDebInfo`）。
   - 理由: 1 回のビルドを `dev` と `release` で共有でき、デバッガでライブラリの中も追える。代償として、ライブラリの中の assert は `dev` でも効かない。
 - レシピが挙げるヘッダのディレクトリ、リンクするライブラリ、DLL を依存として使う。DLL の置き場所は cuno 形式の shared の依存と同じ（上の「依存とともにビルドする」）。
+- 表示は cuno 形式の依存と同じ。取得元は `index local` と示す（`Compiling <名前> v<版> (index local)`、`cuno tree` も同じ）。CMake の初回の取得は `Fetching CMake <版>` の行を出す。
+- CMake の configure・ビルド・インストールのどれかが失敗すると、その出力を示し、ビルドの失敗と同じく ``error: could not compile `<名前>` ``（終了コード 1）。CMake と Ninja を取得できなければエラー（終了コード 3）。
 - ビルドした結果は cuno home に置き、プロジェクトをまたいで、また `cuno clean` の後も使い回す（下の「バイナリキャッシュ」）。キーは、ビルドに渡すものすべて: レシピの中身、版、ソースの SHA-256、コンパイラの種類と版、ランタイム、features、CMake の版。
   - 理由: キーに入らない設定があると、違う設定でビルドしたものを黙って使う。SDL3 の初回のビルドは約 2 分（ほとんどが CMake の configure）で、プロジェクトごとに払わせない。
 

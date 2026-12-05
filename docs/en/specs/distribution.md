@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 118b5e57a57ff474990050b9caafacd31027b0be -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 160b670a7488a7ae9062a06735dfa06b4cf91d2a -->
 
 # Distribution and Operation of cuno Itself
 
@@ -39,6 +39,7 @@
 | `registry/` | Recipe index |
 | `sources/` | Dependency sources |
 | `builds/` | Cache of built dependencies |
+| `tools/` | CMake and Ninja at pinned versions, for building recipes ([dependencies.md](dependencies.md#building)) |
 | `toolchains/` | Automatically installed compilers |
 
 - A command that builds writes the bundled headers before it builds. A file whose content is already the same is not rewritten. If they cannot be written, it is an error (exit code 3).

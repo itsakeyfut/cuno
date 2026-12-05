@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 3ebd20afd949badadc63acb61db54b0d8e64fbdd -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob fd234c0c49e5552e5515e31c13c2887afda22110 -->
 
 # Configuration Files
 
@@ -454,6 +454,9 @@ ndk = "C:/Android/ndk/27.0"
 color = "auto"                 # Coloring (auto / always / never)
 verbose = false                # Whether to show verbose output (true / false)
 
+[index]                        # Recipe index (user config only)
+path = "D:/recipes"            # Use a local directory as the index
+
 [alias]                        # Command aliases
 b = "build"
 rr = "run --release"
@@ -503,6 +506,16 @@ For cross-compilation. Per target, write the locations of required tools, etc. (
 
 - `true`: Always shows the same output as with `-v`. When `-q` is given, however, `-q` wins ([commands.md](commands.md#available-for-all-commands)).
 - `false`: Normal output. Default.
+
+#### `[index]`
+
+| Item | Default | Description |
+|---|---|---|
+| `path` | none | Use a local directory as the recipe index ([dependencies.md](dependencies.md#stage-2-using-existing-libraries-through-recipes)) |
+
+- It can be written only in the user config. Written in a project's `.cuno/config.toml`, it is warned about and ignored like an unknown key.
+  - Rationale: it is for whoever writes recipes to check them on their machine; placed in a project, the recipes used would differ for each person building it.
+- A relative path is resolved from the cuno home (as other user-level settings are).
 
 #### `[alias]`
 
