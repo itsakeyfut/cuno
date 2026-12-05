@@ -148,8 +148,10 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
   | `LIBPATH` | `<MSVC>\lib\x64` |
   | `PATH`（先頭に足す） | `<MSVC>\bin\Hostx64\x64`、`<SDK>\bin\<バージョン>\x64` |
 
-- **コンパイラやリンカが自分で読む環境変数は渡さない。** `CL` / `_CL_`（cl.exe と clang-cl のオプション）、`LINK` / `_LINK_`（link.exe と lld-link のオプション）、`CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH`（Clang と GCC のインクルードパス）、`LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH`（GCC がライブラリと自分のプログラムを探す場所）、`DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES`（GCC が書くもう 1 つのヘッダ依存のファイル）は、ビルド、標準ライブラリの確認、`cuno doctor`、GCC の検出の環境から取り除く。ビルド系コマンドは、設定されていたものを 1 つずつ警告する（`warning: CL is set in the environment and is not used`、`help: write the flags in Cuno.toml`）。
+- **コンパイラやリンカが自分で読む環境変数は渡さない。** `CL` / `_CL_`（cl.exe と clang-cl のオプション）、`LINK` / `_LINK_`（link.exe と lld-link のオプション）、`CCC_OVERRIDE_OPTIONS`（clang と clang-cl が自分のコマンドラインに加える編集）、`CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH`（Clang と GCC のインクルードパス）、`LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH`（GCC がライブラリと自分のプログラムを探す場所）、`DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES`（GCC が書くもう 1 つのヘッダ依存のファイル）、`GCC_COMPARE_DEBUG`（GCC が `-fcompare-debug` を加える）は、ビルド、標準ライブラリの確認、`cuno doctor`、GCC と LLVM の検出の環境から取り除く。ビルド系コマンドは、設定されていたものを 1 つずつ警告する（`warning: CL is set in the environment and is not used`、`help: write the flags in Cuno.toml`）。
   - 理由: これらはコマンドラインに現れずにフラグを足すため、`Cuno.toml` と違うフラグで黙ってビルドし、成功と報告することになる（例: `_CL_=-DNDEBUG` で dev プロファイルにも `NDEBUG` が定義される）。`-v` の表示にも出ない。エラーにしないのは、全体に `CL=/MP` などを設定している利用者が、cuno を使うたびに消さずに済むように。
+  - LLVM の検出から取り除くのは、`CCC_OVERRIDE_OPTIONS` が `--version` と `/?` の出力（ビルド対象・版・cl 形式かどうか）を変え、使える clang を使えないと判定してしまうため。
+  - `SOURCE_DATE_EPOCH`（GCC と Clang が `__DATE__`・`__TIME__` をその時刻にする）は渡す。フラグを足すものではなく、再現できるビルドのために利用者が意図して設定するもの。
 
 - **Developer Command Prompt の変数は取り除く。** `VSINSTALLDIR`、`VCINSTALLDIR`、`VCToolsInstallDir`、`EXTERNAL_INCLUDE`、`WindowsSdkDir`、`WindowsSDKVersion`、`UniversalCRTSdkDir`、`UCRTVersion`。clang / clang-cl はこれらからツールセットとリンカーを探すため、別の Visual Studio の Developer Command Prompt から cuno を実行すると、cuno が選んだものと違うツールセットで成功してしまう。
 - `vcvars64.bat` が設定するもののうち、次は設定しない（使えばエラーで分かる）。
