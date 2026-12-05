@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob f2d585e6f6df7f8645ccf197f982c756048b67e3 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob cc317c9c7b15bfefa53bcf93a6c847a44e565efc -->
 
 # Dependency Management
 
@@ -237,7 +237,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 ### The index and recipes
 
-- For now the index lives in cuno's own repository under `index/`, and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded. cuno bundles the index in its executable (`index/` is embedded when cuno is built) and fetches nothing. The index's version is cuno's, and is not written to `Cuno.lock`. New libraries and versions arrive with a cuno update.
+- For now the index lives in cuno's own repository under `crates/cuno-deps/index/` (inside the crate that embeds it, since every crate is published to crates.io), and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded. cuno bundles the index in its executable (embedded when cuno is built) and fetches nothing. The index's version is cuno's, and is not written to `Cuno.lock`. New libraries and versions arrive with a cuno update.
   - Rationale: resolving needs no network, and the content passes the same release verification as cuno itself. The source is fixed by `sha256`, and when how a recipe builds changes with cuno's version, the build's key ("Building" below) changes, so an old build is not reused.
   - `[index] path` makes cuno read a local directory in place of the bundled index.
 - One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
