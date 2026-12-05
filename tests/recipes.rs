@@ -952,9 +952,25 @@ fn a_library_is_added_from_the_index_by_name() {
         "{}",
         locked(&p)
     );
-    // Nothing written for what cannot be added.
+    // Nothing written for what cannot be added: `bad` is in the index, but
+    // its source fails when resolving, after the entry is made.
+    let wrong = format!(
+        "\n[[version]]\nversion = \"1.0.0\"\nurl = \"file:///{}\"\nsha256 = \"{}\"\n",
+        p.path()
+            .join("mini-1.0.0.tar.gz")
+            .display()
+            .to_string()
+            .replace('\\', "/"),
+        "0".repeat(64)
+    );
+    recipe(&p, "bad", "shared", "", &wrong);
     let (before, lock_before) = (manifest(&p), locked(&p));
     for (args, code, says) in [
+        (
+            &["add", "bad"][..],
+            3,
+            "error: the source of `bad` v1.0.0 from file:///",
+        ),
         (
             &["add", "nosuch"][..],
             3,
