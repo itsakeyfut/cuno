@@ -1228,6 +1228,10 @@ fn plan_recipe(
         // On the command line a step is judged by, so a new compiler at the
         // same path builds the library again.
         define("CUNO_COMPILER_VERSION", &tool.selected.version.to_string()),
+        // Packages registered on the machine are not the recipe's
+        // (`docs/en/specs/dependencies.md`, "Building").
+        define("CMAKE_FIND_USE_PACKAGE_REGISTRY", &"OFF"),
+        define("CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY", &"OFF"),
     ];
     if let Some(target) = compiler.target {
         args.push(define("CMAKE_C_COMPILER_TARGET", &target));
