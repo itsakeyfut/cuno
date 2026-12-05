@@ -132,6 +132,7 @@ impl Wanted<'_> {
 }
 
 /// An archive in the cache.
+#[derive(Clone)]
 pub struct Archived {
     /// The directory of the package in it.
     pub package: PathBuf,
