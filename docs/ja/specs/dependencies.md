@@ -137,8 +137,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
     - 理由: ロックはソースを固定するもので、ビルドの設定ごとに別のロックを持つと、統合も更新も難しくなる（Conan 1 が同じ理由でやめた）。
 - 段階 2 のレシピの依存は、`version` と、取得したソースの `sha256`、レシピを引いたインデックス `index` を記録する。値は cuno のレシピインデックスを指す `"cuno"` で、`[index] path` の手元のインデックスを使っても同じ。
   - 理由: どのインデックスから引いたかはマシンごとの設定で、記録に入れるとマシンごとに `Cuno.lock` が書き換わり、`--locked` が失敗する。ソースは `sha256` が固定する。インデックスの版は cuno の版で、記録しない（下の「インデックスとレシピ」）。
-- 選んだ features は #492 で同じ項目に足す。
-- レシピの依存を含む `Cuno.lock` は `version = 2`、含まないものは `version = 1` のまま書く。
+- インストール済みのものを使う依存（`system = true`）は、見つけた版の `version` と `system = true` を記録する（下の「システムライブラリ（Vulkan SDK 等）」）。features は記録しない（下の「features（条件付き機能）」）。
+- システムライブラリを含む `Cuno.lock` は `version = 3`、レシピの依存を含むものは `version = 2`、どちらも含まないものは `version = 1` のまま書く。
   - 理由: レシピを使わないプロジェクトは、古い cuno でもそのまま読める。
 - キーを足すときは `version` を上げる。知らないキーは、捨てずにエラーにする。
   - `version` が cuno の知るものより新しければ ``error: Cuno.lock was written by a newer cuno (version <版> of the format)`` と `help: update cuno with cuno self update`（終了コード 3）。消すようには案内しない。
@@ -335,6 +335,14 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `[[version]]` のないレシピ（Vulkan のように、ソースからビルドできないもの）は、`system = true` でしか使えない。書かなければエラー（終了コード 3）。``error: `<名前>` cannot be built from source`` と `help: write <名前> = { version = "<条件>", system = true }`。
   - 理由: `Cuno.toml` を読めば、マシンに入っているものに頼っていると分かるように。
   - `cuno add <名前>` は、このレシピでは、インストール済みの版で `<名前> = { version = "<版>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
+- `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
+- 環境変数の値が相対パスなら、cuno を実行したディレクトリからのものとして読む。
+- インストール先に `include` か `lib` のディレクトリがなければエラー（終了コード 3）。``error: the installed `<名前>` at <パス> has no <ディレクトリ>`` と `help: set <環境変数> to where <名前> is installed`。
+- 版は、数字だけの 3 つ以上の部分（`.` で区切る）から読む。`v1.4.341`、`1.4`、`1.2.3-rc1` などからは読めない。
+- `system = true` の依存には `features` を書けない（エラー、終了コード 3）。インストール済みのものは、そのビルドの設定を選べないため。
+- グラフの中で、同じライブラリをインストール済みで使う依存と、レシピからビルドする依存があればエラー（終了コード 3）。``error: two different `<名前>` are needed: <依存> needs the installed one, <依存> needs it built from its recipe``（順は先に見つけたものから）と `help: write system = true in both, or in neither`。
+  - 理由: ライブラリは 1 つ（上の「バージョン」）。どちらかに黙って揃えると、先に見つけた依存によって結果が変わる。
+- インストール済みのものは、それを使うすべての依存の `version` の条件を満たさなければならない。満たさない依存があれば、その依存の位置で、上の ``error: the installed `<名前>` at <パス> is <版>, which does not meet <条件>``。
 
 ## バイナリキャッシュ
 

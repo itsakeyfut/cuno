@@ -449,7 +449,7 @@ fn add_from_index(
         },
         lock: LockMode::Deferred,
     };
-    let version = with_resolve_options(
+    let found = with_resolve_options(
         settings,
         fetching,
         Forget::Nothing,
@@ -460,10 +460,13 @@ fn add_from_index(
         |options| cuno_deps::index_version(name, requirement.as_ref(), options),
     )
     .map_err(boxed)?;
-    let written = condition.map_or_else(|| version.clone(), str::to_owned);
+    let written = condition.map_or_else(|| found.version.clone(), str::to_owned);
     let text = read(&file).map_err(boxed)?;
     let shown = cuno_manifest::shown_path(&file, cwd);
-    let keys = vec![("version", written)];
+    let mut keys = vec![("version", written)];
+    if found.system {
+        keys.push(("system", "true".to_owned()));
+    }
     let (changed, existed) =
         cuno_manifest::set_dependency(&text, &shown, name, &WrittenDependency { keys })
             .map_err(boxed)?;
@@ -486,7 +489,7 @@ fn add_from_index(
         shell.status("Replacing", format!("{name} in Cuno.toml"));
     } else {
         let locked = resolved.lock.get(name);
-        let version = locked.map_or(version, |p| p.version.clone());
+        let version = locked.map_or(found.version, |p| p.version.clone());
         let source = locked
             .map(|p| cuno_deps::shown_source(&p.source))
             .unwrap_or_default();

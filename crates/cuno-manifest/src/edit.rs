@@ -61,11 +61,11 @@ pub fn set_dependency(
                     // In place, with the spacing and comment it had.
                     Some(old) => {
                         let decor = old.decor().clone();
-                        *old = toml_edit::Value::from(value.as_str());
+                        *old = written(key, value);
                         *old.decor_mut() = decor;
                     }
                     None => {
-                        entry.insert(key, toml_edit::value(value.as_str()));
+                        entry.insert(key, toml_edit::Item::Value(written(key, value)));
                     }
                 }
             }
@@ -84,11 +84,20 @@ pub fn set_dependency(
         }
         let mut entry = toml_edit::InlineTable::new();
         for (key, value) in &dependency.keys {
-            entry.insert(*key, value.as_str().into());
+            entry.insert(*key, written(key, value));
         }
         table.insert(name, toml_edit::value(entry));
         Ok(existed)
     })
+}
+
+/// `value` as `key` is written: `system` as a boolean, every other key as
+/// a string.
+fn written(key: &str, value: &str) -> toml_edit::Value {
+    match key {
+        "system" => toml_edit::Value::from(value == "true"),
+        _ => toml_edit::Value::from(value),
+    }
 }
 
 /// `text`, a `Cuno.toml` read from `file`, without the dependencies

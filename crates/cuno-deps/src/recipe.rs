@@ -21,11 +21,26 @@ pub struct Recipe {
     pub links: Vec<String>,
     /// The CMake cache variables every version is built with.
     pub options: BTreeMap<String, String>,
+    /// How the installed library is found, for `system = true`
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    pub system: Option<System>,
     /// Each feature's settings, laid over the options when it is on
     /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
     pub features: BTreeMap<String, BTreeMap<String, String>>,
     /// Its versions, as written.
     pub versions: Vec<RecipeVersion>,
+}
+
+/// Where a recipe's library is installed, and what of it is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System {
+    /// The environment variable naming the installation.
+    pub env: String,
+    /// The header directory, relative to the installation.
+    pub include: String,
+    /// The library directory, relative to the installation.
+    pub lib: String,
 }
 
 /// One version of a recipe.
@@ -53,8 +68,18 @@ struct RawRecipe {
     options: BTreeMap<String, String>,
     #[serde(default)]
     features: BTreeMap<String, BTreeMap<String, String>>,
+    system: Option<RawSystem>,
     #[serde(default)]
     version: Vec<RawVersion>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSystem {
+    env: String,
+    include: String,
+    lib: String,
+    version: String,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +120,10 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 1] = [("sdl3", include_str!("../index/sd/sdl3.toml"))];
+const BUNDLED: [(&str, &str); 2] = [
+    ("sdl3", include_str!("../index/sd/sdl3.toml")),
+    ("vulkan", include_str!("../index/vu/vulkan.toml")),
+];
 
 /// The recipe for `name` in the index at `index`, the bundled one when
 /// `None`; `Ok(None)` when it has none, or why the recipe cannot be read.
@@ -186,11 +214,50 @@ fn parse(text: &str) -> Result<Recipe, String> {
             }
         }
     }
+    let system = match raw.system {
+        None => None,
+        Some(system) => {
+            // The one way of reading a version there is so far.
+            if system.version != "directory" {
+                return Err(format!(
+                    "has [system] version \"{}\", which is not one cuno reads (directory)",
+                    system.version
+                ));
+            }
+            if system.env.is_empty() {
+                return Err("has an empty [system] env".to_owned());
+            }
+            for (key, dir) in [("include", &system.include), ("lib", &system.lib)] {
+                let path = Path::new(dir);
+                let inside = !dir.is_empty()
+                    && path.is_relative()
+                    && !path.has_root()
+                    && path
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)));
+                if !inside {
+                    return Err(format!(
+                        "has [system] {key} \"{dir}\", which is not a directory inside the installation"
+                    ));
+                }
+            }
+            Some(System {
+                env: system.env,
+                include: system.include,
+                lib: system.lib,
+            })
+        }
+    };
+    // Neither built nor found.
+    if versions.is_empty() && system.is_none() {
+        return Err("has no [[version]] and no [system]".to_owned());
+    }
     Ok(Recipe {
         name: raw.name,
         kind,
         links: raw.links,
         options: raw.options,
+        system,
         features: raw.features,
         versions,
     })
@@ -282,7 +349,10 @@ mod tests {
             assert_eq!(text, on_disk, "{name}");
             let recipe = read(None, name).unwrap().expect("found by its name");
             assert_eq!(recipe.name, name);
-            assert!(!recipe.versions.is_empty(), "{name} has no version");
+            assert!(
+                !recipe.versions.is_empty() || recipe.system.is_some(),
+                "{name} has no version and no [system]"
+            );
         }
     }
 
@@ -385,11 +455,16 @@ mod tests {
     fn what_a_recipe_cannot_hold_is_refused() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
         let base = "name = \"m\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"m\"]\n";
-        assert!(parse(base).is_ok());
+        assert!(parse(&format!("{base}{V}")).is_ok());
+        // Neither built nor found.
+        assert_eq!(
+            parse(base).unwrap_err(),
+            "has no [[version]] and no [system]"
+        );
         // The one CMake setting a recipe may give.
         assert!(
             parse(&format!(
-                "{base}[options]\nCMAKE_POLICY_VERSION_MINIMUM = \"3.5\"\n"
+                "{base}[options]\nCMAKE_POLICY_VERSION_MINIMUM = \"3.5\"\n{V}"
             ))
             .is_ok()
         );
@@ -428,5 +503,54 @@ mod tests {
             let why = parse(&text).unwrap_err();
             assert!(why.contains(says), "{text:?}: {why}");
         }
+    }
+
+    /// A recipe's `[system]` names a variable and directories inside the
+    /// installation, and reads its version from the directory; one with
+    /// `[system]` needs no version, one with neither is refused
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    ///
+    /// Mutation: accept an empty `env`, an empty, absolute or `..`
+    /// directory, or another way of reading the version; this test fails.
+    #[test]
+    fn a_recipe_s_system_names_directories_inside_the_installation() {
+        let recipe = |env: &str, include: &str, lib: &str, version: &str| {
+            parse(&format!(
+                "name = \"v\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"v\"]\n\n\
+                 [system]\nenv = \"{env}\"\ninclude = \"{include}\"\nlib = \"{lib}\"\nversion = \"{version}\"\n"
+            ))
+        };
+        let ok = recipe("SDK", "Include", "Lib/x64", "directory").unwrap();
+        assert_eq!(
+            ok.system,
+            Some(System {
+                env: "SDK".to_owned(),
+                include: "Include".to_owned(),
+                lib: "Lib/x64".to_owned(),
+            })
+        );
+        assert!(ok.versions.is_empty());
+        assert_eq!(
+            recipe("", "Include", "Lib", "directory").unwrap_err(),
+            "has an empty [system] env"
+        );
+        for (include, lib) in [
+            ("", "Lib"),
+            ("Include", "C:/Lib"),
+            ("../Include", "Lib"),
+            ("Include", "/Lib"),
+        ] {
+            let why = recipe("SDK", include, lib, "directory").unwrap_err();
+            assert!(
+                why.contains("which is not a directory inside the installation"),
+                "{include} {lib}: {why}"
+            );
+        }
+        assert!(
+            recipe("SDK", "Include", "Lib", "header")
+                .unwrap_err()
+                .contains("not one cuno reads (directory)")
+        );
     }
 }
