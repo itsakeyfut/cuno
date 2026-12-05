@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 2a1fe23312a370f3cca0fe61494258a4dd667645 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 118e4cfc3358fc94bbfa083e98bd40b43982155b -->
 
 # Dependency Management
 
@@ -235,7 +235,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 ### The index and recipes
 
-- The index is a Git repository separate from cuno's own. Users do not touch it; cuno keeps a copy in cuno home and reads it. How it is fetched and refreshed, and how the commit used is recorded, are decided in #491 (open).
+- For now the index lives in cuno's own repository under `index/`, and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded. How cuno fetches, refreshes and reads it, and how the version of the index used is recorded, are decided in #491 (open).
 - One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
 - The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
 - `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
