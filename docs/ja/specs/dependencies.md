@@ -260,7 +260,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別の版を読んで壊れるか起動しない（[build.md](build.md#設定とフラグの対応)）。
 - CMake（configure・ビルド・インストール）には、利用者の環境変数のうち、ビルドするものを変えうるものを渡さない（名前の大文字・小文字は区別しない）。
   - `CMAKE_` で始まるもの、`_ROOT` か `_DIR` で終わるもの（`find_package` が探す `<パッケージ>_ROOT`・`<パッケージ>_DIR`）、`PKG_CONFIG` で始まるもの。
-  - コンパイラとフラグ: `CC`・`CXX`・`CFLAGS`・`CXXFLAGS`・`CPPFLAGS`・`LDFLAGS`・`ASM`・`ASMFLAGS`・`RC`・`RCFLAGS`、ほかの言語の `ASM_NASM`・`ASM_MASM`・`OBJC`・`OBJCXX`・`CUDACXX`・`CUDAFLAGS`・`HIPCXX`・`HIPFLAGS`・`FC`・`FFLAGS`。
+  - `ASM` で始まるもの（アセンブラとそのフラグ。`ASM_MASM`・`ASM_MASMFLAGS`・`ASM_NASM` など方言ごとのものを含む）。
+  - コンパイラとフラグ: `CC`・`CXX`・`CFLAGS`・`CXXFLAGS`・`CPPFLAGS`・`LDFLAGS`・`RC`・`RCFLAGS`、ほかの言語の `OBJC`・`OBJCFLAGS`・`OBJCXX`・`OBJCXXFLAGS`・`CUDACXX`・`CUDAFLAGS`・`CUDAHOSTCXX`・`CUDAARCHS`・`HIPCXX`・`HIPFLAGS`・`HIPHOSTCXX`・`HIPARCHS`・`ISPC`・`ISPCFLAGS`・`SYCLCXX`・`SYCLFLAGS`・`ACPP_TARGETS`・`HIPSYCL_TARGETS`・`SWIFTC`・`CSFLAGS`・`FC`・`FFLAGS`。ml64 が自分で読むオプション `ML`。
   - `DESTDIR`・`VERBOSE`・`MAKEFLAGS`。
   - CMake のパッケージレジストリ（ユーザーとシステム）も使わせない（`CMAKE_FIND_USE_PACKAGE_REGISTRY` と `CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY` を `OFF`）。
   - 理由: レシピが意図したものではなく、マシンにあるライブラリやフラグでビルドされても気づけない。`PATH` は渡す（CMake はリソースコンパイラなどを `PATH` から探すため）。そのため、`PATH` にあるディレクトリの近くのライブラリを `find_package` が見つけることは防がない。

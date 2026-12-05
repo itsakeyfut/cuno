@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 6dfef49448c08406e9ead9db2ad70ceb50dbc278 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 8a2b2fdc791a2853c6bb98dbe53f727e693d5736 -->
 
 # Dependency Management
 
@@ -262,7 +262,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - Rationale: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
 - CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
   - Those starting with `CMAKE_`, those ending in `_ROOT` or `_DIR` (`<package>_ROOT` and `<package>_DIR`, which `find_package` searches), and those starting with `PKG_CONFIG`.
-  - Compilers and flags: `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `ASM`, `ASMFLAGS`, `RC`, `RCFLAGS`, and for other languages `ASM_NASM`, `ASM_MASM`, `OBJC`, `OBJCXX`, `CUDACXX`, `CUDAFLAGS`, `HIPCXX`, `HIPFLAGS`, `FC`, `FFLAGS`.
+  - Those starting with `ASM` (the assembler and its flags, including those of each dialect, such as `ASM_MASM`, `ASM_MASMFLAGS` and `ASM_NASM`).
+  - Compilers and flags: `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `RC`, `RCFLAGS`, and for other languages `OBJC`, `OBJCFLAGS`, `OBJCXX`, `OBJCXXFLAGS`, `CUDACXX`, `CUDAFLAGS`, `CUDAHOSTCXX`, `CUDAARCHS`, `HIPCXX`, `HIPFLAGS`, `HIPHOSTCXX`, `HIPARCHS`, `ISPC`, `ISPCFLAGS`, `SYCLCXX`, `SYCLFLAGS`, `ACPP_TARGETS`, `HIPSYCL_TARGETS`, `SWIFTC`, `CSFLAGS`, `FC` and `FFLAGS`. `ML`, the options ml64 reads itself.
   - `DESTDIR`, `VERBOSE` and `MAKEFLAGS`.
   - CMake's package registries (the user's and the system's) are not used either (`CMAKE_FIND_USE_PACKAGE_REGISTRY` and `CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY` set to `OFF`).
   - Rationale: a library built against what is on the machine, or with its flags, rather than what the recipe means would go unnoticed. `PATH` is given (CMake finds the resource compiler and other tools on `PATH`), so `find_package` finding a library near a directory on `PATH` is not prevented.

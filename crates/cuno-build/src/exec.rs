@@ -234,30 +234,44 @@ const CMAKE_READS: &[&str] = &[
     "CXXFLAGS",
     "CPPFLAGS",
     "LDFLAGS",
-    "ASM",
-    "ASMFLAGS",
     "RC",
     "RCFLAGS",
-    "ASM_NASM",
-    "ASM_MASM",
     "OBJC",
+    "OBJCFLAGS",
     "OBJCXX",
+    "OBJCXXFLAGS",
     "CUDACXX",
     "CUDAFLAGS",
+    "CUDAHOSTCXX",
+    "CUDAARCHS",
     "HIPCXX",
     "HIPFLAGS",
+    "HIPHOSTCXX",
+    "HIPARCHS",
+    "ISPC",
+    "ISPCFLAGS",
+    "SYCLCXX",
+    "SYCLFLAGS",
+    "ACPP_TARGETS",
+    "HIPSYCL_TARGETS",
+    "SWIFTC",
+    "CSFLAGS",
     "FC",
     "FFLAGS",
+    // The options ml64 reads itself, as cl reads `CL`.
+    "ML",
     "DESTDIR",
     "VERBOSE",
     "MAKEFLAGS",
 ];
 
-/// Whether CMake or pkg-config would look for a package where `name`, in
-/// upper case, says: `CMAKE_PREFIX_PATH` and the like, `find_package`'s
-/// `<package>_ROOT` and `<package>_DIR`, and pkg-config's own.
+/// Whether `name`, in upper case, is one of a family CMake or pkg-config
+/// reads: `CMAKE_PREFIX_PATH` and the like, `find_package`'s
+/// `<package>_ROOT` and `<package>_DIR`, pkg-config's own, and the
+/// assembler of each dialect with its flags (`ASM_MASMFLAGS`).
 fn package_search(name: &str) -> bool {
     name.starts_with("CMAKE_")
+        || name.starts_with("ASM")
         || name.ends_with("_ROOT")
         || name.ends_with("_DIR")
         || name.starts_with("PKG_CONFIG")
@@ -603,7 +617,7 @@ mod tests {
     /// A recipe's CMake runs without every `CMAKE_*` variable, in any case,
     /// and without each other variable CMake reads; the rest are kept.
     ///
-    /// Mutation: keep `CMAKE_*`, `*_ROOT`, `*_DIR` or `PKG_CONFIG*`,
+    /// Mutation: keep `CMAKE_*`, `ASM*`, `*_ROOT`, `*_DIR` or `PKG_CONFIG*`,
     /// compare their case, or drop any row of `CMAKE_READS`; this test
     /// fails. Removing `VCToolsInstallDir` (no `_` before `Dir`), which
     /// clang-cl reads, fails it too.
@@ -617,6 +631,9 @@ mod tests {
             "OpenSSL_DIR",
             "pkg_config_libdir",
             "PKG_CONFIG_PATH",
+            "asm_masmflags",
+            "ASM_NASM",
+            "ASMFLAGS",
         ];
         let kept = ["PATH", "INCLUDE", "CMAKEX", "VCToolsInstallDir", "ROOT"];
         let user: Vec<(OsString, OsString)> = removed
