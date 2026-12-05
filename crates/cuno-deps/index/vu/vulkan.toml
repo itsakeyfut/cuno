@@ -1,0 +1,12 @@
+name = "vulkan"
+kind = "shared"
+build-system = "cmake"
+# The loader, vulkan-1.dll, is installed by the GPU driver; only the SDK's
+# import library and headers are used, and nothing is built from source.
+links = ["vulkan-1"]
+
+[system]
+env = "VULKAN_SDK"
+include = "Include"
+lib = "Lib"
+version = "directory"

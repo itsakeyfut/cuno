@@ -225,7 +225,7 @@ pub fn index_version(
     name: &str,
     requirement: Option<&semver::VersionReq>,
     options: &ResolveOptions<'_>,
-) -> Result<String, ConfigError> {
+) -> Result<IndexVersion, ConfigError> {
     let plain = |message: String| ConfigError {
         message,
         location: None,
@@ -239,6 +239,30 @@ pub fn index_version(
     let recipe = recipe::read(options.index, name)
         .map_err(plain)?
         .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
+    // One that cannot be built from source: the installed version, with
+    // `system = true` (`dependencies.md`, "System libraries (Vulkan SDK,
+    // etc.)").
+    if recipe.versions.is_empty()
+        && let Some(system) = &recipe.system
+    {
+        let (root, version) =
+            installed(name, system, options.env).map_err(|(message, help)| ConfigError {
+                help: (!help.is_empty()).then_some(help),
+                ..plain(message)
+            })?;
+        if let Some(wanted) = requirement
+            && !wanted.matches(&version)
+        {
+            return Err(plain(format!(
+                "the installed `{name}` at {} is {version}, which does not meet {wanted}",
+                root.display()
+            )));
+        }
+        return Ok(IndexVersion {
+            version: version.to_string(),
+            system: true,
+        });
+    }
     if requirement.is_none() && recipe.versions.is_empty() {
         return Err(plain(format!(
             "the recipe index has no version of `{name}`"
@@ -256,7 +280,18 @@ pub fn index_version(
                 None => format!("the recipe index has only pre-releases of `{name}`"),
             })
         })?;
-    Ok(chosen.version.to_string())
+    Ok(IndexVersion {
+        version: chosen.version.to_string(),
+        system: false,
+    })
+}
+
+/// What `cuno add <name>` writes for a library from the recipe index.
+pub struct IndexVersion {
+    /// The version.
+    pub version: String,
+    /// Whether it is the installed one, written `system = true`.
+    pub system: bool,
 }
 
 /// Fetches the CMake and Ninja a recipe builds with, at their pinned
@@ -300,6 +335,7 @@ pub fn shown_source(source: &LockedSource) -> String {
         }
         LockedSource::Url { url, path, .. } => format!("url {url}{}", inside(path.as_deref())),
         LockedSource::Index { .. } => "index".to_owned(),
+        LockedSource::System => "system".to_owned(),
     }
 }
 
@@ -430,6 +466,58 @@ fn resolver<'a>(
         deciding: false,
         seen: Seen::default(),
     }
+}
+
+/// Where `name` is installed, as `system` says to find it with `env`, and
+/// its version: the first three numbers of the installation directory's
+/// name; or the error and its help (`dependencies.md`, "System libraries
+/// (Vulkan SDK, etc.)").
+fn installed(
+    name: &str,
+    system: &recipe::System,
+    env: &Env,
+) -> Result<(PathBuf, semver::Version), (String, String)> {
+    let variable = &system.env;
+    let help = || format!("install {name}, or set {variable} to where it is");
+    let Some(root) = env.get(variable).filter(|v| !v.is_empty()) else {
+        return Err((
+            format!("`{name}` is to be the installed one, but {variable} is not set"),
+            help(),
+        ));
+    };
+    let root = PathBuf::from(root);
+    if !root.is_dir() {
+        return Err((
+            format!(
+                "`{name}` is to be the installed one, but {variable} names {}, which does not exist",
+                root.display()
+            ),
+            help(),
+        ));
+    }
+    let unreadable = || {
+        (
+            format!(
+                "cannot read the version of the installed `{name}` from {}",
+                root.display()
+            ),
+            String::new(),
+        )
+    };
+    let dir_name = cuno_core::paths::lexical(&root)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(unreadable)?;
+    let numbers: Vec<u64> = dir_name
+        .split('.')
+        .take(3)
+        .map(|n| n.parse::<u64>().ok())
+        .collect::<Option<_>>()
+        .ok_or_else(unreadable)?;
+    let [major, minor, patch] = numbers[..] else {
+        return Err(unreadable());
+    };
+    Ok((root, semver::Version::new(major, minor, patch)))
 }
 
 /// The error for the first of `features`, as `at` writes them, that
@@ -563,10 +651,12 @@ fn shown_revision(package: &LockedPackage) -> String {
     match &package.source {
         LockedSource::Git { commit, .. } => commit.short().to_owned(),
         LockedSource::Url { sha256, .. } => sha256.short().to_owned(),
-        // A recipe's version is what names the build, not its archive.
-        LockedSource::Root | LockedSource::Path(_) | LockedSource::Index { .. } => {
-            format!("v{}", package.version)
-        }
+        // A recipe's version is what names the build, not its archive;
+        // an installed one's is what was found.
+        LockedSource::Root
+        | LockedSource::Path(_)
+        | LockedSource::Index { .. }
+        | LockedSource::System => format!("v{}", package.version),
     }
 }
 
@@ -930,9 +1020,12 @@ impl Resolver<'_> {
                 };
                 let url = match &origin.source {
                     LockedSource::Git { url, .. } | LockedSource::Url { url, .. } => url,
-                    // A recipe's library has no dependencies, so nothing is
-                    // a path inside its source.
-                    LockedSource::Root | LockedSource::Path(_) | LockedSource::Index { .. } => {
+                    // A recipe's library, built or installed, has no
+                    // dependencies, so nothing is a path inside its source.
+                    LockedSource::Root
+                    | LockedSource::Path(_)
+                    | LockedSource::Index { .. }
+                    | LockedSource::System => {
                         unreachable!("only a fetched source has a fetched directory")
                     }
                 };
@@ -967,9 +1060,12 @@ impl Resolver<'_> {
                         sha256: sha256.clone(),
                         path: path_in,
                     },
-                    // A recipe's library has no dependencies, so nothing is
-                    // a path inside its source.
-                    LockedSource::Root | LockedSource::Path(_) | LockedSource::Index { .. } => {
+                    // A recipe's library, built or installed, has no
+                    // dependencies, so nothing is a path inside its source.
+                    LockedSource::Root
+                    | LockedSource::Path(_)
+                    | LockedSource::Index { .. }
+                    | LockedSource::System => {
                         unreachable!("only a fetched source has a fetched directory")
                     }
                 };
@@ -1138,6 +1234,21 @@ impl Resolver<'_> {
                 recipe.name
             )));
         }
+        if entry.dependency.system {
+            return self.system_package(entry, &recipe, forgotten);
+        }
+        // Only the installed one can be used (`dependencies.md`, "System
+        // libraries (Vulkan SDK, etc.)").
+        if recipe.versions.is_empty() {
+            let requirement = (entry.dependency.version.as_ref())
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            return Err(error(
+                at,
+                format!("`{name}` cannot be built from source"),
+                format!("write {name} = {{ version = \"{requirement}\", system = true }}"),
+            ));
+        }
         let requirement = (entry.dependency.version.clone())
             .expect("a dependency on the index is written with its version");
         let record = self.record(name, forgotten).cloned();
@@ -1304,6 +1415,66 @@ impl Resolver<'_> {
             // record to forget.
             Forget::Below(below) => self.below.contains(name) || chain.contains(below),
         }
+    }
+
+    /// `entry`'s library as installed, as `recipe`'s `[system]` says to
+    /// find it: a header-only package whose headers, libraries and the
+    /// directory they are in its dependents use (`dependencies.md`,
+    /// "System libraries (Vulkan SDK, etc.)").
+    fn system_package(
+        &mut self,
+        entry: &Entry<'_>,
+        recipe: &recipe::Recipe,
+        forgotten: bool,
+    ) -> Result<(ResolvedPackage, Origin), ConfigError> {
+        let name = entry.name;
+        let at = Some(&entry.dependency.location);
+        let Some(system) = &recipe.system else {
+            return Err(error(
+                at,
+                format!("the recipe of `{name}` does not say how to find an installed one"),
+                "remove system = true to build it from source",
+            ));
+        };
+        let (root, version) =
+            installed(name, system, self.options.env).map_err(|(m, h)| error(at, m, h))?;
+        let requirement = (entry.dependency.version.as_ref())
+            .expect("a dependency on the index is written with its version");
+        if !requirement.matches(&version) {
+            return Err(error(
+                at,
+                format!(
+                    "the installed `{name}` at {} is {version}, which does not meet {requirement}",
+                    root.display()
+                ),
+                "",
+            ));
+        }
+        let recorded = matches!(self.record(name, forgotten), Some(LockedSource::System))
+            && (self.old.and_then(|lock| lock.get(name)))
+                .is_some_and(|p| p.version == version.to_string());
+        if !recorded && self.options.lock == LockMode::Locked {
+            return Err(needs_update(&format!(
+                "`{name}` is not recorded as written"
+            )));
+        }
+        let text = format!(
+            "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"header-only\"\n"
+        );
+        let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
+        if let Some(lib) = &mut manifest.lib {
+            lib.public_headers = vec![root.join(&system.include)];
+        }
+        // Linked from where it is installed; no DLL is copied, the one the
+        // driver or the system placed is loaded.
+        manifest.build.links = Some(recipe.links.clone());
+        manifest.build.lib_dirs = Some(vec![root.join(&system.lib)]);
+        let manifest = self.as_dependency(manifest);
+        let origin = Origin {
+            source: LockedSource::System,
+            fetched: None,
+        };
+        Ok((ResolvedPackage::new(root, manifest), origin))
     }
 
     /// The version `Cuno.lock` records for `name` from the index, unless it

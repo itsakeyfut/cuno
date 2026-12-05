@@ -21,11 +21,26 @@ pub struct Recipe {
     pub links: Vec<String>,
     /// The CMake cache variables every version is built with.
     pub options: BTreeMap<String, String>,
+    /// How the installed library is found, for `system = true`
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    pub system: Option<System>,
     /// Each feature's settings, laid over the options when it is on
     /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
     pub features: BTreeMap<String, BTreeMap<String, String>>,
     /// Its versions, as written.
     pub versions: Vec<RecipeVersion>,
+}
+
+/// Where a recipe's library is installed, and what of it is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System {
+    /// The environment variable naming the installation.
+    pub env: String,
+    /// The header directory, relative to the installation.
+    pub include: String,
+    /// The library directory, relative to the installation.
+    pub lib: String,
 }
 
 /// One version of a recipe.
@@ -53,8 +68,18 @@ struct RawRecipe {
     options: BTreeMap<String, String>,
     #[serde(default)]
     features: BTreeMap<String, BTreeMap<String, String>>,
+    system: Option<RawSystem>,
     #[serde(default)]
     version: Vec<RawVersion>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSystem {
+    env: String,
+    include: String,
+    lib: String,
+    version: String,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +120,10 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 1] = [("sdl3", include_str!("../index/sd/sdl3.toml"))];
+const BUNDLED: [(&str, &str); 2] = [
+    ("sdl3", include_str!("../index/sd/sdl3.toml")),
+    ("vulkan", include_str!("../index/vu/vulkan.toml")),
+];
 
 /// The recipe for `name` in the index at `index`, the bundled one when
 /// `None`; `Ok(None)` when it has none, or why the recipe cannot be read.
@@ -186,11 +214,33 @@ fn parse(text: &str) -> Result<Recipe, String> {
             }
         }
     }
+    let system = match raw.system {
+        None => None,
+        Some(system) => {
+            // The one way of reading a version there is so far.
+            if system.version != "directory" {
+                return Err(format!(
+                    "has [system] version \"{}\", which is not one cuno reads (directory)",
+                    system.version
+                ));
+            }
+            Some(System {
+                env: system.env,
+                include: system.include,
+                lib: system.lib,
+            })
+        }
+    };
+    // Neither built nor found.
+    if versions.is_empty() && system.is_none() {
+        return Err("has no [[version]] and no [system]".to_owned());
+    }
     Ok(Recipe {
         name: raw.name,
         kind,
         links: raw.links,
         options: raw.options,
+        system,
         features: raw.features,
         versions,
     })
@@ -282,7 +332,10 @@ mod tests {
             assert_eq!(text, on_disk, "{name}");
             let recipe = read(None, name).unwrap().expect("found by its name");
             assert_eq!(recipe.name, name);
-            assert!(!recipe.versions.is_empty(), "{name} has no version");
+            assert!(
+                !recipe.versions.is_empty() || recipe.system.is_some(),
+                "{name} has no version and no [system]"
+            );
         }
     }
 
@@ -385,11 +438,16 @@ mod tests {
     fn what_a_recipe_cannot_hold_is_refused() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
         let base = "name = \"m\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"m\"]\n";
-        assert!(parse(base).is_ok());
+        assert!(parse(&format!("{base}{V}")).is_ok());
+        // Neither built nor found.
+        assert_eq!(
+            parse(base).unwrap_err(),
+            "has no [[version]] and no [system]"
+        );
         // The one CMake setting a recipe may give.
         assert!(
             parse(&format!(
-                "{base}[options]\nCMAKE_POLICY_VERSION_MINIMUM = \"3.5\"\n"
+                "{base}[options]\nCMAKE_POLICY_VERSION_MINIMUM = \"3.5\"\n{V}"
             ))
             .is_ok()
         );

@@ -202,6 +202,11 @@ pub struct Dependency {
     /// dependency from the recipe index (`docs/en/specs/dependencies.md`,
     /// "features (conditional features)").
     pub features: Vec<String>,
+    /// `system`: whether the installed library is used rather than built
+    /// from its recipe; only on a dependency from the recipe index
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    pub system: bool,
 }
 
 /// Where a dependency comes from (`docs/en/specs/dependencies.md`,
@@ -1457,7 +1462,6 @@ impl Check<'_> {
         };
         for (field, value) in [
             ("link", &table.link),
-            ("system", &table.system),
             ("default-features", &table.default_features),
             ("optional", &table.optional),
             ("package", &table.package),
@@ -1603,12 +1607,39 @@ impl Check<'_> {
                 names
             }
         };
+        let system = match table.system {
+            None => false,
+            Some(value) => {
+                let path = format!("{prefix}.system");
+                let Some(system) = value.as_bool() else {
+                    return Err(self.error(
+                        &path,
+                        format!(
+                            "`{path}` in {} is neither true nor false",
+                            self.doc.file.display()
+                        ),
+                    ));
+                };
+                if system && source != DependencySource::Index {
+                    return Err(self.doc.error(
+                        &path,
+                        format!(
+                            "`{path}` in {} is for a library from the recipe index",
+                            self.doc.file.display()
+                        ),
+                        Some("remove `system`".to_owned()),
+                    ));
+                }
+                system
+            }
+        };
         Ok(Dependency {
             source,
             version,
             location: self.doc.locate(&prefix),
             allow_build: table.allow_build.unwrap_or(false),
             features,
+            system,
         })
     }
 
@@ -2925,7 +2956,12 @@ indent-width = 2
             (
                 "[dependencies]\nfmt = { path = \"a\", system = true }\n",
                 5,
-                "`system` in a dependency is not available yet",
+                "`dependencies.fmt.system` in Cuno.toml is for a library from the recipe index",
+            ),
+            (
+                "[dependencies]\nfmt = { version = \"1\", system = \"yes\" }\n",
+                5,
+                "`dependencies.fmt.system` in Cuno.toml is neither true nor false",
             ),
             (
                 "[dependencies]\nfmt = { path = \"a\", default-features = false }\n",
