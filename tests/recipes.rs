@@ -386,7 +386,8 @@ support::per_compiler! {
     /// target, drop the recipe's options or `RelWithDebInfo` or the
     /// runtime or the compiler's version, run the `cmake` on `PATH`, keep
     /// the user's variables (in any case, `Fake_ROOT` and `Fake_DIR`
-    /// included), give GCC no static runtime, name
+    /// included), let CMake read its package registries,
+    /// give GCC no static runtime, name
     /// a static library as a shared one, let the dependency's compiles not
     /// wait, leave the DLL where CMake installed it, lock it as version 1,
     /// or have the second build configure it again; this test fails.
@@ -473,6 +474,13 @@ fn built_and_linked(name: &str, compiler: Compiler) {
         !cached(&p, "mini", "CUNO_COMPILER_VERSION").is_empty(),
         "{name}"
     );
+    // A package registered on the machine is not looked at.
+    for registry in [
+        "CMAKE_FIND_USE_PACKAGE_REGISTRY",
+        "CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY",
+    ] {
+        assert_eq!(cached(&p, "mini", registry), "OFF", "{name}: {registry}");
+    }
     let target = cached(&p, "mini", "CMAKE_CXX_COMPILER_TARGET");
     match compiler {
         Compiler::Clang | Compiler::ClangCl => {
