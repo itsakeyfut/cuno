@@ -1177,6 +1177,11 @@ fn hold_recipe_homes(
 /// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
 /// The configure starts afresh whenever it runs, so a cache another
 /// compiler left is never reused.
+/// The longest a recipe's build directory may be: CMake fails at an
+/// object path over 250 characters, and this leaves 100 for the library's
+/// own paths under it.
+const RECIPE_BUILD_LIMIT: usize = 150;
+
 fn plan_recipe(
     tool: &Toolchain<'_>,
     profile: Profile,
@@ -1200,6 +1205,16 @@ fn plan_recipe(
     // Claimed for its key once it is held, when the build runs.
     let (home, _) = recipe_home(tool, profile, host, dependency, recipe);
     let build_dir = home.join("build");
+    // Room for the paths CMake makes under it (`dependencies.md`,
+    // "Building").
+    let length = build_dir.to_string_lossy().encode_utf16().count();
+    if host == HostOs::Windows && length > RECIPE_BUILD_LIMIT {
+        return Err(BuildError::RecipeBuildTooDeep {
+            name: name.clone(),
+            dir: build_dir,
+            length,
+        });
+    }
     let install = home.join("install");
     let copy = recipe.install_dir();
     let define = |key: &str, value: &dyn AsRef<std::ffi::OsStr>| {

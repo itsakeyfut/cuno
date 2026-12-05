@@ -188,6 +188,11 @@ fn recipe(p: &Project, name: &str, kind: &str, options: &str, versions: &str) {
 
 /// Names the index `idx` in `p`'s cuno home.
 fn set_index(p: &Project) {
+    set_index_in(p, p.home());
+}
+
+/// Names `p`'s index `idx` in the cuno home `home`.
+fn set_index_in(p: &Project, home: &Path) {
     let idx = p
         .path()
         .join("idx")
@@ -195,7 +200,7 @@ fn set_index(p: &Project) {
         .to_string()
         .replace('\\', "/");
     std::fs::write(
-        p.home().join("config.toml"),
+        home.join("config.toml"),
         format!("[index]\npath = \"{idx}\"\n"),
     )
     .unwrap();
@@ -230,9 +235,14 @@ fn project(requirement: &str, sha: Option<&str>, index: bool) -> Project {
 /// pinned ones, and returns `PATH` without their directories, or `None`
 /// when they are not here and the tests may skip.
 fn tools(p: &Project) -> Option<String> {
+    tools_in(p.home())
+}
+
+/// [`tools`] for the cuno home `home`.
+fn tools_in(home: &Path) -> Option<String> {
     let cmake = require_on_path("cmake")?;
     let ninja = require_on_path("ninja")?;
-    let tools = p.home().join("tools");
+    let tools = home.join("tools");
     let cmake_dir = tools.join(CMAKE_DIR);
     std::fs::create_dir_all(&cmake_dir).unwrap();
     // CMake finds its modules from where its executable is, so the whole
@@ -1222,4 +1232,61 @@ fn a_version_left_for_another_requirement_is_not_fetched() {
         "{}",
         tree.stderr
     );
+}
+
+/// A recipe's build directory longer than CMake's builds can use stops the
+/// build before anything is compiled, naming the directory and what to do
+/// (`docs/en/specs/dependencies.md`, "Building"); one character shorter
+/// builds. The directory is `<home>/builds/mini-1.0.0-<16 digits>/build`,
+/// 41 characters past the home.
+///
+/// Mutation: skip the check, or allow one character more or less; this
+/// test fails.
+#[test]
+fn a_recipe_build_too_deep_for_cmake_stops_first() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = project("1", None, false);
+    let home_of = |length: usize| {
+        let base = p.path().join("h");
+        let pad = length - base.as_os_str().len() - 1;
+        base.join("x".repeat(pad))
+    };
+    for (home, deep) in [(home_of(110), true), (home_of(109), false)] {
+        std::fs::create_dir_all(&home).unwrap();
+        let Some(path) = tools_in(&home) else {
+            return;
+        };
+        set_index_in(&p, &home);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["build", "--compiler", name])
+            .current_dir(p.path().join("app"));
+        let home_text = home.display().to_string();
+        let run = p.run_command_with(cmd, &[("PATH", &path), ("CUNO_HOME", &home_text)]);
+        if deep {
+            assert_eq!(run.code, Some(3), "{}", run.stderr);
+            assert!(
+                run.stderr
+                    .contains("error: the build of `mini` would be in ")
+                    && run
+                        .stderr
+                        .contains("which is 151 characters, longer than a CMake build can use"),
+                "{}",
+                run.stderr
+            );
+            assert!(
+                run.stderr
+                    .contains("help: set CUNO_HOME to a shorter directory"),
+                "{}",
+                run.stderr
+            );
+            assert!(!run.stderr.contains("Compiling"), "{}", run.stderr);
+        } else {
+            assert_eq!(run.code, Some(0), "{}", run.stderr);
+        }
+    }
 }

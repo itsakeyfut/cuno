@@ -131,6 +131,16 @@ pub enum BuildError {
         /// Its length in UTF-16 units.
         length: usize,
     },
+    /// A recipe's build directory too deep for the paths CMake makes under
+    /// it (`dependencies.md`, "Building").
+    RecipeBuildTooDeep {
+        /// The library.
+        name: String,
+        /// Its build directory.
+        dir: PathBuf,
+        /// The directory's length in UTF-16 units.
+        length: usize,
+    },
     /// A custom rule that cannot be planned: a pattern that matches no
     /// file, two inputs making one output, a program not found, a
     /// dependency's rules (`docs/en/specs/build.md`, "Custom rules"). It
@@ -219,6 +229,11 @@ impl fmt::Display for BuildError {
                 "the build would write {}, which is {length} characters, longer than Windows allows",
                 path.display()
             ),
+            BuildError::RecipeBuildTooDeep { name, dir, length } => write!(
+                f,
+                "the build of `{name}` would be in {}, which is {length} characters, longer than a CMake build can use",
+                dir.display()
+            ),
             BuildError::NotAscii { what, path } => {
                 let path = path.display();
                 match what {
@@ -265,7 +280,8 @@ impl CunoError for BuildError {
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
             | BuildError::NotAscii { .. }
-            | BuildError::PathTooLong { .. } => ExitClass::Setup,
+            | BuildError::PathTooLong { .. }
+            | BuildError::RecipeBuildTooDeep { .. } => ExitClass::Setup,
         }
     }
 
@@ -324,6 +340,9 @@ impl CunoError for BuildError {
                 "build into a directory with a shorter path (--target-dir, CUNO_TARGET_DIR or [build] target-dir)"
                     .to_owned(),
             ),
+            BuildError::RecipeBuildTooDeep { .. } => {
+                Some("set CUNO_HOME to a shorter directory".to_owned())
+            }
             BuildError::NotAscii { what, .. } => Some(
                 match what {
                     NotAscii::Target => "build into a directory whose path is ASCII (--target-dir, CUNO_TARGET_DIR or [build] target-dir)",
