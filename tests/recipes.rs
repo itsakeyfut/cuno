@@ -1127,7 +1127,8 @@ fn a_library_takes_one_version_meeting_every_requirement() {
 ///
 /// Mutations: fetching while deciding (`self.deciding` read as false)
 /// fails on 1.1.0's digest; `meet_all` reading the old lock without
-/// `forgotten` keeps 1.0.0 on `cuno update`.
+/// `forgotten` keeps 1.0.0 on `cuno update`; a pass not handed the
+/// last one's `seen` downloads `zzz` twice.
 #[test]
 fn a_version_left_for_another_requirement_is_not_fetched() {
     let zzz = |requirement: &str| {
@@ -1165,5 +1166,38 @@ fn a_version_left_for_another_requirement_is_not_fetched() {
     assert!(
         lock.contains("name = \"mini\"\nversion = \"1.1.0\""),
         "{lock}"
+    );
+
+    // `zzz` from a URL, read by every pass, is downloaded once.
+    let dir = p.path().join("zpack/zzz-0.1.0");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Cuno.toml"), zzz("=1.0.0")).unwrap();
+    tar(
+        &p.path().join("zpack"),
+        &["-czf", "../zzz.tar.gz", "zzz-0.1.0"],
+    );
+    let url = format!(
+        "file:///{}",
+        p.path()
+            .join("zzz.tar.gz")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let p = p.file(
+        "app/Cuno.toml",
+        &format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmini = \"1\"\nzzz = {{ url = \"{url}\" }}\n"
+        ),
+    );
+    std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(tree.stdout.contains("mini v1.0.0"), "{}", tree.stdout);
+    assert_eq!(
+        tree.stderr.matches("zzz.tar.gz").count(),
+        1,
+        "{}",
+        tree.stderr
     );
 }
