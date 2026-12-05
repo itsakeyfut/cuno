@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 327a8cd8b20cc179a2c7b471a32442154b5ac461 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 1fe473566e6bc32a6561021ff89109dba4b4a4a8 -->
 
 # Dependency Management
 
@@ -139,8 +139,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
     - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
 - A stage 2 recipe dependency records `version`, the fetched source's `sha256`, and `index`, the index its recipe came from. Its value is `"cuno"`, naming cuno's recipe index, and is the same when a local index set by `[index] path` is used.
   - Rationale: which index a recipe came from is a machine's setting; recorded, it would rewrite `Cuno.lock` on each machine and fail `--locked`. The source is fixed by `sha256`. The index's version is cuno's and is not recorded ("The index and recipes" below).
-- The selected features are added to the same entry in #492.
-- A `Cuno.lock` holding a recipe dependency is written as `version = 2`; one holding none stays `version = 1`.
+- A dependency on an installed library (`system = true`) records `version`, the version found, and `system = true` ("System libraries (Vulkan SDK, etc.)" below). Features are not recorded ("features (conditional features)" below).
+- A `Cuno.lock` holding a system library is written as `version = 3`, one holding a recipe dependency as `version = 2`, and one holding neither stays `version = 1`.
   - Rationale: a project that uses no recipe can still be read by an older cuno.
 - Adding a key raises `version`. An unknown key is an error, not discarded.
   - If `version` is newer than the ones cuno knows, ``error: Cuno.lock was written by a newer cuno (version <version> of the format)`` and `help: update cuno with cuno self update` (exit code 3). The user is not told to delete it.

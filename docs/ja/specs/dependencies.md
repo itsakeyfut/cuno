@@ -137,8 +137,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
     - 理由: ロックはソースを固定するもので、ビルドの設定ごとに別のロックを持つと、統合も更新も難しくなる（Conan 1 が同じ理由でやめた）。
 - 段階 2 のレシピの依存は、`version` と、取得したソースの `sha256`、レシピを引いたインデックス `index` を記録する。値は cuno のレシピインデックスを指す `"cuno"` で、`[index] path` の手元のインデックスを使っても同じ。
   - 理由: どのインデックスから引いたかはマシンごとの設定で、記録に入れるとマシンごとに `Cuno.lock` が書き換わり、`--locked` が失敗する。ソースは `sha256` が固定する。インデックスの版は cuno の版で、記録しない（下の「インデックスとレシピ」）。
-- 選んだ features は #492 で同じ項目に足す。
-- レシピの依存を含む `Cuno.lock` は `version = 2`、含まないものは `version = 1` のまま書く。
+- インストール済みのものを使う依存（`system = true`）は、見つけた版の `version` と `system = true` を記録する（下の「システムライブラリ（Vulkan SDK 等）」）。features は記録しない（下の「features（条件付き機能）」）。
+- システムライブラリを含む `Cuno.lock` は `version = 3`、レシピの依存を含むものは `version = 2`、どちらも含まないものは `version = 1` のまま書く。
   - 理由: レシピを使わないプロジェクトは、古い cuno でもそのまま読める。
 - キーを足すときは `version` を上げる。知らないキーは、捨てずにエラーにする。
   - `version` が cuno の知るものより新しければ ``error: Cuno.lock was written by a newer cuno (version <版> of the format)`` と `help: update cuno with cuno self update`（終了コード 3）。消すようには案内しない。
