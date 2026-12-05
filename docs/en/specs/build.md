@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 40063ee1e1689a0b0bf5a19814fafca903089a6f -->
+<!-- translated-from: docs/ja/specs/build.md @ blob f84abcf0097b5d080dd0690826d68c2c1769ba54 -->
 
 # Build
 
@@ -95,6 +95,7 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
 | A C file of a test build (a value per file; [testing.md](testing.md#common-rules)) | `/DCUNO_TEST_UNIT=<value>` (just before the source) | — | — | — |
 | Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, for each dependency, the generated-files directory of a dependency whose rules ran and that dependency's public header directories ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| The public header directories of a library from the recipe index (as system headers, after the include paths above; [dependencies.md](dependencies.md#building-together-with-dependencies)) | `/external:I<dir>` (with `/external:W0` once when there is any) | `/external:I<dir>` (likewise) | `-isystem<dir>` | `-isystem<dir>` |
 | `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob a091cb4dccc880696dc3de098975cf6ddcc490d1 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob c918c3dee993afe0541ed7cac2fdbc2cd5167c7d -->
 
 # Dependency Management
 
@@ -202,7 +202,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - A dependency's `[profile.*]` (including `[profile.<name>.build]`) is not used; if it has one, ``warning: <dependency> has [profile.<name>], which a dependency's build does not use`` is shown.
 - Compiling a dependent:
   - The public header directories of its dependencies (dependencies of dependencies included) are added to the include path, after `src/` and its own public headers, and before the bundled headers. A dependency's `src/` is not added.
-  - `<NAME>_API` is defined for each dependency (dependencies of dependencies included): `__declspec(dllimport)` for a shared dependency, empty for a static or header-only one.
+    - The public header directories of a library from the recipe index (built from its recipe or installed) are added as system headers ([build.md](build.md#settings-and-flags)). The user's warning settings, `warnings-as-errors` and clang-tidy's findings do not reach the headers in them. A cuno-format dependency (`path`, `git`, `url`) stays on the ordinary include path.
+    - Rationale: they are the headers of an author not writing for cuno, and the user cannot fix them. This matches how the Windows SDK's and the standard library's headers are treated as system headers.
+  - `<NAME>_API` is defined for each dependency (dependencies of dependencies included): `__declspec(dllimport)` for a shared dependency, empty for a static or header-only one. It is not defined for a library from the recipe index.
+    - Rationale: its headers do not use cuno's `<NAME>_API` convention, and defining it would clash with the same name in the user's program.
 - Linking a dependent:
   - A static dependency's library file, and a shared dependency's import library, are passed by path (not through `links`). The dependent comes first and the dependencies it uses after it (GCC's `ld` looks for unresolved symbols in what comes later).
   - A dependency's `links` and `lib-dirs` are passed too (the system libraries a static library uses).
