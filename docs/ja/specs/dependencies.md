@@ -264,8 +264,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - レシピが挙げるヘッダのディレクトリ、リンクするライブラリ、DLL を依存として使う。DLL の置き場所は cuno 形式の shared の依存と同じ（上の「依存とともにビルドする」）。
 - 表示は cuno 形式の依存と同じ。取得元は `index` と示す（`Compiling <名前> v<版> (index)`、`cuno tree` も同じ）。CMake の初回の取得は `Fetching CMake <版>` の行を出す。
 - CMake の configure・ビルド・インストールのどれかが失敗すると、その出力を示し、ビルドの失敗と同じく ``error: could not compile `<名前>` ``（終了コード 1）。CMake と Ninja を取得できなければエラー（終了コード 3）。
-- ビルドした結果は cuno home に置き、プロジェクトをまたいで、また `cuno clean` の後も使い回す（下の「バイナリキャッシュ」）。キーは、ビルドに渡すものすべて: レシピの中身、版、ソースの SHA-256、コンパイラの種類と版、ランタイム、features、CMake の版。
+- ビルドした結果は cuno home に置き、プロジェクトをまたいで、また `cuno clean` の後も使い回す（下の「バイナリキャッシュ」）。キーは、ビルドに渡すものすべて: レシピの中身（`kind`、`links`、その版の `options`）、版、ソースの SHA-256、コンパイラの種類・場所・版と、コンパイラの環境（`INCLUDE`・`LIB`・`LIBPATH` など、ビルドの記録が比べるもの）、ランタイム、features、CMake と Ninja の版。
   - 理由: キーに入らない設定があると、違う設定でビルドしたものを黙って使う。SDL3 の初回のビルドは約 2 分（ほとんどが CMake の configure）で、プロジェクトごとに払わせない。
+  - 置き場所は `builds/<名前>-<版>-<キーの先頭 16 桁>/`（その中に `build/` と `install/`）。キーの全文をその横の `.id` に書き、違えば使わずにビルドし直す（先頭の桁が同じ別のものを使わない）。
+  - プロジェクトは、cuno home のインストールを出力先ディレクトリの `recipes/<名前>/` に写して使う（ヘッダ、ライブラリ、DLL）。写す前にそこを空にする。
+  - 同じものを 2 つの cuno が同時にビルドしようとすると、後のものは先のものが終わるまで待つ。待つ間は `Waiting for <名前> v<版>, which another cuno is building` の行を出す。
 
 ## features（条件付き機能）
 
@@ -297,3 +300,4 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Git の取得を、`git` コマンドから Rust の git ライブラリ（Cargo の libgit2 に当たるもの）に替えるか。git のない環境や、cuno が認証を扱う必要が出たときに決める
 - ライセンス警告の判定ルール
 - インデックスの取得・更新と、使ったインデックスの版の記録（#491）
+- cuno home にたまったレシピのビルド（`builds/`）を消す手段
