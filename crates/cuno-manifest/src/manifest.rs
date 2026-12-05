@@ -1399,6 +1399,22 @@ impl Check<'_> {
                 for field in table.keys().filter(|k| !KNOWN.contains(&k.as_str())) {
                     self.unknown.push(format!("{prefix}.{}", key(field)));
                 }
+                // Read from a `toml::Value`, a date deserializes as the text
+                // it prints, so a key that takes text is checked first.
+                const TEXT: &[&str] = &["git", "tag", "rev", "branch", "url", "path", "version"];
+                if let Some((k, date)) = table.iter().find_map(|(k, v)| match v {
+                    toml::Value::Datetime(date) if TEXT.contains(&k.as_str()) => Some((k, date)),
+                    _ => None,
+                }) {
+                    let path = format!("{prefix}.{}", key(k));
+                    return Err(self.error(
+                        &path,
+                        format!(
+                            "`{path}` in {}: invalid type: date `{date}`, expected a string",
+                            self.doc.file.display()
+                        ),
+                    ));
+                }
                 RawDependencyTable::deserialize(toml::Value::Table(table.clone())).map_err(|e| {
                     // The key whose value is of the wrong type, found by
                     // reading each alone: the error itself names it only on
@@ -2069,6 +2085,41 @@ mod tests {
             err.message
         );
         assert_eq!(err.location.as_ref().map(|l| l.line), Some(6));
+    }
+
+    /// A date written where a dependency takes text is an error at its
+    /// key, rather than read as the text it prints, in a table and in an
+    /// inline table.
+    ///
+    /// Mutation: drop the check, or check only `git`; this test fails.
+    #[test]
+    fn a_date_is_not_a_dependency_s_text() {
+        for (rest, path, line) in [
+            (
+                "[dependencies.x]\ngit = 2024-01-01\n",
+                "dependencies.x.git",
+                5,
+            ),
+            (
+                "[dependencies]\nx = { git = \"https://h/x.git\", tag = 1979-05-27T07:32:00Z }\n",
+                "dependencies.x.tag",
+                5,
+            ),
+        ] {
+            let err = read(&with(rest)).unwrap_err();
+            assert!(
+                err.message.starts_with(&format!("`{path}` in "))
+                    && err.message.contains("invalid type: date")
+                    && err.message.ends_with("expected a string"),
+                "{rest:?}: {}",
+                err.message
+            );
+            assert_eq!(
+                err.location.as_ref().map(|l| l.line),
+                Some(line),
+                "{rest:?}"
+            );
+        }
     }
 
     /// A `git` or `url` value holding credentials is refused without being
