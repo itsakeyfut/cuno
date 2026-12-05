@@ -890,3 +890,170 @@ fn the_bundled_index_has_sdl3() {
     let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
     assert!(lock.contains(&format!("sha256 = \"{sha}\"")), "{lock}");
 }
+
+/// `cuno add <name>` adds the newest version the index has, written as the
+/// string it is, and locks it; `<name>@<condition>` writes the condition;
+/// an entry already there keeps its form with its source replaced; an
+/// unknown name, a condition no version meets, and a name with `--version`
+/// are errors that write nothing (`docs/en/specs/commands.md`, "`cuno
+/// add`").
+///
+/// Mutation: take the oldest version, write the condition when none was
+/// given, write `Cuno.toml` before resolving, keep an entry's `path`, or
+/// accept `--version` with a name; this test fails.
+#[test]
+fn a_library_is_added_from_the_index_by_name() {
+    const APP: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n";
+    let p = Project::new()
+        .file("app/Cuno.toml", APP)
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let versions = format!(
+        "{}{}",
+        pack(&p, &mini("1.0.0", false), None),
+        pack(&p, &mini("1.1.0", false), None)
+    );
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"42\"\n", &versions);
+    set_index(&p);
+    let manifest = |p: &Project| std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+    let locked =
+        |p: &Project| std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap_or_default();
+    // The newest, as the string it is.
+    let add = cuno(&p, &["add", "mini"], None);
+    assert_eq!(add.code, Some(0), "{}", add.stderr);
+    assert!(
+        add.stderr.contains("Adding mini v1.1.0 (index)"),
+        "{}",
+        add.stderr
+    );
+    assert_eq!(
+        manifest(&p),
+        format!("{APP}\n[dependencies]\nmini = \"1.1.0\"\n")
+    );
+    assert!(
+        locked(&p).contains("name = \"mini\"\nversion = \"1.1.0\""),
+        "{}",
+        locked(&p)
+    );
+    // A condition, written as given.
+    let add = cuno(&p, &["add", "mini@=1.0.0"], None);
+    assert_eq!(add.code, Some(0), "{}", add.stderr);
+    assert!(
+        add.stderr.contains("Replacing mini in Cuno.toml"),
+        "{}",
+        add.stderr
+    );
+    assert!(
+        manifest(&p).ends_with("mini = \"=1.0.0\"\n"),
+        "{}",
+        manifest(&p)
+    );
+    assert!(
+        locked(&p).contains("name = \"mini\"\nversion = \"1.0.0\""),
+        "{}",
+        locked(&p)
+    );
+    // Nothing written for what cannot be added: `bad` is in the index, but
+    // its source fails when resolving, after the entry is made.
+    let wrong = format!(
+        "\n[[version]]\nversion = \"1.0.0\"\nurl = \"file:///{}\"\nsha256 = \"{}\"\n",
+        p.path()
+            .join("mini-1.0.0.tar.gz")
+            .display()
+            .to_string()
+            .replace('\\', "/"),
+        "0".repeat(64)
+    );
+    recipe(&p, "bad", "shared", "", &wrong);
+    // Only a pre-release.
+    recipe(
+        &p,
+        "pre",
+        "shared",
+        "",
+        &format!(
+            "\n[[version]]\nversion = \"1.0.0-rc.1\"\nurl = \"file:///x.tar.gz\"\nsha256 = \"{}\"\n",
+            "0".repeat(64)
+        ),
+    );
+    let (before, lock_before) = (manifest(&p), locked(&p));
+    for (args, code, says) in [
+        // What follows `@` may be a URL with credentials: never shown.
+        (
+            &["add", "mini@https://u:secret@h/x"][..],
+            3,
+            "error: the condition after `mini@` is not a version requirement",
+        ),
+        // `@` is a condition's mark, not a user.
+        (&["add", "@1"][..], 3, "error: `` is not a package name"),
+        (
+            &["add", "../x"][..],
+            3,
+            "error: `../x` is not a package name",
+        ),
+        (
+            &["add", "pre"][..],
+            3,
+            "error: the recipe index has only pre-releases of `pre`",
+        ),
+        (
+            &["add", "bad"][..],
+            3,
+            "error: the source of `bad` v1.0.0 from file:///",
+        ),
+        (
+            &["add", "nosuch"][..],
+            3,
+            "error: the recipe index has no recipe for `nosuch`",
+        ),
+        (
+            &["add", "mini@2"][..],
+            3,
+            "error: the recipe index has no version of `mini` matching ^2",
+        ),
+        (
+            &["add", "mini", "--version", "1"][..],
+            2,
+            "--version cannot be given with a name",
+        ),
+    ] {
+        let run = cuno(&p, args, None);
+        assert_eq!(run.code, Some(code), "{args:?}: {}", run.stderr);
+        assert!(run.stderr.contains(says), "{args:?}: {}", run.stderr);
+        assert!(!run.stderr.contains("secret"), "{args:?}: {}", run.stderr);
+        assert!(
+            !run.stderr.contains("credentials"),
+            "{args:?}: {}",
+            run.stderr
+        );
+        assert_eq!(manifest(&p), before, "{args:?}");
+        assert_eq!(locked(&p), lock_before, "{args:?}");
+    }
+    // An entry written as a table keeps its form, its source replaced.
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &format!("{APP}\n[dependencies]\nmini = {{ path = \"../m\" }} # mine\n"),
+        )
+        .file(
+            "m/Cuno.toml",
+            "[package]\nname = \"mini\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+        );
+    let add = cuno(&p, &["add", "mini"], None);
+    assert_eq!(add.code, Some(0), "{}", add.stderr);
+    assert_eq!(
+        manifest(&p),
+        format!("{APP}\n[dependencies]\nmini = {{ version = \"1.1.0\" }} # mine\n")
+    );
+    // One written as a string keeps its comments and spacing; only the
+    // value changes.
+    let p = p.file(
+        "app/Cuno.toml",
+        &format!("{APP}\n[dependencies]\n# lead\nmini   =   \"=1.0.0\"   # trailing\n"),
+    );
+    let add = cuno(&p, &["add", "mini@1"], None);
+    assert_eq!(add.code, Some(0), "{}", add.stderr);
+    assert_eq!(
+        manifest(&p),
+        format!("{APP}\n[dependencies]\n# lead\nmini   =   \"1\"   # trailing\n")
+    );
+}

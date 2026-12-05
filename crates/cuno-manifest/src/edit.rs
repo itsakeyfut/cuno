@@ -34,6 +34,18 @@ pub fn set_dependency(
 ) -> Result<(String, bool), ConfigError> {
     edit(text, file, |table| {
         let existed = table.contains_key(name);
+        // A version alone, over an entry written as a string: in place,
+        // with its comments and spacing (`docs/en/specs/commands.md`,
+        // "`cuno add`").
+        if let [("version", version)] = dependency.keys.as_slice()
+            && let Some(old) = table.get_mut(name).and_then(|item| item.as_value_mut())
+            && old.is_str()
+        {
+            let decor = old.decor().clone();
+            *old = toml_edit::Value::from(version.as_str());
+            *old.decor_mut() = decor;
+            return Ok(existed);
+        }
         if let Some(entry) = table
             .get_mut(name)
             .and_then(|item| item.as_table_like_mut())
@@ -62,6 +74,12 @@ pub fn set_dependency(
             if let Some(inline) = table.get_mut(name).and_then(|i| i.as_inline_table_mut()) {
                 inline.fmt();
             }
+            return Ok(existed);
+        }
+        // A version alone is written as the string it is: `name = "1.2"`
+        // (`docs/en/specs/commands.md`, "`cuno add`").
+        if let [("version", version)] = dependency.keys.as_slice() {
+            table.insert(name, toml_edit::value(version.as_str()));
             return Ok(existed);
         }
         let mut entry = toml_edit::InlineTable::new();

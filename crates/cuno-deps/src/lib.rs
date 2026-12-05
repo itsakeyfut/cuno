@@ -216,6 +216,49 @@ fn inside(path: Option<&str>) -> String {
     path.map(|p| format!(":{p}")).unwrap_or_default()
 }
 
+/// The version `cuno add <name>` writes for `name` from the recipe index
+/// `options` reads (the bundled one unless `[index] path` names one): the
+/// newest meeting `requirement`, or the newest; an error as resolving would
+/// give for a name or requirement the index has nothing for
+/// (`docs/en/specs/commands.md`, "`cuno add`").
+pub fn index_version(
+    name: &str,
+    requirement: Option<&semver::VersionReq>,
+    options: &ResolveOptions<'_>,
+) -> Result<String, ConfigError> {
+    let plain = |message: String| ConfigError {
+        message,
+        location: None,
+        help: None,
+        quoted: Vec::new(),
+    };
+    // Before the name becomes a path in the index.
+    if !cuno_manifest::valid_package_name(name) {
+        return Err(plain(format!("`{name}` is not a package name")));
+    }
+    let recipe = recipe::read(options.index, name)
+        .map_err(plain)?
+        .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
+    if requirement.is_none() && recipe.versions.is_empty() {
+        return Err(plain(format!(
+            "the recipe index has no version of `{name}`"
+        )));
+    }
+    let any = semver::VersionReq::STAR;
+    let chosen = recipe
+        .choose(requirement.unwrap_or(&any), None)
+        .ok_or_else(|| {
+            plain(match requirement {
+                Some(wanted) => {
+                    format!("the recipe index has no version of `{name}` matching {wanted}")
+                }
+                // A pre-release is taken only when a condition names it.
+                None => format!("the recipe index has only pre-releases of `{name}`"),
+            })
+        })?;
+    Ok(chosen.version.to_string())
+}
+
 /// Fetches the CMake and Ninja a recipe builds with, at their pinned
 /// versions, when `root` uses a recipe, directly or not: a command that
 /// builds or `cuno fetch` calls it once the graph is resolved, so a command

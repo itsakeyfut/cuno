@@ -238,7 +238,7 @@ enum Command {
     #[command(group(clap::ArgGroup::new("source").args(["git", "url", "path"]).multiple(false)))]
     #[command(group(clap::ArgGroup::new("reference").args(["tag", "rev", "branch"]).multiple(false).requires("git")))]
     Add {
-        /// A dependency by its name alone (not available yet)
+        /// A library from the recipe index, as NAME or NAME@CONDITION
         #[arg(value_name = "NAME", conflicts_with = "source")]
         name: Option<String>,
         /// From a Git repository
