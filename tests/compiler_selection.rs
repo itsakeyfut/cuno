@@ -93,6 +93,7 @@ fn probe(
         build: &build,
         profile: &profile,
         include_dirs: &[],
+        system_include_dirs: &[],
         test: false,
         mode: Mode::Check,
     };

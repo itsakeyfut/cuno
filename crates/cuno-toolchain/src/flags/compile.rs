@@ -50,6 +50,10 @@ pub struct CompileInput<'a> {
     /// The include directories cuno always adds (`src/`, the bundled
     /// headers), before `build.include_dirs`.
     pub include_dirs: &'a [PathBuf],
+    /// The include directories of headers the user cannot edit, a recipe
+    /// library's, after all the others: warnings are not shown in them
+    /// (`docs/en/specs/build.md`, "Settings and flags").
+    pub system_include_dirs: &'a [PathBuf],
     /// A test build, which defines `CUNO_TEST`.
     pub test: bool,
     /// Compile or check.
@@ -176,6 +180,20 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         let mut arg = OsString::from(include);
         arg.push(dir);
         out.0.push(arg);
+    }
+    let system = if msvc_style {
+        "/external:I"
+    } else {
+        "-isystem"
+    };
+    for dir in input.system_include_dirs {
+        let mut arg = OsString::from(system);
+        arg.push(dir);
+        out.0.push(arg);
+    }
+    // No warning shown from them, at whatever level the package asks for.
+    if msvc_style && !input.system_include_dirs.is_empty() {
+        out.0.push("/external:W0".into());
     }
 
     out.0.extend(build.flags.iter().map(OsString::from));
@@ -433,6 +451,7 @@ mod tests {
         build: BuildSettings,
         profile: ProfileSettings,
         include_dirs: Vec<PathBuf>,
+        system_include_dirs: Vec<PathBuf>,
         test: bool,
     }
 
@@ -444,6 +463,7 @@ mod tests {
                 build: build(),
                 profile: profile(),
                 include_dirs: vec![],
+                system_include_dirs: vec![],
                 test: false,
             }
         }
@@ -456,6 +476,7 @@ mod tests {
                 build: &self.build,
                 profile: &self.profile,
                 include_dirs: &self.include_dirs,
+                system_include_dirs: &self.system_include_dirs,
                 test: self.test,
                 mode: Mode::Compile,
             };
@@ -806,6 +827,57 @@ mod tests {
         }
     }
 
+    /// A recipe library's headers are system headers, after every other
+    /// include directory: `/external:I` with `/external:W0` once in the cl
+    /// style, `-isystem` in the GNU style; with none, neither appears
+    /// (`docs/en/specs/build.md`, "Settings and flags").
+    ///
+    /// Mutation: pass them as `/I` or `-I`, before the others, or leave out
+    /// `/external:W0` or add it with none; this test fails.
+    #[test]
+    fn a_recipe_library_s_headers_are_system_headers() {
+        let mut case = Case::new();
+        case.build.include_dirs = vec!["user".into()];
+        for kind in DRIVERS {
+            let none = case.flags(kind);
+            assert!(
+                !none
+                    .iter()
+                    .any(|f| f.starts_with("/external") || f.starts_with("-isystem")),
+                "{kind:?} {none:?}"
+            );
+        }
+        case.system_include_dirs = vec!["sdk".into(), "sdk2".into()];
+        for kind in DRIVERS {
+            let flags = case.flags(kind);
+            let wanted: &[&str] = if matches!(kind.syntax(), Syntax::Cl) {
+                &[
+                    "/Iuser",
+                    "/external:Isdk",
+                    "/external:Isdk2",
+                    "/external:W0",
+                ]
+            } else {
+                &["-Iuser", "-isystemsdk", "-isystemsdk2"]
+            };
+            let at: Vec<usize> = wanted
+                .iter()
+                .map(|w| {
+                    flags
+                        .iter()
+                        .position(|f| f == w)
+                        .unwrap_or_else(|| panic!("{kind:?} {w} {flags:?}"))
+                })
+                .collect();
+            assert!(at.windows(2).all(|w| w[0] < w[1]), "{kind:?} {flags:?}");
+            assert_eq!(
+                flags.iter().filter(|f| *f == "/external:W0").count(),
+                usize::from(matches!(kind.syntax(), Syntax::Cl)),
+                "{kind:?}"
+            );
+        }
+    }
+
     /// Mutation: put the raw flags anywhere but last, or put the user's
     /// defines after cuno's own or the directories cuno adds after the user's;
     /// this test fails.
@@ -891,6 +963,7 @@ mod tests {
                 build: &case.build,
                 profile: &case.profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test: false,
                 mode,
             };
@@ -1017,6 +1090,7 @@ mod tests {
                 build: &case.build,
                 profile: &case.profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test: false,
                 mode: Mode::Compile,
             };
@@ -1046,6 +1120,7 @@ mod tests {
                 build: &case.build,
                 profile: &case.profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test,
                 mode,
             };

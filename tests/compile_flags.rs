@@ -231,6 +231,7 @@ fn every_standard_reaches_the_program() {
                 build: &build,
                 profile: &profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test: false,
                 mode: Mode::Compile,
             };
@@ -286,6 +287,7 @@ fn runtime_rtti_and_assertions_reach_the_program() {
                 build: &build,
                 profile: &profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test: false,
                 mode: Mode::Compile,
             };
@@ -339,6 +341,7 @@ fn disabled_exceptions_and_rtti_are_refused_by_every_driver() {
                 build: &build,
                 profile: &profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test: false,
                 mode: Mode::Compile,
             };
@@ -393,6 +396,7 @@ int main() { return GetSystemMetrics(SM_CXSCREEN) >= 0 ? 0 : 1; }
                 build: &build_settings,
                 profile: &profile,
                 include_dirs: &[],
+                system_include_dirs: &[],
                 test: false,
                 mode: Mode::Compile,
             };
@@ -430,6 +434,7 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
             build: &settings_build,
             profile: &profile,
             include_dirs: &[],
+            system_include_dirs: &[],
             test: false,
             mode: Mode::Compile,
         };
@@ -515,6 +520,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             build: &settings_build,
             profile: &profile,
             include_dirs: &[],
+            system_include_dirs: &[],
             test: false,
             mode: Mode::Compile,
         };
