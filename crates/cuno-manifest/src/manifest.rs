@@ -2091,21 +2091,29 @@ mod tests {
     /// key, rather than read as the text it prints, in a table and in an
     /// inline table.
     ///
-    /// Mutation: drop the check, or check only `git`; this test fails.
+    /// Mutation: drop the check, or leave any key that takes text out of
+    /// it; this test fails.
     #[test]
     fn a_date_is_not_a_dependency_s_text() {
-        for (rest, path, line) in [
-            (
-                "[dependencies.x]\ngit = 2024-01-01\n",
-                "dependencies.x.git",
-                5,
-            ),
-            (
-                "[dependencies]\nx = { git = \"https://h/x.git\", tag = 1979-05-27T07:32:00Z }\n",
-                "dependencies.x.tag",
-                5,
-            ),
-        ] {
+        let mut cases: Vec<(String, String, usize)> =
+            ["git", "tag", "rev", "branch", "url", "path", "version"]
+                .iter()
+                .map(|k| {
+                    (
+                        format!("[dependencies.x]\n{k} = 2024-01-01\n"),
+                        format!("dependencies.x.{k}"),
+                        5,
+                    )
+                })
+                .collect();
+        cases.push((
+            "[dependencies]\nx = { git = \"https://h/x.git\", tag = 1979-05-27T07:32:00Z }\n"
+                .to_owned(),
+            "dependencies.x.tag".to_owned(),
+            5,
+        ));
+        for (rest, path, line) in cases {
+            let (rest, path) = (rest.as_str(), path.as_str());
             let err = read(&with(rest)).unwrap_err();
             assert!(
                 err.message.starts_with(&format!("`{path}` in "))
