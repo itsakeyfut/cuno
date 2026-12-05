@@ -428,7 +428,7 @@ fn the_commands_refuse_what_the_spec_refuses() {
     assert!(
         alone
             .stderr
-            .contains("adding `fmt` by its name alone is not available yet"),
+            .contains("the recipe index has no recipe for `fmt`"),
         "{}",
         alone.stderr
     );

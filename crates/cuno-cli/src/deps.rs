@@ -39,6 +39,7 @@ pub(crate) struct NewDependency {
 pub(crate) enum AddUsage {
     ReferenceWithoutGit,
     NothingToAdd,
+    NameWithVersion,
 }
 
 impl std::fmt::Display for AddUsage {
@@ -48,6 +49,9 @@ impl std::fmt::Display for AddUsage {
                 "--tag, --rev and --branch can be given only with --git"
             }
             AddUsage::NothingToAdd => "give one of --git, --url and --path",
+            AddUsage::NameWithVersion => {
+                "--version cannot be given with a name; write the condition as <name>@<condition>"
+            }
         })
     }
 }
@@ -303,8 +307,8 @@ pub(crate) fn add(
             let written = cuno_deps::relative_path(&path, package.root(), host.name_case());
             (DependencySource::Path(path), vec![("path", written)])
         }
-        // A name alone, which clap lets through: what stage 2's index will
-        // take.
+        // A name alone: a library from the recipe index
+        // (`docs/en/specs/commands.md`, "`cuno add`").
         _ => {
             let name = name.unwrap_or_default();
             // A repository written where the name goes is not shown if it
@@ -319,12 +323,10 @@ pub(crate) fn add(
                     quoted: Vec::new(),
                 }));
             }
-            return Err(boxed(ConfigError {
-                message: format!("adding `{name}` by its name alone is not available yet"),
-                location: None,
-                help: Some("give --git, --url or --path".to_owned()),
-                quoted: Vec::new(),
-            }));
+            if added.version.is_some() {
+                return Err(Box::new(AddUsage::NameWithVersion));
+            }
+            return add_from_index(&name, offline, &settings, env, host, cwd, shell);
         }
     };
     if let Some(version) = added.version {
@@ -390,6 +392,99 @@ pub(crate) fn add(
             "Adding",
             format!("{} v{} ({source})", identified.name, identified.version),
         );
+    }
+    print_resolved(&resolved, true, shell);
+    Ok(0)
+}
+
+/// `cuno add <name>[@<condition>]`: the library from the recipe index,
+/// written as `name = "<condition>"`, or the newest version when none is
+/// given, then resolved and locked as any added dependency is; nothing is
+/// written unless all of it succeeds (`docs/en/specs/commands.md`,
+/// "`cuno add`").
+fn add_from_index(
+    given: &str,
+    offline: bool,
+    settings: &Settings,
+    env: &Env,
+    host: HostOs,
+    cwd: &Path,
+    shell: &mut Shell,
+) -> Result<i32, Box<dyn CunoError>> {
+    let (package, file) = project(settings);
+    let (name, condition) = match given.split_once('@') {
+        Some((name, condition)) => (name, Some(condition)),
+        None => (given, None),
+    };
+    let refused = |message: String| {
+        boxed(ConfigError {
+            message,
+            location: None,
+            help: None,
+            quoted: Vec::new(),
+        })
+    };
+    if !cuno_manifest::valid_package_name(name) {
+        return Err(refused(format!("`{name}` is not a package name")));
+    }
+    let requirement = match condition {
+        Some(text) => Some(cuno_manifest::version_requirement(text).map_err(|e| {
+            refused(format!(
+                "`{given}` is not a version requirement after `@`: {e}"
+            ))
+        })?),
+        None => None,
+    };
+    let fetching = Fetching {
+        network: if offline {
+            Network::Offline
+        } else {
+            Network::Online
+        },
+        lock: LockMode::Deferred,
+    };
+    let version = with_resolve_options(
+        settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        |options| cuno_deps::index_version(name, requirement.as_ref(), options),
+    )
+    .map_err(boxed)?;
+    let written = condition.map_or_else(|| version.clone(), str::to_owned);
+    let text = read(&file).map_err(boxed)?;
+    let shown = cuno_manifest::shown_path(&file, cwd);
+    let keys = vec![("version", written)];
+    let (changed, existed) =
+        cuno_manifest::set_dependency(&text, &shown, name, &WrittenDependency { keys })
+            .map_err(boxed)?;
+    let root = reread(package, &file, &changed, cwd).map_err(unlocated)?;
+    let resolved = resolve(
+        root,
+        settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        shell,
+    )
+    .map_err(unlocated)?;
+    write(&file, &changed).map_err(boxed)?;
+    write_lock(package, &resolved, cwd)?;
+    if existed {
+        shell.status("Replacing", format!("{name} in Cuno.toml"));
+    } else {
+        let locked = resolved.lock.get(name);
+        let version = locked.map_or(version, |p| p.version.clone());
+        let source = locked
+            .map(|p| cuno_deps::shown_source(&p.source))
+            .unwrap_or_default();
+        shell.status("Adding", format!("{name} v{version} ({source})"));
     }
     print_resolved(&resolved, true, shell);
     Ok(0)

@@ -64,6 +64,12 @@ pub fn set_dependency(
             }
             return Ok(existed);
         }
+        // A version alone is written as the string it is: `name = "1.2"`
+        // (`docs/en/specs/commands.md`, "`cuno add`").
+        if let [("version", version)] = dependency.keys.as_slice() {
+            table.insert(name, toml_edit::value(version.as_str()));
+            return Ok(existed);
+        }
         let mut entry = toml_edit::InlineTable::new();
         for (key, value) in &dependency.keys {
             entry.insert(*key, value.as_str().into());
