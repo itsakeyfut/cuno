@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 118e4cfc3358fc94bbfa083e98bd40b43982155b -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob a46ef5adc4687db7e4fcba6d30460e3a360eb0cc -->
 
 # Dependency Management
 
@@ -289,4 +289,4 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - Whether to replace fetching Git sources with the `git` command by a Rust git library (the equivalent of Cargo's libgit2). To be decided when an environment without git, or a need for cuno to handle authentication, comes up
 - Rules for deciding license warnings
-- How the index is fetched and refreshed, and how the commit used is recorded (#491)
+- How the index is fetched and refreshed, and how the version of the index used is recorded (#491)

@@ -287,4 +287,4 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - Git の取得を、`git` コマンドから Rust の git ライブラリ（Cargo の libgit2 に当たるもの）に替えるか。git のない環境や、cuno が認証を扱う必要が出たときに決める
 - ライセンス警告の判定ルール
-- インデックスの取得・更新と、使ったコミットの記録（#491）
+- インデックスの取得・更新と、使ったインデックスの版の記録（#491）
