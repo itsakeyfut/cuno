@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 2bb453714ff6ca20b6de3d2681b5879b14ab86db -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob b99c6c5bea09b3ab2db94023e491f7310b2b603a -->
 
 # Dependency Management
 
@@ -266,8 +266,11 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - The header directories, the libraries to link and the DLLs the recipe names are used as the dependency. A DLL is placed as a cuno-format shared dependency's is ("Building together with dependencies" above).
 - Output is as for a cuno-format dependency, with the source shown as `index` (`Compiling <name> v<version> (index)`, and the same in `cuno tree`). The first fetch of CMake prints a `Fetching CMake <version>` line.
 - If CMake's configure, build or install fails, its output is shown, followed by ``error: could not compile `<name>` `` as for a failed build (exit code 1). If CMake or Ninja cannot be fetched, it is an error (exit code 3).
-- The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content, the version, the source's SHA-256, the compiler's kind and version, the runtime, the features, and the CMake version.
+- The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content (`kind`, `links`, that version's `options`), the version, the source's SHA-256, the compiler's kind, location and version and its environment (`INCLUDE`, `LIB`, `LIBPATH` and so on, what the build's records compare), the runtime, the features, and the versions of CMake and Ninja.
   - Rationale: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
+  - It is kept at `builds/<name>-<version>-<first 16 digits of the key>/` (holding `build/` and `install/`). The whole key is written to the `.id` beside it; if that differs, it is not used and the library is built again (nothing else whose first digits are the same is used).
+  - A project uses a copy of the install in cuno home, in `recipes/<name>/` of its output directory (headers, libraries, DLLs). That directory is emptied before the copy.
+  - When two cunos would build the same one at once, the later waits until the earlier is done, printing `Waiting for <name> v<version>, which another cuno is building` while it waits.
 
 ## features (conditional features)
 
@@ -299,3 +302,4 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - Whether to replace fetching Git sources with the `git` command by a Rust git library (the equivalent of Cargo's libgit2). To be decided when an environment without git, or a need for cuno to handle authentication, comes up
 - Rules for deciding license warnings
 - How the index is fetched and refreshed, and how the version of the index used is recorded (#491)
+- A way to remove the recipe builds gathered in cuno home (`builds/`)

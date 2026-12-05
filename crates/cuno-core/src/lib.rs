@@ -7,6 +7,7 @@
 
 mod env;
 mod error;
+pub mod held;
 mod home;
 pub mod paths;
 pub mod program;
