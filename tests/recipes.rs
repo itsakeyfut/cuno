@@ -393,17 +393,16 @@ fn built_and_linked(name: &str, compiler: Compiler) {
     let Some(path) = tools(&p) else {
         return;
     };
-    let check = cuno(&p, &["check", "--compiler", name], Some(&path));
-    assert_eq!(check.code, Some(0), "{name}: {}", check.stderr);
+    // On a tree never built, with as many jobs as the machine has: `wrap`'s
+    // compile could start at once, and must wait for `mini`'s install.
     let run = cuno(&p, &["run", "--compiler", name], Some(&path));
     assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
     assert_eq!(run.stdout.trim(), "42 7 43", "{name}");
-    // The check built them, each under its own line.
     for line in [
-        "Checking mini v1.0.0 (index)",
-        "Checking stat v1.0.0 (index)",
+        "Compiling mini v1.0.0 (index)",
+        "Compiling stat v1.0.0 (index)",
     ] {
-        assert!(check.stderr.contains(line), "{name}: {}", check.stderr);
+        assert!(run.stderr.contains(line), "{name}: {}", run.stderr);
     }
     let alone = run_alone(&p);
     assert!(
@@ -459,6 +458,16 @@ fn built_and_linked(name: &str, compiler: Compiler) {
         !again.stderr.contains("Compiling stat"),
         "{name}: {}",
         again.stderr
+    );
+    // A check on a tree never built builds the recipes too, whose headers
+    // its compiles read.
+    std::fs::remove_dir_all(p.path().join("app/target")).unwrap();
+    let check = cuno(&p, &["check", "--compiler", name], Some(&path));
+    assert_eq!(check.code, Some(0), "{name}: {}", check.stderr);
+    assert!(
+        check.stderr.contains("Checking mini v1.0.0 (index)"),
+        "{name}: {}",
+        check.stderr
     );
 }
 
