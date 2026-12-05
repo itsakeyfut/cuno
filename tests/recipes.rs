@@ -1251,12 +1251,16 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
         return;
     };
     let p = project("1", None, false);
-    let home_of = |length: usize| {
-        let base = p.path().join("h");
-        let pad = length - base.as_os_str().len() - 1;
-        base.join("x".repeat(pad))
+    // Counted as cuno counts, in UTF-16 units: the temporary directory may
+    // hold a user name that is not ASCII.
+    let base = p.path().join("h");
+    let Some(room) = 109_usize.checked_sub(base.to_string_lossy().encode_utf16().count() + 1)
+    else {
+        // The temporary directory alone is too deep to test this.
+        return;
     };
-    for (home, deep) in [(home_of(110), true), (home_of(109), false)] {
+    let home_of = |pad: usize| base.join("x".repeat(pad));
+    for (home, deep) in [(home_of(room + 1), true), (home_of(room), false)] {
         std::fs::create_dir_all(&home).unwrap();
         let Some(path) = tools_in(&home) else {
             return;

@@ -1171,17 +1171,31 @@ fn hold_recipe_homes(
     Ok(held)
 }
 
+/// The longest a recipe's build directory may be: CMake fails at an
+/// object path over 250 characters, and this leaves 100 for the library's
+/// own paths under it.
+const RECIPE_BUILD_LIMIT: usize = 150;
+
+/// The error for a recipe `name` built in `build_dir` when, on a Windows
+/// `host`, the directory leaves CMake too little room (`dependencies.md`,
+/// "Building"): its length in UTF-16 units, as Windows counts.
+fn recipe_too_deep(name: &str, build_dir: &Path, host: HostOs) -> Option<BuildError> {
+    let length = build_dir.to_string_lossy().encode_utf16().count();
+    (host == HostOs::Windows && length > RECIPE_BUILD_LIMIT).then(|| {
+        BuildError::RecipeBuildTooDeep {
+            name: name.to_owned(),
+            dir: build_dir.to_owned(),
+            length,
+        }
+    })
+}
+
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its
 /// build and install, with the package's compiler and runtime, optimized
 /// with debug information whatever the profile; what it installs is linked
 /// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
 /// The configure starts afresh whenever it runs, so a cache another
 /// compiler left is never reused.
-/// The longest a recipe's build directory may be: CMake fails at an
-/// object path over 250 characters, and this leaves 100 for the library's
-/// own paths under it.
-const RECIPE_BUILD_LIMIT: usize = 150;
-
 fn plan_recipe(
     tool: &Toolchain<'_>,
     profile: Profile,
@@ -1205,15 +1219,8 @@ fn plan_recipe(
     // Claimed for its key once it is held, when the build runs.
     let (home, _) = recipe_home(tool, profile, host, dependency, recipe);
     let build_dir = home.join("build");
-    // Room for the paths CMake makes under it (`dependencies.md`,
-    // "Building").
-    let length = build_dir.to_string_lossy().encode_utf16().count();
-    if host == HostOs::Windows && length > RECIPE_BUILD_LIMIT {
-        return Err(BuildError::RecipeBuildTooDeep {
-            name: name.clone(),
-            dir: build_dir,
-            length,
-        });
+    if let Some(error) = recipe_too_deep(name, &build_dir, host) {
+        return Err(error);
     }
     let install = home.join("install");
     let copy = recipe.install_dir();
@@ -1827,6 +1834,37 @@ fn command_line(step: &Step) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// A recipe's build directory is measured in UTF-16 units and only on
+    /// Windows: 150 units pass and 151 do not, whatever bytes they take in
+    /// UTF-8, and a character outside the BMP counts twice.
+    ///
+    /// Mutation: count bytes or chars, check on every host, or move the
+    /// limit; this test fails.
+    #[test]
+    fn a_recipe_build_directory_is_measured_as_windows_counts() {
+        let dir = |text: String| PathBuf::from(format!("C:/{text}"));
+        let too_deep = |path: &PathBuf, host| recipe_too_deep("mini", path, host).is_some();
+        // "C:/" is 3 units.
+        let ascii_151 = dir("a".repeat(148));
+        assert!(!too_deep(&dir("a".repeat(147)), HostOs::Windows));
+        assert!(too_deep(&ascii_151, HostOs::Windows));
+        // 150 units, 444 bytes.
+        assert!(!too_deep(&dir("\u{65e5}".repeat(147)), HostOs::Windows));
+        // Outside the BMP: 74 characters are 148 units, 151 with "C:/".
+        assert!(too_deep(&dir("\u{1f600}".repeat(74)), HostOs::Windows));
+        assert!(!too_deep(
+            &dir("\u{1f600}".repeat(73) + "a"),
+            HostOs::Windows
+        ));
+        assert!(!too_deep(&ascii_151, HostOs::Other));
+        match recipe_too_deep("mini", &ascii_151, HostOs::Windows) {
+            Some(BuildError::RecipeBuildTooDeep { name, dir, length }) => {
+                assert_eq!((name.as_str(), dir, length), ("mini", ascii_151, 151));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     use super::*;
     use cuno_core::Verbosity;
 
