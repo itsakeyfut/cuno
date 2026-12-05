@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/guides/compilers.md @ blob 74940c4979877fc0043dadfe13b240017b4bcad1 -->
+<!-- translated-from: docs/ja/guides/compilers.md @ blob 8c3fd53a63c3866dff5bfaa729352c3084f5552d -->
 
 # Compiler guide
 
@@ -82,7 +82,7 @@ If the version is too old, it is an error before the build, showing the version 
 
 ## What is the same for every compiler
 
-- **Environment variables that the compiler or linker reads by itself are not used.** `CL` / `_CL_` (cl and clang-cl), `LINK` / `_LINK_` (link.exe and lld-link), `CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH` (Clang and GCC), `LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH` (GCC), and `DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` (GCC) are removed from the environment of builds, the standard library check, `cuno doctor` and GCC detection. Build commands warn about each one that was set. This keeps flags that never appear on a command line from producing a build that differs from `Cuno.toml`. Write flags in `Cuno.toml` ([toolchain.md](../specs/toolchain.md#how-it-is-resolved)).
+- **Environment variables that the compiler or linker reads by itself are not used.** `CL` / `_CL_` (cl and clang-cl), `LINK` / `_LINK_` (link.exe and lld-link), `CCC_OVERRIDE_OPTIONS` (clang and clang-cl), `CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH` (Clang and GCC), `LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH` (GCC), and `DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` / `GCC_COMPARE_DEBUG` (GCC) are removed from the environment of builds, the standard library check, `cuno doctor`, and GCC and LLVM detection. Build commands warn about each one that was set. This keeps flags that never appear on a command line from producing a build that differs from `Cuno.toml`. Write flags in `Cuno.toml` ([toolchain.md](../specs/toolchain.md#how-it-is-resolved)).
 
 ## MSVC (cl)
 

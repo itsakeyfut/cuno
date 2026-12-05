@@ -286,10 +286,14 @@ fn compiler_option_variables_are_left_out_with_a_warning() {
 }
 
 /// `CCC_OVERRIDE_OPTIONS` edits clang's and clang-cl's own command line
-/// (`#^` puts an argument first); the build leaves it out and warns, so a
-/// dev build stays without `NDEBUG`.
+/// (`#^` puts an argument first, `+` adds one last); the build leaves it
+/// out and warns, so a dev build stays without `NDEBUG`, and detection
+/// leaves it out too, so a MinGW target added to `--version` does not make
+/// clang look unusable. `GCC_COMPARE_DEBUG` is left out of GCC's the same
+/// way.
 ///
-/// Mutation: drop it from `TOOL_OPTION_VARIABLES`; this test fails.
+/// Mutation: drop either from `TOOL_OPTION_VARIABLES`, or detect LLVM in
+/// the environment as given; this test fails.
 #[test]
 fn clang_s_override_options_are_left_out_with_a_warning() {
     for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
@@ -300,8 +304,10 @@ fn clang_s_override_options_are_left_out_with_a_warning() {
             .file("Cuno.toml", MANIFEST)
             .file("src/main.cpp", REPORTS_DEFINES);
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
-        cmd.args(["build", "--compiler", name])
-            .env("CCC_OVERRIDE_OPTIONS", "#^-DNDEBUG");
+        cmd.args(["build", "--compiler", name]).env(
+            "CCC_OVERRIDE_OPTIONS",
+            "#^-DNDEBUG +--target=x86_64-w64-mingw32",
+        );
         let run = project.run_command(cmd);
         assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
         assert!(
@@ -313,6 +319,22 @@ fn clang_s_override_options_are_left_out_with_a_warning() {
         );
         let ran = project.run(project.path().join("target/debug/app.exe"), &[]);
         assert_eq!(printed(&ran), "ran\n", "{name}");
+    }
+    if here(Compiler::Gcc) {
+        let project = Project::new()
+            .file("Cuno.toml", MANIFEST)
+            .file("src/main.cpp", REPORTS_DEFINES);
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["build", "--compiler", "gcc"])
+            .env("GCC_COMPARE_DEBUG", "1");
+        let run = project.run_command(cmd);
+        assert_eq!(run.code, Some(0), "gcc: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("warning: GCC_COMPARE_DEBUG is set in the environment and is not used\n"),
+            "gcc: {}",
+            run.stderr
+        );
     }
 }
 

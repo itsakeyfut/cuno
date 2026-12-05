@@ -77,7 +77,16 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
         HostOs::Other => Ok(Vec::new()),
     };
     let found = installs.as_deref().unwrap_or(&[]);
-    let llvm = find_llvm_tools(env, host, explicit, found, run);
+    // Without what clang reads options from, which would change what its
+    // `--version` and `/?` say (`docs/en/specs/toolchain.md`, "How it is
+    // resolved").
+    let llvm = find_llvm_tools(
+        &env.without(&TOOL_OPTION_VARIABLES),
+        host,
+        explicit,
+        found,
+        run,
+    );
     Detected {
         installs,
         llvm,
@@ -88,7 +97,7 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
 /// Variables compilers and linkers read options or include paths from by
 /// themselves, which would add flags no command line shows
 /// (`toolchain.md`, "How it is resolved").
-pub const TOOL_OPTION_VARIABLES: [&str; 13] = [
+pub const TOOL_OPTION_VARIABLES: [&str; 14] = [
     "CL",
     "_CL_",
     "LINK",
@@ -105,6 +114,8 @@ pub const TOOL_OPTION_VARIABLES: [&str; 13] = [
     "COMPILER_PATH",
     "DEPENDENCIES_OUTPUT",
     "SUNPRO_DEPENDENCIES",
+    // GCC's: compiles each file twice, adding `-fcompare-debug`.
+    "GCC_COMPARE_DEBUG",
 ];
 
 /// The environment the selected compiler runs in.

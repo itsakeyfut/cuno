@@ -80,7 +80,7 @@ gcc = ">=13"
 
 ## どのコンパイラでも同じこと
 
-- **コンパイラやリンカが自分で読む環境変数は使いません。** `CL` / `_CL_`（cl と clang-cl）、`LINK` / `_LINK_`（link.exe と lld-link）、`CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH`（Clang と GCC）、`LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH`（GCC）、`DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES`（GCC）は、ビルド、標準ライブラリの確認、`cuno doctor`、GCC の検出の環境から取り除きます。ビルド系のコマンドは、設定されていたものを 1 つずつ警告します。コマンドラインに現れないフラグで、`Cuno.toml` と違うビルドをしないためです。フラグは `Cuno.toml` に書いてください（[toolchain.md](../specs/toolchain.md#解決の方法)）。
+- **コンパイラやリンカが自分で読む環境変数は使いません。** `CL` / `_CL_`（cl と clang-cl）、`LINK` / `_LINK_`（link.exe と lld-link）、`CCC_OVERRIDE_OPTIONS`（clang と clang-cl）、`CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH`（Clang と GCC）、`LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH`（GCC）、`DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` / `GCC_COMPARE_DEBUG`（GCC）は、ビルド、標準ライブラリの確認、`cuno doctor`、GCC と LLVM の検出の環境から取り除きます。ビルド系のコマンドは、設定されていたものを 1 つずつ警告します。コマンドラインに現れないフラグで、`Cuno.toml` と違うビルドをしないためです。フラグは `Cuno.toml` に書いてください（[toolchain.md](../specs/toolchain.md#解決の方法)）。
 
 ## MSVC（cl）
 
