@@ -258,6 +258,12 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - 理由: マシンごとに CMake の版が違うと、同じレシピでも結果が変わる。利用者が CMake を入れる必要もない（[concept.md](../concept.md)）。
 - パッケージと同じコンパイラ（種類と版）と同じランタイム（`/MD`・`/MT` など）でビルドする。clang と clang-cl には cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡す。GCC は、cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。
   - 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別の版を読んで壊れるか起動しない（[build.md](build.md#設定とフラグの対応)）。
+- CMake（configure・ビルド・インストール）には、利用者の環境変数のうち、ビルドするものを変えうるものを渡さない（名前の大文字・小文字は区別しない）。
+  - `CMAKE_` で始まるもの、`_ROOT` か `_DIR` で終わるもの（`find_package` が探す `<パッケージ>_ROOT`・`<パッケージ>_DIR`）、`PKG_CONFIG` で始まるもの。
+  - コンパイラとフラグ: `CC`・`CXX`・`CFLAGS`・`CXXFLAGS`・`CPPFLAGS`・`LDFLAGS`・`ASM`・`ASMFLAGS`・`RC`・`RCFLAGS`、ほかの言語の `ASM_NASM`・`ASM_MASM`・`OBJC`・`OBJCXX`・`CUDACXX`・`CUDAFLAGS`・`HIPCXX`・`HIPFLAGS`・`FC`・`FFLAGS`。
+  - `DESTDIR`・`VERBOSE`・`MAKEFLAGS`。
+  - CMake のパッケージレジストリ（ユーザーとシステム）も使わせない（`CMAKE_FIND_USE_PACKAGE_REGISTRY` と `CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY` を `OFF`）。
+  - 理由: レシピが意図したものではなく、マシンにあるライブラリやフラグでビルドされても気づけない。`PATH` は渡す（CMake はリソースコンパイラなどを `PATH` から探すため）。そのため、`PATH` にあるディレクトリの近くのライブラリを `find_package` が見つけることは防がない。
 - 設定が変わって configure をやり直すときは、前のビルドとインストールの中身を消してから始める。
   - 理由: 前の版やコンパイラが置いたヘッダや DLL が残ると、今の版にないヘッダでもビルドが通る。
 - `cuno check` と `cuno lint` も、レシピの依存はビルドする（ヘッダがインストールでできるため）。
