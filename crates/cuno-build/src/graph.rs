@@ -80,6 +80,10 @@ pub enum StepKind {
         /// it runs, so one left from an earlier build never counts as this
         /// one's.
         also: Vec<PathBuf>,
+        /// Directories removed whole before it runs: the configure's build
+        /// and install directories, so nothing an earlier configuration
+        /// left, a header or a DLL, is used as this one's.
+        clean: Vec<PathBuf>,
     },
 }
 
@@ -90,7 +94,7 @@ impl StepKind {
     pub fn also_required(&self) -> &[PathBuf] {
         match self {
             StepKind::LinkShared { import, .. } => std::slice::from_ref(import),
-            StepKind::Rule { also, .. } | StepKind::Recipe { also } => also,
+            StepKind::Rule { also, .. } | StepKind::Recipe { also, .. } => also,
             StepKind::Compile { .. }
             | StepKind::Check { .. }
             | StepKind::Link { .. }

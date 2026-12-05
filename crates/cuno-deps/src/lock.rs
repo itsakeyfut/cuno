@@ -480,7 +480,8 @@ mod tests {
     /// lock cuno cannot read (`dependencies.md`, "`Cuno.lock`").
     ///
     /// Mutation: always write version 1 or 2, drop `index` or `sha256` when
-    /// rendering, or accept `index` in a version 1 file; this test fails.
+    /// rendering, or accept `index` in a version 1 file, beside `url`,
+    /// `path` or `git`, or without a valid `sha256`; this test fails.
     #[test]
     fn a_recipe_dependency_is_locked_in_version_2() {
         let sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -495,7 +496,7 @@ mod tests {
             version: "1.2.0".to_owned(),
             dependencies: Vec::new(),
             source: LockedSource::Index {
-                index: "local".to_owned(),
+                index: "cuno".to_owned(),
                 sha256: Sha256Digest::parse(sha).unwrap(),
             },
         };
@@ -509,7 +510,7 @@ mod tests {
         let text = lock.render();
         assert!(text.contains("\nversion = 2\n"), "{text}");
         assert!(
-            text.contains(&format!("index = \"local\"\nsha256 = \"{sha}\"\n")),
+            text.contains(&format!("index = \"cuno\"\nsha256 = \"{sha}\"\n")),
             "{text}"
         );
         let dir = tempfile::tempdir().unwrap();
@@ -518,9 +519,16 @@ mod tests {
         for bad in [
             text.replace("version = 2", "version = 1"),
             text.replace(
-                "index = \"local\"\n",
-                "index = \"local\"\nurl = \"https://x/a.zip\"\n",
+                "index = \"cuno\"\n",
+                "index = \"cuno\"\nurl = \"https://x/a.zip\"\n",
             ),
+            text.replace("index = \"cuno\"\n", "index = \"cuno\"\npath = \"a\"\n"),
+            text.replace(
+                "index = \"cuno\"\n",
+                "index = \"cuno\"\ngit = \"https://x/a.git\"\n",
+            ),
+            text.replace(&format!("sha256 = \"{sha}\"\n"), ""),
+            text.replace(&format!("sha256 = \"{sha}\"\n"), "sha256 = \"x\"\n"),
         ] {
             std::fs::write(dir.path().join(LOCKFILE), &bad).unwrap();
             let error = read(dir.path(), dir.path()).unwrap_err();

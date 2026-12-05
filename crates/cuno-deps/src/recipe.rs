@@ -62,6 +62,23 @@ struct RawVersion {
     options: BTreeMap<String, String>,
 }
 
+/// The one setting of CMake's own a recipe may give: building a library
+/// that asks for a CMake older than 3.5, which CMake 4 otherwise refuses.
+/// Every other `CMAKE_*`, and cuno's `CUNO_*`, is what cuno sets for the
+/// package's compiler and runtime, or would change them
+/// (`docs/en/specs/dependencies.md`, "The index and recipes").
+const OPEN_CMAKE_SETTINGS: &[&str] = &["CMAKE_POLICY_VERSION_MINIMUM"];
+
+/// Why the option `key` is not one a recipe may set, if it is not.
+fn refused_option(key: &str) -> Option<String> {
+    let upper = key.to_ascii_uppercase();
+    let owned = (upper.starts_with("CMAKE_") || upper.starts_with("CUNO_"))
+        && !OPEN_CMAKE_SETTINGS.contains(&upper.as_str());
+    owned.then(|| {
+        format!("sets the option {key}, which cuno sets for the package's compiler and runtime")
+    })
+}
+
 /// Where `name`'s recipe is in the index at `index`:
 /// `<first two characters of the name>/<name>.toml`.
 pub fn path_in(index: &Path, name: &str) -> PathBuf {
@@ -103,18 +120,31 @@ fn parse(text: &str) -> Result<Recipe, String> {
             ));
         }
     };
-    let mut versions = Vec::new();
+    if raw.links.is_empty() {
+        return Err("names no library in `links`".to_owned());
+    }
+    let mut versions: Vec<RecipeVersion> = Vec::new();
     for v in raw.version {
         let version = semver::Version::parse(&v.version)
             .map_err(|e| format!("has version \"{}\", which is not a version: {e}", v.version))?;
         let sha256 = Sha256Digest::parse(&v.sha256)
             .ok_or_else(|| format!("has a sha256 for {version} that is not a SHA-256"))?;
+        // Two would let one build choose one and the next the other.
+        if versions.iter().any(|known| known.version == version) {
+            return Err(format!("has version {version} more than once"));
+        }
+        if let Some(why) = v.options.keys().find_map(|k| refused_option(k)) {
+            return Err(why);
+        }
         versions.push(RecipeVersion {
             version,
             url: v.url,
             sha256,
             options: v.options,
         });
+    }
+    if let Some(why) = raw.options.keys().find_map(|k| refused_option(k)) {
+        return Err(why);
     }
     Ok(Recipe {
         name: raw.name,
@@ -220,12 +250,21 @@ mod tests {
     /// A key the recipe format lacks, another build system or kind, and a
     /// bad digest are refused, each saying what.
     ///
-    /// Mutation: accept unknown keys, another build system, or a
-    /// header-only kind; this test fails.
+    /// Mutation: accept unknown keys (in a version too), another build
+    /// system, a header-only kind, no `links`, a version twice, or an option
+    /// cuno sets, in any case or under a version; this test fails.
     #[test]
     fn what_a_recipe_cannot_hold_is_refused() {
-        let base = "name = \"m\"\nkind = \"static\"\nbuild-system = \"cmake\"\n";
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let base = "name = \"m\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"m\"]\n";
         assert!(parse(base).is_ok());
+        // The one CMake setting a recipe may give.
+        assert!(
+            parse(&format!(
+                "{base}[options]\nCMAKE_POLICY_VERSION_MINIMUM = \"3.5\"\n"
+            ))
+            .is_ok()
+        );
         for (text, says) in [
             (format!("{base}flavor = 1\n"), "is not a recipe"),
             (base.replace("cmake", "meson"), "build-system"),
@@ -233,6 +272,29 @@ mod tests {
             (
                 format!("{base}[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"x\"\n"),
                 "SHA-256",
+            ),
+            (base.replace("links = [\"m\"]\n", ""), "names no library"),
+            (
+                base.replace("links = [\"m\"]", "links = []"),
+                "names no library",
+            ),
+            (format!("{base}{V}{V}"), "more than once"),
+            (format!("{base}{V}flavor = 1\n"), "is not a recipe"),
+            (
+                format!("{base}[options]\nCMAKE_BUILD_TYPE = \"Debug\"\n"),
+                "CMAKE_BUILD_TYPE",
+            ),
+            (
+                format!("{base}[options]\ncmake_toolchain_file = \"t\"\n"),
+                "cmake_toolchain_file",
+            ),
+            (
+                format!("{base}[options]\nCUNO_COMPILER_VERSION = \"1\"\n"),
+                "CUNO_COMPILER_VERSION",
+            ),
+            (
+                format!("{base}{V}[version.options]\nCMAKE_C_COMPILER = \"cc\"\n"),
+                "CMAKE_C_COMPILER",
             ),
         ] {
             let why = parse(&text).unwrap_err();

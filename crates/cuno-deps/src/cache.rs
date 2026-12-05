@@ -711,17 +711,30 @@ pub const NINJA: Pinned = Pinned {
 };
 
 impl Cache<'_> {
+    /// Where `pinned` is kept, whether it is there yet or not.
+    fn tool_dir(&self, pinned: &Pinned) -> PathBuf {
+        (self.tools).join(format!(
+            "{}-{}",
+            pinned.name.to_ascii_lowercase(),
+            pinned.version
+        ))
+    }
+
+    /// The executable of `pinned` once it is kept, for a build that fetches
+    /// it before it runs; resolving does not fetch it, so a command that
+    /// builds nothing needs no tool (`docs/en/specs/dependencies.md`,
+    /// "Building").
+    pub fn tool_exe(&self, pinned: &Pinned) -> PathBuf {
+        cuno_core::paths::lexical(&self.tool_dir(pinned).join(pinned.exe))
+    }
+
     /// The executable of `pinned`, fetched into the cuno home's `tools/`
     /// the first time, checked by its SHA-256; one there is used as it is,
     /// whatever is installed (`docs/en/specs/dependencies.md`, "Building").
     pub fn tool(&self, pinned: &Pinned, shell: &mut Shell) -> Result<PathBuf, ConfigError> {
         let sha256 = Sha256Digest::parse(pinned.sha256).expect("a pinned SHA-256 is one");
-        let dir = (self.tools).join(format!(
-            "{}-{}",
-            pinned.name.to_ascii_lowercase(),
-            pinned.version
-        ));
-        let exe = cuno_core::paths::lexical(&dir.join(pinned.exe));
+        let dir = self.tool_dir(pinned);
+        let exe = self.tool_exe(pinned);
         if holds(&dir, CacheId::Archive(&sha256))? {
             return Ok(exe);
         }

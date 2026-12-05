@@ -512,6 +512,19 @@ pub(crate) fn fetch(
         shell,
     )
     .map_err(boxed)?;
+    // Everything a build would fetch, so it then needs no network
+    // (`commands.md`, "`cuno fetch`").
+    with_resolve_options(
+        &settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        |options| cuno_deps::fetch_tools(&resolved.root, options, shell),
+    )
+    .map_err(boxed)?;
     print_resolved(&resolved, false, shell);
     Ok(0)
 }

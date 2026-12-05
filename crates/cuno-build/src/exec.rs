@@ -223,10 +223,6 @@ pub fn execute(
     }
 }
 
-/// Runs `step` and, with `records`, records it when it succeeds, as
-/// having read what it [`Step::reads`], the outputs of the steps it
-/// `waited` for, and every header its compiler named; with the files dated
-/// in the future that kept it unrecorded.
 /// Variables CMake reads besides its own `CMAKE_*`, each of which would make
 /// a recipe build something other than `Cuno.toml` asks for: flags it
 /// starts from, another compiler, another install prefix.
@@ -265,6 +261,10 @@ fn without_cmake_settings(env: &Env) -> Env {
     env.without(&names)
 }
 
+/// Runs `step` and, with `records`, records it when it succeeds, as
+/// having read what it [`Step::reads`], the outputs of the steps it
+/// `waited` for, and every header its compiler named; with the files dated
+/// in the future that kept it unrecorded.
 fn perform(
     step: &Step,
     waited: &[&Path],
@@ -348,9 +348,18 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             .chain(also.iter().map(PathBuf::as_path))
             .chain(step.headers.as_ref().map(|h| h.file()))
             .collect(),
-        StepKind::Recipe { also } => std::iter::once(step.output.as_path())
-            .chain(also.iter().map(PathBuf::as_path))
-            .collect(),
+        StepKind::Recipe { also, clean } => {
+            for dir in clean {
+                if let Err(e) = std::fs::remove_dir_all(dir)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return failed(format!("could not remove {}: {e}", dir.display()));
+                }
+            }
+            std::iter::once(step.output.as_path())
+                .chain(also.iter().map(PathBuf::as_path))
+                .collect()
+        }
         StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => Vec::new(),
     };
     for stale in stale {
@@ -384,7 +393,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         // CMake's progress is noise once it worked, and kept it would be
         // shown again on every build that does not run it; its failure is
         // shown whole (`docs/en/specs/dependencies.md`, "Building").
-        StepKind::Recipe { ref also } if output.success => {
+        StepKind::Recipe { ref also, .. } if output.success => {
             // A library the recipe names that the install did not write is
             // a recipe that does not match what CMake builds.
             let missing = std::iter::once(&step.output)
@@ -569,6 +578,32 @@ fn is_echo(line: &[u8], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recipe's CMake runs without every `CMAKE_*` variable, in any case,
+    /// and without each other variable CMake reads; the rest are kept.
+    ///
+    /// Mutation: keep `CMAKE_*`, compare its case, or drop any row of
+    /// `CMAKE_READS`; this test fails.
+    #[test]
+    fn a_recipe_build_runs_without_the_user_s_cmake_settings() {
+        use std::ffi::OsString;
+        let user: Vec<(OsString, OsString)> = ["CMAKE_GENERATOR", "cmake_toolchain_file"]
+            .iter()
+            .chain(CMAKE_READS)
+            .chain(&["PATH", "INCLUDE", "CMAKEX"])
+            .map(|name| (OsString::from(name), OsString::from("x")))
+            .collect();
+        let env = Env::from_pairs(user, cuno_core::NameCase::Insensitive);
+        let cleaned = without_cmake_settings(&env);
+        let left: Vec<String> = cleaned
+            .vars()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left.len(), 3, "{left:?}");
+        for kept in ["PATH", "INCLUDE", "CMAKEX"] {
+            assert!(cleaned.get(kept).is_some(), "{kept}: {left:?}");
+        }
+    }
 
     /// link.exe's line on the import library and `.exp` of a DLL it linked
     /// is not shown (told by both file names, whatever the language);

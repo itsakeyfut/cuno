@@ -680,9 +680,21 @@ impl CunoError for DriveRelativePath {
 /// package's own files alone. A command calls it once its own arguments are
 /// checked, so that an error in them is reported before anything is
 /// fetched.
+/// Whether a command fetches the tools a recipe builds with: one that
+/// builds does, one that only reads the graph does not
+/// (`docs/en/specs/dependencies.md`, "Building").
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tools {
+    /// Fetch them when the graph uses a recipe.
+    Fetch,
+    /// Leave them.
+    Leave,
+}
+
 pub(crate) fn with_dependencies(
     mut settings: Settings,
     fetching: Fetching,
+    tools: Tools,
     env: &cuno_core::Env,
     host: cuno_toolchain::HostOs,
     cwd: &Path,
@@ -697,7 +709,13 @@ pub(crate) fn with_dependencies(
             env,
             host,
             cwd,
-            |options| cuno_deps::resolve(package, options, shell),
+            |options| {
+                let resolved = cuno_deps::resolve(package, options, shell)?;
+                if tools == Tools::Fetch {
+                    cuno_deps::fetch_tools(&resolved.root, options, shell)?;
+                }
+                Ok::<_, ConfigError>(resolved)
+            },
         )?;
         for (verb, text) in &resolved.changes {
             shell.status(verb, text);
@@ -913,8 +931,9 @@ fn dispatch(
                 shell,
             );
             build::refuse_target(target.as_deref())?;
-            let resolved = resolved
-                .and_then(|s| with_dependencies(s, fetch.into(), env, given.host, &cwd, shell));
+            let resolved = resolved.and_then(|s| {
+                with_dependencies(s, fetch.into(), Tools::Fetch, env, given.host, &cwd, shell)
+            });
             return lint::lint(fix, resolved, env, &cwd, given.host, given.temp, shell);
         }
         Some(Command::Doctor { compiler }) => {
@@ -939,8 +958,17 @@ fn dispatch(
                 network: cuno_deps::Network::Offline,
                 lock: cuno_deps::LockMode::ReadOnly,
             };
-            let resolved = resolved
-                .and_then(|s| with_dependencies(s, doctor_fetching, env, given.host, &cwd, shell));
+            let resolved = resolved.and_then(|s| {
+                with_dependencies(
+                    s,
+                    doctor_fetching,
+                    Tools::Leave,
+                    env,
+                    given.host,
+                    &cwd,
+                    shell,
+                )
+            });
             let problems =
                 doctor::doctor(compiler, resolved, env, &cwd, given.host, given.temp, shell);
             return Ok(if problems == 0 { 0 } else { 1 });

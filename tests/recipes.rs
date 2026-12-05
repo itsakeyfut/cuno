@@ -1,10 +1,10 @@
-//! A library from a recipe of a local index, built by CMake and Ninja that
+//! Libraries from recipes of a local index, built by CMake and Ninja that
 //! cuno keeps in its home, with the package's compiler, and linked into the
 //! package (`docs/en/specs/dependencies.md`, "Stage 2: using existing
-//! libraries through recipes"). Nothing reaches the network: the source is
+//! libraries through recipes"). Nothing reaches the network: each source is
 //! a `file://` archive, and the test's cuno home is given the CMake and
 //! Ninja on `PATH` where cuno keeps its pinned ones, with `PATH` then
-//! cleared of them, so the build can only have used what cuno keeps.
+//! cleared of them, so a build can only have used what cuno keeps.
 
 mod support;
 
@@ -57,31 +57,155 @@ fn sha256(file: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-/// A project holding `mini`, a shared CMake library whose `mini_answer()`
-/// returns 42, packed as `mini-1.0.0.tar.gz`; an index `idx` with its
-/// recipe, whose SHA-256 is `sha` or, when `None`, the archive's; and `app`,
-/// depending on `mini = "<requirement>"` and printing the answer. The user's
-/// config names the index unless `index` is false.
+/// A library's source as it is packed: `<name>-<version>/` holding `files`.
+struct Source<'a> {
+    name: &'a str,
+    version: &'a str,
+    files: Vec<(&'a str, String)>,
+}
+
+/// `mini`, a shared C++ library whose `mini_answer()` is the `MINI_ANSWER`
+/// its recipe sets, and which fails to compile if the user's `CXXFLAGS`
+/// reach it; with `extra.h` installed too when `extra`.
+fn mini(version: &str, extra: bool) -> Source<'_> {
+    let mut files = vec![
+        (
+            "CMakeLists.txt",
+            format!(
+                "cmake_minimum_required(VERSION 3.15)\nproject(mini CXX)\n\
+                 add_library(mini SHARED mini.cpp)\n\
+                 target_compile_definitions(mini PRIVATE MINI_BUILD MINI_ANSWER=${{MINI_ANSWER}})\n\
+                 target_include_directories(mini PRIVATE include)\n\
+                 install(TARGETS mini RUNTIME DESTINATION bin LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)\n\
+                 install(FILES include/mini.h DESTINATION include)\n{}",
+                if extra {
+                    "install(FILES include/extra.h DESTINATION include)\n"
+                } else {
+                    ""
+                }
+            ),
+        ),
+        (
+            "include/mini.h",
+            "#pragma once\n#ifdef MINI_BUILD\n#define MINI_EXPORT __declspec(dllexport)\n#else\n\
+             #define MINI_EXPORT __declspec(dllimport)\n#endif\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\
+             MINI_EXPORT int mini_answer(void);\n#ifdef __cplusplus\n}\n#endif\n"
+                .to_owned(),
+        ),
+        (
+            "mini.cpp",
+            "#include \"mini.h\"\n#include <string>\n#ifdef CUNO_USER_FLAG\n\
+             #error the user's flags reached the recipe's build\n#endif\n\
+             int mini_answer(void) { return std::stoi(std::to_string(MINI_ANSWER)); }\n"
+                .to_owned(),
+        ),
+    ];
+    if extra {
+        files.push((
+            "include/extra.h",
+            "#pragma once\n#define EXTRA 1\n".to_owned(),
+        ));
+    }
+    Source {
+        name: "mini",
+        version,
+        files,
+    }
+}
+
+/// `stat`, a static C++ library whose `stat_value()` is 7.
+fn stat() -> Source<'static> {
+    Source {
+        name: "stat",
+        version: "1.0.0",
+        files: vec![
+            (
+                "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.15)\nproject(stat CXX)\n\
+                 add_library(stat STATIC stat.cpp)\n\
+                 install(TARGETS stat ARCHIVE DESTINATION lib)\n\
+                 install(FILES stat.h DESTINATION include)\n"
+                    .to_owned(),
+            ),
+            (
+                "stat.h",
+                "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nint stat_value(void);\n\
+                 #ifdef __cplusplus\n}\n#endif\n"
+                    .to_owned(),
+            ),
+            (
+                "stat.cpp",
+                "#include \"stat.h\"\n#include <string>\n\
+                 int stat_value(void) { return static_cast<int>(std::string(\"seven..\").size()); }\n"
+                    .to_owned(),
+            ),
+        ],
+    }
+}
+
+/// Packs `source` into `p` as `<name>-<version>.tar.gz` and returns the
+/// recipe's `[[version]]` entry for it, with `sha` in place of the
+/// archive's own when given.
+fn pack(p: &Project, source: &Source<'_>, sha: Option<&str>) -> String {
+    let dir = format!("{}-{}", source.name, source.version);
+    for (file, text) in &source.files {
+        let path = p.path().join("pack").join(&dir).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let archive = format!("{dir}.tar.gz");
+    tar(
+        &p.path().join("pack"),
+        &["-czf", &format!("../{archive}"), &dir],
+    );
+    let file = p.path().join(&archive);
+    let sha = sha.map_or_else(|| sha256(&file), str::to_owned);
+    let url = format!("file:///{}", file.display().to_string().replace('\\', "/"));
+    format!(
+        "\n[[version]]\nversion = \"{}\"\nurl = \"{url}\"\nsha256 = \"{sha}\"\n",
+        source.version
+    )
+}
+
+/// Writes `name`'s recipe into the index `idx`, with its `versions`.
+fn recipe(p: &Project, name: &str, kind: &str, options: &str, versions: &str) {
+    let path = p
+        .path()
+        .join("idx")
+        .join(&name[..2])
+        .join(format!("{name}.toml"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "name = \"{name}\"\nkind = \"{kind}\"\nbuild-system = \"cmake\"\nlinks = [\"{name}\"]\n\n\
+             [options]\n{options}{versions}"
+        ),
+    )
+    .unwrap();
+}
+
+/// Names the index `idx` in `p`'s cuno home.
+fn set_index(p: &Project) {
+    let idx = p
+        .path()
+        .join("idx")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    std::fs::write(
+        p.home().join("config.toml"),
+        format!("[index]\npath = \"{idx}\"\n"),
+    )
+    .unwrap();
+}
+
+/// A project whose `app` (C) depends on `mini = "<requirement>"` alone,
+/// printing its answer; `mini` 1.0.0 is packed and in the index, whose
+/// recipe gives `sha` when given, and the index is named unless not
+/// `index`.
 fn project(requirement: &str, sha: Option<&str>, index: bool) -> Project {
     let p = Project::new()
-        .file(
-            "pack/mini-1.0.0/CMakeLists.txt",
-            "cmake_minimum_required(VERSION 3.15)\nproject(mini C)\n\
-             add_library(mini SHARED mini.c)\n\
-             target_compile_definitions(mini PRIVATE MINI_BUILD)\n\
-             target_include_directories(mini PRIVATE include)\n\
-             install(TARGETS mini RUNTIME DESTINATION bin LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)\n\
-             install(FILES include/mini.h DESTINATION include)\n",
-        )
-        .file(
-            "pack/mini-1.0.0/include/mini.h",
-            "#pragma once\n#ifdef MINI_BUILD\n#define MINI_EXPORT __declspec(dllexport)\n#else\n\
-             #define MINI_EXPORT __declspec(dllimport)\n#endif\nMINI_EXPORT int mini_answer(void);\n",
-        )
-        .file(
-            "pack/mini-1.0.0/mini.c",
-            "#include \"mini.h\"\n#ifdef CUNO_USER_FLAG\n#error the user's CFLAGS reached the recipe's build\n#endif\nint mini_answer(void) { return 42; }\n",
-        )
         .file(
             "app/Cuno.toml",
             &format!(
@@ -93,35 +217,10 @@ fn project(requirement: &str, sha: Option<&str>, index: bool) -> Project {
             "app/src/main.c",
             "#include <stdio.h>\n#include <mini.h>\n\nint main(void) {\n    printf(\"%d\\n\", mini_answer());\n    return 0;\n}\n",
         );
-    tar(
-        &p.path().join("pack"),
-        &["-czf", "../mini-1.0.0.tar.gz", "mini-1.0.0"],
-    );
-    let archive = p.path().join("mini-1.0.0.tar.gz");
-    let sha = sha.map_or_else(|| sha256(&archive), str::to_owned);
-    let url = format!(
-        "file:///{}",
-        archive.display().to_string().replace('\\', "/")
-    );
-    let p = p.file(
-        "idx/mi/mini.toml",
-        &format!(
-            "name = \"mini\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"mini\"]\n\n\
-             [[version]]\nversion = \"1.0.0\"\nurl = \"{url}\"\nsha256 = \"{sha}\"\n"
-        ),
-    );
+    let version = pack(&p, &mini("1.0.0", false), sha);
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"42\"\n", &version);
     if index {
-        let idx = p
-            .path()
-            .join("idx")
-            .display()
-            .to_string()
-            .replace('\\', "/");
-        std::fs::write(
-            p.home().join("config.toml"),
-            format!("[index]\npath = \"{idx}\"\n"),
-        )
-        .unwrap();
+        set_index(&p);
     }
     p
 }
@@ -185,80 +284,168 @@ fn real_exe(exe: &Path) -> PathBuf {
         .map_or_else(|| exe.to_owned(), PathBuf::from)
 }
 
-/// cuno with `args` in `p/app`, with `PATH` as `path` gives it.
+/// cuno with `args` in `p/app`; with `path`, `PATH` as it gives it and the
+/// user's own flags and CMake settings, which must not reach a recipe's
+/// build (`dependencies.md`, "Building"): each would break it if it did,
+/// a launcher that does not exist, an install moved under `DESTDIR`, and
+/// one named in lower case as Windows lets it be.
 fn cuno(p: &Project, args: &[&str], path: Option<&str>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
     cmd.args(args).current_dir(p.path().join("app"));
+    let destdir = p.path().join("destdir").display().to_string();
     match path {
-        // The user's own flags and CMake settings, which must not reach a
-        // recipe's build (`dependencies.md`, "Building").
         Some(path) => p.run_command_with(
             cmd,
             &[
                 ("PATH", path),
                 ("CFLAGS", "-DCUNO_USER_FLAG"),
-                ("CMAKE_BUILD_PARALLEL_LEVEL", "1"),
+                ("CXXFLAGS", "-DCUNO_USER_FLAG"),
+                ("cmake_cxx_compiler_launcher", "cuno-no-such-launcher"),
+                ("DESTDIR", &destdir),
             ],
         ),
         None => p.run_command(cmd),
     }
 }
 
+/// The line of `name` in `p`'s CMake cache for `recipe`, after the `=`.
+fn cached(p: &Project, recipe: &str, name: &str) -> String {
+    let cache = std::fs::read_to_string(
+        p.path()
+            .join(format!("app/target/recipes/{recipe}/build/CMakeCache.txt")),
+    )
+    .unwrap();
+    cache
+        .lines()
+        .find(|l| l.starts_with(&format!("{name}:")))
+        .and_then(|l| l.split_once('='))
+        .map(|(_, value)| value.to_owned())
+        .unwrap_or_default()
+}
+
+/// Runs `p`'s built `app` with `PATH` holding only Windows' own directory:
+/// what it needs beyond Windows has to be beside it.
+fn run_alone(p: &Project) -> std::process::Output {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    Command::new(p.path().join("app/target/debug/app.exe"))
+        .env("PATH", Path::new(&root).join("System32"))
+        .output()
+        .unwrap()
+}
+
 support::per_compiler! {
-    /// A package depending on `mini = "1"` gets the library from the local
-    /// index's recipe: CMake, from cuno's home and not `PATH`, builds it with
-    /// the package's compiler; its line names the index; the package links it
-    /// and runs with its DLL beside it; `Cuno.lock` records version 2 with
-    /// `index` and the archive's `sha256`; the user's `CFLAGS` do not reach
-    /// CMake; and a build with nothing changed runs CMake no more.
+    /// A package using a shared and a static C++ library from recipes, and
+    /// a path dependency that uses the shared one, builds and runs: `cuno
+    /// check` first works on a tree never built; CMake, from cuno's home and
+    /// not `PATH`, builds each with the package's compiler, its target,
+    /// `RelWithDebInfo`, the package's runtime and the recipe's options,
+    /// and none of the user's flags or CMake settings; each has its line;
+    /// the program runs with nothing beside it but what cuno put there (no
+    /// GCC runtime DLL); `Cuno.lock` records version 2 with `index` and
+    /// `sha256`; and a build with nothing changed runs CMake no more.
     ///
-    /// Mutation: build it with another compiler than the package's, run the
-    /// `cmake` on `PATH`, keep the user's variables, leave its DLL where CMake
-    /// installed it, lock it as version 1, or have the second build
-    /// configure it again; this test fails.
-    a_recipe_library_is_built_and_linked = built_and_linked,
+    /// Mutation: plan no recipe for a check, build with another compiler or
+    /// target, drop the recipe's options or `RelWithDebInfo` or the
+    /// runtime or the compiler's version, run the `cmake` on `PATH`, keep
+    /// the user's variables (in any case), give GCC no static runtime, name
+    /// a static library as a shared one, let the dependency's compiles not
+    /// wait, leave the DLL where CMake installed it, lock it as version 1,
+    /// or have the second build configure it again; this test fails.
+    recipe_libraries_are_built_and_linked = built_and_linked,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
 }
 
-/// [`a_recipe_library_is_built_and_linked`] on one compiler, when it is here.
+/// [`recipe_libraries_are_built_and_linked`] on one compiler, when it is
+/// here.
 fn built_and_linked(name: &str, compiler: Compiler) {
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
-    let p = project("1", None, true);
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nmini = \"1\"\nstat = \"1\"\nwrap = { path = \"../wrap\" }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <mini.h>\n#include <stat.h>\n#include <wrap/wrap.h>\n\n\
+             int main(void) {\n    printf(\"%d %d %d\\n\", mini_answer(), stat_value(), wrap_answer());\n    return 0;\n}\n",
+        )
+        .file(
+            "wrap/Cuno.toml",
+            "[package]\nname = \"wrap\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\n\n\
+             [dependencies]\nmini = \"1\"\n",
+        )
+        .file(
+            "wrap/include/wrap/wrap.h",
+            "#pragma once\nint wrap_answer(void);\n",
+        )
+        .file(
+            "wrap/src/wrap.c",
+            "#include <mini.h>\n#include <wrap/wrap.h>\nint wrap_answer(void) { return mini_answer() + 1; }\n",
+        );
+    let version = pack(&p, &mini("1.0.0", false), None);
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"42\"\n", &version);
+    let version = pack(&p, &stat(), None);
+    recipe(&p, "stat", "static", "", &version);
+    set_index(&p);
     let Some(path) = tools(&p) else {
         return;
     };
+    let check = cuno(&p, &["check", "--compiler", name], Some(&path));
+    assert_eq!(check.code, Some(0), "{name}: {}", check.stderr);
     let run = cuno(&p, &["run", "--compiler", name], Some(&path));
     assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
-    assert_eq!(run.stdout.trim(), "42", "{name}");
+    assert_eq!(run.stdout.trim(), "42 7 43", "{name}");
+    // The check built them, each under its own line.
+    for line in [
+        "Checking mini v1.0.0 (index)",
+        "Checking stat v1.0.0 (index)",
+    ] {
+        assert!(check.stderr.contains(line), "{name}: {}", check.stderr);
+    }
+    let alone = run_alone(&p);
     assert!(
-        run.stderr.contains("Compiling mini v1.0.0 (index local)"),
-        "{name}: {}",
-        run.stderr
+        alone.status.success(),
+        "{name}: {:?} {}",
+        alone.status,
+        String::from_utf8_lossy(&alone.stderr)
     );
-    // CMake was handed the package's compiler.
-    let cache = std::fs::read_to_string(
-        p.path()
-            .join("app/target/recipes/mini/build/CMakeCache.txt"),
-    )
-    .unwrap();
-    let wanted = match compiler {
+    // What CMake was handed.
+    let program = match compiler {
         Compiler::Msvc => "cl.exe",
         Compiler::Clang => "clang.exe",
         Compiler::ClangCl => "clang-cl.exe",
         Compiler::Gcc => "gcc.exe",
     };
-    let line = cache
-        .lines()
-        .find(|l| l.starts_with("CMAKE_C_COMPILER:"))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    assert!(line.ends_with(wanted), "{name}: {line}");
+    let c = cached(&p, "mini", "CMAKE_C_COMPILER").to_ascii_lowercase();
+    assert!(c.ends_with(program), "{name}: {c}");
+    assert_eq!(
+        cached(&p, "mini", "CMAKE_BUILD_TYPE"),
+        "RelWithDebInfo",
+        "{name}"
+    );
+    assert_eq!(
+        cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
+        "MultiThreadedDLL",
+        "{name}"
+    );
+    assert!(
+        !cached(&p, "mini", "CUNO_COMPILER_VERSION").is_empty(),
+        "{name}"
+    );
+    let target = cached(&p, "mini", "CMAKE_CXX_COMPILER_TARGET");
+    match compiler {
+        Compiler::Clang | Compiler::ClangCl => {
+            assert_eq!(target, "x86_64-pc-windows-msvc", "{name}");
+        }
+        Compiler::Msvc | Compiler::Gcc => assert_eq!(target, "", "{name}"),
+    }
     let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
     assert!(lock.contains("\nversion = 2\n"), "{name}: {lock}");
     assert!(
-        lock.contains("name = \"mini\"\nversion = \"1.0.0\"\nindex = \"local\"\nsha256 = \""),
+        lock.contains("name = \"mini\"\nversion = \"1.0.0\"\nindex = \"cuno\"\nsha256 = \""),
         "{name}: {lock}"
     );
     let again = cuno(&p, &["build", "--compiler", name], Some(&path));
@@ -268,15 +455,131 @@ fn built_and_linked(name: &str, compiler: Compiler) {
         "{name}: {}",
         again.stderr
     );
+    assert!(
+        !again.stderr.contains("Compiling stat"),
+        "{name}: {}",
+        again.stderr
+    );
 }
 
-/// A recipe dependency with no index set, no recipe for its name, no
-/// version meeting its requirement, or a source whose SHA-256 is not the
-/// recipe's is an error with exit code 3, saying which, and nothing is
-/// built (`docs/en/specs/dependencies.md`, "The index and recipes").
+/// What a recipe's build gives over time, on the first compiler here: a
+/// version the lock records is kept when a newer one is added, `--locked`
+/// passes, and `cuno update` names the change; the newer build starts from
+/// nothing, so a header only the old version installed is gone and the
+/// new DLL replaces the old beside the program; the static runtime reaches
+/// CMake; and a CMake that fails is `could not compile` with its output,
+/// exit code 1 (`dependencies.md`, "Building").
 ///
-/// Mutation: build without an index, take a version that does not meet the
-/// requirement, or skip the SHA-256 check; this test fails.
+/// Mutation: keep the old install, choose the newest version over the
+/// locked one, show the same version as an archive digest in `cuno
+/// update`, leave a DLL of the same size in place, map the static runtime
+/// to the DLL one, call CMake's failure a link's, or hide its output;
+/// this test fails.
+#[test]
+fn a_recipe_s_build_follows_its_version() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = project("1", None, true);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let old = pack(&p, &mini("1.0.0", true), None);
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"1\"\n", &old);
+    let uses_extra = "#include <stdio.h>\n#include <mini.h>\n#include <extra.h>\n\n\
+                      int main(void) {\n    printf(\"%d\\n\", mini_answer() + EXTRA);\n    return 0;\n}\n";
+    let p = p.file("app/src/main.c", uses_extra);
+    let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "2");
+    // A newer version, the locked one kept.
+    let new = pack(&p, &mini("1.1.0", false), None);
+    let both = format!("{old}{new}[version.options]\nMINI_ANSWER = \"5\"\n");
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"1\"\n", &both);
+    let locked = cuno(&p, &["build", "--locked", "--compiler", name], Some(&path));
+    assert_eq!(locked.code, Some(0), "{}", locked.stderr);
+    let update = cuno(&p, &["update"], Some(&path));
+    assert_eq!(update.code, Some(0), "{}", update.stderr);
+    assert!(
+        update.stderr.contains("mini v1.0.0 -> v1.1.0"),
+        "{}",
+        update.stderr
+    );
+    // 1.1.0 installs no extra.h, and the old one is gone.
+    let stale = cuno(&p, &["build", "--compiler", name], Some(&path));
+    assert_eq!(stale.code, Some(1), "{}", stale.stderr);
+    assert!(stale.stderr.contains("extra.h"), "{}", stale.stderr);
+    let p = p.file(
+        "app/src/main.c",
+        "#include <stdio.h>\n#include <mini.h>\n\nint main(void) {\n    printf(\"%d\\n\", mini_answer());\n    return 0;\n}\n",
+    );
+    let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "5");
+    // The static runtime.
+    let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+    let p = p.file(
+        "app/Cuno.toml",
+        &toml.replace(
+            "[dependencies]",
+            "[build]\nruntime = \"static\"\n\n[dependencies]",
+        ),
+    );
+    let built = cuno(&p, &["build", "--compiler", name], Some(&path));
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
+    assert_eq!(
+        cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
+        "MultiThreaded"
+    );
+    // A CMake that fails.
+    let broken = mini("1.2.0", false);
+    let broken = Source {
+        files: broken
+            .files
+            .into_iter()
+            .map(|(file, text)| {
+                if file == "CMakeLists.txt" {
+                    (
+                        file,
+                        format!("message(FATAL_ERROR \"cuno-broken-recipe\")\n{text}"),
+                    )
+                } else {
+                    (file, text)
+                }
+            })
+            .collect(),
+        ..broken
+    };
+    let all = format!("{both}{}", pack(&p, &broken, None));
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"1\"\n", &all);
+    let update = cuno(&p, &["update"], Some(&path));
+    assert_eq!(update.code, Some(0), "{}", update.stderr);
+    let failed = cuno(&p, &["build", "--compiler", name], Some(&path));
+    assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+    assert!(
+        failed.stderr.contains("cuno-broken-recipe"),
+        "{}",
+        failed.stderr
+    );
+    assert!(
+        failed.stderr.contains("error: could not compile `mini`"),
+        "{}",
+        failed.stderr
+    );
+}
+
+/// A recipe dependency with no index set, no recipe for its name, a recipe
+/// naming another, no version meeting its requirement, or a source whose
+/// SHA-256 is not the recipe's is an error with exit code 3, saying which,
+/// and nothing is built; `cuno tree` needs no CMake
+/// (`docs/en/specs/dependencies.md`, "The index and recipes").
+///
+/// Mutation: build without an index, skip the name check, take a version
+/// that does not meet the requirement, skip the SHA-256 check, or fetch
+/// the tools to resolve; this test fails.
 #[test]
 fn a_recipe_that_cannot_be_used_is_an_error() {
     let wrong = "0".repeat(64);
@@ -300,7 +603,18 @@ fn a_recipe_that_cannot_be_used_is_an_error() {
         assert!(!p.path().join("app/target/recipes").exists(), "{says}");
     }
     let p = project("1", None, true);
-    std::fs::remove_file(p.path().join("idx/mi/mini.toml")).unwrap();
+    let file = p.path().join("idx/mi/mini.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("name = \"mini\"", "name = \"other\"")).unwrap();
+    let run = cuno(&p, &["build"], None);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: the recipe index's recipe for `mini` names `other`"),
+        "{}",
+        run.stderr
+    );
+    std::fs::remove_file(&file).unwrap();
     let run = cuno(&p, &["build"], None);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
@@ -309,4 +623,14 @@ fn a_recipe_that_cannot_be_used_is_an_error() {
         "{}",
         run.stderr
     );
+    // No tools in this home, and none needed to show the graph.
+    let p = project("1", None, true);
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(
+        tree.stdout.contains("mini v1.0.0 (index)"),
+        "{}",
+        tree.stdout
+    );
+    assert!(!p.home().join("tools").exists());
 }

@@ -23,6 +23,10 @@ use cuno_manifest::{
 use cuno_toolchain::Runner;
 
 pub use cache::Network;
+
+/// What `Cuno.lock` records as the index of a recipe dependency: cuno's
+/// recipe index, whichever copy of it was read.
+const CUNO_INDEX: &str = "cuno";
 pub use git::GIT_TIMEOUT;
 pub use lock::LOCKFILE;
 
@@ -211,6 +215,32 @@ fn inside(path: Option<&str>) -> String {
     path.map(|p| format!(":{p}")).unwrap_or_default()
 }
 
+/// Fetches the CMake and Ninja a recipe builds with, at their pinned
+/// versions, when `root` uses a recipe, directly or not: a command that
+/// builds or `cuno fetch` calls it once the graph is resolved, so a command
+/// that only reads the graph fetches no tool (`docs/en/specs/dependencies.md`,
+/// "Building").
+pub fn fetch_tools(
+    root: &ResolvedPackage,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<(), ConfigError> {
+    let uses_recipe = (root.dependencies_in_build_order().iter()).any(|d| d.recipe.is_some());
+    if !uses_recipe {
+        return Ok(());
+    }
+    let cache = Cache::new(
+        options.home,
+        options.network,
+        options.env,
+        options.runner,
+        options.downloader.clone(),
+    );
+    cache.tool(&CMAKE, shell)?;
+    cache.tool(&NINJA, shell)?;
+    Ok(())
+}
+
 /// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
 /// commit>`, `url <URL>` or `path <path>`, a fetched source followed by
 /// `:<path>` for a package inside it (`docs/en/specs/commands.md`,
@@ -225,7 +255,7 @@ pub fn shown_source(source: &LockedSource) -> String {
             format!("git {url}#{}{}", commit.short(), inside(path.as_deref()))
         }
         LockedSource::Url { url, path, .. } => format!("url {url}{}", inside(path.as_deref())),
-        LockedSource::Index { index, .. } => format!("index {index}"),
+        LockedSource::Index { .. } => "index".to_owned(),
     }
 }
 
@@ -867,9 +897,21 @@ impl Resolver<'_> {
             help: None,
             quoted: Vec::new(),
         };
+        // Before the name becomes a path in the index.
+        if !cuno_manifest::valid_package_name(name) {
+            return Err(plain(format!(
+                "the recipe index has no recipe for `{name}`, which is not a package name"
+            )));
+        }
         let recipe = recipe::read(index, name)
             .map_err(plain)?
             .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
+        if recipe.name != name {
+            return Err(plain(format!(
+                "the recipe index's recipe for `{name}` names `{}`",
+                recipe.name
+            )));
+        }
         let requirement = (entry.dependency.version.clone())
             .expect("a dependency on the index is written with its version");
         let record = self.record(name, forgotten).cloned();
@@ -906,8 +948,9 @@ impl Resolver<'_> {
             }),
             shell,
         )?;
-        let cmake = self.cache.tool(&CMAKE, shell)?;
-        let ninja = self.cache.tool(&NINJA, shell)?;
+        // Fetched by a command that builds, not here.
+        let cmake = self.cache.tool_exe(&CMAKE);
+        let ninja = self.cache.tool_exe(&NINJA);
         let kind = match recipe.kind {
             LibKind::Static => "static",
             LibKind::Shared => "shared",
@@ -934,7 +977,9 @@ impl Resolver<'_> {
         resolved.recipe = Some(build);
         let origin = Origin {
             source: LockedSource::Index {
-                index: "local".to_owned(),
+                // Not where the index is, which is the machine's
+                // (`dependencies.md`, "`Cuno.lock`").
+                index: CUNO_INDEX.to_owned(),
                 sha256: archived.sha256,
             },
             fetched: Some(archived.root),
