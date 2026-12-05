@@ -161,6 +161,26 @@ pub fn require_llvm_tool(name: &str) -> Option<PathBuf> {
     }
 }
 
+/// `name` (`cmake`, `ninja`) as found on `PATH`, under the missing-compiler
+/// policy: a recipe's tests need CMake and Ninja as a compiler's need it.
+#[track_caller]
+#[allow(dead_code)] // Only the recipe tests use it.
+pub fn require_on_path(name: &str) -> Option<PathBuf> {
+    let file = format!("{name}.exe");
+    let found = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(&file))
+            .find(|candidate| candidate.is_file())
+    });
+    match found {
+        Some(path) => Some(path),
+        None => skip_or_fail(&Missing {
+            compiler: "cmake/ninja",
+            detail: format!("{file} is not on PATH"),
+        }),
+    }
+}
+
 /// Applies the missing-compiler policy to the real environment: panics when
 /// the test must fail, and reports and returns `None` when it is skipped.
 #[track_caller]

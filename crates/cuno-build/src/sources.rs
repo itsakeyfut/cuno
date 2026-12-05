@@ -629,7 +629,8 @@ fn path_dependencies(manifest: &Manifest, case: NameCase) -> Vec<Place> {
         .filter_map(|d| match &d.source {
             cuno_manifest::DependencySource::Path(path) => Some(Place::of(path, case)),
             cuno_manifest::DependencySource::Git { .. }
-            | cuno_manifest::DependencySource::Url { .. } => None,
+            | cuno_manifest::DependencySource::Url { .. }
+            | cuno_manifest::DependencySource::Index => None,
         })
         .collect()
 }

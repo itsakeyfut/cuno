@@ -88,6 +88,14 @@ pub enum BuildError {
         /// Why.
         reason: String,
     },
+    /// A recipe's DLL that could not be put beside the executables
+    /// (`docs/en/specs/dependencies.md`, "Building").
+    NotPlaced {
+        /// Where it was to go, as shown.
+        file: String,
+        /// Why.
+        reason: String,
+    },
     /// `cuno run` without `--bin`, and more than one executable.
     SeveralBins {
         /// The executables' names, comma separated.
@@ -197,6 +205,7 @@ impl fmt::Display for BuildError {
                 sources[0], sources[1]
             ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
+            BuildError::NotPlaced { file, reason } => write!(f, "could not write {file}: {reason}"),
             BuildError::SeveralBins { .. } => {
                 f.write_str("several executables can be run; choose one with --bin")
             }
@@ -254,6 +263,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateName { .. }
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
+            | BuildError::NotPlaced { .. }
             | BuildError::NotAscii { .. }
             | BuildError::PathTooLong { .. } => ExitClass::Setup,
         }
@@ -323,7 +333,9 @@ impl CunoError for BuildError {
                 }
                 .to_owned(),
             ),
-            BuildError::Unreadable { .. } | BuildError::Failed { .. } => None,
+            BuildError::Unreadable { .. }
+            | BuildError::Failed { .. }
+            | BuildError::NotPlaced { .. } => None,
         }
     }
 }

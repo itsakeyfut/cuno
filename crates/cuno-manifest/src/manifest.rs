@@ -221,6 +221,11 @@ pub enum DependencySource {
         /// Which commit of it.
         reference: GitReference,
     },
+    /// A version alone: a library built from the recipe index's recipe
+    /// for it (`docs/en/specs/dependencies.md`, "Stage 2: using existing
+    /// libraries through recipes"); the requirement is the dependency's
+    /// `version`.
+    Index,
 }
 
 /// Which commit of a Git dependency is wanted, as written.
@@ -1373,9 +1378,11 @@ impl Check<'_> {
     fn dependency(&mut self, name: &str, raw: toml::Value) -> Result<Dependency, ConfigError> {
         let prefix = format!("dependencies.{}", key(name));
         let table = match raw {
-            toml::Value::String(_) => {
-                return Err(self.not_yet(&prefix, "a dependency named by its version alone"));
-            }
+            // `name = "1.0"` is `name = { version = "1.0" }`.
+            toml::Value::String(text) => RawDependencyTable {
+                version: Some(text),
+                ..RawDependencyTable::default()
+            },
             toml::Value::Table(table) => {
                 // A key cuno does not know is reported as everywhere else,
                 // since a mistyped `tag` would otherwise pick the default
@@ -1463,9 +1470,8 @@ impl Check<'_> {
             table.path.is_some(),
         ];
         match sources.iter().filter(|&&s| s).count() {
-            0 if table.version.is_some() => {
-                return Err(self.not_yet(&prefix, "a dependency named by its version alone"));
-            }
+            // A version alone names a recipe of the index.
+            0 if table.version.is_some() => {}
             0 => {
                 return Err(self.doc.error(
                     &prefix,
@@ -1554,11 +1560,13 @@ impl Check<'_> {
                 (None, None, None) => GitReference::DefaultBranch,
             };
             DependencySource::Git { url, reference }
-        } else {
+        } else if let Some(url) = table.url {
             // Its form was checked with the other values, by
             // `dependency_value_refusal` above.
-            let url = table.url.expect("exactly one source is written");
             DependencySource::Url { url }
+        } else {
+            // No source, so a version, as checked above.
+            DependencySource::Index
         };
         Ok(Dependency {
             source,
@@ -2085,6 +2093,29 @@ mod tests {
             err.message
         );
         assert_eq!(err.location.as_ref().map(|l| l.line), Some(6));
+    }
+
+    /// A version alone, as a string or as a table, names a recipe of the
+    /// index, with that requirement (`docs/en/specs/dependencies.md`,
+    /// "Stage 2: using existing libraries through recipes").
+    ///
+    /// Mutation: refuse either form, or read it as another source; this
+    /// test fails.
+    #[test]
+    fn a_version_alone_names_a_recipe() {
+        for rest in [
+            "[dependencies]\nfmt = \"10\"\n",
+            "[dependencies]\nfmt = { version = \"10\" }\n",
+        ] {
+            let m = read(&with(rest)).unwrap().value;
+            let fmt = &m.dependencies["fmt"];
+            assert_eq!(fmt.source, DependencySource::Index, "{rest:?}");
+            assert_eq!(
+                fmt.version.as_ref().map(ToString::to_string).as_deref(),
+                Some("^10"),
+                "{rest:?}"
+            );
+        }
     }
 
     /// A date written where a dependency takes text is an error at its
@@ -2749,16 +2780,6 @@ indent-width = 2
                 "[lib]\n\n[profile.release.build]\ndefines = [\"X\", \"APP_API=\"]\n",
                 7,
                 "`profile.release.build.defines` in Cuno.toml defines APP_API",
-            ),
-            (
-                "[dependencies]\nfmt = \"10\"\n",
-                5,
-                "a dependency named by its version alone is not available yet",
-            ),
-            (
-                "[dependencies]\nfmt = { version = \"10\" }\n",
-                5,
-                "a dependency named by its version alone is not available yet",
             ),
             (
                 "[dependencies]\nfmt = { tag = \"v1\" }\n",

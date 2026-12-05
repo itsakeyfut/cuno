@@ -43,6 +43,19 @@ pub struct Config {
     pub color: Option<ColorChoice>,
     /// `[term] verbose`.
     pub verbose: Option<bool>,
+    /// `[index] path`, resolved against the file's base; read from the
+    /// user's config only (`docs/en/specs/manifest.md`, "`[index]`").
+    pub index: Option<PathBuf>,
+}
+
+/// Which of the two configs a file is (`docs/en/specs/manifest.md`,
+/// "Two levels of settings").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// `<cuno home>/config.toml`.
+    User,
+    /// `<project>/.cuno/config.toml`.
+    Project,
 }
 
 /// A tool `[toolchain.paths]` can name.
@@ -95,6 +108,13 @@ struct RawConfig {
     target: Option<toml::Value>,
     term: Option<RawTerm>,
     alias: Option<toml::Table>,
+    index: Option<RawIndex>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(expecting = "a table")]
+struct RawIndex {
+    path: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Default)]
@@ -119,12 +139,17 @@ struct RawTerm {
     verbose: Option<bool>,
 }
 
-/// Reads the `config.toml` at `path`, shown in messages as `shown`, with
-/// relative paths resolved against `base`. A file that is not there is an
-/// empty configuration.
-pub fn load_config(path: &Path, shown: &Path, base: &Path) -> Result<Loaded<Config>, ConfigError> {
+/// Reads the `config.toml` at `path`, the `layer` one, shown in messages as
+/// `shown`, with relative paths resolved against `base`. A file that is not
+/// there is an empty configuration.
+pub fn load_config(
+    path: &Path,
+    shown: &Path,
+    base: &Path,
+    layer: Layer,
+) -> Result<Loaded<Config>, ConfigError> {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse_config(&text, shown, base),
+        Ok(text) => parse_config(&text, shown, base, layer),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Loaded {
             value: Config::default(),
             warnings: Vec::new(),
@@ -202,7 +227,12 @@ pub fn write_user_compiler(path: &Path, name: &str) -> Result<(), ConfigError> {
 
 /// Reads `text` as a `config.toml`; `file` is how messages name it, and
 /// relative paths resolve against `base`.
-pub fn parse_config(text: &str, file: &Path, base: &Path) -> Result<Loaded<Config>, ConfigError> {
+pub fn parse_config(
+    text: &str,
+    file: &Path,
+    base: &Path,
+    layer: Layer,
+) -> Result<Loaded<Config>, ConfigError> {
     let doc = Doc::parse(text, file)?;
     let (raw, mut unknown): (RawConfig, Vec<String>) = doc.deserialize()?;
     let shown = file.display();
@@ -270,6 +300,17 @@ pub fn parse_config(text: &str, file: &Path, base: &Path) -> Result<Loaded<Confi
         }
     }
 
+    // A project's own index would make the recipes differ for each person
+    // building it, so there it is an unknown key (`manifest.md`, "`[index]`").
+    let index = match (raw.index, layer) {
+        (Some(RawIndex { path: Some(dir) }), Layer::User) => Some(path("index.path", &dir)?),
+        (Some(RawIndex { path: Some(_) }), Layer::Project) => {
+            unknown.push("index.path".to_owned());
+            None
+        }
+        (Some(RawIndex { path: None }) | None, _) => None,
+    };
+
     let term = raw.term.unwrap_or_default();
     let color = match term.color.as_deref() {
         None => None,
@@ -295,6 +336,7 @@ pub fn parse_config(text: &str, file: &Path, base: &Path) -> Result<Loaded<Confi
             paths,
             color,
             verbose: term.verbose,
+            index,
         },
         warnings,
     })
@@ -411,7 +453,7 @@ mod tests {
     }
 
     fn read(text: &str) -> Result<Loaded<Config>, ConfigError> {
-        parse_config(text, Path::new("config.toml"), &base())
+        parse_config(text, Path::new("config.toml"), &base(), Layer::User)
     }
 
     /// Mutation: drop or misread any key, resolve a path against anything
@@ -540,7 +582,8 @@ mod tests {
     fn a_missing_file_is_an_empty_configuration() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("config.toml");
-        let loaded = load_config(&missing, Path::new("config.toml"), dir.path()).unwrap();
+        let loaded =
+            load_config(&missing, Path::new("config.toml"), dir.path(), Layer::User).unwrap();
         assert_eq!(loaded.value, Config::default());
     }
 }

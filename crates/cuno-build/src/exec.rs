@@ -227,6 +227,44 @@ pub fn execute(
 /// having read what it [`Step::reads`], the outputs of the steps it
 /// `waited` for, and every header its compiler named; with the files dated
 /// in the future that kept it unrecorded.
+/// Variables CMake reads besides its own `CMAKE_*`, each of which would make
+/// a recipe build something other than `Cuno.toml` asks for: flags it
+/// starts from, another compiler, another install prefix.
+const CMAKE_READS: &[&str] = &[
+    "CC",
+    "CXX",
+    "CFLAGS",
+    "CXXFLAGS",
+    "CPPFLAGS",
+    "LDFLAGS",
+    "ASM",
+    "ASMFLAGS",
+    "RC",
+    "RCFLAGS",
+    "DESTDIR",
+    "PKG_CONFIG_PATH",
+    "VERBOSE",
+    "MAKEFLAGS",
+];
+
+/// `env` without what would change a recipe's CMake build: every `CMAKE_*`
+/// variable and [`CMAKE_READS`], the user's as the tool-option variables
+/// are for the compiler (`docs/en/specs/dependencies.md`, "Building").
+fn without_cmake_settings(env: &Env) -> Env {
+    let named: Vec<String> = env
+        .vars()
+        .filter_map(|(name, _)| name.to_str())
+        .filter(|name| name.to_ascii_uppercase().starts_with("CMAKE_"))
+        .map(str::to_owned)
+        .collect();
+    let names: Vec<&str> = named
+        .iter()
+        .map(String::as_str)
+        .chain(CMAKE_READS.iter().copied())
+        .collect();
+    env.without(&names)
+}
+
 fn perform(
     step: &Step,
     waited: &[&Path],
@@ -310,6 +348,9 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             .chain(also.iter().map(PathBuf::as_path))
             .chain(step.headers.as_ref().map(|h| h.file()))
             .collect(),
+        StepKind::Recipe { also } => std::iter::once(step.output.as_path())
+            .chain(also.iter().map(PathBuf::as_path))
+            .collect(),
         StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => Vec::new(),
     };
     for stale in stale {
@@ -319,6 +360,19 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             return failed(format!("could not remove {}: {e}", stale.display()));
         }
     }
+    let cleaned;
+    let env = match step.kind {
+        StepKind::Recipe { .. } => {
+            cleaned = without_cmake_settings(env);
+            &cleaned
+        }
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Link { .. }
+        | StepKind::Archive { .. }
+        | StepKind::LinkShared { .. }
+        | StepKind::Rule { .. } => env,
+    };
     let output = spawner
         .run(step, env, cwd)
         .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
@@ -327,6 +381,33 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     match step.kind {
         // A check writes no object, only its header file; the stamp is the
         // output its record is judged by, as an object is for a compile.
+        // CMake's progress is noise once it worked, and kept it would be
+        // shown again on every build that does not run it; its failure is
+        // shown whole (`docs/en/specs/dependencies.md`, "Building").
+        StepKind::Recipe { ref also } if output.success => {
+            // A library the recipe names that the install did not write is
+            // a recipe that does not match what CMake builds.
+            let missing = std::iter::once(&step.output)
+                .chain(also)
+                .find(|file| !file.is_file());
+            if let Some(missing) = missing {
+                let mut output = output;
+                output.success = false;
+                output.stderr.extend(
+                    format!(
+                        "CMake installed no {}, which the recipe's `links` names\n",
+                        missing.display()
+                    )
+                    .into_bytes(),
+                );
+                return output;
+            }
+            return Output {
+                success: true,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            };
+        }
         StepKind::Check { .. } if output.success => {
             if let Err(e) = std::fs::write(&step.output, b"") {
                 return failed(format!("could not write {}: {e}", step.output.display()));
@@ -385,7 +466,8 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
         | StepKind::LinkShared { .. }
-        | StepKind::Rule { .. } => {}
+        | StepKind::Rule { .. }
+        | StepKind::Recipe { .. } => {}
     }
     output
 }
@@ -399,7 +481,9 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
 fn is_an_input(kind: &StepKind) -> bool {
     match kind {
         StepKind::Rule { .. } => false,
-        StepKind::Compile { .. }
+        // The libraries it installs are what a link takes.
+        StepKind::Recipe { .. }
+        | StepKind::Compile { .. }
         | StepKind::Check { .. }
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
