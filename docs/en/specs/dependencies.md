@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob f1367856ad241388f865f9cadd527120d15e0e60 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 327a8cd8b20cc179a2c7b471a32442154b5ac461 -->
 
 # Dependency Management
 
@@ -63,7 +63,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
 - The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
   - Rationale: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
-- Stage 2 keys such as `link`, `features` and `system` are an error (not available yet, exit code 3). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
+- Keys not available yet, such as `link`, `system` and `default-features`, are an error (exit code 3). `features` may be written only on a dependency from the recipe index ("features" below). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
   - Rationale: using a shared package as static would need its package body compiled again with `<NAME>_API` empty, making a library with another name (on MSVC-style toolchains, a static library and an import library have the same file name). Stage 1 keeps to one form.
 - A dependency package must have a `[lib]`. If it does not, it is an error (exit code 3). A dependency's executables and tests are not built.
 - A relative path in `path` is resolved from the directory of the `Cuno.toml` it is written in. A `path` inside a Git or URL dependency can be used only when it points inside that fetched source; pointing outside it is an error (exit code 3).
@@ -290,7 +290,20 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   [dependencies]
   sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
   ```
-- The recipe maps each feature to the library's build options.
+- A recipe writes, under `[features.<name>]`, the build settings (CMake settings) that feature adds.
+  ```toml
+  [features.vulkan]
+  SDL_VULKAN = "ON"
+  ```
+  - The settings that may be written are those of `[options]` (none starting with `CMAKE_` or `CUNO_`). The settings of the features turned on are laid over `[options]` and the version's own `options`.
+  - A recipe in which two features write different values for one setting is an error when it is read (exit code 3), since the value with both turned on would not be decided.
+- `features` may be written only on a dependency from the recipe index (one written with `version` alone). On a `path`, `git` or `url` dependency it is an error (exit code 3).
+- Asking for a feature the recipe does not have is an error (exit code 3). ``error: the recipe of `<name>` has no feature `<feature>` `` and `help: its features: <list>` (`help: it has none` for a recipe with no features).
+- When several packages in the graph ask one library for features, all of them (their union) are turned on and the library is built once.
+  - Rationale: a library is built once, at one version ("Versions" above). A feature adds to the library, so a package works with a feature it did not ask for turned on.
+- No feature is on by default (Cargo's `default`). A dependency's `default-features` is an error, as not available yet.
+  - Rationale: the recipe's `[options]` is the base, and features only add to it. Adding defaults later changes no `Cuno.toml` written now.
+- The features turned on are part of the build's key ("Building" above). They are not recorded in `Cuno.lock` (`Cuno.toml` decides them). `cuno tree` shows them, as in `sdl3 v3.4.22 (index) [audio, vulkan]`.
 
 ## System libraries (Vulkan SDK, etc.)
 
@@ -302,6 +315,28 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ```
   - `true`: Uses the installed one (detected from environment variables such as `VULKAN_SDK`).
   - `false`: Builds from source via the recipe. Default.
+- A recipe writes, under `[system]`, how the installed one is found.
+  ```toml
+  [system]
+  env = "VULKAN_SDK"     # The environment variable naming where it is installed
+  include = "Include"    # The header directory (relative to where it is installed)
+  lib = "Lib"            # The library directory (likewise)
+  version = "directory"  # How its version is read
+  ```
+  - Values of `version`:
+    - `directory`: the first three numbers of the name of the directory it is installed in are its version (`1.4.341` for `C:\VulkanSDK\1.4.341.1`).
+  - The libraries linked are `links` (as for a source build). No DLL is copied (the one the driver or the OS placed is loaded).
+- When it is used with `system = true`:
+  - If the environment variable is not set, or the directory it names does not exist, it is an error (exit code 3). ``error: `<name>` is to be the installed one, but <variable> is not set`` (when the directory does not exist, ``..., but <variable> names <path>, which does not exist``) and `help: install <name>, or set <variable> to where it is`.
+  - If the version cannot be read, or does not meet the `version` requirement, it is an error (exit code 3). ``error: the installed `<name>` at <path> is <version>, which does not meet <condition>`` (when it cannot be read, ``error: cannot read the version of the installed `<name>` from <path>``).
+  - `Cuno.lock` records that the installed one is used, and the version found. When the version changes, so does `Cuno.lock` (an error with `--locked`).
+  - Where it is installed appears on the compile and link command lines, and the build records compare its headers and libraries, so switching to another installation builds again.
+    - Rationale: if where it is installed were not part of deciding the build, switching SDKs would keep the previous build and report success.
+  - `cuno tree` shows `vulkan v1.4.341 (system)`.
+- `system = true` on a recipe without `[system]` is an error (exit code 3). ``error: the recipe of `<name>` does not say how to find an installed one`` and `help: remove system = true to build it from source`.
+- A recipe without `[[version]]` (one that cannot be built from source, as Vulkan cannot) can be used only with `system = true`. Without it, it is an error (exit code 3). ``error: `<name>` cannot be built from source`` and `help: write <name> = { version = "<condition>", system = true }`.
+  - Rationale: so that reading `Cuno.toml` shows it relies on what is installed on the machine.
+  - For such a recipe, `cuno add <name>` writes `<name> = { version = "<version>", system = true }` with the installed version. If it is not installed, the error is the one for `system = true` above.
 
 ## Binary cache
 

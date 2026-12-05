@@ -107,7 +107,7 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 - 独自プロファイル（`inherits`、および `dev` / `release` 以外の `--profile`）
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
-- `[dependencies]` の `link`・`features`・`system`、`version` だけの依存（段階 2）
+- `[dependencies]` の `link`・`system`・`default-features`
 
 上記以外（`[platform.<OS>.build]`、`[toolchain.version]` の `msvc` / `clang` / `clang-cl` / `gcc` を含む）は実装する。`[toolchain.version]` / `[build.<compiler>]` の `safec` キーは、そのコンパイラを使わない限り無害なので、書かれていてもエラーにしない。
 

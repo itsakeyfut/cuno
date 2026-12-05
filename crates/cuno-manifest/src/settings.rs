@@ -84,6 +84,9 @@ pub struct RecipeBuild {
     pub options: std::collections::BTreeMap<String, String>,
     /// The libraries in the install's `lib/` a dependent links, by name.
     pub links: Vec<String>,
+    /// The recipe's features turned on, in name order: their settings are
+    /// in `options`.
+    pub features: Vec<String>,
     /// The CMake cuno fetched, at its pinned version.
     pub cmake: PathBuf,
     /// The Ninja cuno fetched, at its pinned version.

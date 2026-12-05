@@ -1046,6 +1046,9 @@ fn recipe_home(
         format!("links {}", recipe.links.join(" ")),
     ];
     key.extend((recipe.options.iter()).map(|(k, v)| format!("option {k}={v}")));
+    // Their settings are among the options; a feature that sets none, or
+    // what is set already, still names another build.
+    key.extend((recipe.features.iter()).map(|feature| format!("feature {feature}")));
     key.push(format!("version {}", package.version));
     // The archive's SHA-256 is in the source's directory name.
     key.push(format!("source {}", recipe.source.display()));
@@ -2711,6 +2714,7 @@ defines = [\"X=1\"]
             builds: PathBuf::from("H/builds"),
             options: [("A".to_owned(), "1".to_owned())].into_iter().collect(),
             links: vec!["mini".to_owned()],
+            features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
         };
@@ -2764,6 +2768,15 @@ defines = [\"X=1\"]
                             .insert("A".to_owned(), "2".to_owned())
                             .map_or((), |_| ())
                     }),
+                )
+                .0,
+            ),
+            (
+                "a feature that sets nothing",
+                key(
+                    &toolchain(base, "INCLUDE=a"),
+                    manifest(""),
+                    &with(&|r| r.features.push("quiet".to_owned())),
                 )
                 .0,
             ),

@@ -1294,3 +1294,167 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
         }
     }
 }
+
+/// A dependency's features turn on the recipe's settings for them, and
+/// turning one on builds the library again; features several packages ask
+/// of one library are united, whichever reaches it first; `cuno tree`
+/// shows them; one the recipe lacks is refused, naming those it has
+/// (`docs/en/specs/dependencies.md`, "features (conditional features)").
+///
+/// Mutation: ignore the features, keep only those of the package that
+/// reaches the library first, leave them out of the build's key, or
+/// accept one the recipe lacks; this test fails.
+#[test]
+fn a_feature_turns_on_the_recipe_s_settings_for_it() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = project("1", None, true);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let version = pack(&p, &mini("1.0.0", false), None);
+    let features = "\n[features.big]\nMINI_ANSWER = \"7\"\n";
+    recipe(
+        &p,
+        "mini",
+        "shared",
+        "MINI_ANSWER = \"42\"\n",
+        &format!("{features}{version}"),
+    );
+    let app = |dependencies: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\n{dependencies}"
+        )
+    };
+    let run = |p: &Project| cuno(p, &["run", "--compiler", name], Some(&path));
+    let tree = |p: &Project| cuno(p, &["tree"], Some(&path)).stdout;
+
+    let off = run(&p);
+    assert_eq!(off.code, Some(0), "{}", off.stderr);
+    assert_eq!(off.stdout.trim(), "42");
+    assert!(tree(&p).contains("mini v1.0.0 (index)\n"), "{}", tree(&p));
+
+    let p = p.file(
+        "app/Cuno.toml",
+        &app("mini = { version = \"1\", features = [\"big\"] }\n"),
+    );
+    let on = run(&p);
+    assert_eq!(on.code, Some(0), "{}", on.stderr);
+    assert_eq!(on.stdout.trim(), "7");
+    assert!(
+        tree(&p).contains("mini v1.0.0 (index) [big]"),
+        "{}",
+        tree(&p)
+    );
+
+    // `app` reaches `mini` first, without features; `zzz` asks for one.
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &app("mini = \"1\"\nzzz = { path = \"../zzz\" }\n"),
+        )
+        .file(
+            "zzz/Cuno.toml",
+            "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n\
+             [dependencies]\nmini = { version = \"1\", features = [\"big\"] }\n",
+        );
+    let united = run(&p);
+    assert_eq!(united.code, Some(0), "{}", united.stderr);
+    assert_eq!(united.stdout.trim(), "7");
+
+    let p = p.file(
+        "app/Cuno.toml",
+        &app("mini = { version = \"1\", features = [\"nope\"] }\n"),
+    );
+    let unknown = run(&p);
+    assert_eq!(unknown.code, Some(3), "{}", unknown.stderr);
+    assert!(
+        unknown
+            .stderr
+            .contains("error: the recipe of `mini` has no feature `nope`")
+            && unknown.stderr.contains("help: its features: big"),
+        "{}",
+        unknown.stderr
+    );
+    // Asked by `zzz`, reached after `app`: shown where `zzz` writes it.
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &app("mini = \"1\"\nzzz = { path = \"../zzz\" }\n"),
+        )
+        .file(
+            "zzz/Cuno.toml",
+            "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n\
+             [dependencies]\nmini = { version = \"1\", features = [\"nope\"] }\n",
+        );
+    let later = run(&p);
+    assert_eq!(later.code, Some(3), "{}", later.stderr);
+    assert!(
+        later.stderr.contains("has no feature `nope`")
+            && later
+                .stderr
+                .contains(&format!("zzz{}Cuno.toml:9", std::path::MAIN_SEPARATOR)),
+        "{}",
+        later.stderr
+    );
+    // A recipe with no features says so.
+    recipe(&p, "bare", "shared", "", &version);
+    let p = p.file(
+        "app/Cuno.toml",
+        &app("bare = { version = \"1\", features = [\"x\"] }\n"),
+    );
+    let none = run(&p);
+    assert_eq!(none.code, Some(3), "{}", none.stderr);
+    assert!(none.stderr.contains("help: it has none"), "{}", none.stderr);
+}
+
+/// Every feature a pass finds asked of a library is gathered before the
+/// next, so forty packages each asking a feature of their own resolve in a
+/// pass or two rather than one per package
+/// (`docs/en/specs/dependencies.md`, "features (conditional features)").
+///
+/// Mutation: run the resolution again for each package's features as it
+/// is met; this test fails on the passes running out.
+#[test]
+fn features_asked_by_many_packages_are_gathered_in_one_pass() {
+    let p = project("1", None, true);
+    let version = pack(&p, &mini("1.0.0", false), None);
+    let features: String = (0..40)
+        .map(|i| format!("\n[features.f{i:02}]\nF{i:02} = \"ON\"\n"))
+        .collect();
+    recipe(
+        &p,
+        "mini",
+        "shared",
+        "MINI_ANSWER = \"42\"\n",
+        &format!("{features}{version}"),
+    );
+    let mut manifest = String::from(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nmini = \"1\"\n",
+    );
+    let mut p = p;
+    for i in 0..40 {
+        manifest.push_str(&format!("p{i:02} = {{ path = \"../p{i:02}\" }}\n"));
+        p = p.file(
+            &format!("p{i:02}/Cuno.toml"),
+            &format!(
+                "[package]\nname = \"p{i:02}\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n\
+                 [dependencies]\nmini = {{ version = \"1\", features = [\"f{i:02}\"] }}\n"
+            ),
+        );
+    }
+    let p = p.file("app/Cuno.toml", &manifest);
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    let all: Vec<String> = (0..40).map(|i| format!("f{i:02}")).collect();
+    assert!(
+        tree.stdout
+            .contains(&format!("mini v1.0.0 (index) [{}]", all.join(", "))),
+        "{}",
+        tree.stdout
+    );
+}
