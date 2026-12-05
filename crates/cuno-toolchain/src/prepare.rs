@@ -88,11 +88,13 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
 /// Variables compilers and linkers read options or include paths from by
 /// themselves, which would add flags no command line shows
 /// (`toolchain.md`, "How it is resolved").
-pub const TOOL_OPTION_VARIABLES: [&str; 12] = [
+pub const TOOL_OPTION_VARIABLES: [&str; 13] = [
     "CL",
     "_CL_",
     "LINK",
     "_LINK_",
+    // Edits clang and clang-cl make to their own command line.
+    "CCC_OVERRIDE_OPTIONS",
     "CPATH",
     "C_INCLUDE_PATH",
     "CPLUS_INCLUDE_PATH",

@@ -285,6 +285,37 @@ fn compiler_option_variables_are_left_out_with_a_warning() {
     }
 }
 
+/// `CCC_OVERRIDE_OPTIONS` edits clang's and clang-cl's own command line
+/// (`#^` puts an argument first); the build leaves it out and warns, so a
+/// dev build stays without `NDEBUG`.
+///
+/// Mutation: drop it from `TOOL_OPTION_VARIABLES`; this test fails.
+#[test]
+fn clang_s_override_options_are_left_out_with_a_warning() {
+    for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
+        if !here(compiler) {
+            continue;
+        }
+        let project = Project::new()
+            .file("Cuno.toml", MANIFEST)
+            .file("src/main.cpp", REPORTS_DEFINES);
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["build", "--compiler", name])
+            .env("CCC_OVERRIDE_OPTIONS", "#^-DNDEBUG");
+        let run = project.run_command(cmd);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr.contains(
+                "warning: CCC_OVERRIDE_OPTIONS is set in the environment and is not used\nhelp: write the flags in Cuno.toml\n"
+            ),
+            "{name}: {}",
+            run.stderr
+        );
+        let ran = project.run(project.path().join("target/debug/app.exe"), &[]);
+        assert_eq!(printed(&ran), "ran\n", "{name}");
+    }
+}
+
 /// The build runs the same wherever in the project it is started: a
 /// relative path in `[build.<compiler>] flags` means the same to the
 /// standard library check and to the compiles.
