@@ -276,6 +276,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - ビルドした結果は cuno home に置き、プロジェクトをまたいで、また `cuno clean` の後も使い回す（下の「バイナリキャッシュ」）。キーは、ビルドに渡すものすべて: レシピの中身（`kind`、`links`、その版の `options`）、版、ソースの SHA-256、コンパイラの種類・場所・版と、コンパイラの環境（`INCLUDE`・`LIB`・`LIBPATH` など、ビルドの記録が比べるもの）、ランタイム、features、CMake と Ninja の版。
   - 理由: キーに入らない設定があると、違う設定でビルドしたものを黙って使う。SDL3 の初回のビルドは約 2 分（ほとんどが CMake の configure）で、プロジェクトごとに払わせない。
   - 置き場所は `builds/<名前>-<版>-<キーの先頭 16 桁>/`（その中に `build/` と `install/`）。キーの全文をその横の `.id` に書き、違えば使わずにビルドし直す（先頭の桁が同じ別のものを使わない）。
+  - ビルドするマシンが Windows のとき、ビルドするディレクトリ（`builds/<名前>-<版>-<キーの先頭 16 桁>/build`）の絶対パスが 150 文字を超えるなら、何もコンパイルする前にエラー（終了コード 3）にする。長さは UTF-16 の単位で数える。``error: the build of `<名前>` would be in <ディレクトリ>, which is <数> characters, longer than a CMake build can use`` と `help: set CUNO_HOME to a shorter directory`。
+    - 理由: CMake は、ビルドするディレクトリの下に、ライブラリのソースの置き方に応じた深さのパスを作り、オブジェクトのパスが 250 文字を超えると失敗する（SDL3 では、ディレクトリの下で最も深いもので 91 文字）。途中まで進んでから、理由の分からない形で失敗するので、ライブラリの側に 100 文字を残して先に止める。既定の cuno home なら約 70 文字。これより深いパスを作るライブラリは、CMake のエラーで失敗する。
   - プロジェクトは、cuno home のインストールを出力先ディレクトリの `recipes/<名前>/` に写して使う（ヘッダ、ライブラリ、DLL）。写す前にそこを空にする。
   - 同じものを 2 つの cuno が同時にビルドしようとすると、後のものは先のものが終わるまで待つ。待つ間は `Waiting for <名前> v<版>, which another cuno is building` の行を出す。
 

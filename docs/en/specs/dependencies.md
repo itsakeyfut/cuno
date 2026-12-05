@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 8a2b2fdc791a2853c6bb98dbe53f727e693d5736 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob f1367856ad241388f865f9cadd527120d15e0e60 -->
 
 # Dependency Management
 
@@ -278,6 +278,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content (`kind`, `links`, that version's `options`), the version, the source's SHA-256, the compiler's kind, location and version and its environment (`INCLUDE`, `LIB`, `LIBPATH` and so on, what the build's records compare), the runtime, the features, and the versions of CMake and Ninja.
   - Rationale: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
   - It is kept at `builds/<name>-<version>-<first 16 digits of the key>/` (holding `build/` and `install/`). The whole key is written to the `.id` beside it; if that differs, it is not used and the library is built again (nothing else whose first digits are the same is used).
+  - When the building machine is Windows and the absolute path of the build directory (`builds/<name>-<version>-<first 16 digits of the key>/build`) is longer than 150 characters, it is an error (exit code 3) before anything is compiled. The length is counted in UTF-16 units. ``error: the build of `<name>` would be in <directory>, which is <n> characters, longer than a CMake build can use`` and `help: set CUNO_HOME to a shorter directory`.
+    - Rationale: CMake makes paths under the build directory as deep as the library's sources are laid out, and fails when an object's path is longer than 250 characters (with SDL3 the deepest is 91 characters below the directory). It fails partway, in a form that does not say why, so the build is stopped first, leaving 100 characters for the library. With the default cuno home the directory is about 70 characters. A library that makes deeper paths than that fails with CMake's error.
   - A project uses a copy of the install in cuno home, in `recipes/<name>/` of its output directory (headers, libraries, DLLs). That directory is emptied before the copy.
   - When two cunos would build the same one at once, the later waits until the earlier is done, printing `Waiting for <name> v<version>, which another cuno is building` while it waits.
 
