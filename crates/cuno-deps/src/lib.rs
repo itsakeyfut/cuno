@@ -246,9 +246,11 @@ pub fn index_version(
         && let Some(system) = &recipe.system
     {
         let (root, version) =
-            installed(name, system, options.env).map_err(|(message, help)| ConfigError {
-                help: (!help.is_empty()).then_some(help),
-                ..plain(message)
+            installed(name, system, options.env, options.cwd).map_err(|(message, help)| {
+                ConfigError {
+                    help: (!help.is_empty()).then_some(help),
+                    ..plain(message)
+                }
             })?;
         if let Some(wanted) = requirement
             && !wanted.matches(&version)
@@ -476,6 +478,7 @@ fn installed(
     name: &str,
     system: &recipe::System,
     env: &Env,
+    cwd: &Path,
 ) -> Result<(PathBuf, semver::Version), (String, String)> {
     let variable = &system.env;
     let help = || format!("install {name}, or set {variable} to where it is");
@@ -485,7 +488,8 @@ fn installed(
             help(),
         ));
     };
-    let root = PathBuf::from(root);
+    // Relative, from where cuno was run, as the compiles do not run there.
+    let root = cuno_core::paths::lexical(&cwd.join(root));
     if !root.is_dir() {
         return Err((
             format!(
@@ -508,16 +512,23 @@ fn installed(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(unreadable)?;
-    let numbers: Vec<u64> = dir_name
-        .split('.')
-        .take(3)
-        .map(|n| n.parse::<u64>().ok())
-        .collect::<Option<_>>()
-        .ok_or_else(unreadable)?;
-    let [major, minor, patch] = numbers[..] else {
+    // Three or more parts of digits alone: no sign, no letter.
+    let parts: Vec<&str> = dir_name.split('.').collect();
+    let digits = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if parts.len() < 3 || !parts.iter().all(digits) {
         return Err(unreadable());
-    };
-    Ok((root, semver::Version::new(major, minor, patch)))
+    }
+    let number = |p: &str| p.parse::<u64>().map_err(|_| unreadable());
+    let version = semver::Version::new(number(parts[0])?, number(parts[1])?, number(parts[2])?);
+    for dir in [&system.include, &system.lib] {
+        if !root.join(dir).is_dir() {
+            return Err((
+                format!("the installed `{name}` at {} has no {dir}", root.display()),
+                format!("set {variable} to where {name} is installed"),
+            ));
+        }
+    }
+    Ok((root, version))
 }
 
 /// The error for the first of `features`, as `at` writes them, that
@@ -862,6 +873,42 @@ impl Resolver<'_> {
                             "make {} and {dependent} depend on the same `{name}`, written the same way",
                             known.first_dependent
                         ),
+                    ));
+                }
+                // One library, installed or built, whoever reaches it first
+                // (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
+                let installed = matches!(known.origin.source, LockedSource::System);
+                if dependency.source == DependencySource::Index && dependency.system != installed {
+                    let how = |system: bool| {
+                        if system {
+                            "the installed one"
+                        } else {
+                            "it built from its recipe"
+                        }
+                    };
+                    return Err(error(
+                        Some(&dependency.location),
+                        format!(
+                            "two different `{name}` are needed: {} needs {}, {dependent} needs {}",
+                            known.first_dependent,
+                            how(installed),
+                            how(dependency.system)
+                        ),
+                        "write system = true in both, or in neither",
+                    ));
+                }
+                if installed
+                    && let Some(wanted) = &dependency.version
+                    && !wanted.matches(&known.package.manifest.package.version)
+                {
+                    return Err(error(
+                        Some(&dependency.location),
+                        format!(
+                            "the installed `{name}` at {} is {}, which does not meet {wanted}",
+                            known.package.root().display(),
+                            known.package.manifest.package.version
+                        ),
+                        "",
                     ));
                 }
                 if let (DependencySource::Index, Some(wanted)) =
@@ -1436,8 +1483,8 @@ impl Resolver<'_> {
                 "remove system = true to build it from source",
             ));
         };
-        let (root, version) =
-            installed(name, system, self.options.env).map_err(|(m, h)| error(at, m, h))?;
+        let (root, version) = installed(name, system, self.options.env, self.options.cwd)
+            .map_err(|(m, h)| error(at, m, h))?;
         let requirement = (entry.dependency.version.as_ref())
             .expect("a dependency on the index is written with its version");
         if !requirement.matches(&version) {
@@ -1454,9 +1501,12 @@ impl Resolver<'_> {
             && (self.old.and_then(|lock| lock.get(name)))
                 .is_some_and(|p| p.version == version.to_string());
         if !recorded && self.options.lock == LockMode::Locked {
-            return Err(needs_update(&format!(
-                "`{name}` is not recorded as written"
-            )));
+            let what = if self.old.and_then(|lock| lock.get(name)).is_some() {
+                "changed"
+            } else {
+                "is new"
+            };
+            return Err(needs_update(&format!("`{name}` {what}")));
         }
         let text = format!(
             "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"header-only\"\n"
@@ -1643,10 +1693,12 @@ fn warning(message: String) -> ConfigWarning {
 /// A resolution error: exit code 3, as every error in a package's
 /// dependencies, at the entry that `location` names.
 fn error(location: Option<&Location>, message: String, help: impl Into<String>) -> ConfigError {
+    let help = help.into();
     ConfigError {
         message,
         location: location.cloned(),
-        help: Some(help.into()),
+        // An empty one is none: no bare `help:` line.
+        help: (!help.is_empty()).then_some(help),
         quoted: Vec::new(),
     }
 }
@@ -2091,6 +2143,84 @@ mod tests {
         assert_eq!(
             said,
             ["fmt sets `runtime = \"static\"`, which the build of app overrides with \"dynamic\""]
+        );
+    }
+
+    /// An installed library's version is the first three parts of its
+    /// directory's name, each digits alone; a relative variable is read
+    /// from where cuno runs; the installation needs its header and library
+    /// directories (`dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    ///
+    /// Mutation: take fewer than three parts, accept a sign or a letter,
+    /// read a relative variable as it is, or skip the directories' check;
+    /// this test fails.
+    #[test]
+    fn an_installation_s_version_is_its_directory_s_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let system = recipe::System {
+            env: "SDK".to_owned(),
+            include: "Include".to_owned(),
+            lib: "Lib".to_owned(),
+        };
+        let install = |name: &str| {
+            let root = dir.path().join(name);
+            std::fs::create_dir_all(root.join("Include")).unwrap();
+            std::fs::create_dir_all(root.join("Lib")).unwrap();
+            root
+        };
+        let at = |value: &str, cwd: &Path| {
+            let env = Env::from_pairs(
+                [(
+                    std::ffi::OsString::from("SDK"),
+                    std::ffi::OsString::from(value),
+                )],
+                cuno_core::NameCase::Insensitive,
+            );
+            installed("sdk", &system, &env, cwd)
+        };
+        for (name, version) in [
+            ("1.4.341.1", "1.4.341"),
+            ("1.2.3", "1.2.3"),
+            ("01.2.3", "1.2.3"),
+        ] {
+            let root = install(name);
+            let (found, read) = at(&root.display().to_string(), dir.path()).unwrap();
+            assert_eq!(
+                (found, read.to_string()),
+                (root, version.to_owned()),
+                "{name}"
+            );
+        }
+        for name in [
+            "1.4",
+            "v1.4.341",
+            "1.2.3-rc1",
+            "+1.+2.+3",
+            "1..2.3",
+            "latest",
+        ] {
+            let root = install(name);
+            let (message, _) = at(&root.display().to_string(), dir.path()).unwrap_err();
+            assert!(
+                message.starts_with("cannot read the version"),
+                "{name}: {message}"
+            );
+        }
+        // Relative, from where cuno runs.
+        install("2.0.0");
+        let (found, _) = at("2.0.0", dir.path()).unwrap();
+        assert_eq!(found, dir.path().join("2.0.0"));
+        // Without its library directory.
+        let bare = dir.path().join("3.0.0");
+        std::fs::create_dir_all(bare.join("Include")).unwrap();
+        let (message, help) = at(&bare.display().to_string(), dir.path()).unwrap_err();
+        assert_eq!(
+            (message, help),
+            (
+                format!("the installed `sdk` at {} has no Lib", bare.display()),
+                "set SDK to where sdk is installed".to_owned()
+            )
         );
     }
 }

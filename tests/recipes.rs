@@ -1552,7 +1552,7 @@ fn an_installed_library_is_used_where_its_recipe_says() {
         None,
         "help: install fake, or set FAKE_SDK to where it is",
     );
-    let missing = p.path().join("sdk/nowhere").display().to_string();
+    let missing = p.path().join("sdk").join("nowhere").display().to_string();
     fails(
         &p,
         Some(&missing),
@@ -1665,4 +1665,127 @@ fn the_vulkan_sdk_is_used_as_installed() {
             "{name}: the loader was copied"
         );
     }
+}
+
+/// An installed library is one library for the whole graph: linked from
+/// its installation (a static library built here, which no other directory
+/// holds), found by a relative variable from wherever cuno runs, used
+/// installed or built but never both, and meeting every package's
+/// requirement, each failure said where it is written
+/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)").
+///
+/// Mutation: leave the installation's library directory off the link, read
+/// a relative variable from the project, let a later package's `system`
+/// differ from the first's, check only the first package's requirement, or
+/// give an error an empty help; this test fails.
+#[test]
+fn an_installed_library_is_one_library_for_the_graph() {
+    let Some((compiler, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    // The library to install, built with cuno.
+    let lib = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"fakelib\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("src/fakelib.c", "int fake_lib(void) { return 5; }\n");
+    let built = lib.cuno(&["build", "--compiler", compiler]);
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
+    let archive = std::fs::read_dir(lib.path().join("target/debug/lib"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|f| {
+            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            name.contains("fakelib") && (name.ends_with(".lib") || name.ends_with(".a"))
+        })
+        .expect("the static library");
+
+    let p = Project::new().file(
+        "app/src/main.c",
+        "#include <stdio.h>\n#include <fake.h>\n\nint main(void) {\n    printf(\"%d\\n\", FAKE_VALUE + fake_lib());\n    return 0;\n}\n",
+    );
+    set_index(&p);
+    let idx = p.path().join("idx/fa");
+    std::fs::create_dir_all(&idx).unwrap();
+    std::fs::write(
+        idx.join("fake.toml"),
+        "name = \"fake\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"fakelib\"]\n\n\
+         [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
+    )
+    .unwrap();
+    let root = p.path().join("sdk").join("1.2.3");
+    std::fs::create_dir_all(root.join("Include")).unwrap();
+    std::fs::create_dir_all(root.join("Lib")).unwrap();
+    std::fs::write(
+        root.join("Include/fake.h"),
+        "int fake_lib(void);\n#define FAKE_VALUE 1\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        &archive,
+        root.join("Lib").join(archive.file_name().unwrap()),
+    )
+    .unwrap();
+    let app = |more: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\n\
+             fake = {{ version = \"1.2\", system = true }}\n{more}"
+        )
+    };
+    let zzz = |fake: &str| {
+        format!(
+            "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\n{fake}\n"
+        )
+    };
+    let run = |p: &Project, dir: &str, sdk: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["run", "--compiler", compiler])
+            .current_dir(p.path().join(dir));
+        p.run_command_with(cmd, &[("FAKE_SDK", sdk)])
+    };
+
+    // From below the project, with the installation named relative to it.
+    let p = p.file("app/Cuno.toml", &app(""));
+    let ran = run(&p, "app/src", "../../sdk/1.2.3");
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "6");
+
+    let absolute = root.display().to_string();
+    let with_zzz = app("zzz = { path = \"../zzz\" }\n");
+    let p = p
+        .file("app/Cuno.toml", &with_zzz)
+        .file("zzz/Cuno.toml", &zzz("fake = \"1.2\""));
+    let mixed = run(&p, "app", &absolute);
+    assert_eq!(mixed.code, Some(3), "{}", mixed.stderr);
+    assert!(
+        mixed.stderr.contains(
+            "error: two different `fake` are needed: app needs the installed one, zzz needs it built from its recipe"
+        ) && mixed
+            .stderr
+            .contains("help: write system = true in both, or in neither"),
+        "{}",
+        mixed.stderr
+    );
+
+    let p = p.file(
+        "zzz/Cuno.toml",
+        &zzz("fake = { version = \"1.3\", system = true }"),
+    );
+    let unmet = run(&p, "app", &absolute);
+    assert_eq!(unmet.code, Some(3), "{}", unmet.stderr);
+    assert!(
+        unmet.stderr.contains(&format!(
+            "error: the installed `fake` at {absolute} is 1.2.3, which does not meet ^1.3"
+        )) && unmet
+            .stderr
+            .contains(&format!("zzz{}Cuno.toml:9", std::path::MAIN_SEPARATOR)),
+        "{}",
+        unmet.stderr
+    );
+    assert!(!unmet.stderr.contains("help:"), "{}", unmet.stderr);
 }

@@ -570,4 +570,58 @@ mod tests {
             );
         }
     }
+
+    /// An installed library is written `system = true` alone, in a version
+    /// 3 file, and read back as it was written; `system` in an older file,
+    /// or beside another source's keys, is a lock cuno cannot read
+    /// (`dependencies.md`, "`Cuno.lock`").
+    ///
+    /// Mutation: write version 2, drop `system` when rendering, or accept
+    /// it in a version 1 or 2 file or beside `index`, `url` or `path`;
+    /// this test fails.
+    #[test]
+    fn a_system_library_is_locked_in_version_3() {
+        let root = LockedPackage {
+            name: "app".to_owned(),
+            version: "0.1.0".to_owned(),
+            dependencies: vec!["vulkan".to_owned()],
+            source: LockedSource::Root,
+        };
+        let vulkan = LockedPackage {
+            name: "vulkan".to_owned(),
+            version: "1.4.341".to_owned(),
+            dependencies: Vec::new(),
+            source: LockedSource::System,
+        };
+        let lock = Lock {
+            packages: vec![root, vulkan],
+        };
+        let text = lock.render();
+        assert!(text.contains("\nversion = 3\n"), "{text}");
+        assert!(
+            text.contains("name = \"vulkan\"\nversion = \"1.4.341\"\nsystem = true\n"),
+            "{text}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(LOCKFILE), &text).unwrap();
+        assert_eq!(read(dir.path(), dir.path()).unwrap().unwrap().0, lock);
+        for bad in [
+            text.replace("version = 3", "version = 2"),
+            text.replace("version = 3", "version = 1"),
+            text.replace("system = true\n", "system = true\nindex = \"cuno\"\n"),
+            text.replace(
+                "system = true\n",
+                "system = true\nurl = \"https://x/a.zip\"\n",
+            ),
+            text.replace("system = true\n", "system = true\npath = \"a\"\n"),
+        ] {
+            std::fs::write(dir.path().join(LOCKFILE), &bad).unwrap();
+            let error = read(dir.path(), dir.path()).unwrap_err();
+            assert!(
+                error.message.starts_with("cannot read Cuno.lock: "),
+                "{bad}: {}",
+                error.message
+            );
+        }
+    }
 }

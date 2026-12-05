@@ -224,6 +224,23 @@ fn parse(text: &str) -> Result<Recipe, String> {
                     system.version
                 ));
             }
+            if system.env.is_empty() {
+                return Err("has an empty [system] env".to_owned());
+            }
+            for (key, dir) in [("include", &system.include), ("lib", &system.lib)] {
+                let path = Path::new(dir);
+                let inside = !dir.is_empty()
+                    && path.is_relative()
+                    && !path.has_root()
+                    && path
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)));
+                if !inside {
+                    return Err(format!(
+                        "has [system] {key} \"{dir}\", which is not a directory inside the installation"
+                    ));
+                }
+            }
             Some(System {
                 env: system.env,
                 include: system.include,
@@ -486,5 +503,54 @@ mod tests {
             let why = parse(&text).unwrap_err();
             assert!(why.contains(says), "{text:?}: {why}");
         }
+    }
+
+    /// A recipe's `[system]` names a variable and directories inside the
+    /// installation, and reads its version from the directory; one with
+    /// `[system]` needs no version, one with neither is refused
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    ///
+    /// Mutation: accept an empty `env`, an empty, absolute or `..`
+    /// directory, or another way of reading the version; this test fails.
+    #[test]
+    fn a_recipe_s_system_names_directories_inside_the_installation() {
+        let recipe = |env: &str, include: &str, lib: &str, version: &str| {
+            parse(&format!(
+                "name = \"v\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"v\"]\n\n\
+                 [system]\nenv = \"{env}\"\ninclude = \"{include}\"\nlib = \"{lib}\"\nversion = \"{version}\"\n"
+            ))
+        };
+        let ok = recipe("SDK", "Include", "Lib/x64", "directory").unwrap();
+        assert_eq!(
+            ok.system,
+            Some(System {
+                env: "SDK".to_owned(),
+                include: "Include".to_owned(),
+                lib: "Lib/x64".to_owned(),
+            })
+        );
+        assert!(ok.versions.is_empty());
+        assert_eq!(
+            recipe("", "Include", "Lib", "directory").unwrap_err(),
+            "has an empty [system] env"
+        );
+        for (include, lib) in [
+            ("", "Lib"),
+            ("Include", "C:/Lib"),
+            ("../Include", "Lib"),
+            ("Include", "/Lib"),
+        ] {
+            let why = recipe("SDK", include, lib, "directory").unwrap_err();
+            assert!(
+                why.contains("which is not a directory inside the installation"),
+                "{include} {lib}: {why}"
+            );
+        }
+        assert!(
+            recipe("SDK", "Include", "Lib", "header")
+                .unwrap_err()
+                .contains("not one cuno reads (directory)")
+        );
     }
 }

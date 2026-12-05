@@ -1620,6 +1620,19 @@ impl Check<'_> {
                         ),
                     ));
                 };
+                if system && !features.is_empty() {
+                    return Err(self.doc.error(
+                        &format!("{prefix}.features"),
+                        format!(
+                            "`{prefix}.features` in {} cannot be turned on in an installed library",
+                            self.doc.file.display()
+                        ),
+                        Some(
+                            "remove `features`, or `system = true` to build it from its recipe"
+                                .to_owned(),
+                        ),
+                    ));
+                }
                 if system && source != DependencySource::Index {
                     return Err(self.doc.error(
                         &path,
@@ -2962,6 +2975,11 @@ indent-width = 2
                 "[dependencies]\nfmt = { version = \"1\", system = \"yes\" }\n",
                 5,
                 "`dependencies.fmt.system` in Cuno.toml is neither true nor false",
+            ),
+            (
+                "[dependencies]\nfmt = { version = \"1\", system = true, features = [\"x\"] }\n",
+                5,
+                "`dependencies.fmt.features` in Cuno.toml cannot be turned on in an installed library",
             ),
             (
                 "[dependencies]\nfmt = { path = \"a\", default-features = false }\n",
