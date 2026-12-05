@@ -30,7 +30,7 @@ const CUNO_INDEX: &str = "cuno";
 pub use git::GIT_TIMEOUT;
 pub use lock::LOCKFILE;
 
-use cache::{CMAKE, Cache, Expected, NINJA, Wanted};
+use cache::{Archived, CMAKE, Cache, Expected, NINJA, Wanted};
 pub use cuno_fetch::Sha256Digest;
 pub use id::CommitId;
 pub use lock::{Lock, LockedPackage, LockedSource};
@@ -246,7 +246,7 @@ pub fn index_version(
     }
     let any = semver::VersionReq::STAR;
     let chosen = recipe
-        .choose(requirement.unwrap_or(&any), None)
+        .choose(&[requirement.unwrap_or(&any)], None)
         .ok_or_else(|| {
             plain(match requirement {
                 Some(wanted) => {
@@ -316,7 +316,83 @@ pub fn resolve(
     shell: &mut Shell,
 ) -> Result<Resolved, ConfigError> {
     let old = lock::read(root.root(), options.cwd)?;
-    let mut resolver = Resolver {
+    // A library from the index whose requirements the first version chosen
+    // did not all meet is pinned to one that does, and the walk runs again
+    // (`dependencies.md`, "The index and recipes"). Each pass pins one more
+    // library or stops, so the count of libraries bounds it; the cap only
+    // keeps a defect from turning into a hang.
+    //
+    // Until the versions are settled a pass only decides them, fetching no
+    // recipe's archive: one chosen for the first requirement and dropped
+    // for a later one is never downloaded, so it cannot fail the run or be
+    // missing offline. Then one pass fetches. What a pass fetched from Git
+    // or a URL is kept for the next, never fetched twice.
+    let mut pins = BTreeMap::new();
+    let mut seen = Seen::default();
+    let mut deciding = true;
+    for _ in 0..PASSES {
+        let mut resolver = resolver(
+            &root,
+            options,
+            old.as_ref().map(|(lock, _)| lock),
+            pins.clone(),
+        );
+        resolver.deciding = deciding;
+        resolver.seen = std::mem::take(&mut seen);
+        let mut chain = vec![root.manifest.package.name.clone()];
+        let root_origin = Origin {
+            source: LockedSource::Root,
+            fetched: None,
+        };
+        let dependencies = match resolver.dependencies_of(&root, &root_origin, &mut chain, shell) {
+            Ok(dependencies) => dependencies,
+            Err(e) => match resolver.restart.take() {
+                Some((name, version)) => {
+                    pins.insert(name, version);
+                    seen = resolver.seen;
+                    continue;
+                }
+                None => return Err(e),
+            },
+        };
+        if resolver.deciding {
+            deciding = false;
+            seen = resolver.seen;
+            continue;
+        }
+        let new = resolver.lock(&root);
+        let warnings = resolver.warnings;
+        let changes = write_lock(&root, old, &new, options)?;
+        return Ok(Resolved {
+            root: ResolvedPackage {
+                dependencies,
+                ..root
+            },
+            warnings,
+            lock: new,
+            changes,
+        });
+    }
+    Err(ConfigError {
+        message: format!(
+            "the versions of the libraries from the recipe index were not settled in {PASSES} passes"
+        ),
+        location: None,
+        help: None,
+        quoted: Vec::new(),
+    })
+}
+
+/// How many times [`resolve`] walks the graph before giving up.
+const PASSES: usize = 32;
+
+fn resolver<'a>(
+    root: &ResolvedPackage,
+    options: &'a ResolveOptions<'a>,
+    old: Option<&'a Lock>,
+    pins: BTreeMap<String, semver::Version>,
+) -> Resolver<'a> {
+    Resolver {
         root_name: root.manifest.package.name.clone(),
         root_dir: root.root().to_owned(),
         root_manifest: root.manifest.clone(),
@@ -328,32 +404,28 @@ pub fn resolve(
             options.runner,
             options.downloader.clone(),
         ),
-        old: old.as_ref().map(|(lock, _)| lock),
+        old,
         below: match &options.forget {
-            Forget::Below(name) => reached(old.as_ref().map(|(lock, _)| lock), name),
+            Forget::Below(name) => reached(old, name),
             Forget::Nothing | Forget::Everything => BTreeSet::new(),
         },
         done: BTreeMap::new(),
         warnings: Vec::new(),
-    };
-    let mut chain = vec![root.manifest.package.name.clone()];
-    let root_origin = Origin {
-        source: LockedSource::Root,
-        fetched: None,
-    };
-    let dependencies = resolver.dependencies_of(&root, &root_origin, &mut chain, shell)?;
-    let new = resolver.lock(&root);
-    let warnings = resolver.warnings;
-    let changes = write_lock(&root, old, &new, options)?;
-    Ok(Resolved {
-        root: ResolvedPackage {
-            dependencies,
-            ..root
-        },
-        warnings,
-        lock: new,
-        changes,
-    })
+        pins,
+        restart: None,
+        deciding: false,
+        seen: Seen::default(),
+    }
+}
+
+/// What one resolution has fetched from Git or a URL, by what was asked
+/// for, so that a later pass of it asks no remote again.
+#[derive(Default)]
+struct Seen {
+    /// The commit a Git reference names, by URL and reference.
+    commits: BTreeMap<String, CommitId>,
+    /// An archive by its URL, fetched with no SHA-256 recorded.
+    archives: BTreeMap<String, Archived>,
 }
 
 /// `name` and every package `lock` says is reached through it.
@@ -502,6 +574,9 @@ struct Done {
     /// same (`dependencies.md`, "Resolution").
     written: DependencySource,
     origin: Origin,
+    /// The requirement each package that reached it wrote, with that
+    /// package's name.
+    requirements: Vec<(String, semver::VersionReq)>,
 }
 
 /// The state of one resolution: the root it is for, and what it has found.
@@ -521,6 +596,18 @@ struct Resolver<'a> {
     /// Every package resolved so far, by name.
     done: BTreeMap<String, Done>,
     warnings: Vec<ConfigWarning>,
+    /// The version a library from the index takes whatever requirement
+    /// reaches it first: one meeting every requirement on it seen in an
+    /// earlier pass (`dependencies.md`, "The index and recipes").
+    pins: BTreeMap<String, semver::Version>,
+    /// A library whose requirements the version chosen did not all meet,
+    /// with the version that does: the resolution is run again with it
+    /// pinned.
+    restart: Option<(String, semver::Version)>,
+    /// A pass that only decides versions: a recipe's archive is not
+    /// fetched.
+    deciding: bool,
+    seen: Seen,
 }
 
 impl Resolver<'_> {
@@ -638,17 +725,27 @@ impl Resolver<'_> {
                         ),
                     ));
                 }
+                if let (DependencySource::Index, Some(wanted)) =
+                    (&dependency.source, &dependency.version)
+                {
+                    let met = wanted.matches(&known.package.manifest.package.version);
+                    let mut all = known.requirements.clone();
+                    all.push((dependent.clone(), wanted.clone()));
+                    if !met {
+                        let forgotten = self.forgotten(name, chain);
+                        return Err(self.meet_all(&entry, forgotten, all));
+                    }
+                    if let Some(known) = self.done.get_mut(name) {
+                        known.requirements = all;
+                    }
+                    out.push(Arc::clone(&self.done[name].package));
+                    continue;
+                }
                 entry.check_version(&known.package)?;
                 out.push(Arc::clone(&known.package));
                 continue;
             }
-            let forgotten = match &self.options.forget {
-                Forget::Nothing => false,
-                Forget::Everything => true,
-                // A package the old lock does not know is new, and has
-                // no record to forget.
-                Forget::Below(below) => self.below.contains(name.as_str()) || chain.contains(below),
-            };
+            let forgotten = self.forgotten(name, chain);
             // Names that become one macro or one directory on Windows
             // cannot meet in one build (`dependencies.md`, "Resolution"):
             // against every package found so far, and those on the way here,
@@ -714,6 +811,9 @@ impl Resolver<'_> {
                     first_dependent: dependent.clone(),
                     written: dependency.source.clone(),
                     origin: own_origin,
+                    requirements: (dependency.version.iter())
+                        .map(|v| (dependent.clone(), v.clone()))
+                        .collect(),
                 },
             );
             out.push(resolved);
@@ -738,7 +838,7 @@ impl Resolver<'_> {
     /// used at the recorded commit, and fetched only when the cache lacks
     /// it; any other is resolved anew.
     fn locate(
-        &self,
+        &mut self,
         entry: &Entry<'_>,
         origin: &Origin,
         forgotten: bool,
@@ -830,9 +930,20 @@ impl Resolver<'_> {
                         entry.name
                     )));
                 }
-                let archived =
-                    self.cache
-                        .fetch_archive(&wanted, recorded.map(Expected::Locked), shell)?;
+                let archived = match (recorded, self.seen.archives.get(url.as_str())) {
+                    (None, Some(archived)) => archived.clone(),
+                    (recorded, _) => {
+                        let archived = self.cache.fetch_archive(
+                            &wanted,
+                            recorded.map(Expected::Locked),
+                            shell,
+                        )?;
+                        if recorded.is_none() {
+                            self.seen.archives.insert(url.clone(), archived.clone());
+                        }
+                        archived
+                    }
+                };
                 let origin = Origin {
                     source: LockedSource::Url {
                         url: url.clone(),
@@ -867,7 +978,17 @@ impl Resolver<'_> {
                             entry.name
                         )));
                     }
-                    None => self.cache.resolve(&wanted, reference, shell)?,
+                    None => {
+                        let key = format!("{url}\n{reference:?}");
+                        match self.seen.commits.get(&key) {
+                            Some(commit) => commit.clone(),
+                            None => {
+                                let commit = self.cache.resolve(&wanted, reference, shell)?;
+                                self.seen.commits.insert(key, commit.clone());
+                                commit
+                            }
+                        }
+                    }
                 };
                 let dir = self.cache.checkout(&wanted, &commit, shell)?;
                 let origin = Origin {
@@ -948,17 +1069,30 @@ impl Resolver<'_> {
         let requirement = (entry.dependency.version.clone())
             .expect("a dependency on the index is written with its version");
         let record = self.record(name, forgotten).cloned();
-        let locked_version = (record.as_ref())
-            .filter(|r| matches!(r, LockedSource::Index { .. }))
-            .and_then(|_| self.old.and_then(|lock| lock.get(name)))
-            .map(|p| p.version.clone());
-        let chosen = recipe
-            .choose(&requirement, locked_version.as_deref())
-            .ok_or_else(|| {
-                plain(format!(
-                    "the recipe index has no version of `{name}` matching {requirement}"
-                ))
-            })?;
+        let locked_version = self.locked_version(name, forgotten);
+        // A version every requirement seen meets, found by an earlier pass.
+        let pinned = match self.pins.get(name) {
+            Some(pin) => Some(
+                (recipe.versions.iter())
+                    .find(|v| &v.version == pin)
+                    .ok_or_else(|| {
+                        plain(format!(
+                            "the recipe index no longer has `{name}` v{pin}, chosen while resolving"
+                        ))
+                    })?,
+            ),
+            None => None,
+        };
+        let chosen = match pinned {
+            Some(chosen) => chosen,
+            None => recipe
+                .choose(&[&requirement], locked_version.as_deref())
+                .ok_or_else(|| {
+                    plain(format!(
+                        "the recipe index has no version of `{name}` matching {requirement}"
+                    ))
+                })?,
+        };
         let version = chosen.version.to_string();
         let recorded_here = matches!(
             &record,
@@ -973,14 +1107,23 @@ impl Resolver<'_> {
             name,
             url: &chosen.url,
         };
-        let archived = self.cache.fetch_archive(
-            &wanted,
-            Some(Expected::Recipe {
-                sha256: &chosen.sha256,
-                version: &version,
-            }),
-            shell,
-        )?;
+        let archived = if self.deciding {
+            // Not used: the pass that fetches follows.
+            Archived {
+                package: self.options.recipes_dir.join(name),
+                root: self.options.recipes_dir.join(name),
+                sha256: chosen.sha256.clone(),
+            }
+        } else {
+            self.cache.fetch_archive(
+                &wanted,
+                Some(Expected::Recipe {
+                    sha256: &chosen.sha256,
+                    version: &version,
+                }),
+                shell,
+            )?
+        };
         // Fetched by a command that builds, not here.
         let cmake = self.cache.tool_exe(&CMAKE);
         let ninja = self.cache.tool_exe(&NINJA);
@@ -1019,6 +1162,72 @@ impl Resolver<'_> {
             fetched: Some(archived.root),
         };
         Ok((resolved, origin))
+    }
+
+    /// What to do when the version of `entry`'s library, chosen for an
+    /// earlier requirement, does not meet `all`, every requirement on it
+    /// seen: with a version of the index meeting them all, a restart with
+    /// it pinned (returned as an error the caller does not show); without,
+    /// the error naming each requirement and who wrote it.
+    fn meet_all(
+        &mut self,
+        entry: &Entry<'_>,
+        forgotten: bool,
+        all: Vec<(String, semver::VersionReq)>,
+    ) -> ConfigError {
+        let name = entry.name;
+        let wanted: Vec<&semver::VersionReq> = all.iter().map(|(_, r)| r).collect();
+        let recipe = match recipe::read(self.options.index, name) {
+            Ok(recipe) => recipe,
+            Err(message) => return error(Some(&entry.dependency.location), message, ""),
+        };
+        let locked = self.locked_version(name, forgotten);
+        let meeting = recipe
+            .as_ref()
+            .and_then(|r| r.choose(&wanted, locked.as_deref()))
+            .map(|v| v.version.clone());
+        if let Some(version) = meeting {
+            self.restart = Some((name.to_owned(), version));
+            return ConfigError {
+                message: format!("`{name}` is resolved again"),
+                location: None,
+                help: None,
+                quoted: Vec::new(),
+            };
+        }
+        let needs: Vec<String> = all
+            .iter()
+            .map(|(dependent, requirement)| format!("as {requirement} by {dependent}"))
+            .collect();
+        error(
+            Some(&entry.dependency.location),
+            format!(
+                "`{name}` is needed {}, and no version in the recipe index meets them all",
+                needs.join(", ")
+            ),
+            "change one of these requirements",
+        )
+    }
+
+    /// Whether `Cuno.lock`'s record of `name`, reached through `chain`, is
+    /// not used.
+    fn forgotten(&self, name: &str, chain: &[String]) -> bool {
+        match &self.options.forget {
+            Forget::Nothing => false,
+            Forget::Everything => true,
+            // A package the old lock does not know is new, and has no
+            // record to forget.
+            Forget::Below(below) => self.below.contains(name) || chain.contains(below),
+        }
+    }
+
+    /// The version `Cuno.lock` records for `name` from the index, unless it
+    /// is forgotten (`cuno update`).
+    fn locked_version(&self, name: &str, forgotten: bool) -> Option<String> {
+        (self.record(name, forgotten))
+            .filter(|r| matches!(r, LockedSource::Index { .. }))
+            .and_then(|_| self.old.and_then(|lock| lock.get(name)))
+            .map(|p| p.version.clone())
     }
 
     fn as_dependency(&mut self, manifest: Manifest) -> Manifest {

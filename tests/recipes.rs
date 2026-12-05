@@ -1057,3 +1057,147 @@ fn a_library_is_added_from_the_index_by_name() {
         format!("{APP}\n[dependencies]\n# lead\nmini   =   \"1\"   # trailing\n")
     );
 }
+
+/// A library from the index takes a version meeting every requirement on
+/// it, wherever in the graph they are (`docs/en/specs/dependencies.md`,
+/// "The index and recipes"). `app` reaches `mini` first, as `1`, which
+/// alone would take 1.1.0; `zzz`, reached after, needs `=1.0.0`.
+///
+/// Mutations: keeping the version chosen first (`meet_all` returning the
+/// error without setting `restart`) fails the first half; restarting
+/// without `zzz`'s requirement (`all` left as `known.requirements`) loops
+/// to the cap and fails it too; dropping a dependent from the message
+/// fails the second half.
+#[test]
+fn a_library_takes_one_version_meeting_every_requirement() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmini = \"1\"\nzzz = { path = \"../zzz\" }\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "zzz/Cuno.toml",
+            "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\nmini = \"=1.0.0\"\n",
+        );
+    let versions = format!(
+        "{}{}",
+        pack(&p, &mini("1.0.0", false), None),
+        pack(&p, &mini("1.1.0", false), None)
+    );
+    recipe(&p, "mini", "shared", "", &versions);
+    set_index(&p);
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(tree.stdout.contains("mini v1.0.0"), "{}", tree.stdout);
+    assert!(!tree.stdout.contains("mini v1.1.0"), "{}", tree.stdout);
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(
+        lock.contains("name = \"mini\"\nversion = \"1.0.0\""),
+        "{lock}"
+    );
+
+    // No version meets both: every requirement and who wrote it.
+    let p = p.file(
+        "zzz/Cuno.toml",
+        "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\nmini = \"=1.2.0\"\n",
+    );
+    std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(3), "{}", tree.stderr);
+    assert!(
+        tree.stderr.contains(
+            "error: `mini` is needed as ^1 by app, as =1.2.0 by zzz, and no version in the recipe index meets them all"
+        ),
+        "{}",
+        tree.stderr
+    );
+    assert!(
+        tree.stderr
+            .contains("help: change one of these requirements"),
+        "{}",
+        tree.stderr
+    );
+}
+
+/// A version chosen for the first requirement and dropped for a later one
+/// is never fetched: its archive failing does not fail the run, and
+/// `--offline` needs only the version used. `cuno update` chooses anew
+/// for every requirement rather than keeping the locked version.
+///
+/// Mutations: fetching while deciding (`self.deciding` read as false)
+/// fails on 1.1.0's digest; `meet_all` reading the old lock without
+/// `forgotten` keeps 1.0.0 on `cuno update`; a pass not handed the
+/// last one's `seen` downloads `zzz` twice.
+#[test]
+fn a_version_left_for_another_requirement_is_not_fetched() {
+    let zzz = |requirement: &str| {
+        format!(
+            "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\nmini = \"{requirement}\"\n"
+        )
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmini = \"1\"\nzzz = { path = \"../zzz\" }\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n")
+        .file("zzz/Cuno.toml", &zzz("=1.0.0"));
+    let good = pack(&p, &mini("1.0.0", false), None);
+    let wrong = pack(&p, &mini("1.1.0", false), Some(&"0".repeat(64)));
+    recipe(&p, "mini", "shared", "", &format!("{good}{wrong}"));
+    set_index(&p);
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(!tree.stderr.contains("mini-1.1.0"), "{}", tree.stderr);
+    assert!(tree.stdout.contains("mini v1.0.0"), "{}", tree.stdout);
+    std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
+    let offline = cuno(&p, &["tree", "--offline"], None);
+    assert_eq!(offline.code, Some(0), "{}", offline.stderr);
+
+    // Locked at 1.0.0; the newest meeting `1` and `<1.2` is 1.1.0.
+    let right = pack(&p, &mini("1.1.0", false), None);
+    let newest = pack(&p, &mini("1.2.0", false), None);
+    recipe(&p, "mini", "shared", "", &format!("{good}{right}{newest}"));
+    let p = p.file("zzz/Cuno.toml", &zzz("<1.2"));
+    let update = cuno(&p, &["update"], None);
+    assert_eq!(update.code, Some(0), "{}", update.stderr);
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(
+        lock.contains("name = \"mini\"\nversion = \"1.1.0\""),
+        "{lock}"
+    );
+
+    // `zzz` from a URL, read by every pass, is downloaded once.
+    let dir = p.path().join("zpack/zzz-0.1.0");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Cuno.toml"), zzz("=1.0.0")).unwrap();
+    tar(
+        &p.path().join("zpack"),
+        &["-czf", "../zzz.tar.gz", "zzz-0.1.0"],
+    );
+    let url = format!(
+        "file:///{}",
+        p.path()
+            .join("zzz.tar.gz")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let p = p.file(
+        "app/Cuno.toml",
+        &format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmini = \"1\"\nzzz = {{ url = \"{url}\" }}\n"
+        ),
+    );
+    std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(tree.stdout.contains("mini v1.0.0"), "{}", tree.stdout);
+    assert_eq!(
+        tree.stderr.matches("zzz.tar.gz").count(),
+        1,
+        "{}",
+        tree.stderr
+    );
+}
