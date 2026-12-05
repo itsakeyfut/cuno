@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob b99c6c5bea09b3ab2db94023e491f7310b2b603a -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob f2d585e6f6df7f8645ccf197f982c756048b67e3 -->
 
 # Dependency Management
 
@@ -138,7 +138,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - Not recorded: the compiler, the runtime, the profile, the build settings.
     - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
 - A stage 2 recipe dependency records `version`, the fetched source's `sha256`, and `index`, the index its recipe came from. Its value is `"cuno"`, naming cuno's recipe index, and is the same when a local index set by `[index] path` is used.
-  - Rationale: which index a recipe came from is a machine's setting; recorded, it would rewrite `Cuno.lock` on each machine and fail `--locked`. The source is fixed by `sha256`. How the version of the index used is recorded is decided in #491.
+  - Rationale: which index a recipe came from is a machine's setting; recorded, it would rewrite `Cuno.lock` on each machine and fail `--locked`. The source is fixed by `sha256`. The index's version is cuno's and is not recorded ("The index and recipes" below).
 - The selected features are added to the same entry in #492.
 - A `Cuno.lock` holding a recipe dependency is written as `version = 2`; one holding none stays `version = 1`.
   - Rationale: a project that uses no recipe can still be read by an older cuno.
@@ -237,15 +237,16 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 ### The index and recipes
 
-- For now the index lives in cuno's own repository under `index/`, and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded. How cuno fetches, refreshes and reads it, and how the version of the index used is recorded, are decided in #491 (open).
+- For now the index lives in cuno's own repository under `index/`, and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded. cuno bundles the index in its executable (`index/` is embedded when cuno is built) and fetches nothing. The index's version is cuno's, and is not written to `Cuno.lock`. New libraries and versions arrive with a cuno update.
+  - Rationale: resolving needs no network, and the content passes the same release verification as cuno itself. The source is fixed by `sha256`, and when how a recipe builds changes with cuno's version, the build's key ("Building" below) changes, so an old build is not reused.
+  - `[index] path` makes cuno read a local directory in place of the bundled index.
 - One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
 - The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
 - `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
-- The version is the newest one in the library's file that meets the requirement in `Cuno.toml`. If the version `Cuno.lock` records meets it, that one is used.
+- The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements (the wording is decided in #564).
 - A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
   - Rationale: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
 - Errors (all exit code 3):
-  - No index: ``error: `<name>` needs a recipe index, and none is set`` and `help: set [index] path in <cuno home>/config.toml` (the remote index is #491)
   - No recipe: ``error: the recipe index has no recipe for `<name>` ``
   - No version meeting the requirement: ``error: the recipe index has no version of `<name>` matching <condition>``
   - The source's SHA-256 differs: ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256``
@@ -301,5 +302,5 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 
 - Whether to replace fetching Git sources with the `git` command by a Rust git library (the equivalent of Cargo's libgit2). To be decided when an environment without git, or a need for cuno to handle authentication, comes up
 - Rules for deciding license warnings
-- How the index is fetched and refreshed, and how the version of the index used is recorded (#491)
+- How the index is fetched and refreshed once it is split off, and the version of the recipe format
 - A way to remove the recipe builds gathered in cuno home (`builds/`)
