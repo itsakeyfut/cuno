@@ -3,7 +3,7 @@
 //! "The index and recipes"). Its reader is the index's maintainer, so a key
 //! this cuno does not know is an error rather than a warning.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use cuno_fetch::Sha256Digest;
@@ -21,6 +21,9 @@ pub struct Recipe {
     pub links: Vec<String>,
     /// The CMake cache variables every version is built with.
     pub options: BTreeMap<String, String>,
+    /// Each feature's settings, laid over the options when it is on
+    /// (`docs/en/specs/dependencies.md`, "features").
+    pub features: BTreeMap<String, BTreeMap<String, String>>,
     /// Its versions, as written.
     pub versions: Vec<RecipeVersion>,
 }
@@ -48,6 +51,8 @@ struct RawRecipe {
     links: Vec<String>,
     #[serde(default)]
     options: BTreeMap<String, String>,
+    #[serde(default)]
+    features: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     version: Vec<RawVersion>,
 }
@@ -160,11 +165,33 @@ fn parse(text: &str) -> Result<Recipe, String> {
     if let Some(why) = raw.options.keys().find_map(|k| refused_option(k)) {
         return Err(why);
     }
+    for (feature, settings) in &raw.features {
+        if let Some(why) = settings.keys().find_map(|k| refused_option(k)) {
+            return Err(format!("{why}, in feature `{feature}`"));
+        }
+    }
+    // With both on, the value would not be decided.
+    for (a, settings) in &raw.features {
+        for (b, others) in raw
+            .features
+            .range::<String, _>((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded))
+        {
+            if let Some(key) = settings
+                .iter()
+                .find_map(|(key, value)| others.get(key).filter(|v| *v != value).map(|_| key))
+            {
+                return Err(format!(
+                    "has features `{a}` and `{b}` that set {key} to different values"
+                ));
+            }
+        }
+    }
     Ok(Recipe {
         name: raw.name,
         kind,
         links: raw.links,
         options: raw.options,
+        features: raw.features,
         versions,
     })
 }
@@ -193,9 +220,18 @@ impl Recipe {
 
     /// The cache variables `version` is built with: the recipe's, then the
     /// version's over them.
-    pub fn options_for(&self, version: &RecipeVersion) -> BTreeMap<String, String> {
+    pub fn options_for(
+        &self,
+        version: &RecipeVersion,
+        features: &BTreeSet<String>,
+    ) -> BTreeMap<String, String> {
         let mut options = self.options.clone();
         options.extend(version.options.clone());
+        for feature in features {
+            if let Some(settings) = self.features.get(feature) {
+                options.extend(settings.clone());
+            }
+        }
         options
     }
 }
@@ -287,9 +323,56 @@ mod tests {
     #[test]
     fn a_version_s_options_override_the_recipe_s() {
         let r = recipe(&["1.0.0"]);
-        let options = r.options_for(&r.versions[0]);
+        let options = r.options_for(&r.versions[0], &BTreeSet::new());
         assert_eq!(options["A"], "1");
         assert_eq!(options["B"], "2");
+    }
+
+    /// A feature's settings are laid over the recipe's and the version's
+    /// when it is on, and only then; one may not set what cuno sets, and two
+    /// may not set one option to different values, though to the same one
+    /// they may (`docs/en/specs/dependencies.md`, "features").
+    ///
+    /// Mutation: lay the features under the version's options, apply one
+    /// that is off, accept `CMAKE_*` in a feature, or let two features
+    /// disagree; this test fails.
+    #[test]
+    fn a_feature_s_settings_are_laid_over_when_it_is_on() {
+        let base = "name = \"mini\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"mini\"]\n\n[options]\nA = \"1\"\n";
+        let version = format!(
+            "\n[[version]]\nversion = \"1.0.0\"\nurl = \"https://h/m.tar.gz\"\nsha256 = \"{SHA}\"\n[version.options]\nB = \"2\"\n"
+        );
+        let r = parse(&format!(
+            "{base}\n[features.big]\nB = \"3\"\nC = \"on\"\n\n[features.small]\nC = \"on\"\n{version}"
+        ))
+        .unwrap();
+        let on = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|n| (*n).to_owned()).collect()
+        };
+        let off = r.options_for(&r.versions[0], &on(&[]));
+        assert_eq!((off["A"].as_str(), off["B"].as_str()), ("1", "2"));
+        assert!(!off.contains_key("C"));
+        let big = r.options_for(&r.versions[0], &on(&["big"]));
+        assert_eq!((big["B"].as_str(), big["C"].as_str()), ("3", "on"));
+        let small = r.options_for(&r.versions[0], &on(&["small"]));
+        assert_eq!((small["B"].as_str(), small["C"].as_str()), ("2", "on"));
+
+        let owned = parse(&format!(
+            "{base}\n[features.x]\ncmake_cxx_flags = \"-O0\"\n{version}"
+        ))
+        .unwrap_err();
+        assert!(
+            owned.contains("cmake_cxx_flags") && owned.contains("feature `x`"),
+            "{owned}"
+        );
+        let odds = parse(&format!(
+            "{base}\n[features.a]\nC = \"1\"\n\n[features.b]\nC = \"2\"\n{version}"
+        ))
+        .unwrap_err();
+        assert_eq!(
+            odds,
+            "has features `a` and `b` that set C to different values"
+        );
     }
 
     /// A key the recipe format lacks, another build system or kind, and a

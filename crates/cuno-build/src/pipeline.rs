@@ -2711,6 +2711,7 @@ defines = [\"X=1\"]
             builds: PathBuf::from("H/builds"),
             options: [("A".to_owned(), "1".to_owned())].into_iter().collect(),
             links: vec!["mini".to_owned()],
+            features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
         };

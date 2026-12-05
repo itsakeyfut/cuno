@@ -328,6 +328,9 @@ pub fn resolve(
     // missing offline. Then one pass fetches. What a pass fetched from Git
     // or a URL is kept for the next, never fetched twice.
     let mut pins = BTreeMap::new();
+    // The features of a library several packages asked for, united: the
+    // library is built once with them all (`dependencies.md`, "features").
+    let mut feature_pins: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut seen = Seen::default();
     let mut deciding = true;
     for _ in 0..PASSES {
@@ -338,6 +341,7 @@ pub fn resolve(
             pins.clone(),
         );
         resolver.deciding = deciding;
+        resolver.feature_pins = feature_pins.clone();
         resolver.seen = std::mem::take(&mut seen);
         let mut chain = vec![root.manifest.package.name.clone()];
         let root_origin = Origin {
@@ -347,8 +351,13 @@ pub fn resolve(
         let dependencies = match resolver.dependencies_of(&root, &root_origin, &mut chain, shell) {
             Ok(dependencies) => dependencies,
             Err(e) => match resolver.restart.take() {
-                Some((name, version)) => {
+                Some(Restart::Version(name, version)) => {
                     pins.insert(name, version);
+                    seen = resolver.seen;
+                    continue;
+                }
+                Some(Restart::Features(name, features)) => {
+                    feature_pins.insert(name, features);
                     seen = resolver.seen;
                     continue;
                 }
@@ -412,10 +421,20 @@ fn resolver<'a>(
         done: BTreeMap::new(),
         warnings: Vec::new(),
         pins,
+        feature_pins: BTreeMap::new(),
         restart: None,
         deciding: false,
         seen: Seen::default(),
     }
+}
+
+/// Why a pass of [`resolve`] stops for another: a library from the index
+/// is to be pinned to what meets every package that reached it.
+enum Restart {
+    /// A version meeting every requirement on it.
+    Version(String, semver::Version),
+    /// The features every package asked of it, united.
+    Features(String, BTreeSet<String>),
 }
 
 /// What one resolution has fetched from Git or a URL, by what was asked
@@ -600,10 +619,12 @@ struct Resolver<'a> {
     /// reaches it first: one meeting every requirement on it seen in an
     /// earlier pass (`dependencies.md`, "The index and recipes").
     pins: BTreeMap<String, semver::Version>,
-    /// A library whose requirements the version chosen did not all meet,
-    /// with the version that does: the resolution is run again with it
-    /// pinned.
-    restart: Option<(String, semver::Version)>,
+    /// The features each library from the index is built with, whichever
+    /// package reaches it first: all those asked for in an earlier pass.
+    feature_pins: BTreeMap<String, BTreeSet<String>>,
+    /// What an earlier choice for a library from the index did not meet,
+    /// and what does: the resolution is run again with it pinned.
+    restart: Option<Restart>,
     /// A pass that only decides versions: a recipe's archive is not
     /// fetched.
     deciding: bool,
@@ -737,6 +758,17 @@ impl Resolver<'_> {
                     }
                     if let Some(known) = self.done.get_mut(name) {
                         known.requirements = all;
+                    }
+                    // Features it was not built with: built again with
+                    // those it has and these.
+                    let built: BTreeSet<String> = (self.done[name].package.recipe.iter())
+                        .flat_map(|r| r.features.iter().cloned())
+                        .collect();
+                    if !dependency.features.iter().all(|f| built.contains(f)) {
+                        let mut all = built;
+                        all.extend(dependency.features.iter().cloned());
+                        self.restart = Some(Restart::Features(name.clone(), all));
+                        return Err(error(None, format!("`{name}` is resolved again"), ""));
                     }
                     out.push(Arc::clone(&self.done[name].package));
                     continue;
@@ -1137,12 +1169,29 @@ impl Resolver<'_> {
         );
         let root = archived.package.clone();
         let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
+        // Those this package asks for, and those others did in an earlier
+        // pass.
+        let mut features: BTreeSet<String> = entry.dependency.features.iter().cloned().collect();
+        features.extend(self.feature_pins.get(name).into_iter().flatten().cloned());
+        if let Some(unknown) = features.iter().find(|f| !recipe.features.contains_key(*f)) {
+            let known: Vec<&str> = recipe.features.keys().map(String::as_str).collect();
+            return Err(error(
+                at,
+                format!("the recipe of `{name}` has no feature `{unknown}`"),
+                if known.is_empty() {
+                    "it has none".to_owned()
+                } else {
+                    format!("its features: {}", known.join(", "))
+                },
+            ));
+        }
         let build = RecipeBuild {
             source: root.clone(),
             dir: self.options.recipes_dir.join(name),
             builds: self.options.home.join("builds"),
-            options: recipe.options_for(chosen),
+            options: recipe.options_for(chosen, &features),
             links: recipe.links.clone(),
+            features: features.into_iter().collect(),
             cmake,
             ninja,
         };
@@ -1187,7 +1236,7 @@ impl Resolver<'_> {
             .and_then(|r| r.choose(&wanted, locked.as_deref()))
             .map(|v| v.version.clone());
         if let Some(version) = meeting {
-            self.restart = Some((name.to_owned(), version));
+            self.restart = Some(Restart::Version(name.to_owned(), version));
             return ConfigError {
                 message: format!("`{name}` is resolved again"),
                 location: None,

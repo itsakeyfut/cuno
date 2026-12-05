@@ -198,6 +198,10 @@ pub struct Dependency {
     /// own `Cuno.toml` gives this permission (`docs/en/specs/build.md`,
     /// "Custom rules", "A dependency's rules").
     pub allow_build: bool,
+    /// `features`: the recipe's features to turn on, as written; only on a
+    /// dependency from the recipe index (`docs/en/specs/dependencies.md`,
+    /// "features").
+    pub features: Vec<String>,
 }
 
 /// Where a dependency comes from (`docs/en/specs/dependencies.md`,
@@ -1453,7 +1457,6 @@ impl Check<'_> {
         };
         for (field, value) in [
             ("link", &table.link),
-            ("features", &table.features),
             ("system", &table.system),
             ("default-features", &table.default_features),
             ("optional", &table.optional),
@@ -1568,11 +1571,44 @@ impl Check<'_> {
             // No source, so a version, as checked above.
             DependencySource::Index
         };
+        let features = match table.features {
+            None => Vec::new(),
+            Some(value) => {
+                let path = format!("{prefix}.features");
+                let names = value.as_array().and_then(|items| {
+                    items
+                        .iter()
+                        .map(|item| item.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                });
+                let Some(names) = names else {
+                    return Err(self.error(
+                        &path,
+                        format!(
+                            "`{path}` in {} is not a list of feature names",
+                            self.doc.file.display()
+                        ),
+                    ));
+                };
+                if source != DependencySource::Index {
+                    return Err(self.doc.error(
+                        &path,
+                        format!(
+                            "`{path}` in {} is for a library from the recipe index",
+                            self.doc.file.display()
+                        ),
+                        Some("remove `features`".to_owned()),
+                    ));
+                }
+                names
+            }
+        };
         Ok(Dependency {
             source,
             version,
             location: self.doc.locate(&prefix),
             allow_build: table.allow_build.unwrap_or(false),
+            features,
         })
     }
 
@@ -2864,7 +2900,12 @@ indent-width = 2
             (
                 "[dependencies]\nfmt = { path = \"a\", features = [\"x\"] }\n",
                 5,
-                "`features` in a dependency is not available yet",
+                "`dependencies.fmt.features` in Cuno.toml is for a library from the recipe index",
+            ),
+            (
+                "[dependencies]\nfmt = { version = \"1\", features = \"x\" }\n",
+                5,
+                "`dependencies.fmt.features` in Cuno.toml is not a list of feature names",
             ),
             (
                 "[dependencies]\nfmt = { path = \"a\", system = true }\n",
