@@ -1057,3 +1057,65 @@ fn a_library_is_added_from_the_index_by_name() {
         format!("{APP}\n[dependencies]\n# lead\nmini   =   \"1\"   # trailing\n")
     );
 }
+
+/// A library from the index takes a version meeting every requirement on
+/// it, wherever in the graph they are (`docs/en/specs/dependencies.md`,
+/// "The index and recipes"). `app` reaches `mini` first, as `1`, which
+/// alone would take 1.1.0; `zzz`, reached after, needs `=1.0.0`.
+///
+/// Mutations: keeping the version chosen first (`meet_all` returning the
+/// error without setting `restart`) fails the first half; restarting
+/// without `zzz`'s requirement (`all` left as `known.requirements`) loops
+/// to the cap and fails it too; dropping a dependent from the message
+/// fails the second half.
+#[test]
+fn a_library_takes_one_version_meeting_every_requirement() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmini = \"1\"\nzzz = { path = \"../zzz\" }\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "zzz/Cuno.toml",
+            "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\nmini = \"=1.0.0\"\n",
+        );
+    let versions = format!(
+        "{}{}",
+        pack(&p, &mini("1.0.0", false), None),
+        pack(&p, &mini("1.1.0", false), None)
+    );
+    recipe(&p, "mini", "shared", "", &versions);
+    set_index(&p);
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(tree.stdout.contains("mini v1.0.0"), "{}", tree.stdout);
+    assert!(!tree.stdout.contains("mini v1.1.0"), "{}", tree.stdout);
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(
+        lock.contains("name = \"mini\"\nversion = \"1.0.0\""),
+        "{lock}"
+    );
+
+    // No version meets both: every requirement and who wrote it.
+    let p = p.file(
+        "zzz/Cuno.toml",
+        "[package]\nname = \"zzz\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n[dependencies]\nmini = \"=1.2.0\"\n",
+    );
+    std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
+    let tree = cuno(&p, &["tree"], None);
+    assert_eq!(tree.code, Some(3), "{}", tree.stderr);
+    assert!(
+        tree.stderr.contains(
+            "error: `mini` is needed as ^1 by app, as =1.2.0 by zzz, and no version in the recipe index meets them all"
+        ),
+        "{}",
+        tree.stderr
+    );
+    assert!(
+        tree.stderr
+            .contains("help: change one of these requirements"),
+        "{}",
+        tree.stderr
+    );
+}

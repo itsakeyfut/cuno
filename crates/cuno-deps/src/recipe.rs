@@ -175,10 +175,10 @@ impl Recipe {
     /// (`docs/en/specs/dependencies.md`, "The index and recipes").
     pub fn choose(
         &self,
-        requirement: &semver::VersionReq,
+        requirements: &[&semver::VersionReq],
         locked: Option<&str>,
     ) -> Option<&RecipeVersion> {
-        let meets = |v: &&RecipeVersion| requirement.matches(&v.version);
+        let meets = |v: &&RecipeVersion| requirements.iter().all(|r| r.matches(&v.version));
         let locked = locked.and_then(|l| semver::Version::parse(l).ok());
         (self.versions.iter())
             .filter(meets)
@@ -272,7 +272,7 @@ mod tests {
         let r = recipe(&["1.0.0", "1.2.0", "1.1.0", "2.0.0"]);
         let req = |s: &str| semver::VersionReq::parse(s).unwrap();
         let chosen = |s: &str, locked: Option<&str>| {
-            r.choose(&req(s), locked).map(|v| v.version.to_string())
+            r.choose(&[&req(s)], locked).map(|v| v.version.to_string())
         };
         assert_eq!(chosen("1", None).as_deref(), Some("1.2.0"));
         assert_eq!(chosen("1", Some("1.1.0")).as_deref(), Some("1.1.0"));
