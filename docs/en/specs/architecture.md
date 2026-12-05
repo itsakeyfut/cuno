@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/architecture.md @ blob 56dc872453560a23b98116b4b2c6ed0e4f865f69 -->
+<!-- translated-from: docs/ja/specs/architecture.md @ blob 466bc75b3d54361c6cdea3a1b8546f05c77bcf53 -->
 
 # Internal Structure of cuno Itself
 
@@ -23,7 +23,7 @@ A Rust workspace, with crates split by role.
 
 - Within `cuno-build`, "building the build graph" and "executing the graph" are separated into modules (leaving room for a future Ninja backend).
   - A node of the graph (one step, such as a compilation) is data holding the program to run, its arguments, inputs and outputs, plus the kind of step (a compilation with its source, a link, a custom step) and how its header dependencies are discovered (none, a depfile, MSVC's JSON, `/showIncludes`). The kind and the discovery method are held as values decided by `cuno-toolchain`, not guessed by reading the arguments again.
-    - Environment variables and the working directory are not held per step, because they are the same for every step today (the compiler's environment and the project root). Custom steps (M7) are the first to need them to differ per step, and they will be held by the step then.
+    - Environment variables and the working directory are not held per step, because they are the same for almost every step (the compiler's environment and the project root). Two differ, each decided by the kind of step: a custom rule's step runs in its package's root (the step holds that directory), and a recipe's CMake step runs in an environment without the variables that change CMake's settings ([dependencies.md](dependencies.md#building)). When something needs an arbitrary environment per step, the step will hold it then.
     - Every place that behaves differently by kind of step is written as a `match` covering every kind, so that adding a new kind (archives in M6, custom steps in M7) makes every place that does not answer for it a compile error.
     - Rationale: so that compile_commands.json and a future Ninja backend can be produced from the graph without executing it. Both need to know which step compiles which source, and how header dependencies are discovered.
 

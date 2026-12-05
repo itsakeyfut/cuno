@@ -15,9 +15,9 @@ use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
 use crate::{
-    BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Loaded, Location, Manifest,
-    OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, find_project, load_config,
-    load_manifest, resolve_path, shown_path,
+    BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Layer, Loaded, Location,
+    Manifest, OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, find_project,
+    load_config, load_manifest, resolve_path, shown_path,
 };
 
 /// What the binary gathers from the process for [`resolve`].
@@ -59,6 +59,42 @@ pub struct ResolvedPackage {
     /// (`docs/en/specs/dependencies.md`, "Resolution"); empty until
     /// `cuno-deps` resolves them.
     pub dependencies: Vec<std::sync::Arc<ResolvedPackage>>,
+    /// How a library from the recipe index is built, `None` for a package
+    /// cuno builds from its `Cuno.toml` (`docs/en/specs/dependencies.md`,
+    /// "Stage 2: using existing libraries through recipes"): its
+    /// `manifest` then holds only its name, version and `[lib]`.
+    pub recipe: Option<RecipeBuild>,
+}
+
+/// What a library from a recipe is built from and with, resolved before the
+/// compiler is chosen; the build adds the compiler and runs CMake
+/// (`docs/en/specs/dependencies.md`, "Building").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeBuild {
+    /// The fetched source, the directory holding its `CMakeLists.txt`.
+    pub source: PathBuf,
+    /// Where it is built and installed: `build/` and `install/` under it.
+    pub dir: PathBuf,
+    /// The CMake cache variables the recipe sets, in name order.
+    pub options: std::collections::BTreeMap<String, String>,
+    /// The libraries in the install's `lib/` a dependent links, by name.
+    pub links: Vec<String>,
+    /// The CMake cuno fetched, at its pinned version.
+    pub cmake: PathBuf,
+    /// The Ninja cuno fetched, at its pinned version.
+    pub ninja: PathBuf,
+}
+
+impl RecipeBuild {
+    /// Where CMake builds it.
+    pub fn build_dir(&self) -> PathBuf {
+        self.dir.join("build")
+    }
+
+    /// Where CMake installs it: its `include/`, `lib/` and `bin/`.
+    pub fn install_dir(&self) -> PathBuf {
+        self.dir.join("install")
+    }
 }
 
 impl ResolvedPackage {
@@ -69,6 +105,7 @@ impl ResolvedPackage {
             project: Project { root: root.into() },
             manifest,
             dependencies: Vec::new(),
+            recipe: None,
         }
     }
 
@@ -173,6 +210,9 @@ pub struct Settings {
     /// build is handed it as a value: `cuno-build` may not depend on
     /// `cuno-deps` (`docs/en/specs/architecture.md`).
     pub dependency_sources: BTreeMap<String, String>,
+    /// The recipe index `[index] path` names in the user's config, if any
+    /// (`docs/en/specs/manifest.md`, "`[index]`").
+    pub index: Option<PathBuf>,
 }
 
 impl Settings {
@@ -225,7 +265,7 @@ fn home_dir(env: &Env) -> Result<PathBuf, ConfigError> {
 pub fn resolve_user(env: &Env, cwd: &Path) -> Result<Loaded<Term>, ConfigError> {
     let home = home_dir(env)?;
     let file = home.join("config.toml");
-    let user = load_config(&file, &shown_path(&file, cwd), &home)?;
+    let user = load_config(&file, &shown_path(&file, cwd), &home, Layer::User)?;
     Ok(Loaded {
         value: Term {
             color: user.value.color,
@@ -254,7 +294,12 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             let manifest = load_manifest(&project, cwd)?;
             warnings.extend(manifest.warnings);
             let config = project.config();
-            let config = load_config(&config, &shown_path(&config, cwd), &project.root)?;
+            let config = load_config(
+                &config,
+                &shown_path(&config, cwd),
+                &project.root,
+                Layer::Project,
+            )?;
             warnings.extend(config.warnings);
             Some((project, manifest.value, config.value))
         }
@@ -270,7 +315,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let user = if same_file {
         Config::default()
     } else {
-        let user = load_config(&user_file, &shown_path(&user_file, cwd), &home)?;
+        let user = load_config(&user_file, &shown_path(&user_file, cwd), &home, Layer::User)?;
         warnings.extend(user.warnings);
         user.value
     };
@@ -409,10 +454,12 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .or(user.verbose)
             .unwrap_or(false),
         dependency_sources: BTreeMap::new(),
+        index: user.index.clone(),
         project: project.map(|(project, manifest, _)| ResolvedPackage {
             project,
             manifest,
             dependencies: Vec::new(),
+            recipe: None,
         }),
     };
     Ok(Loaded {

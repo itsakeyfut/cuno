@@ -12,7 +12,7 @@ mod read;
 mod rule;
 mod settings;
 
-pub use config::{Config, LocatedDir, Tool, load_config, parse_config, write_user_compiler};
+pub use config::{Config, Layer, LocatedDir, Tool, load_config, parse_config, write_user_compiler};
 pub use cuno_toolchain::flags::{
     BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem, Warnings,
 };
@@ -30,6 +30,6 @@ pub use project::{
 };
 pub use rule::{Piece, Placeholder, Rule, Template, joined};
 pub use settings::{
-    CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, ResolvedPackage, Settings, Term,
-    resolve, resolve_user,
+    CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, RecipeBuild, ResolvedPackage,
+    Settings, Term, resolve, resolve_user,
 };

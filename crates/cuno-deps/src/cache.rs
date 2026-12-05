@@ -30,6 +30,9 @@ pub enum Network {
 /// The source cache, and how to fill it.
 pub struct Cache<'a> {
     sources: PathBuf,
+    /// Where the pinned tools a recipe builds with are put
+    /// (`docs/en/specs/distribution.md`, "cuno home directory").
+    tools: PathBuf,
     network: Network,
     /// The environment `git` and `tar` run with.
     env: &'a Env,
@@ -150,6 +153,7 @@ impl<'a> Cache<'a> {
     ) -> Cache<'a> {
         Cache {
             sources: home.join("sources"),
+            tools: home.join("tools"),
             network,
             env,
             runner,
@@ -166,9 +170,10 @@ impl<'a> Cache<'a> {
     pub fn fetch_archive(
         &self,
         wanted: &Wanted<'_>,
-        recorded: Option<&Sha256Digest>,
+        expected: Option<Expected<'_>>,
         shell: &mut Shell,
     ) -> Result<Archived, ConfigError> {
+        let recorded = expected.as_ref().map(Expected::sha256);
         let Some(kind) = ArchiveKind::of(wanted.url) else {
             return Err(ConfigError {
                 message: format!("{} is not a .zip or .tar.gz archive", wanted.url),
@@ -217,21 +222,38 @@ impl<'a> Cache<'a> {
             help: None,
             quoted: Vec::new(),
         })?;
-        if let Some(recorded) = recorded
-            && *recorded != sha256
-        {
-            return Err(ConfigError {
-                message: format!(
-                    "{} no longer matches Cuno.lock (sha256 {recorded} expected, {sha256} found)",
-                    wanted.url
-                ),
-                location: None,
-                help: Some(format!(
-                    "run cuno update {} if the change is expected",
-                    wanted.name
-                )),
-                quoted: Vec::new(),
-            });
+        match &expected {
+            Some(Expected::Locked(recorded)) if **recorded != sha256 => {
+                return Err(ConfigError {
+                    message: format!(
+                        "{} no longer matches Cuno.lock (sha256 {recorded} expected, {sha256} found)",
+                        wanted.url
+                    ),
+                    location: None,
+                    help: Some(format!(
+                        "run cuno update {} if the change is expected",
+                        wanted.name
+                    )),
+                    quoted: Vec::new(),
+                });
+            }
+            // Nothing is extracted or built from it (`dependencies.md`, "The
+            // index and recipes").
+            Some(Expected::Recipe {
+                sha256: want,
+                version,
+            }) if **want != sha256 => {
+                return Err(ConfigError {
+                    message: format!(
+                        "the source of `{}` v{version} from {} does not match the recipe's sha256",
+                        wanted.name, wanted.url
+                    ),
+                    location: None,
+                    help: None,
+                    quoted: Vec::new(),
+                });
+            }
+            Some(Expected::Locked(_) | Expected::Recipe { .. }) | None => {}
         }
         let mut start = [0u8; 4];
         let read = std::fs::File::open(file.path())
@@ -629,6 +651,131 @@ impl CacheId<'_> {
 impl std::fmt::Display for CacheId<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// What a downloaded archive must be, and whose record says so.
+#[derive(Clone, Copy)]
+pub enum Expected<'e> {
+    /// The SHA-256 `Cuno.lock` records.
+    Locked(&'e Sha256Digest),
+    /// The SHA-256 a recipe gives for `version`.
+    Recipe {
+        /// The archive's SHA-256.
+        sha256: &'e Sha256Digest,
+        /// The version of the recipe it is the source of.
+        version: &'e str,
+    },
+}
+
+impl Expected<'_> {
+    /// The SHA-256 it must have.
+    fn sha256(&self) -> &Sha256Digest {
+        match self {
+            Expected::Locked(sha256) | Expected::Recipe { sha256, .. } => sha256,
+        }
+    }
+}
+
+/// A tool cuno fetches at a pinned version to build recipes with
+/// (`docs/en/specs/dependencies.md`, "Building").
+pub struct Pinned {
+    /// Its name, as shown.
+    pub name: &'static str,
+    /// Its version.
+    pub version: &'static str,
+    /// Its official archive.
+    pub url: &'static str,
+    /// The archive's SHA-256, as its maker publishes it.
+    pub sha256: &'static str,
+    /// The executable, `/`-separated, within the extracted archive.
+    pub exe: &'static str,
+}
+
+/// CMake, whose archive's SHA-256 Kitware publishes beside it.
+pub const CMAKE: Pinned = Pinned {
+    name: "CMake",
+    version: "4.5.1",
+    url: "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
+    sha256: "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
+    exe: "cmake-4.5.1-windows-x86_64/bin/cmake.exe",
+};
+
+/// Ninja, CMake's generator here.
+pub const NINJA: Pinned = Pinned {
+    name: "Ninja",
+    version: "1.13.2",
+    url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+    sha256: "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+    exe: "ninja.exe",
+};
+
+impl Cache<'_> {
+    /// Where `pinned` is kept, whether it is there yet or not.
+    fn tool_dir(&self, pinned: &Pinned) -> PathBuf {
+        (self.tools).join(format!(
+            "{}-{}",
+            pinned.name.to_ascii_lowercase(),
+            pinned.version
+        ))
+    }
+
+    /// The executable of `pinned` once it is kept, for a build that fetches
+    /// it before it runs; resolving does not fetch it, so a command that
+    /// builds nothing needs no tool (`docs/en/specs/dependencies.md`,
+    /// "Building").
+    pub fn tool_exe(&self, pinned: &Pinned) -> PathBuf {
+        cuno_core::paths::lexical(&self.tool_dir(pinned).join(pinned.exe))
+    }
+
+    /// The executable of `pinned`, fetched into the cuno home's `tools/`
+    /// the first time, checked by its SHA-256; one there is used as it is,
+    /// whatever is installed (`docs/en/specs/dependencies.md`, "Building").
+    pub fn tool(&self, pinned: &Pinned, shell: &mut Shell) -> Result<PathBuf, ConfigError> {
+        let sha256 = Sha256Digest::parse(pinned.sha256).expect("a pinned SHA-256 is one");
+        let dir = self.tool_dir(pinned);
+        let exe = self.tool_exe(pinned);
+        if holds(&dir, CacheId::Archive(&sha256))? {
+            return Ok(exe);
+        }
+        let what = format!("{} {}", pinned.name, pinned.version);
+        let failed = |why: String| ConfigError {
+            message: format!("could not fetch {what}: {why}"),
+            location: None,
+            help: Some("check that github.com can be reached, then build again".to_owned()),
+            quoted: Vec::new(),
+        };
+        if self.network == Network::Offline {
+            return Err(failed("the network may not be used".to_owned()));
+        }
+        let downloader = self
+            .downloader
+            .as_ref()
+            .map_err(|why| failed(why.clone()))?;
+        std::fs::create_dir_all(&self.tools).map_err(|e| unwritable(&self.tools, &e))?;
+        let file = tempfile_in(&self.tools)?;
+        shell.status("Fetching", &what);
+        downloader
+            .download(pinned.url, &file.path())
+            .map_err(|e| failed(e.to_string()))?;
+        let got = cuno_fetch::sha256(&file.path()).map_err(|e| failed(e.to_string()))?;
+        if got != sha256 {
+            return Err(failed(format!(
+                "{} has sha256 {got}, not the {sha256} cuno pins",
+                pinned.url
+            )));
+        }
+        let _only_us = exclusive(&dir)?;
+        if !holds(&dir, CacheId::Archive(&sha256))? {
+            let wanted = Wanted {
+                name: pinned.name,
+                url: pinned.url,
+            };
+            place(&dir, CacheId::Archive(&sha256), |tmp| {
+                self.extract(&wanted, &file.path(), tmp)
+            })?;
+        }
+        Ok(exe)
     }
 }
 

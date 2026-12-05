@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
-use cuno_manifest::{Lang, LibKind, OptLevel, Profile, ResolvedPackage};
+use cuno_manifest::{Lang, LibKind, OptLevel, Profile, RecipeBuild, ResolvedPackage};
 use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Mode, ToolContext};
+use cuno_toolchain::flags::{cmake_compiler, shared_library_files, static_library_file};
 use cuno_toolchain::prepare::Prepared;
 use cuno_toolchain::select::Selected;
 
@@ -222,9 +223,10 @@ fn include_dependency_generated(
 }
 
 /// Runs the dev rules that are not up to date, the package's and those of
-/// the dependencies allowed to run theirs, as a build would, printing what
-/// they print to `shell`: `cuno lint` analyses sources that may include
-/// what they make (`build.md`, "Custom rules", "Commands that run rules").
+/// the dependencies allowed to run theirs, and builds the recipes, as a
+/// build would, printing what they print to `shell`: `cuno lint` analyses
+/// sources that may include what they make (`build.md`, "Custom rules",
+/// "Commands that run rules"; `dependencies.md`, "Building").
 /// It refuses a dependency's rules that are not allowed and removes what
 /// no rule makes any more, as a build does; a rule that fails is
 /// [`BuildError::Failed`], naming its package, its output already printed.
@@ -252,7 +254,24 @@ pub fn run_rules(
     crate::rules::remove_orphans(&rules.gen_dir, &rules.steps, case)?;
     owners.push((steps.len(), package.manifest.package.name.clone()));
     steps.extend(rules.steps);
-    if steps.is_empty() {
+    // And the recipes, whose install writes headers a source includes
+    // (`dependencies.md`, "Building"), as the dev build builds them.
+    let mut graph = Graph { steps };
+    for dependency in package.dependencies_in_build_order() {
+        if let Some(recipe) = &dependency.recipe {
+            owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
+            plan_recipe(
+                tool,
+                Profile::Dev,
+                host,
+                dependency,
+                recipe,
+                &mut graph,
+                &mut Vec::new(),
+            );
+        }
+    }
+    if graph.steps.is_empty() {
         return Ok(());
     }
     // The rules write into the output directory, so it is marked cuno's as a
@@ -263,7 +282,6 @@ pub fn run_rules(
         &tool.include,
         host.name_case(),
     );
-    let graph = Graph { steps };
     let result = exec::execute(
         &graph,
         tool.env,
@@ -361,7 +379,8 @@ fn compile_commands(
             StepKind::Link { .. }
             | StepKind::Archive { .. }
             | StepKind::LinkShared { .. }
-            | StepKind::Rule { .. } => {
+            | StepKind::Rule { .. }
+            | StepKind::Recipe { .. } => {
                 continue;
             }
         };
@@ -682,18 +701,22 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         ranges,
     };
     let linking = !matches!(goal, Goal::Check { .. });
-    if linking {
-        for dependency in request.package.dependencies_in_build_order() {
-            owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
-            plan_dependency(
-                request,
-                dependency,
-                &mut graph,
-                &mut built,
-                shell.uses_color(),
-                &ran,
-            )?;
+    for dependency in request.package.dependencies_in_build_order() {
+        // A check compiles no dependency, as their headers are all it reads,
+        // except a recipe's: its headers are what its install writes, so a
+        // check builds it as a build would (`dependencies.md`, "Building").
+        if !linking && dependency.recipe.is_none() {
+            continue;
         }
+        owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
+        plan_dependency(
+            request,
+            dependency,
+            &mut graph,
+            &mut built,
+            shell.uses_color(),
+            &ran,
+        )?;
     }
     owners.push((graph.steps.len(), package.clone()));
     // Before any of the package's compiles, which wait for them all.
@@ -720,6 +743,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     graph.steps.extend(rule_steps);
     let mut rule_indices: Vec<usize> = (rules_start..graph.steps.len()).collect();
     rule_indices.extend(ran.waits_for(request.package));
+    rule_indices.extend(recipe_installs(request.package, &built));
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
     for products in products {
@@ -886,6 +910,18 @@ fn plan_dependency(
     color: bool,
     ran: &RanRules<'_, '_>,
 ) -> Result<(), BuildError> {
+    if let Some(recipe) = &dependency.recipe {
+        plan_recipe(
+            &request.toolchain,
+            request.profile,
+            request.host,
+            dependency,
+            recipe,
+            graph,
+            built,
+        );
+        return Ok(());
+    }
     let tool = &request.toolchain;
     let name = &dependency.manifest.package.name;
     let mut sources = sources::classify(
@@ -966,6 +1002,7 @@ fn plan_dependency(
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);
     let mut waits = ran.waits_for(dependency);
+    waits.extend(recipe_installs(dependency, built));
     waits.extend(own.map(|(_, steps)| steps).unwrap_or_default());
     make_compiles_wait(graph, offset, &waits);
     for (i, step) in graph.steps.iter().enumerate().skip(offset) {
@@ -975,13 +1012,221 @@ fn plan_dependency(
             StepKind::Compile { .. }
             | StepKind::Check { .. }
             | StepKind::Link { .. }
-            | StepKind::Rule { .. } => continue,
+            | StepKind::Rule { .. }
+            | StepKind::Recipe { .. } => continue,
         };
         built.push(BuiltLibrary {
             package: name.clone(),
             library: DependencyLibrary { file, cxx },
             step: i,
         });
+    }
+    Ok(())
+}
+
+/// Plans `dependency`, a library from a recipe, as CMake's configure and its
+/// build and install, with the package's compiler and runtime, optimized
+/// with debug information whatever the profile; what it installs is linked
+/// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
+/// The configure starts afresh whenever it runs, so a cache another
+/// compiler left is never reused.
+fn plan_recipe(
+    tool: &Toolchain<'_>,
+    profile: Profile,
+    host: HostOs,
+    dependency: &ResolvedPackage,
+    recipe: &RecipeBuild,
+    graph: &mut Graph,
+    built: &mut Vec<BuiltLibrary>,
+) {
+    let kind = tool.selected.kind;
+    let name = &dependency.manifest.package.name;
+    let shared = dependency
+        .manifest
+        .lib
+        .as_ref()
+        .is_some_and(|lib| lib.kind == LibKind::Shared);
+    // The runtime the package's compiles use: the root's, which the
+    // dependency was given when it was resolved.
+    let runtime = (dependency.manifest)
+        .build_settings(
+            crate::input::target_os(host),
+            cuno_manifest::CompilerName::from(kind),
+            profile,
+        )
+        .runtime;
+    let compiler = cmake_compiler(kind, &tool.selected.executable, runtime);
+    let build_dir = recipe.build_dir();
+    let install = recipe.install_dir();
+    let define = |key: &str, value: &dyn AsRef<std::ffi::OsStr>| {
+        let mut arg = OsString::from(format!("-D{key}="));
+        arg.push(value.as_ref());
+        arg
+    };
+    let mut args: Vec<OsString> = vec![
+        "--fresh".into(),
+        "--no-warn-unused-cli".into(),
+        "--log-level=WARNING".into(),
+        "-S".into(),
+        recipe.source.clone().into(),
+        "-B".into(),
+        build_dir.clone().into(),
+        "-G".into(),
+        "Ninja".into(),
+        define("CMAKE_MAKE_PROGRAM", &recipe.ninja),
+        define("CMAKE_C_COMPILER", &compiler.c),
+        define("CMAKE_CXX_COMPILER", &compiler.cxx),
+        define("CMAKE_BUILD_TYPE", &"RelWithDebInfo"),
+        define("CMAKE_MSVC_RUNTIME_LIBRARY", &compiler.msvc_runtime),
+        // Honoured whatever minimum version the library asks for.
+        define("CMAKE_POLICY_DEFAULT_CMP0091", &"NEW"),
+        define("CMAKE_INSTALL_PREFIX", &install),
+        // On the command line a step is judged by, so a new compiler at the
+        // same path builds the library again.
+        define("CUNO_COMPILER_VERSION", &tool.selected.version.to_string()),
+    ];
+    if let Some(target) = compiler.target {
+        args.push(define("CMAKE_C_COMPILER_TARGET", &target));
+        args.push(define("CMAKE_CXX_COMPILER_TARGET", &target));
+    }
+    if !compiler.link_flags.is_empty() {
+        for what in ["EXE", "SHARED", "MODULE"] {
+            args.push(define(
+                &format!("CMAKE_{what}_LINKER_FLAGS"),
+                &compiler.link_flags,
+            ));
+        }
+    }
+    // The recipe's own, which may not name what cuno sets above (`recipe`
+    // refuses them).
+    args.extend((recipe.options.iter()).map(|(key, value)| define(key, value)));
+    let step = |args: Vec<OsString>,
+                output: PathBuf,
+                after: Vec<usize>,
+                also: Vec<PathBuf>,
+                clean: Vec<PathBuf>| Step {
+        kind: StepKind::Recipe { also, clean },
+        program: recipe.cmake.clone(),
+        args,
+        output,
+        after,
+        echo: None,
+        headers: None,
+        reads: Vec::new(),
+        searched: Vec::new(),
+        looked_for: Vec::new(),
+        color: Vec::new(),
+        takes_color: false,
+        dependency: Vec::new(),
+    };
+    let configure = graph.steps.len();
+    // A configure starts from nothing: what an earlier version, compiler or
+    // option set built or installed is never taken for this one's.
+    graph.steps.push(step(
+        args,
+        build_dir.join("CMakeCache.txt"),
+        Vec::new(),
+        Vec::new(),
+        vec![build_dir.clone(), install.clone()],
+    ));
+    // What each name is installed as on this compiler, as cuno names its
+    // own libraries.
+    let file = |link: &str| {
+        let name = if shared {
+            shared_library_files(kind, link).import
+        } else {
+            static_library_file(kind, link)
+        };
+        install.join("lib").join(name)
+    };
+    // The recipe names at least one (`recipe` refuses none).
+    let mut libraries = recipe.links.iter().map(|l| file(l));
+    let first = libraries
+        .next()
+        .expect("a recipe links at least one library");
+    let also: Vec<PathBuf> = libraries.collect();
+    let install_step = graph.steps.len();
+    graph.steps.push(step(
+        vec![
+            "--build".into(),
+            build_dir.clone().into(),
+            "--target".into(),
+            "install".into(),
+        ],
+        first.clone(),
+        vec![configure],
+        also.clone(),
+        Vec::new(),
+    ));
+    for file in std::iter::once(first).chain(also) {
+        built.push(BuiltLibrary {
+            package: name.clone(),
+            // A DLL took in the C++ runtime it needs; a static library may
+            // hold C++, which only GCC's link has to be told.
+            library: DependencyLibrary { file, cxx: !shared },
+            step: install_step,
+        });
+    }
+}
+
+/// The steps that install the recipes `package` uses, directly or not: its
+/// compiles wait for them, as they include what they install.
+fn recipe_installs(package: &ResolvedPackage, built: &[BuiltLibrary]) -> Vec<usize> {
+    let recipes: Vec<String> = package
+        .dependencies_in_build_order()
+        .into_iter()
+        .filter(|d| d.recipe.is_some())
+        .map(|d| d.manifest.package.name.clone())
+        .collect();
+    let mut steps: Vec<usize> = built
+        .iter()
+        .filter(|b| recipes.contains(&b.package))
+        .map(|b| b.step)
+        .collect();
+    steps.dedup();
+    steps
+}
+
+/// Puts the DLLs every shared library from a recipe installed beside the
+/// executables of `layout`, as a shared dependency cuno built is
+/// (`docs/en/specs/dependencies.md`, "Building"); one there already with the
+/// same size and time is left alone.
+fn place_recipe_dlls(package: &ResolvedPackage, layout: &Layout) -> Result<(), BuildError> {
+    for dependency in package.dependencies_in_build_order() {
+        let Some(recipe) = &dependency.recipe else {
+            continue;
+        };
+        let bin = recipe.install_dir().join("bin");
+        let Ok(entries) = std::fs::read_dir(&bin) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let from = entry.path();
+            let is_dll = (from.extension()).is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+            if !is_dll {
+                continue;
+            }
+            let to = layout.beside_executables(&entry.file_name().to_string_lossy());
+            let same = |a: &Path, b: &Path| {
+                let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+                    return false;
+                };
+                a.len() == b.len() && a.modified().ok() == b.modified().ok()
+            };
+            if same(&from, &to) {
+                continue;
+            }
+            if let Some(dir) = to.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| BuildError::NotPlaced {
+                    file: dir.display().to_string(),
+                    reason: e.to_string(),
+                })?;
+            }
+            std::fs::copy(&from, &to).map_err(|e| BuildError::NotPlaced {
+                file: to.display().to_string(),
+                reason: e.to_string(),
+            })?;
+        }
     }
     Ok(())
 }
@@ -999,7 +1244,8 @@ fn make_links_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
             StepKind::Compile { .. }
             | StepKind::Check { .. }
             | StepKind::Archive { .. }
-            | StepKind::Rule { .. } => {}
+            | StepKind::Rule { .. }
+            | StepKind::Recipe { .. } => {}
         }
     }
 }
@@ -1017,7 +1263,8 @@ fn make_compiles_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
             StepKind::Link { .. }
             | StepKind::Archive { .. }
             | StepKind::LinkShared { .. }
-            | StepKind::Rule { .. } => {}
+            | StepKind::Rule { .. }
+            | StepKind::Recipe { .. } => {}
         }
     }
 }
@@ -1202,13 +1449,24 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
                 StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
                     true
                 }
-                StepKind::Compile { .. } | StepKind::Check { .. } | StepKind::Rule { .. } => false,
+                // CMake's failure reads "could not compile", as a recipe's
+                // build is its compile (`dependencies.md`, "Building").
+                StepKind::Compile { .. }
+                | StepKind::Check { .. }
+                | StepKind::Rule { .. }
+                | StepKind::Recipe { .. } => false,
             });
         return Err(BuildError::Failed {
             package: failed_package,
             link,
         });
     }
+    // Beside the executables of the profile, where `cuno test` puts them on
+    // `PATH` too, as a shared dependency cuno built is.
+    place_recipe_dlls(
+        request.package,
+        &Layout::new(target_dir, profile, root, host),
+    )?;
 
     let settings = manifest.profile_settings(profile);
     let optimized = match settings.opt_level {

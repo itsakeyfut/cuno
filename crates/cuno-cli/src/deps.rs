@@ -101,6 +101,9 @@ pub(crate) fn with_resolve_options<T>(
 ) -> T {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
     let curl = cuno_fetch::Curl::find(env).map(cuno_fetch::Curl::allowing_files);
+    // Built once for every profile, so beside them (`dependencies.md`,
+    // "Building").
+    let recipes_dir = settings.target_dir.as_path().join("recipes");
     let options = ResolveOptions {
         case: host.name_case(),
         os: cuno_build::target_os(host),
@@ -116,6 +119,8 @@ pub(crate) fn with_resolve_options<T>(
         lock: fetching.lock,
         forget,
         prefetched,
+        index: settings.index.as_deref(),
+        recipes_dir: &recipes_dir,
     };
     body(&options)
 }
@@ -505,6 +510,19 @@ pub(crate) fn fetch(
         host,
         cwd,
         shell,
+    )
+    .map_err(boxed)?;
+    // Everything a build would fetch, so it then needs no network
+    // (`commands.md`, "`cuno fetch`").
+    with_resolve_options(
+        &settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        |options| cuno_deps::fetch_tools(&resolved.root, options, shell),
     )
     .map_err(boxed)?;
     print_resolved(&resolved, false, shell);

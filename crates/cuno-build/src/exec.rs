@@ -223,6 +223,44 @@ pub fn execute(
     }
 }
 
+/// Variables CMake reads besides its own `CMAKE_*`, each of which would make
+/// a recipe build something other than `Cuno.toml` asks for: flags it
+/// starts from, another compiler, another install prefix.
+const CMAKE_READS: &[&str] = &[
+    "CC",
+    "CXX",
+    "CFLAGS",
+    "CXXFLAGS",
+    "CPPFLAGS",
+    "LDFLAGS",
+    "ASM",
+    "ASMFLAGS",
+    "RC",
+    "RCFLAGS",
+    "DESTDIR",
+    "PKG_CONFIG_PATH",
+    "VERBOSE",
+    "MAKEFLAGS",
+];
+
+/// `env` without what would change a recipe's CMake build: every `CMAKE_*`
+/// variable and [`CMAKE_READS`], the user's as the tool-option variables
+/// are for the compiler (`docs/en/specs/dependencies.md`, "Building").
+fn without_cmake_settings(env: &Env) -> Env {
+    let named: Vec<String> = env
+        .vars()
+        .filter_map(|(name, _)| name.to_str())
+        .filter(|name| name.to_ascii_uppercase().starts_with("CMAKE_"))
+        .map(str::to_owned)
+        .collect();
+    let names: Vec<&str> = named
+        .iter()
+        .map(String::as_str)
+        .chain(CMAKE_READS.iter().copied())
+        .collect();
+    env.without(&names)
+}
+
 /// Runs `step` and, with `records`, records it when it succeeds, as
 /// having read what it [`Step::reads`], the outputs of the steps it
 /// `waited` for, and every header its compiler named; with the files dated
@@ -310,6 +348,18 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             .chain(also.iter().map(PathBuf::as_path))
             .chain(step.headers.as_ref().map(|h| h.file()))
             .collect(),
+        StepKind::Recipe { also, clean } => {
+            for dir in clean {
+                if let Err(e) = std::fs::remove_dir_all(dir)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return failed(format!("could not remove {}: {e}", dir.display()));
+                }
+            }
+            std::iter::once(step.output.as_path())
+                .chain(also.iter().map(PathBuf::as_path))
+                .collect()
+        }
         StepKind::Check { .. } | StepKind::Compile { .. } | StepKind::Link { .. } => Vec::new(),
     };
     for stale in stale {
@@ -319,6 +369,19 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             return failed(format!("could not remove {}: {e}", stale.display()));
         }
     }
+    let cleaned;
+    let env = match step.kind {
+        StepKind::Recipe { .. } => {
+            cleaned = without_cmake_settings(env);
+            &cleaned
+        }
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Link { .. }
+        | StepKind::Archive { .. }
+        | StepKind::LinkShared { .. }
+        | StepKind::Rule { .. } => env,
+    };
     let output = spawner
         .run(step, env, cwd)
         .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
@@ -327,6 +390,33 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     match step.kind {
         // A check writes no object, only its header file; the stamp is the
         // output its record is judged by, as an object is for a compile.
+        // CMake's progress is noise once it worked, and kept it would be
+        // shown again on every build that does not run it; its failure is
+        // shown whole (`docs/en/specs/dependencies.md`, "Building").
+        StepKind::Recipe { ref also, .. } if output.success => {
+            // A library the recipe names that the install did not write is
+            // a recipe that does not match what CMake builds.
+            let missing = std::iter::once(&step.output)
+                .chain(also)
+                .find(|file| !file.is_file());
+            if let Some(missing) = missing {
+                let mut output = output;
+                output.success = false;
+                output.stderr.extend(
+                    format!(
+                        "CMake installed no {}, which the recipe's `links` names\n",
+                        missing.display()
+                    )
+                    .into_bytes(),
+                );
+                return output;
+            }
+            return Output {
+                success: true,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            };
+        }
         StepKind::Check { .. } if output.success => {
             if let Err(e) = std::fs::write(&step.output, b"") {
                 return failed(format!("could not write {}: {e}", step.output.display()));
@@ -385,7 +475,8 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
         | StepKind::LinkShared { .. }
-        | StepKind::Rule { .. } => {}
+        | StepKind::Rule { .. }
+        | StepKind::Recipe { .. } => {}
     }
     output
 }
@@ -399,7 +490,9 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
 fn is_an_input(kind: &StepKind) -> bool {
     match kind {
         StepKind::Rule { .. } => false,
-        StepKind::Compile { .. }
+        // The libraries it installs are what a link takes.
+        StepKind::Recipe { .. }
+        | StepKind::Compile { .. }
         | StepKind::Check { .. }
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
@@ -485,6 +578,32 @@ fn is_echo(line: &[u8], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recipe's CMake runs without every `CMAKE_*` variable, in any case,
+    /// and without each other variable CMake reads; the rest are kept.
+    ///
+    /// Mutation: keep `CMAKE_*`, compare its case, or drop any row of
+    /// `CMAKE_READS`; this test fails.
+    #[test]
+    fn a_recipe_build_runs_without_the_user_s_cmake_settings() {
+        use std::ffi::OsString;
+        let user: Vec<(OsString, OsString)> = ["CMAKE_GENERATOR", "cmake_toolchain_file"]
+            .iter()
+            .chain(CMAKE_READS)
+            .chain(&["PATH", "INCLUDE", "CMAKEX"])
+            .map(|name| (OsString::from(name), OsString::from("x")))
+            .collect();
+        let env = Env::from_pairs(user, cuno_core::NameCase::Insensitive);
+        let cleaned = without_cmake_settings(&env);
+        let left: Vec<String> = cleaned
+            .vars()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left.len(), 3, "{left:?}");
+        for kept in ["PATH", "INCLUDE", "CMAKEX"] {
+            assert!(cleaned.get(kept).is_some(), "{kept}: {left:?}");
+        }
+    }
 
     /// link.exe's line on the import library and `.exp` of a DLL it linked
     /// is not shown (told by both file names, whatever the language);

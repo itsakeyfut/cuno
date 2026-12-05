@@ -70,6 +70,21 @@ pub enum StepKind {
         /// dependency's rules").
         dir: PathBuf,
     },
+    /// Runs CMake for a library from a recipe (`docs/en/specs/dependencies.md`,
+    /// "Building"): its configure, whose output is the build's cache, or
+    /// its build and install, whose output is the first library it
+    /// installs. It runs without the variables that would change what CMake
+    /// builds, and what it prints is shown only when it fails.
+    Recipe {
+        /// The other libraries it installs; with its output, removed before
+        /// it runs, so one left from an earlier build never counts as this
+        /// one's.
+        also: Vec<PathBuf>,
+        /// Directories removed whole before it runs: the configure's build
+        /// and install directories, so nothing an earlier configuration
+        /// left, a header or a DLL, is used as this one's.
+        clean: Vec<PathBuf>,
+    },
 }
 
 impl StepKind {
@@ -79,7 +94,7 @@ impl StepKind {
     pub fn also_required(&self) -> &[PathBuf] {
         match self {
             StepKind::LinkShared { import, .. } => std::slice::from_ref(import),
-            StepKind::Rule { also, .. } => also,
+            StepKind::Rule { also, .. } | StepKind::Recipe { also, .. } => also,
             StepKind::Compile { .. }
             | StepKind::Check { .. }
             | StepKind::Link { .. }

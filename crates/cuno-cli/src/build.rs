@@ -99,8 +99,16 @@ pub fn build(
     refuse_target(args.target.as_deref())?;
     let profile = profile_named(args.release, args.profile.as_deref())?;
     let settings = in_project(settings, cwd)?;
-    let settings =
-        crate::with_dependencies(settings, args.fetching, env, host, cwd, shell).map_err(boxed)?;
+    let settings = crate::with_dependencies(
+        settings,
+        args.fetching,
+        crate::Tools::Fetch,
+        env,
+        host,
+        cwd,
+        shell,
+    )
+    .map_err(boxed)?;
     let package = settings
         .project
         .as_ref()

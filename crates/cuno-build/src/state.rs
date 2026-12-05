@@ -347,7 +347,9 @@ impl Records {
             }
             // A rule's program searches where it likes, which cuno does not
             // know; what it read is in its dependency file, if it writes one.
-            StepKind::Rule { .. } => return found,
+            // CMake's build likewise; what it installs is judged by its
+            // command and outputs.
+            StepKind::Rule { .. } | StepKind::Recipe { .. } => return found,
             StepKind::Compile { .. } | StepKind::Check { .. } => {}
         }
         // The compiler's own directories: `INCLUDE`, and where it is

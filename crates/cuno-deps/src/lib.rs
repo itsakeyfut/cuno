@@ -8,6 +8,7 @@ mod cache;
 mod git;
 mod id;
 mod lock;
+mod recipe;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -16,16 +17,20 @@ use std::sync::Arc;
 use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
-    ConfigError, ConfigWarning, Dependency, DependencySource, Location, MANIFEST, Manifest, Os,
-    Project, ResolvedPackage, load_manifest, shown_path,
+    ConfigError, ConfigWarning, Dependency, DependencySource, LibKind, Location, MANIFEST,
+    Manifest, Os, Project, RecipeBuild, ResolvedPackage, load_manifest, parse_manifest, shown_path,
 };
 use cuno_toolchain::Runner;
 
 pub use cache::Network;
+
+/// What `Cuno.lock` records as the index of a recipe dependency: cuno's
+/// recipe index, whichever copy of it was read.
+const CUNO_INDEX: &str = "cuno";
 pub use git::GIT_TIMEOUT;
 pub use lock::LOCKFILE;
 
-use cache::{Cache, Wanted};
+use cache::{CMAKE, Cache, Expected, NINJA, Wanted};
 pub use cuno_fetch::Sha256Digest;
 pub use id::CommitId;
 pub use lock::{Lock, LockedPackage, LockedSource};
@@ -73,6 +78,12 @@ pub struct ResolveOptions<'a> {
     /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
     /// to learn a package's name, so that it is not fetched twice.
     pub prefetched: &'a [(String, LockedSource)],
+    /// The recipe index `[index] path` names, if any
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    pub index: Option<&'a Path>,
+    /// Where a library from a recipe is built and installed, each in a
+    /// directory of its name: under the build's output directory.
+    pub recipes_dir: &'a Path,
 }
 
 /// Which records of `Cuno.lock` resolving does not use
@@ -158,13 +169,23 @@ pub fn identify(
                     _ => None,
                 })
             });
-            let archived = cache.fetch_archive(&wanted, recorded, shell)?;
+            let archived = cache.fetch_archive(&wanted, recorded.map(Expected::Locked), shell)?;
             let record = LockedSource::Url {
                 url: url.clone(),
                 sha256: archived.sha256,
                 path: None,
             };
             (archived.package, Some(record))
+        }
+        // `cuno add` gives a source; adding by name comes with the remote
+        // index (#491).
+        DependencySource::Index => {
+            return Err(ConfigError {
+                message: "adding a library from the recipe index is not available yet".to_owned(),
+                location: None,
+                help: Some("give --git, --url or --path".to_owned()),
+                quoted: Vec::new(),
+            });
         }
     };
     if !dir.join(MANIFEST).is_file() {
@@ -194,6 +215,32 @@ fn inside(path: Option<&str>) -> String {
     path.map(|p| format!(":{p}")).unwrap_or_default()
 }
 
+/// Fetches the CMake and Ninja a recipe builds with, at their pinned
+/// versions, when `root` uses a recipe, directly or not: a command that
+/// builds or `cuno fetch` calls it once the graph is resolved, so a command
+/// that only reads the graph fetches no tool (`docs/en/specs/dependencies.md`,
+/// "Building").
+pub fn fetch_tools(
+    root: &ResolvedPackage,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<(), ConfigError> {
+    let uses_recipe = (root.dependencies_in_build_order().iter()).any(|d| d.recipe.is_some());
+    if !uses_recipe {
+        return Ok(());
+    }
+    let cache = Cache::new(
+        options.home,
+        options.network,
+        options.env,
+        options.runner,
+        options.downloader.clone(),
+    );
+    cache.tool(&CMAKE, shell)?;
+    cache.tool(&NINJA, shell)?;
+    Ok(())
+}
+
 /// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
 /// commit>`, `url <URL>` or `path <path>`, a fetched source followed by
 /// `:<path>` for a package inside it (`docs/en/specs/commands.md`,
@@ -208,6 +255,7 @@ pub fn shown_source(source: &LockedSource) -> String {
             format!("git {url}#{}{}", commit.short(), inside(path.as_deref()))
         }
         LockedSource::Url { url, path, .. } => format!("url {url}{}", inside(path.as_deref())),
+        LockedSource::Index { .. } => "index".to_owned(),
     }
 }
 
@@ -355,7 +403,10 @@ fn shown_revision(package: &LockedPackage) -> String {
     match &package.source {
         LockedSource::Git { commit, .. } => commit.short().to_owned(),
         LockedSource::Url { sha256, .. } => sha256.short().to_owned(),
-        LockedSource::Root | LockedSource::Path(_) => format!("v{}", package.version),
+        // A recipe's version is what names the build, not its archive.
+        LockedSource::Root | LockedSource::Path(_) | LockedSource::Index { .. } => {
+            format!("v{}", package.version)
+        }
     }
 }
 
@@ -450,6 +501,7 @@ impl Resolver<'_> {
                     DependencySource::Git { url, .. } | DependencySource::Url { url } => {
                         url.clone()
                     }
+                    DependencySource::Index => "the recipe index".to_owned(),
                 },
             };
             if *name == self.root_name {
@@ -497,19 +549,34 @@ impl Resolver<'_> {
                     (DependencySource::Url { url }, DependencySource::Url { url: other_url }) => {
                         url == other_url
                     }
+                    // One index, so one recipe; the versions are checked
+                    // below.
+                    (DependencySource::Index, DependencySource::Index) => true,
                     // Listed, so a new kind of source has to say what it is
                     // the same as.
                     (
                         DependencySource::Path(_),
-                        DependencySource::Git { .. } | DependencySource::Url { .. },
+                        DependencySource::Git { .. }
+                        | DependencySource::Url { .. }
+                        | DependencySource::Index,
                     )
                     | (
                         DependencySource::Git { .. },
-                        DependencySource::Path(_) | DependencySource::Url { .. },
+                        DependencySource::Path(_)
+                        | DependencySource::Url { .. }
+                        | DependencySource::Index,
                     )
                     | (
                         DependencySource::Url { .. },
-                        DependencySource::Path(_) | DependencySource::Git { .. },
+                        DependencySource::Path(_)
+                        | DependencySource::Git { .. }
+                        | DependencySource::Index,
+                    )
+                    | (
+                        DependencySource::Index,
+                        DependencySource::Path(_)
+                        | DependencySource::Git { .. }
+                        | DependencySource::Url { .. },
                     ) => false,
                 };
                 if !same {
@@ -538,13 +605,6 @@ impl Resolver<'_> {
                 // no record to forget.
                 Forget::Below(below) => self.below.contains(name.as_str()) || chain.contains(below),
             };
-            let (dir, own_origin) = self.locate(&entry, origin, forgotten, shell)?;
-            if self.same_place(&dir, &self.root_dir) {
-                return Err(entry.error(
-                    format!("points at {}, the package being built", entry.shown),
-                    "a package cannot depend on itself",
-                ));
-            }
             // Names that become one macro or one directory on Windows
             // cannot meet in one build (`dependencies.md`, "Resolution"):
             // against every package found so far, and those on the way here,
@@ -562,30 +622,42 @@ impl Resolver<'_> {
                     "rename one of the packages",
                 ));
             }
-            if !dir.join(MANIFEST).is_file() {
-                return Err(entry.error(
-                    format!("points at {}, which has no {MANIFEST}", entry.shown),
-                    "point it at the directory of a package",
-                ));
-            }
-            let manifest = load_manifest(&Project { root: dir.clone() }, self.options.cwd)?.value;
-            if manifest.package.name != *name {
-                return Err(entry.error(
-                    format!(
-                        "points at {}, whose package is `{}`",
-                        entry.shown, manifest.package.name
-                    ),
-                    format!("name it `{}` in [dependencies]", manifest.package.name),
-                ));
-            }
-            if manifest.lib.is_none() {
-                return Err(entry.error(
-                    format!("points at {}, which has no [lib]", entry.shown),
-                    "a dependency must be a library package",
-                ));
-            }
-            let manifest = self.as_dependency(manifest);
-            let mut resolved = ResolvedPackage::new(dir, manifest);
+            let (mut resolved, own_origin) = if let DependencySource::Index = dependency.source {
+                self.recipe_package(&entry, forgotten, shell)?
+            } else {
+                let (dir, own_origin) = self.locate(&entry, origin, forgotten, shell)?;
+                if self.same_place(&dir, &self.root_dir) {
+                    return Err(entry.error(
+                        format!("points at {}, the package being built", entry.shown),
+                        "a package cannot depend on itself",
+                    ));
+                }
+                if !dir.join(MANIFEST).is_file() {
+                    return Err(entry.error(
+                        format!("points at {}, which has no {MANIFEST}", entry.shown),
+                        "point it at the directory of a package",
+                    ));
+                }
+                let manifest =
+                    load_manifest(&Project { root: dir.clone() }, self.options.cwd)?.value;
+                if manifest.package.name != *name {
+                    return Err(entry.error(
+                        format!(
+                            "points at {}, whose package is `{}`",
+                            entry.shown, manifest.package.name
+                        ),
+                        format!("name it `{}` in [dependencies]", manifest.package.name),
+                    ));
+                }
+                if manifest.lib.is_none() {
+                    return Err(entry.error(
+                        format!("points at {}, which has no [lib]", entry.shown),
+                        "a dependency must be a library package",
+                    ));
+                }
+                let manifest = self.as_dependency(manifest);
+                (ResolvedPackage::new(dir, manifest), own_origin)
+            };
             chain.push(name.clone());
             resolved.dependencies = self.dependencies_of(&resolved, &own_origin, chain, shell)?;
             chain.pop();
@@ -642,7 +714,9 @@ impl Resolver<'_> {
                 };
                 let url = match &origin.source {
                     LockedSource::Git { url, .. } | LockedSource::Url { url, .. } => url,
-                    LockedSource::Root | LockedSource::Path(_) => {
+                    // A recipe's library has no dependencies, so nothing is
+                    // a path inside its source.
+                    LockedSource::Root | LockedSource::Path(_) | LockedSource::Index { .. } => {
                         unreachable!("only a fetched source has a fetched directory")
                     }
                 };
@@ -677,7 +751,9 @@ impl Resolver<'_> {
                         sha256: sha256.clone(),
                         path: path_in,
                     },
-                    LockedSource::Root | LockedSource::Path(_) => {
+                    // A recipe's library has no dependencies, so nothing is
+                    // a path inside its source.
+                    LockedSource::Root | LockedSource::Path(_) | LockedSource::Index { .. } => {
                         unreachable!("only a fetched source has a fetched directory")
                     }
                 };
@@ -687,6 +763,8 @@ impl Resolver<'_> {
                 };
                 Ok((path.clone(), origin))
             }
+            // Resolved by `recipe_package`, not located.
+            DependencySource::Index => unreachable!("a recipe is not located"),
             DependencySource::Url { url } => {
                 let wanted = Wanted {
                     name: entry.name,
@@ -708,7 +786,9 @@ impl Resolver<'_> {
                         entry.name
                     )));
                 }
-                let archived = self.cache.fetch_archive(&wanted, recorded, shell)?;
+                let archived =
+                    self.cache
+                        .fetch_archive(&wanted, recorded.map(Expected::Locked), shell)?;
                 let origin = Origin {
                     source: LockedSource::Url {
                         url: url.clone(),
@@ -786,6 +866,127 @@ impl Resolver<'_> {
 
     /// A dependency's `manifest` as its build uses it, with its warnings
     /// kept (`Manifest::as_dependency_of`).
+    /// The library `entry` names by version alone, from its recipe in the
+    /// index: the version chosen, its source fetched and checked against the
+    /// recipe, and CMake and Ninja at their pinned versions
+    /// (`docs/en/specs/dependencies.md`, "Stage 2: using existing libraries
+    /// through recipes"). Its package holds only its name, version and
+    /// `[lib]`, its public headers being what CMake installs.
+    fn recipe_package(
+        &mut self,
+        entry: &Entry<'_>,
+        forgotten: bool,
+        shell: &mut Shell,
+    ) -> Result<(ResolvedPackage, Origin), ConfigError> {
+        let name = entry.name;
+        let at = Some(&entry.dependency.location);
+        let Some(index) = self.options.index else {
+            return Err(ConfigError {
+                message: format!("`{name}` needs a recipe index, and none is set"),
+                location: at.cloned(),
+                help: Some(format!(
+                    "set [index] path in {}",
+                    shown_path(&self.options.home.join("config.toml"), self.options.cwd).display()
+                )),
+                quoted: Vec::new(),
+            });
+        };
+        let plain = |message: String| ConfigError {
+            message,
+            location: at.cloned(),
+            help: None,
+            quoted: Vec::new(),
+        };
+        // Before the name becomes a path in the index.
+        if !cuno_manifest::valid_package_name(name) {
+            return Err(plain(format!(
+                "the recipe index has no recipe for `{name}`, which is not a package name"
+            )));
+        }
+        let recipe = recipe::read(index, name)
+            .map_err(plain)?
+            .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
+        if recipe.name != name {
+            return Err(plain(format!(
+                "the recipe index's recipe for `{name}` names `{}`",
+                recipe.name
+            )));
+        }
+        let requirement = (entry.dependency.version.clone())
+            .expect("a dependency on the index is written with its version");
+        let record = self.record(name, forgotten).cloned();
+        let locked_version = (record.as_ref())
+            .filter(|r| matches!(r, LockedSource::Index { .. }))
+            .and_then(|_| self.old.and_then(|lock| lock.get(name)))
+            .map(|p| p.version.clone());
+        let chosen = recipe
+            .choose(&requirement, locked_version.as_deref())
+            .ok_or_else(|| {
+                plain(format!(
+                    "the recipe index has no version of `{name}` matching {requirement}"
+                ))
+            })?;
+        let version = chosen.version.to_string();
+        let recorded_here = matches!(
+            &record,
+            Some(LockedSource::Index { sha256, .. }) if *sha256 == chosen.sha256
+        ) && locked_version.as_deref() == Some(version.as_str());
+        if !recorded_here && self.options.lock == LockMode::Locked {
+            return Err(needs_update(&format!(
+                "`{name}` is not recorded as written"
+            )));
+        }
+        let wanted = Wanted {
+            name,
+            url: &chosen.url,
+        };
+        let archived = self.cache.fetch_archive(
+            &wanted,
+            Some(Expected::Recipe {
+                sha256: &chosen.sha256,
+                version: &version,
+            }),
+            shell,
+        )?;
+        // Fetched by a command that builds, not here.
+        let cmake = self.cache.tool_exe(&CMAKE);
+        let ninja = self.cache.tool_exe(&NINJA);
+        let kind = match recipe.kind {
+            LibKind::Static => "static",
+            LibKind::Shared => "shared",
+            LibKind::HeaderOnly => unreachable!("a recipe builds a library"),
+        };
+        let text = format!(
+            "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"{kind}\"\n"
+        );
+        let root = archived.package.clone();
+        let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
+        let build = RecipeBuild {
+            source: root.clone(),
+            dir: self.options.recipes_dir.join(name),
+            options: recipe.options_for(chosen),
+            links: recipe.links.clone(),
+            cmake,
+            ninja,
+        };
+        if let Some(lib) = &mut manifest.lib {
+            lib.public_headers = vec![build.install_dir().join("include")];
+        }
+        let manifest = self.as_dependency(manifest);
+        let mut resolved = ResolvedPackage::new(root, manifest);
+        resolved.recipe = Some(build);
+        let origin = Origin {
+            source: LockedSource::Index {
+                // Not where the index is, which is the machine's
+                // (`dependencies.md`, "`Cuno.lock`").
+                index: CUNO_INDEX.to_owned(),
+                sha256: archived.sha256,
+            },
+            fetched: Some(archived.root),
+        };
+        Ok((resolved, origin))
+    }
+
     fn as_dependency(&mut self, manifest: Manifest) -> Manifest {
         let (manifest, warnings) = manifest.as_dependency_of(&self.root_manifest, self.options.os);
         self.warnings.extend(warnings.into_iter().map(warning));
@@ -840,7 +1041,8 @@ impl Entry<'_> {
 /// server; loosening them later is compatible, tightening is not.
 fn names_local_source(source: &DependencySource) -> bool {
     match source {
-        DependencySource::Path(_) => false,
+        // The index is the user's own, set in their config.
+        DependencySource::Path(_) | DependencySource::Index => false,
         DependencySource::Url { url } => url.to_ascii_lowercase().starts_with("file:"),
         DependencySource::Git { url, .. } => {
             let lower = url.to_ascii_lowercase();
@@ -864,6 +1066,7 @@ fn written(source: &DependencySource, cwd: &Path) -> String {
     match source {
         DependencySource::Path(path) => format!("path {}", shown_dir(path, cwd)),
         DependencySource::Url { url } => format!("url {url}"),
+        DependencySource::Index => "the recipe index".to_owned(),
         DependencySource::Git { url, reference } => match reference.written() {
             Some((key, value)) => format!("git {url} ({key} `{value}`)"),
             None => format!("git {url}"),
@@ -1035,6 +1238,8 @@ mod tests {
             lock,
             forget: Forget::Nothing,
             prefetched: &[],
+            index: None,
+            recipes_dir: &dir.join("recipes"),
         };
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);

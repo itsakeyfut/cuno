@@ -28,6 +28,10 @@ macro_rules! target {
 /// The switch that names the target to an LLVM driver or tool.
 pub const TARGET_SWITCH: &str = concat!("--target=", target!());
 
+/// The target triple itself, as a tool that takes it apart from the switch
+/// (CMake's `CMAKE_<LANG>_COMPILER_TARGET`) is told it.
+pub const TARGET: &str = target!();
+
 /// What one compile of the build is made from.
 #[derive(Clone, Copy, Debug)]
 pub struct CompileInput<'a> {

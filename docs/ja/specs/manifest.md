@@ -452,6 +452,9 @@ ndk = "C:/Android/ndk/27.0"
 color = "auto"                 # 色付け（auto / always / never）
 verbose = false                # 詳しく表示するか（true / false）
 
+[index]                        # レシピインデックス（ユーザー単位の config のみ）
+path = "D:/recipes"            # 手元のディレクトリをインデックスとして使う
+
 [alias]                        # コマンドの別名
 b = "build"
 rr = "run --release"
@@ -501,6 +504,16 @@ rr = "run --release"
 
 - `true`: 常に `-v` 付きと同じ表示にする。ただし `-q` を指定したときは `-q` に従う（[commands.md](commands.md#全コマンドで使えるもの)）。
 - `false`: 通常の表示。既定値。
+
+#### `[index]`
+
+| 項目 | 既定値 | 説明 |
+|---|---|---|
+| `path` | なし | 手元のディレクトリをレシピインデックスとして使う（[dependencies.md](dependencies.md#段階-2-レシピで既存ライブラリを使う)） |
+
+- ユーザー単位の config だけに書ける。プロジェクト単位の `.cuno/config.toml` に書くと、知らないキーと同じく警告して無視する。
+  - 理由: レシピを作る人がマシンで確かめるための設定で、プロジェクトの中に置くと、そのプロジェクトをビルドする人ごとに使うレシピが変わる。
+- 相対パスは管理ディレクトリから解決する（ほかのユーザー単位の設定と同じ）。
 
 #### `[alias]`
 
