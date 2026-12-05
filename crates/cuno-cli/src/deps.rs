@@ -314,7 +314,13 @@ pub(crate) fn add(
             // A repository written where the name goes is not shown if it
             // holds credentials (`docs/en/specs/dependencies.md`, "Writing
             // `[dependencies]`").
-            let refusal = cuno_manifest::dependency_value_refusal(DependencyKey::Git, &name);
+            // Only what could be a repository: a name and its condition
+            // hold no `:` or `/`, and `@` alone is how a condition is
+            // written, not a user.
+            let repository = name.contains([':', '/', '\\']);
+            let refusal = repository
+                .then(|| cuno_manifest::dependency_value_refusal(DependencyKey::Git, &name))
+                .flatten();
             if let Some(refusal @ cuno_manifest::DependencyRefusal::Credentials) = refusal {
                 return Err(boxed(ConfigError {
                     message: format!("the name given {}", refusal.said_of(&name)),
@@ -427,10 +433,12 @@ fn add_from_index(
     if !cuno_manifest::valid_package_name(name) {
         return Err(refused(format!("`{name}` is not a package name")));
     }
+    // The condition is not shown: it may be anything pasted after `@`, a
+    // URL with credentials included.
     let requirement = match condition {
         Some(text) => Some(cuno_manifest::version_requirement(text).map_err(|e| {
             refused(format!(
-                "`{given}` is not a version requirement after `@`: {e}"
+                "the condition after `{name}@` is not a version requirement: {e}"
             ))
         })?),
         None => None,

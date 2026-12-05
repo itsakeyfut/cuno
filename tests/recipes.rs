@@ -964,8 +964,37 @@ fn a_library_is_added_from_the_index_by_name() {
         "0".repeat(64)
     );
     recipe(&p, "bad", "shared", "", &wrong);
+    // Only a pre-release.
+    recipe(
+        &p,
+        "pre",
+        "shared",
+        "",
+        &format!(
+            "\n[[version]]\nversion = \"1.0.0-rc.1\"\nurl = \"file:///x.tar.gz\"\nsha256 = \"{}\"\n",
+            "0".repeat(64)
+        ),
+    );
     let (before, lock_before) = (manifest(&p), locked(&p));
     for (args, code, says) in [
+        // What follows `@` may be a URL with credentials: never shown.
+        (
+            &["add", "mini@https://u:secret@h/x"][..],
+            3,
+            "error: the condition after `mini@` is not a version requirement",
+        ),
+        // `@` is a condition's mark, not a user.
+        (&["add", "@1"][..], 3, "error: `` is not a package name"),
+        (
+            &["add", "../x"][..],
+            3,
+            "error: `../x` is not a package name",
+        ),
+        (
+            &["add", "pre"][..],
+            3,
+            "error: the recipe index has only pre-releases of `pre`",
+        ),
         (
             &["add", "bad"][..],
             3,
@@ -990,6 +1019,12 @@ fn a_library_is_added_from_the_index_by_name() {
         let run = cuno(&p, args, None);
         assert_eq!(run.code, Some(code), "{args:?}: {}", run.stderr);
         assert!(run.stderr.contains(says), "{args:?}: {}", run.stderr);
+        assert!(!run.stderr.contains("secret"), "{args:?}: {}", run.stderr);
+        assert!(
+            !run.stderr.contains("credentials"),
+            "{args:?}: {}",
+            run.stderr
+        );
         assert_eq!(manifest(&p), before, "{args:?}");
         assert_eq!(locked(&p), lock_before, "{args:?}");
     }
@@ -1008,5 +1043,17 @@ fn a_library_is_added_from_the_index_by_name() {
     assert_eq!(
         manifest(&p),
         format!("{APP}\n[dependencies]\nmini = {{ version = \"1.1.0\" }} # mine\n")
+    );
+    // One written as a string keeps its comments and spacing; only the
+    // value changes.
+    let p = p.file(
+        "app/Cuno.toml",
+        &format!("{APP}\n[dependencies]\n# lead\nmini   =   \"=1.0.0\"   # trailing\n"),
+    );
+    let add = cuno(&p, &["add", "mini@1"], None);
+    assert_eq!(add.code, Some(0), "{}", add.stderr);
+    assert_eq!(
+        manifest(&p),
+        format!("{APP}\n[dependencies]\n# lead\nmini   =   \"1\"   # trailing\n")
     );
 }

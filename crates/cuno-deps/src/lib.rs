@@ -232,16 +232,30 @@ pub fn index_version(
         help: None,
         quoted: Vec::new(),
     };
+    // Before the name becomes a path in the index.
+    if !cuno_manifest::valid_package_name(name) {
+        return Err(plain(format!("`{name}` is not a package name")));
+    }
     let recipe = recipe::read(options.index, name)
         .map_err(plain)?
         .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
+    if requirement.is_none() && recipe.versions.is_empty() {
+        return Err(plain(format!(
+            "the recipe index has no version of `{name}`"
+        )));
+    }
     let any = semver::VersionReq::STAR;
-    let wanted = requirement.unwrap_or(&any);
-    let chosen = recipe.choose(wanted, None).ok_or_else(|| {
-        plain(format!(
-            "the recipe index has no version of `{name}` matching {wanted}"
-        ))
-    })?;
+    let chosen = recipe
+        .choose(requirement.unwrap_or(&any), None)
+        .ok_or_else(|| {
+            plain(match requirement {
+                Some(wanted) => {
+                    format!("the recipe index has no version of `{name}` matching {wanted}")
+                }
+                // A pre-release is taken only when a condition names it.
+                None => format!("the recipe index has only pre-releases of `{name}`"),
+            })
+        })?;
     Ok(chosen.version.to_string())
 }
 
