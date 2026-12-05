@@ -335,6 +335,14 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `[[version]]` のないレシピ（Vulkan のように、ソースからビルドできないもの）は、`system = true` でしか使えない。書かなければエラー（終了コード 3）。``error: `<名前>` cannot be built from source`` と `help: write <名前> = { version = "<条件>", system = true }`。
   - 理由: `Cuno.toml` を読めば、マシンに入っているものに頼っていると分かるように。
   - `cuno add <名前>` は、このレシピでは、インストール済みの版で `<名前> = { version = "<版>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
+- `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
+- 環境変数の値が相対パスなら、cuno を実行したディレクトリからのものとして読む。
+- インストール先に `include` か `lib` のディレクトリがなければエラー（終了コード 3）。``error: the installed `<名前>` at <パス> has no <ディレクトリ>`` と `help: set <環境変数> to where <名前> is installed`。
+- 版は、数字だけの 3 つ以上の部分（`.` で区切る）から読む。`v1.4.341`、`1.4`、`1.2.3-rc1` などからは読めない。
+- `system = true` の依存には `features` を書けない（エラー、終了コード 3）。インストール済みのものは、そのビルドの設定を選べないため。
+- グラフの中で、同じライブラリをインストール済みで使う依存と、レシピからビルドする依存があればエラー（終了コード 3）。``error: two different `<名前>` are needed: <依存> needs the installed one, <依存> needs it built from its recipe``（順は先に見つけたものから）と `help: write system = true in both, or in neither`。
+  - 理由: ライブラリは 1 つ（上の「バージョン」）。どちらかに黙って揃えると、先に見つけた依存によって結果が変わる。
+- インストール済みのものは、それを使うすべての依存の `version` の条件を満たさなければならない。満たさない依存があれば、その依存の位置で、上の ``error: the installed `<名前>` at <パス> is <版>, which does not meet <条件>``。
 
 ## バイナリキャッシュ
 

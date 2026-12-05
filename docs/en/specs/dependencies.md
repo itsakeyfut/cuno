@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 1fe473566e6bc32a6561021ff89109dba4b4a4a8 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob a091cb4dccc880696dc3de098975cf6ddcc490d1 -->
 
 # Dependency Management
 
@@ -337,6 +337,14 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - A recipe without `[[version]]` (one that cannot be built from source, as Vulkan cannot) can be used only with `system = true`. Without it, it is an error (exit code 3). ``error: `<name>` cannot be built from source`` and `help: write <name> = { version = "<condition>", system = true }`.
   - Rationale: so that reading `Cuno.toml` shows it relies on what is installed on the machine.
   - For such a recipe, `cuno add <name>` writes `<name> = { version = "<version>", system = true }` with the installed version. If it is not installed, the error is the one for `system = true` above.
+- `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
+- When the variable's value is a relative path, it is read from the directory cuno was run in.
+- If the installation has no `include` or `lib` directory, it is an error (exit code 3). ``error: the installed `<name>` at <path> has no <directory>`` and `help: set <variable> to where <name> is installed`.
+- The version is read from three or more parts (separated by `.`) of digits only. It cannot be read from `v1.4.341`, `1.4`, `1.2.3-rc1` and the like.
+- `features` may not be written on a `system = true` dependency (an error, exit code 3), since the build settings of an installed library cannot be chosen.
+- When the graph has a dependency using a library as installed and another building it from its recipe, it is an error (exit code 3). ``error: two different `<name>` are needed: <dependency> needs the installed one, <dependency> needs it built from its recipe`` (in the order they were found) and `help: write system = true in both, or in neither`.
+  - Rationale: there is one library ("Versions" above). Quietly making either match would let the result depend on which dependency was found first.
+- The installed library has to meet the `version` requirement of every dependency using it. For one it does not meet, the error is the one above, ``error: the installed `<name>` at <path> is <version>, which does not meet <condition>``, at that dependency.
 
 ## Binary cache
 
