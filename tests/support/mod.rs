@@ -257,6 +257,13 @@ pub fn assert_compiled_with(root: &Path, compiler: compilers::Compiler, at: &str
 macro_rules! per_compiler {
     ($(#[$doc:meta])* $test:ident = $check:expr,
      [$($fn_name:ident = $compiler:ident),+ $(,)?]) => {
+        $crate::support::per_compiler! {
+            $(#[$doc])* $test = $check, attrs = {}, [$($fn_name = $compiler),+]
+        }
+    };
+    // `attrs` go on every compiler's test: `{ #[ignore = "why"] }`.
+    ($(#[$doc:meta])* $test:ident = $check:expr, attrs = $attrs:tt,
+     [$($fn_name:ident = $compiler:ident),+ $(,)?]) => {
         $(#[$doc])*
         mod $test {
             // The file's items, `COMPILERS` and the check among them; a check
@@ -278,6 +285,7 @@ macro_rules! per_compiler {
             }
 
             $(
+                $crate::support::with_attrs! { $attrs
                 #[test]
                 fn $fn_name() {
                     let compiler = $crate::support::compilers::Compiler::$compiler;
@@ -288,6 +296,7 @@ macro_rules! per_compiler {
                         "the test is named for another compiler than it runs"
                     );
                     ($check)(name, compiler);
+                }
                 }
             )+
 
@@ -300,6 +309,17 @@ macro_rules! per_compiler {
         }
     };
 }
+/// `item` with the attributes in braces before it: what lets
+/// [`per_compiler!`] put one set of attributes on each test it repeats.
+#[allow(unused_macros)]
+macro_rules! with_attrs {
+    ({ $(#[$attr:meta])* } $($item:tt)*) => {
+        $(#[$attr])* $($item)*
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use with_attrs;
+
 // The path `support::per_compiler!` the test files call it by; unused, as
 // the macro is, in the binaries that split nothing.
 #[allow(unused_imports)]

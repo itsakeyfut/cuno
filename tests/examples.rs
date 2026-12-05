@@ -400,8 +400,12 @@ fn fmt_lint_settings_take_effect() {
 
 /// One test per example and compiler, so the harness runs them in
 /// parallel; [`every_example_has_a_test`] holds this list to `examples/`.
+///
+/// An entry with `ignore "<why>"` is checked the same way, by its tests
+/// ignored for that reason: `cargo test` lists them so, and
+/// `cargo test --test examples <test> -- --ignored` runs them.
 macro_rules! examples {
-    ($($test:ident = $dir:literal),+ $(,)?) => {
+    ($($test:ident = $dir:literal $(ignore $why:literal)?),+ $(,)?) => {
         /// The example directories with tests of their own.
         const TESTED: &[&str] = &[$($dir),+];
         $(
@@ -420,6 +424,7 @@ macro_rules! examples {
                     name,
                     compiler,
                 ),
+                attrs = { $(#[ignore = $why])? },
                 [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
             }
         )+
@@ -431,6 +436,8 @@ examples! {
     c_hello = "c/hello",
     c_multi_file = "c/multi-file",
     c_system_library = "c/system-library",
+    // Fetches and builds SDL3: run by hand with --ignored.
+    c_sdl3 = "c/sdl3" ignore "fetches and builds SDL3, minutes per compiler; run with --ignored",
     c_testing = "c/testing",
     cpp_bin_path = "cpp/bin-path",
     cpp_c_in_cpp = "cpp/c-in-cpp",
@@ -440,6 +447,8 @@ examples! {
     cpp_hello = "cpp/hello",
     cpp_include_dirs = "cpp/include-dirs",
     cpp_layered_settings = "cpp/layered-settings",
+    // Fetches and builds SDL3: run by hand with --ignored.
+    cpp_sdl3 = "cpp/sdl3" ignore "fetches and builds SDL3, minutes per compiler; run with --ignored",
     cpp_libraries = "cpp/libraries",
     cpp_multi_file = "cpp/multi-file",
     cpp_per_compiler_flags = "cpp/per-compiler-flags",
