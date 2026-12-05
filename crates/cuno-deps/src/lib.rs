@@ -346,12 +346,14 @@ pub fn resolve(
         };
         let dependencies = match resolver.dependencies_of(&root, &root_origin, &mut chain, shell) {
             Ok(dependencies) => dependencies,
-            Err(_) if let Some((name, version)) = resolver.restart.take() => {
-                pins.insert(name, version);
-                seen = resolver.seen;
-                continue;
-            }
-            Err(e) => return Err(e),
+            Err(e) => match resolver.restart.take() {
+                Some((name, version)) => {
+                    pins.insert(name, version);
+                    seen = resolver.seen;
+                    continue;
+                }
+                None => return Err(e),
+            },
         };
         if resolver.deciding {
             deciding = false;
