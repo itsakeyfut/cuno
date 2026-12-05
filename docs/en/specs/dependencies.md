@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob c918c3dee993afe0541ed7cac2fdbc2cd5167c7d -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 693918124a5bd80bbf940ed90540f379eff131f0 -->
 
 # Dependency Management
 
@@ -204,6 +204,9 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - The public header directories of its dependencies (dependencies of dependencies included) are added to the include path, after `src/` and its own public headers, and before the bundled headers. A dependency's `src/` is not added.
     - The public header directories of a library from the recipe index (built from its recipe or installed) are added as system headers ([build.md](build.md#settings-and-flags)). The user's warning settings, `warnings-as-errors` and clang-tidy's findings do not reach the headers in them. A cuno-format dependency (`path`, `git`, `url`) stays on the ordinary include path.
     - Rationale: they are the headers of an author not writing for cuno, and the user cannot fix them. This matches how the Windows SDK's and the standard library's headers are treated as system headers.
+    - In a package whose `exceptions` or `rtti` is `false`, however, they are added to the ordinary include path.
+      - Rationale: inside system headers, MSVC, clang and clang-cl do not stop code using exceptions or RTTI (clang by its own rule, which no flag restores). The build would pass and the program fail when run, breaking the guarantee that `exceptions = false` and `rtti = false` stop the build ([build.md](build.md#settings-and-flags)).
+    - Warnings from a macro of those headers expanded in the user's code, and those a header's own `#pragma` asks for, are treated differently by each compiler.
   - `<NAME>_API` is defined for each dependency (dependencies of dependencies included): `__declspec(dllimport)` for a shared dependency, empty for a static or header-only one. It is not defined for a library from the recipe index.
     - Rationale: its headers do not use cuno's `<NAME>_API` convention, and defining it would clash with the same name in the user's program.
 - Linking a dependent:
