@@ -749,25 +749,28 @@ fn a_recipe_build_is_shared_by_its_key() {
     assert_eq!(builds(&p, "mini").len(), 3);
     let run = in_dir("app", &["run", "--compiler", name]);
     assert_eq!(run.stdout.trim(), "43", "{}", run.stderr);
-    // An `.id` naming another key: built again.
+    // An `.id` naming another key, while another cuno holds the directory:
+    // nothing of it is touched until the other lets go; then it is emptied
+    // and built again, and the wait was said.
     let dir = latest_build(&p, "mini");
     let mut id = dir.as_os_str().to_owned();
     id.push(".id");
     std::fs::write(PathBuf::from(id), "another key\n").unwrap();
-    let rebuilt = in_dir("app", &build);
-    assert_eq!(rebuilt.code, Some(0), "{}", rebuilt.stderr);
-    assert!(configured(&rebuilt), "{}", rebuilt.stderr);
-    // Held by another cuno: waited for, and said.
+    let marker = dir.join("the-other-cuno-s-work");
+    std::fs::write(&marker, "").unwrap();
     let mut lock = dir.as_os_str().to_owned();
     lock.push(".lock");
     let held = cuno_core::held::open_exclusively(&PathBuf::from(lock)).unwrap();
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(2));
+    let waited = std::thread::scope(|scope| {
+        let build = scope.spawn(|| in_dir("app", &build));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert!(marker.is_file(), "the held directory was emptied");
         drop(held);
+        build.join().unwrap()
     });
-    let waited = in_dir("app", &build);
-    release.join().unwrap();
     assert_eq!(waited.code, Some(0), "{}", waited.stderr);
+    assert!(configured(&waited), "{}", waited.stderr);
+    assert!(!marker.exists());
     assert!(
         waited
             .stderr
@@ -775,4 +778,81 @@ fn a_recipe_build_is_shared_by_its_key() {
         "{}",
         waited.stderr
     );
+}
+
+/// Every cuno takes the directories of the recipes it builds in one order,
+/// their names', whatever order the build reaches them in: here a path
+/// dependency reaches `stat` before `mini`, yet a cuno waiting for `mini`
+/// holds nothing else, so two cunos never wait for each other
+/// (`docs/en/specs/dependencies.md`, "Building").
+///
+/// Mutation: take them in build order; this test fails.
+#[test]
+fn recipe_builds_are_held_in_one_order() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\naaa = { path = \"../aaa\" }\nmini = \"1\"\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <mini.h>\n#include <aaa/aaa.h>\n\n\
+             int main(void) {\n    printf(\"%d %d\\n\", mini_answer(), aaa_value());\n    return 0;\n}\n",
+        )
+        .file(
+            "aaa/Cuno.toml",
+            "[package]\nname = \"aaa\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\n\n\
+             [dependencies]\nstat = \"1\"\n",
+        )
+        .file("aaa/include/aaa/aaa.h", "#pragma once\nint aaa_value(void);\n")
+        .file(
+            "aaa/src/aaa.c",
+            "#include <stat.h>\n#include <aaa/aaa.h>\nint aaa_value(void) { return stat_value(); }\n",
+        );
+    let version = pack(&p, &mini("1.0.0", false), None);
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"42\"\n", &version);
+    let version = pack(&p, &stat(), None);
+    recipe(&p, "stat", "static", "", &version);
+    set_index(&p);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let cuno_here = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(args).current_dir(p.path().join("app"));
+        p.run_command_with(cmd, &[("PATH", path.as_str())])
+    };
+    let first = cuno_here(&["run", "--compiler", name]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    assert_eq!(first.stdout.trim(), "42 7");
+    let lock_of = |dir: PathBuf| {
+        let mut lock = dir.into_os_string();
+        lock.push(".lock");
+        PathBuf::from(lock)
+    };
+    let mini_lock = lock_of(latest_build(&p, "mini"));
+    let stat_lock = lock_of(latest_build(&p, "stat"));
+    // Another cuno holds `mini`; this one, waiting for it, holds nothing.
+    let held = cuno_core::held::open_exclusively(&mini_lock).unwrap();
+    std::thread::scope(|scope| {
+        let build = scope.spawn(|| cuno_here(&["build", "--compiler", name]));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let stat = cuno_core::held::hold(
+            &stat_lock,
+            Some(std::time::Duration::from_secs(2)),
+            &mut || {},
+        );
+        assert!(stat.is_ok(), "the waiting cuno holds `stat`");
+        drop(stat);
+        drop(held);
+        let build = build.join().unwrap();
+        assert_eq!(build.code, Some(0), "{}", build.stderr);
+    });
 }

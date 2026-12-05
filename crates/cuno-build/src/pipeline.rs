@@ -1085,6 +1085,9 @@ fn recipe_runtime(
 
 /// Makes `dir`'s `.id` say `key`: a directory made for another key whose
 /// first digits are the same is emptied first, so nothing of it is used.
+/// Called with `dir` held, so it never empties one another cuno is building
+/// in; the `.id` is written whole through a file beside it, so another cuno
+/// never reads half of it.
 fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError> {
     let mut id = dir.as_os_str().to_owned();
     id.push(".id");
@@ -1101,16 +1104,27 @@ fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError> {
     {
         return Err(unwritable(dir, e));
     }
+    // One left as a directory, by hand or by accident, would be refused for
+    // ever.
+    if id.is_dir() {
+        std::fs::remove_dir_all(&id).map_err(|e| unwritable(&id, e))?;
+    }
     if let Some(parent) = id.parent() {
         std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, e))?;
     }
-    std::fs::write(&id, key).map_err(|e| unwritable(&id, e))
+    let mut written = id.as_os_str().to_owned();
+    written.push(format!(".tmp-{}", std::process::id()));
+    let written = PathBuf::from(written);
+    std::fs::write(&written, key).map_err(|e| unwritable(&written, e))?;
+    std::fs::rename(&written, &id).map_err(|e| unwritable(&id, e))
 }
 
 /// Holds the cuno-home build of every recipe `package` uses until the
 /// guards are dropped, so two cunos never build one at once; one another
 /// cuno holds is waited for, saying so (`docs/en/specs/dependencies.md`,
-/// "Building").
+/// "Building"). Held, each is then claimed for its key. They are taken in
+/// the order of their directories' names, the same in every cuno, so two
+/// cunos each holding one never wait for each other.
 fn hold_recipe_homes(
     package: &ResolvedPackage,
     tool: &Toolchain<'_>,
@@ -1118,12 +1132,19 @@ fn hold_recipe_homes(
     host: HostOs,
     shell: &mut Shell,
 ) -> Result<Vec<std::fs::File>, BuildError> {
+    let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = package
+        .dependencies_in_build_order()
+        .into_iter()
+        .filter_map(|dependency| {
+            let recipe = dependency.recipe.as_ref()?;
+            let (dir, key) = recipe_home(tool, profile, host, dependency, recipe);
+            Some((dir, key, &dependency.manifest.package))
+        })
+        .collect();
+    homes.sort_by(|a, b| a.0.cmp(&b.0));
+    homes.dedup_by(|a, b| a.0 == b.0);
     let mut held = Vec::new();
-    for dependency in package.dependencies_in_build_order() {
-        let Some(recipe) = &dependency.recipe else {
-            continue;
-        };
-        let (dir, _) = recipe_home(tool, profile, host, dependency, recipe);
+    for (dir, key, package) in homes {
         let mut lock = dir.as_os_str().to_owned();
         lock.push(".lock");
         let lock = PathBuf::from(lock);
@@ -1134,7 +1155,6 @@ fn hold_recipe_homes(
         if let Some(parent) = lock.parent() {
             std::fs::create_dir_all(parent).map_err(failed)?;
         }
-        let package = &dependency.manifest.package;
         let file = cuno_core::held::hold(&lock, None, &mut || {
             shell.status(
                 "Waiting",
@@ -1146,6 +1166,7 @@ fn hold_recipe_homes(
         })
         .map_err(failed)?;
         held.push(file);
+        claim_recipe_home(&dir, &key)?;
     }
     Ok(held)
 }
@@ -1176,8 +1197,8 @@ fn plan_recipe(
     let compiler = cmake_compiler(kind, &tool.selected.executable, runtime);
     // Built and installed in cuno home, under the build's key, then copied
     // into the project (`dependencies.md`, "Building").
-    let (home, key) = recipe_home(tool, profile, host, dependency, recipe);
-    claim_recipe_home(&home, &key)?;
+    // Claimed for its key once it is held, when the build runs.
+    let (home, _) = recipe_home(tool, profile, host, dependency, recipe);
     let build_dir = home.join("build");
     let install = home.join("install");
     let copy = recipe.install_dir();
