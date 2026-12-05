@@ -1,0 +1,15 @@
+name = "sdl3"
+kind = "shared"
+build-system = "cmake"
+links = ["SDL3"]
+
+[options]
+SDL_SHARED = "ON"
+SDL_STATIC = "OFF"
+SDL_TEST_LIBRARY = "OFF"
+SDL_EXAMPLES = "OFF"
+
+[[version]]
+version = "3.4.22"
+url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz"
+sha256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"

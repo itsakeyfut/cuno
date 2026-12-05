@@ -86,9 +86,23 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
     index.join(first).join(format!("{name}.toml"))
 }
 
-/// The recipe for `name` in the index at `index`, `Ok(None)` when it has
-/// none, or why the file cannot be read as one.
-pub fn read(index: &Path, name: &str) -> Result<Option<Recipe>, String> {
+/// The index bundled in cuno: each library's name and its recipe, from
+/// this crate's `index/`, so the published crate carries them
+/// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
+/// it the same as the directory.
+const BUNDLED: [(&str, &str); 1] = [("sdl3", include_str!("../index/sd/sdl3.toml"))];
+
+/// The recipe for `name` in the index at `index`, the bundled one when
+/// `None`; `Ok(None)` when it has none, or why the recipe cannot be read.
+pub fn read(index: Option<&Path>, name: &str) -> Result<Option<Recipe>, String> {
+    let Some(index) = index else {
+        let Some((_, text)) = BUNDLED.iter().find(|(n, _)| *n == name) else {
+            return Ok(None);
+        };
+        return parse(text)
+            .map(Some)
+            .map_err(|why| format!("cuno's recipe for `{name}` {why}"));
+    };
     let file = path_in(index, name);
     let text = match std::fs::read_to_string(&file) {
         Ok(text) => text,
@@ -203,6 +217,37 @@ mod tests {
         }
         text.push_str("[version.options]\nB = \"2\"\n");
         parse(&text).unwrap()
+    }
+
+    /// The bundled index is exactly this crate's `index/`: each file listed,
+    /// each read as cuno reads it, named as its file, at the place its name
+    /// gives, and found by that name.
+    ///
+    /// Mutation: leave a file out of `BUNDLED`, or bundle one with a wrong
+    /// name, place or digest; this test fails.
+    #[test]
+    fn the_bundled_index_is_the_index_directory() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("index");
+        let mut files = Vec::new();
+        for first in std::fs::read_dir(&dir).unwrap() {
+            for file in std::fs::read_dir(first.unwrap().path()).unwrap() {
+                files.push(file.unwrap().path());
+            }
+        }
+        files.sort();
+        let mut bundled: Vec<PathBuf> = BUNDLED
+            .iter()
+            .map(|(name, _)| path_in(&dir, name))
+            .collect();
+        bundled.sort();
+        assert_eq!(files, bundled, "index/ and BUNDLED differ");
+        for (name, text) in BUNDLED {
+            let on_disk = std::fs::read_to_string(path_in(&dir, name)).unwrap();
+            assert_eq!(text, on_disk, "{name}");
+            let recipe = read(None, name).unwrap().expect("found by its name");
+            assert_eq!(recipe.name, name);
+            assert!(!recipe.versions.is_empty(), "{name} has no version");
+        }
     }
 
     /// A recipe lives at the first two characters of its name, then the
