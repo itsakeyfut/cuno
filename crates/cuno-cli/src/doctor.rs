@@ -110,13 +110,18 @@ pub fn doctor(
     let found = surveyed
         .detected
         .found(settings.and_then(Settings::msvc_path));
+    // A compiler that cannot build for the target (msvc and clang-cl on
+    // Linux) has no `Info` line (commands.md, "What `cuno doctor` prints").
     for (kind, availability) in select::survey(
         &surveyed.detected,
         found,
         surveyed.wanted,
         surveyed.vs_reported,
         host,
-    ) {
+    )
+    .into_iter()
+    .filter(|(kind, _)| kind.builds_for(target))
+    {
         let line = match availability {
             Availability::Selectable { version, .. } => {
                 format!("{} {version} (not selected)", kind.name())

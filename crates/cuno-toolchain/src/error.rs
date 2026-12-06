@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use cuno_core::{CunoError, ExitClass};
 
-use crate::{HostOs, Version};
+use crate::{HostOs, TargetOs, Version};
 
 const BUILD_TOOLS_HELP: &str = "install Build Tools for Visual Studio with the \"Desktop development with C++\" workload: https://visualstudio.microsoft.com/visual-cpp-build-tools/";
 
@@ -152,6 +152,15 @@ pub enum ToolchainError {
         /// Why it cannot be used, such as `it did not run`.
         why: String,
     },
+    /// The compiler selected cannot build for the target
+    /// (`CompilerKind::builds_for`): `msvc` or `clang-cl` on Linux
+    /// (`docs/en/specs/toolchain.md`, "Linux (M8)").
+    NotAvailable {
+        /// The compiler (`msvc`).
+        compiler: &'static str,
+        /// The system it was selected for.
+        os: TargetOs,
+    },
     /// The host cuno runs on is one it cannot build on yet
     /// (`Target::native`). A target cuno cannot build for will be an error
     /// of its own, once a target can be asked for (#620).
@@ -264,6 +273,13 @@ impl fmt::Display for ToolchainError {
                     "{setting} is {}, but there is no file there",
                     path.display()
                 )
+            }
+            ToolchainError::NotAvailable { compiler, os } => {
+                let os = match os {
+                    TargetOs::Windows => "Windows",
+                    TargetOs::Linux => "Linux",
+                };
+                write!(f, "`{compiler}` is not available on {os}")
             }
             ToolchainError::UnsupportedHost { os } => {
                 write!(f, "cuno cannot build on {os} yet")
@@ -416,6 +432,11 @@ impl CunoError for ToolchainError {
             ToolchainError::VswhereFailed { .. } | ToolchainError::ClVersionUnknown { .. } => Some(
                 "repair the Visual Studio installation with the Visual Studio Installer".to_owned(),
             ),
+            ToolchainError::NotAvailable { os, .. } => Some(match os {
+                TargetOs::Linux => "use gcc or clang".to_owned(),
+                // Every compiler builds for Windows; answered all the same.
+                TargetOs::Windows => format!("choose {}", crate::compiler::CompilerKind::names()),
+            }),
             ToolchainError::UnsupportedHost { .. } => {
                 Some("cuno builds on Windows and Linux".to_owned())
             }
@@ -505,6 +526,10 @@ mod tests {
             },
             ToolchainError::VisualStudioNotAt { path: "x".into() },
             ToolchainError::UnsupportedHost { os: "x" },
+            ToolchainError::NotAvailable {
+                compiler: "x",
+                os: TargetOs::Linux,
+            },
             ToolchainError::RejectedByStl {
                 compiler: "x",
                 version: Version {
@@ -594,6 +619,14 @@ mod tests {
                 },
                 "safec is not supported yet (chosen by CUNO_COMPILER)",
                 "msvc, clang, clang-cl or gcc",
+            ),
+            (
+                ToolchainError::NotAvailable {
+                    compiler: "clang-cl",
+                    os: TargetOs::Linux,
+                },
+                "`clang-cl` is not available on Linux",
+                "use gcc or clang",
             ),
             (
                 ToolchainError::NoMatchingVersion {

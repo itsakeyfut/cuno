@@ -71,15 +71,21 @@ pub struct ProjectChoices {
 
 impl Choices {
     /// The compiler asked for and where the request came from: the
-    /// highest-precedence name given, else the platform's default. An
-    /// unknown or unsupported name is an error naming where it was given.
+    /// highest-precedence name given, else the platform's default: MSVC on
+    /// Windows, GCC on Linux (`docs/en/specs/toolchain.md`, "Selection").
+    /// An unknown or unsupported name is an error naming where it was
+    /// given. A name of a compiler that cannot build here (`msvc` on Linux)
+    /// is answered, not refused: it is refused when selected ([`copy_of`]),
+    /// so that `cuno new` and `cuno toolchain default` can write it
+    /// (`toolchain.md`, "Linux (M8)").
     pub fn kind(&self, host: HostOs) -> Result<(CompilerKind, Source), ToolchainError> {
         match self.requested() {
             Some((name, source)) => Ok((CompilerKind::parse(name, source)?, source)),
             None => match host {
                 HostOs::Windows => Ok((CompilerKind::Msvc, Source::Automatic)),
-                // GCC on Linux and Apple Clang on macOS come after the MVP.
-                HostOs::Linux | HostOs::Other(_) => Err(ToolchainError::UnsupportedCompiler {
+                HostOs::Linux => Ok((CompilerKind::Gcc, Source::Automatic)),
+                // Apple Clang on macOS comes later.
+                HostOs::Other(_) => Err(ToolchainError::UnsupportedCompiler {
                     name: "gcc".to_owned(),
                     source: Source::Automatic.to_string(),
                 }),
@@ -287,13 +293,25 @@ pub fn select(
 /// the newest eligible copy; cuno's minimum and `constraints` apply either
 /// way. The one answer `select` and `cuno doctor`'s `Info` lines share. A
 /// Clang is answered without Visual Studio, which `select` requires
-/// separately.
+/// separately. A compiler that cannot build for the host's target (`msvc`
+/// or `clang-cl` on Linux) is an error, never a reason to take another
+/// (`docs/en/specs/toolchain.md`, "Linux (M8)").
 pub fn copy_of(
     kind: CompilerKind,
     found: Found<'_>,
     constraints: &Constraints,
     host: HostOs,
 ) -> Result<(PathBuf, Version, Option<MsvcToolset>), ToolchainError> {
+    // A host cuno cannot build on has no target to ask; what it can find
+    // there is still listed (`cuno toolchain list`).
+    if let Ok(target) = Target::native(host)
+        && !kind.builds_for(target)
+    {
+        return Err(ToolchainError::NotAvailable {
+            compiler: kind.name(),
+            os: target.os(),
+        });
+    }
     let requirement = constraints.of(kind);
     let acceptable = |version: &Version| {
         *version >= kind.minimum() && requirement.is_none_or(|r| r.matches(version))
@@ -1127,33 +1145,100 @@ mod tests {
         );
     }
 
-    /// Mutation: elsewhere than on Windows, select a default other than the
-    /// unsupported GCC, accept MSVC, or require Visual Studio or an MSVC
-    /// target for Clang; this test fails.
+    /// On Linux nothing asked is GCC, by automatic selection; on a host
+    /// cuno cannot build on yet nothing asked is still an error.
+    ///
+    /// Mutation: give Linux another default, or give the other hosts GCC;
+    /// this test fails.
     #[test]
-    fn other_hosts_need_no_visual_studio_and_have_no_msvc() {
-        let other = |choices: &Choices, llvm: &[LlvmTool]| {
+    fn linux_selects_gcc_when_nothing_is_asked() {
+        assert_eq!(
+            Choices::default().kind(HostOs::Linux).unwrap(),
+            (CompilerKind::Gcc, Source::Automatic)
+        );
+        let err = Choices::default().kind(HostOs::Other("macos")).unwrap_err();
+        assert!(
+            matches!(&err, ToolchainError::UnsupportedCompiler { source, .. } if source == "automatic selection"),
+            "{err:?}"
+        );
+        // A name asked for is answered as given: `cuno new` writes it.
+        assert_eq!(
+            asking("msvc").kind(HostOs::Linux).unwrap(),
+            (CompilerKind::Msvc, Source::CommandLine)
+        );
+    }
+
+    /// On Linux GCC is selected without Visual Studio, Clang needs neither
+    /// Visual Studio nor an MSVC target, and `msvc` or `clang-cl` asked
+    /// for is an error naming it, though a copy of clang-cl is found and
+    /// GCC is there to fall back to.
+    ///
+    /// Mutation: fall back to GCC (or any copy) for `msvc` or `clang-cl`,
+    /// accept them on Linux, or require Visual Studio or an MSVC target for
+    /// Clang; this test fails.
+    #[test]
+    fn linux_has_no_msvc_and_needs_no_visual_studio() {
+        let gcc = [gcc(
+            "/usr/bin/gcc",
+            gcc_ran(v(13, 3, 0), "x86_64-linux-gnu", false),
+            GccOrigin::Path,
+        )];
+        let llvm = [
+            tool(
+                Tool::Clang,
+                "/usr/bin/clang",
+                ran(v(18, 1, 3), false, Some("x86_64-pc-linux-gnu")),
+            ),
+            tool(
+                Tool::ClangCl,
+                "/usr/bin/clang-cl",
+                ran(v(18, 1, 3), false, Some("x86_64-pc-windows-msvc")),
+            ),
+        ];
+        let on_linux = |choices: &Choices| {
             select(
                 choices,
-                found(&[], llvm),
+                Found {
+                    installs: &[],
+                    llvm: &llvm,
+                    gcc: &gcc,
+                    explicit_msvc: None,
+                },
                 &Constraints::default(),
                 HostOs::Linux,
             )
         };
-        let err = other(&Choices::default(), &[]).unwrap_err();
-        assert!(
-            matches!(&err, ToolchainError::UnsupportedCompiler { name, source } if name == "gcc" && source == "automatic selection"),
-            "{err:?}"
+        let selected = on_linux(&Choices::default()).unwrap();
+        assert_eq!(
+            (
+                selected.kind,
+                selected.executable,
+                selected.msvc,
+                selected.source
+            ),
+            (
+                CompilerKind::Gcc,
+                PathBuf::from("/usr/bin/gcc"),
+                None,
+                Source::Automatic
+            )
         );
-        let err = other(&asking("msvc"), &[]).unwrap_err();
-        assert!(matches!(err, ToolchainError::NoVisualStudio), "{err:?}");
-        let llvm = [tool(
-            Tool::Clang,
-            "clang",
-            ran(v(22, 1, 8), false, Some("x86_64-pc-linux-gnu")),
-        )];
-        let selected = other(&asking("clang"), &llvm).unwrap();
-        assert_eq!((selected.version, selected.msvc), (v(22, 1, 8), None));
+        let selected = on_linux(&asking("clang")).unwrap();
+        assert_eq!(
+            (selected.executable, selected.version, selected.msvc),
+            (PathBuf::from("/usr/bin/clang"), v(18, 1, 3), None)
+        );
+        for name in ["msvc", "clang-cl"] {
+            let err = on_linux(&asking(name)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("`{name}` is not available on Linux")
+            );
+            assert_eq!(
+                cuno_core::CunoError::help(&err).unwrap(),
+                "use gcc or clang"
+            );
+        }
     }
 
     /// Mutation: compare every component instead of only those written, or

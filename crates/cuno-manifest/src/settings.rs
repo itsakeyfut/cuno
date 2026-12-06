@@ -1610,15 +1610,15 @@ mod tests {
     ///
     /// Mutation: take `user_paths` from the user layer that is not read in
     /// that case; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #611 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn one_file_serving_both_layers_gives_the_user_its_tool_paths() {
         let f = Fixture::new();
+        // Absolute on any host; a literal string keeps a Windows path's
+        // backslashes.
+        let tool = f.outside.join("clang-format");
         f.write(
             "project/.cuno/config.toml",
-            "[toolchain.paths]\nclang-format = \"C:/t/clang-format.exe\"\n",
+            &format!("[toolchain.paths]\nclang-format = '{}'\n", tool.display()),
         );
         let home = f.root.join(".cuno");
         let env = Env::from_pairs(
@@ -1626,10 +1626,7 @@ mod tests {
             NameCase::Insensitive,
         );
         let s = f.resolve(&f.root, &env, &CliSettings::default()).value;
-        assert_eq!(
-            s.user_paths.get(&Tool::ClangFormat),
-            Some(&PathBuf::from("C:/t/clang-format.exe"))
-        );
+        assert_eq!(s.user_paths.get(&Tool::ClangFormat), Some(&tool));
     }
 
     /// Mutation: lose why the cuno home cannot be used; this test fails.
