@@ -198,6 +198,7 @@ mod tests {
                 ],
             };
             let context = ToolContext {
+                target: cuno_toolchain::Target::native(cuno_toolchain::HostOs::Windows).unwrap(),
                 kind,
                 include: &include,
                 msvc: Some(&version),
@@ -243,6 +244,7 @@ mod tests {
                 steps: vec![compile(kind, "src/main.cpp", &[written])],
             };
             let context = ToolContext {
+                target: cuno_toolchain::Target::native(cuno_toolchain::HostOs::Windows).unwrap(),
                 kind,
                 include: &[],
                 msvc: None,
@@ -255,6 +257,7 @@ mod tests {
             steps: vec![compile(CompilerKind::Msvc, "src/main.cpp", &["/GL"])],
         };
         let msvc = ToolContext {
+            target: cuno_toolchain::Target::native(cuno_toolchain::HostOs::Windows).unwrap(),
             kind: CompilerKind::Msvc,
             include: &[],
             msvc: None,
@@ -285,6 +288,7 @@ mod tests {
 
     fn clang() -> ToolContext<'static> {
         ToolContext {
+            target: cuno_toolchain::Target::native(cuno_toolchain::HostOs::Windows).unwrap(),
             kind: CompilerKind::Clang,
             include: &[],
             msvc: None,

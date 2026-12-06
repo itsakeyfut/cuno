@@ -13,7 +13,7 @@ use cuno_core::Env;
 use crate::compiler::Family;
 use crate::flags::{CompileInput, Mode, ToolContext, compile_args, for_clang_tools};
 use crate::select::{LlvmChoice, Selected};
-use crate::{Runner, ToolchainError, Version};
+use crate::{Runner, Target, ToolchainError, Version};
 
 /// What a standard library probe compiles with, besides the probe file.
 #[derive(Clone, Copy, Debug)]
@@ -34,13 +34,15 @@ pub struct ProbeInputs<'a> {
     pub cwd: &'a Path,
 }
 
-/// Whether [`check`] asks anything of `selected`: only an LLVM compiler
-/// using the MSVC standard library is checked; GCC brings its own. A caller asks first, so
-/// that nothing is prepared (a scratch directory) for a check that does not
-/// apply.
-pub fn applies(selected: &Selected) -> bool {
+/// Whether [`check`] asks anything of `selected` building for `target`:
+/// only an LLVM compiler using the MSVC standard library is checked; GCC
+/// brings its own, and on Linux Clang takes the compiler's default
+/// ([`CompilerKind::uses_msvc_stl`](crate::compiler::CompilerKind::uses_msvc_stl)).
+/// A caller asks first, so that nothing is prepared (a scratch directory)
+/// for a check that does not apply.
+pub fn applies(selected: &Selected, target: Target) -> bool {
     match selected.kind.family() {
-        Family::Llvm => selected.msvc.is_some(),
+        Family::Llvm => selected.kind.uses_msvc_stl(target) && selected.msvc.is_some(),
         Family::Msvc | Family::Gnu => false,
     }
 }
@@ -56,7 +58,7 @@ pub fn check(
     inputs: ProbeInputs<'_>,
     run: &dyn Runner,
 ) -> Result<(), ToolchainError> {
-    if !applies(selected) {
+    if !applies(selected, inputs.input.target) {
         return Ok(());
     }
     stl_probe(
@@ -182,12 +184,16 @@ mod tests {
     use crate::Output;
     use crate::compiler::CompilerKind;
     use crate::flags::{
-        BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, TARGET_SWITCH, Warnings,
+        BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings,
     };
     use crate::msvc::MsvcToolset;
     use crate::select::Source;
     use std::cell::RefCell;
     use std::path::PathBuf;
+
+    fn windows() -> Target {
+        Target::native(crate::HostOs::Windows).unwrap()
+    }
 
     fn v(major: u32, minor: u32, patch: u32) -> Version {
         Version {
@@ -296,6 +302,7 @@ mod tests {
     fn no_context(kind: CompilerKind) -> ToolContext<'static> {
         ToolContext {
             kind,
+            target: windows(),
             include: &[],
             msvc: None,
             gnuc: None,
@@ -310,6 +317,7 @@ mod tests {
     ) -> CompileInput<'_> {
         CompileInput {
             kind,
+            target: windows(),
             lang: Lang::Cxx,
             standard: Standard::Cxx20,
             build: &settings.0,
@@ -466,6 +474,33 @@ mod tests {
         assert_eq!(*never.calls.borrow(), 0);
     }
 
+    /// A Clang building for Linux is not probed, toolset or not: it takes
+    /// the compiler's own standard library, which has no `<yvals_core.h>`.
+    ///
+    /// Mutation: say Linux Clang uses the MSVC standard library (or probe
+    /// an LLVM compiler whatever its target); this test fails.
+    #[test]
+    fn a_linux_clang_is_not_probed() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = no_rtti();
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let compile = CompileInput {
+            target: linux,
+            ..input(CompilerKind::Clang, &settings, Mode::Check)
+        };
+        let inputs = ProbeInputs {
+            scratch: root.path(),
+            input: &compile,
+            cwd: root.path(),
+        };
+        let clang = selected(CompilerKind::Clang);
+        assert!(!applies(&clang, linux));
+        assert!(applies(&clang, windows()));
+        let never = answers(false, "", "STL1000:");
+        check(&clang, &Env::default(), inputs, &never).unwrap();
+        assert_eq!(*never.calls.borrow(), 0);
+    }
+
     /// clang-tidy is asked about the probe file, with one check, no
     /// configuration, and after `--` the same check-mode command (whatever
     /// mode it is handed) without the file: in cl's mode for a cl-syntax compiler, with the target
@@ -492,6 +527,7 @@ mod tests {
         let version = v(19, 52, 1);
         let context = |kind| ToolContext {
             kind,
+            target: windows(),
             include: &include,
             msvc: Some(&version),
             gnuc: None,
@@ -519,7 +555,10 @@ mod tests {
         );
 
         for (kind, mode) in [
-            (CompilerKind::Msvc, &["--driver-mode=cl", TARGET_SWITCH][..]),
+            (
+                CompilerKind::Msvc,
+                &["--driver-mode=cl", "--target=x86_64-pc-windows-msvc"][..],
+            ),
             (CompilerKind::ClangCl, &["--driver-mode=cl"][..]),
             (CompilerKind::Clang, &[][..]),
         ] {

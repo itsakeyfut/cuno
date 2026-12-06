@@ -4,6 +4,7 @@
 //! host decides how tools are found and names compared; the target decides
 //! what the build writes.
 
+use crate::compiler::CompilerKind;
 use crate::{HostOs, ToolchainError};
 
 /// An operating system cuno builds programs for. Every fact about the
@@ -68,6 +69,28 @@ impl Target {
     }
 }
 
+/// The triple `kind` is told to build for on `target`, or `None` where cuno
+/// passes none and the driver builds for its own default.
+///
+/// On Windows every compiler builds for an ABI the driver might not take
+/// by default: cl and the LLVM drivers for the MSVC ABI, so the objects
+/// link with MSVC-built libraries, and GCC for MinGW-w64, which a
+/// Clang-based tool reading GCC's command would not otherwise assume
+/// (`docs/en/specs/build.md`, "Settings and flags" and "Output"). On Linux
+/// the target is the compiler's default, the host's, and cuno passes no
+/// `--target` (`docs/en/specs/toolchain.md`, "Linux (M8)").
+pub fn triple(target: Target, kind: CompilerKind) -> Option<&'static str> {
+    match target.os {
+        TargetOs::Windows => Some(match kind {
+            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
+                "x86_64-pc-windows-msvc"
+            }
+            CompilerKind::Gcc => "x86_64-w64-mingw32",
+        }),
+        TargetOs::Linux => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +128,32 @@ mod tests {
         assert_eq!(linux.executable("app"), "app");
         assert_eq!(windows.object_suffix(), ".obj");
         assert_eq!(linux.object_suffix(), ".o");
+    }
+
+    /// On Windows cl and the LLVM drivers build for the MSVC ABI and GCC
+    /// for MinGW-w64; on Linux no compiler is given a triple.
+    ///
+    /// Mutation: give a Linux compiler `x86_64-pc-windows-msvc`, or give
+    /// Windows GCC the MSVC triple; this test fails.
+    #[test]
+    fn each_compiler_is_told_its_target_s_triple() {
+        let windows = Target {
+            os: TargetOs::Windows,
+        };
+        let linux = Target {
+            os: TargetOs::Linux,
+        };
+        let told = |target| -> Vec<Option<&str>> {
+            CompilerKind::ALL
+                .iter()
+                .map(|&kind| triple(target, kind))
+                .collect()
+        };
+        let msvc = Some("x86_64-pc-windows-msvc");
+        assert_eq!(
+            told(windows),
+            [msvc, msvc, msvc, Some("x86_64-w64-mingw32")]
+        );
+        assert_eq!(told(linux), [None, None, None, None]);
     }
 }

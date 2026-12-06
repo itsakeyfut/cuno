@@ -17,9 +17,15 @@ use cuno_toolchain::flags::{
 };
 use cuno_toolchain::msvc::{self, SystemRegistry};
 use cuno_toolchain::select::CompilerKind;
-use cuno_toolchain::{SystemRunner, Version};
+use cuno_toolchain::{HostOs, SystemRunner, Target, Version};
 use support::compilers::{Compiler, Language, gcc_dir, require, require_driver};
 use support::pe;
+
+/// What every compile and link here builds for: the compilers run are
+/// Windows'.
+fn windows() -> Target {
+    Target::native(HostOs::Windows).unwrap()
+}
 
 /// The test support's name for `kind`, which `support::pe::check` takes.
 fn test_compiler(kind: CompilerKind) -> Compiler {
@@ -161,6 +167,7 @@ fn build(
     let cxx = input.lang == Lang::Cxx;
     let link = LinkInput {
         kind,
+        target: windows(),
         // libstdc++exp is not what these check, and a GCC before 14 links none.
         version: cuno_toolchain::Version {
             major: 13,
@@ -226,6 +233,7 @@ fn every_standard_reaches_the_program() {
             }
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang,
                 standard,
                 build: &build,
@@ -282,6 +290,7 @@ fn runtime_rtti_and_assertions_reach_the_program() {
             profile.debug_info = !assertions;
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang: Lang::Cxx,
                 standard: Standard::Cxx20,
                 build: &build,
@@ -336,6 +345,7 @@ fn disabled_exceptions_and_rtti_are_refused_by_every_driver() {
             build.rtti = rtti;
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang: Lang::Cxx,
                 standard: Standard::Cxx20,
                 build: &build,
@@ -391,6 +401,7 @@ int main() { return GetSystemMetrics(SM_CXSCREEN) >= 0 ? 0 : 1; }
             profile.lto = lto;
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang: Lang::Cxx,
                 standard: Standard::Cxx20,
                 build: &build_settings,
@@ -429,6 +440,7 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
         let object = libs.path().join("answer.obj");
         let input = CompileInput {
             kind,
+            target: windows(),
             lang: Lang::C,
             standard: Standard::C17,
             build: &settings_build,
@@ -515,6 +527,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
     for (kind, program, env, _) in drivers() {
         let input = CompileInput {
             kind,
+            target: windows(),
             lang: Lang::Cxx,
             standard: Standard::Cxx20,
             build: &settings_build,
@@ -551,6 +564,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
         );
         let link = LinkInput {
             kind,
+            target: windows(),
             // libstdc++exp is not what these check, and a GCC before 14 links none.
             version: cuno_toolchain::Version {
                 major: 13,

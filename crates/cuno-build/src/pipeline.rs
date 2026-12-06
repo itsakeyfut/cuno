@@ -381,7 +381,7 @@ fn compile_commands(
         // Never linked.
         dependency_libraries: &[],
     });
-    let context = ToolContext::of(tool.selected, &tool.include);
+    let context = ToolContext::of(tool.selected, &tool.include, target);
     compdb::write(root, &editors, context)?;
     let mut described: Vec<PathBuf> = Vec::new();
     for step in &editors.steps {
@@ -1256,7 +1256,7 @@ fn plan_recipe(
         .as_ref()
         .is_some_and(|lib| lib.kind == LibKind::Shared);
     let runtime = recipe_runtime(tool, profile, target, dependency);
-    let compiler = cmake_compiler(kind, &tool.selected.executable, runtime);
+    let compiler = cmake_compiler(kind, &tool.selected.executable, target, runtime);
     // Built and installed in cuno home, under the build's key, then copied
     // into the project (`dependencies.md`, "Building").
     // Claimed for its key once it is held, when the build runs.

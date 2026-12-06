@@ -259,10 +259,12 @@ pub fn install(
     };
     let ask = |asked: &'static str, args: &[&str], stderr: bool| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let unreadable = move |output: String| ToolchainError::GccUnreadable {
+        let unreadable = move |output: String| ToolchainError::DriverUnreadable {
+            compiler: "gcc",
             path: path.to_owned(),
             asked,
             output,
+            host,
         };
         let output = run
             .run_in(path, &args, &env, cwd)
@@ -304,8 +306,9 @@ pub fn install(
 }
 
 /// The directories between `#include <...> search starts here:` and `End
-/// of search list.` in `gcc -E -v`'s stderr, or `None` without both.
-fn search_list(stderr: &str) -> Option<Vec<PathBuf>> {
+/// of search list.` in `gcc -E -v`'s stderr (or Clang's, which prints the
+/// list the same way), or `None` without both.
+pub(crate) fn search_list(stderr: &str) -> Option<Vec<PathBuf>> {
     let mut lines = stderr.lines();
     lines.find(|l| l.trim() == "#include <...> search starts here:")?;
     let mut dirs = Vec::new();
@@ -748,5 +751,95 @@ mod tests {
             found[1].cxx(HostOs::Windows),
             ucrt.with_file_name("g++.exe")
         );
+    }
+
+    /// The search list is read from what Ubuntu 24.04's GCC 13 and Clang
+    /// 18 write for `-E -v -x c++ /dev/null`, in their order with `..`
+    /// resolved, the lines around it (`ignoring ...`, the `"..."` list)
+    /// left out; output without the end of the list reads as none.
+    ///
+    /// Mutation: take the `#include "..."` list, stop before the last
+    /// directory, keep a `..`, or read an unended list; this test fails.
+    #[test]
+    fn the_search_list_is_read_from_gcc_and_clang_on_linux() {
+        let gcc_13 = r#"Using built-in specs.
+COLLECT_GCC=gcc
+OFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa
+Target: x86_64-linux-gnu
+Thread model: posix
+Supported LTO compression algorithms: zlib zstd
+gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04)
+COLLECT_GCC_OPTIONS='-E' '-v' '-mtune=generic' '-march=x86-64'
+ /usr/libexec/gcc/x86_64-linux-gnu/13/cc1plus -E -quiet -v -imultiarch x86_64-linux-gnu -D_GNU_SOURCE /dev/null -mtune=generic -march=x86-64 -fasynchronous-unwind-tables -fstack-protector-strong -Wformat -Wformat-security -fstack-clash-protection -fcf-protection -dumpbase null
+ignoring duplicate directory "/usr/include/x86_64-linux-gnu/c++/13"
+ignoring nonexistent directory "/usr/local/include/x86_64-linux-gnu"
+ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed/x86_64-linux-gnu"
+ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/include-fixed"
+ignoring nonexistent directory "/usr/lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"
+#include "..." search starts here:
+#include <...> search starts here:
+ /usr/include/c++/13
+ /usr/include/x86_64-linux-gnu/c++/13
+ /usr/include/c++/13/backward
+ /usr/lib/gcc/x86_64-linux-gnu/13/include
+ /usr/local/include
+ /usr/include/x86_64-linux-gnu
+ /usr/include
+End of search list.
+COMPILER_PATH=/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/13/:/usr/libexec/gcc/x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/
+LIBRARY_PATH=/usr/lib/gcc/x86_64-linux-gnu/13/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../../lib/:/lib/x86_64-linux-gnu/:/lib/../lib/:/usr/lib/x86_64-linux-gnu/:/usr/lib/../lib/:/usr/lib/gcc/x86_64-linux-gnu/13/../../../:/lib/:/usr/lib/
+COLLECT_GCC_OPTIONS='-E' '-v' '-mtune=generic' '-march=x86-64'
+"#;
+        let clang_18 = r#"Ubuntu clang version 18.1.3 (1ubuntu1)
+Target: x86_64-pc-linux-gnu
+Thread model: posix
+InstalledDir: /usr/bin
+Found candidate GCC installation: /usr/bin/../lib/gcc/x86_64-linux-gnu/13
+Selected GCC installation: /usr/bin/../lib/gcc/x86_64-linux-gnu/13
+Candidate multilib: .;@m64
+Selected multilib: .;@m64
+ (in-process)
+ "/usr/lib/llvm-18/bin/clang" -cc1 -triple x86_64-pc-linux-gnu -E -v -resource-dir /usr/lib/llvm-18/lib/clang/18 -x c++ /dev/null
+clang -cc1 version 18.1.3 based upon LLVM 18.1.3 default target x86_64-pc-linux-gnu
+ignoring nonexistent directory "/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"
+ignoring nonexistent directory "/include"
+#include "..." search starts here:
+#include <...> search starts here:
+ /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13
+ /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/x86_64-linux-gnu/c++/13
+ /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/backward
+ /usr/lib/llvm-18/lib/clang/18/include
+ /usr/local/include
+ /usr/include/x86_64-linux-gnu
+ /usr/include
+End of search list.
+"#;
+        let paths = |dirs: &[&str]| dirs.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            search_list(gcc_13),
+            Some(paths(&[
+                "/usr/include/c++/13",
+                "/usr/include/x86_64-linux-gnu/c++/13",
+                "/usr/include/c++/13/backward",
+                "/usr/lib/gcc/x86_64-linux-gnu/13/include",
+                "/usr/local/include",
+                "/usr/include/x86_64-linux-gnu",
+                "/usr/include",
+            ]))
+        );
+        assert_eq!(
+            search_list(clang_18),
+            Some(paths(&[
+                "/usr/include/c++/13",
+                "/usr/include/x86_64-linux-gnu/c++/13",
+                "/usr/include/c++/13/backward",
+                "/usr/lib/llvm-18/lib/clang/18/include",
+                "/usr/local/include",
+                "/usr/include/x86_64-linux-gnu",
+                "/usr/include",
+            ]))
+        );
+        let unended = &clang_18[..clang_18.find("End of search list.").unwrap()];
+        assert_eq!(search_list(unended), None);
     }
 }

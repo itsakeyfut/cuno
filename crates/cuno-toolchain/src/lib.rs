@@ -21,5 +21,5 @@ mod version;
 pub use error::ToolchainError;
 pub use host::HostOs;
 pub use run::{Output, Runner, SystemRunner, TOOL_TIMEOUT};
-pub use target::{Target, TargetOs};
+pub use target::{Target, TargetOs, triple};
 pub use version::Version;

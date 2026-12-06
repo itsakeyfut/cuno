@@ -14,7 +14,7 @@ use cuno_toolchain::llvm::{ExplicitPaths, find_llvm_tools};
 use cuno_toolchain::msvc::{self, SystemRegistry};
 use cuno_toolchain::probe::{self, ProbeInputs};
 use cuno_toolchain::select::{self, Choices, CompilerKind, Constraints, Found, Selected};
-use cuno_toolchain::{HostOs, SystemRunner, ToolchainError};
+use cuno_toolchain::{HostOs, SystemRunner, Target, ToolchainError};
 use support::compilers::{Compiler, Language, require};
 
 /// `kind` selected on this machine, with the reference's LLVM first on
@@ -88,6 +88,7 @@ fn probe(
     };
     let input = CompileInput {
         kind: selected.kind,
+        target: Target::native(HostOs::Windows).unwrap(),
         lang: Lang::Cxx,
         standard: Standard::Cxx20,
         build: &build,

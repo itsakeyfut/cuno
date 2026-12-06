@@ -12,7 +12,7 @@ use crate::msvc::{MsvcToolset, VsInstallation};
 use crate::prepare::Detected;
 use cuno_core::paths;
 
-use crate::{HostOs, ToolchainError, Version};
+use crate::{HostOs, Target, TargetOs, ToolchainError, Version};
 
 pub use crate::compiler::CompilerKind;
 
@@ -352,9 +352,13 @@ pub fn copy_of(
             }
         }
         CompilerKind::Gcc => {
+            // Selection is asked on the host, which today builds for
+            // itself; a GCC is judged by whether it builds for that
+            // target (#620 asks for another).
+            let target = Target::native(host)?;
             // As for LLVM, a configured copy is the only one used.
             if let Some(g) = found.gcc.iter().find(|g| g.origin == GccOrigin::Configured) {
-                let why = match gcc_release(g) {
+                let why = match gcc_release(g, target) {
                     Ok(version) if acceptable(&version) => {
                         return Ok((g.path.clone(), version, None));
                     }
@@ -370,7 +374,7 @@ pub fn copy_of(
                 });
             }
             for g in found.gcc {
-                match gcc_release(g) {
+                match gcc_release(g, target) {
                     Ok(version) => candidates.push((g.path.clone(), version, None)),
                     Err(why) => excluded.push(format!("{} ({why})", g.path.display())),
                 }
@@ -381,11 +385,13 @@ pub fn copy_of(
         return Err(if excluded.is_empty() {
             ToolchainError::CompilerNotFound {
                 compiler: kind.name(),
+                host,
             }
         } else {
             ToolchainError::NoUsableCompiler {
                 compiler: kind.name(),
                 excluded,
+                host,
             }
         });
     }
@@ -477,37 +483,54 @@ fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
     Ok(version)
 }
 
-/// The version of a GCC that ran, is a release, targets
-/// `x86_64-w64-mingw32` and links UCRT, or why it is not eligible
-/// (`toolchain.md`, "MinGW (GCC)").
-fn gcc_release(gcc: &Gcc) -> Result<Version, String> {
+/// The version of a GCC that ran, is a release and builds for `target`, or
+/// why it is not eligible (`toolchain.md`, "MinGW (GCC)" and "Linux
+/// (M8)"): on Windows one targeting `x86_64-w64-mingw32` and linking UCRT;
+/// on Linux one whose `-dumpmachine` is x86_64 Linux with glibc
+/// (`x86_64-linux-gnu`, or with a vendor, `x86_64-pc-linux-gnu`).
+fn gcc_release(gcc: &Gcc, target: Target) -> Result<Version, String> {
     match &gcc.probe {
         GccProbe::Failed => Err("it did not run".to_owned()),
         GccProbe::NoVersion => Err("it printed no version".to_owned()),
         GccProbe::Ran {
             version,
             prerelease,
-            target,
+            target: machine,
             ucrt,
         } => {
             if *prerelease {
                 return Err(format!("{version} is a preview"));
             }
-            match target.as_deref() {
-                Some(GCC_TARGET) => {}
-                Some(t) => return Err(format!("it targets {t}, not {GCC_TARGET}")),
-                None => return Err("it reports no target".to_owned()),
-            }
-            if !ucrt {
-                return Err("its C runtime is MSVCRT, not UCRT".to_owned());
+            let Some(machine) = machine.as_deref() else {
+                return Err("it reports no target".to_owned());
+            };
+            match target.os() {
+                TargetOs::Windows => {
+                    let mingw = crate::triple(target, CompilerKind::Gcc)
+                        .expect("GCC is told a triple on Windows");
+                    if machine != mingw {
+                        return Err(format!("it targets {machine}, not {mingw}"));
+                    }
+                    if !ucrt {
+                        return Err("its C runtime is MSVCRT, not UCRT".to_owned());
+                    }
+                }
+                TargetOs::Linux => {
+                    // x86_64 Linux with glibc, however the distribution
+                    // spells it: Debian's `x86_64-linux-gnu`, GCC's own
+                    // `x86_64-pc-linux-gnu`, Fedora's `x86_64-redhat-linux`
+                    // (`docs/en/specs/toolchain.md`, "Linux (M8)").
+                    let linux_gnu = machine.starts_with("x86_64-")
+                        && (machine.ends_with("-linux-gnu") || machine.ends_with("-linux"));
+                    if !linux_gnu {
+                        return Err(format!("it targets {machine}, not x86_64-linux-gnu"));
+                    }
+                }
             }
             Ok(*version)
         }
     }
 }
-
-/// The one target cuno builds for with GCC.
-pub(crate) const GCC_TARGET: &str = "x86_64-w64-mingw32";
 
 /// A clang-format or clang-tidy to use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -585,10 +608,12 @@ pub fn select_tool(
         Some(best) => Ok(best),
         None if excluded.is_empty() => Err(ToolchainError::CompilerNotFound {
             compiler: tool.name(),
+            host,
         }),
         None => Err(ToolchainError::NoUsableCompiler {
             compiler: tool.name(),
             excluded,
+            host,
         }),
     }
 }
@@ -956,7 +981,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(err, ToolchainError::CompilerNotFound { compiler: "clang" }),
+            matches!(
+                err,
+                ToolchainError::CompilerNotFound {
+                    compiler: "clang",
+                    ..
+                }
+            ),
             "{err:?}"
         );
     }
@@ -1451,7 +1482,10 @@ mod tests {
         );
         assert!(matches!(
             select_tool(Tool::Clang, &llvm, HostOs::Windows),
-            Err(ToolchainError::CompilerNotFound { compiler: "clang" })
+            Err(ToolchainError::CompilerNotFound {
+                compiler: "clang",
+                ..
+            })
         ));
         let unusable = [
             tool(Tool::ClangFormat, "preview", ran(v(23, 0, 0), true, None)),
@@ -1572,7 +1606,10 @@ mod tests {
         );
         assert!(matches!(
             pick(&asking("gcc"), with_gcc(&[]), &Constraints::default()),
-            Err(ToolchainError::CompilerNotFound { compiler: "gcc" })
+            Err(ToolchainError::CompilerNotFound {
+                compiler: "gcc",
+                ..
+            })
         ));
         // A GCC older than 10 alone is not enough.
         let err = pick(
@@ -1646,6 +1683,62 @@ mod tests {
         );
     }
 
+    /// On Linux a GCC must build for x86_64 Linux with glibc, with or
+    /// without a vendor in its triple; MinGW's is refused there, and its C
+    /// runtime is not asked. Selection on a Linux host judges by it.
+    ///
+    /// Mutation: let Linux `gcc_release` accept a mingw triple (or any
+    /// triple), refuse Fedora's `x86_64-redhat-linux`, or ask a Linux GCC
+    /// for UCRT; this test fails.
+    #[test]
+    fn a_linux_gcc_must_build_for_linux() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let judged = |machine| {
+            gcc_release(
+                &gcc("g", gcc_ran(v(13, 3, 0), machine, false), GccOrigin::Path),
+                linux,
+            )
+        };
+        assert_eq!(judged("x86_64-linux-gnu"), Ok(v(13, 3, 0)));
+        assert_eq!(judged("x86_64-pc-linux-gnu"), Ok(v(13, 3, 0)));
+        assert_eq!(judged("x86_64-redhat-linux"), Ok(v(13, 3, 0)));
+        for other in [
+            MINGW,
+            "i686-linux-gnu",
+            "x86_64-linux-musl",
+            "aarch64-linux-gnu",
+        ] {
+            assert_eq!(
+                judged(other),
+                Err(format!("it targets {other}, not x86_64-linux-gnu")),
+                "{other}"
+            );
+        }
+        let copies = [
+            gcc(
+                "/opt/mingw/bin/gcc",
+                gcc_ran(v(15, 1, 0), MINGW, true),
+                GccOrigin::Path,
+            ),
+            gcc(
+                "/usr/bin/gcc",
+                gcc_ran(v(13, 3, 0), "x86_64-linux-gnu", false),
+                GccOrigin::Path,
+            ),
+        ];
+        let (path, version, _) = copy_of(
+            CompilerKind::Gcc,
+            with_gcc(&copies),
+            &Constraints::default(),
+            HostOs::Linux,
+        )
+        .unwrap();
+        assert_eq!(
+            (path, version),
+            (PathBuf::from("/usr/bin/gcc"), v(13, 3, 0))
+        );
+    }
+
     fn detected(llvm: Vec<LlvmTool>, gcc: Option<Vec<Gcc>>) -> Detected {
         Detected {
             installs: Ok(Vec::new()),
@@ -1664,7 +1757,7 @@ mod tests {
     fn a_configured_copy_that_cannot_be_used_is_a_problem() {
         let old = gcc(
             "C:/old/gcc.exe",
-            gcc_ran(v(9, 2, 0), GCC_TARGET, true),
+            gcc_ran(v(9, 2, 0), MINGW, true),
             GccOrigin::Configured,
         );
         let detected = detected(Vec::new(), Some(vec![old]));

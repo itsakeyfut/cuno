@@ -45,7 +45,7 @@ pub fn check(
     linking: Option<Linking<'_>>,
     env: &Env,
 ) -> Result<(), BuildError> {
-    if !kind.needs_ascii_paths() {
+    if !kind.needs_ascii_paths(layout.target()) {
         return Ok(());
     }
     let refuse = |what, path: &Path| BuildError::NotAscii {

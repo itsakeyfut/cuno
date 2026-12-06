@@ -184,7 +184,7 @@ impl TidyCompile {
     /// What clang-tidy is told of the compiler, as compile_commands.json
     /// tells it.
     pub fn context(&self) -> ToolContext<'_> {
-        ToolContext::of(&self.selected, &self.include)
+        ToolContext::of(&self.selected, &self.include, self.settings.target)
     }
 }
 
@@ -207,7 +207,7 @@ pub fn tidy_compile(
     // files"), so a C package is passed over even with a C++ dependency,
     // unlike the probe.
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C)
-        || !selected.kind.uses_msvc_stl()
+        || !selected.kind.uses_msvc_stl(target)
     {
         return None;
     }
@@ -261,7 +261,7 @@ pub fn probe(
 ) -> Result<(), Box<dyn CunoError>> {
     // Asked before the scratch directory is made: MSVC is not checked, so
     // an unusable `TEMP` must not stop its build.
-    if !stl::applies(selected) {
+    if !stl::applies(selected, compile.settings.target) {
         return Ok(());
     }
     in_scratch(temp, command, selected.kind.name(), |dir| {
@@ -545,7 +545,7 @@ pub fn steps(
             ),
         );
     }
-    let prepared = match prepare::prepare(&selected, env, host, registry, runner) {
+    let prepared = match prepare::prepare(&selected, env, host, target, registry, runner) {
         Ok(prepared) => prepared,
         Err(error) => {
             report(sink, boxed(error))?;
@@ -565,7 +565,7 @@ pub fn steps(
     // missing include directory is no error to any compiler. Without a cuno
     // home there is no such path, and no probe.
     if let Some(bundled) = bundled_include(settings, env)
-        && stl::applies(&selected)
+        && stl::applies(&selected, target)
     {
         let compiles = probe_compiles(
             &selected,
@@ -601,7 +601,7 @@ pub fn steps(
     // before compiling, and says how to fix it in cuno's words, not the
     // compiler's (`architecture.md`, "What goes in `cuno-core`").
     if ready_for.runs_the_compiler()
-        && !stl::applies(&selected)
+        && !stl::applies(&selected, target)
         && let Err(error) = scratch::in_temp(temp, ready_for.command(), "compile")
     {
         report(sink, boxed(error))?;
@@ -878,6 +878,7 @@ mod tests {
             }),
             ignored: Vec::new(),
             gcc: None,
+            driver_include: Vec::new(),
         }
     }
 
@@ -1159,9 +1160,9 @@ mod tests {
         assert!(!missing.exists());
     }
 
-    /// Answers as a GCC 10.2 (UCRT, MinGW) would, and records whether it
-    /// was asked where its headers are, which only preparing its
-    /// environment asks; it cannot answer that.
+    /// Answers as a Linux GCC 10.2 would, for the Linux host these tests
+    /// run it on, and records whether it was asked where its headers are,
+    /// which only preparing its environment asks; it cannot answer that.
     struct Gcc10 {
         asked_headers: std::cell::Cell<bool>,
     }
@@ -1181,7 +1182,7 @@ mod tests {
             Ok(match args[0].to_str().unwrap() {
                 "-dumpfullversion" => says("10.2.0\n"),
                 "--version" => says("gcc 10.2.0\n"),
-                "-dumpmachine" => says("x86_64-w64-mingw32\n"),
+                "-dumpmachine" => says("x86_64-linux-gnu\n"),
                 "-dM" => says("#define _UCRT 1\n"),
                 asked => {
                     if asked == "-E" {

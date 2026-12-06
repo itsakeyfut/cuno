@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use cuno_core::{CunoError, ExitClass};
 
-use crate::Version;
+use crate::{HostOs, Version};
 
 const BUILD_TOOLS_HELP: &str = "install Build Tools for Visual Studio with the \"Desktop development with C++\" workload: https://visualstudio.microsoft.com/visual-cpp-build-tools/";
 
@@ -53,6 +53,9 @@ pub enum ToolchainError {
     CompilerNotFound {
         /// The compiler (`clang`).
         compiler: &'static str,
+        /// Where it was looked for, whose way of installing it the help
+        /// names.
+        host: HostOs,
     },
     /// Copies were found, but none is eligible (a preview, a MinGW build, one
     /// that does not run).
@@ -61,6 +64,9 @@ pub enum ToolchainError {
         compiler: &'static str,
         /// Each copy found, with why it was left out.
         excluded: Vec<String>,
+        /// Where it was looked for, whose way of installing it the help
+        /// names.
+        host: HostOs,
     },
     /// Copies were found, but none satisfies the requirements.
     NoMatchingVersion {
@@ -94,15 +100,20 @@ pub enum ToolchainError {
         /// The library's message.
         message: String,
     },
-    /// The GCC selected did not say where its headers or libraries are
-    /// (`toolchain.md`, "MinGW (GCC)"), which the build needs to know.
-    GccUnreadable {
-        /// The `gcc`.
+    /// The compiler selected did not say where its headers or libraries
+    /// are (`toolchain.md`, "MinGW (GCC)"; Clang on Linux, its headers),
+    /// which the build needs to know.
+    DriverUnreadable {
+        /// The compiler (`gcc`, `clang`).
+        compiler: &'static str,
+        /// Its driver.
         path: PathBuf,
         /// What it was asked.
         asked: &'static str,
         /// What it printed, or why it could not run.
         output: String,
+        /// Where it runs, whose way of reinstalling it the help names.
+        host: HostOs,
     },
     /// The standard library probe failed for another reason, so no verdict.
     ProbeFailed {
@@ -183,8 +194,12 @@ impl fmt::Display for ToolchainError {
             ToolchainError::UnsupportedCompiler { name, source } => {
                 write!(f, "{name} is not supported yet (chosen by {source})")
             }
-            ToolchainError::CompilerNotFound { compiler } => write!(f, "no {compiler} was found"),
-            ToolchainError::NoUsableCompiler { compiler, excluded } => write!(
+            ToolchainError::CompilerNotFound { compiler, .. } => {
+                write!(f, "no {compiler} was found")
+            }
+            ToolchainError::NoUsableCompiler {
+                compiler, excluded, ..
+            } => write!(
                 f,
                 "no usable {compiler} was found; left out: {}",
                 excluded.join("; ")
@@ -221,10 +236,11 @@ impl fmt::Display for ToolchainError {
                 format!("could not tell whether {compiler} works with the MSVC standard library"),
                 output,
             )),
-            ToolchainError::GccUnreadable {
+            ToolchainError::DriverUnreadable {
                 path,
                 asked,
                 output,
+                ..
             } => f.write_str(&with_output(
                 format!("{} did not say {asked}", path.display()),
                 output,
@@ -264,6 +280,23 @@ const GCC: &str = crate::compiler::CompilerKind::Gcc.name();
 /// How to install the GCC cuno uses: MSYS2's UCRT64 environment.
 const MSYS2_GCC: &str = "https://www.msys2.org/, then `pacman -S mingw-w64-ucrt-x86_64-gcc`";
 
+/// How to `verb` (install, reinstall) `compiler` or a tool of LLVM's on
+/// `host`, for an error that found none, or none `usable`: on Windows GCC
+/// is MSYS2's UCRT64 one (`toolchain.md`, "MinGW (GCC)") and the rest
+/// come from LLVM's releases; on Linux each comes from the distribution's
+/// packages (`toolchain.md`, "Linux (M8)").
+fn how_to_install(verb: &str, compiler: &str, host: HostOs, usable: bool) -> String {
+    match host {
+        HostOs::Windows if compiler == GCC => format!("{verb} MSYS2's UCRT64 GCC ({MSYS2_GCC})"),
+        HostOs::Windows if usable => format!(
+            "{verb} a release of LLVM for Windows (https://github.com/llvm/llvm-project/releases)"
+        ),
+        HostOs::Windows => format!("{verb} LLVM (https://github.com/llvm/llvm-project/releases)"),
+        HostOs::Linux => format!("{verb} {compiler} with your distribution's package manager"),
+        HostOs::Other(_) => format!("{verb} {compiler}"),
+    }
+}
+
 impl ToolchainError {
     /// The error on one line, for a place that has one line to give it (a
     /// row of `cuno toolchain list`, `cuno doctor`'s `Info` line): the
@@ -293,7 +326,7 @@ impl CunoError for ToolchainError {
         match self {
             ToolchainError::VswhereFailed { detail } => quoted(detail),
             ToolchainError::ProbeFailed { output, .. }
-            | ToolchainError::GccUnreadable { output, .. } => quoted(output),
+            | ToolchainError::DriverUnreadable { output, .. } => quoted(output),
             _ => Vec::new(),
         }
     }
@@ -303,18 +336,13 @@ impl CunoError for ToolchainError {
             ToolchainError::UnknownCompiler { .. } | ToolchainError::UnsupportedCompiler { .. } => {
                 Some(format!("choose {}", crate::compiler::CompilerKind::names()))
             }
-            // GCC is MSYS2's UCRT64 one (`toolchain.md`, "MinGW (GCC)").
-            ToolchainError::CompilerNotFound { compiler } if *compiler == GCC => Some(format!(
-                "install MSYS2's UCRT64 GCC ({MSYS2_GCC}), or write where gcc is in [toolchain.paths] gcc"
+            ToolchainError::CompilerNotFound { compiler, host } => Some(format!(
+                "{}, or write where {compiler} is in [toolchain.paths] {compiler}",
+                how_to_install("install", compiler, *host, false)
             )),
-            ToolchainError::NoUsableCompiler { compiler, .. } if *compiler == GCC => Some(format!(
-                "install MSYS2's UCRT64 GCC ({MSYS2_GCC}), or write where a usable gcc is in [toolchain.paths] gcc"
-            )),
-            ToolchainError::CompilerNotFound { compiler } => Some(format!(
-                "install LLVM (https://github.com/llvm/llvm-project/releases), or write where {compiler} is in [toolchain.paths] {compiler}"
-            )),
-            ToolchainError::NoUsableCompiler { compiler, .. } => Some(format!(
-                "install a release of LLVM for Windows (https://github.com/llvm/llvm-project/releases), or write where a usable {compiler} is in [toolchain.paths] {compiler}"
+            ToolchainError::NoUsableCompiler { compiler, host, .. } => Some(format!(
+                "{}, or write where a usable {compiler} is in [toolchain.paths] {compiler}",
+                how_to_install("install", compiler, *host, true)
             )),
             ToolchainError::NoMatchingVersion { compiler, .. } => Some(format!(
                 "install a {compiler} that satisfies it, or change [toolchain.version] {compiler}"
@@ -342,8 +370,9 @@ impl CunoError for ToolchainError {
             ToolchainError::ProbeFailed { .. } => Some(
                 "check `[build.<compiler>] flags` in Cuno.toml, and the Visual Studio and LLVM installations".to_owned(),
             ),
-            ToolchainError::GccUnreadable { .. } => Some(format!(
-                "reinstall MSYS2's UCRT64 GCC ({MSYS2_GCC}), or write where a working gcc is in [toolchain.paths] gcc"
+            ToolchainError::DriverUnreadable { compiler, host, .. } => Some(format!(
+                "{}, or write where a working {compiler} is in [toolchain.paths] {compiler}",
+                how_to_install("reinstall", compiler, *host, false)
             )),
 
             ToolchainError::StandardNotSupported {
@@ -433,10 +462,14 @@ mod tests {
                 name: "x".into(),
                 source: "x".into(),
             },
-            ToolchainError::CompilerNotFound { compiler: "x" },
+            ToolchainError::CompilerNotFound {
+                compiler: "x",
+                host: HostOs::Windows,
+            },
             ToolchainError::NoUsableCompiler {
                 compiler: "x",
                 excluded: vec![],
+                host: HostOs::Windows,
             },
             ToolchainError::NoMatchingVersion {
                 compiler: "x",
@@ -589,7 +622,10 @@ mod tests {
                 "msvc, clang, clang-cl or gcc",
             ),
             (
-                ToolchainError::CompilerNotFound { compiler: "clang" },
+                ToolchainError::CompilerNotFound {
+                    compiler: "clang",
+                    host: HostOs::Windows,
+                },
                 "no clang was found",
                 "[toolchain.paths] clang",
             ),
@@ -597,12 +633,16 @@ mod tests {
                 ToolchainError::NoUsableCompiler {
                     compiler: "clang",
                     excluded: vec!["a (x)".into(), "b (y)".into()],
+                    host: HostOs::Windows,
                 },
                 "no usable clang was found; left out: a (x); b (y)",
                 "release of LLVM",
             ),
             (
-                ToolchainError::CompilerNotFound { compiler: "gcc" },
+                ToolchainError::CompilerNotFound {
+                    compiler: "gcc",
+                    host: HostOs::Windows,
+                },
                 "no gcc was found",
                 "pacman -S mingw-w64-ucrt-x86_64-gcc`), or write where gcc is in [toolchain.paths] gcc",
             ),
@@ -612,6 +652,7 @@ mod tests {
                     excluded: vec![
                         "C:/mingw64/bin/gcc.exe (its C runtime is MSVCRT, not UCRT)".into(),
                     ],
+                    host: HostOs::Windows,
                 },
                 "left out: C:/mingw64/bin/gcc.exe (its C runtime is MSVCRT, not UCRT)",
                 "install MSYS2's UCRT64 GCC",
@@ -648,11 +689,78 @@ mod tests {
         }
     }
 
+    /// On Linux a compiler or tool not found, or none usable, is to be
+    /// installed from the distribution's packages, and a GCC that cannot
+    /// say where its files are reinstalled the same way; MSYS2 and LLVM's
+    /// Windows releases are named only on Windows.
+    ///
+    /// Mutation: name MSYS2 or LLVM's releases on Linux, or the
+    /// distribution on Windows; this test fails.
+    #[test]
+    fn the_help_names_the_host_s_way_to_install() {
+        let linux = [
+            ToolchainError::CompilerNotFound {
+                compiler: "gcc",
+                host: HostOs::Linux,
+            },
+            ToolchainError::NoUsableCompiler {
+                compiler: "gcc",
+                excluded: vec!["/opt/gcc (it did not run)".into()],
+                host: HostOs::Linux,
+            },
+            ToolchainError::CompilerNotFound {
+                compiler: "clang",
+                host: HostOs::Linux,
+            },
+            ToolchainError::NoUsableCompiler {
+                compiler: "clang-tidy",
+                excluded: vec![],
+                host: HostOs::Linux,
+            },
+            ToolchainError::DriverUnreadable {
+                compiler: "gcc",
+                path: PathBuf::from("/usr/bin/gcc"),
+                asked: "where its headers are",
+                output: String::new(),
+                host: HostOs::Linux,
+            },
+        ];
+        for error in linux {
+            let help = error.help().unwrap();
+            assert!(
+                help.contains("with your distribution's package manager"),
+                "{help}"
+            );
+            assert!(
+                !help.contains("MSYS2") && !help.contains("llvm-project"),
+                "{help}"
+            );
+        }
+        assert_eq!(
+            ToolchainError::CompilerNotFound {
+                compiler: "gcc",
+                host: HostOs::Linux,
+            }
+            .help()
+            .unwrap(),
+            "install gcc with your distribution's package manager, or write where gcc is in [toolchain.paths] gcc"
+        );
+        let windows = ToolchainError::CompilerNotFound {
+            compiler: "gcc",
+            host: HostOs::Windows,
+        }
+        .help()
+        .unwrap();
+        assert!(!windows.contains("distribution"), "{windows}");
+    }
+
     fn unreadable(output: &str) -> String {
-        shown(&ToolchainError::GccUnreadable {
+        shown(&ToolchainError::DriverUnreadable {
+            compiler: "gcc",
             path: PathBuf::from("gcc.exe"),
             asked: "where its headers are",
             output: output.to_owned(),
+            host: HostOs::Windows,
         })
     }
 
