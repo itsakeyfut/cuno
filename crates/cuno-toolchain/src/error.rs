@@ -280,20 +280,43 @@ const GCC: &str = crate::compiler::CompilerKind::Gcc.name();
 /// How to install the GCC cuno uses: MSYS2's UCRT64 environment.
 const MSYS2_GCC: &str = "https://www.msys2.org/, then `pacman -S mingw-w64-ucrt-x86_64-gcc`";
 
-/// How to `verb` (install, reinstall) `compiler` or a tool of LLVM's on
-/// `host`, for an error that found none, or none `usable`: on Windows GCC
-/// is MSYS2's UCRT64 one (`toolchain.md`, "MinGW (GCC)") and the rest
-/// come from LLVM's releases; on Linux each comes from the distribution's
-/// packages (`toolchain.md`, "Linux (M8)").
-fn how_to_install(verb: &str, compiler: &str, host: HostOs, usable: bool) -> String {
-    match host {
-        HostOs::Windows if compiler == GCC => format!("{verb} MSYS2's UCRT64 GCC ({MSYS2_GCC})"),
-        HostOs::Windows if usable => format!(
+/// What an error found of a compiler or tool, which decides what its help
+/// asks the user to do.
+#[derive(Clone, Copy)]
+enum Found {
+    /// No copy.
+    Nothing,
+    /// Copies, none of them usable (on Windows, an LLVM built for MinGW
+    /// among them).
+    NoneUsable,
+    /// The one selected, which did not answer what it was asked.
+    Broken,
+}
+
+/// How to install `compiler` or a tool of LLVM's on `host`, given what was
+/// `found`: on Windows GCC is MSYS2's UCRT64 one (`toolchain.md`, "MinGW
+/// (GCC)") and the rest come from LLVM's releases; on Linux each comes
+/// from the distribution's packages (`toolchain.md`, "Linux (M8)").
+/// `HostOs::Other` is reached by what needs no target and so runs on any
+/// host: `cuno fmt` looking for clang-format, `cuno toolchain list` and
+/// `cuno doctor` looking for everything.
+fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
+    let verb = match found {
+        Found::Nothing | Found::NoneUsable => "install",
+        Found::Broken => "reinstall",
+    };
+    match (host, found) {
+        (HostOs::Windows, _) if compiler == GCC => {
+            format!("{verb} MSYS2's UCRT64 GCC ({MSYS2_GCC})")
+        }
+        (HostOs::Windows, Found::NoneUsable) => format!(
             "{verb} a release of LLVM for Windows (https://github.com/llvm/llvm-project/releases)"
         ),
-        HostOs::Windows => format!("{verb} LLVM (https://github.com/llvm/llvm-project/releases)"),
-        HostOs::Linux => format!("{verb} {compiler} with your distribution's package manager"),
-        HostOs::Other(_) => format!("{verb} {compiler}"),
+        (HostOs::Windows, Found::Nothing | Found::Broken) => {
+            format!("{verb} LLVM (https://github.com/llvm/llvm-project/releases)")
+        }
+        (HostOs::Linux, _) => format!("{verb} {compiler} with your distribution's package manager"),
+        (HostOs::Other(_), _) => format!("{verb} {compiler}"),
     }
 }
 
@@ -338,11 +361,11 @@ impl CunoError for ToolchainError {
             }
             ToolchainError::CompilerNotFound { compiler, host } => Some(format!(
                 "{}, or write where {compiler} is in [toolchain.paths] {compiler}",
-                how_to_install("install", compiler, *host, false)
+                how_to_install(Found::Nothing, compiler, *host)
             )),
             ToolchainError::NoUsableCompiler { compiler, host, .. } => Some(format!(
                 "{}, or write where a usable {compiler} is in [toolchain.paths] {compiler}",
-                how_to_install("install", compiler, *host, true)
+                how_to_install(Found::NoneUsable, compiler, *host)
             )),
             ToolchainError::NoMatchingVersion { compiler, .. } => Some(format!(
                 "install a {compiler} that satisfies it, or change [toolchain.version] {compiler}"
@@ -372,7 +395,7 @@ impl CunoError for ToolchainError {
             ),
             ToolchainError::DriverUnreadable { compiler, host, .. } => Some(format!(
                 "{}, or write where a working {compiler} is in [toolchain.paths] {compiler}",
-                how_to_install("reinstall", compiler, *host, false)
+                how_to_install(Found::Broken, compiler, *host)
             )),
 
             ToolchainError::StandardNotSupported {
@@ -752,6 +775,69 @@ mod tests {
         .help()
         .unwrap();
         assert!(!windows.contains("distribution"), "{windows}");
+    }
+
+    /// Each way to install a compiler is said in full: MSYS2's GCC on
+    /// Windows, an LLVM release on Windows (one built for Windows when
+    /// only unusable copies were found), the distribution's packages on
+    /// Linux, and the bare name elsewhere; a compiler that did not answer
+    /// is to be reinstalled.
+    ///
+    /// Mutation: change the wording of any arm of `how_to_install` (the
+    /// `Other` arm's among them), or the verb `Found::Broken` gives; this
+    /// test fails.
+    #[test]
+    fn each_way_to_install_is_said_in_full() {
+        let not_found = |compiler, host| ToolchainError::CompilerNotFound { compiler, host };
+        let none_usable = |compiler, host| ToolchainError::NoUsableCompiler {
+            compiler,
+            excluded: vec![],
+            host,
+        };
+        let broken = |compiler, host| ToolchainError::DriverUnreadable {
+            compiler,
+            path: PathBuf::from("cc"),
+            asked: "where its headers are",
+            output: String::new(),
+            host,
+        };
+        let cases = [
+            (
+                not_found("gcc", HostOs::Windows),
+                format!(
+                    "install MSYS2's UCRT64 GCC ({MSYS2_GCC}), or write where gcc is in [toolchain.paths] gcc"
+                ),
+            ),
+            (
+                not_found("clang", HostOs::Windows),
+                "install LLVM (https://github.com/llvm/llvm-project/releases), or write where clang is in [toolchain.paths] clang".to_owned(),
+            ),
+            (
+                none_usable("clang", HostOs::Windows),
+                "install a release of LLVM for Windows (https://github.com/llvm/llvm-project/releases), or write where a usable clang is in [toolchain.paths] clang".to_owned(),
+            ),
+            (
+                none_usable("clang", HostOs::Linux),
+                "install clang with your distribution's package manager, or write where a usable clang is in [toolchain.paths] clang".to_owned(),
+            ),
+            (
+                not_found("clang-format", HostOs::Other("macos")),
+                "install clang-format, or write where clang-format is in [toolchain.paths] clang-format".to_owned(),
+            ),
+            (
+                broken("clang", HostOs::Linux),
+                "reinstall clang with your distribution's package manager, or write where a working clang is in [toolchain.paths] clang".to_owned(),
+            ),
+            (
+                broken("gcc", HostOs::Windows),
+                format!(
+                    "reinstall MSYS2's UCRT64 GCC ({MSYS2_GCC}), or write where a working gcc is in [toolchain.paths] gcc"
+                ),
+            ),
+        ];
+        for (error, want) in cases {
+            assert_eq!(error.help().unwrap(), want, "{error:?}");
+        }
     }
 
     fn unreadable(output: &str) -> String {

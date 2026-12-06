@@ -1160,9 +1160,44 @@ mod tests {
         assert!(!missing.exists());
     }
 
-    /// Answers as a Linux GCC 10.2 would, for the Linux host these tests
-    /// run it on, and records whether it was asked where its headers are,
-    /// which only preparing its environment asks; it cannot answer that.
+    /// For a Linux target nothing asks the MSVC standard library, even of a
+    /// Clang given a toolset: lint's clang-tidy check has no compile, and
+    /// the probe of a Linux compile runs nothing, not even its scratch
+    /// directory under a temporary directory that does not exist.
+    ///
+    /// Mutation: in `tidy_compile`, ask `uses_msvc_stl` of a Windows
+    /// target, or in `probe`, ask `stl::applies` of one; this test fails.
+    #[test]
+    fn a_linux_compile_asks_nothing_of_the_msvc_standard_library() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let (selected, prepared) = (selected(), prepared());
+        let (cwd, bundled) = (Path::new("C:/here"), Path::new("C:/home/include"));
+        assert!(tidy_compile(&selected, &prepared, None, cwd, linux, bundled).is_none());
+        let compiles = probe_compiles(
+            &selected,
+            &prepared,
+            None,
+            true,
+            Profile::Dev,
+            cwd,
+            linux,
+            bundled,
+        );
+        assert_eq!(compiles.len(), 1);
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("missing");
+        let run = Gcc10 {
+            asked_headers: false.into(),
+        };
+        if let Err(error) = probe(&selected, &compiles[0], &missing, "build", &run) {
+            panic!("{error}");
+        }
+    }
+
+    /// Stands in for a GCC 10.2 building for Linux, too old for
+    /// `cxx-std = "c++23"`, and records whether it was asked where its
+    /// headers are, which only preparing its environment asks; it cannot
+    /// answer that.
     struct Gcc10 {
         asked_headers: std::cell::Cell<bool>,
     }
@@ -1198,14 +1233,19 @@ mod tests {
         }
     }
 
-    /// Records the problems, and goes on after them or not.
+    /// Records the problems and the labels of the statuses, and goes on
+    /// after a problem or not.
+    #[derive(Default)]
     struct Recording {
         go_on: bool,
         problems: usize,
+        statuses: Vec<&'static str>,
     }
 
     impl Steps for Recording {
-        fn status(&mut self, _: &'static str, _: String) {}
+        fn status(&mut self, label: &'static str, _: String) {
+            self.statuses.push(label);
+        }
 
         fn ignored(&mut self, _: &str) {}
 
@@ -1244,7 +1284,10 @@ mod tests {
             let runner = Gcc10 {
                 asked_headers: false.into(),
             };
-            let mut sink = Recording { go_on, problems: 0 };
+            let mut sink = Recording {
+                go_on,
+                ..Recording::default()
+            };
             let result = steps(
                 ReadyFor::Doctor,
                 None,
@@ -1274,6 +1317,139 @@ mod tests {
                     assert_eq!(sink.problems, 1);
                 }
             }
+        }
+    }
+
+    /// Answers as a Visual Studio with its bundled Clang would, and counts
+    /// what runs that Clang other than for its version: the standard
+    /// library probe.
+    struct BundledClang {
+        compiles: std::cell::Cell<u32>,
+        vswhere: Vec<u8>,
+    }
+
+    impl Runner for BundledClang {
+        fn run(
+            &self,
+            program: &Path,
+            args: &[&std::ffi::OsStr],
+            _: &Env,
+        ) -> std::io::Result<cuno_toolchain::Output> {
+            let says = |text: &[u8]| cuno_toolchain::Output {
+                success: true,
+                stdout: text.to_vec(),
+                stderr: Vec::new(),
+            };
+            let program = program.to_string_lossy().replace('\\', "/");
+            Ok(if program.ends_with("vswhere.exe") {
+                says(&self.vswhere)
+            } else if program.ends_with("cl.exe") {
+                says(b"Microsoft (R) C/C++ Optimizing Compiler Version 19.52.1 for x64")
+            } else if args == ["--version"] {
+                says(b"clang version 22.1.8\nTarget: x86_64-pc-windows-msvc\n")
+            } else {
+                self.compiles.set(self.compiles.get() + 1);
+                says(b"")
+            })
+        }
+    }
+
+    /// A registry that names `dir` as the Windows Kits root.
+    struct Kits(PathBuf);
+
+    impl Registry for Kits {
+        fn local_machine_string(&self, _: &str, _: &str) -> Option<std::ffi::OsString> {
+            Some(self.0.clone().into())
+        }
+    }
+
+    /// Making a Clang with a toolset ready to build for Linux runs no
+    /// standard library probe, cuno's home given, and does not say the MSVC
+    /// standard library accepted it; it asks instead, as for any compiler
+    /// with no probe, whether the temporary directory can be written, and
+    /// reports one that cannot. The build's target decides, not the
+    /// host's.
+    ///
+    /// Mutation: in `steps`, ask `stl::applies` of a Windows target before
+    /// the probe, or before the temporary directory's check; this test
+    /// fails.
+    #[test]
+    fn a_clang_building_for_linux_is_not_probed() {
+        let root = tempfile::tempdir().unwrap();
+        let installer = root.path().join("x86/Microsoft Visual Studio/Installer");
+        std::fs::create_dir_all(&installer).unwrap();
+        std::fs::write(installer.join("vswhere.exe"), "").unwrap();
+        let vs = root.path().join("VS");
+        let cl_dir = vs.join("VC/Tools/MSVC/14.52.1/bin/Hostx64/x64");
+        let llvm_dir = vs.join("VC/Tools/Llvm/x64/bin");
+        for dir in [&cl_dir, &llvm_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(cl_dir.join("cl.exe"), "").unwrap();
+        std::fs::write(llvm_dir.join("clang.exe"), "").unwrap();
+        let kits = root.path().join("Kits");
+        for (dir, file) in [("um", "windows.h"), ("ucrt", "stdio.h")] {
+            let include = kits.join("Include/10.0.28000.0").join(dir);
+            std::fs::create_dir_all(&include).unwrap();
+            std::fs::write(include.join(file), "").unwrap();
+            std::fs::create_dir_all(kits.join("Lib/10.0.28000.0").join(dir).join("x64")).unwrap();
+        }
+        let env = Env::from_pairs(
+            [
+                (
+                    "ProgramFiles(x86)".into(),
+                    root.path().join("x86").into_os_string(),
+                ),
+                (
+                    "CUNO_HOME".into(),
+                    root.path().join("home").into_os_string(),
+                ),
+            ],
+            NameCase::Insensitive,
+        );
+        let vswhere = serde_json::to_vec(&serde_json::json!([{
+            "installationPath": vs,
+            "isPrerelease": false,
+            "isComplete": true,
+            "isLaunchable": true,
+        }]))
+        .unwrap();
+        let choices = Choices {
+            cli: Some("clang".to_owned()),
+            ..Default::default()
+        };
+        let temp = root.path().join("temp");
+        std::fs::create_dir(&temp).unwrap();
+        for (temp, problems) in [(temp.clone(), 0), (temp.join("missing"), 1)] {
+            let runner = BundledClang {
+                compiles: 0.into(),
+                vswhere: vswhere.clone(),
+            };
+            let mut sink = Recording {
+                go_on: true,
+                ..Recording::default()
+            };
+            let surveyed = steps(
+                ReadyFor::Build,
+                None,
+                &choices,
+                None,
+                Profile::Dev,
+                root.path(),
+                &env,
+                HostOs::Windows,
+                Target::native(HostOs::Linux).unwrap(),
+                &temp,
+                &runner,
+                &Kits(kits.clone()),
+                &mut sink,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            let ready = surveyed.ready.expect("a Clang ready to build");
+            assert!(ready.selected.msvc.is_some(), "{:?}", ready.selected);
+            assert_eq!(runner.compiles.get(), 0, "{}", temp.display());
+            assert!(!sink.statuses.contains(&"Accepted"), "{:?}", sink.statuses);
+            assert_eq!(sink.problems, problems, "{}", temp.display());
         }
     }
 
@@ -1423,10 +1599,7 @@ mod tests {
         let runner = Gcc10 {
             asked_headers: false.into(),
         };
-        let mut sink = Recording {
-            go_on: false,
-            problems: 0,
-        };
+        let mut sink = Recording::default();
         let error = steps(
             ReadyFor::Doctor,
             None,

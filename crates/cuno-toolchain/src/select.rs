@@ -354,7 +354,8 @@ pub fn copy_of(
         CompilerKind::Gcc => {
             // Selection is asked on the host, which today builds for
             // itself; a GCC is judged by whether it builds for that
-            // target (#620 asks for another).
+            // target, until a target can be named apart from the host
+            // (`--target`, `[target.<target>]`).
             let target = Target::native(host)?;
             // As for LLVM, a configured copy is the only one used.
             if let Some(g) = found.gcc.iter().find(|g| g.origin == GccOrigin::Configured) {
@@ -484,10 +485,11 @@ fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
 }
 
 /// The version of a GCC that ran, is a release and builds for `target`, or
-/// why it is not eligible (`toolchain.md`, "MinGW (GCC)" and "Linux
-/// (M8)"): on Windows one targeting `x86_64-w64-mingw32` and linking UCRT;
-/// on Linux one whose `-dumpmachine` is x86_64 Linux with glibc
-/// (`x86_64-linux-gnu`, or with a vendor, `x86_64-pc-linux-gnu`).
+/// why it is not eligible (`docs/en/specs/toolchain.md`, "MinGW (GCC)",
+/// and "Linux (M8)" for which `-dumpmachine` values count): on Windows one
+/// targeting `x86_64-w64-mingw32` and linking UCRT; on Linux one whose
+/// `-dumpmachine` is x86_64 Linux with glibc (`x86_64-linux-gnu`, or with
+/// a vendor, `x86_64-pc-linux-gnu`).
 fn gcc_release(gcc: &Gcc, target: Target) -> Result<Version, String> {
     match &gcc.probe {
         GccProbe::Failed => Err("it did not run".to_owned()),

@@ -29,39 +29,42 @@ pub struct ToolContext<'a> {
     /// The cl version of the MSVC toolset, whose `_MSC_VER` the build sees;
     /// `None` without a toolset, when no version is written.
     pub msvc: Option<&'a Version>,
-    /// GCC's version, whose `__GNUC__` the build sees, for GCC; `None`
-    /// otherwise.
+    /// GCC's version, whose `__GNUC__` the build sees, for GCC on Windows;
+    /// `None` otherwise ([`ToolContext::of`]).
     pub gnuc: Option<&'a Version>,
 }
 
 impl<'a> ToolContext<'a> {
     /// What a tool is told about `selected` building for `target`, whose
     /// environment gives `include` (`Prepared::include_dirs`). Which
-    /// versions the build sees,
-    /// and through which macro, are read from `selected` here, once for
-    /// every caller: a tool told the wrong one analyses other code than the
-    /// build compiles.
+    /// versions the build sees, and through which macro, are read from
+    /// `selected` here, once for every caller: a tool told the wrong one
+    /// analyses other code than the build compiles.
     ///
-    /// A Clang building for Linux is told no include directories: its
-    /// system headers are not in an environment a tool cannot see, as an
-    /// MSVC toolset's are, and a tool reading a `clang` command finds them
-    /// as the driver does. Its own list, with its own builtin headers, would
-    /// be searched after the tool's builtin headers, which hide theirs.
+    /// On Windows a tool is told `include`: an MSVC toolset's headers are
+    /// in an environment the tool may not run in, and MinGW's are where a
+    /// tool reading for the MSVC ABI would not look. On Linux a `clang` or
+    /// `gcc` command is told none, and GCC's version is not written
+    /// (`docs/en/specs/build.md`, "Output"): the tool finds the system
+    /// headers as the Clang driver does, and the driver's own list, which
+    /// the build's records still get to see a header appear, would put its
+    /// builtin headers behind the tool's. Claiming GCC's version makes
+    /// clang read glibc's and libstdc++'s headers as GCC does, which it
+    /// cannot (`__malloc__` with arguments in `<stdio.h>`).
     pub fn of(selected: &'a Selected, include: &'a [PathBuf], target: Target) -> ToolContext<'a> {
-        let include = match (target.os(), selected.kind.family()) {
-            (TargetOs::Linux, Family::Llvm) => &[],
-            (TargetOs::Windows, Family::Msvc | Family::Llvm | Family::Gnu)
-            | (TargetOs::Linux, Family::Msvc | Family::Gnu) => include,
+        let (include, gnuc) = match (target.os(), selected.kind.family()) {
+            (TargetOs::Windows, Family::Gnu) => (include, Some(&selected.version)),
+            (TargetOs::Windows, Family::Msvc | Family::Llvm) | (TargetOs::Linux, Family::Msvc) => {
+                (include, None)
+            }
+            (TargetOs::Linux, Family::Llvm | Family::Gnu) => (&[][..], None),
         };
         ToolContext {
             kind: selected.kind,
             target,
             include,
             msvc: selected.msvc.as_ref().map(|toolset| &toolset.cl_version),
-            gnuc: match selected.kind.family() {
-                Family::Gnu => Some(&selected.version),
-                Family::Msvc | Family::Llvm => None,
-            },
+            gnuc,
         }
     }
 }
@@ -458,77 +461,58 @@ mod tests {
         }
     }
 
-    /// On Linux a tool is told no target for GCC, whose own is the tool's
-    /// default, nor for cl after `--`; the include directories and GCC's
-    /// version are written as on Windows.
+    /// On Linux a `gcc` or `clang` command is written as the build ran it,
+    /// and nothing more: no target, no include directories and no
+    /// `-nostdlibinc`, whatever the environment gave, and no
+    /// `-fgnuc-version`, so clang finds GCC's headers itself and reads them
+    /// as clang; cl gets no target after `--`. On Windows every compiler
+    /// tells its include directories, and GCC its version.
     ///
-    /// Mutation: write `--target=x86_64-w64-mingw32` (or any target) for a
-    /// Linux GCC, or the MSVC target after `--` on Linux; this test fails.
+    /// Mutation: write the include list for a Linux GCC (or a Linux Clang),
+    /// write GCC's version or any target on Linux, or drop the include
+    /// directories on Windows; this test fails.
     #[test]
-    fn a_linux_command_names_no_target() {
-        let include = [PathBuf::from("/usr/include")];
-        let gcc = Version::find_in("13.3.0").unwrap();
-        let context = ToolContext {
-            kind: CompilerKind::Gcc,
-            target: linux(),
-            include: &include,
-            msvc: None,
-            gnuc: Some(&gcc),
-        };
-        let command = for_clang_tools(context, &os(&["-c", "a.c"]));
-        let want = [
-            "-nostdlibinc",
-            "-idirafter",
-            "/usr/include",
-            "-c",
-            "a.c",
-            "-fgnuc-version=13.3.0",
-        ];
-        assert_eq!(strings(command.args()), want);
-        assert_eq!(strings(&command.after_double_dash()), want);
-        let cl = ToolContext {
-            kind: CompilerKind::Msvc,
-            target: linux(),
-            include: &[],
-            msvc: None,
-            gnuc: None,
-        };
-        let command = for_clang_tools(cl, &os(&["-c"]));
-        assert_eq!(
-            strings(&command.after_double_dash()),
-            ["--driver-mode=cl", "-c"]
-        );
-    }
-
-    /// A Clang building for Linux tells a tool no include directories,
-    /// whatever its environment gave, while GCC there and every compiler
-    /// on Windows tell theirs.
-    ///
-    /// Mutation: pass a Linux Clang's include directories on, or drop
-    /// them for Windows or for GCC; this test fails.
-    #[test]
-    fn a_linux_clang_tells_a_tool_no_include_directories() {
+    fn a_linux_command_is_written_as_the_build_ran_it() {
         use crate::select::Source;
-        let include = [PathBuf::from("/usr/include")];
+        let include = [
+            PathBuf::from("/usr/include/c++/13"),
+            PathBuf::from("/usr/include"),
+        ];
         for kind in CompilerKind::ALL {
             let selected = Selected {
                 kind,
                 executable: PathBuf::from("/usr/bin/cc"),
-                version: Version::find_in("18.1.3").unwrap(),
+                version: Version::find_in("13.3.0").unwrap(),
                 msvc: None,
                 source: Source::CommandLine,
             };
-            let on_linux = ToolContext::of(&selected, &include, linux());
-            let want: &[PathBuf] = match kind.family() {
-                Family::Llvm => &[],
-                Family::Msvc | Family::Gnu => &include,
-            };
-            assert_eq!(on_linux.include, want, "{kind:?}");
+            let on_windows = ToolContext::of(&selected, &include, windows());
+            assert_eq!(on_windows.include, include, "{kind:?}");
             assert_eq!(
-                ToolContext::of(&selected, &include, windows()).include,
-                include,
+                on_windows.gnuc.is_some(),
+                kind == CompilerKind::Gcc,
                 "{kind:?}"
             );
+            let context = ToolContext::of(&selected, &include, linux());
+            let command = for_clang_tools(context, &os(&["-c", "a.c"]));
+            match kind.syntax() {
+                Syntax::Gnu => {
+                    assert_eq!(strings(command.args()), ["-c", "a.c"], "{kind:?}");
+                    assert_eq!(
+                        strings(&command.after_double_dash()),
+                        ["-c", "a.c"],
+                        "{kind:?}"
+                    );
+                }
+                Syntax::Cl => {
+                    let after = strings(&command.after_double_dash());
+                    assert_eq!(after[0], "--driver-mode=cl", "{kind:?}");
+                    assert!(
+                        !after.iter().any(|a| a.starts_with("--target")),
+                        "{after:?}"
+                    );
+                }
+            }
         }
     }
 

@@ -649,8 +649,11 @@ pub fn plan(p: &Plan<'_>) -> Graph {
 /// The libraries of `links` found in `lib-dirs` for `target`: for each,
 /// the first of its [`library_files`] searching `lib-dirs` in order, and
 /// each directory for every name in order, as the linker searches them. A
-/// library found nowhere there is a system one, found through `LIB` (or
-/// GCC's own directories, which its version identifies).
+/// library found nowhere there is a system one: on Windows found through
+/// `LIB` (or GCC's own directories, which its version identifies), both
+/// in the command's identity; on Linux (`libm`, `libpthread`) not tracked
+/// yet, so a system library that changes relinks nothing
+/// (`docs/en/specs/build.md`, "Deciding what changed").
 fn libraries(target: Target, kind: CompilerKind, build: &BuildSettings) -> Vec<PathBuf> {
     build
         .links
@@ -1404,6 +1407,46 @@ mod tests {
             assert!(args.iter().any(|a| a.contains("D:/elsewhere")), "{kind:?}");
             assert!(g.steps.iter().all(|s| s.output.is_absolute()), "{kind:?}");
         }
+    }
+
+    /// GCC building for Linux is given every path as the records hold it,
+    /// as every other compiler is: its tools open any path, so nothing is
+    /// written from the root, neither a compile's object nor what a link
+    /// or an archive opens.
+    ///
+    /// Mutation: in `plan`, ask `needs_ascii_paths` of a Windows target
+    /// for the compiles or for the links; this test fails.
+    #[test]
+    fn gcc_building_for_linux_is_given_paths_as_they_are() {
+        let g = planned_for(
+            Target::native(HostOs::Linux).unwrap(),
+            CompilerKind::Gcc,
+            Mode::Compile,
+            Some(Library::Static("app")),
+        );
+        let mut steps = [false; 3];
+        for step in &g.steps {
+            let args = args(step);
+            let i = match step.kind {
+                StepKind::Compile { .. } => 0,
+                StepKind::Link { .. } => 1,
+                StepKind::Archive { .. } => 2,
+                _ => continue,
+            };
+            steps[i] = true;
+            assert!(
+                args.iter().any(|a| Path::new(a) == step.output),
+                "{:?} names its output as it is: {args:?}",
+                step.kind
+            );
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.replace('\\', "/").starts_with("target/")),
+                "{args:?}"
+            );
+        }
+        assert_eq!(steps, [true; 3], "a compile, a link and an archive");
     }
 
     /// GCC links a program with C++ in it with `g++`, one of C only with

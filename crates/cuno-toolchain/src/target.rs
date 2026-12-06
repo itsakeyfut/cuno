@@ -69,8 +69,13 @@ impl Target {
     }
 }
 
-/// The triple `kind` is told to build for on `target`, or `None` where cuno
-/// passes none and the driver builds for its own default.
+/// The triple named for `kind`'s compiles on `target`, to the LLVM drivers
+/// (clang, clang-cl) as `--target` and to the Clang-based tools reading a
+/// command, or `None` where none is named and the driver and the tools
+/// build for their own default. cl is never given one: its value is the
+/// one a tool reading a cl command is told after `--`. Windows GCC's value
+/// is also the `-dumpmachine` text selection requires of a GCC
+/// (`select::gcc_release`).
 ///
 /// On Windows every compiler builds for an ABI the driver might not take
 /// by default: cl and the LLVM drivers for the MSVC ABI, so the objects

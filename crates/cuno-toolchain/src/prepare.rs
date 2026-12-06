@@ -156,8 +156,11 @@ impl Prepared {
 
     /// What besides each compile's arguments identifies its command: the
     /// compiler's `version`, the variables of the environment that decide
-    /// which headers and libraries it reads, and for GCC the runtime files
-    /// it links into every program (`build.md`, "Deciding what changed").
+    /// which headers and libraries it reads, for GCC the runtime files it
+    /// links into every program, and for a Linux Clang the directories it
+    /// searches for system headers, which a newer libstdc++ changes with
+    /// neither Clang's version nor the arguments changing, as an updated
+    /// SDK changes `INCLUDE` (`build.md`, "Deciding what changed").
     pub fn identity(&self, version: &str) -> Vec<OsString> {
         let var = |name| self.env.get(name).unwrap_or_default().to_owned();
         let mut out = vec![
@@ -169,6 +172,7 @@ impl Prepared {
         if let Some(gcc) = &self.gcc {
             out.extend(gcc.runtime.iter().map(OsString::from));
         }
+        out.extend(self.driver_include.iter().map(OsString::from));
         out
     }
 }
@@ -271,11 +275,9 @@ fn driver_include(
 ) -> Result<Vec<PathBuf>, ToolchainError> {
     let env = env.with("LC_ALL", "C".into()).without(&["LANGUAGE"]);
     let cwd = driver.parent().unwrap_or(Path::new("."));
-    let empty_input = match host {
-        HostOs::Windows => "NUL",
-        HostOs::Linux | HostOs::Other(_) => "/dev/null",
-    };
-    let args = ["-E", "-v", "-x", "c++", empty_input].map(std::ffi::OsStr::new);
+    // Asked only for a Linux target, which today is built only on a Linux
+    // host (`Target::native`), so the empty input is that host's.
+    let args = ["-E", "-v", "-x", "c++", "/dev/null"].map(std::ffi::OsStr::new);
     let unreadable = |output: String| ToolchainError::DriverUnreadable {
         compiler: kind.name(),
         path: driver.to_owned(),
@@ -370,6 +372,27 @@ mod tests {
             prepared(Env::default()).identity("1"),
             ["1", "", "", ""].map(OsStr::new)
         );
+    }
+
+    /// A Linux Clang's own header directories identify its commands: when
+    /// a newer libstdc++ moves them (`c++/13` to `c++/14`) with Clang's
+    /// version and the arguments unchanged, every object is rebuilt rather
+    /// than judged up to date.
+    ///
+    /// Mutation: leave `driver_include` out of `identity`; this test fails.
+    #[test]
+    fn a_linux_clang_s_header_directories_identify_commands() {
+        let prepared = |dirs: &[&str]| Prepared {
+            env: Env::default(),
+            sdk: None,
+            ignored: Vec::new(),
+            gcc: None,
+            driver_include: dirs.iter().map(PathBuf::from).collect(),
+        };
+        let gcc13 = prepared(&["/usr/include/c++/13", "/usr/include"]);
+        let gcc14 = prepared(&["/usr/include/c++/14", "/usr/include"]);
+        assert_ne!(gcc13.identity("18.1.3"), gcc14.identity("18.1.3"));
+        assert_eq!(gcc13.identity("18.1.3"), gcc13.identity("18.1.3"));
     }
 
     fn windows() -> Target {
@@ -518,10 +541,21 @@ End of search list.
 
     /// Answers `-E -v` as a Linux Clang would, and only when run in its own
     /// directory with its messages untranslated; `fails` makes it exit with
-    /// an error.
+    /// an error, and `stderr` replaces what it writes.
     struct LinuxClang {
         fails: bool,
+        stderr: Option<&'static str>,
         asked: std::cell::Cell<u32>,
+    }
+
+    impl LinuxClang {
+        fn answering() -> LinuxClang {
+            LinuxClang {
+                fails: false,
+                stderr: None,
+                asked: Default::default(),
+            }
+        }
     }
 
     impl Runner for LinuxClang {
@@ -539,15 +573,17 @@ End of search list.
             self.asked.set(self.asked.get() + 1);
             assert_eq!(Some(cwd), program.parent());
             assert_eq!(env.get("LC_ALL"), Some(OsStr::new("C")));
+            assert_eq!(env.get("LANGUAGE"), None);
             assert_eq!(args, ["-E", "-v", "-x", "c++", "/dev/null"].map(OsStr::new));
+            let stderr = match (self.stderr, self.fails) {
+                (Some(stderr), _) => stderr,
+                (None, true) => "clang: error: no such file",
+                (None, false) => CLANG_18_VERBOSE,
+            };
             Ok(crate::Output {
                 success: !self.fails,
                 stdout: b"# 1 \"/dev/null\"\n".to_vec(),
-                stderr: if self.fails {
-                    b"clang: error: no such file".to_vec()
-                } else {
-                    CLANG_18_VERBOSE.as_bytes().to_vec()
-                },
+                stderr: stderr.as_bytes().to_vec(),
             })
         }
     }
@@ -568,10 +604,7 @@ End of search list.
             executable: "/usr/bin/clang".into(),
             ..selected(None)
         };
-        let run = LinuxClang {
-            fails: false,
-            asked: Default::default(),
-        };
+        let run = LinuxClang::answering();
         let prepared = prepare(
             &clang,
             &env(),
@@ -598,7 +631,7 @@ End of search list.
 
         let broken = LinuxClang {
             fails: true,
-            asked: Default::default(),
+            ..LinuxClang::answering()
         };
         let err = prepare(
             &clang,
@@ -615,10 +648,7 @@ End of search list.
             "{err:?}"
         );
 
-        let on_windows = LinuxClang {
-            fails: false,
-            asked: Default::default(),
-        };
+        let on_windows = LinuxClang::answering();
         let prepared = prepare(
             &clang,
             &env(),
@@ -630,6 +660,97 @@ End of search list.
         .unwrap();
         assert!(prepared.include_dirs().is_empty());
         assert_eq!(on_windows.asked.get(), 0);
+    }
+
+    fn linux_clang() -> Selected {
+        Selected {
+            kind: CompilerKind::Clang,
+            executable: "/usr/bin/clang".into(),
+            ..selected(None)
+        }
+    }
+
+    /// Clang is asked with its messages untranslated whatever the user's
+    /// locale: `LC_ALL=C`, and no `LANGUAGE`, which GNU gettext reads
+    /// before `LC_ALL` and would translate the list's markers.
+    ///
+    /// Mutation: drop `.without(&["LANGUAGE"])` from `driver_include`; this
+    /// test fails.
+    #[test]
+    fn clang_is_asked_without_the_user_s_language() {
+        let env = Env::from_pairs(
+            [
+                ("LANGUAGE".into(), "ja".into()),
+                ("LC_ALL".into(), "ja_JP.UTF-8".into()),
+            ],
+            NameCase::Sensitive,
+        );
+        let run = LinuxClang::answering();
+        prepare(
+            &linux_clang(),
+            &env,
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap();
+        assert_eq!(run.asked.get(), 1);
+    }
+
+    /// On Linux only `clang` is asked for its header list: cl and
+    /// clang-cl build for Windows only, and GCC is asked by
+    /// `crate::gcc::install` instead.
+    ///
+    /// Mutation: ask `Clang | ClangCl` (or any other kind) on Linux; this
+    /// test fails.
+    #[test]
+    fn only_clang_is_asked_for_its_headers_on_linux() {
+        for kind in [CompilerKind::Msvc, CompilerKind::ClangCl] {
+            let run = LinuxClang::answering();
+            let prepared = prepare(
+                &Selected {
+                    kind,
+                    ..linux_clang()
+                },
+                &env(),
+                HostOs::Linux,
+                Target::native(HostOs::Linux).unwrap(),
+                &Kits(PathBuf::new()),
+                &run,
+            )
+            .unwrap();
+            assert_eq!(run.asked.get(), 0, "{kind:?}");
+            assert!(prepared.driver_include.is_empty(), "{kind:?}");
+        }
+    }
+
+    /// A Clang that exits with success but writes no search list it can
+    /// be read from is an error naming it, not a Clang with no system
+    /// headers, whose records would then miss every one.
+    ///
+    /// Mutation: take an unreadable answer as an empty list; this test
+    /// fails.
+    #[test]
+    fn a_zero_exit_with_no_search_list_is_an_error() {
+        let run = LinuxClang {
+            stderr: Some("clang version 18.1.3\nTarget: x86_64-pc-linux-gnu\n"),
+            ..LinuxClang::answering()
+        };
+        let err = prepare(
+            &linux_clang(),
+            &env(),
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, ToolchainError::DriverUnreadable { compiler: "clang", output, .. }
+                if output.contains("Target: x86_64-pc-linux-gnu")),
+            "{err:?}"
+        );
     }
 
     /// Answers as a GCC whose libraries are in `libs` would, and only when

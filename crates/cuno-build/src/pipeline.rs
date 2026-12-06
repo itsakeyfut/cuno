@@ -2249,6 +2249,89 @@ mod tests {
         }
     }
 
+    /// A recipe built for a Linux target tells CMake no compiler target:
+    /// the compiler's default is the one cuno builds for, where a Windows
+    /// target's Clang is told the MSVC one.
+    ///
+    /// Mutation: in `plan_recipe`, pass a Windows target to
+    /// `cmake_compiler`; this test fails.
+    #[test]
+    fn a_linux_recipe_tells_cmake_no_compiler_target() {
+        let (root, manifest) = package();
+        let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        mini.manifest.package.name = "mini".into();
+        mini.recipe = Some(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
+        });
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        app.dependencies.push(std::sync::Arc::new(mini));
+        let told = |target| -> Vec<String> {
+            let planned = planned_for(&app, target);
+            (planned.graph.steps.iter())
+                .filter(|s| matches!(s.kind, StepKind::Recipe { .. }))
+                .flat_map(|s| s.args.iter().map(|a| a.to_string_lossy().into_owned()))
+                .filter(|a| a.contains("_COMPILER_TARGET="))
+                .collect()
+        };
+        assert_eq!(
+            told(Target::native(HostOs::Linux).unwrap()),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            told(Target::native(HostOs::Windows).unwrap()),
+            [
+                "-DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc",
+                "-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc",
+            ]
+        );
+    }
+
+    /// compile_commands.json for a Linux Clang carries the compile as it
+    /// runs: no target and none of the include directories its
+    /// environment gave, which a tool finds as the driver does.
+    ///
+    /// Mutation: in `compile_commands`, pass a Windows target to
+    /// `ToolContext::of`; this test fails.
+    #[test]
+    fn a_linux_clang_s_compile_commands_name_no_target_or_include_list() {
+        let (root, manifest) = package();
+        let package = ResolvedPackage::new(root.path(), manifest);
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let tool = Toolchain {
+            selected: clang(Version::find_in("18.1.3").unwrap()),
+            env: &env,
+            include: vec![
+                PathBuf::from("/usr/include/c++/13"),
+                PathBuf::from("/usr/include"),
+            ],
+            identity: Vec::new(),
+        };
+        write_compile_commands(
+            &package,
+            &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
+            HostOs::Windows,
+            Target::native(HostOs::Linux).unwrap(),
+            &tool,
+            Path::new(BUNDLED),
+        )
+        .unwrap()
+        .unwrap();
+        let written = std::fs::read_to_string(root.path().join(compdb::FILE)).unwrap();
+        assert!(written.contains("main.cpp"), "{written}");
+        for absent in ["--target", "-nostdlibinc", "-idirafter", "/usr/include"] {
+            assert!(!written.contains(absent), "{absent} in {written}");
+        }
+    }
+
     /// A Linux target's build runs the rules of `[platform.linux.build]`,
     /// and a Windows target's does not (`docs/en/specs/build.md`, "Custom
     /// rules").

@@ -932,7 +932,9 @@ mod tests {
     /// the target's doing.
     ///
     /// Mutation: emit `--target=x86_64-pc-windows-msvc` for a Linux Clang
-    /// link, or `-lwinpthread` for a Linux GCC link; this test fails.
+    /// link, or any runtime argument (`-lwinpthread`, or
+    /// `vec!["-static-libstdc++"]` from `gcc_runtime_args`) for a Linux GCC
+    /// link; this test fails.
     #[test]
     fn a_linux_link_names_no_target_and_no_mingw_runtime() {
         let exe = Linked::Executable {
@@ -951,9 +953,11 @@ mod tests {
         );
         for cxx in [false, true] {
             let gcc = link(linux(), CompilerKind::Gcc, cxx);
-            for mingw in ["-lwinpthread", "-static-libgcc", "-Wl,-Bstatic", "-lstdc++"] {
-                assert!(!gcc.contains(&mingw.to_owned()), "{mingw} {gcc:?}");
-            }
+            assert_eq!(
+                gcc,
+                ["a.obj", "b.obj", "-o", "app.exe", "-mconsole"],
+                "cxx={cxx}"
+            );
             assert!(link(windows(), CompilerKind::Gcc, cxx).contains(&"-lwinpthread".to_owned()));
         }
     }
