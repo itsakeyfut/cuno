@@ -47,8 +47,10 @@ pub fn static_library_file(target: Target, kind: CompilerKind, name: &str) -> St
 /// a library" and "Output").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SharedLibraryFiles {
-    /// The library a program loads: the DLL, or the `.so`.
-    pub library: String,
+    /// The file a program loads at run time, the DLL or the `.so`, which a
+    /// build places beside the executables rather than in `lib/` with the
+    /// static libraries.
+    pub shared: String,
     /// Its import library, which programs link with in its place; none on
     /// Linux, where they link with the library itself.
     pub import: Option<String>,
@@ -68,13 +70,13 @@ pub fn shared_library_files(target: Target, kind: CompilerKind, name: &str) -> S
                 CompilerKind::Gcc => format!("lib{name}.dll.a"),
             };
             SharedLibraryFiles {
-                library: format!("{name}.dll"),
+                shared: format!("{name}.dll"),
                 import: Some(import),
                 pdb: Some(format!("{name}.pdb")),
             }
         }
         TargetOs::Linux => SharedLibraryFiles {
-            library: format!("lib{name}.so"),
+            shared: format!("lib{name}.so"),
             import: None,
             pdb: None,
         },
@@ -177,7 +179,7 @@ mod tests {
             assert_eq!(
                 shared_library_files(windows(), kind, "m"),
                 SharedLibraryFiles {
-                    library: "m.dll".into(),
+                    shared: "m.dll".into(),
                     import: Some("m.lib".into()),
                     pdb: Some("m.pdb".into()),
                 }
@@ -186,7 +188,7 @@ mod tests {
         assert_eq!(
             shared_library_files(windows(), CompilerKind::Gcc, "m"),
             SharedLibraryFiles {
-                library: "m.dll".into(),
+                shared: "m.dll".into(),
                 import: Some("libm.dll.a".into()),
                 pdb: Some("m.pdb".into()),
             }
@@ -212,7 +214,7 @@ mod tests {
             assert_eq!(
                 shared_library_files(linux, kind, "m"),
                 SharedLibraryFiles {
-                    library: "libm.so".into(),
+                    shared: "libm.so".into(),
                     import: None,
                     pdb: None,
                 },

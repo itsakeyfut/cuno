@@ -42,7 +42,7 @@ impl Problems<'_> {
 /// the problems, and the diagnosis goes on without them. The compiler goes
 /// through the build's own steps (`toolchain::steps`), which report here
 /// rather than stop.
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn doctor(
     compiler: Option<String>,

@@ -622,6 +622,33 @@ mod tests {
         }
     }
 
+    /// A shared library for a target without import libraries or PDBs
+    /// (Linux) names neither to any driver, even with debug information.
+    ///
+    /// Mutation: emit `/IMPLIB:`, `/implib:`, `--out-implib` or the PDB
+    /// argument with an empty path when there is none; this test fails.
+    #[test]
+    fn a_shared_library_without_an_import_library_names_none() {
+        let debug = ProfileSettings {
+            debug_info: true,
+            ..profile()
+        };
+        let shared = Linked::Shared {
+            import: None,
+            pdb: None,
+        };
+        for kind in CompilerKind::ALL {
+            let got = args_linking(kind, &build(), &debug, shared, false);
+            assert!(
+                !got.iter().any(|a| {
+                    let a = a.to_ascii_lowercase();
+                    a.contains("implib") || a.starts_with("/pdb")
+                }),
+                "{kind:?}: {got:?}"
+            );
+        }
+    }
+
     /// An executable of a shared library's package is told to write no
     /// import library (link.exe no `.exp` either), right after its
     /// subsystem; any other executable is not, so a `/IMPLIB` in

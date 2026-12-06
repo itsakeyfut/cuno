@@ -351,9 +351,10 @@ impl Layout {
     }
 
     /// The object of `file`, a source of cuno's bundled test runtime, for
-    /// `package`: `test/<package>/cuno/<file>.obj` (`.o` on Linux). The runtime lies outside
-    /// the project, so it has a directory of its own rather than a place
-    /// beside the project's sources. Only a test layout has one.
+    /// `package`: `test/<package>/cuno/<file>.obj` (`.o` on Linux). The
+    /// runtime lies outside the project, so it has a directory of its own
+    /// rather than a place beside the project's sources. Only a test layout
+    /// has one.
     pub fn runtime_object(&self, package: &str, file: &str) -> PathBuf {
         assert!(self.is_test(), "a runtime object from a program's layout");
         self.test_dir()

@@ -419,7 +419,7 @@ pub(crate) fn add(
 /// given, then resolved and locked as any added dependency is; nothing is
 /// written unless all of it succeeds (`docs/en/specs/commands.md`,
 /// "`cuno add`").
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn add_from_index(
     given: &str,
@@ -517,7 +517,7 @@ fn add_from_index(
 
 /// `cuno remove`: removes `names` from `[dependencies]` and resolves; any
 /// name not there removes none.
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn remove(
     names: &[String],

@@ -559,7 +559,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         Some(Library::Shared(name)) => {
             let files = shared_library_files(layout.target(), p.kind, name);
             let (dll, import, pdb) = (
-                layout.beside_executables(&files.library),
+                layout.beside_executables(&files.shared),
                 files.import.map(|f| layout.library(&f)),
                 files.pdb.map(|f| layout.library(&f)),
             );
@@ -775,13 +775,28 @@ mod tests {
 
     /// [`planned`], making the library `library` too.
     fn planned_with(kind: CompilerKind, mode: Mode, library: Option<Library<'_>>) -> Graph {
+        planned_for(
+            Target::native(HostOs::Windows).unwrap(),
+            kind,
+            mode,
+            library,
+        )
+    }
+
+    /// [`planned_with`] for `target`, on a Windows host.
+    fn planned_for(
+        target: Target,
+        kind: CompilerKind,
+        mode: Mode,
+        library: Option<Library<'_>>,
+    ) -> Graph {
         let sources = sources();
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
-            Target::native(HostOs::Windows).unwrap(),
+            target,
         );
         let compile = |lang, purpose: Purpose| {
             compile_settings(
@@ -789,7 +804,7 @@ mod tests {
                 kind,
                 Profile::Dev,
                 lang,
-                Target::native(HostOs::Windows).unwrap(),
+                target,
                 Path::new(BUNDLED),
                 purpose.test,
                 purpose.mode,
@@ -982,6 +997,57 @@ mod tests {
                 .is_some_and(|p| Path::new(p) == Path::new("C:/p/target/debug/lib/app.lib"))),
             "{args:?}"
         );
+    }
+
+    /// For a Linux target, on any host, a static library is
+    /// `lib/lib<name>.a` and a shared one `lib<name>.so` beside the
+    /// executables, linked with no import library (`docs/en/specs/build.md`,
+    /// "Output"). Clang, whose Windows names differ from both.
+    ///
+    /// Mutation: in `plan`, pass a Windows target to `static_library_file`
+    /// or `shared_library_files`; this test fails.
+    #[test]
+    fn a_linux_target_plans_lib_name_a_and_lib_name_so() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let only = |graph: &Graph, kind: fn(&StepKind) -> bool| {
+            let found: Vec<Step> = graph
+                .steps
+                .iter()
+                .filter(|s| kind(&s.kind))
+                .cloned()
+                .collect();
+            let [step] = &found[..] else {
+                panic!("{found:?}")
+            };
+            step.clone()
+        };
+        let archive = only(
+            &planned_for(
+                linux,
+                CompilerKind::Clang,
+                Mode::Compile,
+                Some(Library::Static("app")),
+            ),
+            |k| matches!(k, StepKind::Archive { .. }),
+        );
+        assert_eq!(archive.output, Path::new("C:/p/target/debug/lib/libapp.a"));
+        let shared = only(
+            &planned_for(
+                linux,
+                CompilerKind::Clang,
+                Mode::Compile,
+                Some(Library::Shared("app")),
+            ),
+            |k| matches!(k, StepKind::LinkShared { .. }),
+        );
+        assert_eq!(
+            shared.kind,
+            StepKind::LinkShared {
+                lib: "app".into(),
+                import: None,
+            }
+        );
+        assert_eq!(shared.output, Path::new("C:/p/target/debug/libapp.so"));
     }
 
     fn args(step: &Step) -> Vec<String> {

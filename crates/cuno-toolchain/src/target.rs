@@ -18,6 +18,13 @@ pub enum TargetOs {
 }
 
 /// What a build makes programs for.
+///
+/// A build takes it beside the host, as an argument of its own, though
+/// today one follows from the other ([`Target::native`]): the host decides
+/// how tools are found and names compared, the target what is written, and
+/// the two diverge once a build can be asked for another target (#620).
+/// That is why functions that take both may carry more arguments than
+/// clippy likes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     os: TargetOs,
@@ -31,7 +38,7 @@ impl Target {
         let os = match host {
             HostOs::Windows => TargetOs::Windows,
             HostOs::Linux => TargetOs::Linux,
-            HostOs::Other(os) => return Err(ToolchainError::UnsupportedSystem { os }),
+            HostOs::Other(os) => return Err(ToolchainError::UnsupportedHost { os }),
         };
         Ok(Target { os })
     }

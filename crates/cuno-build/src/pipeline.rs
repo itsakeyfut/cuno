@@ -234,7 +234,7 @@ fn include_dependency_generated(
 /// It refuses a dependency's rules that are not allowed and removes what
 /// no rule makes any more, as a build does; a rule that fails is
 /// [`BuildError::Failed`], naming its package, its output already printed.
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_rules(
     package: &ResolvedPackage,
@@ -331,7 +331,7 @@ fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
 
 /// compile_commands.json from sources already classified, with the same
 /// settings whatever is built (`editor_settings`); the sources it describes.
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn compile_commands(
     package: &ResolvedPackage,
@@ -1236,7 +1236,7 @@ fn recipe_too_deep(name: &str, build_dir: &Path, host: HostOs) -> Option<BuildEr
 /// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
 /// The configure starts afresh whenever it runs, so a cache another
 /// compiler left is never reused.
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn plan_recipe(
     tool: &Toolchain<'_>,
@@ -1347,7 +1347,7 @@ fn plan_recipe(
     let file = |link: &str| {
         let name = if shared {
             let files = shared_library_files(target, kind, link);
-            files.import.unwrap_or(files.library)
+            files.import.unwrap_or(files.shared)
         } else {
             static_library_file(target, kind, link)
         };
@@ -1406,7 +1406,7 @@ fn plan_recipe(
             .map(|link| {
                 install
                     .join("bin")
-                    .join(shared_library_files(target, kind, link).library)
+                    .join(shared_library_files(target, kind, link).shared)
             })
             .collect();
     }
@@ -2165,6 +2165,118 @@ mod tests {
             ..Options::default()
         };
         build_with(root, manifest, fake, options).0
+    }
+
+    /// `package`'s build planned for `target` on a Windows host, nothing
+    /// run.
+    fn planned_for(package: &ResolvedPackage, target: Target) -> Planned {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let fake = Fake::default();
+        let request = Request {
+            package,
+            target_dir: &cuno_manifest::OutputDir::for_tests(package.root().join("target")),
+            profile: Profile::Dev,
+            goal: Goal::Build,
+            host: HostOs::Windows,
+            target,
+            bundled: Path::new(BUNDLED),
+            jobs: 1,
+            started: Instant::now(),
+            toolchain: Toolchain {
+                selected: clang(Version::find_in("22.1.8").unwrap()),
+                env: &env,
+                include: Vec::new(),
+                identity: Vec::new(),
+            },
+            spawner: &fake,
+            sources: &std::collections::BTreeMap::new(),
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        match plan(&request, &mut shell) {
+            Ok(planned) => planned,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// For a Linux target, a package links a shared dependency, one cuno
+    /// builds or one a recipe installs, through the `.so` itself, having no
+    /// import library to take (`docs/en/specs/build.md`, "Output").
+    ///
+    /// Mutation: in `plan_dependency` or `plan_recipe`, take the import
+    /// library or nothing (`unwrap_or_default()`) for a shared library
+    /// without one; this test fails.
+    #[test]
+    fn a_linux_dependent_links_a_shared_dependency_s_so() {
+        let (root, manifest) = package();
+        let (dir, geo) = package_with("[lib]\nkind = \"shared\"\n", &["geo.cpp"]);
+        let mut geo = ResolvedPackage::new(dir.path(), geo);
+        geo.manifest.package.name = "geo".into();
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        app.dependencies.push(std::sync::Arc::new(geo));
+        let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        mini.manifest.package.name = "mini".into();
+        mini.recipe = Some(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
+        });
+        app.dependencies.push(std::sync::Arc::new(mini));
+        let planned = planned_for(&app, Target::native(HostOs::Linux).unwrap());
+        let so = root.path().join("target/debug/libgeo.so");
+        let shared = (planned.graph.steps.iter())
+            .find(|s| matches!(s.kind, StepKind::LinkShared { .. }))
+            .unwrap();
+        assert_eq!(paths::lexical(&shared.output), so);
+        let link = (planned.graph.steps.iter())
+            .find(|s| matches!(&s.kind, StepKind::Link { .. }))
+            .unwrap();
+        let installed = recipes.path().join("recipes/mini/install/lib/libmini.so");
+        for file in [so, installed] {
+            assert!(
+                link.args
+                    .iter()
+                    .any(|a| paths::lexical(Path::new(a)) == file),
+                "{file:?} in {:?}",
+                link.args
+            );
+        }
+    }
+
+    /// A Linux target's build runs the rules of `[platform.linux.build]`,
+    /// and a Windows target's does not (`docs/en/specs/build.md`, "Custom
+    /// rules").
+    ///
+    /// Mutation: in `plan`, read the rules of `Os::Windows` whatever the
+    /// target; this test fails.
+    #[test]
+    fn a_linux_target_runs_the_linux_rules() {
+        let (root, manifest) = package_with(
+            "[[platform.linux.build.rule]]\n\
+             inputs = [\"gen/*.x\"]\n\
+             command = [\"tools/x\", \"{in}\"]\n\
+             outputs = [\"{stem}.c\"]\n",
+            &[],
+        );
+        for dir in ["gen", "tools"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        std::fs::write(root.path().join("gen/a.x"), "").unwrap();
+        std::fs::write(root.path().join("tools/x"), "").unwrap();
+        let package = ResolvedPackage::new(root.path(), manifest);
+        let rules = |target| {
+            (planned_for(&package, target).graph.steps.iter())
+                .filter(|s| matches!(s.kind, StepKind::Rule { .. }))
+                .count()
+        };
+        assert_eq!(rules(Target::native(HostOs::Linux).unwrap()), 1);
+        assert_eq!(rules(Target::native(HostOs::Windows).unwrap()), 0);
     }
 
     /// compile_commands.json is written before anything runs, so a failed

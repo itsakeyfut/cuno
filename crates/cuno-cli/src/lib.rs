@@ -518,13 +518,13 @@ pub fn run(process: Process) -> i32 {
     );
     // Once, for every command that builds or lays out a build; only those
     // report a host cuno cannot build on.
-    let target = Target::native(host);
+    let build_target = Target::native(host);
     let given = Values {
         env: &env,
         cwd: &cwd,
         exe: &exe,
         host,
-        target: &target,
+        build_target: &build_target,
         temp: &temp,
         cores,
     };
@@ -599,7 +599,7 @@ struct Values<'a> {
     env: &'a Env,
     cwd: &'a Result<PathBuf, String>,
     host: HostOs,
-    target: &'a Result<Target, ToolchainError>,
+    build_target: &'a Result<Target, ToolchainError>,
     temp: &'a Path,
     exe: &'a Result<PathBuf, String>,
     cores: NonZeroU32,
@@ -615,8 +615,8 @@ impl Values<'_> {
 
     /// What builds on this host make programs for, or the error a command
     /// that builds reports on a host cuno cannot build on (exit code 3).
-    fn target(&self) -> Result<Target, Box<dyn CunoError>> {
-        self.target
+    fn build_target(&self) -> Result<Target, Box<dyn CunoError>> {
+        self.build_target
             .clone()
             .map_err(|e| Box::new(e) as Box<dyn CunoError>)
     }
@@ -710,7 +710,7 @@ pub(crate) enum Tools {
     Leave,
 }
 
-// Each argument answers its own question; a struct would only rename them.
+// The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_dependencies(
     mut settings: Settings,
@@ -861,7 +861,7 @@ fn dispatch(
                 resolved,
                 &cwd,
                 given.host,
-                given.target()?,
+                given.build_target()?,
                 shell,
             )?;
             return Ok(0);
@@ -963,7 +963,7 @@ fn dispatch(
                 shell,
             );
             build::refuse_target(target.as_deref())?;
-            let target = given.target()?;
+            let build_target = given.build_target()?;
             let resolved = resolved.and_then(|s| {
                 with_dependencies(
                     s,
@@ -971,13 +971,20 @@ fn dispatch(
                     Tools::Fetch,
                     env,
                     given.host,
-                    target,
+                    build_target,
                     &cwd,
                     shell,
                 )
             });
             return lint::lint(
-                fix, resolved, env, &cwd, given.host, target, given.temp, shell,
+                fix,
+                resolved,
+                env,
+                &cwd,
+                given.host,
+                build_target,
+                given.temp,
+                shell,
             );
         }
         Some(Command::Doctor { compiler }) => {
@@ -1002,7 +1009,7 @@ fn dispatch(
                 network: cuno_deps::Network::Offline,
                 lock: cuno_deps::LockMode::ReadOnly,
             };
-            let target = given.target()?;
+            let build_target = given.build_target()?;
             let resolved = resolved.and_then(|s| {
                 with_dependencies(
                     s,
@@ -1010,13 +1017,20 @@ fn dispatch(
                     Tools::Leave,
                     env,
                     given.host,
-                    target,
+                    build_target,
                     &cwd,
                     shell,
                 )
             });
             let problems = doctor::doctor(
-                compiler, resolved, env, &cwd, given.host, target, given.temp, shell,
+                compiler,
+                resolved,
+                env,
+                &cwd,
+                given.host,
+                build_target,
+                given.temp,
+                shell,
             );
             return Ok(if problems == 0 { 0 } else { 1 });
         }
@@ -1039,7 +1053,7 @@ fn dispatch(
                 shell,
             );
             let host = given.host;
-            let target = given.target()?;
+            let build_target = given.build_target()?;
             return match command {
                 Command::Add {
                     name,
@@ -1066,30 +1080,45 @@ fn dispatch(
                         version,
                     };
                     deps::add(
-                        name, added, offline, resolved, env, host, target, &cwd, shell,
+                        name,
+                        added,
+                        offline,
+                        resolved,
+                        env,
+                        host,
+                        build_target,
+                        &cwd,
+                        shell,
                     )
                 }
-                Command::Remove { names, offline } => {
-                    deps::remove(&names, offline, resolved, env, host, target, &cwd, shell)
-                }
+                Command::Remove { names, offline } => deps::remove(
+                    &names,
+                    offline,
+                    resolved,
+                    env,
+                    host,
+                    build_target,
+                    &cwd,
+                    shell,
+                ),
                 Command::Update { name } => {
-                    deps::update(name, resolved, env, host, target, &cwd, shell)
+                    deps::update(name, resolved, env, host, build_target, &cwd, shell)
                 }
                 Command::Tree { fetch } => deps::tree(
                     fetch.into(),
                     resolved,
                     env,
                     host,
-                    target,
+                    build_target,
                     &cwd,
                     stdout.as_mut(),
                     shell,
                 ),
                 Command::Fetch { fetch } => {
-                    deps::fetch(fetch.into(), resolved, env, host, target, &cwd, shell)
+                    deps::fetch(fetch.into(), resolved, env, host, build_target, &cwd, shell)
                 }
                 Command::Vendor { fetch } => {
-                    deps::vendor(fetch.into(), resolved, env, host, target, &cwd, shell)
+                    deps::vendor(fetch.into(), resolved, env, host, build_target, &cwd, shell)
                 }
                 _ => unreachable!("only the dependency commands come here"),
             };
@@ -1170,7 +1199,7 @@ fn dispatch(
         env,
         &cwd,
         given.host,
-        given.target()?,
+        given.build_target()?,
         given.temp,
         shell,
     )
@@ -1388,20 +1417,56 @@ mod tests {
 
     const ESC: char = '\u{1b}';
 
-    /// On a system cuno cannot build on yet, a command that builds is a
-    /// setup error naming the system; one that does not still works.
+    /// On a host cuno cannot build on yet, every command that builds or
+    /// depends on the build stops with exit code 3, naming the host and
+    /// where cuno builds; every command that does not depend on the OS never
+    /// reports it (it may fail here for reasons of its own)
+    /// (`docs/en/specs/toolchain.md`, "Linux (M8)").
     ///
-    /// Mutation: build for Windows on any host, or report the error for
-    /// every command; this test fails.
+    /// Mutation: give `clean`, `lint`, `doctor`, the dependency commands or
+    /// the build commands `Target::native(HostOs::Windows).unwrap()` in
+    /// place of `given.build_target()?`; call `given.build_target()?` at the
+    /// top of the `fmt` arm; or change the help in `ToolchainError`'s
+    /// `UnsupportedHost`; this test fails.
     #[test]
-    fn a_host_cuno_cannot_build_on_stops_only_what_builds() {
+    fn an_unsupported_host_stops_exactly_the_commands_that_build() {
         let macos = HostOs::Other("macos");
-        let (code, _, err) = run_on(macos, &["build"], terminals(false, false));
-        assert_eq!(code, 3, "{err}");
-        assert!(err.contains("cuno cannot build on macos yet"), "{err}");
-        // Without a command, the usage is printed by the dispatch itself.
-        let (code, out, err) = run_on(macos, &[], terminals(false, false));
-        assert_eq!(code, 0, "{out}{err}");
+        let stops: [&[&str]; 13] = [
+            &["build"],
+            &["check"],
+            &["run"],
+            &["test"],
+            &["clean"],
+            &["lint"],
+            &["doctor"],
+            &["add", "geo"],
+            &["remove", "geo"],
+            &["update"],
+            &["tree"],
+            &["fetch"],
+            &["vendor"],
+        ];
+        for args in stops {
+            let (code, _, err) = run_on(macos, args, terminals(false, false));
+            assert_eq!(code, 3, "{args:?}: {err}");
+            let lines: Vec<&str> = err.lines().collect();
+            assert!(
+                lines.contains(&"error: cuno cannot build on macos yet")
+                    && lines.contains(&"help: cuno builds on Windows and Linux"),
+                "{args:?}: {err}"
+            );
+        }
+        let works: [&[&str]; 5] = [
+            &["new", "x"],
+            &["init"],
+            &["fmt"],
+            &["toolchain", "list"],
+            &["self", "update"],
+        ];
+        for args in works {
+            let (_, out, err) = run_on(macos, args, terminals(false, false));
+            assert!(!err.contains("cannot build on"), "{args:?}: {out}{err}");
+        }
     }
 
     /// Each stream is colored by whether it is the terminal, not the other:

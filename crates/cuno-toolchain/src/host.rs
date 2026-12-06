@@ -58,4 +58,16 @@ mod tests {
         assert_eq!(HostOs::Linux.executable("clang"), "clang");
         assert_eq!(HostOs::Other("macos").executable("clang"), "clang");
     }
+
+    /// Windows compares names without regard to case; Linux and any other
+    /// host with it.
+    ///
+    /// Mutation: make `HostOs::Other(_)` or Linux case-insensitive, or
+    /// Windows case-sensitive; this test fails.
+    #[test]
+    fn only_windows_compares_names_without_case() {
+        assert_eq!(HostOs::Windows.name_case(), NameCase::Insensitive);
+        assert_eq!(HostOs::Linux.name_case(), NameCase::Sensitive);
+        assert_eq!(HostOs::Other("macos").name_case(), NameCase::Sensitive);
+    }
 }
