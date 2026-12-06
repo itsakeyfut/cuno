@@ -39,6 +39,7 @@
   - 理由: 版付きの名前をすべて探すと、どれを選ぶかの規則が増え、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。
 - ビルド対象はコンパイラの既定（ホストの `x86_64-unknown-linux-gnu`）で、cuno は `--target` を渡さない。MSVC のツールセットも Visual Studio も要らない。C++ の標準ライブラリはコンパイラの既定（GCC・Clang とも、ふつうは libstdc++）。
 - 自動選択の既定は GCC（下の「選択」）。
+- cuno が対応していない OS（今は Windows と Linux 以外）で、ビルドに関わるコマンド（`build`・`check`・`run`・`test`・`clean`・`lint`・`doctor`・依存のコマンド）を実行するとエラー（終了コード 3）。``error: cuno cannot build on <OS> yet`` と `help: cuno builds on Windows and Linux`（`<OS>` は Rust の名前、`macos` など）。`new`・`init`・`fmt`・`toolchain`・`self` は OS に関係しないので、そのまま動く。
 - Linux で `msvc` か `clang-cl` が選ばれたらエラー（終了コード 3）。``error: `<名前>` is not available on Linux`` と `help: use gcc or clang`。別のコンパイラで黙ってビルドしない。
 
 ## 言語規格

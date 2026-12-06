@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob de5a85e4fa333edbf45c6ebb40f0dc20c1c40ba1 -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 7e3a002ff72b38c2fb1b282e338bc983448e1ddf -->
 
 # Toolchain
 
@@ -41,6 +41,7 @@ All three major families are supported.
   - Rationale: looking for every versioned name would add rules for which one to pick, and the same `Cuno.toml` would pick a different compiler depending on how the machine was set up.
 - The target is the compiler's default (the host, `x86_64-unknown-linux-gnu`); cuno does not pass `--target`. Neither the MSVC toolset nor Visual Studio is needed. The C++ standard library is the compiler's default (usually libstdc++ for both GCC and Clang).
 - The default for automatic selection is GCC ("Selection" below).
+- On an OS cuno does not support yet (anything but Windows and Linux for now), a command that builds or depends on the build (`build`, `check`, `run`, `test`, `clean`, `lint`, `doctor`, the dependency commands) is an error (exit code 3): ``error: cuno cannot build on <OS> yet`` and `help: cuno builds on Windows and Linux` (`<OS>` is Rust's name for it, such as `macos`). `new`, `init`, `fmt`, `toolchain` and `self` do not depend on the OS and work as they do elsewhere.
 - When `msvc` or `clang-cl` is selected on Linux, it is an error (exit code 3), with ``error: `<name>` is not available on Linux`` and `help: use gcc or clang`. cuno does not silently build with another compiler.
 
 ## Language standards
