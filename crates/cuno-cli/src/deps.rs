@@ -681,8 +681,12 @@ fn render_tree(resolved: &Resolved) -> String {
             Some(features) if !features.is_empty() => format!(" [{}]", features.join(", ")),
             _ => String::new(),
         };
+        // Its license, as written (`dependencies.md`, "Linking").
+        let license = (package.manifest.package.license.as_ref())
+            .map(|l| format!(" {l}"))
+            .unwrap_or_default();
         format!(
-            "{name} v{} ({source}){features}",
+            "{name} v{} ({source}){features}{license}",
             package.manifest.package.version
         )
     }
@@ -711,8 +715,11 @@ fn render_tree(resolved: &Resolved) -> String {
         }
     }
     let root = &resolved.root;
+    let license = (root.manifest.package.license.as_ref())
+        .map(|l| format!(" {l}"))
+        .unwrap_or_default();
     let mut out = format!(
-        "{} v{}\n",
+        "{} v{}{license}\n",
         root.manifest.package.name, root.manifest.package.version
     );
     below(

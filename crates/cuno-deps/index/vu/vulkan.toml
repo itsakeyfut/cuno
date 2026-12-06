@@ -1,6 +1,7 @@
 name = "vulkan"
 kind = "shared"
 build-system = "cmake"
+license = "Apache-2.0"
 # The loader, vulkan-1.dll, is installed by the GPU driver; only the SDK's
 # import library and headers are used, and nothing is built from source.
 links = ["vulkan-1"]

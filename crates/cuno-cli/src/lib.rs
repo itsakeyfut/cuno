@@ -723,6 +723,14 @@ pub(crate) fn with_dependencies(
         for warning in &resolved.warnings {
             shell.warning_lines(&warning.message, warning.detail());
         }
+        // What the dependencies' licenses ask of a program built with them,
+        // for the commands that build (`dependencies.md`, "Linking").
+        if tools == Tools::Fetch {
+            for warning in cuno_deps::license_warnings(&resolved.root) {
+                shell.warning(warning.message());
+                shell.help(warning.help());
+            }
+        }
         // For each dependency's `Compiling` line, as `cuno tree` shows it
         // (commands.md, "`cuno build` / `cuno check`"). The lock's root
         // entry shows as empty and is left out: the project's line names its

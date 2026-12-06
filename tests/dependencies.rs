@@ -469,3 +469,87 @@ version = \"1.0.0\"
         fmt.stderr
     );
 }
+
+/// Each package's license ends its `cuno tree` line, and a build warns of
+/// an LGPL library linked statically and a GPL one however it is linked,
+/// unless an `OR` offers another; neither stops it
+/// (`docs/en/specs/dependencies.md`, "Linking").
+///
+/// Mutation: warn of a shared LGPL library, of `GPL OR MIT`, or of one
+/// with no license, leave the license off `cuno tree`, or stop the build;
+/// this test fails.
+#[test]
+fn a_dependency_s_license_is_shown_and_warned_about() {
+    let Some((compiler, _)) = [
+        ("msvc", Compiler::Msvc),
+        ("clang", Compiler::Clang),
+        ("gcc", Compiler::Gcc),
+    ]
+    .into_iter()
+    .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some()) else {
+        return;
+    };
+    let lib = |name: &str, kind: &str, license: &str| {
+        let license = if license.is_empty() {
+            String::new()
+        } else {
+            format!("license = \"{license}\"\n")
+        };
+        (
+            format!("{DIR}/{name}/Cuno.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n{license}\n[lib]\nkind = \"{kind}\"\n"
+            ),
+            format!("{DIR}/{name}/src/{name}.c"),
+            format!(
+                "{}_API int {name}_value(void) {{ return 1; }}\n",
+                name.to_ascii_uppercase()
+            ),
+        )
+    };
+    let libs = [
+        lib("lgstatic", "static", "LGPL-2.1-or-later"),
+        lib("lgshared", "shared", "LGPL-2.1-only"),
+        lib("gpl", "static", "GPL-3.0-only"),
+        lib("either", "static", "GPL-3.0-only OR MIT"),
+        lib("plain", "static", ""),
+    ];
+    let mut p = Project::new()
+        .file(
+            &format!("{DIR}/app/Cuno.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\nlicense = \"MIT\"\n\n[dependencies]\n\
+             lgstatic = { path = \"../lgstatic\" }\nlgshared = { path = \"../lgshared\" }\n\
+             gpl = { path = \"../gpl\" }\neither = { path = \"../either\" }\nplain = { path = \"../plain\" }\n",
+        )
+        .file(&format!("{DIR}/app/src/main.c"), "int main(void) { return 0; }\n");
+    for (manifest, text, source, body) in &libs {
+        p = p.file(manifest, text).file(source, body);
+    }
+    let tree = cuno_in(&p, "app", &["tree"], &[]);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    for line in [
+        "app v0.1.0 MIT",
+        "lgstatic v0.1.0 (path ../lgstatic) LGPL-2.1-or-later",
+        "either v0.1.0 (path ../either) GPL-3.0-only OR MIT",
+        "plain v0.1.0 (path ../plain)\n",
+    ] {
+        assert!(tree.stdout.contains(line), "{line}: {}", tree.stdout);
+    }
+    assert!(!tree.stderr.contains("warning: `"), "{}", tree.stderr);
+
+    let build = cuno_in(&p, "app", &["build", "--compiler", compiler], &[]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    for expected in [
+        "warning: `lgstatic` is under LGPL-2.1-or-later and is linked statically; distributing the program carries obligations under that license\nhelp: check what LGPL-2.1-or-later asks of a program that links it statically\n",
+        "warning: `gpl` is under GPL-3.0-only, which extends to a program distributed with it\nhelp: check what GPL-3.0-only asks of a program that links it\n",
+    ] {
+        assert!(
+            build.stderr.contains(expected),
+            "{expected}: {}",
+            build.stderr
+        );
+    }
+    for quiet in ["`lgshared`", "`either`", "`plain`"] {
+        assert!(!build.stderr.contains(quiet), "{quiet}: {}", build.stderr);
+    }
+}
