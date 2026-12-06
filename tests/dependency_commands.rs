@@ -1,6 +1,9 @@
 //! `cuno add`, `remove`, `update`, `tree` and `fetch` on local repositories
 //! reached as `file://`, so that no test needs the network. See
 //! docs/en/specs/commands.md, "`cuno add`" to "`cuno fetch`".
+// Written for Windows and its compilers; runs on Linux once #614
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

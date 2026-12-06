@@ -192,6 +192,9 @@ mod tests {
     /// given, `CUNO_HOME` and `CARGO_HOME` included.
     ///
     /// Mutation: ignore `CUNO_HOME` or `CARGO_HOME`; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_homes_come_from_the_environment() {
         let given = env(&[
@@ -227,11 +230,13 @@ mod tests {
 
     /// A release server whose latest is `latest`, serving a zip of a
     /// `cuno.exe` holding `b"new"` and its SHA-256.
+    #[cfg(windows)]
     struct Release {
         latest: &'static str,
         zip: Vec<u8>,
     }
 
+    #[cfg(windows)]
     impl Fetch for Release {
         fn redirect(&self, _: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
             Ok(Some(format!("{}/tag/v{}", release::RELEASES, self.latest)))
@@ -252,10 +257,12 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     fn tar() -> PathBuf {
         cuno_fetch::system_tar(&Env::from_process())
     }
 
+    #[cfg(windows)]
     fn release(latest: &'static str) -> Release {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cuno.exe"), b"new").unwrap();
@@ -279,6 +286,7 @@ mod tests {
     /// stale `cuno.exe.old` beside it, running `current`: the result, what
     /// was printed, the executable's bytes, and whether the stale copy is
     /// gone.
+    #[cfg(windows)]
     fn run(latest: &'static str, current: &str) -> (i32, String, Vec<u8>) {
         let home = tempfile::tempdir().unwrap();
         let exe = home.path().join("cuno.exe");
@@ -307,6 +315,9 @@ mod tests {
     ///
     /// Mutation: reword a status line, invert the comparison, or skip
     /// removing the copy left aside; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn each_outcome_is_said_as_the_spec_says() {
         assert_eq!(
@@ -386,6 +397,9 @@ mod tests {
     /// compared with.
     ///
     /// Mutation: pass another `NameCase`; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn paths_are_compared_as_the_host_compares_names() {
         let given = env(&[("CUNO_HOME", r"D:\c")]);

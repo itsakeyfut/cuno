@@ -53,9 +53,12 @@ pub fn cargo_home(env: &Env) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     const HOME: &str = r"C:\Users\me\.cuno";
+    #[cfg(windows)]
     const CARGO: &str = r"C:\Users\me\.cargo";
 
+    #[cfg(windows)]
     fn of(exe: &str) -> Method {
         method(
             Path::new(exe),
@@ -70,6 +73,9 @@ mod tests {
     ///
     /// Mutation: compare the directories as strings, swap the two checks, or
     /// accept anywhere under the cuno home; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_place_tells_how_cuno_was_installed() {
         assert_eq!(of(r"C:\Users\me\.cuno\bin\cuno.exe"), Method::Installer);
@@ -97,6 +103,9 @@ mod tests {
     ///
     /// Mutation: ignore `CARGO_HOME`, accept a relative one, or read `HOME`
     /// before `USERPROFILE`; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_cargo_home_is_cargos() {
         let env = |pairs: &[(&str, &str)]| {
@@ -148,6 +157,9 @@ mod tests {
     ///
     /// Mutation: fold case whatever `case` says, or check cargo's place
     /// first; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn case_follows_the_host_and_a_shared_home_is_the_installers() {
         let sensitive = method(

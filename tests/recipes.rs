@@ -5,6 +5,9 @@
 //! a `file://` archive, and the test's cuno home is given the CMake and
 //! Ninja on `PATH` where cuno keeps its pinned ones, with `PATH` then
 //! cleared of them, so a build can only have used what cuno keeps.
+// Written for Windows and its compilers; runs on Linux once #614
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

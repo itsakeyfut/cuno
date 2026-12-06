@@ -352,6 +352,9 @@ mod tests {
     ///
     /// Mutation: keep `cuno.exe.old`, remove the running exe, skip `PATH`,
     /// or remove the home's parent's entries; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_installers_cuno_leaves_only_itself() {
         let (parent, home, exe) = home();
@@ -411,6 +414,9 @@ mod tests {
     /// refused; one inside the user's home is not.
     ///
     /// Mutation: drop any of the three checks; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_home_that_is_not_cunos_own_is_refused() {
         let env = Env::from_pairs(
@@ -447,6 +453,9 @@ mod tests {
     ///
     /// Mutation: compare entries as written, or drop every entry; this
     /// test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn path_entries_are_matched_as_the_installer_matches_them() {
         let env = Env::from_process();
@@ -478,6 +487,9 @@ mod tests {
     ///
     /// Mutation: remove before the process exits, or not at all; this
     /// test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn what_is_left_goes_once_cuno_has_exited() {
         let parent = tempfile::tempdir().unwrap();
@@ -502,6 +514,7 @@ mod tests {
     }
 
     /// `link` made a junction to `target`.
+    #[cfg(windows)]
     fn junction(link: &Path, target: &Path) {
         let made = Command::new("cmd")
             .args(["/c", "mklink", "/J"])
@@ -517,6 +530,9 @@ mod tests {
     ///
     /// Mutation: drop `refuse_links`, or check only the home; this test
     /// fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_linked_home_or_bin_is_refused() {
         for method in [Method::Installer, Method::Other] {
@@ -566,6 +582,9 @@ mod tests {
     ///
     /// Mutation: remove a link's contents as a directory's; this test
     /// fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_link_inside_the_home_is_removed_but_not_followed() {
         for method in [Method::Installer, Method::Other] {
@@ -657,6 +676,9 @@ mod tests {
     ///
     /// Mutation: test only for a drive's root, compare the `\\?\` spelling
     /// as written, or ignore `env.case()`; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn every_spelling_of_a_root_or_the_users_home_is_refused() {
         let user = tempfile::tempdir().unwrap();
@@ -696,6 +718,9 @@ mod tests {
     /// With no `SystemRoot`, Windows' usual place.
     ///
     /// Mutation: change the default; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn powershell_defaults_to_the_usual_windows() {
         let env = Env::from_pairs([], NameCase::Insensitive);
@@ -711,6 +736,9 @@ mod tests {
     ///
     /// Mutation: leave the helper in cuno's directory, drop `-Force`, or try
     /// once; this test fails.
+    // PowerShell and a file held without sharing: Windows only, until the
+    // Linux uninstall (#615).
+    #[cfg(windows)]
     #[test]
     fn what_is_left_goes_even_when_held_for_a_while() {
         let parent = tempfile::tempdir().unwrap();

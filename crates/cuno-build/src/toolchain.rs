@@ -1047,6 +1047,9 @@ mod tests {
     ///
     /// Mutation: give the context no include directories, another order,
     /// or no version; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_tidy_context_is_compile_commands_json_s() {
         let tidy = tidy_compile(

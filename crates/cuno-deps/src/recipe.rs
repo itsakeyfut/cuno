@@ -518,6 +518,9 @@ mod tests {
     ///
     /// Mutation: accept an empty `env`, an empty, absolute or `..`
     /// directory, or another way of reading the version; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #614 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_recipe_s_system_names_directories_inside_the_installation() {
         let recipe = |env: &str, include: &str, lib: &str, version: &str| {

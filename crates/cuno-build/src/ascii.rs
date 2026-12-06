@@ -80,7 +80,9 @@ pub fn check(
     Ok(())
 }
 
-#[cfg(test)]
+// Written for Windows (its paths and code pages); runs on Linux once #612
+// rewrites it.
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::sources::Source;

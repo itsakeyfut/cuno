@@ -357,6 +357,9 @@ mod tests {
     /// Mutation: take an edited copy, or one with no record, as unedited,
     /// follow a link, remove an unused copy before the copies are made, or
     /// read a CRLF record as edited; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #614 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn what_cuno_vendor_did_not_make_is_left_alone() {
         let root = tempfile::tempdir().unwrap();

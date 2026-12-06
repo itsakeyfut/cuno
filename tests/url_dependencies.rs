@@ -1,6 +1,9 @@
 //! URL dependencies through the `cuno` command: archives made with Windows'
 //! own `tar` and reached as `file://`, so that no test needs the network. See
 //! docs/en/specs/dependencies.md, "Fetching and the cache" and "`Cuno.lock`".
+// Written for Windows and its compilers; runs on Linux once #614
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

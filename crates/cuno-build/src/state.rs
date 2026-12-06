@@ -1274,6 +1274,9 @@ mod tests {
     ///
     /// Mutation: name a header found in a system directory by its file
     /// name only; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_system_header_is_named_from_its_directory() {
         let root = tempfile::tempdir().unwrap();

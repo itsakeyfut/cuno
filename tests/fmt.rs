@@ -2,6 +2,9 @@
 //! with (`docs/en/specs/commands.md`, "`cuno fmt`";
 //! `docs/en/specs/dev-tools.md`, "Target files"). It needs clang-format
 //! and no compiler.
+// Written for Windows and its compilers; runs on Linux once #613
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

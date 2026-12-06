@@ -212,6 +212,9 @@ mod tests {
     /// one is kept.
     ///
     /// Mutation: keep a relative path as it is; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_relative_header_is_the_working_directorys() {
         let cwd = Path::new(r"C:\p");

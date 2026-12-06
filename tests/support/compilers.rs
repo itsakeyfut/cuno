@@ -166,7 +166,7 @@ pub fn require_llvm_tool(name: &str) -> Option<PathBuf> {
 #[track_caller]
 #[allow(dead_code)] // Only the recipe tests use it.
 pub fn require_on_path(name: &str) -> Option<PathBuf> {
-    let file = format!("{name}.exe");
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let found = std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
             .map(|dir| dir.join(&file))

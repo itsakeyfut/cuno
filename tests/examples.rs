@@ -12,6 +12,9 @@
 //! An example is copied into a fresh directory per compiler, and once more
 //! to check its formatting: building in place could find an earlier build's
 //! `target/` and compile nothing.
+// Written for Windows and its compilers; runs on Linux once #612
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

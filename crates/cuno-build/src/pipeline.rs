@@ -2471,6 +2471,9 @@ mod tests {
     ///
     /// Mutation: plan the file with another profile, without the manifest's
     /// settings, or without classifying; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn compile_commands_are_written_alone_as_a_build_writes_them() {
         let (root, manifest) = package_with(
@@ -2642,6 +2645,9 @@ defines = [\"X=1\"]
     /// Mutation: make the scratch file's longest name, or the result
     /// file's, one character longer, or the partial file's name one
     /// shorter; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_test_runs_scratch_file_is_shorter_than_its_partial_files() {
         let target = cuno_manifest::OutputDir::for_tests(Path::new(r"C:\t"));
@@ -2659,6 +2665,9 @@ defines = [\"X=1\"]
         );
     }
 
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_records_partial_file_is_measured_beside_its_output() {
         let dir = format!(r"C:\{}", "d".repeat(214 - 3));

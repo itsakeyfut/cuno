@@ -2704,6 +2704,9 @@ indent-width = 2
 
     /// Mutation: accept any of these, or report it on another line; this
     /// test fails. Every one is a setup problem (exit code 3).
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #611 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn each_invalid_setting_is_an_error_at_its_line() {
         let whole: &[(&str, usize, &str)] = &[
