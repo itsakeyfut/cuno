@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob acfb15e1de3aaca58ebe64a1786d9e35b806faf0 -->
-
 # Commands
 
 The command structure is based on cargo, with additions for C/C++ and for circumstances specific to cuno.

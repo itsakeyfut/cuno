@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/roadmap.md @ blob ad08131a665fd0a6e1b57b5ec3ca7bf6ff1ea817 -->
-
 # cuno Roadmap
 
 > The specification of each feature in [specs/](specs/README.md) is the source of truth; this document describes "in what order, and with what completion criteria".

@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 6181015a2da86c9dc1836566baaefb21e19ea4f9 -->
-
 # Build
 
 ## Build engine

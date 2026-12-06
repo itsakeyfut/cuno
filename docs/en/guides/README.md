@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/guides/README.md @ blob f1eb411c9440eb3e82224850a74c8775b34b87fe -->
-
 # Guides
 
 While the specification ([specs/](../specs/README.md)) decides how cuno behaves, the guides read the specification again for a given purpose and explain what to write and how. The guides decide nothing new. Where they disagree, the specification is right.

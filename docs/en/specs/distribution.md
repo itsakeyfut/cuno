@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 94222753a54c2c2cfdf2a254defddf1fce02cbb9 -->
-
 # Distribution and Operation of cuno Itself
 
 ## License

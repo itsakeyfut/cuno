@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob 5fd896737885e46c440e2b5e370429a3fd9d7c1e -->
-
 # Toolchain
 
 ## Supported compilers

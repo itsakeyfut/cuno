@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/testing.md @ blob 73b23672592115bd73b1a70829845b279a7a7702 -->
-
 # Testing
 
 ## Policy: A + B

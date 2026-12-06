@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/guides/migration.md @ blob ec5d49f2979d3abb0a27fe771ebc12c6e06f6e57 -->
-
 # Migrating from other tools
 
 When you move to cuno from CMake, Visual Studio, ctest, clang-format and the like, the tables below show, tool by tool, how to do in cuno what you used to do before. Migrations often involve several tools at once, so everything is on one page so that you can read the relevant sections in sequence.

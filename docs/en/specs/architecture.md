@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/architecture.md @ blob 466bc75b3d54361c6cdea3a1b8546f05c77bcf53 -->
-
 # Internal Structure of cuno Itself
 
 ## Crate layout

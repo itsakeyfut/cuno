@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/concept.md @ blob ac5a042755e96d573e0250451a1c48c59e5446de -->
-
 # cuno concept
 
 ## A better C/C++ development experience
