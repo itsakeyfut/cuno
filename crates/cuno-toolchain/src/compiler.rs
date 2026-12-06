@@ -180,11 +180,19 @@ impl CompilerKind {
         }
     }
 
-    /// The driver that links objects compiled by `program`, when any is C++
-    /// (`cxx`): GCC's `gcc` adds no C++ standard library, so C++ links with
-    /// the `g++` beside it (`docs/en/specs/build.md`, "Linking"); every other
-    /// driver links both languages.
-    pub fn link_driver(self, program: &Path, cxx: bool) -> PathBuf {
+    /// The driver that links objects compiled by `program` for `target`,
+    /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
+    /// so C++ links with the `g++` beside it, and on Linux Clang's `clang`
+    /// none either, so C++ links with the `clang++` beside it, named as
+    /// `program` is with `clang` read `clang++` (`clang-18` gives
+    /// `clang++-18`; `docs/en/specs/build.md`, "Linking"). Every other
+    /// driver links both languages: on Windows the objects name the MSVC
+    /// standard library themselves.
+    pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
+        let linux = match target.os() {
+            TargetOs::Windows => false,
+            TargetOs::Linux => true,
+        };
         match self {
             CompilerKind::Gcc if cxx => {
                 let mut name = std::ffi::OsString::from("g++");
@@ -193,6 +201,18 @@ impl CompilerKind {
                     name.push(ext);
                 }
                 program.with_file_name(name)
+            }
+            CompilerKind::Clang if cxx && linux => {
+                let name = program
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                match name.strip_prefix("clang") {
+                    Some(rest) if !rest.starts_with("++") => {
+                        program.with_file_name(format!("clang++{rest}"))
+                    }
+                    _ => program.to_owned(),
+                }
             }
             CompilerKind::Gcc
             | CompilerKind::Msvc
@@ -382,12 +402,12 @@ mod tests {
     fn gcc_links_cxx_with_g_plus_plus() {
         let gcc = Path::new("C:/msys64/ucrt64/bin/gcc.exe");
         assert_eq!(
-            CompilerKind::Gcc.link_driver(gcc, true),
+            CompilerKind::Gcc.link_driver(windows(), gcc, true),
             Path::new("C:/msys64/ucrt64/bin/g++.exe")
         );
-        assert_eq!(CompilerKind::Gcc.link_driver(gcc, false), gcc);
+        assert_eq!(CompilerKind::Gcc.link_driver(windows(), gcc, false), gcc);
         assert_eq!(
-            CompilerKind::Gcc.link_driver(Path::new("/usr/bin/gcc"), true),
+            CompilerKind::Gcc.link_driver(linux(), Path::new("/usr/bin/gcc"), true),
             Path::new("/usr/bin/g++")
         );
         for kind in [
@@ -396,10 +416,32 @@ mod tests {
             CompilerKind::ClangCl,
         ] {
             assert_eq!(
-                kind.link_driver(Path::new("x/cc.exe"), true),
-                Path::new("x/cc.exe")
+                kind.link_driver(windows(), Path::new("x/clang.exe"), true),
+                Path::new("x/clang.exe")
             );
         }
+    }
+
+    /// On Linux Clang links C++ with the `clang++` beside it, its version
+    /// suffix kept, and C with itself; a driver already `clang++` is kept.
+    ///
+    /// Mutation: link a Linux Clang's C++ with `clang` (its C++ standard
+    /// library then unlinked), its C with `clang++`, or drop the suffix;
+    /// this test fails.
+    #[test]
+    fn a_linux_clang_links_cxx_with_clang_plus_plus() {
+        let link =
+            |program: &str, cxx| CompilerKind::Clang.link_driver(linux(), Path::new(program), cxx);
+        assert_eq!(link("/usr/bin/clang", true), Path::new("/usr/bin/clang++"));
+        assert_eq!(
+            link("/usr/bin/clang-18", true),
+            Path::new("/usr/bin/clang++-18")
+        );
+        assert_eq!(
+            link("/usr/bin/clang++", true),
+            Path::new("/usr/bin/clang++")
+        );
+        assert_eq!(link("/usr/bin/clang", false), Path::new("/usr/bin/clang"));
     }
 
     fn windows() -> Target {

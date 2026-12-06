@@ -249,6 +249,11 @@ pub fn assert_compiled_with(root: &Path, compiler: compilers::Compiler, at: &str
 /// every `check` calls. The module also gets `every_compiler_is_split`,
 /// which fails when the file's `COMPILERS` and the list given here differ.
 ///
+/// An entry may carry attributes of its own, `[#[cfg(windows)] msvc =
+/// Msvc, clang = Clang]`, which go on its test and on its place in the
+/// split: a compiler only some systems have, listed under the same
+/// `#[cfg]` in `COMPILERS`.
+///
 /// The doc comment goes inside the invocation: above it, rustc warns that it
 /// documents nothing.
 // Defined in `support`, which every test binary includes, and used by only
@@ -256,14 +261,15 @@ pub fn assert_compiled_with(root: &Path, compiler: compilers::Compiler, at: &str
 #[allow(unused_macros)]
 macro_rules! per_compiler {
     ($(#[$doc:meta])* $test:ident = $check:expr,
-     [$($fn_name:ident = $compiler:ident),+ $(,)?]) => {
+     [$($(#[$only:meta])* $fn_name:ident = $compiler:ident),+ $(,)?]) => {
         $crate::support::per_compiler! {
-            $(#[$doc])* $test = $check, attrs = {}, [$($fn_name = $compiler),+]
+            $(#[$doc])* $test = $check, attrs = {},
+            [$($(#[$only])* $fn_name = $compiler),+]
         }
     };
     // `attrs` go on every compiler's test: `{ #[ignore = "why"] }`.
     ($(#[$doc:meta])* $test:ident = $check:expr, attrs = $attrs:tt,
-     [$($fn_name:ident = $compiler:ident),+ $(,)?]) => {
+     [$($(#[$only:meta])* $fn_name:ident = $compiler:ident),+ $(,)?]) => {
         $(#[$doc])*
         mod $test {
             // The file's items, `COMPILERS` and the check among them; a check
@@ -273,7 +279,7 @@ macro_rules! per_compiler {
 
             /// The compilers this test is split over, in order.
             const SPLIT: &[$crate::support::compilers::Compiler] =
-                &[$($crate::support::compilers::Compiler::$compiler),+];
+                &[$($(#[$only])* $crate::support::compilers::Compiler::$compiler),+];
 
             /// The compiler's name in the file's `COMPILERS`.
             fn name(compiler: $crate::support::compilers::Compiler) -> &'static str {
@@ -286,6 +292,7 @@ macro_rules! per_compiler {
 
             $(
                 $crate::support::with_attrs! { $attrs
+                $(#[$only])*
                 #[test]
                 fn $fn_name() {
                     let compiler = $crate::support::compilers::Compiler::$compiler;

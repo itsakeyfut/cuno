@@ -265,15 +265,13 @@ fn clean_outside_a_project_colors_as_configured() {
     );
 }
 
-/// `cuno clean` removes a default `target` that is a junction to a
-/// directory outside the project by removing the junction alone, never what
-/// it points to (`docs/en/specs/build.md`, "Output directory").
+/// `cuno clean` removes a default `target` that is a link to a directory
+/// outside the project (a junction on Windows, a symbolic link elsewhere)
+/// by removing the link alone, never what it points to
+/// (`docs/en/specs/build.md`, "Output directory").
 ///
 /// Mutation: follow the link when removing the output directory; this test
 /// fails (the files outside the project are gone).
-// Makes its link with a Windows junction (`mklink /J`); runs on Linux
-// once #612 makes it with a symbolic link there.
-#[cfg(windows)]
 #[test]
 fn clean_removes_a_linked_target_and_not_what_it_points_to() {
     let outside = Project::new()
@@ -284,21 +282,13 @@ fn clean_removes_a_linked_target_and_not_what_it_points_to() {
         .file("Cuno.toml", MANIFEST)
         .file("src/main.cpp", "int main() {}\n");
     let link = project.path().join("target");
-    let made = std::process::Command::new("cmd")
-        .arg("/c")
-        .arg("mklink")
-        .arg("/J")
-        .arg(&link)
-        .arg(outside.path())
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+    make_link(&link, outside.path());
 
     let run = project.cuno(&["clean"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         std::fs::symlink_metadata(&link).is_err(),
-        "the junction is gone"
+        "the link is gone"
     );
     assert!(
         outside.path().join("debug/app.exe").is_file(),
@@ -310,4 +300,25 @@ fn clean_removes_a_linked_target_and_not_what_it_points_to() {
         "{}",
         run.stderr
     );
+}
+
+/// Makes `link` a junction to `to`: what a user makes on Windows without
+/// the right to make symbolic links.
+#[cfg(windows)]
+fn make_link(link: &std::path::Path, to: &std::path::Path) {
+    let made = std::process::Command::new("cmd")
+        .arg("/c")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(to)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+/// Makes `link` a symbolic link to `to`.
+#[cfg(unix)]
+fn make_link(link: &std::path::Path, to: &std::path::Path) {
+    std::os::unix::fs::symlink(to, link).unwrap();
 }

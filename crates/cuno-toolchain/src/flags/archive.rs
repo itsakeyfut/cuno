@@ -8,16 +8,18 @@ use std::path::{Path, PathBuf};
 use crate::compiler::CompilerKind;
 use crate::{Target, TargetOs};
 
-/// The tool that makes a static library from objects compiled by
-/// `program`: the toolset's `lib.exe` beside cl, LLVM's `llvm-lib` beside
-/// either Clang (which builds for the MSVC ABI), and the `ar` beside GCC.
-/// Taken from beside the driver, so it is the copy of the toolchain the
-/// compile used, whichever copy was chosen.
-pub fn archiver(kind: CompilerKind, program: &Path) -> PathBuf {
-    let name = match kind {
-        CompilerKind::Msvc => "lib",
-        CompilerKind::Clang | CompilerKind::ClangCl => "llvm-lib",
-        CompilerKind::Gcc => "ar",
+/// The tool that makes a static library for `target` from objects
+/// compiled by `program`: on Windows the toolset's `lib.exe` beside cl,
+/// LLVM's `llvm-lib` beside either Clang (which builds for the MSVC ABI),
+/// and the `ar` beside GCC; on Linux the `ar` beside either compiler
+/// (`docs/en/specs/build.md`, "Building a library"). Taken from beside the
+/// driver, so it is the copy of the toolchain the compile used, whichever
+/// copy was chosen.
+pub fn archiver(target: Target, kind: CompilerKind, program: &Path) -> PathBuf {
+    let name = match (target.os(), kind) {
+        (TargetOs::Windows, CompilerKind::Msvc) => "lib",
+        (TargetOs::Windows, CompilerKind::Clang | CompilerKind::ClangCl) => "llvm-lib",
+        (TargetOs::Windows, CompilerKind::Gcc) | (TargetOs::Linux, _) => "ar",
     };
     let mut name = OsString::from(name);
     if let Some(ext) = program.extension() {
@@ -83,17 +85,24 @@ pub fn shared_library_files(target: Target, kind: CompilerKind, name: &str) -> S
     }
 }
 
-/// The [`archiver`]'s arguments to make `library` from `objects`, in that
-/// order. `ar` adds to an archive that is already there: whoever runs this
-/// removes `library` first.
-pub fn archive_args(kind: CompilerKind, objects: &[PathBuf], library: &Path) -> Vec<OsString> {
+/// The [`archiver`]'s arguments to make `library` from `objects` for
+/// `target`, in that order. `ar` adds to an archive that is already there:
+/// whoever runs this removes `library` first.
+pub fn archive_args(
+    target: Target,
+    kind: CompilerKind,
+    objects: &[PathBuf],
+    library: &Path,
+) -> Vec<OsString> {
     let mut out = OsString::from("/OUT:");
     out.push(library);
-    let mut args: Vec<OsString> = match kind {
+    let mut args: Vec<OsString> = match (target.os(), kind) {
         // lib.exe prints its banner unless told not to; llvm-lib prints none.
-        CompilerKind::Msvc => vec!["/NOLOGO".into(), out],
-        CompilerKind::Clang | CompilerKind::ClangCl => vec![out],
-        CompilerKind::Gcc => vec!["rcs".into(), library.into()],
+        (TargetOs::Windows, CompilerKind::Msvc) => vec!["/NOLOGO".into(), out],
+        (TargetOs::Windows, CompilerKind::Clang | CompilerKind::ClangCl) => vec![out],
+        (TargetOs::Windows, CompilerKind::Gcc) | (TargetOs::Linux, _) => {
+            vec!["rcs".into(), library.into()]
+        }
     };
     args.extend(objects.iter().map(OsString::from));
     args
@@ -150,12 +159,12 @@ mod tests {
         let dir = Path::new("bin");
         for (kind, driver, tool, file, args) in cases {
             assert_eq!(
-                archiver(kind, &dir.join(driver)),
+                archiver(windows(), kind, &dir.join(driver)),
                 dir.join(tool),
                 "{kind:?}"
             );
             assert_eq!(static_library_file(windows(), kind, "m"), file, "{kind:?}");
-            let got = archive_args(kind, &objects, Path::new("out"));
+            let got = archive_args(windows(), kind, &objects, Path::new("out"));
             assert_eq!(
                 got,
                 args.iter().map(OsString::from).collect::<Vec<_>>(),
@@ -228,9 +237,36 @@ mod tests {
     /// Mutation: always add `.exe`; this test fails.
     #[test]
     fn a_driver_without_an_extension_names_a_tool_without_one() {
+        let linux = Target::native(HostOs::Linux).unwrap();
         assert_eq!(
-            archiver(CompilerKind::Gcc, Path::new("/usr/bin/gcc")),
+            archiver(linux, CompilerKind::Gcc, Path::new("/usr/bin/gcc")),
             Path::new("/usr/bin/ar")
         );
+    }
+
+    /// On Linux both compilers archive with the `ar` beside them, `rcs`
+    /// and the library before the objects: Clang there has no `llvm-lib`,
+    /// and its LTO objects are indexed by `ar` through the linker plugin
+    /// (`docs/en/specs/build.md`, "Building a library").
+    ///
+    /// Mutation: give a Linux Clang `llvm-lib` or its `/OUT:`; this test
+    /// fails.
+    #[test]
+    fn a_linux_static_library_is_made_by_ar() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let objects = [PathBuf::from("a.o"), PathBuf::from("b.o")];
+        for (kind, driver) in [
+            (CompilerKind::Clang, "/usr/bin/clang"),
+            (CompilerKind::Gcc, "/usr/bin/gcc"),
+        ] {
+            assert_eq!(
+                archiver(linux, kind, Path::new(driver)),
+                Path::new("/usr/bin/ar")
+            );
+            assert_eq!(
+                archive_args(linux, kind, &objects, Path::new("libm.a")),
+                ["rcs", "libm.a", "a.o", "b.o"].map(OsString::from)
+            );
+        }
     }
 }

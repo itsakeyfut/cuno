@@ -44,6 +44,12 @@ pub enum Linked<'a> {
         /// exports, so that it is told to write no import library of its
         /// own (`docs/en/specs/build.md`, "Linking").
         of_shared: bool,
+        /// Where the shared libraries it loads sit, relative to its own
+        /// directory: `""` beside it, `"../../.."` for a test executable.
+        /// A Linux link records it as `$ORIGIN` followed by it; Windows
+        /// has no such record and finds DLLs beside the executable or on
+        /// `PATH` (`docs/en/specs/build.md`, "Linking").
+        libraries_at: &'a str,
     },
     /// A shared library, with its import library at `import` and, with
     /// debug information, its PDB at `pdb`: both beside the static
@@ -120,6 +126,17 @@ fn gcc_runtime_args(target: Target, cxx: bool, version: Version) -> Vec<&'static
     args
 }
 
+/// The argument recording, in a Linux program or shared library, where the
+/// shared libraries it loads are: `$ORIGIN`, its own directory, followed
+/// by `relative` when that is not empty.
+fn rpath(relative: &str) -> String {
+    if relative.is_empty() {
+        "-Wl,-rpath,$ORIGIN".to_owned()
+    } else {
+        format!("-Wl,-rpath,$ORIGIN/{relative}")
+    }
+}
+
 /// The arguments for the driver to link `objects` into `exe` (or the DLL,
 /// as `input.output` says): the driver's own switches, the objects and the
 /// output, then the linker's arguments (after `/link` for MSVC and
@@ -134,6 +151,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         OptLevel::O1 => "1",
         OptLevel::O2 | OptLevel::Size => "2",
         OptLevel::O3 => "3",
+    };
+    let linux = match input.target.os() {
+        TargetOs::Windows => false,
+        TargetOs::Linux => true,
     };
     let mut args: Vec<OsString> = Vec::new();
     let push = |args: &mut Vec<OsString>, flags: &[&str]| {
@@ -165,14 +186,22 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             // `-fms-runtime-lib` is left out: the objects already say which C
             // runtime they use, and the linker follows them.
             // On Linux, no target: the driver's default is the one cuno
-            // builds for (toolchain.md, "Linux (M8)").
+            // builds for (toolchain.md, "Linux (M8)"); and no lld, which the
+            // system need not have, its own `ld` linking as well.
             args.extend(target_switch(input.target, input.kind).map(OsString::from));
-            push(&mut args, &["-fuse-ld=lld"]);
+            if !linux {
+                push(&mut args, &["-fuse-ld=lld"]);
+            }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
             }
             if profile.lto {
                 push(&mut args, &["-flto"]);
+                // The driver hands the level to its LTO plugin
+                // (`-plugin-opt=O<n>`), which otherwise optimises at 2.
+                if linux {
+                    args.push(format!("-O{lto_level}").into());
+                }
             }
         }
         CompilerKind::Gcc => {
@@ -205,10 +234,27 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
             let gcc = input.kind == CompilerKind::Gcc;
             match (input.output, gcc) {
+                // Linux has no subsystem and no import library. The program
+                // finds its shared libraries through the path it records,
+                // given as one argument with no shell between, so `$ORIGIN`
+                // reaches `ld` as written; a shared library records its own
+                // name, so that a program linking it by its path records
+                // only the name, and `$ORIGIN` too, for the shared libraries
+                // it loads itself (build.md, "Linking", "Building a
+                // library").
+                (Linked::Executable { libraries_at, .. }, _) if linux => {
+                    args.push(rpath(libraries_at).into());
+                }
+                (Linked::Shared { .. }, _) if linux => {
+                    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+                    args.push(format!("-Wl,-soname,{name}").into());
+                    args.push(rpath("").into());
+                }
                 (
                     Linked::Executable {
                         subsystem,
                         of_shared,
+                        ..
                     },
                     gcc,
                 ) => {
@@ -254,7 +300,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                     &mut args,
                     &gcc_runtime_args(input.target, input.cxx, input.version),
                 );
-            } else if profile.lto {
+            } else if profile.lto && !linux {
                 args.push(format!("-Wl,/opt:lldlto={lto_level}").into());
             }
             // `-Xlinker`, not `-Wl,`, which would split a flag at its commas.
@@ -288,6 +334,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         Linked::Executable {
             subsystem,
             of_shared,
+            ..
         } => {
             // Stated for console too: otherwise a program with `WinMain` and
             // no `main` is silently linked as a GUI program.
@@ -449,6 +496,7 @@ mod tests {
             Linked::Executable {
                 subsystem,
                 of_shared: false,
+                libraries_at: "",
             },
             cxx,
         )
@@ -724,6 +772,7 @@ mod tests {
         let of_shared = Linked::Executable {
             subsystem: Subsystem::Console,
             of_shared: true,
+            libraries_at: "",
         };
         let tail = |kind| {
             let args = args_linking(kind, &b, &p, of_shared, false);
@@ -940,6 +989,7 @@ mod tests {
         let exe = Linked::Executable {
             subsystem: Subsystem::Console,
             of_shared: false,
+            libraries_at: "",
         };
         let link = |target, kind, cxx| args_targeting(target, kind, &build(), &profile(), exe, cxx);
         let clang = link(linux(), CompilerKind::Clang, true);
@@ -955,10 +1005,137 @@ mod tests {
             let gcc = link(linux(), CompilerKind::Gcc, cxx);
             assert_eq!(
                 gcc,
-                ["a.obj", "b.obj", "-o", "app.exe", "-mconsole"],
+                ["a.obj", "b.obj", "-o", "app.exe", "-Wl,-rpath,$ORIGIN"],
                 "cxx={cxx}"
             );
             assert!(link(windows(), CompilerKind::Gcc, cxx).contains(&"-lwinpthread".to_owned()));
+        }
+    }
+
+    /// The whole Linux link line of GCC and Clang, for an executable, a
+    /// test executable and a shared library, every setting on: no
+    /// subsystem, import library, PDB, lld or lld-link syntax
+    /// (`-mconsole`, `-Wl,/subsystem:*`, `/entry`, `/noimplib`,
+    /// `-fuse-ld=lld`, `-Wl,/opt:lldlto=*`); the executable records
+    /// `$ORIGIN`, the test executable the profile directory from its own,
+    /// and the shared library its bare name and `$ORIGIN`; Clang's LTO
+    /// gets the level as `-O<n>` (`docs/en/specs/build.md`, "Linking").
+    ///
+    /// Mutation: add `-mconsole` back for a Linux GCC executable (or
+    /// `-fuse-ld=lld`, `-Wl,/opt:lldlto=3` or `-Wl,/subsystem:windows` for
+    /// Clang), drop the rpath or `-soname`, or the `-O<n>`; this test
+    /// fails.
+    #[test]
+    fn a_linux_link_line_is_the_gnu_one_with_rpath_and_soname() {
+        let full_build = BuildSettings {
+            links: vec!["m".into()],
+            lib_dirs: vec!["libs".into()],
+            link_flags: vec!["--as-needed".into()],
+            ..build()
+        };
+        let full_profile = ProfileSettings {
+            opt_level: OptLevel::O3,
+            debug_info: true,
+            lto: true,
+            ..profile()
+        };
+        let exe = |libraries_at| Linked::Executable {
+            subsystem: Subsystem::Windows,
+            of_shared: true,
+            libraries_at,
+        };
+        let shared = Linked::Shared {
+            import: None,
+            pdb: None,
+        };
+        let line = |kind, output| {
+            let input = LinkInput {
+                kind,
+                target: linux(),
+                version: Version {
+                    major: 14,
+                    minor: 1,
+                    patch: 0,
+                },
+                build: &full_build,
+                profile: &full_profile,
+                output,
+                cxx: true,
+            };
+            link_args(
+                &input,
+                &[PathBuf::from("a.o"), PathBuf::from("b.o")],
+                Path::new("target/debug/libm.so"),
+            )
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect::<Vec<_>>()
+        };
+        let tail = |last: &[&str]| -> Vec<String> {
+            ["a.o", "b.o", "-o", "target/debug/libm.so", "-lm", "-Llibs"]
+                .iter()
+                .chain(last)
+                .chain(&["-Xlinker", "--as-needed"])
+                .map(|a| a.to_string())
+                .collect()
+        };
+        let with = |head: &[&str], last: &[&str]| -> Vec<String> {
+            head.iter()
+                .map(|a| a.to_string())
+                .chain(tail(last))
+                .collect()
+        };
+        let clang = ["-g", "-flto", "-O3"];
+        let gcc = ["-g", "-flto=auto"];
+        let origin = ["-Wl,-rpath,$ORIGIN"];
+        let from_test = ["-Wl,-rpath,$ORIGIN/../../.."];
+        let so = ["-Wl,-soname,libm.so", "-Wl,-rpath,$ORIGIN"];
+        assert_eq!(line(CompilerKind::Clang, exe("")), with(&clang, &origin));
+        assert_eq!(
+            line(CompilerKind::Clang, exe("../../..")),
+            with(&clang, &from_test)
+        );
+        assert_eq!(
+            line(CompilerKind::Clang, shared),
+            with(&[&["-shared"][..], &clang].concat(), &so)
+        );
+        assert_eq!(line(CompilerKind::Gcc, exe("")), with(&gcc, &origin));
+        assert_eq!(
+            line(CompilerKind::Gcc, exe("../../..")),
+            with(&gcc, &from_test)
+        );
+        assert_eq!(
+            line(CompilerKind::Gcc, shared),
+            with(&[&["-shared"][..], &gcc].concat(), &so)
+        );
+    }
+
+    /// A Linux Clang LTO link passes `opt-level` as the driver's `-O<n>`,
+    /// `"s"` as `2`, as Windows passes `/opt:lldlto=<n>`.
+    ///
+    /// Mutation: map any `opt-level` to another `-O<n>` on Linux; this
+    /// test fails.
+    #[test]
+    fn a_linux_clang_lto_link_optimises_at_the_profiles_level() {
+        for (level, n) in [
+            (OptLevel::O0, "-O0"),
+            (OptLevel::O1, "-O1"),
+            (OptLevel::O2, "-O2"),
+            (OptLevel::O3, "-O3"),
+            (OptLevel::Size, "-O2"),
+        ] {
+            let p = ProfileSettings {
+                opt_level: level,
+                lto: true,
+                ..profile()
+            };
+            let exe = Linked::Executable {
+                subsystem: Subsystem::Console,
+                of_shared: false,
+                libraries_at: "",
+            };
+            let clang = args_targeting(linux(), CompilerKind::Clang, &build(), &p, exe, true);
+            assert_eq!(clang[..2], ["-flto", n], "{level:?}");
         }
     }
 }

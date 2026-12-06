@@ -7,9 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
-use cuno_toolchain::Target;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{BuildSettings, CompileInput, Lang, Mode, ProfileSettings, Standard};
+use cuno_toolchain::{Target, TargetOs};
 
 /// Everything one compile is made from, owned, so a [`CompileInput`] can be
 /// borrowed from it.
@@ -35,6 +35,8 @@ pub struct CompileSettings {
     pub system_include_dirs: Vec<PathBuf>,
     /// Whether `CUNO_TEST` is defined.
     pub test: bool,
+    /// Whether the source is of a `[lib] kind = "shared"` package.
+    pub shared: bool,
     /// Compile or check.
     pub mode: Mode,
 }
@@ -52,6 +54,7 @@ impl CompileSettings {
             include_dirs: &self.include_dirs,
             system_include_dirs: &self.system_include_dirs,
             test: self.test,
+            shared: self.shared,
             mode: self.mode,
         }
     }
@@ -120,16 +123,22 @@ pub fn compile_settings(
     // none. After the user's own defines, which may not name it (the
     // manifest refuses that).
     let lib = manifest.lib.as_ref().filter(|_| root.is_some());
+    // On Linux a shared library's mark is the same for itself and its
+    // dependents: what it marks is visible, its sources compiling with the
+    // rest hidden (`project-layout.md`, "Libraries").
+    let (export, import) = match target.os() {
+        TargetOs::Windows => ("__declspec(dllexport)", "__declspec(dllimport)"),
+        TargetOs::Linux => (VISIBLE, VISIBLE),
+    };
     if let Some(lib) = lib {
         let value = match lib.kind {
             // The package's own compiles export nothing from a static or
             // header-only library.
             LibKind::Static | LibKind::HeaderOnly => "",
             // Throughout the package itself: its body is compiled once,
-            // for the DLL and its own executables and tests alike. The
-            // value off Windows waits for those platforms
+            // for the library and its own executables and tests alike
             // (`project-layout.md`, "Libraries").
-            LibKind::Shared => "__declspec(dllexport)",
+            LibKind::Shared => export,
         };
         build
             .defines
@@ -164,7 +173,7 @@ pub fn compile_settings(
             continue;
         }
         let value = match lib.kind {
-            LibKind::Shared => "__declspec(dllimport)",
+            LibKind::Shared => import,
             LibKind::Static | LibKind::HeaderOnly => "",
         };
         build.defines.push(format!(
@@ -189,9 +198,14 @@ pub fn compile_settings(
             .collect(),
         system_include_dirs: system_headers,
         test,
+        shared: lib.is_some_and(|lib| lib.kind == LibKind::Shared),
         mode,
     }
 }
+
+/// What `<NAME>_API` is on Linux, for a shared library and its dependents
+/// alike.
+const VISIBLE: &str = "__attribute__((visibility(\"default\")))";
 
 /// The manifest of a project with nothing written: what a command run
 /// outside a project builds with.
@@ -444,6 +458,59 @@ defines = ["RELEASE_ONLY"]
                 .collect();
         assert!(args.contains(&"-DCUNO_TEST".to_owned()), "{args:?}");
         assert!(args.contains(&"-fsyntax-only".to_owned()), "{args:?}");
+    }
+
+    /// On Linux a shared library's own compiles and its dependents' define
+    /// `<NAME>_API` as default visibility, and only its own are compiled as
+    /// a shared library's (`-fPIC -fvisibility=hidden`); on Windows the
+    /// marks are `dllexport` and `dllimport` (`project-layout.md`,
+    /// "Libraries").
+    ///
+    /// Mutation: give Linux the `__declspec` values, mark the dependent's
+    /// compiles shared, or leave the library's own unmarked; this test
+    /// fails.
+    #[test]
+    fn a_linux_shared_library_is_visible_by_its_mark() {
+        let geo = cuno_manifest::parse_manifest(
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"shared\"\n",
+            Path::new("C:/geo/Cuno.toml"),
+            Path::new("C:/geo"),
+        )
+        .unwrap()
+        .value;
+        let geo = ResolvedPackage::new("C:/geo", geo);
+        let mut app = ResolvedPackage::new(
+            "C:/p",
+            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+        );
+        app.dependencies = vec![std::sync::Arc::new(geo.clone())];
+        let of = |p: &ResolvedPackage, host| {
+            compile_settings(
+                Some(p),
+                CompilerKind::Gcc,
+                Profile::Dev,
+                Lang::Cxx,
+                Target::native(host).unwrap(),
+                Path::new(BUNDLED),
+                false,
+                Mode::Compile,
+            )
+        };
+        let visible = "GEO_API=__attribute__((visibility(\"default\")))";
+        let own = of(&geo, HostOs::Linux);
+        assert_eq!(own.build.defines, [visible]);
+        assert!(own.shared);
+        let dependent = of(&app, HostOs::Linux);
+        assert_eq!(dependent.build.defines, [visible]);
+        assert!(!dependent.shared);
+        assert_eq!(
+            of(&geo, HostOs::Windows).build.defines,
+            ["GEO_API=__declspec(dllexport)"]
+        );
+        assert_eq!(
+            of(&app, HostOs::Windows).build.defines,
+            ["GEO_API=__declspec(dllimport)"]
+        );
     }
 
     /// A Linux target reads `[platform.linux.build]`, as a Windows one

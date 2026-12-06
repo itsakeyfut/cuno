@@ -1066,14 +1066,25 @@ mod tests {
     ///
     /// Mutation: give the context no include directories, another order,
     /// or no version; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn the_tidy_context_is_compile_commands_json_s() {
+        // `INCLUDE` as the host writes a list of directories.
+        let dirs = if cfg!(windows) {
+            ["C:/msvc/include", "C:/sdk/ucrt"]
+        } else {
+            ["/msvc/include", "/sdk/ucrt"]
+        }
+        .map(PathBuf::from);
+        let prepared = Prepared {
+            env: Env::from_pairs(
+                [("INCLUDE".into(), std::env::join_paths(&dirs).unwrap())],
+                NameCase::Insensitive,
+            ),
+            ..prepared()
+        };
         let tidy = tidy_compile(
             &selected(),
-            &prepared(),
+            &prepared,
             None,
             Path::new("C:/here"),
             Target::native(HostOs::Windows).unwrap(),
@@ -1082,13 +1093,7 @@ mod tests {
         .unwrap();
         let context = tidy.context();
         assert_eq!(context.kind, CompilerKind::Clang);
-        assert_eq!(
-            context.include,
-            [
-                PathBuf::from("C:/msvc/include"),
-                PathBuf::from("C:/sdk/ucrt")
-            ]
-        );
+        assert_eq!(context.include, dirs);
         assert_eq!(
             context.msvc.map(ToString::to_string).as_deref(),
             Some("19.52.37029")

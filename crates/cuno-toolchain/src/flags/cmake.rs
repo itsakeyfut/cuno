@@ -49,7 +49,7 @@ pub fn cmake_compiler(
         CompilerKind::Msvc => (program.to_owned(), None, ""),
         CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), ""),
         CompilerKind::Clang => (sibling(program, "clang++"), triple(target, kind), ""),
-        CompilerKind::Gcc => (kind.link_driver(program, true), None, "-static"),
+        CompilerKind::Gcc => (kind.link_driver(target, program, true), None, "-static"),
     };
     CMakeCompiler {
         c: program.to_owned(),

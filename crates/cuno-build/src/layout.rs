@@ -107,6 +107,21 @@ pub fn is_claimed(target_dir: &cuno_manifest::OutputDir) -> bool {
     target_dir.as_path().join(MARKER).is_file()
 }
 
+/// The directories a build makes in a profile's directory, beside the
+/// executables: what an executable may not be named on a target whose
+/// executables have no suffix (`docs/en/specs/project-layout.md`, "Entry
+/// files and package body").
+pub const PROFILE_DIRS: [&str; 4] = [GEN_DIR, LIB_DIR, OBJ_DIR, TEST_DIR];
+
+/// Where the custom rules write.
+const GEN_DIR: &str = "gen";
+/// Where the libraries go, apart from the executables.
+const LIB_DIR: &str = "lib";
+/// Where the program's objects go.
+const OBJ_DIR: &str = "obj";
+/// Where everything of the test build goes.
+const TEST_DIR: &str = "test";
+
 /// The paths of one profile's build under a target directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -221,14 +236,14 @@ impl Layout {
     /// has one.
     pub fn test_dir(&self) -> PathBuf {
         assert!(self.is_test(), "the test directory from a program's layout");
-        self.profile_dir.join("test")
+        self.profile_dir.join(TEST_DIR)
     }
 
     /// `<profile dir>/gen/<package>`, where `package`'s custom rules write,
     /// in the program and the test build alike (`docs/en/specs/build.md`,
     /// "Custom rules").
     pub fn gen_dir(&self, package: &str) -> PathBuf {
-        self.profile_dir.join("gen").join(package)
+        self.profile_dir.join(GEN_DIR).join(package)
     }
 
     /// The object file for `source` of `package`:
@@ -293,7 +308,7 @@ impl Layout {
         let mut name = ascii_name(file);
         name.push(suffix);
         let dir = match self.variant {
-            Variant::Normal => self.profile_dir.join("obj"),
+            Variant::Normal => self.profile_dir.join(OBJ_DIR),
             Variant::Test => self.test_dir(),
         };
         dir.join(package).join(ascii_path(&under)).join(name)
@@ -327,6 +342,19 @@ impl Layout {
         self.profile_dir.join(file)
     }
 
+    /// Where [`Layout::beside_executables`] is from the directory of this
+    /// layout's executables, as a relative path with `/`: `""` for the
+    /// program's, which sit there, and `"../../.."` for the tests', which
+    /// sit in `test/<package>/bin/`. A Linux link records it so that an
+    /// executable finds the shared libraries placed there, wherever it is
+    /// started from (`docs/en/specs/build.md`, "Linking").
+    pub fn shared_libraries_from_executables(&self) -> &'static str {
+        match self.variant {
+            Variant::Normal => "",
+            Variant::Test => "../../..",
+        }
+    }
+
     /// The file `file` of a library (`<name>.lib`, `lib<name>.a`, an import
     /// library, a PDB): `lib/<file>` in the profile's directory, apart from
     /// the executables, whose links write a PDB of their own name
@@ -334,7 +362,7 @@ impl Layout {
     /// layout has one; asking a test layout is a bug in cuno.
     pub fn library(&self, file: &str) -> PathBuf {
         assert!(!self.is_test(), "a library from a test layout");
-        self.profile_dir.join("lib").join(file)
+        self.profile_dir.join(LIB_DIR).join(file)
     }
 
     /// The test executable `name` of `package`:
@@ -586,6 +614,47 @@ mod tests {
         std::fs::write(src.join("main.cpp"), "").unwrap();
         claim(&cuno_manifest::OutputDir::for_tests(&src)).unwrap();
         assert!(!is_claimed(&cuno_manifest::OutputDir::for_tests(&src)));
+    }
+
+    /// Every directory a build makes in the profile's directory is one
+    /// [`PROFILE_DIRS`] names, so an executable is refused that name; and
+    /// the program's and the tests' executables both reach the profile's
+    /// directory, where the shared libraries are, by
+    /// [`Layout::shared_libraries_from_executables`].
+    ///
+    /// Mutation: leave a directory out of `PROFILE_DIRS`, put the test
+    /// executables one directory deeper or shallower, or give the tests
+    /// `""`; this test fails.
+    #[test]
+    fn the_profile_s_own_directories_and_its_libraries_are_known() {
+        let dev = layout(Profile::Dev);
+        let test = dev.for_tests();
+        let profile = dev.profile_dir().to_owned();
+        let made = [
+            dev.gen_dir("app").parent().unwrap().to_owned(),
+            dev.library("x.lib").parent().unwrap().to_owned(),
+            dev.object("app", Path::new("C:/p/src/a.cpp"))
+                .ancestors()
+                .nth(3)
+                .unwrap()
+                .to_owned(),
+            test.test_dir(),
+        ];
+        for dir in made {
+            assert_eq!(dir.parent(), Some(profile.as_path()), "{dir:?}");
+            let name = dir.file_name().unwrap().to_str().unwrap();
+            assert!(PROFILE_DIRS.contains(&name), "{name} is not reserved");
+        }
+        for (exe, layout) in [
+            (dev.exe("app"), &dev),
+            (test.test_exe("app", "tests-a"), &test),
+        ] {
+            let at = exe
+                .parent()
+                .unwrap()
+                .join(layout.shared_libraries_from_executables());
+            assert_eq!(paths::lexical(&at), profile, "{exe:?}");
+        }
     }
 
     /// A Linux target's executables, test executables and objects are

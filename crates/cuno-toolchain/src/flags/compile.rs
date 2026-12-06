@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
-use crate::{Target, ToolchainError, Version, triple};
+use crate::{Target, TargetOs, ToolchainError, Version, triple};
 
 /// Whether a source is compiled to an object or only checked (`cuno check`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,10 @@ pub struct CompileInput<'a> {
     pub system_include_dirs: &'a [PathBuf],
     /// A test build, which defines `CUNO_TEST`.
     pub test: bool,
+    /// Whether the source is of a `[lib] kind = "shared"` package, which a
+    /// Linux target compiles position-independent and exporting only what
+    /// `<NAME>_API` marks (`docs/en/specs/build.md`, "Compiling").
+    pub shared: bool,
     /// Compile or check.
     pub mode: Mode,
 }
@@ -105,14 +109,26 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         out.push(&[if msvc_style { "/WX" } else { "-Werror" }]);
     }
 
-    // GCC's runtime is chosen when linking (`link::runtime_args`).
-    out.push(match (build.runtime, input.kind) {
-        (Runtime::Dynamic, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/MD"][..],
-        (Runtime::Static, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/MT"],
-        (Runtime::Dynamic, CompilerKind::Clang) => &["-fms-runtime-lib=dll"],
-        (Runtime::Static, CompilerKind::Clang) => &["-fms-runtime-lib=static"],
-        (Runtime::Dynamic | Runtime::Static, CompilerKind::Gcc) => &[],
-    });
+    match input.target.os() {
+        // GCC's runtime is chosen when linking (`link::runtime_args`).
+        TargetOs::Windows => out.push(match (build.runtime, input.kind) {
+            (Runtime::Dynamic, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/MD"][..],
+            (Runtime::Static, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/MT"],
+            (Runtime::Dynamic, CompilerKind::Clang) => &["-fms-runtime-lib=dll"],
+            (Runtime::Static, CompilerKind::Clang) => &["-fms-runtime-lib=static"],
+            (Runtime::Dynamic | Runtime::Static, CompilerKind::Gcc) => &[],
+        }),
+        // No runtime switch: the C runtime and the compiler's are part of
+        // the system, and Clang warns that `-fms-runtime-lib` is unused,
+        // an error under `-Werror`. A shared library's sources are
+        // position-independent and export only what `<NAME>_API` marks
+        // (build.md, "Compiling").
+        TargetOs::Linux => {
+            if input.shared {
+                out.push(&["-fPIC", "-fvisibility=hidden"]);
+            }
+        }
+    }
 
     if cxx {
         // With exceptions or RTTI off, cl and clang-cl only warn about
@@ -454,6 +470,7 @@ mod tests {
         include_dirs: Vec<PathBuf>,
         system_include_dirs: Vec<PathBuf>,
         test: bool,
+        shared: bool,
     }
 
     impl Case {
@@ -467,6 +484,7 @@ mod tests {
                 include_dirs: vec![],
                 system_include_dirs: vec![],
                 test: false,
+                shared: false,
             }
         }
 
@@ -481,6 +499,7 @@ mod tests {
                 include_dirs: &self.include_dirs,
                 system_include_dirs: &self.system_include_dirs,
                 test: self.test,
+                shared: self.shared,
                 mode: Mode::Compile,
             };
             strings(compile_flags(&input))
@@ -532,6 +551,68 @@ mod tests {
             case.flags(CompilerKind::Gcc),
             ["-pipe", "-std=c++20", "-fno-exceptions", "-O0"]
         );
+    }
+
+    /// On Linux no compiler is given a C runtime switch, whichever
+    /// `runtime`: Clang would warn that `-fms-runtime-lib` is unused, an
+    /// error under `warnings-as-errors` (`docs/en/specs/build.md`,
+    /// "Compiling"). Windows Clang gets it, so its absence is the target's
+    /// doing.
+    ///
+    /// Mutation: give a Linux Clang `-fms-runtime-lib=dll` (or `=static`)
+    /// again; this test fails.
+    #[test]
+    fn a_linux_compile_names_no_runtime() {
+        let mut case = Case::new();
+        for runtime in [Runtime::Dynamic, Runtime::Static] {
+            case.build.runtime = runtime;
+            case.target = linux();
+            assert_eq!(case.flags(CompilerKind::Clang), ["-std=c++20", "-O0"]);
+            assert_eq!(
+                case.flags(CompilerKind::Gcc),
+                ["-pipe", "-std=c++20", "-O0"]
+            );
+            case.target = windows();
+            let clang = case.flags(CompilerKind::Clang);
+            assert!(
+                clang.iter().any(|f| f.starts_with("-fms-runtime-lib=")),
+                "{clang:?}"
+            );
+        }
+    }
+
+    /// A shared library's sources compile on Linux position-independent
+    /// and hiding what `<NAME>_API` does not mark, right after where the
+    /// runtime switch would be; on Windows, and for another package on
+    /// Linux, neither (`docs/en/specs/build.md`, "Compiling").
+    ///
+    /// Mutation: drop `-fvisibility=hidden` or `-fPIC`, give them to a
+    /// package that is not shared, or to a Windows target; this test fails.
+    #[test]
+    fn a_linux_shared_library_compiles_pic_and_hidden() {
+        let mut case = Case::new();
+        case.target = linux();
+        case.shared = true;
+        for kind in [CompilerKind::Clang, CompilerKind::Gcc] {
+            let flags = case.flags(kind);
+            let at = flags.iter().position(|f| f == "-fPIC").expect("-fPIC");
+            assert_eq!(flags[at..at + 2], ["-fPIC", "-fvisibility=hidden"]);
+            assert_eq!(flags[at + 2], "-O0", "{kind:?}");
+        }
+        case.shared = false;
+        let plain = case.flags(CompilerKind::Gcc);
+        assert!(!plain.iter().any(|f| f.starts_with("-f")), "{plain:?}");
+        case.shared = true;
+        case.target = windows();
+        for kind in CompilerKind::ALL {
+            let flags = case.flags(kind);
+            assert!(
+                !flags
+                    .iter()
+                    .any(|f| f == "-fPIC" || f.contains("visibility")),
+                "{kind:?}: {flags:?}"
+            );
+        }
     }
 
     /// Mutation: drop, reorder or change any always-on flag of any driver;
@@ -1012,6 +1093,7 @@ mod tests {
                 include_dirs: &[],
                 system_include_dirs: &[],
                 test: false,
+                shared: false,
                 mode,
             };
             let args = strings(compile_args(&input, source, Some(object)));
@@ -1140,6 +1222,7 @@ mod tests {
                 include_dirs: &[],
                 system_include_dirs: &[],
                 test: false,
+                shared: false,
                 mode: Mode::Compile,
             };
             let args = strings(compile_args(&input, Path::new("a.cpp"), None));
@@ -1171,6 +1254,7 @@ mod tests {
                 include_dirs: &[],
                 system_include_dirs: &[],
                 test,
+                shared: false,
                 mode,
             };
             strings(compile_args(&input, Path::new(source), None))

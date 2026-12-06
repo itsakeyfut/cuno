@@ -73,6 +73,16 @@ pub enum BuildError {
         /// The two entry files, as shown.
         entries: [String; 2],
     },
+    /// An executable named as a directory the build makes beside the
+    /// executables, on a target whose executables have no suffix.
+    ReservedName {
+        /// The name.
+        name: String,
+        /// The target's system, as named to the user (`Linux`).
+        os: &'static str,
+        /// Its entry file, as shown.
+        entry: String,
+    },
     /// Two test executables with the same name.
     DuplicateTestName {
         /// The name.
@@ -209,6 +219,10 @@ impl fmt::Display for BuildError {
                 "two executables are named `{name}`: {} and {}",
                 entries[0], entries[1]
             ),
+            BuildError::ReservedName { name, os, entry } => write!(
+                f,
+                "an executable cannot be named `{name}` on {os}, where cuno keeps a directory of that name beside the executables ({entry})"
+            ),
             BuildError::DuplicateTestName { name, sources } => write!(
                 f,
                 "two test executables are named `{name}`: {} and {}",
@@ -276,6 +290,7 @@ impl CunoError for BuildError {
             | BuildError::InAnotherPackage { .. }
             | BuildError::CodeDirIsPackage { .. }
             | BuildError::DuplicateName { .. }
+            | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
@@ -325,6 +340,15 @@ impl CunoError for BuildError {
             )),
             BuildError::DuplicateName { .. } => {
                 Some("give one of them another name with [[bin]] name".to_owned())
+            }
+            BuildError::ReservedName { .. } => {
+                let (last, rest) = crate::layout::PROFILE_DIRS
+                    .split_last()
+                    .expect("the build makes directories");
+                Some(format!(
+                    "name the executable otherwise with [[bin]] name; {} and {last} are cuno's",
+                    rest.join(", ")
+                ))
             }
             // The in-source tests are named after the package, which is
             // the other thing that can be renamed.

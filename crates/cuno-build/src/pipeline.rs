@@ -14,7 +14,7 @@ use cuno_toolchain::flags::{Mode, ToolContext};
 use cuno_toolchain::flags::{cmake_compiler, shared_library_files, static_library_file};
 use cuno_toolchain::prepare::Prepared;
 use cuno_toolchain::select::Selected;
-use cuno_toolchain::{HostOs, Target};
+use cuno_toolchain::{HostOs, Target, TargetOs};
 
 use crate::BuildError;
 use crate::compdb;
@@ -612,6 +612,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     };
 
     let sources = sources::classify(root, manifest, target_dir, host)?;
+    sources::check_executable_names(root, &sources.bins, target)?;
     for warning in &sources.warnings {
         shell.warning(warning);
     }
@@ -1443,23 +1444,33 @@ fn recipe_installs(package: &ResolvedPackage, built: &[BuiltLibrary]) -> Vec<usi
     steps
 }
 
-/// Puts the DLLs every shared library from a recipe installed beside the
-/// executables of `layout`, as a shared dependency cuno built is
-/// (`docs/en/specs/dependencies.md`, "Building"); one there already with the
-/// same size and time is left alone.
+/// Puts the shared libraries every recipe installed beside the executables
+/// of `layout`, as a shared dependency cuno built is
+/// (`docs/en/specs/dependencies.md`, "Building"): on Windows the DLLs of
+/// its `install/bin`, on Linux the `*.so` and `*.so.*` of its
+/// `install/lib`, each link of them copied as the file it leads to
+/// (`docs/en/specs/build.md`, "Output"). One there already with the same
+/// size and time is left alone.
 fn place_recipe_dlls(package: &ResolvedPackage, layout: &Layout) -> Result<(), BuildError> {
+    let (dir, loaded): (&str, fn(&str) -> bool) = match layout.target().os() {
+        TargetOs::Windows => ("bin", |name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+        }),
+        TargetOs::Linux => ("lib", |name| name.ends_with(".so") || name.contains(".so.")),
+    };
     for dependency in package.dependencies_in_build_order() {
         let Some(recipe) = &dependency.recipe else {
             continue;
         };
-        let bin = recipe.install_dir().join("bin");
+        let bin = recipe.install_dir().join(dir);
         let Ok(entries) = std::fs::read_dir(&bin) else {
             continue;
         };
         for entry in entries.flatten() {
             let from = entry.path();
-            let is_dll = (from.extension()).is_some_and(|e| e.eq_ignore_ascii_case("dll"));
-            if !is_dll {
+            if !loaded(&entry.file_name().to_string_lossy()) {
                 continue;
             }
             let to = layout.beside_executables(&entry.file_name().to_string_lossy());
@@ -1478,10 +1489,20 @@ fn place_recipe_dlls(package: &ResolvedPackage, layout: &Layout) -> Result<(), B
                     reason: e.to_string(),
                 })?;
             }
-            std::fs::copy(&from, &to).map_err(|e| BuildError::NotPlaced {
+            let not_placed = |e: std::io::Error| BuildError::NotPlaced {
                 file: to.display().to_string(),
                 reason: e.to_string(),
-            })?;
+            };
+            std::fs::copy(&from, &to).map_err(not_placed)?;
+            // The copy keeps the original's time, as Windows' copy does and
+            // Linux's does not, so the next build finds it the same.
+            if let Ok(modified) = std::fs::metadata(&from).and_then(|m| m.modified()) {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&to)
+                    .and_then(|file| file.set_modified(modified))
+                    .map_err(not_placed)?;
+            }
         }
     }
     Ok(())
@@ -2249,6 +2270,71 @@ mod tests {
         }
     }
 
+    /// For a Linux target, the `*.so` and `*.so.*` a recipe installed in
+    /// `install/lib` are put beside the executables, a link as the file it
+    /// leads to and each with its original's time, and nothing else is
+    /// (`docs/en/specs/build.md`, "Output"); for a Windows target, the
+    /// DLLs of `install/bin`.
+    ///
+    /// Mutation: read `install/bin` on Linux, take only `*.so` (or every
+    /// file), or keep the copy's own time; this test fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_linux_recipe_s_shared_libraries_are_put_beside_the_executables() {
+        let (root, manifest) = package();
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        mini.recipe = Some(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
+        });
+        let install = mini.recipe.as_ref().unwrap().install_dir();
+        std::fs::create_dir_all(install.join("lib")).unwrap();
+        std::fs::create_dir_all(install.join("bin")).unwrap();
+        std::fs::write(install.join("lib/libmini.so.1.2"), "so").unwrap();
+        std::os::unix::fs::symlink("libmini.so.1.2", install.join("lib/libmini.so.1")).unwrap();
+        std::os::unix::fs::symlink("libmini.so.1", install.join("lib/libmini.so")).unwrap();
+        std::fs::write(install.join("lib/libmini.a"), "a").unwrap();
+        std::fs::write(install.join("bin/libother.so"), "elsewhere").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(install.join("lib/libmini.so.1.2"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        app.dependencies.push(std::sync::Arc::new(mini));
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
+            Profile::Dev,
+            root.path(),
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+        );
+        place_recipe_dlls(&app, &layout).unwrap();
+        let mut placed: Vec<String> = std::fs::read_dir(layout.profile_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        placed.sort();
+        assert_eq!(placed, ["libmini.so", "libmini.so.1", "libmini.so.1.2"]);
+        for name in &placed {
+            let path = layout.profile_dir().join(name);
+            assert!(!path.is_symlink(), "{name} is a link");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "so");
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            assert_eq!(modified, old, "{name}");
+        }
+    }
+
     /// A recipe built for a Linux target tells CMake no compiler target:
     /// the compiler's default is the one cuno builds for, where a Windows
     /// target's Clang is told the MSVC one.
@@ -2695,9 +2781,6 @@ mod tests {
     ///
     /// Mutation: plan the file with another profile, without the manifest's
     /// settings, or without classifying; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn compile_commands_are_written_alone_as_a_build_writes_them() {
         let (root, manifest) = package_with(
@@ -2713,8 +2796,13 @@ defines = [\"X=1\"]
         // What both describe: the manifest's settings, and the dev profile's
         // test objects (`build.md`, "Output").
         assert!(built.contains("X=1"), "{built}");
-        // A backslash is escaped in JSON.
-        assert!(built.contains(r"target\\debug"), "{built}");
+        // A backslash, a Windows path's, is escaped in JSON.
+        let dir = if cfg!(windows) {
+            r"target\\debug"
+        } else {
+            "target/debug"
+        };
+        assert!(built.contains(dir), "{built}");
         assert!(!built.contains("release"), "{built}");
         std::fs::remove_file(&file).unwrap();
         let env = Env::from_pairs([], NameCase::Insensitive);
@@ -2849,19 +2937,6 @@ defines = [\"X=1\"]
         }
     }
 
-    /// A record of 259 characters fits and one of 260 does not, and the
-    /// longest file over the limit is the one named: the `.cuno-output`
-    /// beside the output, longer than the output itself (`build.md`,
-    /// "Output directory").
-    ///
-    /// Mutation: leave the records out, take the shortest over the limit,
-    /// or move the limit by one; this test fails.
-    /// The partial file a record is written to is measured at its
-    /// longest, in the output's own directory: a short output in a long
-    /// directory, whose records fit, is too long for its partial file
-    /// (`build.md`, "Output directory").
-    ///
-    /// Mutation: leave the partial file out of the check; this test fails.
     /// A test run's scratch file is never the longest path a test build
     /// writes: the partial file beside the shortest object it can have, a
     /// one-letter package's source at the project root, is longer. So the
@@ -2871,21 +2946,20 @@ defines = [\"X=1\"]
     /// Mutation: make the scratch file's longest name, or the result
     /// file's, one character longer, or the partial file's name one
     /// shorter; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn a_test_runs_scratch_file_is_shorter_than_its_partial_files() {
-        let target = cuno_manifest::OutputDir::for_tests(Path::new(r"C:\t"));
+        let root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let target = cuno_manifest::OutputDir::for_tests(root.join("t"));
+        let host = HostOs::current();
         let layout = Layout::new(
             &target,
             Profile::Dev,
-            Path::new(r"C:\p"),
-            HostOs::Windows,
-            Target::native(HostOs::Windows).unwrap(),
+            &root.join("p"),
+            host,
+            Target::native(host).unwrap(),
         )
         .for_tests();
-        let object = layout.object("a", Path::new(r"C:\p\a.c"));
+        let object = layout.object("a", &root.join("p").join("a.c"));
         let partial = crate::state::longest_partial(&object);
         let scratch = longest_scratch(&layout);
         let length = |path: &Path| path.as_os_str().len();
@@ -2897,13 +2971,18 @@ defines = [\"X=1\"]
         );
     }
 
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
+    /// The partial file a record is written to is measured at its
+    /// longest, in the output's own directory: a short output in a long
+    /// directory, whose records fit, is too long for its partial file
+    /// (`build.md`, "Output directory").
+    ///
+    /// Mutation: leave the partial file out of the check; this test fails.
     #[test]
     fn a_records_partial_file_is_measured_beside_its_output() {
-        let dir = format!(r"C:\{}", "d".repeat(214 - 3));
-        let output = PathBuf::from(format!(r"{dir}\a.obj"));
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        let output = Path::new(root)
+            .join("d".repeat(214 - root.len()))
+            .join("a.obj");
         match too_long_of([output.as_path()]) {
             Some(BuildError::PathTooLong { path, length }) => {
                 assert_eq!(length, 260);
@@ -2911,10 +2990,19 @@ defines = [\"X=1\"]
             }
             other => panic!("{other:?}"),
         }
-        let fits = PathBuf::from(format!(r"C:\{}\a.obj", "d".repeat(213 - 3)));
+        let fits = Path::new(root)
+            .join("d".repeat(213 - root.len()))
+            .join("a.obj");
         assert!(too_long_of([fits.as_path()]).is_none());
     }
 
+    /// A record of 259 characters fits and one of 260 does not, and the
+    /// longest file over the limit is the one named: the `.cuno-output`
+    /// beside the output, longer than the output itself (`build.md`,
+    /// "Output directory").
+    ///
+    /// Mutation: leave the records out, take the shortest over the limit,
+    /// or move the limit by one; this test fails.
     #[test]
     fn a_record_past_259_characters_is_too_long() {
         assert!(too_long_of([sized(r"C:\t", 259).as_path()]).is_none());

@@ -103,8 +103,9 @@ fn a_drive_relative_path_is_refused_by_new_and_init() {
     assert!(!p.path().join("np").exists(), "a refusal made nothing");
 }
 
-// Built with the Windows compilers; it links, tests and runs, so it runs on
-// Linux with GCC and Clang once #612 and #613 make those work there.
+// Built with the Windows compilers. On Linux the C++23 sample does not
+// compile with Ubuntu 24.04's libstdc++ 13, which has no `<print>`; it
+// runs there with GCC and Clang once that is settled, with #613.
 #[cfg(windows)]
 support::per_compiler! {
     /// Every standard `cuno new` takes gives a package that builds, passes its
