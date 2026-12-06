@@ -4,37 +4,56 @@
 use cuno_manifest::{LibKind, ResolvedPackage};
 
 /// A dependency whose license asks something of a program distributed with
-/// it: its name, its license, and whether it is linked statically.
+/// it, or cannot be read: its name, its license, and which.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LicenseWarning {
     /// The dependency.
     pub name: String,
     /// Its license, as written.
     pub license: String,
-    /// The LGPL case: linked statically; otherwise the GPL one.
-    pub statically: bool,
+    /// What is warned of.
+    pub kind: LicenseWarningKind,
+}
+
+/// What a [`LicenseWarning`] warns of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LicenseWarningKind {
+    /// LGPL, linked statically.
+    LgplStatic,
+    /// GPL or AGPL, however linked.
+    Gpl,
+    /// Not an SPDX expression cuno can read.
+    Unreadable,
 }
 
 impl LicenseWarning {
     /// The warning's line.
     pub fn message(&self) -> String {
         let (name, license) = (&self.name, &self.license);
-        if self.statically {
-            format!(
+        match self.kind {
+            LicenseWarningKind::LgplStatic => format!(
                 "`{name}` is under {license} and is linked statically; distributing the program carries obligations under that license"
-            )
-        } else {
-            format!("`{name}` is under {license}, which extends to a program distributed with it")
+            ),
+            LicenseWarningKind::Gpl => format!(
+                "`{name}` is under {license}, which extends to a program distributed with it"
+            ),
+            LicenseWarningKind::Unreadable => {
+                format!("cannot read the license of `{name}` ({license}) as an SPDX expression")
+            }
         }
     }
 
     /// Its `help:` line.
     pub fn help(&self) -> String {
         let license = &self.license;
-        if self.statically {
-            format!("check what {license} asks of a program that links it statically")
-        } else {
-            format!("check what {license} asks of a program that links it")
+        match self.kind {
+            LicenseWarningKind::LgplStatic => {
+                format!("check what {license} asks of a program that links it statically")
+            }
+            LicenseWarningKind::Gpl => {
+                format!("check what {license} asks of a program that links it")
+            }
+            LicenseWarningKind::Unreadable => "check what it asks of a program yourself".to_owned(),
         }
     }
 }
@@ -47,15 +66,18 @@ pub fn license_warnings(root: &ResolvedPackage) -> Vec<LicenseWarning> {
             let license = dependency.manifest.package.license.as_ref()?;
             let statically =
                 (dependency.manifest.lib.as_ref()).is_some_and(|lib| lib.kind == LibKind::Static);
-            let statically = match verdict(license, statically)? {
-                Verdict::Free => return None,
-                Verdict::Lgpl => true,
-                Verdict::Gpl => false,
+            // One cuno cannot read is said to be, not passed over: it may
+            // be a GPL miswritten.
+            let kind = match verdict(license, statically) {
+                None => LicenseWarningKind::Unreadable,
+                Some(Verdict::Free) => return None,
+                Some(Verdict::Lgpl) => LicenseWarningKind::LgplStatic,
+                Some(Verdict::Gpl) => LicenseWarningKind::Gpl,
             };
             Some(LicenseWarning {
                 name: dependency.manifest.package.name.clone(),
                 license: license.clone(),
-                statically,
+                kind,
             })
         })
         .collect()
@@ -71,6 +93,18 @@ enum Verdict {
     /// GPL or AGPL, however linked.
     Gpl,
 }
+
+/// SPDX's deprecated identifiers that name their exception, in upper case:
+/// each is one with `WITH` (`docs/en/specs/dependencies.md`, "Linking").
+const DEPRECATED_WITH_EXCEPTION: [&str; 7] = [
+    "GPL-2.0-WITH-AUTOCONF-EXCEPTION",
+    "GPL-2.0-WITH-BISON-EXCEPTION",
+    "GPL-2.0-WITH-CLASSPATH-EXCEPTION",
+    "GPL-2.0-WITH-FONT-EXCEPTION",
+    "GPL-2.0-WITH-GCC-EXCEPTION",
+    "GPL-3.0-WITH-AUTOCONF-EXCEPTION",
+    "GPL-3.0-WITH-GCC-EXCEPTION",
+];
 
 /// How deep parentheses may nest before an expression is not read.
 const DEPTH: usize = 64;
@@ -140,8 +174,7 @@ fn term(tokens: &[&str], at: &mut usize, statically: bool, depth: usize) -> Opti
     }
     // Identifiers are matched without regard to case, as SPDX says.
     let id = token.to_ascii_uppercase();
-    Some(if id.contains("-WITH-") {
-        // A deprecated identifier naming its exception.
+    Some(if DEPRECATED_WITH_EXCEPTION.contains(&id.as_str()) {
         Verdict::Free
     } else if id.starts_with("GPL-") || id.starts_with("AGPL-") {
         Verdict::Gpl
@@ -161,7 +194,8 @@ mod tests {
     ///
     /// Mutation: let one `OR` choice decide, treat `AND` as a choice,
     /// judge LGPL and GPL apart, ignore `WITH` or a deprecated exception
-    /// identifier, compare in case, accept a character no identifier holds,
+    /// identifier (or take any `-with-` for one), compare in case, accept a
+    /// character no identifier holds,
     /// or recurse without a bound; this test fails or crashes.
     #[test]
     fn a_license_is_judged_choice_by_choice() {
@@ -190,6 +224,8 @@ mod tests {
                 Some(Free),
             ),
             ("GPL-2.0-with-classpath-exception", false, Some(Free)),
+            ("GPL-3.0-with-GCC-exception", false, Some(Free)),
+            ("GPL-3.0-only-with-anything", false, Some(Gpl)),
             (
                 "GPL-3.0-or-later WITH GCC-exception-3.1 AND GPL-2.0-only",
                 false,

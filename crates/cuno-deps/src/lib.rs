@@ -323,7 +323,7 @@ pub fn fetch_tools(
 }
 
 mod license;
-pub use license::{LicenseWarning, license_warnings};
+pub use license::{LicenseWarning, LicenseWarningKind, license_warnings};
 
 /// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
 /// commit>`, `url <URL>` or `path <path>`, a fetched source followed by

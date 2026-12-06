@@ -472,7 +472,8 @@ version = \"1.0.0\"
 
 /// Each package's license ends its `cuno tree` line, and a build warns of
 /// an LGPL library linked statically and a GPL one however it is linked,
-/// unless an `OR` offers another; neither stops it
+/// unless an `OR` offers another, and of a license it cannot read;
+/// none stops it
 /// (`docs/en/specs/dependencies.md`, "Linking").
 ///
 /// Mutation: warn of a shared LGPL library, of `GPL OR MIT`, or of one
@@ -554,6 +555,8 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
         "warning: `gpl` is under GPL-3.0-only, which extends to a program distributed with it\nhelp: check what GPL-3.0-only asks of a program that links it\n",
         // Every choice asks something: the lesser, LGPL linked statically.
         "warning: `both` is under LGPL-2.1-only OR GPL-3.0-only and is linked statically;",
+        // Not an SPDX expression: said so, escaped.
+        "warning: cannot read the license of `odd` (MIT\\x1b[2J\\x0aerror: injected) as an SPDX expression\nhelp: check what it asks of a program yourself\n",
     ] {
         assert!(
             build.stderr.contains(expected),
