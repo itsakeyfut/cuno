@@ -1274,9 +1274,6 @@ mod tests {
     ///
     /// Mutation: name a header found in a system directory by its file
     /// name only; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn a_system_header_is_named_from_its_directory() {
         let root = tempfile::tempdir().unwrap();
@@ -1289,7 +1286,7 @@ mod tests {
             Records::new(
                 [OsStr::new("19.52")],
                 &[root.join("sys")],
-                NameCase::Insensitive,
+                cuno_toolchain::HostOs::current().name_case(),
             )
         };
         let read = [root.join("src/a.cpp"), root.join("sys/sys/types.h")];

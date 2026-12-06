@@ -515,6 +515,27 @@ pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(
     Ok(())
 }
 
+/// Refuses an executable of the package at `root` named as a directory
+/// the build makes beside the executables, in any case and on any target
+/// ([`crate::layout::profile_dir_named`]): on Linux the executable would
+/// be that directory's path, and a project must not build on one system
+/// and fail on another (`project-layout.md`, "Entry files and package
+/// body"). Asked of the package whose executables are built, not of its
+/// dependencies, whose executables are not.
+pub fn check_executable_names(root: &Path, bins: &[Bin]) -> Result<(), BuildError> {
+    let root = paths::lexical(root);
+    for bin in bins {
+        if let Some(dir) = crate::layout::profile_dir_named(&bin.name) {
+            return Err(BuildError::ReservedName {
+                name: bin.name.clone(),
+                dir,
+                entry: shown(&root, &bin.entry.path),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// A test executable: the package's in-source tests, or one source
 /// directly under `tests/` (`docs/en/specs/testing.md`, "Execution").
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -987,14 +1008,11 @@ path = \"tools/tool.c\"
         assert_eq!(got, want);
     }
 
-    /// The output directory, named in another case, and another package
-    /// under `examples/` are not the package's code.
+    /// The output directory, on Windows named in another case, and another
+    /// package under `examples/` are not the package's code.
     ///
     /// Mutation: compare the output directory by spelling, or walk into a
     /// directory with its own `Cuno.toml`; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn the_code_leaves_out_the_output_directory_and_other_packages() {
         let (_d, root, m) = project(
@@ -1007,11 +1025,13 @@ path = \"tools/tool.c\"
                 "examples/other/src/main.cpp",
             ],
         );
+        // Only Windows' file systems find `SRC/OUT` as `src/out`.
+        let out = if cfg!(windows) { "SRC/OUT" } else { "src/out" };
         let code = code_files(
             &root,
             &m,
-            &cuno_manifest::OutputDir::for_tests(root.join("SRC/OUT")),
-            HostOs::Windows,
+            &cuno_manifest::OutputDir::for_tests(root.join(out)),
+            HostOs::current(),
         )
         .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
@@ -1283,6 +1303,55 @@ path = \"tools/b.cpp\"
         assert_eq!(shown, ["api/app/app.h", "src/main.cpp"]);
     }
 
+    /// An executable named as a directory the build makes beside the
+    /// executables is refused with its entry file, whether named by
+    /// `[[bin]]` or by `src/bin/`, in any case: on every system, so that a
+    /// project does not build on one and fail on another (#152;
+    /// `project-layout.md`, "Entry files and package body").
+    ///
+    /// Mutation: allow the reserved names (return `Ok(())` from
+    /// `check_executable_names`), or compare with case; this test fails.
+    #[test]
+    fn an_executable_named_as_a_profile_directory_is_refused() {
+        let checked = |extra: &str, files: &[&str]| {
+            let (_d, root, m) = project("c++", extra, files);
+            let s = classify(
+                &root,
+                &m,
+                &cuno_manifest::OutputDir::for_tests(root.join("target")),
+                HostOs::current(),
+            )
+            .unwrap();
+            check_executable_names(&root, &s.bins)
+                .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e).unwrap()))
+        };
+        let help =
+            "name the executable otherwise with [[bin]] name; gen, lib, obj and test are cuno's";
+        assert_eq!(
+            checked("", &["src/main.cpp", "src/bin/test.cpp"]),
+            Err((
+                "an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)".to_owned(),
+                help.to_owned()
+            ))
+        );
+        for (name, dir) in [
+            ("obj", "obj"),
+            ("Lib", "lib"),
+            ("GEN", "gen"),
+            ("Test", "test"),
+        ] {
+            let bin = format!("[[bin]]\nname = \"{name}\"\npath = \"src/main.cpp\"\n");
+            let (message, _) = checked(&bin, &["src/main.cpp"]).unwrap_err();
+            assert!(
+                message.starts_with(&format!(
+                    "an executable cannot be named `{name}`, as cuno keeps its `{dir}` directory"
+                )),
+                "{message}"
+            );
+        }
+        assert!(checked("", &["src/main.cpp", "src/bin/tests.cpp"]).is_ok());
+    }
+
     /// Mutation: accept any of these layouts, or report them as another
     /// error; this test fails.
     #[test]
@@ -1348,8 +1417,8 @@ path = \"tools/b.cpp\"
     /// directory spelled in another case is still skipped.
     ///
     /// Mutation: compare any of these paths with case; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
+    // Windows only: it needs a file system that does not tell case apart,
+    // as Windows' do and Linux's do not.
     #[cfg(windows)]
     #[test]
     fn one_file_is_one_source_in_any_case() {
@@ -1692,8 +1761,8 @@ path = \"tools/b.cpp\"
     /// body (`project-layout.md`, "Source collection and linking").
     ///
     /// Mutation: compare the entry file's name with case; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
+    // Windows only: it needs a file system that does not tell case apart,
+    // as Windows' do and Linux's do not.
     #[cfg(windows)]
     #[test]
     fn an_unlisted_main_in_another_case_is_warned_about() {
@@ -1934,22 +2003,24 @@ path = \"src/main.cpp\"
     }
 
     /// A package under `src/` or `tests/` that the package names as a
-    /// `path` dependency, written in another case or through `..`, is not
+    /// `path` dependency, written through `..` (and on Windows in another
+    /// case), is not
     /// warned about and not compiled as the package's own code; a package
     /// that only holds a dependency is warned about as before.
     ///
     /// Mutation: walk into a dependency when classifying, compare its path
     /// as written, recognise it under `src/` only, or let a package that
     /// holds a dependency go unwarned; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn a_nested_dependency_is_left_out_without_a_warning() {
+        // Only Windows' file systems find `Vend` as `vend`.
+        let vend = if cfg!(windows) { "Vend" } else { "vend" };
         let (_d, root, m) = project(
             "c++",
-            "[dependencies]\nvend = { path = \"./src/../src/Vend\" }\n\
-             tv = { path = \"tests/tv\" }\ndeep = { path = \"src/a/b\" }\n",
+            &format!(
+                "[dependencies]\nvend = {{ path = \"./src/../src/{vend}\" }}\n\
+                 tv = {{ path = \"tests/tv\" }}\ndeep = {{ path = \"src/a/b\" }}\n"
+            ),
             &[
                 "src/main.cpp",
                 "src/vend/Cuno.toml",
@@ -1966,7 +2037,7 @@ path = \"src/main.cpp\"
             &root,
             &m,
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            HostOs::Windows,
+            HostOs::current(),
         )
         .unwrap();
         assert!(body(&root, &s).is_empty(), "{:?}", body(&root, &s));

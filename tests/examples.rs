@@ -12,9 +12,9 @@
 //! An example is copied into a fresh directory per compiler, and once more
 //! to check its formatting: building in place could find an earlier build's
 //! `target/` and compile nothing.
-// Written for Windows and its compilers; runs on Linux once #612
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
+//!
+//! On Linux the examples build, test and run with GCC and Clang; formatting
+//! and lint there come with #613.
 
 mod support;
 
@@ -23,9 +23,12 @@ use std::path::Path;
 use support::compilers::{Compiler, Language, require, require_llvm_tool};
 use support::{Project, assert_compiled_with};
 
-const COMPILERS: [(&str, Compiler); 4] = [
+/// The compilers of this system: MSVC and clang-cl are Windows'.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
     ("gcc", Compiler::Gcc),
 ];
@@ -102,13 +105,18 @@ fn copied(example: &Path) -> Project {
     })
 }
 
-/// What `bin` should print, built by `compiler` in `profile`: the most
-/// specific of `<bin>.<compiler>.<profile>.txt`, `<bin>.<compiler>.txt`,
+/// What `bin` should print, built by `compiler` in `profile` on this
+/// system (`linux`, `windows`): the most specific of
+/// `<bin>.<compiler>.<profile>.txt`, `<bin>.<compiler>.txt`,
+/// `<bin>.<system>.<profile>.txt`, `<bin>.<system>.txt`,
 /// `<bin>.<profile>.txt` and `<bin>.txt` in `expected/`.
 fn expected(example: &Path, bin: &str, compiler: &str, profile: &str) -> Option<String> {
+    let system = std::env::consts::OS;
     [
         format!("{bin}.{compiler}.{profile}.txt"),
         format!("{bin}.{compiler}.txt"),
+        format!("{bin}.{system}.{profile}.txt"),
+        format!("{bin}.{system}.txt"),
         format!("{bin}.{profile}.txt"),
         format!("{bin}.txt"),
     ]
@@ -144,16 +152,29 @@ fn has_tests(example: &Path) -> bool {
     })
 }
 
-/// The executables a build left in `dir`.
+/// The executables a build left in `dir`: its `.exe` files on Windows,
+/// and elsewhere its files with no extension that may be run.
 fn executables(dir: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "exe"))
+        .filter(|path| is_executable(path))
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     found.sort();
     found
+}
+
+#[cfg(windows)]
+fn is_executable(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "exe")
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.extension().is_none()
+        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The `expected/<bin>.pe.txt` files of `example`, sorted. An example
@@ -224,7 +245,12 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
         return;
     }
     let project = copied(example);
-    let pe_files = pe_expectations(example);
+    // A PE is Windows' executable; elsewhere what it shows is not there.
+    let pe_files = if cfg!(windows) {
+        pe_expectations(example)
+    } else {
+        Vec::new()
+    };
     let mut applied = std::collections::BTreeSet::new();
     let at = |what: &str| format!("{label} on {name}, {what}");
     for command in ["build", "check"] {
@@ -269,7 +295,9 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
             // rather than read from Cuno.toml, so that a setting cuno
             // misreads cannot move the expectation with it.
             let pe = example.join("expected").join(format!("{bin}.pe.txt"));
-            if let Ok(expectations) = std::fs::read_to_string(&pe) {
+            // Read on Windows alone: elsewhere the executable is no PE.
+            if let Some(expectations) = std::fs::read_to_string(&pe).ok().filter(|_| cfg!(windows))
+            {
                 let exe = project
                     .path()
                     .join("target")
@@ -299,8 +327,9 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
     // Every example passes its `[lint]` (the default, where it writes none)
     // on every compiler: the code people copy lints clean wherever they
     // build it. At least one file is linted, and with this compiler's
-    // commands, which `cuno lint` writes to compile_commands.json.
-    if require_llvm_tool("clang-tidy").is_some() {
+    // commands, which `cuno lint` writes to compile_commands.json. Lint on
+    // Linux comes with #613.
+    if cfg!(windows) && require_llvm_tool("clang-tidy").is_some() {
         let run = project.cuno(&["lint", "--compiler", name]);
         assert!(
             run.code == Some(0)
@@ -327,7 +356,7 @@ fn layered_settings_errors_on_warnings_in_release_only() {
     let main = std::fs::read_to_string(example.join("src/main.cpp")).unwrap();
     let warned = main.replace("int main() {", "int main() {\n    int unused = 1;");
     assert_ne!(warned, main, "the warning was not added");
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -347,6 +376,9 @@ fn layered_settings_errors_on_warnings_in_release_only() {
 /// Mutation: drop `deny`, widen either `exclude` to the whole package, or
 /// leave the vendored file formatted or free of the finding; this test
 /// fails.
+// Windows only: it lints with `--compiler msvc`, which Linux does not
+// have, and `cuno fmt` and `cuno lint` on Linux come with #613.
+#[cfg(windows)]
 #[test]
 fn fmt_lint_settings_take_effect() {
     if require_llvm_tool("clang-format").is_none()
@@ -406,9 +438,10 @@ fn fmt_lint_settings_take_effect() {
 ///
 /// An entry with `ignore "<why>"` is checked the same way, by its tests
 /// ignored for that reason: `cargo test` lists them so, and
-/// `cargo test --test examples <test> -- --ignored` runs them.
+/// `cargo test --test examples <test> -- --ignored` runs them. One with
+/// `windows_only "<why>"` is ignored so off Windows.
 macro_rules! examples {
-    ($($test:ident = $dir:literal $(ignore $why:literal)?),+ $(,)?) => {
+    ($($test:ident = $dir:literal $(ignore $why:literal)? $(windows_only $only:literal)?),+ $(,)?) => {
         /// The example directories with tests of their own.
         const TESTED: &[&str] = &[$($dir),+];
         $(
@@ -427,8 +460,13 @@ macro_rules! examples {
                     name,
                     compiler,
                 ),
-                attrs = { $(#[ignore = $why])? },
-                [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+                attrs = { $(#[ignore = $why])? $(#[cfg_attr(not(windows), ignore = $only)])? },
+                [
+                    #[cfg(windows)] msvc = Msvc,
+                    clang = Clang,
+                    #[cfg(windows)] clang_cl = ClangCl,
+                    gcc = Gcc,
+                ]
             }
         )+
     };
@@ -438,7 +476,7 @@ examples! {
     c_std_release = "c/std-release",
     c_hello = "c/hello",
     c_multi_file = "c/multi-file",
-    c_system_library = "c/system-library",
+    c_system_library = "c/system-library" windows_only "links shlwapi, a Windows library",
     // Fetches and builds SDL3: run by hand with --ignored.
     c_sdl3 = "c/sdl3" ignore "fetches and builds SDL3, minutes per compiler; run with --ignored",
     c_testing = "c/testing",

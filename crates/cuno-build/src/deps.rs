@@ -212,13 +212,15 @@ mod tests {
     /// one is kept.
     ///
     /// Mutation: keep a relative path as it is; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn a_relative_header_is_the_working_directorys() {
-        let cwd = Path::new(r"C:\p");
-        assert_eq!(resolve(cwd, r"src\a.h".into()), Path::new(r"C:\p\src\a.h"));
-        assert_eq!(resolve(cwd, r"D:\x.h".into()), Path::new(r"D:\x.h"));
+        let (cwd, elsewhere) = if cfg!(windows) {
+            (Path::new(r"C:\p"), Path::new(r"D:\x.h"))
+        } else {
+            (Path::new("/p"), Path::new("/x.h"))
+        };
+        let relative = Path::new("src").join("a.h");
+        assert_eq!(resolve(cwd, relative.clone()), cwd.join(&relative));
+        assert_eq!(resolve(cwd, elsewhere.to_owned()), elsewhere);
     }
 }

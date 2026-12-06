@@ -38,10 +38,23 @@ pub enum Vcs {
     None,
 }
 
-/// What stops `cuno new`. Every one is exit code 2 but a file that cannot
-/// be written, which is the setup's (`commands.md`, "`cuno new <path>`").
+/// What stops `cuno new`. Every one is exit code 2 but a name the build
+/// would refuse and a file that cannot be written, which are the setup's
+/// (`commands.md`, "`cuno new <path>`").
 #[derive(Debug)]
 pub enum NewError {
+    /// A name the default executable of a package that is not `--lib`
+    /// cannot have: one of the directories a build makes beside the
+    /// executables, in any case, which the build refuses as the project's
+    /// setup.
+    ProfileDirName {
+        /// The name.
+        name: String,
+        /// The directory, as cuno names it.
+        dir: &'static str,
+        /// Whether it came from the directory's name rather than `--name`.
+        from_directory: bool,
+    },
     /// A name Windows keeps for devices (`con`, `nul`, ...).
     ReservedName {
         /// The name.
@@ -93,6 +106,10 @@ impl fmt::Display for NewError {
             NewError::ReservedName { name } => {
                 write!(f, "`{name}` is a reserved name on Windows")
             }
+            NewError::ProfileDirName { name, dir, .. } => write!(
+                f,
+                "`{name}` cannot name a package: its executable would take the name of cuno's `{dir}` directory"
+            ),
             NewError::NotALibraryName { name, why } => {
                 write!(f, "`{name}` cannot name a library: {why}")
             }
@@ -117,7 +134,9 @@ impl CunoError for NewError {
             | NewError::ReservedName { .. }
             | NewError::NotALibraryName { .. }
             | NewError::Exists { .. }
-            | NewError::UnknownStandard { .. } => ExitClass::Usage,
+            | NewError::UnknownStandard { .. }
+            // A name refused as the other names `new` refuses are.
+            | NewError::ProfileDirName { .. } => ExitClass::Usage,
             NewError::DriveRelative(error) => error.exit_class(),
             NewError::Write { .. } => ExitClass::Setup,
         }
@@ -139,6 +158,10 @@ impl CunoError for NewError {
                 Some(format!("use one of {}", all.join(", ")))
             }
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
+            NewError::ProfileDirName { .. } => Some(format!(
+                "choose another name; {} are cuno's",
+                cuno_build::layout::profile_dirs_listed()
+            )),
             NewError::NotALibraryName { .. } => Some("name the package with --name".to_owned()),
             NewError::DriveRelative(error) => error.help(),
             NewError::Exists { .. } | NewError::Write { .. } => None,
@@ -149,6 +172,10 @@ impl CunoError for NewError {
         let mut helps: Vec<String> = self.help().into_iter().collect();
         // A name taken from the directory: say how to give another.
         if let NewError::InvalidName {
+            from_directory: true,
+            ..
+        }
+        | NewError::ProfileDirName {
             from_directory: true,
             ..
         } = self
@@ -461,6 +488,17 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
     }
     if reserved_name(&name) {
         return Err(NewError::ReservedName { name });
+    }
+    // A library has no default executable to collide (`commands.md`,
+    // "`cuno new <path>`").
+    if !args.lib
+        && let Some(dir) = cuno_build::layout::profile_dir_named(&name)
+    {
+        return Err(NewError::ProfileDirName {
+            name,
+            dir,
+            from_directory,
+        });
     }
     if args.lib
         && let Some(why) = not_a_library_name(&name)
@@ -790,6 +828,15 @@ pub fn init(
     }
     if reserved_name(&name) {
         return Err(Box::new(NewError::ReservedName { name }));
+    }
+    if !args.lib
+        && let Some(dir) = cuno_build::layout::profile_dir_named(&name)
+    {
+        return Err(Box::new(NewError::ProfileDirName {
+            name,
+            dir,
+            from_directory,
+        }));
     }
     if args.lib
         && let Some(why) = not_a_library_name(&name)

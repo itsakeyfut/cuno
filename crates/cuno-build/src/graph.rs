@@ -538,8 +538,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 kind: StepKind::Archive {
                     lib: name.to_owned(),
                 },
-                program: archiver(p.kind, p.program),
-                args: archive_args(p.kind, &objects, &from_root(&file)),
+                // Which tools sit beside the driver is asked of the disk:
+                // a Linux Clang's own `llvm-ar`, where there is one.
+                program: archiver(layout.target(), p.kind, p.program, &|path| path.is_file()),
+                args: archive_args(layout.target(), p.kind, &objects, &from_root(&file)),
                 output: file,
                 after: body.clone(),
                 echo: None,
@@ -583,7 +585,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                     lib: name.to_owned(),
                     import,
                 },
-                program: p.kind.link_driver(p.program, cxx),
+                program: p.kind.link_driver(layout.target(), p.program, cxx),
                 args: link_args(&input, &with_dependencies(&objects), &from_root(&dll)),
                 output: dll,
                 after: body.clone(),
@@ -617,12 +619,13 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             output: Linked::Executable {
                 subsystem,
                 of_shared: matches!(library, Some(Library::Shared(_))),
+                libraries_at: layout.shared_libraries_from_executables(),
             },
             cxx,
         };
         steps.push(Step {
             kind: StepKind::Link { bin: name },
-            program: p.kind.link_driver(p.program, cxx),
+            program: p.kind.link_driver(layout.target(), p.program, cxx),
             args: link_args(&input, &with_dependencies(&objects), &from_root(&exe)),
             output: exe,
             after,
@@ -891,6 +894,7 @@ mod tests {
         assert_eq!(
             archive.args,
             archive_args(
+                layout.target(),
                 CompilerKind::Gcc,
                 &objects,
                 &layout.from_root(&archive.output)
@@ -1310,9 +1314,6 @@ mod tests {
     /// Mutation: give GCC an absolute object, executable or library
     /// directory, give another compiler a relative one, or record a
     /// relative output; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #612 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn gcc_s_paths_are_named_from_the_root() {
         let layout = Layout::new(
@@ -1403,9 +1404,14 @@ mod tests {
                 }
             }
             // Outside the root, a path stays as it is; the records keep the
-            // absolute paths either way.
+            // full paths, under the layout's root `C:/p`, either way. Asked
+            // as that prefix, not with `is_absolute`: a Linux host does not
+            // read `C:/p` as absolute.
             assert!(args.iter().any(|a| a.contains("D:/elsewhere")), "{kind:?}");
-            assert!(g.steps.iter().all(|s| s.output.is_absolute()), "{kind:?}");
+            assert!(
+                g.steps.iter().all(|s| s.output.starts_with("C:/p")),
+                "{kind:?}"
+            );
         }
     }
 

@@ -73,6 +73,8 @@ sources = ["Private"]
   - `src/` か `tests/` そのものが自前の `Cuno.toml` を持つ（`error: src/ has its own Cuno.toml, which would make it another package`）。`cuno fmt` と `cuno lint` も同じエラーにする。
     - 理由: パッケージのコードの置き場が別のパッケージであることは、ほぼ確実に書き間違いである。黙って読めば、上と同じく、ビルドだけがそのコードを使う。
   - 2 つの実行ファイルが同じ名前になる（`[[bin]]` の `name` の重複や、自動検出した `src/bin/app.cpp` と既定の実行ファイル `app` など）。出力先で同じファイルになるため。Windows では大文字と小文字を区別せずに比べる（`Tool` と `tool` も同じファイルになるため）。
+  - 実行ファイルの名前が、cuno がプロファイルのディレクトリに作るディレクトリ（`gen`、`lib`、`obj`、`test`。[build.md](build.md#出力先ディレクトリ)）と、大文字と小文字を区別せずに同じ（既定の実行ファイルのパッケージ名、`[[bin]]` の `name`、`src/bin/test.cpp`、`Test` など）。どの OS でもエラーにする。``error: an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)`` と `help: name the executable otherwise with [[bin]] name; gen, lib, obj and test are cuno's`（終了コード 3）。ビルド系コマンド（`build`・`check`・`run`・`test`）が、パッケージのソースを集めるときに調べる。実行ファイルをビルドしない依存のものは調べない。パッケージ名そのものは `cuno new` と `cuno init` が断る（[commands.md](commands.md#cuno-new-パス)）。
+    - 理由: 拡張子のない Linux では、実行ファイルがそのディレクトリと同じパスになり、リンクが失敗するか、cuno がそのディレクトリを作れない。大文字と小文字を区別しないディスク（WSL から使う `/mnt/c` など）では `Test` も同じパスになる。Windows では `.exe` が付くので重ならないが、Windows でだけ通すと、同じプロジェクトが Windows ではビルドでき、Linux ではできなくなる。
 - Windows では、ファイルとディレクトリの名前を大文字と小文字を区別せずに扱う。`src/Main.cpp` も既定のエントリファイルであり、`[[bin]]` の `path` を `SRC/Main.cpp` と書いても `src/main.cpp` と同じファイルとして扱う。
   - 理由: 同じファイルを別の綴りで 2 回数えると、エントリファイルがパッケージ本体にも入り、2 回コンパイルされて `main` が重複するため。
 - 2 つのパスが同じ場所かは、ファイルシステムがたどり着く場所で比べる。リンク（シンボリックリンク、ジャンクション）や短い名前（8.3 形式）は、たどった先の場所として扱う。まだないファイルやディレクトリは、ある部分までをたどり、残りを書いたとおりに続けた場所とする。cuno がこの判定を使うすべての場所（ソースの分類、出力先がプロジェクトの中か、Visual Studio の場所）で同じ。

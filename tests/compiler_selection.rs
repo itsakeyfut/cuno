@@ -96,6 +96,7 @@ fn probe(
         include_dirs: &[],
         system_include_dirs: &[],
         test: false,
+        library: None,
         mode: Mode::Check,
     };
     probe::check(

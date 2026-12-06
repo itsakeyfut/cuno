@@ -143,8 +143,8 @@ mod tests {
     /// temporary directory for a check or for a plain link the code page
     /// holds, let LTO or a path it cannot hold through, or refuse another
     /// compiler; this test fails.
-    // Written for Windows (its paths and code pages); runs on Linux once
-    // #612 rewrites it.
+    // MinGW's GCC on Windows only: whether a path fits the ANSI code page
+    // is Windows' question (`fits_ansi_code_page` answers yes elsewhere).
     #[cfg(windows)]
     #[test]
     fn what_cannot_be_written_in_ascii_is_refused() {

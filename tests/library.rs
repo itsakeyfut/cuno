@@ -2,22 +2,25 @@
 //! package with `[lib]` builds its static library from the package body and
 //! keeps linking its own executable from the body's objects, compiles with
 //! its public headers and `<NAME>_API`, and builds, checks and tests with no
-//! executable at all. See docs/en/specs/project-layout.md, "Libraries", and
+//! executable at all; a shared library is found by the programs that use
+//! it. See docs/en/specs/project-layout.md, "Libraries", and
 //! docs/en/specs/build.md, "Building a library".
-// Written for Windows and its compilers; runs on Linux once #612
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
 use std::path::{Path, PathBuf};
 
-use support::compilers::{Compiler, Language, require, require_llvm_tool};
+#[cfg(windows)]
+use support::compilers::require_llvm_tool;
+use support::compilers::{Compiler, Language, require};
 use support::{Project, assert_compiled_with};
 
-const COMPILERS: [(&str, Compiler); 4] = [
+/// The compilers of this system: MSVC and clang-cl are Windows'.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
     ("gcc", Compiler::Gcc),
 ];
@@ -50,9 +53,11 @@ fn package() -> Project {
 }
 
 /// Where `compiler` writes the static library of `my-lib` in the `dev`
-/// profile (build.md, "Building a library").
+/// profile (build.md, "Building a library"): on Linux, `ar`'s name for
+/// every compiler.
 fn library(p: &Project, compiler: Compiler) -> PathBuf {
     let file = match compiler {
+        _ if cfg!(target_os = "linux") => "libmy-lib.a",
         Compiler::Msvc | Compiler::Clang | Compiler::ClangCl => "my-lib.lib",
         Compiler::Gcc => "libmy-lib.a",
     };
@@ -81,7 +86,7 @@ support::per_compiler! {
     /// off the include path, or refuse a package with `[lib]` and no
     /// executable; this test fails.
     a_static_library_builds_beside_its_program = static_library,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
 }
 
 /// [`a_static_library_builds_beside_its_program`] on one compiler, when it
@@ -168,7 +173,7 @@ support::per_compiler! {
     /// accept a body source in it, or accept an empty static body; this
     /// test fails.
     a_header_only_library_makes_nothing = header_only,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
 }
 
 /// [`a_header_only_library_makes_nothing`] on one compiler, when it is
@@ -229,6 +234,8 @@ fn header_only(name: &str, compiler: Compiler) {
     );
 }
 
+// Formats and lints, which on Linux come with #613.
+#[cfg(windows)]
 support::per_compiler! {
     /// Every standard `cuno new --lib` takes gives a library that builds,
     /// passes both its in-source test and its integration test, and is
@@ -248,6 +255,7 @@ support::per_compiler! {
 
 /// [`every_generated_library_builds_tests_and_lints`] on one compiler, when
 /// it is here.
+#[cfg(windows)]
 fn generated_library(name: &str, compiler: Compiler) {
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -327,6 +335,9 @@ fn generated_library(name: &str, compiler: Compiler) {
     assert_eq!(test.code, Some(0), "{name} test:\n{}", test.stderr);
 }
 
+// Windows' shared library: a DLL, its import library and PE exports. Its
+// Linux counterpart is `a_linux_shared_library_is_found_beside_its_programs`.
+#[cfg(windows)]
 support::per_compiler! {
     /// A shared library builds its DLL beside the package's executables,
     /// exporting what `<NAME>_API` marks, and its import library in `lib/`;
@@ -350,6 +361,7 @@ support::per_compiler! {
 
 /// [`a_shared_library_builds_a_dll_and_its_import_library`] on one
 /// compiler, when it is here.
+#[cfg(windows)]
 fn shared_library(name: &str, compiler: Compiler) {
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -461,6 +473,7 @@ fn shared_library(name: &str, compiler: Compiler) {
 /// [`a_shared_library_builds_a_dll_and_its_import_library`]'s last part: a
 /// program that exports for its plugins, without `[lib]`, gets the import
 /// library its `link-flags` ask for.
+#[cfg(windows)]
 fn user_import_library(name: &str) {
     let p = Project::new()
         .file(
@@ -477,4 +490,256 @@ fn user_import_library(name: &str) {
         p.path().join("host-api.lib").is_file(),
         "{name}: the import library link-flags ask for was not made"
     );
+}
+
+/// `app` (C) uses `geo`, a shared library that uses `base`, another; each
+/// library also has a function it does not mark with its `<NAME>_API`.
+/// `app` prints `geo_area(2, 3)`; its tests check it, and that `PATH`
+/// starts with `/cuno-path-marker:`.
+#[cfg(target_os = "linux")]
+fn linux_shared_graph() -> Project {
+    Project::new()
+        .file(
+            "base/Cuno.toml",
+            "[package]\nname = \"base\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"shared\"\n",
+        )
+        .file(
+            "base/include/base/base.h",
+            "#pragma once\nBASE_API int base_add(int a, int b);\n",
+        )
+        .file(
+            "base/src/base.c",
+            "#include <base/base.h>\nint base_unmarked(int a);\nint base_unmarked(int a) { return a; }\nint base_add(int a, int b) { return base_unmarked(a) + b; }\n",
+        )
+        .file(
+            "geo/Cuno.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"shared\"\n\n[dependencies]\nbase = { path = \"../base\" }\n",
+        )
+        .file(
+            "geo/include/geo/geo.h",
+            "#pragma once\nGEO_API int geo_area(int w, int h);\n",
+        )
+        .file(
+            "geo/src/geo.c",
+            "#include <base/base.h>\n#include <geo/geo.h>\nint geo_unmarked(void);\nint geo_unmarked(void) { return 0; }\nint geo_area(int w, int h) { return base_add(w * h, geo_unmarked()); }\n",
+        )
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <geo/geo.h>\nint main(void) { printf(\"%d\\n\", geo_area(2, 3)); return 0; }\n",
+        )
+        .file(
+            "app/tests/area.c",
+            "#include <stdlib.h>\n#include <string.h>\n#include <cuno/test.h>\n#include <geo/geo.h>\ncuno_test(\"area\") { cuno_check_eq(geo_area(2, 3), 6); }\ncuno_test(\"path_is_as_given\") {\n    const char *path = getenv(\"PATH\");\n    cuno_check(path != NULL && strncmp(path, \"/cuno-path-marker:\", 18) == 0);\n}\n",
+        )
+}
+
+/// What `tool` (`readelf`, `nm`) prints for `args`, having succeeded.
+#[cfg(target_os = "linux")]
+fn binutils(tool: &str, args: &[&str], file: &Path) -> String {
+    let out = std::process::Command::new(tool)
+        .args(args)
+        .arg(file)
+        .output()
+        .unwrap_or_else(|e| panic!("{tool}: {e}"));
+    assert!(out.status.success(), "{tool} {}: {out:?}", file.display());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+support::per_compiler! {
+    /// On Linux a shared library is `lib<name>.so` beside the programs that
+    /// use it, found by them wherever they are started from: the program
+    /// needs the bare name and records `$ORIGIN`, each `.so` records its
+    /// own name and `$ORIGIN` for the `.so` it uses in turn, and a test
+    /// executable records the profile's directory from its own. A function
+    /// without `<NAME>_API` is not exported; one with it is
+    /// (`docs/en/specs/build.md`, "Output" and "Linking").
+    ///
+    /// Mutation: drop the executable's `-Wl,-rpath,$ORIGIN`, the shared
+    /// library's `-soname` or its rpath, give the test executables `""`
+    /// for the profile's directory, drop `-fvisibility=hidden`, or put the
+    /// profile's directory on the tests' `PATH` as on Windows; this test
+    /// fails.
+    a_linux_shared_library_is_found_beside_its_programs = linux_shared_library,
+    [clang = Clang, gcc = Gcc]
+}
+
+/// [`a_linux_shared_library_is_found_beside_its_programs`] on one compiler,
+/// when it is here.
+#[cfg(target_os = "linux")]
+fn linux_shared_library(name: &str, compiler: Compiler) {
+    if require(compiler, Language::C, "x.c", "x").is_none() {
+        return;
+    }
+    let p = linux_shared_graph();
+    let app = p.path().join("app");
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "build", "--compiler", name])
+        .current_dir(&app);
+    let built = p.run_command(cmd);
+    assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+    assert_compiled_with(&app, compiler, name);
+    let debug = app.join("target/debug");
+
+    // The program needs `libgeo.so` by that name alone, and looks for it
+    // beside itself.
+    let dynamic = binutils("readelf", &["-d"], &debug.join("app"));
+    assert!(
+        dynamic.contains("(NEEDED)") && dynamic.contains("Shared library: [libgeo.so]"),
+        "{name}: {dynamic}"
+    );
+    for line in dynamic.lines().filter(|l| l.contains("(NEEDED)")) {
+        assert!(!line.contains('/'), "{name}: a path is needed: {line}");
+    }
+    assert!(
+        dynamic.contains("[$ORIGIN]") && dynamic.contains("(RUNPATH)"),
+        "{name}: {dynamic}"
+    );
+    // Each library names itself, and looks beside itself for what it uses.
+    for lib in ["libgeo.so", "libbase.so"] {
+        let dynamic = binutils("readelf", &["-d"], &debug.join(lib));
+        assert!(
+            dynamic.contains(&format!("Library soname: [{lib}]")),
+            "{name} {lib}: {dynamic}"
+        );
+        assert!(dynamic.contains("[$ORIGIN]"), "{name} {lib}: {dynamic}");
+    }
+
+    // Started directly, from a directory other than the project's.
+    let elsewhere = p.path().parent().unwrap();
+    let run = std::process::Command::new(debug.join("app"))
+        .current_dir(elsewhere)
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{name}: {run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "6", "{name}");
+
+    // Only what `<NAME>_API` marks is exported.
+    for (lib, marked, unmarked) in [
+        ("libgeo.so", "geo_area", "geo_unmarked"),
+        ("libbase.so", "base_add", "base_unmarked"),
+    ] {
+        let symbols = binutils("nm", &["-D", "--defined-only"], &debug.join(lib));
+        let names: Vec<&str> = symbols
+            .lines()
+            .filter_map(|l| l.split_whitespace().last())
+            .collect();
+        assert!(names.contains(&marked), "{name} {lib}: {symbols}");
+        assert!(!names.contains(&unmarked), "{name} {lib}: {symbols}");
+    }
+
+    // The tests find the libraries too, through `cuno test` and started
+    // directly from elsewhere.
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "test", "--compiler", name])
+        .current_dir(&app)
+        .env_remove("LD_LIBRARY_PATH");
+    // `PATH` reaches the tests as given: on Linux nothing is put on it.
+    let path = format!(
+        "/cuno-path-marker:{}",
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let test = p.run_command_with(cmd, &[("PATH", &path)]);
+    assert_eq!(test.code, Some(0), "{name}: {}", test.stderr);
+    assert!(
+        test.stderr.contains("area ... ok") && test.stderr.contains("path_is_as_given ... ok"),
+        "{name}: {}",
+        test.stderr
+    );
+    let tests = debug.join("test/app/bin/tests-area");
+    let direct = std::process::Command::new(&tests)
+        .current_dir(elsewhere)
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    // Started without cuno, it may say how to be run; it must load.
+    let said = String::from_utf8_lossy(&direct.stderr);
+    assert!(
+        !said.contains("error while loading shared libraries"),
+        "{name}: {direct:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+support::per_compiler! {
+    /// On Linux, `app` (C) uses `geo`, a C++ shared library, which links in
+    /// `base`, a static C library whose global data `geo` reads: the static
+    /// library's sources are position-independent, so the `.so` links,
+    /// and the C++ shared library is linked with the C++ driver, so it
+    /// needs the C++ standard library itself and the C program that uses
+    /// it links and runs (`docs/en/specs/build.md`, "Compiling" and
+    /// "Linking").
+    ///
+    /// Mutation: drop `-fPIC` for a static library's sources (the `.so`
+    /// fails to link: `recompile with -fPIC`), or link a shared library
+    /// with the Windows target's driver in `graph.rs` (Clang's `.so`
+    /// needs no `libstdc++` and the program fails to link); this test
+    /// fails.
+    a_cxx_shared_library_links_a_static_one_in = cxx_shared_over_static,
+    [clang = Clang, gcc = Gcc]
+}
+
+/// [`a_cxx_shared_library_links_a_static_one_in`] on one compiler, when it
+/// is here.
+#[cfg(target_os = "linux")]
+fn cxx_shared_over_static(name: &str, compiler: Compiler) {
+    if require(compiler, Language::Cxx, "x.cpp", "x").is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "base/Cuno.toml",
+            "[package]\nname = \"base\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file(
+            "base/include/base/base.h",
+            "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern BASE_API int base_scale;\nBASE_API int base_add(int a, int b);\n#ifdef __cplusplus\n}\n#endif\n",
+        )
+        .file(
+            "base/src/base.c",
+            "#include <base/base.h>\nint base_scale = 10;\nint base_add(int a, int b) { return a * base_scale + b; }\n",
+        )
+        .file(
+            "geo/Cuno.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"shared\"\n\n[dependencies]\nbase = { path = \"../base\" }\n",
+        )
+        .file(
+            "geo/include/geo/geo.h",
+            "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nGEO_API int geo_label(int n);\n#ifdef __cplusplus\n}\n#endif\n",
+        )
+        .file(
+            "geo/src/geo.cpp",
+            "#include <string>\n#include <vector>\n#include <base/base.h>\n#include <geo/geo.h>\nint geo_label(int n) {\n    std::vector<std::string> labels(static_cast<std::size_t>(n), std::string(\"x\"));\n    return static_cast<int>(labels.size()) * base_scale + base_add(1, 2);\n}\n",
+        )
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <geo/geo.h>\nint main(void) { printf(\"%d\\n\", geo_label(3)); return 0; }\n",
+        );
+    let app = p.path().join("app");
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "build", "--compiler", name])
+        .current_dir(&app);
+    let built = p.run_command(cmd);
+    assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+    let debug = app.join("target/debug");
+    let dynamic = binutils("readelf", &["-d"], &debug.join("libgeo.so"));
+    assert!(
+        dynamic.contains("Shared library: [libstdc++.so"),
+        "{name}: {dynamic}"
+    );
+    let run = std::process::Command::new(debug.join("app"))
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{name}: {run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42", "{name}");
 }

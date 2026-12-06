@@ -1,9 +1,8 @@
 //! Selection on Linux through the `cuno` command, with the GCC and Clang
 //! the test support finds (`docs/en/specs/toolchain.md`, "Linux (M8)"):
-//! `cuno check`, which compiles without linking, and `cuno doctor`. The
-//! versions expected are read here from the compilers themselves, apart
-//! from cuno's detection. Linking on Linux comes with #612, so nothing here
-//! builds a program.
+//! `cuno check`, `cuno doctor`, and building and running a plain program.
+//! The versions expected are read here from the compilers themselves,
+//! apart from cuno's detection.
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -116,6 +115,69 @@ fn check_selects_gcc_by_default_and_clang_when_asked() {
     let line = format!("    Checking app v0.1.0 (clang {})\n", here.clang_version);
     assert!(run.stderr.starts_with(&line), "{}", run.stderr);
     assert_compiled_with(p.path(), Compiler::Clang, "--compiler clang");
+}
+
+/// `cuno build` and `cuno run` of a plain program work with GCC and with
+/// Clang, in both profiles: the link line is Linux's, with no Windows
+/// subsystem, lld or lld-link syntax (`docs/en/specs/build.md`,
+/// "Linking"). The program built is run directly too.
+///
+/// Mutation: add `-mconsole` back to a Linux GCC link, or `-fuse-ld=lld`
+/// to a Linux Clang link (Ubuntu's Clang has no lld); this test fails.
+#[test]
+fn a_plain_program_builds_and_runs_with_gcc_and_clang() {
+    let Some(here) = here() else { return };
+    for name in ["gcc", "clang"] {
+        for profile in [&[][..], &["--release"][..]] {
+            let p = package("");
+            let build = cuno(
+                &p,
+                &here,
+                &[&["-q", "build", "--compiler", name][..], profile].concat(),
+            );
+            assert_eq!(build.code, Some(0), "{name} {profile:?}: {}", build.stderr);
+            let run = cuno(
+                &p,
+                &here,
+                &[&["-q", "run", "--compiler", name][..], profile].concat(),
+            );
+            assert_eq!(
+                (run.code, run.stdout.as_str()),
+                (Some(0), "hi\n"),
+                "{name} {profile:?}: {}",
+                run.stderr
+            );
+            let dir = if profile.is_empty() {
+                "debug"
+            } else {
+                "release"
+            };
+            let direct = Command::new(p.path().join("target").join(dir).join("app"))
+                .output()
+                .unwrap();
+            assert_eq!(direct.stdout, b"hi\n", "{name} {profile:?}: {direct:?}");
+        }
+    }
+}
+
+/// A Clang compile on Linux names no `-fms-runtime-lib`, which Clang there
+/// reports as unused, so warnings as errors pass, whichever `runtime`
+/// (`docs/en/specs/build.md`, "Compiling").
+///
+/// Mutation: give a Linux Clang compile `-fms-runtime-lib=dll` (or
+/// `=static`) again; this test fails.
+#[test]
+fn clang_builds_with_warnings_as_errors() {
+    let Some(here) = here() else { return };
+    for runtime in ["dynamic", "static"] {
+        let p = package(&format!(
+            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nruntime = \"{runtime}\"\n"
+        ));
+        let run = cuno(&p, &here, &["-q", "run", "--compiler", "clang"]);
+        assert_eq!(run.code, Some(0), "{runtime}: {}", run.stderr);
+        let commands = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+        assert!(!commands.contains("-fms-runtime-lib"), "{commands}");
+    }
 }
 
 /// `msvc` and `clang-cl` asked for on Linux are an error naming the

@@ -202,16 +202,23 @@ pub fn build(
             build_target,
         );
         let scratch = layout.for_tests().test_dir();
-        // The DLLs of shared dependencies sit beside the program's
-        // executables, not the tests'; the tests find them on `PATH`
+        // The shared libraries of shared dependencies sit beside the
+        // program's executables, not the tests'. On Windows the tests find
+        // the DLLs on `PATH`; on Linux each test executable records the
+        // directory itself, so the environment is left as given
         // (`docs/en/specs/dependencies.md`, "Building together with
         // dependencies").
-        let mut path = std::ffi::OsString::from(layout.profile_dir());
-        if let Some(rest) = env.get("PATH") {
-            path.push(";");
-            path.push(rest);
-        }
-        let test_env = env.with("PATH", path);
+        let test_env = match build_target.os() {
+            cuno_toolchain::TargetOs::Windows => {
+                let mut path = std::ffi::OsString::from(layout.profile_dir());
+                if let Some(rest) = env.get("PATH") {
+                    path.push(";");
+                    path.push(rest);
+                }
+                env.with("PATH", path)
+            }
+            cuno_toolchain::TargetOs::Linux => env.clone(),
+        };
         let summary = cuno_test::run(
             &cuno_test::TestRun {
                 executables: &executables,
@@ -221,7 +228,7 @@ pub fn build(
                 root,
                 cwd,
                 // The environment cuno was given, as `cuno run` passes it,
-                // with the DLLs' directory on `PATH`.
+                // with the DLLs' directory on `PATH` on Windows.
                 env: &test_env,
                 scratch: &scratch,
                 case: host.name_case(),
