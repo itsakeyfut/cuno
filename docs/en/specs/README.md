@@ -10,19 +10,7 @@ This set of documents describes the decided specifications of cuno. Design and i
 
 ## Contents
 
-| Document | Contents |
-|---|---|
-| [overview.md](overview.md) | Purpose, users, goals / non-goals / anti-goals, MVP scope |
-| [commands.md](commands.md) | Command structure, options, output, exit codes |
-| [project-layout.md](project-layout.md) | Project kinds and layout |
-| [manifest.md](manifest.md) | Configuration files (`Cuno.toml` / `.cuno/config.toml`) |
-| [toolchain.md](toolchain.md) | Supported compilers, language standards, compiler abstraction |
-| [build.md](build.md) | Build engine |
-| [dependencies.md](dependencies.md) | Dependency management |
-| [testing.md](testing.md) | Testing |
-| [dev-tools.md](dev-tools.md) | Development tools (fmt / lint / doc / IDE integration) |
-| [distribution.md](distribution.md) | Distribution and operation of cuno itself, license, cuno home directory |
-| [architecture.md](architecture.md) | Internal structure of cuno itself (crate layout, repository layout) |
+The specification documents are listed in the [documentation index](../index.md).
 
 Not a spec: for people coming from other tools (CMake, Visual Studio, clang-format and so on), the [migration guide](../guides/migration.md) maps what they did there to cuno.
 
@@ -45,3 +33,19 @@ Items in the "Open questions" section of each document do not have a decided spe
 | Dependency management stages 1–3 | Stages of dependency management ([dependencies.md](dependencies.md)). Stage 1 is started next, after the "Right after MVP" items |
 | Later | After "Right after MVP". The order is decided when work begins |
 | Future | No plans to start at present. Considered when the need arises |
+
+## Writing style
+
+Every document in `docs/ja/` follows the style below. The aim is that what has been decided, and why, can be read at a glance.
+
+1. **Opening**: before its first heading, a page says in one or two sentences what it decides (what it covers).
+2. **Paragraphs**: one topic per paragraph, three sentences at most as a guide. Paragraphs are separated by a blank line.
+3. **No line breaks inside a paragraph**: a paragraph is written on one line. A line break in the middle of a Japanese sentence inserts a stray space when rendered.
+4. **Lists**: one item states one thing, in one or two sentences. Anything that needs more becomes a paragraph, a table or sub-items.
+5. **The rule, then the reason**: the rule comes first. The reason follows it, alone, as a sub-item starting with `Reason:` (or as an item when the rule is a paragraph, and as a paragraph when the rule ends in a list).
+6. **Tables**: when three or more things are compared on the same aspect (values, defaults, per-compiler flags and so on), use a table. The possible values of a setting go in a `| Value | Meaning |` table.
+7. **Examples right after the rule**: a TOML example, a command line or literal output (an error message and its `help:` line) goes in a code block right after the sentence that explains it. Do not embed it in a long sentence.
+8. **Callouts**: use `> [!NOTE]` for what is easy to miss, and `> [!WARNING]` for what silently gives a different result when missed. Use them sparingly.
+9. **Link instead of repeating**: what another document decides is linked, not rewritten.
+10. **Open questions last**: an "Open questions" section, if any, is the last section of the page.
+11. **Headings**: short noun phrases. A heading that code cites may be changed only together with every citation of it (`cargo test --test spec_citations` catches a missed one).
