@@ -529,9 +529,12 @@ cuno's environment variables (`CUNO_HOME`, `CUNO_COMPILER`, `CUNO_TARGET_DIR`) c
 
 The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor` and `cuno toolchain`, trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
 
-- Reason: the raw flags of `[build.<compiler>]` alone can make a compiler run arbitrary code, by loading a plugin for example. By the time it is built, a project is already trusted. Restricting tool paths alone would not make it safe, and would break projects that ship LLVM in their repository.
-- `cuno doctor` and `cuno toolchain` also run the tools these settings name, to read their versions, so that they show what a build in that place would select. Leaving the project's layers out would make what they show differ from the real build.
-- `cuno lint` analyzes with the same compiler as the build and the flags in `Cuno.toml` ([dev-tools.md](dev-tools.md)). Changing only the tool locations from the build's would show results analyzed with a compiler other than the build's, and passing the flags already means trusting the project either way.
+- Reason: the raw flags of `[build.<compiler>]` alone can make a compiler run arbitrary code, by loading a plugin for example. By the time it is built, a project is already trusted.
+- Reason: restricting tool paths alone would not make it safe, and would break projects that ship LLVM in their repository.
+- `cuno doctor` and `cuno toolchain` also run the tools with the same settings to read their versions, so that they show what a build in that place would select.
+  - Reason: leaving the project's layers out would make what they show differ from the real build.
+- `cuno lint` analyzes with the same compiler as the build and the flags in `Cuno.toml` ([dev-tools.md](dev-tools.md)).
+  - Reason: changing only the tool locations from the build's would show results analyzed with a compiler other than the build's. Passing the flags already means trusting the project either way.
 
 > [!WARNING]
 > Checking `Cuno.toml` and `.cuno/config.toml` before building someone else's project is the user's responsibility. Check the settings before running `cuno doctor` and `cuno toolchain` inside someone else's project too.

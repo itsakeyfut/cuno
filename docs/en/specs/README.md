@@ -38,12 +38,12 @@ Items in the "Open questions" section of each document do not have a decided spe
 
 Every document in `docs/ja/` follows the style below. The aim is that what has been decided, and why, can be read at a glance.
 
-1. **Opening**: before its first heading, a page says in one or two sentences what it decides (what it covers).
+1. **Opening**: before its first heading, a page says in one or two sentences what it decides (what it covers). Pages that are only a table of contents (`index.md`) are exempt.
 2. **Paragraphs**: one topic per paragraph, three sentences at most as a guide. Paragraphs are separated by a blank line.
 3. **No line breaks inside a paragraph**: a paragraph is written on one line. A line break in the middle of a Japanese sentence inserts a stray space when rendered.
 4. **Lists**: one item states one thing, in one or two sentences. Anything that needs more becomes a paragraph, a table or sub-items.
 5. **The rule, then the reason**: the rule comes first. The reason follows it, alone, as a sub-item starting with `Reason:` (or as an item when the rule is a paragraph, and as a paragraph when the rule ends in a list).
-6. **Tables**: when three or more things are compared on the same aspect (values, defaults, per-compiler flags and so on), use a table. The possible values of a setting go in a `| Value | Meaning |` table.
+6. **Tables**: when three or more things are compared on the same aspect (values, defaults, per-compiler flags and so on), use a table. The possible values of a setting go in a `| Value | Meaning |` table. A table cell may carry a short reason (a cell cannot hold sub-items).
 7. **Examples right after the rule**: a TOML example, a command line or literal output (an error message and its `help:` line) goes in a code block right after the sentence that explains it. Do not embed it in a long sentence.
 8. **Callouts**: use `> [!NOTE]` for what is easy to miss, and `> [!WARNING]` for what silently gives a different result when missed. Use them sparingly. `> [!TIP]`, which gives advice on usage, is used in the guides, not in the specs (the specs state rules, not advice).
 9. **Link instead of repeating**: what another document decides is linked, not rewritten.
