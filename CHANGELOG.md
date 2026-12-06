@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.4.0-rc.1]
+## [0.4.0] - 2026-12-06
 
 Existing C/C++ libraries are used with `cuno add <name>`: cuno builds them
 from a recipe with CMake. The bundled recipes are SDL3 and the Vulkan SDK.
