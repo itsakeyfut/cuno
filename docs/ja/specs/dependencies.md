@@ -366,12 +366,13 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 写すもの: `git`・`url` の cuno 形式のパッケージと、レシピからビルドするライブラリのソース。`vendor/<名前>-<版>/` に置く。`path` の依存とインストール済みのもの（`system = true`）は写さない。CMake と Ninja は写さない（それぞれのマシンの cuno home に置く。`cuno fetch` で取得できる）。
   - 理由: リポジトリを小さく保ち、OS に依らない形にする。ツールはマシンごとに一度取得すれば足りる。
 - `[vendor] dir` が設定されていれば、依存を取得せず、`Cuno.lock` が記録する版を `vendor/<名前>-<版>/` から使う。`Cuno.lock` はそのまま使う（`vendor/` の中身とは照らし合わせない）。
-  - そこにない依存はエラー（終了コード 3）。``error: `<名前>` v<版> is not in vendor/`` と `help: run cuno vendor to copy it`。
+  - そこにない依存はエラー（終了コード 3）。``error: `<名前>` v<版> is not in vendor/`` と `help: run cuno vendor to copy it`（`Cuno.lock` に書いたとおりの記録がなければ ``error: `<名前>` is not in vendor/ as Cuno.toml writes it``）。
   - `Cuno.lock` を変えることになる操作（依存を足した、版の条件を変えた）は、`cuno vendor` をもう一度実行するまでエラー。
 - `vendor/` の中のソースは書き換えてよく、ビルドは書き換えたソースを使う（変更はビルドが追う）。レシピのライブラリは、`vendor/` のソースからビルドするとき、ビルドのキーにその場所を含める（cuno home の、取得したソースのビルドを使わない）。
   - 理由: vendor したコードに手を入れるのはよくあることで、それを拒むと、`path` の依存に書き換えることを強いる。
 - `cuno vendor` をもう一度実行すると、`Cuno.lock` のとおりに写し直す。書き換えられた依存があれば、何も上書きせずにエラー（終了コード 3）。``error: vendor/<名前>-<版> has changes cuno vendor would overwrite`` と `help: move the changes elsewhere, or remove vendor/<名前>-<版>`。使われなくなった依存のディレクトリは消す（書き換えられていれば同じくエラー）。
-  - 書き換えは、取得し直したソースとファイルごとに比べて見つける。
+  - 書き換えは、写したときに `vendor/<名前>-<版>/.cuno-vendor` に記録した、各ファイルのパスと SHA-256 と比べて見つける（足したファイル、消したファイルも書き換え）。記録のないディレクトリは cuno vendor が写したものでないとして、触らずにエラー（終了コード 3）。
+    - 理由: 使われなくなった依存は元のソースが手元にないことがあり、取得し直して比べることができない。
 
 ## バイナリキャッシュ
 

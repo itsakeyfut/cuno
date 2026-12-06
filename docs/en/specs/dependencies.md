@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 3d4e520f388a5e15b36b64cd63bc40ba0c3ec545 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 2793a1a4722690a1a3e93d38bdf7f901186cbdd3 -->
 
 # Dependency Management
 
@@ -368,12 +368,13 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - What is copied: the cuno-format packages from `git` and `url`, and the sources of the libraries built from recipes, each to `vendor/<name>-<version>/`. `path` dependencies and installed libraries (`system = true`) are not copied. CMake and Ninja are not copied (they are in each machine's cuno home; `cuno fetch` fetches them).
   - Rationale: the repository stays small and independent of the OS; the tools need fetching once per machine.
 - When `[vendor] dir` is set, no dependency is fetched: the versions `Cuno.lock` records are used from `vendor/<name>-<version>/`. `Cuno.lock` is used as it is (not checked against what `vendor/` holds).
-  - A dependency not there is an error (exit code 3). ``error: `<name>` v<version> is not in vendor/`` and `help: run cuno vendor to copy it`.
+  - A dependency not there is an error (exit code 3). ``error: `<name>` v<version> is not in vendor/`` and `help: run cuno vendor to copy it` (with no record in `Cuno.lock` as written, ``error: `<name>` is not in vendor/ as Cuno.toml writes it``).
   - What would change `Cuno.lock` (a dependency added, a version requirement changed) is an error until `cuno vendor` is run again.
 - The sources in `vendor/` may be edited, and the build uses them as edited (the build follows changes). A library from a recipe built from `vendor/` has that place in its build's key (the build in cuno home of the fetched source is not used).
   - Rationale: changing vendored code is common, and refusing it would force a switch to a `path` dependency.
 - Running `cuno vendor` again copies anew as `Cuno.lock` records. If a dependency has been edited, nothing is overwritten and it is an error (exit code 3). ``error: vendor/<name>-<version> has changes cuno vendor would overwrite`` and `help: move the changes elsewhere, or remove vendor/<name>-<version>`. The directory of a dependency no longer used is removed (an error likewise if it has been edited).
-  - Edits are found by comparing each file with the source fetched again.
+  - Edits are found by comparing with each file's path and SHA-256, recorded in `vendor/<name>-<version>/.cuno-vendor` when it was copied (a file added or removed is an edit too). A directory without that record is taken as not copied by cuno vendor, and is left alone with an error (exit code 3).
+    - Rationale: a dependency no longer used may have no source left on the machine, so it cannot be fetched again to compare with.
 
 ## Binary cache
 
