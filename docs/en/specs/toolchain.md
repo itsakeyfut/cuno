@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob 7e3a002ff72b38c2fb1b282e338bc983448e1ddf -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob e98ff7fa6bda8518443f68e9d97c92ccce7ea77c -->
 
 # Toolchain
 
@@ -40,6 +40,7 @@ All three major families are supported.
 - cuno looks them up on `PATH` by the names `gcc` / `clang` for C and `g++` / `clang++` for C++. It does not look for versioned names such as `gcc-13` or `clang-18`. A compiler in another location or of another version is given with `[toolchain.paths]`.
   - Rationale: looking for every versioned name would add rules for which one to pick, and the same `Cuno.toml` would pick a different compiler depending on how the machine was set up.
 - The target is the compiler's default (the host, `x86_64-unknown-linux-gnu`); cuno does not pass `--target`. Neither the MSVC toolset nor Visual Studio is needed. The C++ standard library is the compiler's default (usually libstdc++ for both GCC and Clang).
+- Only a GCC whose `-dumpmachine` names x86_64 Linux with glibc (one starting with `x86_64-` and ending in `-linux-gnu` or `-linux`: Debian's `x86_64-linux-gnu`, GCC's own `x86_64-pc-linux-gnu`, Fedora's `x86_64-redhat-linux` and the like) is used. Any other (MinGW's `x86_64-w64-mingw32` and the like) is left out with the reason, as a GCC that is not UCRT is on Windows.
 - The default for automatic selection is GCC ("Selection" below).
 - On an OS cuno does not support yet (anything but Windows and Linux for now), a command that builds or depends on the build (`build`, `check`, `run`, `test`, `clean`, `lint`, `doctor`, the dependency commands) is an error (exit code 3): ``error: cuno cannot build on <OS> yet`` and `help: cuno builds on Windows and Linux` (`<OS>` is Rust's name for it, such as `macos`). `new`, `init`, `fmt`, `toolchain` and `self` do not depend on the OS and work as they do elsewhere.
 - When `msvc` or `clang-cl` is selected on Linux, it is an error (exit code 3), with ``error: `<name>` is not available on Linux`` and `help: use gcc or clang`. cuno does not silently build with another compiler.

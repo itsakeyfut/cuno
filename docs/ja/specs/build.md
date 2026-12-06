@@ -18,7 +18,7 @@
 
 - 各手順（ソース 1 つのコンパイル、実行ファイル 1 つのリンク）について、前回成功したときの次の内容を記録する。
   - コマンドライン（引数と、コンパイラの場所・バージョン、cuno が組み立てる環境変数 `INCLUDE` / `LIB` / `LIBPATH`。GCC では、すべてのプログラムにリンクするランタイムのファイル（`crt2.o`、`libmingw32.a`、`libmingwex.a`、`libgcc.a`、`libgcc_eh.a`、`libstdc++.a`、`libstdc++exp.a`、`libwinpthread.a`、`libucrt.a` のうち、GCC のライブラリのディレクトリで見つかるもの）それぞれの場所・サイズ・更新時刻も含める。MSYS2 は、これらを GCC のバージョンを変えずに更新するため）。環境変数を含めるのは、Windows SDK や MSVC のツールセットが更新されたとき、引数は同じでも読むヘッダとライブラリが変わるため。Clang と GCC に色を付けさせるフラグ（[commands.md](commands.md#形式)）は含めない
-  - 入力ごとの更新時刻・サイズ・内容のハッシュ。入力は、コンパイルならソースとそれが読んだすべてのヘッダ（上のヘッダ依存）、リンクならオブジェクトファイル、依存のライブラリのファイル（[dependencies.md](dependencies.md#依存とともにビルドする)）と、`links` のうち `lib-dirs` で見つかるライブラリ（`lib-dirs` を順に探し、最初に見つかったライブラリのファイル。MSVC と Clang では `<lib>.lib`。GCC では、ディレクトリごとに、その `ld` が探す順 `lib<lib>.dll.a`、`<lib>.dll.a`、`lib<lib>.a`、`<lib>.lib`、`lib<lib>.lib`、`lib<lib>.dll`、`<lib>.dll` で探したもの。この順は `-Wl,--verbose` が示す）。見つからないもの（`kernel32` などシステムのライブラリ）は、上の `LIB` で識別する（GCC では、GCC に付属するライブラリなので、コンパイラのバージョンと、上のランタイムのファイルで識別する）
+  - 入力ごとの更新時刻・サイズ・内容のハッシュ。入力は、コンパイルならソースとそれが読んだすべてのヘッダ（上のヘッダ依存）、リンクならオブジェクトファイル、依存のライブラリのファイル（[dependencies.md](dependencies.md#依存とともにビルドする)）と、`links` のうち `lib-dirs` で見つかるライブラリ（`lib-dirs` を順に探し、最初に見つかったライブラリのファイル。Windows では、MSVC と Clang は `<lib>.lib`。GCC は、ディレクトリごとに、その `ld` が探す順 `lib<lib>.dll.a`、`<lib>.dll.a`、`lib<lib>.a`、`<lib>.lib`、`lib<lib>.lib`、`lib<lib>.dll`、`<lib>.dll` で探したもの。この順は `-Wl,--verbose` が示す。Linux では、どのコンパイラでも、ディレクトリごとに `lib<lib>.so`、`lib<lib>.a` の順。`ld` と lld が `-l<lib>` を探す順）。見つからないもの（`kernel32` などシステムのライブラリ）は、上の `LIB` で識別する（GCC では、GCC に付属するライブラリなので、コンパイラのバージョンと、上のランタイムのファイルで識別する）
 - 次のビルドでは、次のどれかに当てはまる手順だけを実行する。
   - 記録がない、または出力がない
   - コマンドラインが記録と違う（設定、コンパイラ、プロファイルを変えた場合）
@@ -26,7 +26,7 @@
   - 読んだヘッダやライブラリと同じ名前のファイルが、検索される別の場所に新しく現れた（下記）
 - 同じ名前のファイルの出現: 検索の順で先に見つかる場所に同じ名前のファイルができると、次のコンパイルはそちらを読む。読んだファイルだけを記録していると、これを見逃して古いコードのまま成功と報告する。そこで、手順ごとに次を調べる。
   - 調べる場所: コンパイルなら `include-dirs`、既定のインクルードパス（下記）、ソースと読んだヘッダのあるディレクトリ（`#include "..."` はインクルードした側のディレクトリから探すため）。ただし、コンパイラ自身のディレクトリ（`INCLUDE` と、コンパイラのインストール先）は含めない。リンクなら `lib-dirs`。
-  - 調べる名前: 読んだファイルそれぞれの、それを含む `include-dirs`、既定のインクルードパス、`INCLUDE` のディレクトリからの相対パス（`#include "sub/cfg.h"` なら `sub/cfg.h`）。GCC では、`INCLUDE` の代わりに GCC 自身のインクルードのディレクトリ（[toolchain.md](toolchain.md#mingwgcc)）を使う。コンパイラのインストール先にあってこれらの外にあるもの（Clang に付属するヘッダなど）は、ファイル名。インクルードした側のディレクトリにしかないヘッダは調べない。`#include "..."` はそこを最初に探すため、先に見つかる場所がない。リンクなら、`links` のすべての名前の、上のライブラリのファイル名（`lib-dirs` で見つからず、システムから読んだものも含む）。
+  - 調べる名前: 読んだファイルそれぞれの、それを含む `include-dirs`、既定のインクルードパス、`INCLUDE` のディレクトリからの相対パス（`#include "sub/cfg.h"` なら `sub/cfg.h`）。GCC では、`INCLUDE` の代わりに GCC 自身のインクルードのディレクトリ（[toolchain.md](toolchain.md#mingwgcc)）を使う。Linux の Clang でも、Clang 自身のインクルードのディレクトリ（GCC と同じく `-E -v -x c++` で Clang が示すもの）を使う。コンパイラのインストール先にあってこれらの外にあるもの（Clang に付属するヘッダなど）は、ファイル名。インクルードした側のディレクトリにしかないヘッダは調べない。`#include "..."` はそこを最初に探すため、先に見つかる場所がない。リンクなら、`links` のすべての名前の、上のライブラリのファイル名（`lib-dirs` で見つからず、システムから読んだものも含む）。
   - 調べる場所と名前の組み合わせのうち、記録した時点でなかったものが現れていれば、その手順を実行する。記録した時点ですでにあったもの（検索の順で後ろにあり、読まれなかったもの）は変更とみなさない。ただし、手順を始める 2 秒前以降に更新されたものがあれば、入力と同じく手順を記録しない（コンパイラが見たのが作られる前か後か分からないため）。
   - 理由: 検索の順はコンパイラごとに異なる。順を再現せずに、検索され得る場所をすべて調べ、記録した時点との違いだけを見れば、どのコンパイラでも見逃さず、関係のない同名ファイルで毎回実行し直すこともない。余分に実行するのは、読んだヘッダやライブラリと同じ名前のファイルが、検索の順で後ろの場所に新しく現れたときだけ。
 - 更新時刻かサイズだけが違い、ハッシュが同じ入力は、変更なしとして記録を更新する。
@@ -62,7 +62,7 @@
 
 ## 設定とフラグの対応
 
-`Cuno.toml` の設定と、cuno が常に付けるフラグを、各コンパイラの引数にどう変換するかの一覧。フラグの対応はここだけに書き、他の文書はここを参照する。`clang` は GNU 形式の Clang（対象は `x86_64-pc-windows-msvc`）。`GCC` は MinGW-w64 の GCC（対象は `x86_64-w64-mingw32`。[toolchain.md](toolchain.md#mingwgcc)）。どの対応も、実際の cl・clang-cl・clang・GCC で確かめたもの。
+`Cuno.toml` の設定と、cuno が常に付けるフラグを、各コンパイラの引数にどう変換するかの一覧。フラグの対応はここだけに書き、他の文書はここを参照する。`clang` は GNU 形式の Clang（対象は、Windows では `x86_64-pc-windows-msvc`。Linux ではコンパイラの既定で、cuno は `--target` を渡さない。[toolchain.md](toolchain.md#linuxm8)）。`GCC` は、Windows では MinGW-w64 の GCC（対象は `x86_64-w64-mingw32`。[toolchain.md](toolchain.md#mingwgcc)）。どの対応も、実際の cl・clang-cl・clang・GCC で確かめたもの。
 
 ### 常に付けるフラグ
 
@@ -70,6 +70,8 @@
 |---|---|---|---|---|
 | 常に | `/nologo` `/utf-8` | `/nologo` `/utf-8` `--target=x86_64-pc-windows-msvc` | `--target=x86_64-pc-windows-msvc` | `-pipe`（[toolchain.md](toolchain.md#mingwgcc)） |
 | C++ のとき | `/Zc:__cplusplus` | `/Zc:__cplusplus` | — | — |
+
+- `--target=x86_64-pc-windows-msvc` は Windows だけで付ける。Linux では `--target` を付けず、コンパイラの既定の対象でビルドする（[toolchain.md](toolchain.md#linuxm8)）。
 | ビルド / `check` | `/c` / `/c`（ビルドと同じ。下記） | `/c` / `/Zs` | `-c` / `-fsyntax-only` | `-c` / `-c`（ビルドと同じ。下記） |
 | 言語（ソースごと） | `/TC` / `/TP` | `/TC` / `/TP` | `-x c` / `-x c++` | `-x c` / `-x c++` |
 | オブジェクトファイル（ビルドのとき） | `/Fo<obj>` | `/Fo<obj>` | `-o <obj>` | `-o <obj>` |
@@ -150,12 +152,13 @@
 | `link-flags` | `/link` の後に最後にそのまま | `/link` の後に最後にそのまま | ひとつずつ `-Xlinker <flag>` として最後に | ひとつずつ `-Xlinker <flag>` として最後に |
 
 - `<n>` は `opt-level`（`0` / `1` / `2` / `3`、`"s"` は `2`）。
+- `--target=x86_64-pc-windows-msvc` は、コンパイルと同じく Windows だけで付ける。Linux の GCC には `runtime` の行の引数を付けない（GCC のランタイムはシステムの一部なので、ドライバの既定のままにする）。
 
 ### 理由
 
 - `/utf-8`: 日本語版 Windows で UTF-8 のソースが CP932 として読まれるのを防ぐ。
 - `/Zc:__cplusplus`: これがないと cl は `/std:c++20` でも `__cplusplus` を `199711` にする。
-- `--target=x86_64-pc-windows-msvc`: MSVC と同じ ABI でビルドし、MSVC でビルドしたライブラリと混ぜてリンクできるようにする（[toolchain.md](toolchain.md)）。
+- `--target=x86_64-pc-windows-msvc`（Windows）: MSVC と同じ ABI でビルドし、MSVC でビルドしたライブラリと混ぜてリンクできるようにする（[toolchain.md](toolchain.md)）。Linux では、コンパイラの既定の対象（ホストの `x86_64-unknown-linux-gnu`）が cuno のビルドする対象なので、渡さない（[toolchain.md](toolchain.md#linuxm8)）。
 - `/TC` / `/TP`、`-x c` / `-x c++`: 各ソースを、拡張子で決まる言語（[project-layout.md](project-layout.md#対象ファイル)）として明示してコンパイルする。パッケージの言語と違うファイルには、その言語の既定の規格を使い、C++ だけの設定（例外・RTTI）は付けない。それ以外の設定（`defines`、警告、`[build]` と `[build.<compiler>]` の `flags` など）は、言語に関係なくすべてのソースに渡す。C++ だけのフラグを `flags` に書くと、C のソースではコンパイラが無視するか、警告やエラーを出す。
 - `c++23` と `c23` は、どのコンパイラでも規格を名前で指定する。「最新」（`/std:c++latest`、`/std:clatest` を C++ に使うこと）は使わない。cl 19.52 と clang-cl 22 の `/std:c++latest` はすでに C++26 の作業草案（`__cplusplus` が `202400`）で、同じ `Cuno.toml` でも clang とは違う規格になり、通るプログラムも変わるため。
   - cl は知らない `/std` を警告だけ出して無視し、古い規格のままコンパイルする。そのため、規格を受け付けるかは cl のバージョンで判定し、足りなければエラーにする（[toolchain.md](toolchain.md)）。`/std:c++23` は確かめた最も古い cl 19.52 以上（受け付ける版が公式の文書にないため。より古い版で確かめられれば下げる）、`/std:clatest`（C の最新、C23 を含む）は Visual Studio 2022 17.7（cl 19.37）以上。
@@ -179,7 +182,7 @@
   - `static` を `dynamic` と同じにする理由: MinGW では UCRT を静的にリンクできない（`-static` でも UCRT の DLL を読む）。そのうえ `-static` は、`links` の DLL のインポートライブラリ（`libfoo.dll.a`）をリンクできなくする。
   - `links` に書いたライブラリは、静的にする対象に含めない。`ld` が上の順で見つけたものをリンクする。たとえば `links = ["pthread"]` は `libpthread.dll.a` を見つけ、作った実行ファイルは `libwinpthread-1.dll` を読む。
 - GCC の `subsystem = "windows"` は `-mwindows`。MinGW の起動コードは GUI のプログラムでも `main` を呼ぶため、入口の指定は要らない。
-- GCC では `_HAS_EXCEPTIONS=0` を定義しない。これは MSVC の標準ライブラリのマクロで、GCC の標準ライブラリ（`libstdc++`）は `-fno-exceptions` だけで例外を投げない実装を使う。
+- GCC では `_HAS_EXCEPTIONS=0` を定義しない。これは MSVC の標準ライブラリのマクロで、GCC の標準ライブラリ（`libstdc++`）は `-fno-exceptions` だけで例外を投げない実装を使う。Linux の Clang も、MSVC の標準ライブラリではなくコンパイラの既定の標準ライブラリを使うので、定義しない。
 - GCC の LTO は、リンク時にコンパイル時の最適化の段階を使うため、`<n>` を渡さない。
   - コンパイルに `-ffat-lto-objects` を付ける理由: 付けないと、オブジェクトは中間表現だけを持ち、最適化の段階で出る診断（`-Warray-bounds` など）がコンパイルでもリンクでも出ない。`warnings-as-errors` を付けたのに、エラーになるはずのビルドが成功する。代償は、LTO のビルドでコンパイルが遅くなること。
   - リンクの `-flto=auto` は、最適化を並列に行う。`-flto` だけでは、並列にしないことを毎回警告する。
@@ -293,8 +296,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
   - **単体で解決できる内容にする**: MSVC / Windows SDK のインクルードパスと、使う MSVC のバージョン（`-fms-compatibility-version=<cl のバージョン>`）を明示的に書く。Developer Command Prompt の外で動く clangd でも、標準ヘッダや Windows のヘッダを見つけ、ビルドと同じ `_MSC_VER` で解析できるようにするため。
     - インクルードパスは、ツール自身の組み込みヘッダより後に探される形で書く（cl 形式は `/imsvc`、clang は `-idirafter`）。ビルドでも `INCLUDE` は組み込みヘッダの後に探されるため。また、コンパイルの引数より前に書く。ビルドでは `INCLUDE` が利用者の `flags` の `-idirafter` より先に探されるので、後に書くと利用者のディレクトリが先に探され、ビルドと違うヘッダを解析しうる。`-isystem` では Windows SDK の `stddef.h` などが clang 自身のものより先に見つかり、ビルドと違うプログラムを解析してしまう。
     - clang の形式には `-nostdlibinc` も付ける。clang は、環境変数の `INCLUDE`（ないときは自分で見つけた Visual Studio）のヘッダを `-idirafter` より先に探すため、付けないと、ツールを動かす環境によって別のツールセットの標準ヘッダを解析してしまう。`-nostdlibinc` は clang 自身の組み込みヘッダを残し、それ以外の標準の場所だけを外す。cl 形式の `/imsvc` は `INCLUDE` より先に探されるので要らない。
-    - GCC では、MSVC と Windows SDK のインクルードパスの代わりに GCC 自身のインクルードのディレクトリ（[toolchain.md](toolchain.md#mingwgcc)）を同じ形（`-nostdlibinc` と `-idirafter`）で書き、ビルド対象 `--target=x86_64-w64-mingw32` と、GCC のバージョン（`-fgnuc-version=<GCC のバージョン>`）も書く。
-      - 理由: clang 系のツールは、プログラム名の `gcc` からはビルド対象を知らず、既定の `x86_64-pc-windows-msvc` として MinGW のヘッダを読むため、`stdio.h` などでエラーになる。ビルド対象を書けば、GCC のヘッダをそのまま読める（clang-tidy 22 と GCC 16 で確かめた）。バージョンを書くのは、MSVC の `-fms-compatibility-version` と同じく、ビルドと同じ `__GNUC__` で解析するため。書かないと clang は GCC 4.2.1 を名乗り、`#if __GNUC__ >= 10` の中を、ビルドとは違う形で解析する。
+    - GCC では、MSVC と Windows SDK のインクルードパスの代わりに GCC 自身のインクルードのディレクトリ（[toolchain.md](toolchain.md#mingwgcc)）を同じ形（`-nostdlibinc` と `-idirafter`）で書き、GCC のバージョン（`-fgnuc-version=<GCC のバージョン>`）と、Windows ではビルド対象 `--target=x86_64-w64-mingw32` も書く。
+      - 理由: clang 系のツールは、プログラム名の `gcc` からはビルド対象を知らず、既定の `x86_64-pc-windows-msvc` として MinGW のヘッダを読むため、`stdio.h` などでエラーになる。ビルド対象を書けば、GCC のヘッダをそのまま読める（clang-tidy 22 と GCC 16 で確かめた）。Linux では clang 系のツールの既定の対象が GCC と同じなので、ビルド対象は書かない。バージョンを書くのは、MSVC の `-fms-compatibility-version` と同じく、ビルドと同じ `__GNUC__` で解析するため。書かないと clang は GCC 4.2.1 を名乗り、`#if __GNUC__ >= 10` の中を、ビルドとは違う形で解析する。
   - **clang 系のツールが読む形で書く**: このファイルを読むのは clangd・clang-tidy で、cl のコマンドも clang-cl として読む。そのため、ビルドと同じ意味になるよう次の 3 点だけ書き換える。
     - `/c` は `-c` と書く（cl も受け付ける）。clang-cl は解析だけのとき `/c` を「使われない引数」と警告し、`warnings-as-errors` ではそれがエラーになるため。
     - MSVC の規格指定のうち clang-cl が知らないもの（`/std:c++23`、`/std:clatest`）は、同じ規格の clang-cl の指定（[コンパイル](#コンパイル)の表の clang-cl の列）に書き換える。そのままでは clang-cl が無視し、古い規格で解析するため。
