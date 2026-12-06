@@ -183,7 +183,7 @@ M8 の後にレシピインデックスへ足すライブラリの候補を、�
 10. raylib（Windows のシステムライブラリのリンク。今の書き方で足りるかは未確認）
 11. curl（設定が多い。TLS は OS のものを使う）
 
-選ぶ基準は [dependencies.md](specs/dependencies.md#インデックスとレシピ) に書いています。
+同梱するレシピが満たす条件は [dependencies.md](specs/dependencies.md#インデックスとレシピ) に書いています。
 
 ## 将来の検討事項
 

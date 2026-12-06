@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/roadmap.md @ blob c9248712bd73078b4a1add8d98c8dc10914d3a7d -->
+<!-- translated-from: docs/ja/roadmap.md @ blob ad08131a665fd0a6e1b57b5ec3ca7bf6ff1ea817 -->
 
 # cuno Roadmap
 
@@ -185,7 +185,7 @@ Candidate libraries to add to the recipe index after M8, in the order they are t
 10. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
 11. curl (many settings; TLS uses the OS's)
 
-The criteria for choosing are in [dependencies.md](specs/dependencies.md#the-index-and-recipes).
+What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#the-index-and-recipes).
 
 ## Future considerations
 

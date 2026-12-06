@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 8a346f3890f5dcec2841b03813279f2cc091a8e1 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 71c529389e6e9ceca7293ccae0c8ea623d925ef3 -->
 
 # Dependency Management
 
@@ -262,7 +262,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   ``error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all`` and `help: change one of these requirements`
 - A recipe may write its library's license as an SPDX expression in `license` ("Linking" above).
 - A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
-  - With every compiler cuno handles on Windows (MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand with each of the four compilers, and puts one usage example in `examples/`.
+  - On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`.
     - Rationale: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, it shows up as a readable error on the user's machine.
   - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
 - A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
