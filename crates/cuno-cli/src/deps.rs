@@ -237,7 +237,8 @@ pub(crate) fn add(
     }
     let mut settings = in_project(settings, cwd)?;
     // They write what a later `cuno vendor` copies: they fetch, whatever
-    // `[vendor]` says (`dependencies.md`, "vendor").
+    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
+    // repository)").
     settings.vendor = None;
     let (package, file) = project(&settings);
     // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
@@ -516,7 +517,8 @@ pub(crate) fn remove(
 ) -> Result<i32, Box<dyn CunoError>> {
     let mut settings = in_project(settings, cwd)?;
     // They write what a later `cuno vendor` copies: they fetch, whatever
-    // `[vendor]` says (`dependencies.md`, "vendor").
+    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
+    // repository)").
     settings.vendor = None;
     let (package, file) = project(&settings);
     // Each name once, in the order given.
@@ -568,7 +570,8 @@ pub(crate) fn update(
 ) -> Result<i32, Box<dyn CunoError>> {
     let mut settings = in_project(settings, cwd)?;
     // They write what a later `cuno vendor` copies: they fetch, whatever
-    // `[vendor]` says (`dependencies.md`, "vendor").
+    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
+    // repository)").
     settings.vendor = None;
     let (package, file) = project(&settings);
     let forget = match name {
@@ -715,7 +718,8 @@ pub(crate) fn vendor(
         }
         write(&config, &changed).map_err(boxed)?;
     }
-    // A clone would not use vendor/ without it (`dependencies.md`, "vendor").
+    // A clone would not use vendor/ without it (`dependencies.md`, "vendor
+    // (dependencies kept in the repository)").
     if ignored_config {
         shell.warning(
             ".cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/",
