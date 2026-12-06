@@ -682,8 +682,9 @@ fn render_tree(resolved: &Resolved) -> String {
             _ => String::new(),
         };
         // Its license, as written (`dependencies.md`, "Linking").
+        // Written by whoever wrote the dependency, so escaped as one line.
         let license = (package.manifest.package.license.as_ref())
-            .map(|l| format!(" {l}"))
+            .map(|l| format!(" {}", cuno_core::escaped_text(l)))
             .unwrap_or_default();
         format!(
             "{name} v{} ({source}){features}{license}",
@@ -716,7 +717,7 @@ fn render_tree(resolved: &Resolved) -> String {
     }
     let root = &resolved.root;
     let license = (root.manifest.package.license.as_ref())
-        .map(|l| format!(" {l}"))
+        .map(|l| format!(" {}", cuno_core::escaped_text(l)))
         .unwrap_or_default();
     let mut out = format!(
         "{} v{}{license}\n",

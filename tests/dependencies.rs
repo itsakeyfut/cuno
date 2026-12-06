@@ -512,14 +512,18 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
         lib("lgshared", "shared", "LGPL-2.1-only"),
         lib("gpl", "static", "GPL-3.0-only"),
         lib("either", "static", "GPL-3.0-only OR MIT"),
+        lib("both", "static", "LGPL-2.1-only OR GPL-3.0-only"),
         lib("plain", "static", ""),
+        // Control characters a dependency's author wrote.
+        lib("odd", "static", "MIT\\u001b[2J\\nerror: injected"),
     ];
     let mut p = Project::new()
         .file(
             &format!("{DIR}/app/Cuno.toml"),
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\nlicense = \"MIT\"\n\n[dependencies]\n\
              lgstatic = { path = \"../lgstatic\" }\nlgshared = { path = \"../lgshared\" }\n\
-             gpl = { path = \"../gpl\" }\neither = { path = \"../either\" }\nplain = { path = \"../plain\" }\n",
+             gpl = { path = \"../gpl\" }\neither = { path = \"../either\" }\nplain = { path = \"../plain\" }\n\
+             both = { path = \"../both\" }\nodd = { path = \"../odd\" }\n",
         )
         .file(&format!("{DIR}/app/src/main.c"), "int main(void) { return 0; }\n");
     for (manifest, text, source, body) in &libs {
@@ -535,6 +539,12 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
     ] {
         assert!(tree.stdout.contains(line), "{line}: {}", tree.stdout);
     }
+    assert!(!tree.stdout.contains('\u{1b}'), "{}", tree.stdout);
+    assert!(
+        !tree.stdout.contains("\nerror: injected"),
+        "{}",
+        tree.stdout
+    );
     assert!(!tree.stderr.contains("warning: `"), "{}", tree.stderr);
 
     let build = cuno_in(&p, "app", &["build", "--compiler", compiler], &[]);
@@ -542,6 +552,8 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
     for expected in [
         "warning: `lgstatic` is under LGPL-2.1-or-later and is linked statically; distributing the program carries obligations under that license\nhelp: check what LGPL-2.1-or-later asks of a program that links it statically\n",
         "warning: `gpl` is under GPL-3.0-only, which extends to a program distributed with it\nhelp: check what GPL-3.0-only asks of a program that links it\n",
+        // Every choice asks something: the lesser, LGPL linked statically.
+        "warning: `both` is under LGPL-2.1-only OR GPL-3.0-only and is linked statically;",
     ] {
         assert!(
             build.stderr.contains(expected),
