@@ -270,6 +270,9 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 | `0xC0000139` | `entry point not found` | DLL に必要な関数がない（DLL の版の違い） |
 | `0xC0000142` | `DLL initialization failed` | DLL の初期化の失敗 |
 
+- Linux でプログラムがシグナルで終わったときは、終了コードを 128 + シグナルの番号（`SIGSEGV` なら 139）にし、標準エラーに `` error: `target/debug/app` was killed by signal 11 (SIGSEGV) `` の 1 行を出す。名前は `SIGSEGV`・`SIGABRT`・`SIGFPE`・`SIGILL`・`SIGBUS`・`SIGTRAP`・`SIGKILL`・`SIGTERM`・`SIGINT` に付け、それ以外は番号だけを出す。
+  - 理由: シェルと同じ番号にすれば、スクリプトから普通の終了と区別できる。シグナルで終わったことを 1 で返すと、普通に 1 で終わったのと見分けられない。
+
 ### `cuno test [絞り込み]`
 
 | オプション | 説明 |

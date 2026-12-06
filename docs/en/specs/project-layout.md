@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/project-layout.md @ blob a1430aa05a21ac929f021e52f78dc868cc57127d -->
+<!-- translated-from: docs/ja/specs/project-layout.md @ blob f32de1b6685a5af15a1c01d14f2fe3d3fa055c3c -->
 
 # Project Kinds and Layout
 
@@ -146,11 +146,12 @@ The following are excluded:
   - Rationale (`lib/`): the default executable has the package's name, so the `.pdb` its link makes and the shared library's `.pdb` would overwrite each other in the same directory (the import library of a `shared` package's executable is not made; [build.md](build.md#linking)).
   - Rationale (the DLL): Windows looks for a DLL in the executable's directory. In `lib/`, an executable that uses the DLL would not start outside cuno (run by hand, in a debugger, or shipped).
 - **Exported symbols**: in a `[lib]` package, cuno defines the macro `<NAME>_API` in every compilation of that package's sources and of `tests/` (and likewise for compile_commands.json and the analysis by `cuno lint`). A package without `[lib]` does not define it. `<NAME>` is the package name in upper case with `-` turned into `_` (`MY_LIB_API` for `my-lib`). Put it on the declarations of the functions and variables to export (`MY_LIB_API int add(int a, int b);`).
-  - In the compilation of a `kind = "shared"` package itself (the body, entry files, tests), it is the export marker (`__declspec(dllexport)` on Windows, for MSVC, clang-cl, clang and GCC alike; the value outside Windows is decided with multi-platform support).
-  - In the compilation of a package that depends on that library, it is the import marker (`__declspec(dllimport)`; for dependencies, see [dependencies.md](dependencies.md)).
+  - In the compilation of a `kind = "shared"` package itself (the body, entry files, tests), it is the export marker (`__declspec(dllexport)` on Windows, for MSVC, clang-cl, clang and GCC alike; on Linux it is `__attribute__((visibility("default")))`, and that package's sources are compiled with `-fvisibility=hidden`).
+  - In the compilation of a package that depends on that library, it is the import marker (`__declspec(dllimport)` on Windows, `__attribute__((visibility("default")))` on Linux; for dependencies, see [dependencies.md](dependencies.md)).
   - With `static` and `header-only`, it is empty in both.
   - In a `[lib]` package, any entry of any `defines` in `Cuno.toml` (`[build]`, every `[platform.<OS>.build]`, every `[profile.<name>.build]`, including layers this build does not use) whose name before `=` is `<NAME>_API` is an error when `Cuno.toml` is read (exit code 3), with ``error: `<table>.defines` in Cuno.toml defines <NAME>_API, which cuno defines for `[lib]` `` and `help: remove <NAME>_API from `<table>.defines``. `[build.<compiler>] flags` are not examined (raw flags are the user's responsibility).
     - Rationale: it would overlap cuno's definition: MSVC silently uses one of them, clang and GCC warn, and with `warnings-as-errors` the build fails. The same setting would give a different result on each compiler.
+  - Rationale (Linux): by default Linux exports every symbol, but then a missing marker goes unnoticed on Linux and first shows up as a link error on Windows. Exporting only what is marked exports the same symbols on every OS.
   - Rationale: a Windows DLL exports only what is marked, and the importing side needs a marker too. How to write it differs by compiler, so cuno defines it and the user writes a single name (design principle 4 in [concept.md](../concept.md)). The body is compiled once and shared with the executables and tests, so the value does not change within the package itself.
 - In a package with only `[lib]` and no executable, having no executable is not an error. `cuno build` compiles the body and builds the library; `cuno check` only checks the body (it does not build the library and, like every other `check`, does not link); `cuno test` builds and runs the tests (it does not build the library). Only `cuno run` gives the existing error for when there is no executable (exit code 3), before building anything. A package without `[lib]` is as before: no executable is an error.
 

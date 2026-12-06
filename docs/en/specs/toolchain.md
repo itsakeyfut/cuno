@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob befbb1661469a5d2d59180bd33f2e6f4c1526623 -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob de5a85e4fa333edbf45c6ebb40f0dc20c1c40ba1 -->
 
 # Toolchain
 
@@ -33,6 +33,15 @@ All three major families are supported.
 - Compilers: **MSVC** and **Clang (including clang-cl)**
 - GCC is added right after MVP, starting with MinGW-w64 on Windows (target `x86_64-w64-mingw32`). MinGW does not use the MSVC toolset and runs on its own runtime, so it works without Visual Studio.
   - Rationale: cuno itself stays on Windows and only the set of compilers grows. GCC on Linux is handled in M8, where cuno itself runs on Linux.
+
+### Linux (M8)
+
+- OS: Linux x86_64. Compilers: **GCC** and **Clang**.
+- cuno looks them up on `PATH` by the names `gcc` / `clang` for C and `g++` / `clang++` for C++. It does not look for versioned names such as `gcc-13` or `clang-18`. A compiler in another location or of another version is given with `[toolchain.paths]`.
+  - Rationale: looking for every versioned name would add rules for which one to pick, and the same `Cuno.toml` would pick a different compiler depending on how the machine was set up.
+- The target is the compiler's default (the host, `x86_64-unknown-linux-gnu`); cuno does not pass `--target`. Neither the MSVC toolset nor Visual Studio is needed. The C++ standard library is the compiler's default (usually libstdc++ for both GCC and Clang).
+- The default for automatic selection is GCC ("Selection" below).
+- When `msvc` or `clang-cl` is selected on Linux, it is an error (exit code 3), with ``error: `<name>` is not available on Linux`` and `help: use gcc or clang`. cuno does not silently build with another compiler.
 
 ## Language standards
 

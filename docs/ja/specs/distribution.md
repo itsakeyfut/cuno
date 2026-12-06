@@ -20,6 +20,7 @@
     - 理由: `.sha256` は zip と同じ場所から配るので、配布元が書き換えられると両方とも書き換えられる。証明は GitHub が記録するもので、配布物と別に確かめられる。
   - 正式版のリリースでは、全クレートを crates.io にも公開する（`cargo install --locked cuno` で入る）。候補版は crates.io に出さない（[リリースの流れ](#リリースの流れ)）。
 - Windows: PowerShell のワンライナー（[下記](#powershell-のワンライナー)）。winget / Scoop は後で対応する。
+- Linux: シェルのワンライナー（[下記](#シェルのワンライナーlinux)）。リリースには `cuno-<バージョン>-x86_64-unknown-linux-musl.tar.gz`（`cuno`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、その `.sha256`、`install.sh` も添付し、Windows のものと同じく証明を付ける。
 - Rust 利用者向け: `cargo install --locked cuno`。`--locked` を付けるのは、cuno がテストした依存の版（公開するパッケージに含まれる `Cargo.lock`）で入れるため。付けなければ、cargo は入れる時点で最新の互換版を選び、試していない版や、悪意のある更新を含む版が入りうる。
 
 ## 管理ディレクトリ
@@ -64,12 +65,29 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 - ダウンロードには cuno と同じく `curl.exe` を使い（[ダウンロード](#ダウンロード)）、zip は `tar.exe` で展開する。どちらも Windows に標準で入っているものを `%SystemRoot%\System32` から呼ぶ。
   - 理由: PowerShell 5.1 の `curl` は `Invoke-WebRequest` の別名で、`PATH` の先に Git for Windows のツールがあると、zip を読めない GNU tar が見つかる。
 
+### シェルのワンライナー（Linux）
+
+```
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
+```
+
+- `install.sh` は `install.ps1` と同じくリポジトリの直下に置き、リリースごとに添付する。POSIX の `sh` で動く。
+- 手順は `install.ps1` と同じ（管理ディレクトリは `CUNO_HOME` か `~/.cuno`、最新の版を知る、tar.gz と `.sha256` を照合する、`cuno` を `<管理ディレクトリ>/bin/cuno` に置く）。違うのは `PATH` の足し方だけ。
+  - `<管理ディレクトリ>/env` に、`<管理ディレクトリ>/bin` が `PATH` になければ足す `sh` のスクリプトを書く。
+  - `~/.profile`・`~/.bashrc`・`~/.zshenv` のうち、あるものすべてに、それを読む 1 行（`. "<管理ディレクトリ>/env"`）を、まだなければ足す。`cuno self uninstall` はこの行を消す。
+  - 理由: Windows で `PATH` を書き換えるのと同じく、入れたら新しい端末ですぐ使える。足すのは 1 行だけで、何をしたかを表示する。
+- 保存した `install.sh` には、`--version <x.y.z>` と `--releases <URL>` を渡せる（`install.ps1` の `-Version`・`-Releases` と同じ）。パイプで実行するときは `sh -s -- --version <x.y.z>`。
+- ダウンロードと展開には `PATH` の `curl` と `tar` を使い、照合には `sha256sum` か `shasum -a 256` を使う。どれかがなければ、何も置かずにエラーで止まり、足りないものの名前を表示する。照合を飛ばすことはしない。
+- Linux の cuno は musl で静的にリンクする（`x86_64-unknown-linux-musl`）。
+  - 理由: どのディストリビューションでも、glibc の版に関係なく 1 つのファイルで動く（[concept.md](../concept.md) の設計原則 7）。cuno は計算をほとんどせずにほかのプログラムを起動するので、musl のメモリ確保の遅さは効かない。
+
 ## ダウンロード
 
 - cuno がネットワークから取得するとき（`cuno self update`、依存管理の取得）は、`curl` を起動する。Windows では、Windows 10 1803 以降に標準で入っている `%SystemRoot%\System32\curl.exe` を場所で指して使い、それがなければ `PATH` で見つかる `curl.exe` を使う。
   - 理由: `PATH` の先に古い curl（Git for Windows のもの）があると、それが使われてしまう。Windows 標準のものを消された環境でも、利用者が入れた curl で動くよう、`PATH` も探す。
   - 理由: Windows の `curl.exe` は Windows の証明書ストアで TLS を検証し、`HTTPS_PROXY` などのプロキシの環境変数にも従う。会社のプロキシや TLS の検査の下でも、利用者が設定を足さずに動く。Rust の HTTP ライブラリを組み込むと、これらを cuno が自前で扱うことになり、バイナリも大きくなる。
-- どちらにもなければエラー（終了コード 3）で、`help:` に、Windows 10 1803 以降に入っていること、なければ `winget install cURL.cURL` で入れられることを書く。
+- Linux では `PATH` の `curl` を使う。展開に使う `tar` も同じ。
+- どちらにもなければエラー（終了コード 3）で、`help:` に、Windows 10 1803 以降に入っていること、なければ `winget install cURL.cURL` で入れられることを書く。Linux では、`help:` にディストリビューションのパッケージで入れるよう書く。`tar` がないときも同じ。
 - `curl` は最初の引数に `-q` を付けて起動し、利用者の設定ファイル（`.curlrc`）を読ませない。
   - 理由: `.curlrc` には、証明書の検証を外す `insecure` や、別の接続先を書ける。ダウンロードしたものを確かめるのは cuno で、その前提を設定ファイルが黙って変えないように。
   - プロキシは、`.curlrc` ではなく環境変数（`HTTPS_PROXY` など）で渡す。`.curlrc` にだけプロキシや証明書を書いた環境では、ダウンロードは curl のエラーで失敗する。
@@ -80,9 +98,9 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 ## 自己更新
 
 - `cuno self update` で最新のリリースに更新する（[commands.md](commands.md#cuno-self-update)）。
-- 入れ方は、実行中の `cuno.exe` の場所で見分ける（パスの同一性で比べる）。
+- 入れ方は、実行中の `cuno.exe`（Linux では `cuno`）の場所で見分ける（パスの同一性で比べる）。Linux では、下の `\bin\cuno.exe` を `/bin/cuno` と読む。
   - `<管理ディレクトリ>\bin\cuno.exe`: cuno 自身のインストーラ（ワンライナー）で入れたもの。cuno が更新・削除する。
-  - `<CARGO_HOME>\bin\cuno.exe`（`CARGO_HOME` がなければ `%USERPROFILE%\.cargo`）: `cargo install` で入れたもの。cargo で更新・削除するよう案内する。
+  - `<CARGO_HOME>\bin\cuno.exe`（`CARGO_HOME` がなければ `%USERPROFILE%\.cargo`、Linux では `~/.cargo`）: `cargo install` で入れたもの。cargo で更新・削除するよう案内する。
   - 2 つが同じ場所なら（`CARGO_HOME` と管理ディレクトリが同じ）、cuno 自身のインストーラで入れたものとして扱う。
   - それ以外（zip を手で展開したものなど）: cuno は自分を書き換えず、ワンライナーで入れ直すよう案内する。
   - 理由: インストーラが入れ方を記録すると、記録と実際の場所が食い違ったとき（別の場所の cuno から実行したときなど）に、違う `cuno.exe` を書き換えうる。場所で見分ければ、食い違う記録がない。
@@ -109,7 +127,7 @@ Windows x64 → Linux x64 → macOS（arm64）の順に対応する。
 - 正式版の前に、候補版 `<x.y.z>-rc.<n>` を出す。番号は `rc.1` から始め、1 ずつ増やす。候補版で直すものが見つかれば、修正を取り込んで次の候補版を出す。
   - release ブランチの `CHANGELOG.md` には、その版の節を一つだけ置き、見出しを出す候補版に合わせて `## [<x.y.z>-rc.<n>]` と書き換える。修正を取り込んだら、その節に書き足す。
   - 直すものがなくなったら、最後の候補版と同じ内容で、版の番号から `-rc.<n>` を外し、節の見出しを `## [<x.y.z>]` に変えたものを、正式版として出す。
-- 候補版は GitHub Releases にプレリリースとして出し、正式版と同じものを添付する。タグは `v<x.y.z>-rc.<n>`、zip は `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip` と、その `.sha256`、`install.ps1`。リリースノートはその時点の節。crates.io には出さない。
+- 候補版は GitHub Releases にプレリリースとして出し、正式版と同じものを添付する。タグは `v<x.y.z>-rc.<n>`、zip は `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip` と、その `.sha256`、`install.ps1`。Linux 用は `cuno-<x.y.z>-rc.<n>-x86_64-unknown-linux-musl.tar.gz` と、その `.sha256`、`install.sh`。リリースノートはその時点の節。crates.io には出さない。
   - 理由: crates.io の版は取り消せず、候補のたびに全クレート分の版が残る。
   - GitHub はプレリリースを最新のリリースにしないので、PowerShell のワンライナーと `cuno self update` は、版を指定しない限り候補版を取らない。
 - 公開は、release ブランチで release ワークフローを手で実行して始める（`gh workflow run release.yml --ref release-0.2.0`）。候補版も正式版も、公開の前に `crates-io` 環境でオーナーの承認を待つ。承認の後、正式版なら crates.io に公開し、次にタグを付け、最後に GitHub のリリースを作る。候補版は、タグを付けてから GitHub のリリースを作る。途中で止まったら、同じブランチの同じコミットでもう一度実行すれば、終わっていないところから続ける。このコミットに付いた同じ版のタグで、GitHub のリリースがまだ公開されていないものは、その続きとして扱い、下の「すでに出した版」にも最新かどうかの比較にも数えない。
