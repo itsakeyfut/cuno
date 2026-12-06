@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob e98ff7fa6bda8518443f68e9d97c92ccce7ea77c -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob b1b89e5a94aead5cdb74a2c304185d52e6698991 -->
 
 # Toolchain
 
@@ -44,6 +44,10 @@ All three major families are supported.
 - The default for automatic selection is GCC ("Selection" below).
 - On an OS cuno does not support yet (anything but Windows and Linux for now), a command that builds or depends on the build (`build`, `check`, `run`, `test`, `clean`, `lint`, `doctor`, the dependency commands) is an error (exit code 3): ``error: cuno cannot build on <OS> yet`` and `help: cuno builds on Windows and Linux` (`<OS>` is Rust's name for it, such as `macos`). `new`, `init`, `fmt`, `toolchain` and `self` do not depend on the OS and work as they do elsewhere.
 - When `msvc` or `clang-cl` is selected on Linux, it is an error (exit code 3), with ``error: `<name>` is not available on Linux`` and `help: use gcc or clang`. cuno does not silently build with another compiler.
+  - It is an error when the compiler is selected (the build commands, `cuno doctor`). `cuno new --compiler msvc` and `cuno toolchain default msvc`, which only write the name, accept it on Linux too (`toolchain default` warns, as it does for any compiler that cannot be used; [commands.md](commands.md#cuno-toolchain-default-compiler)).
+  - Rationale: so the same `Cuno.toml` or user-level config can be shared with Windows. Writing a name does not depend on the OS.
+- Of what is read when GCC is found ("MinGW (GCC)"), whether the C runtime is UCRT (`_mingw.h`) is asked only on Windows. On Linux cuno checks only that GCC can preprocess an empty input (`-dM -E -x c /dev/null`), and a GCC that cannot is treated as one that cannot run.
+  - Rationale: a Linux GCC has no `_mingw.h`, so with `-include _mingw.h` preprocessing fails and every GCC would be judged as not running. Whether the runtime is UCRT is a question about Windows' C runtime; selection on Linux is decided by `-dumpmachine` and the version alone.
 
 ## Language standards
 

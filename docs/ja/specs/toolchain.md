@@ -42,6 +42,10 @@
 - 自動選択の既定は GCC（下の「選択」）。
 - cuno が対応していない OS（今は Windows と Linux 以外）で、ビルドに関わるコマンド（`build`・`check`・`run`・`test`・`clean`・`lint`・`doctor`・依存のコマンド）を実行するとエラー（終了コード 3）。``error: cuno cannot build on <OS> yet`` と `help: cuno builds on Windows and Linux`（`<OS>` は Rust の名前、`macos` など）。`new`・`init`・`fmt`・`toolchain`・`self` は OS に関係しないので、そのまま動く。
 - Linux で `msvc` か `clang-cl` が選ばれたらエラー（終了コード 3）。``error: `<名前>` is not available on Linux`` と `help: use gcc or clang`。別のコンパイラで黙ってビルドしない。
+  - エラーになるのは選ぶとき（ビルド系コマンド、`cuno doctor`）。名前を書くだけの `cuno new --compiler msvc` と `cuno toolchain default msvc` は Linux でも受け付ける（`toolchain default` は、ほかの使えないコンパイラと同じく警告を出す。[commands.md](commands.md#cuno-toolchain-default-コンパイラ)）。
+  - 理由: 同じ `Cuno.toml` やユーザー単位の設定を Windows と共有できるように。名前を書くこと自体は OS に関係しない。
+- GCC を見つけるときに読むもの（「MinGW（GCC）」）のうち、C ランタイムが UCRT か（`_mingw.h`）は Windows でだけ調べる。Linux では、空の入力を前処理できること（`-dM -E -x c /dev/null`）だけを確かめ、できない GCC は動かないものとして扱う。
+  - 理由: Linux の GCC には `_mingw.h` がなく、`-include _mingw.h` を付けると前処理が失敗して、どの GCC も動かないと判定される。UCRT かどうかは Windows の C ランタイムの問いで、Linux の選択は `-dumpmachine` とバージョンだけで決まる。
 
 ## 言語規格
 

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob e0b106ba72fee447d377798ebd0e6201bdee490f -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob fa0d693075f9abee815c9c09de707ab085dd6899 -->
 
 # Commands
 
@@ -436,6 +436,17 @@ One line per item, in the same form as the status lines of the other commands ([
 - `Accepted`: when Clang is selected, that the MSVC standard library accepts it ([toolchain.md](toolchain.md#minimum-compiler-versions)).
 - `Found`: clang-format and clang-tidy.
 - `Info`: the compilers other than the one asked for: the version of the copy selecting it would use, `not found` when there is none, or `not usable` with the reason when one is found but cannot be used (below cuno's minimum, for example). It is judged as selection judges, except that `[toolchain.version]` is not applied (it applies only to the compiler actually used). They do not affect the exit code. But when the one written in `[toolchain.paths]` cannot be used, it is printed as a problem instead of `Info` (so that it is not first found when switching to that compiler).
+- On Linux neither an MSVC toolset nor a Windows SDK is used, so there are no `Using` and `Accepted` lines. The `Info` lines are for gcc and clang only (msvc and clang-cl are not available on Linux; [toolchain.md](toolchain.md#linux-m8)).
+
+  ```
+      Selected gcc 13.3.0 (automatic selection)
+               /usr/bin/gcc
+         Found clang-format 18.1.3
+         Found clang-tidy 18.1.3
+          Info clang 18.1.3 (not selected)
+      Finished no problems found
+  ```
+
 - A problem is printed where it is found, as an `error:` and a `help:` line, and diagnosis continues. Warnings about configuration files come first, as `warning:`.
 - With `-q`, only the configuration file warnings and the problems (`error:` and `help:`) are printed. When there is no problem, nothing is printed (the exit code tells).
 - The last line is `Finished no problems found`, or `Finished <n> problems found` (`problem` for one).
@@ -450,6 +461,7 @@ Lists the compilers cuno detects, and clang-format and clang-tidy.
   - The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]` (which applies only to the compiler actually used).
   - When nothing is found the line says `not found`. When copies are found and none can be used it says `not usable: <reason>`. A copy written in `[toolchain.paths]` that cannot be used is also `not usable: <reason>`; reporting it as a problem is `cuno doctor`'s job.
   - When the compiler that should be selected cannot be (not found, or no version meets the requirements), its line gives the reason and ends with `(would be selected: <reason>)`.
+  - On Linux the `msvc` and `clang-cl` lines are printed too, and say why they cannot be used, as in ``not usable: `msvc` is not available on Linux`` ([toolchain.md](toolchain.md#linux-m8)).
 - The list goes to standard output, since it is this command's result, and `-q` does not remove it. Configuration warnings and the like go to standard error, as for every other command.
   - Rationale: so the list can be redirected (`cuno toolchain list > toolchains.txt`) or piped into another command. A format for programs to read would be added as a separate option, such as `--format json`.
 - The exit code is `0` whenever the list can be printed, whatever is missing. A configuration that cannot be read is an error (exit code 3), as for every other command.
