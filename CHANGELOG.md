@@ -7,6 +7,59 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.4.0-rc.1]
+
+Existing C/C++ libraries are used with `cuno add <name>`: cuno builds them
+from a recipe with CMake. The bundled recipes are SDL3 and the Vulkan SDK.
+
+### Added
+
+- `cuno add <name>` adds a library from the recipe index bundled in cuno,
+  built with CMake from its upstream release checked against its SHA-256,
+  and shared across projects in cuno home. `[index] path` in the user's
+  `config.toml` reads a local index instead, for writing recipes.
+- `features` on a dependency from the index, and `system = true` to use
+  an installed library (the Vulkan SDK) rather than build it.
+- `cuno tree` shows each dependency's license; cuno warns of an LGPL
+  library linked statically, of GPL, and of a license it cannot read.
+- `cuno vendor` keeps the dependencies' sources in the repository, and
+  builds use them without fetching.
+- Custom rules (`[[build.rule]]`) make files during the build, re-run
+  only when what they read changes; C/C++ sources they make are compiled
+  with the package, and a dependency's rules run when the project allows
+  them.
+- `c-std` and `cxx-std` name each language's standard; `cuno new --std`
+  chooses it, and `cuno new --compiler` records the compiler.
+- `[lint.check-options]` passes a check's options to clang-tidy.
+- A compiled dependency gets its own `Compiling` line; a crash exit code
+  is named by `cuno run` and `cuno test`; test verdicts are colored, and a
+  macro test is named by a string.
+
+### Changed
+
+- A recipe library's headers are system headers: their warnings do not
+  stop the project's build.
+
+### Removed
+
+- `lang` and `edition`, from `Cuno.toml` and `cuno new`: write `c-std`
+  and `cxx-std` instead.
+
+### Fixed
+
+- A dependency's standards, and each C++ compile's standard library, are
+  checked against the compiler with that compile's own settings, and
+  `cuno check` asks nothing of dependencies it does not build.
+- clang's `CCC_OVERRIDE_OPTIONS` is left out of the compiler's
+  environment, and LLVM is detected without it; a recipe's CMake gets no
+  package roots or assembler flags from the user's environment.
+- Bidirectional controls, line separators and other invisible characters
+  in cuno's messages are shown escaped, and a message is one line, so a
+  value cannot forge another.
+- A dependency URL that holds credentials is refused, and `cuno add`
+  never shows them.
+- A file under `tests/` that registers no test fails the run.
+
 ## [0.3.0] - 2026-12-01
 
 Packages can be libraries, and can depend on other packages: from a
