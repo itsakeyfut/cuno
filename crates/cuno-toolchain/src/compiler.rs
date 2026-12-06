@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::llvm::Tool;
 use crate::select::Source;
-use crate::{HostOs, ToolchainError, Version};
+use crate::{HostOs, Target, TargetOs, ToolchainError, Version};
 
 /// A compiler cuno can build with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +39,9 @@ pub enum Syntax {
 pub enum Family {
     /// Microsoft's cl.exe with link.exe.
     Msvc,
-    /// An LLVM driver with lld, targeting the MSVC ABI.
+    /// An LLVM driver with lld, targeting the MSVC ABI on Windows.
     Llvm,
-    /// GCC with its own linker and runtime, targeting MinGW-w64.
+    /// GCC with its own linker and runtime, targeting MinGW-w64 on Windows.
     Gnu,
 }
 
@@ -135,24 +135,34 @@ impl CompilerKind {
         }
     }
 
-    /// Whether it builds against the MSVC standard library, whose switches
-    /// (`_HAS_EXCEPTIONS`) cuno sets: cl and the Clangs do, MinGW's GCC uses
-    /// libstdc++ (`docs/en/specs/build.md`, "Settings and flags").
-    pub fn uses_msvc_stl(self) -> bool {
-        match self {
-            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => true,
-            CompilerKind::Gcc => false,
+    /// Whether it builds for `target` against the MSVC standard library,
+    /// whose switches (`_HAS_EXCEPTIONS`) cuno sets and whose verdict on a
+    /// Clang it asks (`<yvals_core.h>`): on Windows cl and the Clangs do,
+    /// MinGW's GCC uses libstdc++; on Linux none does, every compiler
+    /// taking its own default library (`docs/en/specs/build.md`, "Settings
+    /// and flags"; `docs/en/specs/toolchain.md`, "Linux (M8)").
+    pub fn uses_msvc_stl(self, target: Target) -> bool {
+        match target.os() {
+            TargetOs::Windows => match self {
+                CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => true,
+                CompilerKind::Gcc => false,
+            },
+            TargetOs::Linux => false,
         }
     }
 
-    /// Whether the tools it runs open paths in the ANSI code page, so that
-    /// what they create or read must be named in ASCII: MinGW's assembler
-    /// and linker do (`docs/en/specs/toolchain.md`, "MinGW (GCC)"); cl,
-    /// the Clangs and lld open them as Unicode.
-    pub fn needs_ascii_paths(self) -> bool {
-        match self {
-            CompilerKind::Gcc => true,
-            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => false,
+    /// Whether the tools it runs for `target` open paths in the ANSI code
+    /// page, so that what they create or read must be named in ASCII:
+    /// MinGW's assembler and linker do (`docs/en/specs/toolchain.md`,
+    /// "MinGW (GCC)"); cl, the Clangs and lld open them as Unicode, and on
+    /// Linux a path is bytes to every tool.
+    pub fn needs_ascii_paths(self, target: Target) -> bool {
+        match target.os() {
+            TargetOs::Windows => match self {
+                CompilerKind::Gcc => true,
+                CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => false,
+            },
+            TargetOs::Linux => false,
         }
     }
 
@@ -361,27 +371,63 @@ mod tests {
         }
     }
 
-    /// Only GCC's tools open paths in the ANSI code page.
+    fn windows() -> Target {
+        Target::native(HostOs::Windows).unwrap()
+    }
+
+    fn linux() -> Target {
+        Target::native(HostOs::Linux).unwrap()
+    }
+
+    /// Only MinGW's GCC opens paths in the ANSI code page.
     ///
-    /// Mutation: change the answer for any compiler; this test fails.
+    /// Mutation: change the answer for any compiler on Windows; this test
+    /// fails.
     #[test]
     fn only_gcc_needs_ascii_paths() {
         let ascii: Vec<bool> = CompilerKind::ALL
             .iter()
-            .map(|k| k.needs_ascii_paths())
+            .map(|k| k.needs_ascii_paths(windows()))
             .collect();
         assert_eq!(ascii, [false, false, false, true]);
     }
 
+    /// On Linux no compiler needs ASCII paths, GCC included.
+    ///
+    /// Mutation: make `needs_ascii_paths` true for Linux GCC (or any Linux
+    /// compiler); this test fails.
+    #[test]
+    fn no_linux_compiler_needs_ascii_paths() {
+        let ascii: Vec<bool> = CompilerKind::ALL
+            .iter()
+            .map(|k| k.needs_ascii_paths(linux()))
+            .collect();
+        assert_eq!(ascii, [false, false, false, false]);
+    }
+
     /// Mutation: say any compiler but GCC does not use the MSVC standard
-    /// library, or that GCC does; this test fails.
+    /// library on Windows, or that GCC does; this test fails.
     #[test]
     fn only_gcc_brings_its_own_standard_library() {
         let msvc_stl: Vec<bool> = CompilerKind::ALL
             .iter()
-            .map(|k| k.uses_msvc_stl())
+            .map(|k| k.uses_msvc_stl(windows()))
             .collect();
         assert_eq!(msvc_stl, [true, true, true, false]);
+    }
+
+    /// On Linux no compiler builds against the MSVC standard library, so
+    /// Clang there gets no `_HAS_EXCEPTIONS` and no `<yvals_core.h>` probe.
+    ///
+    /// Mutation: say Linux Clang (or any Linux compiler) uses the MSVC
+    /// standard library; this test fails.
+    #[test]
+    fn no_linux_compiler_uses_the_msvc_standard_library() {
+        let msvc_stl: Vec<bool> = CompilerKind::ALL
+            .iter()
+            .map(|k| k.uses_msvc_stl(linux()))
+            .collect();
+        assert_eq!(msvc_stl, [false, false, false, false]);
     }
 
     /// Mutation: say cl or GCC borrows a toolset, or a Clang does not; this

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
-use crate::{ToolchainError, Version};
+use crate::{Target, ToolchainError, Version, triple};
 
 /// Whether a source is compiled to an object or only checked (`cuno check`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,26 +17,20 @@ pub enum Mode {
     Check,
 }
 
-/// The target triple, spelled once: every compiler cuno uses on Windows
-/// builds for the MSVC ABI, so the objects link with MSVC-built libraries.
-macro_rules! target {
-    () => {
-        "x86_64-pc-windows-msvc"
-    };
+/// The switch that names `target`'s triple for `kind` to an LLVM driver or
+/// a Clang-based tool, or `None` where cuno names none ([`triple`]).
+pub(crate) fn target_switch(target: Target, kind: CompilerKind) -> Option<String> {
+    triple(target, kind).map(|triple| format!("--target={triple}"))
 }
-
-/// The switch that names the target to an LLVM driver or tool.
-pub const TARGET_SWITCH: &str = concat!("--target=", target!());
-
-/// The target triple itself, as a tool that takes it apart from the switch
-/// (CMake's `CMAKE_<LANG>_COMPILER_TARGET`) is told it.
-pub const TARGET: &str = target!();
 
 /// What one compile of the build is made from.
 #[derive(Clone, Copy, Debug)]
 pub struct CompileInput<'a> {
     /// The driver.
     pub kind: CompilerKind,
+    /// What it builds for, which decides the triple an LLVM driver is told
+    /// and whether the MSVC standard library's switches apply.
+    pub target: Target,
     /// This source's language, from its extension (`docs/en/specs/project-layout.md`,
     /// "Target files").
     pub lang: Lang,
@@ -77,7 +71,13 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         out.push(&["/nologo", "/utf-8"]);
     }
     match input.kind.family() {
-        Family::Llvm => out.push(&[TARGET_SWITCH]),
+        // On Linux, none: the driver's default is the target
+        // (toolchain.md, "Linux (M8)").
+        Family::Llvm => {
+            if let Some(switch) = target_switch(input.target, input.kind) {
+                out.0.push(switch.into());
+            }
+        }
         // cl targets what it is; MinGW's GCC targets only MinGW-w64.
         Family::Msvc => {}
         // GCC otherwise hands its assembly to the assembler through a file
@@ -168,7 +168,7 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     }
     // The MSVC standard library's switch; libstdc++ needs only
     // `-fno-exceptions` (build.md, "Settings and flags").
-    if cxx && !build.exceptions && input.kind.uses_msvc_stl() {
+    if cxx && !build.exceptions && input.kind.uses_msvc_stl(input.target) {
         defines.push("_HAS_EXCEPTIONS=0");
     }
     for d in defines {
@@ -446,6 +446,7 @@ mod tests {
 
     /// The settings of one case, which a row changes from the defaults.
     struct Case {
+        target: Target,
         lang: Lang,
         standard: Standard,
         build: BuildSettings,
@@ -458,6 +459,7 @@ mod tests {
     impl Case {
         fn new() -> Case {
             Case {
+                target: windows(),
                 lang: Lang::Cxx,
                 standard: Standard::Cxx20,
                 build: build(),
@@ -471,6 +473,7 @@ mod tests {
         fn flags(&self, kind: CompilerKind) -> Vec<String> {
             let input = CompileInput {
                 kind,
+                target: self.target,
                 lang: self.lang,
                 standard: self.standard,
                 build: &self.build,
@@ -486,6 +489,49 @@ mod tests {
 
     fn strings(args: Vec<OsString>) -> Vec<String> {
         args.into_iter().map(|a| a.into_string().unwrap()).collect()
+    }
+
+    fn windows() -> Target {
+        Target::native(crate::HostOs::Windows).unwrap()
+    }
+
+    fn linux() -> Target {
+        Target::native(crate::HostOs::Linux).unwrap()
+    }
+
+    /// On Linux an LLVM driver is told no target, the compiler's default
+    /// being the one cuno builds for (`toolchain.md`, "Linux (M8)"), and
+    /// Clang gets no MSVC standard library switch with exceptions off;
+    /// GCC's flags are as on Windows.
+    ///
+    /// Mutation: emit `--target=x86_64-pc-windows-msvc` for Linux Clang, or
+    /// define `_HAS_EXCEPTIONS=0` for it; this test fails.
+    #[test]
+    fn a_linux_clang_is_told_no_target_and_no_msvc_switch() {
+        let mut case = Case::new();
+        case.target = linux();
+        case.build.exceptions = false;
+        let clang = case.flags(CompilerKind::Clang);
+        assert!(
+            !clang.iter().any(|f| f.starts_with("--target")),
+            "{clang:?}"
+        );
+        assert!(
+            !clang.iter().any(|f| f.contains("_HAS_EXCEPTIONS")),
+            "{clang:?}"
+        );
+        assert!(clang.contains(&"-fno-exceptions".to_owned()), "{clang:?}");
+        // The same case on Windows names both, so the absence above is the
+        // target's doing.
+        case.target = windows();
+        let on_windows = case.flags(CompilerKind::Clang);
+        assert!(on_windows.contains(&"--target=x86_64-pc-windows-msvc".to_owned()));
+        assert!(on_windows.contains(&"-D_HAS_EXCEPTIONS=0".to_owned()));
+        case.target = linux();
+        assert_eq!(
+            case.flags(CompilerKind::Gcc),
+            ["-pipe", "-std=c++20", "-fno-exceptions", "-O0"]
+        );
     }
 
     /// Mutation: drop, reorder or change any always-on flag of any driver;
@@ -954,6 +1000,7 @@ mod tests {
         ] {
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang,
                 standard: if lang == Lang::C {
                     Standard::C17
@@ -1085,6 +1132,7 @@ mod tests {
         for kind in DRIVERS {
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang: Lang::Cxx,
                 standard: Standard::Cxx20,
                 build: &case.build,
@@ -1111,6 +1159,7 @@ mod tests {
         let unit_in = |mode, kind, lang, test, source: &str| {
             let input = CompileInput {
                 kind,
+                target: windows(),
                 lang,
                 standard: if lang == Lang::C {
                     Standard::C17

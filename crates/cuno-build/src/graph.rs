@@ -6,13 +6,13 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use cuno_toolchain::Version;
 use cuno_toolchain::compiler::{CompilerKind, Dependencies};
 use cuno_toolchain::flags::{
     BuildSettings, Lang, LinkInput, Linked, Mode, ProfileSettings, Subsystem, archive_args,
     archiver, color_args, compile_args, dependency_args, library_files, link_args,
     shared_library_files, static_library_file,
 };
+use cuno_toolchain::{Target, Version};
 
 use crate::deps::Headers;
 
@@ -359,7 +359,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         // MinGW's assembler cannot open a path that is not ASCII, and the
         // project's own may not be: the object is named from the root,
         // where the step runs (toolchain.md, "MinGW (GCC)").
-        let named = if p.kind.needs_ascii_paths() {
+        let named = if p.kind.needs_ascii_paths(layout.target()) {
             layout.from_root(&output)
         } else {
             output.clone()
@@ -509,7 +509,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
 
     // MinGW's linker cannot open a path that is not ASCII: what it opens
     // inside the project is named from the root, where the step runs.
-    let ascii = p.kind.needs_ascii_paths();
+    let ascii = p.kind.needs_ascii_paths(layout.target());
     let from_root = |path: &Path| {
         if ascii {
             layout.from_root(path)
@@ -568,6 +568,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             let named_pdb = pdb.as_deref().map(from_root);
             let input = LinkInput {
                 kind: p.kind,
+                target: layout.target(),
                 version: p.version,
                 build: &link_build,
                 profile: p.link.1,
@@ -588,14 +589,14 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 after: body.clone(),
                 echo: None,
                 headers: None,
-                reads: libraries(p.kind, p.link.0),
+                reads: libraries(layout.target(), p.kind, p.link.0),
                 searched: p.link.0.lib_dirs.clone(),
                 looked_for: p
                     .link
                     .0
                     .links
                     .iter()
-                    .flat_map(|lib| library_files(p.kind, lib))
+                    .flat_map(|lib| library_files(layout.target(), p.kind, lib))
                     .map(PathBuf::from)
                     .collect(),
                 color: Vec::new(),
@@ -609,6 +610,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         let cxx = dependency_cxx || after.iter().any(|&i| cxx[i]);
         let input = LinkInput {
             kind: p.kind,
+            target: layout.target(),
             version: p.version,
             build: &link_build,
             profile: p.link.1,
@@ -626,14 +628,14 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             after,
             echo: None,
             headers: None,
-            reads: libraries(p.kind, p.link.0),
+            reads: libraries(layout.target(), p.kind, p.link.0),
             searched: p.link.0.lib_dirs.clone(),
             looked_for: p
                 .link
                 .0
                 .links
                 .iter()
-                .flat_map(|lib| library_files(p.kind, lib))
+                .flat_map(|lib| library_files(layout.target(), p.kind, lib))
                 .map(PathBuf::from)
                 .collect(),
             color: Vec::new(),
@@ -644,17 +646,20 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     Graph { steps }
 }
 
-/// The libraries of `links` found in `lib-dirs`: for each, the first of
-/// its [`library_files`] searching `lib-dirs` in order, and each directory
-/// for every name in order, as the linker searches them. A library found
-/// nowhere there is a system one, found through `LIB` (or GCC's own
-/// directories, which its version identifies).
-fn libraries(kind: CompilerKind, build: &BuildSettings) -> Vec<PathBuf> {
+/// The libraries of `links` found in `lib-dirs` for `target`: for each,
+/// the first of its [`library_files`] searching `lib-dirs` in order, and
+/// each directory for every name in order, as the linker searches them. A
+/// library found nowhere there is a system one: on Windows found through
+/// `LIB` (or GCC's own directories, which its version identifies), both
+/// in the command's identity; on Linux (`libm`, `libpthread`) not tracked
+/// yet, so a system library that changes relinks nothing
+/// (`docs/en/specs/build.md`, "Deciding what changed").
+fn libraries(target: Target, kind: CompilerKind, build: &BuildSettings) -> Vec<PathBuf> {
     build
         .links
         .iter()
         .filter_map(|lib| {
-            let names = library_files(kind, lib);
+            let names = library_files(target, kind, lib);
             build
                 .lib_dirs
                 .iter()
@@ -1207,7 +1212,11 @@ mod tests {
         build.links = vec!["foo".into(), "bar".into(), "kernel32".into()];
         build.lib_dirs = vec![first.clone(), second.clone()];
         assert_eq!(
-            libraries(CompilerKind::Msvc, &build),
+            libraries(
+                Target::native(HostOs::Windows).unwrap(),
+                CompilerKind::Msvc,
+                &build
+            ),
             [first.join("foo.lib"), second.join("bar.lib")]
         );
     }
@@ -1244,8 +1253,51 @@ mod tests {
         build.links = vec!["foo".into(), "bar".into()];
         build.lib_dirs = vec![first.clone(), second.clone()];
         assert_eq!(
-            libraries(CompilerKind::Gcc, &build),
+            libraries(
+                Target::native(HostOs::Windows).unwrap(),
+                CompilerKind::Gcc,
+                &build
+            ),
             [first.join("libfoo.a"), second.join("libbar.a")]
+        );
+    }
+
+    /// On Linux a link reads `lib<lib>.so` before `lib<lib>.a` in each
+    /// directory, and the first directory holding either, so a change to a
+    /// static library in `lib-dirs` relinks (`docs/en/specs/build.md`,
+    /// "Deciding what changed").
+    ///
+    /// Mutation: give Linux the Windows names (`<lib>.lib`), or try `.a`
+    /// before `.so`; this test fails.
+    #[test]
+    fn a_linux_link_reads_a_library_as_ld_searches() {
+        let root = tempfile::tempdir().unwrap();
+        let (first, second) = (root.path().join("one"), root.path().join("two"));
+        for dir in [&first, &second] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(first.join("libfoo.a"), "").unwrap();
+        std::fs::write(second.join("libfoo.so"), "").unwrap();
+        std::fs::write(second.join("libbar.a"), "").unwrap();
+        std::fs::write(second.join("libbar.so"), "").unwrap();
+        std::fs::write(second.join("baz.lib"), "").unwrap();
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let mut build = compile_settings(
+            None,
+            CompilerKind::Gcc,
+            Profile::Dev,
+            Lang::C,
+            linux,
+            Path::new(BUNDLED),
+            false,
+            Mode::Compile,
+        )
+        .build;
+        build.links = vec!["foo".into(), "bar".into(), "baz".into()];
+        build.lib_dirs = vec![first.clone(), second.clone()];
+        assert_eq!(
+            libraries(linux, CompilerKind::Gcc, &build),
+            [first.join("libfoo.a"), second.join("libbar.so")]
         );
     }
 
@@ -1315,7 +1367,7 @@ mod tests {
                         .map(|a| a.to_string_lossy().replace('\\', "/"))
                 })
                 .collect();
-            let relative = kind.needs_ascii_paths();
+            let relative = kind.needs_ascii_paths(Target::native(HostOs::Windows).unwrap());
             for (absolute, from_root) in [
                 (
                     "C:/p/target/debug/obj/app/src/main.c.obj",
@@ -1355,6 +1407,46 @@ mod tests {
             assert!(args.iter().any(|a| a.contains("D:/elsewhere")), "{kind:?}");
             assert!(g.steps.iter().all(|s| s.output.is_absolute()), "{kind:?}");
         }
+    }
+
+    /// GCC building for Linux is given every path as the records hold it,
+    /// as every other compiler is: its tools open any path, so nothing is
+    /// written from the root, neither a compile's object nor what a link
+    /// or an archive opens.
+    ///
+    /// Mutation: in `plan`, ask `needs_ascii_paths` of a Windows target
+    /// for the compiles or for the links; this test fails.
+    #[test]
+    fn gcc_building_for_linux_is_given_paths_as_they_are() {
+        let g = planned_for(
+            Target::native(HostOs::Linux).unwrap(),
+            CompilerKind::Gcc,
+            Mode::Compile,
+            Some(Library::Static("app")),
+        );
+        let mut steps = [false; 3];
+        for step in &g.steps {
+            let args = args(step);
+            let i = match step.kind {
+                StepKind::Compile { .. } => 0,
+                StepKind::Link { .. } => 1,
+                StepKind::Archive { .. } => 2,
+                _ => continue,
+            };
+            steps[i] = true;
+            assert!(
+                args.iter().any(|a| Path::new(a) == step.output),
+                "{:?} names its output as it is: {args:?}",
+                step.kind
+            );
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.replace('\\', "/").starts_with("target/")),
+                "{args:?}"
+            );
+        }
+        assert_eq!(steps, [true; 3], "a compile, a link and an archive");
     }
 
     /// GCC links a program with C++ in it with `g++`, one of C only with

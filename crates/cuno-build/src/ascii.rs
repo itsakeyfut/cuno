@@ -45,7 +45,7 @@ pub fn check(
     linking: Option<Linking<'_>>,
     env: &Env,
 ) -> Result<(), BuildError> {
-    if !kind.needs_ascii_paths() {
+    if !kind.needs_ascii_paths(layout.target()) {
         return Ok(());
     }
     let refuse = |what, path: &Path| BuildError::NotAscii {
@@ -80,17 +80,18 @@ pub fn check(
     Ok(())
 }
 
-// Written for Windows (its paths and code pages); runs on Linux once #612
-// rewrites it.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::sources::Source;
-    use cuno_core::{CunoError, ExitClass, NameCase};
+    use cuno_core::NameCase;
+    #[cfg(windows)]
+    use cuno_core::{CunoError, ExitClass};
     use cuno_manifest::Profile;
     use cuno_toolchain::flags::{Lang, Subsystem};
     use cuno_toolchain::{HostOs, Target};
 
+    #[cfg(windows)]
     fn layout(root: &str) -> Layout {
         Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new(root).join("target")),
@@ -108,6 +109,7 @@ mod tests {
         )
     }
 
+    #[cfg(windows)]
     fn bin(name: &str) -> Bin {
         Bin {
             name: name.to_owned(),
@@ -141,6 +143,9 @@ mod tests {
     /// temporary directory for a check or for a plain link the code page
     /// holds, let LTO or a path it cannot hold through, or refuse another
     /// compiler; this test fails.
+    // Written for Windows (its paths and code pages); runs on Linux once
+    // #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn what_cannot_be_written_in_ascii_is_refused() {
         let gcc = CompilerKind::Gcc;
@@ -289,6 +294,47 @@ mod tests {
                 )
                 .is_ok()
             );
+        }
+    }
+
+    /// GCC building for Linux opens any path, as every other compiler
+    /// does: a project, target directory, library directory, executable
+    /// and temporary directory none of which is ASCII are not refused,
+    /// with or without LTO. The build's target decides, not the compiler.
+    ///
+    /// Mutation: in `check`, ask `needs_ascii_paths` of a Windows target
+    /// instead of `layout.target()`; this test fails.
+    #[test]
+    fn gcc_building_for_linux_is_never_refused() {
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(Path::new("/日本語/p/target")),
+            Profile::Dev,
+            Path::new("/日本語/p"),
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+        );
+        let libs = [PathBuf::from("/ライブラリ")];
+        let bins = [Bin {
+            name: "漢字".to_owned(),
+            entry: Source {
+                path: PathBuf::from("/日本語/p/src/bin/漢字.c"),
+                lang: Lang::C,
+            },
+            subsystem: Subsystem::Console,
+        }];
+        for lto in [false, true] {
+            let result = check(
+                CompilerKind::Gcc,
+                &layout,
+                &cuno_manifest::OutputDir::for_tests(Path::new("/出力")),
+                Some(Linking {
+                    lib_dirs: &libs,
+                    lto,
+                    bins: &bins,
+                }),
+                &env(&[("TMP", "/tmp/山田")]),
+            );
+            assert_eq!(what(result), None, "lto={lto}");
         }
     }
 }

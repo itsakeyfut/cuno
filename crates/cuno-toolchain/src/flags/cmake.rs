@@ -7,7 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::compiler::CompilerKind;
-use crate::flags::{Runtime, TARGET};
+use crate::flags::Runtime;
+use crate::{Target, triple};
 
 /// A compiler as CMake is to use it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,7 +19,7 @@ pub struct CMakeCompiler {
     pub cxx: PathBuf,
     /// `CMAKE_<LANG>_COMPILER_TARGET`: the triple cuno's own compiles name,
     /// for a driver that takes one, so CMake does not build for the
-    /// driver's default.
+    /// driver's default; none where cuno names none (Linux).
     pub target: Option<&'static str>,
     /// `CMAKE_MSVC_RUNTIME_LIBRARY` for the package's runtime; it reaches
     /// the compilers of the MSVC ABI and is unused by GCC.
@@ -31,8 +32,14 @@ pub struct CMakeCompiler {
     pub link_flags: &'static str,
 }
 
-/// What CMake is told for `kind` at `program` and the package's `runtime`.
-pub fn cmake_compiler(kind: CompilerKind, program: &Path, runtime: Runtime) -> CMakeCompiler {
+/// What CMake is told for `kind` at `program` building for `target` with
+/// the package's `runtime`.
+pub fn cmake_compiler(
+    kind: CompilerKind,
+    program: &Path,
+    target: Target,
+    runtime: Runtime,
+) -> CMakeCompiler {
     let msvc_runtime = match runtime {
         Runtime::Dynamic => "MultiThreadedDLL",
         Runtime::Static => "MultiThreaded",
@@ -40,8 +47,8 @@ pub fn cmake_compiler(kind: CompilerKind, program: &Path, runtime: Runtime) -> C
     // A match, so a new compiler has to say how CMake drives it.
     let (cxx, target, link_flags) = match kind {
         CompilerKind::Msvc => (program.to_owned(), None, ""),
-        CompilerKind::ClangCl => (program.to_owned(), Some(TARGET), ""),
-        CompilerKind::Clang => (sibling(program, "clang++"), Some(TARGET), ""),
+        CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), ""),
+        CompilerKind::Clang => (sibling(program, "clang++"), triple(target, kind), ""),
         CompilerKind::Gcc => (kind.link_driver(program, true), None, "-static"),
     };
     CMakeCompiler {
@@ -76,23 +83,61 @@ mod tests {
     #[test]
     fn each_compiler_tells_cmake_what_cuno_compiles_with() {
         let at = |name: &str| Path::new("C:/T").join(name);
-        let msvc = cmake_compiler(CompilerKind::Msvc, &at("cl.exe"), Runtime::Dynamic);
+        let msvc = cmake_compiler(
+            CompilerKind::Msvc,
+            &at("cl.exe"),
+            windows(),
+            Runtime::Dynamic,
+        );
         assert_eq!(
             (msvc.cxx, msvc.target, msvc.link_flags),
             (at("cl.exe"), None, "")
         );
         assert_eq!(msvc.msvc_runtime, "MultiThreadedDLL");
-        let clang = cmake_compiler(CompilerKind::Clang, &at("clang.exe"), Runtime::Static);
+        let clang = cmake_compiler(
+            CompilerKind::Clang,
+            &at("clang.exe"),
+            windows(),
+            Runtime::Static,
+        );
         assert_eq!(clang.cxx, at("clang++.exe"));
         assert_eq!(clang.target, Some("x86_64-pc-windows-msvc"));
         assert_eq!(clang.msvc_runtime, "MultiThreaded");
-        let clang_cl = cmake_compiler(CompilerKind::ClangCl, &at("clang-cl.exe"), Runtime::Dynamic);
+        let clang_cl = cmake_compiler(
+            CompilerKind::ClangCl,
+            &at("clang-cl.exe"),
+            windows(),
+            Runtime::Dynamic,
+        );
         assert_eq!(
             (clang_cl.cxx, clang_cl.target),
             (at("clang-cl.exe"), Some("x86_64-pc-windows-msvc"))
         );
-        let gcc = cmake_compiler(CompilerKind::Gcc, &at("gcc.exe"), Runtime::Dynamic);
+        let gcc = cmake_compiler(
+            CompilerKind::Gcc,
+            &at("gcc.exe"),
+            windows(),
+            Runtime::Dynamic,
+        );
         assert_eq!((gcc.c, gcc.cxx), (at("gcc.exe"), at("g++.exe")));
         assert_eq!((gcc.target, gcc.link_flags), (None, "-static"));
+    }
+
+    fn windows() -> Target {
+        Target::native(crate::HostOs::Windows).unwrap()
+    }
+
+    /// On Linux CMake is told no target for either Clang, as cuno's own
+    /// compiles name none.
+    ///
+    /// Mutation: give a Linux clang or clang-cl `x86_64-pc-windows-msvc`;
+    /// this test fails.
+    #[test]
+    fn cmake_is_told_no_target_on_linux() {
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        for kind in CompilerKind::ALL {
+            let told = cmake_compiler(kind, Path::new("/usr/bin/cc"), linux, Runtime::Dynamic);
+            assert_eq!(told.target, None, "{kind:?}");
+        }
     }
 }

@@ -17,6 +17,8 @@ use cuno_toolchain::flags::{BuildSettings, CompileInput, Lang, Mode, ProfileSett
 pub struct CompileSettings {
     /// The compiler.
     pub kind: CompilerKind,
+    /// What it builds for.
+    pub target: Target,
     /// The source's language.
     pub lang: Lang,
     /// The standard for the source.
@@ -42,6 +44,7 @@ impl CompileSettings {
     pub fn input(&self) -> CompileInput<'_> {
         CompileInput {
             kind: self.kind,
+            target: self.target,
             lang: self.lang,
             standard: self.standard,
             build: &self.build,
@@ -172,6 +175,7 @@ pub fn compile_settings(
     }
     CompileSettings {
         kind,
+        target,
         lang,
         standard,
         build,

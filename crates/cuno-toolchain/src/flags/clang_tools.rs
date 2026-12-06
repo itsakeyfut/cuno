@@ -10,10 +10,10 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use super::Standard;
-use super::compile::{TARGET_SWITCH, std_flag};
-use crate::Version;
+use super::compile::{std_flag, target_switch};
 use crate::compiler::{CompilerKind, Family, Syntax};
 use crate::select::Selected;
+use crate::{Target, TargetOs, Version};
 
 /// What a Clang-based tool is told about the compiler a build ran with,
 /// besides its arguments.
@@ -21,31 +21,50 @@ use crate::select::Selected;
 pub struct ToolContext<'a> {
     /// The compiler.
     pub kind: CompilerKind,
+    /// What the build compiles for, which decides the target a tool is
+    /// told where the command does not name it.
+    pub target: Target,
     /// The resolved `INCLUDE`, in order (`Prepared::include_dirs`).
     pub include: &'a [PathBuf],
     /// The cl version of the MSVC toolset, whose `_MSC_VER` the build sees;
     /// `None` without a toolset, when no version is written.
     pub msvc: Option<&'a Version>,
-    /// GCC's version, whose `__GNUC__` the build sees, for GCC; `None`
-    /// otherwise.
+    /// GCC's version, whose `__GNUC__` the build sees, for GCC on Windows;
+    /// `None` otherwise ([`ToolContext::of`]).
     pub gnuc: Option<&'a Version>,
 }
 
 impl<'a> ToolContext<'a> {
-    /// What a tool is told about `selected`, whose environment gives
-    /// `include` (`Prepared::include_dirs`). Which versions the build sees,
-    /// and through which macro, are read from `selected` here, once for
-    /// every caller: a tool told the wrong one analyses other code than the
-    /// build compiles.
-    pub fn of(selected: &'a Selected, include: &'a [PathBuf]) -> ToolContext<'a> {
+    /// What a tool is told about `selected` building for `target`, whose
+    /// environment gives `include` (`Prepared::include_dirs`). Which
+    /// versions the build sees, and through which macro, are read from
+    /// `selected` here, once for every caller: a tool told the wrong one
+    /// analyses other code than the build compiles.
+    ///
+    /// On Windows a tool is told `include`: an MSVC toolset's headers are
+    /// in an environment the tool may not run in, and MinGW's are where a
+    /// tool reading for the MSVC ABI would not look. On Linux a `clang` or
+    /// `gcc` command is told none, and GCC's version is not written
+    /// (`docs/en/specs/build.md`, "Output"): the tool finds the system
+    /// headers as the Clang driver does, and the driver's own list, which
+    /// the build's records still get to see a header appear, would put its
+    /// builtin headers behind the tool's. Claiming GCC's version makes
+    /// clang read glibc's and libstdc++'s headers as GCC does, which it
+    /// cannot (`__malloc__` with arguments in `<stdio.h>`).
+    pub fn of(selected: &'a Selected, include: &'a [PathBuf], target: Target) -> ToolContext<'a> {
+        let (include, gnuc) = match (target.os(), selected.kind.family()) {
+            (TargetOs::Windows, Family::Gnu) => (include, Some(&selected.version)),
+            (TargetOs::Windows, Family::Msvc | Family::Llvm) | (TargetOs::Linux, Family::Msvc) => {
+                (include, None)
+            }
+            (TargetOs::Linux, Family::Llvm | Family::Gnu) => (&[][..], None),
+        };
         ToolContext {
             kind: selected.kind,
+            target,
             include,
             msvc: selected.msvc.as_ref().map(|toolset| &toolset.cl_version),
-            gnuc: match selected.kind.family() {
-                Family::Gnu => Some(&selected.version),
-                Family::Msvc | Family::Llvm => None,
-            },
+            gnuc,
         }
     }
 }
@@ -57,6 +76,7 @@ impl<'a> ToolContext<'a> {
 pub struct ToolCommand {
     args: Vec<OsString>,
     kind: CompilerKind,
+    target: Target,
 }
 
 impl ToolCommand {
@@ -71,7 +91,8 @@ impl ToolCommand {
     /// The arguments as given after `--`, where there is no program: a
     /// cl-style command is read as clang-cl's only with `--driver-mode=cl`,
     /// and cl's own flags name no target, so MSVC's gets the one it builds
-    /// for. An LLVM driver's flags already name it. The source is among
+    /// for, where there is one ([`triple`](crate::triple)). An LLVM
+    /// driver's flags already name it. The source is among
     /// them; a tool given its file before `--` is given it once only if the
     /// caller leaves it out here.
     pub fn after_double_dash(&self) -> Vec<OsString> {
@@ -81,7 +102,7 @@ impl ToolCommand {
             Syntax::Gnu => {}
         }
         match self.kind.family() {
-            Family::Msvc => out.push(TARGET_SWITCH.into()),
+            Family::Msvc => out.extend(target_switch(self.target, self.kind).map(OsString::from)),
             // GCC's is in the command itself (`for_clang_tools`).
             Family::Llvm | Family::Gnu => {}
         }
@@ -147,9 +168,15 @@ pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolComma
         CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::Gcc => {}
     }
     // A tool reading `gcc`'s command learns no target from its name, and
-    // reads MinGW's headers as the MSVC ABI's otherwise (build.md, "Output").
+    // on Windows reads MinGW's headers as the MSVC ABI's otherwise
+    // (build.md, "Output"). On Linux there is none to name: the tool's
+    // default is GCC's.
     match kind.family() {
-        Family::Gnu => include.insert(0, format!("--target={}", crate::select::GCC_TARGET).into()),
+        Family::Gnu => {
+            if let Some(switch) = target_switch(context.target, kind) {
+                include.insert(0, switch.into());
+            }
+        }
         Family::Msvc | Family::Llvm => {}
     }
     out.splice(0..0, include);
@@ -161,7 +188,11 @@ pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolComma
     if let Some(version) = context.gnuc {
         out.push(format!("-fgnuc-version={version}").into());
     }
-    ToolCommand { args: out, kind }
+    ToolCommand {
+        args: out,
+        kind,
+        target: context.target,
+    }
 }
 
 /// The directories of an `INCLUDE` value, in order. An empty entry (`a;;b`,
@@ -206,7 +237,7 @@ mod tests {
                     }),
                     source: Source::CommandLine,
                 };
-                let context = ToolContext::of(&selected, &[]);
+                let context = ToolContext::of(&selected, &[], windows());
                 let what = format!("{} with_toolset={with_toolset}", kind.name());
                 assert_eq!(context.kind, kind, "{what}");
                 assert_eq!(
@@ -221,6 +252,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn windows() -> Target {
+        Target::native(crate::HostOs::Windows).unwrap()
+    }
+
+    fn linux() -> Target {
+        Target::native(crate::HostOs::Linux).unwrap()
     }
 
     fn strings(args: &[OsString]) -> Vec<String> {
@@ -253,6 +292,7 @@ mod tests {
         let version = Version::find_in("19.52.37029").unwrap();
         let context = |kind, msvc| ToolContext {
             kind,
+            target: windows(),
             include: &include,
             msvc,
             gnuc: None,
@@ -302,6 +342,7 @@ mod tests {
         );
         let none = ToolContext {
             kind: CompilerKind::Clang,
+            target: windows(),
             include: &[],
             msvc: None,
             gnuc: None,
@@ -318,6 +359,7 @@ mod tests {
     fn a_cl_command_is_rewritten_as_clang_cl_reads_it() {
         let context = |kind| ToolContext {
             kind,
+            target: windows(),
             include: &[],
             msvc: None,
             gnuc: None,
@@ -353,7 +395,7 @@ mod tests {
         let expected: [(CompilerKind, &[&str]); 4] = [
             (
                 CompilerKind::Msvc,
-                &["--driver-mode=cl", TARGET_SWITCH, "-c"],
+                &["--driver-mode=cl", "--target=x86_64-pc-windows-msvc", "-c"],
             ),
             (CompilerKind::ClangCl, &["--driver-mode=cl", "-c"]),
             (CompilerKind::Clang, &["-c"]),
@@ -363,6 +405,7 @@ mod tests {
         for (kind, want) in expected {
             let context = ToolContext {
                 kind,
+                target: windows(),
                 include: &[],
                 msvc: None,
                 gnuc: None,
@@ -387,6 +430,7 @@ mod tests {
         let gcc = Version::find_in("16.2.0").unwrap();
         let context = |kind| ToolContext {
             kind,
+            target: windows(),
             include: &include,
             msvc: None,
             gnuc: (kind == CompilerKind::Gcc).then_some(&gcc),
@@ -417,16 +461,71 @@ mod tests {
         }
     }
 
+    /// On Linux a `gcc` or `clang` command is written as the build ran it,
+    /// and nothing more: no target, no include directories and no
+    /// `-nostdlibinc`, whatever the environment gave, and no
+    /// `-fgnuc-version`, so clang finds GCC's headers itself and reads them
+    /// as clang; cl gets no target after `--`. On Windows every compiler
+    /// tells its include directories, and GCC its version.
+    ///
+    /// Mutation: write the include list for a Linux GCC (or a Linux Clang),
+    /// write GCC's version or any target on Linux, or drop the include
+    /// directories on Windows; this test fails.
+    #[test]
+    fn a_linux_command_is_written_as_the_build_ran_it() {
+        use crate::select::Source;
+        let include = [
+            PathBuf::from("/usr/include/c++/13"),
+            PathBuf::from("/usr/include"),
+        ];
+        for kind in CompilerKind::ALL {
+            let selected = Selected {
+                kind,
+                executable: PathBuf::from("/usr/bin/cc"),
+                version: Version::find_in("13.3.0").unwrap(),
+                msvc: None,
+                source: Source::CommandLine,
+            };
+            let on_windows = ToolContext::of(&selected, &include, windows());
+            assert_eq!(on_windows.include, include, "{kind:?}");
+            assert_eq!(
+                on_windows.gnuc.is_some(),
+                kind == CompilerKind::Gcc,
+                "{kind:?}"
+            );
+            let context = ToolContext::of(&selected, &include, linux());
+            let command = for_clang_tools(context, &os(&["-c", "a.c"]));
+            match kind.syntax() {
+                Syntax::Gnu => {
+                    assert_eq!(strings(command.args()), ["-c", "a.c"], "{kind:?}");
+                    assert_eq!(
+                        strings(&command.after_double_dash()),
+                        ["-c", "a.c"],
+                        "{kind:?}"
+                    );
+                }
+                Syntax::Cl => {
+                    let after = strings(&command.after_double_dash());
+                    assert_eq!(after[0], "--driver-mode=cl", "{kind:?}");
+                    assert!(
+                        !after.iter().any(|a| a.starts_with("--target")),
+                        "{after:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// An `INCLUDE` value, joined with the host's separator, is read back
+    /// in order without its empty entries.
+    ///
     /// Mutation: keep an empty entry, or change the order; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #336 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn include_dirs_keep_the_order_and_drop_empty_entries() {
-        let value = OsString::from("C:\\a;;C:\\b;");
+        let value = std::env::join_paths(["inc_a", "", "inc_b", ""]).unwrap();
         assert_eq!(
             include_dirs(Some(&value)),
-            [PathBuf::from("C:\\a"), PathBuf::from("C:\\b")]
+            [PathBuf::from("inc_a"), PathBuf::from("inc_b")]
         );
         assert!(include_dirs(None).is_empty());
     }

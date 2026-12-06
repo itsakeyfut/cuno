@@ -5,15 +5,19 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::{BuildSettings, OptLevel, ProfileSettings, Subsystem, TARGET_SWITCH};
-use crate::Version;
+use super::compile::target_switch;
+use super::{BuildSettings, OptLevel, ProfileSettings, Subsystem};
 use crate::compiler::{CompilerKind, Family};
+use crate::{Target, TargetOs, Version};
 
 /// What one link of the build is made from.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkInput<'a> {
     /// The driver.
     pub kind: CompilerKind,
+    /// What it links for: the triple an LLVM driver is told, and the
+    /// runtime GCC links.
+    pub target: Target,
     /// Its version: GCC links `libstdc++exp` from 14 (`build.md`, "Settings
     /// and flags").
     pub version: Version,
@@ -55,39 +59,52 @@ pub enum Linked<'a> {
 }
 
 /// The files the linker may take `lib` from, for a `links` entry built
-/// with `kind`, in the order it tries them in each directory: `<lib>.lib`
-/// for the compilers that build for the MSVC ABI (the MSVC and clang-cl
-/// link commands name it, clang's `-l<lib>` is found as it by lld), and
-/// the seven names MinGW's `ld` tries for `-l<lib>` (as `-Wl,--verbose`
-/// lists its attempts). The
-/// build looks for them in `lib-dirs` to relink when one changes
+/// with `kind` for `target`, in the order it tries them in each directory.
+/// On Windows: `<lib>.lib` for the compilers that build for the MSVC ABI
+/// (the MSVC and clang-cl link commands name it, clang's `-l<lib>` is
+/// found as it by lld), and the seven names MinGW's `ld` tries for
+/// `-l<lib>` (as `-Wl,--verbose` lists its attempts). On Linux, the shared
+/// library before the static one, as `ld` and lld search for `-l<lib>`.
+/// The build looks for them in `lib-dirs` to relink when one changes
 /// (`docs/en/specs/build.md`, "Deciding what changed"), so a compiler
 /// naming libraries otherwise answers here.
-pub fn library_files(kind: CompilerKind, lib: &str) -> Vec<String> {
-    match kind {
-        CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang => {
-            vec![format!("{lib}.lib")]
-        }
-        CompilerKind::Gcc => vec![
-            format!("lib{lib}.dll.a"),
-            format!("{lib}.dll.a"),
-            format!("lib{lib}.a"),
-            format!("{lib}.lib"),
-            format!("lib{lib}.lib"),
-            format!("lib{lib}.dll"),
-            format!("{lib}.dll"),
-        ],
+pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<String> {
+    match target.os() {
+        TargetOs::Windows => match kind {
+            CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang => {
+                vec![format!("{lib}.lib")]
+            }
+            CompilerKind::Gcc => vec![
+                format!("lib{lib}.dll.a"),
+                format!("{lib}.dll.a"),
+                format!("lib{lib}.a"),
+                format!("{lib}.lib"),
+                format!("lib{lib}.lib"),
+                format!("lib{lib}.dll"),
+                format!("{lib}.dll"),
+            ],
+        },
+        TargetOs::Linux => vec![format!("lib{lib}.so"), format!("lib{lib}.a")],
     }
 }
 
-/// What makes GCC link its own runtime and `winpthread` statically, for
-/// either `runtime` (`docs/en/specs/build.md`, "Settings and flags"): their
-/// DLLs are not part of Windows. `-lstdc++` comes before `-lwinpthread`,
-/// which resolves what libstdc++ uses; `-Bdynamic` after them leaves the
+/// What GCC links besides the objects and `links` for `target`, for either
+/// `runtime` (`docs/en/specs/build.md`, "Settings and flags").
+///
+/// On Windows, its own runtime and `winpthread`, statically: their DLLs are
+/// not part of Windows. `-lstdc++` comes before `-lwinpthread`, which
+/// resolves what libstdc++ uses; `-Bdynamic` after them leaves the
 /// libraries the driver adds (UCRT's) as they are. From GCC 14, C++ also
 /// links `libstdc++exp`, where MinGW's libstdc++ keeps what `std::print`
 /// writes to a terminal with; before 14 there is no `<print>` to need it.
-fn gcc_runtime_args(cxx: bool, version: Version) -> Vec<&'static str> {
+///
+/// On Linux, nothing: the driver's defaults, its runtime being part of the
+/// system.
+fn gcc_runtime_args(target: Target, cxx: bool, version: Version) -> Vec<&'static str> {
+    match target.os() {
+        TargetOs::Windows => {}
+        TargetOs::Linux => return Vec::new(),
+    }
     let mut args = vec!["-static-libgcc"];
     if cxx {
         args.push("-static-libstdc++");
@@ -147,7 +164,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         CompilerKind::Clang => {
             // `-fms-runtime-lib` is left out: the objects already say which C
             // runtime they use, and the linker follows them.
-            push(&mut args, &[TARGET_SWITCH, "-fuse-ld=lld"]);
+            // On Linux, no target: the driver's default is the one cuno
+            // builds for (toolchain.md, "Linux (M8)").
+            args.extend(target_switch(input.target, input.kind).map(OsString::from));
+            push(&mut args, &["-fuse-ld=lld"]);
             if profile.debug_info {
                 push(&mut args, &["-g"]);
             }
@@ -230,7 +250,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 }
             }
             if gcc {
-                push(&mut args, &gcc_runtime_args(input.cxx, input.version));
+                push(
+                    &mut args,
+                    &gcc_runtime_args(input.target, input.cxx, input.version),
+                );
             } else if profile.lto {
                 args.push(format!("-Wl,/opt:lldlto={lto_level}").into());
             }
@@ -250,7 +273,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
     args.push("/link".into());
     for lib in &build.links {
         // The first name is the one cl and clang-cl are given.
-        args.push(library_files(input.kind, lib).remove(0).into());
+        args.push(
+            library_files(input.target, input.kind, lib)
+                .remove(0)
+                .into(),
+        );
     }
     for dir in &build.lib_dirs {
         let mut arg = OsString::from("/LIBPATH:");
@@ -345,8 +372,32 @@ mod tests {
                     "foo.dll",
                 ],
             };
-            assert_eq!(library_files(kind, "foo"), want, "{kind:?}");
+            assert_eq!(library_files(windows(), kind, "foo"), want, "{kind:?}");
         }
+    }
+
+    /// On Linux every compiler's linker tries the shared library before the
+    /// static one in each directory, as `ld` and lld search for `-l<lib>`.
+    ///
+    /// Mutation: make Linux `library_files` return `<lib>.lib` (or the
+    /// Windows names), or put `.a` before `.so`; this test fails.
+    #[test]
+    fn a_linux_library_is_its_so_then_its_a() {
+        for kind in CompilerKind::ALL {
+            assert_eq!(
+                library_files(linux(), kind, "foo"),
+                ["libfoo.so", "libfoo.a"],
+                "{kind:?}"
+            );
+        }
+    }
+
+    fn windows() -> Target {
+        Target::native(crate::HostOs::Windows).unwrap()
+    }
+
+    fn linux() -> Target {
+        Target::native(crate::HostOs::Linux).unwrap()
     }
     use crate::flags::Runtime;
 
@@ -410,10 +461,22 @@ mod tests {
         output: Linked<'_>,
         cxx: bool,
     ) -> Vec<String> {
+        args_targeting(windows(), kind, build, profile, output, cxx)
+    }
+
+    fn args_targeting(
+        target: Target,
+        kind: CompilerKind,
+        build: &BuildSettings,
+        profile: &ProfileSettings,
+        output: Linked<'_>,
+        cxx: bool,
+    ) -> Vec<String> {
         // A GCC from before libstdc++exp, so each case's expected arguments
         // need not say which GCC; the version's own test is below.
         let input = LinkInput {
             kind,
+            target,
             version: Version {
                 major: 13,
                 minor: 2,
@@ -570,7 +633,7 @@ mod tests {
                 CompilerKind::Clang,
                 &[
                     "-shared",
-                    TARGET_SWITCH,
+                    "--target=x86_64-pc-windows-msvc",
                     "-fuse-ld=lld",
                     "-g",
                     "a.obj",
@@ -847,7 +910,7 @@ mod tests {
             patch: 0,
         };
         assert_eq!(
-            gcc_runtime_args(true, v(14)),
+            gcc_runtime_args(windows(), true, v(14)),
             [
                 "-static-libgcc",
                 "-static-libstdc++",
@@ -858,7 +921,44 @@ mod tests {
                 "-Wl,-Bdynamic",
             ]
         );
-        assert!(!gcc_runtime_args(true, v(13)).contains(&"-lstdc++exp"));
-        assert!(!gcc_runtime_args(false, v(16)).contains(&"-lstdc++exp"));
+        assert!(!gcc_runtime_args(windows(), true, v(13)).contains(&"-lstdc++exp"));
+        assert!(!gcc_runtime_args(windows(), false, v(16)).contains(&"-lstdc++exp"));
+    }
+
+    /// On Linux, Clang's link names no target and GCC's links no MinGW
+    /// runtime (`winpthread`, the static libgcc and libstdc++): the drivers'
+    /// defaults are the target and the runtime (`docs/en/specs/build.md`,
+    /// "Settings and flags"). Windows names both, so their absence here is
+    /// the target's doing.
+    ///
+    /// Mutation: emit `--target=x86_64-pc-windows-msvc` for a Linux Clang
+    /// link, or any runtime argument (`-lwinpthread`, or
+    /// `vec!["-static-libstdc++"]` from `gcc_runtime_args`) for a Linux GCC
+    /// link; this test fails.
+    #[test]
+    fn a_linux_link_names_no_target_and_no_mingw_runtime() {
+        let exe = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: false,
+        };
+        let link = |target, kind, cxx| args_targeting(target, kind, &build(), &profile(), exe, cxx);
+        let clang = link(linux(), CompilerKind::Clang, true);
+        assert!(
+            !clang.iter().any(|a| a.starts_with("--target")),
+            "{clang:?}"
+        );
+        assert!(
+            link(windows(), CompilerKind::Clang, true)
+                .contains(&"--target=x86_64-pc-windows-msvc".to_owned())
+        );
+        for cxx in [false, true] {
+            let gcc = link(linux(), CompilerKind::Gcc, cxx);
+            assert_eq!(
+                gcc,
+                ["a.obj", "b.obj", "-o", "app.exe", "-mconsole"],
+                "cxx={cxx}"
+            );
+            assert!(link(windows(), CompilerKind::Gcc, cxx).contains(&"-lwinpthread".to_owned()));
+        }
     }
 }

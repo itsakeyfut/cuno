@@ -38,6 +38,7 @@
 - `PATH` から、C は `gcc` / `clang`、C++ は `g++` / `clang++` の名前で探す。`gcc-13` や `clang-18` のような版付きの名前は探さない。別の場所や版のものは `[toolchain.paths]` で指定する。
   - 理由: 版付きの名前をすべて探すと、どれを選ぶかの規則が増え、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。
 - ビルド対象はコンパイラの既定（ホストの `x86_64-unknown-linux-gnu`）で、cuno は `--target` を渡さない。MSVC のツールセットも Visual Studio も要らない。C++ の標準ライブラリはコンパイラの既定（GCC・Clang とも、ふつうは libstdc++）。
+- GCC は、`-dumpmachine` が x86_64 の Linux（glibc）を示すもの（`x86_64-` で始まり、`-linux-gnu` か `-linux` で終わるもの。Debian 系の `x86_64-linux-gnu`、GCC 自身の `x86_64-pc-linux-gnu`、Fedora 系の `x86_64-redhat-linux` など）だけを使う。ほかのもの（MinGW の `x86_64-w64-mingw32` など）は、Windows で UCRT でない GCC と同じく、理由を添えて候補から外す。
 - 自動選択の既定は GCC（下の「選択」）。
 - cuno が対応していない OS（今は Windows と Linux 以外）で、ビルドに関わるコマンド（`build`・`check`・`run`・`test`・`clean`・`lint`・`doctor`・依存のコマンド）を実行するとエラー（終了コード 3）。``error: cuno cannot build on <OS> yet`` と `help: cuno builds on Windows and Linux`（`<OS>` は Rust の名前、`macos` など）。`new`・`init`・`fmt`・`toolchain`・`self` は OS に関係しないので、そのまま動く。
 - Linux で `msvc` か `clang-cl` が選ばれたらエラー（終了コード 3）。``error: `<名前>` is not available on Linux`` と `help: use gcc or clang`。別のコンパイラで黙ってビルドしない。

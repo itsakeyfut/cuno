@@ -13,7 +13,7 @@ use crate::gcc::Gcc;
 use crate::llvm::{ExplicitPaths, LlvmTool, find_llvm_tools};
 use crate::msvc::{self, Registry, VsInstallation, WindowsSdk};
 use crate::select::{Found, Selected};
-use crate::{HostOs, Runner, ToolchainError};
+use crate::{HostOs, Runner, Target, TargetOs, ToolchainError};
 
 /// What detection found. Each part is a result of its own, so a caller that
 /// reports problems (`cuno doctor`) keeps going after one fails.
@@ -131,13 +131,18 @@ pub struct Prepared {
     pub ignored: Vec<&'static str>,
     /// What GCC builds with besides its command line, when GCC is used.
     pub gcc: Option<crate::gcc::Install>,
+    /// The directories a Clang building for Linux searches for `#include
+    /// <...>`, as it listed them; empty for any other compiler, whose
+    /// system headers are its toolset's or GCC's own.
+    pub driver_include: Vec<PathBuf>,
 }
 
 impl Prepared {
     /// The include directories the compiler searches for the system and
     /// standard headers: the resolved `INCLUDE`, in order, when the
     /// environment was prepared for an MSVC toolset; GCC's own, as it told
-    /// them, for GCC; else none, whatever the process's own `INCLUDE` says.
+    /// them, for GCC; a Linux Clang's own, as it told them; else none,
+    /// whatever the process's own `INCLUDE` says.
     /// The one place an MSVC environment's include path is read, so a
     /// compiler with no toolset never takes it as its include path
     /// (compile_commands.json, the build records, clang-tidy).
@@ -145,14 +150,17 @@ impl Prepared {
         match (&self.sdk, &self.gcc) {
             (Some(_), _) => crate::flags::include_dirs(self.env.get("INCLUDE")),
             (None, Some(gcc)) => gcc.include.clone(),
-            (None, None) => Vec::new(),
+            (None, None) => self.driver_include.clone(),
         }
     }
 
     /// What besides each compile's arguments identifies its command: the
     /// compiler's `version`, the variables of the environment that decide
-    /// which headers and libraries it reads, and for GCC the runtime files
-    /// it links into every program (`build.md`, "Deciding what changed").
+    /// which headers and libraries it reads, for GCC the runtime files it
+    /// links into every program, and for a Linux Clang the directories it
+    /// searches for system headers, which a newer libstdc++ changes with
+    /// neither Clang's version nor the arguments changing, as an updated
+    /// SDK changes `INCLUDE` (`build.md`, "Deciding what changed").
     pub fn identity(&self, version: &str) -> Vec<OsString> {
         let var = |name| self.env.get(name).unwrap_or_default().to_owned();
         let mut out = vec![
@@ -164,6 +172,7 @@ impl Prepared {
         if let Some(gcc) = &self.gcc {
             out.extend(gcc.runtime.iter().map(OsString::from));
         }
+        out.extend(self.driver_include.iter().map(OsString::from));
         out
     }
 }
@@ -188,15 +197,18 @@ fn ascii_temp(env: Env) -> Env {
     }
 }
 
-/// Resolves the environment for `selected`: with an MSVC toolset (every
-/// compiler on Windows but GCC), the Windows SDK is found and both are
-/// applied to `env` (`docs/en/specs/toolchain.md`, "Environment resolution
-/// on Windows"); GCC gets its own directory first on `PATH`, which its
-/// compiler proper loads DLLs from (`toolchain.md`, "MinGW (GCC)").
+/// Resolves the environment for `selected` building for `target`: with an
+/// MSVC toolset (every compiler on Windows but GCC), the Windows SDK is
+/// found and both are applied to `env` (`docs/en/specs/toolchain.md`,
+/// "Environment resolution on Windows"); GCC gets its own directory first
+/// on `PATH`, which its compiler proper loads DLLs from (`toolchain.md`,
+/// "MinGW (GCC)"); a Clang building for Linux is asked where its system
+/// headers are, so the build's records see them as it sees GCC's.
 pub fn prepare(
     selected: &Selected,
     env: &Env,
     host: HostOs,
+    target: Target,
     registry: &dyn Registry,
     run: &dyn Runner,
 ) -> Result<Prepared, ToolchainError> {
@@ -214,11 +226,29 @@ pub fn prepare(
             }
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => (clean, None),
         };
+        // On Windows a Clang's system headers are its toolset's `INCLUDE`;
+        // on Linux they are the driver's own, which only it can list.
+        let driver_include = match (target.os(), selected.kind) {
+            (TargetOs::Linux, CompilerKind::Clang) => {
+                driver_include(&selected.executable, selected.kind, host, &env, run)?
+            }
+            (
+                TargetOs::Windows,
+                CompilerKind::Msvc
+                | CompilerKind::Clang
+                | CompilerKind::ClangCl
+                | CompilerKind::Gcc,
+            )
+            | (TargetOs::Linux, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc) => {
+                Vec::new()
+            }
+        };
         return Ok(Prepared {
             env,
             sdk: None,
             ignored,
             gcc,
+            driver_include,
         });
     };
     let sdk = msvc::find_windows_sdk(env, registry)?;
@@ -227,7 +257,42 @@ pub fn prepare(
         sdk: Some(sdk),
         ignored,
         gcc: None,
+        driver_include: Vec::new(),
     })
+}
+
+/// The directories `driver` searches for `#include <...>`, in its order and
+/// with `..` resolved, as `<driver> -E -v -x c++ <empty input>` lists them
+/// on stderr: C++'s list holds C's, and its own headers before them. Run
+/// in `env` with its messages untranslated, in its own directory, as GCC is
+/// asked (`crate::gcc::install`).
+fn driver_include(
+    driver: &Path,
+    kind: CompilerKind,
+    host: HostOs,
+    env: &Env,
+    run: &dyn Runner,
+) -> Result<Vec<PathBuf>, ToolchainError> {
+    let env = env.with("LC_ALL", "C".into()).without(&["LANGUAGE"]);
+    let cwd = driver.parent().unwrap_or(Path::new("."));
+    // Asked only for a Linux target, which today is built only on a Linux
+    // host (`Target::native`), so the empty input is that host's.
+    let args = ["-E", "-v", "-x", "c++", "/dev/null"].map(std::ffi::OsStr::new);
+    let unreadable = |output: String| ToolchainError::DriverUnreadable {
+        compiler: kind.name(),
+        path: driver.to_owned(),
+        asked: "where its headers are",
+        output,
+        host,
+    };
+    let output = run
+        .run_in(driver, &args, &env, cwd)
+        .map_err(|e| unreadable(e.to_string()))?;
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.success {
+        return Err(unreadable(stderr));
+    }
+    crate::gcc::search_list(&stderr).ok_or_else(|| unreadable(stderr))
 }
 
 #[cfg(test)]
@@ -247,15 +312,10 @@ mod tests {
     ///
     /// Mutation: read `INCLUDE` whether or not a toolset was used, or lose
     /// the order; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #336 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn include_dirs_are_the_toolset_s_only() {
-        let env = Env::from_pairs(
-            [("INCLUDE".into(), "C:/msvc/include;;C:/sdk/ucrt".into())],
-            NameCase::Insensitive,
-        );
+        let include = std::env::join_paths(["/msvc/include", "", "/sdk/ucrt"]).unwrap();
+        let env = Env::from_pairs([("INCLUDE".into(), include)], NameCase::Insensitive);
         let with_toolset = Prepared {
             env: env.clone(),
             sdk: Some(WindowsSdk {
@@ -264,19 +324,18 @@ mod tests {
             }),
             ignored: Vec::new(),
             gcc: None,
+            driver_include: Vec::new(),
         };
         assert_eq!(
             with_toolset.include_dirs(),
-            [
-                PathBuf::from("C:/msvc/include"),
-                PathBuf::from("C:/sdk/ucrt")
-            ]
+            [PathBuf::from("/msvc/include"), PathBuf::from("/sdk/ucrt")]
         );
         let without = Prepared {
             env,
             sdk: None,
             ignored: Vec::new(),
             gcc: None,
+            driver_include: Vec::new(),
         };
         assert!(without.include_dirs().is_empty());
     }
@@ -294,6 +353,7 @@ mod tests {
             sdk: None,
             ignored: Vec::new(),
             gcc: None,
+            driver_include: Vec::new(),
         };
         let env = Env::from_pairs(
             [
@@ -312,6 +372,31 @@ mod tests {
             prepared(Env::default()).identity("1"),
             ["1", "", "", ""].map(OsStr::new)
         );
+    }
+
+    /// A Linux Clang's own header directories identify its commands: when
+    /// a newer libstdc++ moves them (`c++/13` to `c++/14`) with Clang's
+    /// version and the arguments unchanged, every object is rebuilt rather
+    /// than judged up to date.
+    ///
+    /// Mutation: leave `driver_include` out of `identity`; this test fails.
+    #[test]
+    fn a_linux_clang_s_header_directories_identify_commands() {
+        let prepared = |dirs: &[&str]| Prepared {
+            env: Env::default(),
+            sdk: None,
+            ignored: Vec::new(),
+            gcc: None,
+            driver_include: dirs.iter().map(PathBuf::from).collect(),
+        };
+        let gcc13 = prepared(&["/usr/include/c++/13", "/usr/include"]);
+        let gcc14 = prepared(&["/usr/include/c++/14", "/usr/include"]);
+        assert_ne!(gcc13.identity("18.1.3"), gcc14.identity("18.1.3"));
+        assert_eq!(gcc13.identity("18.1.3"), gcc13.identity("18.1.3"));
+    }
+
+    fn windows() -> Target {
+        Target::native(HostOs::Windows).unwrap()
     }
 
     /// A registry that names `dir` as the Windows Kits root.
@@ -381,6 +466,7 @@ mod tests {
             &selected(Some(toolset.clone())),
             &env(),
             HostOs::Windows,
+            windows(),
             &Kits(kits.clone()),
             &Nothing,
         )
@@ -403,6 +489,7 @@ mod tests {
             &selected(None),
             &env(),
             HostOs::Windows,
+            windows(),
             &Kits(kits),
             &Nothing,
         )
@@ -417,6 +504,7 @@ mod tests {
                 &selected(Some(toolset)),
                 &env(),
                 HostOs::Windows,
+                windows(),
                 &Kits(nowhere),
                 &Nothing
             ),
@@ -424,14 +512,253 @@ mod tests {
         ));
     }
 
+    /// What `clang -E -v -x c++ /dev/null` writes to stderr, as Ubuntu
+    /// 24.04's Clang 18 does.
+    const CLANG_18_VERBOSE: &str = r#"Ubuntu clang version 18.1.3 (1ubuntu1)
+Target: x86_64-pc-linux-gnu
+Thread model: posix
+InstalledDir: /usr/bin
+Found candidate GCC installation: /usr/bin/../lib/gcc/x86_64-linux-gnu/13
+Selected GCC installation: /usr/bin/../lib/gcc/x86_64-linux-gnu/13
+Candidate multilib: .;@m64
+Selected multilib: .;@m64
+ (in-process)
+ "/usr/lib/llvm-18/bin/clang" -cc1 -triple x86_64-pc-linux-gnu -E -disable-free -clear-ast-before-backend -main-file-name null -mrelocation-model pic -pic-level 2 -pic-is-pie -mframe-pointer=all -fmath-errno -ffp-contract=on -fno-rounding-math -mconstructor-aliases -funwind-tables=2 -target-cpu x86-64 -tune-cpu generic -debugger-tuning=gdb -fdebug-compilation-dir=/usr/bin -v -fcoverage-compilation-dir=/usr/bin -resource-dir /usr/lib/llvm-18/lib/clang/18 -internal-isystem /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13 -internal-isystem /usr/lib/llvm-18/lib/clang/18/include -internal-isystem /usr/local/include -internal-externc-isystem /usr/include/x86_64-linux-gnu -internal-externc-isystem /usr/include -fdeprecated-macro -ferror-limit 19 -fgnuc-version=4.2.1 -fcxx-exceptions -fexceptions -o - -x c++ /dev/null
+clang -cc1 version 18.1.3 based upon LLVM 18.1.3 default target x86_64-pc-linux-gnu
+ignoring nonexistent directory "/usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../x86_64-linux-gnu/include"
+ignoring nonexistent directory "/include"
+#include "..." search starts here:
+#include <...> search starts here:
+ /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13
+ /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/x86_64-linux-gnu/c++/13
+ /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/backward
+ /usr/lib/llvm-18/lib/clang/18/include
+ /usr/local/include
+ /usr/include/x86_64-linux-gnu
+ /usr/include
+End of search list.
+"#;
+
+    /// Answers `-E -v` as a Linux Clang would, and only when run in its own
+    /// directory with its messages untranslated; `fails` makes it exit with
+    /// an error, and `stderr` replaces what it writes.
+    struct LinuxClang {
+        fails: bool,
+        stderr: Option<&'static str>,
+        asked: std::cell::Cell<u32>,
+    }
+
+    impl LinuxClang {
+        fn answering() -> LinuxClang {
+            LinuxClang {
+                fails: false,
+                stderr: None,
+                asked: Default::default(),
+            }
+        }
+    }
+
+    impl Runner for LinuxClang {
+        fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+            panic!("Clang is asked in its own directory")
+        }
+
+        fn run_in(
+            &self,
+            program: &Path,
+            args: &[&OsStr],
+            env: &Env,
+            cwd: &Path,
+        ) -> std::io::Result<crate::Output> {
+            self.asked.set(self.asked.get() + 1);
+            assert_eq!(Some(cwd), program.parent());
+            assert_eq!(env.get("LC_ALL"), Some(OsStr::new("C")));
+            assert_eq!(env.get("LANGUAGE"), None);
+            assert_eq!(args, ["-E", "-v", "-x", "c++", "/dev/null"].map(OsStr::new));
+            let stderr = match (self.stderr, self.fails) {
+                (Some(stderr), _) => stderr,
+                (None, true) => "clang: error: no such file",
+                (None, false) => CLANG_18_VERBOSE,
+            };
+            Ok(crate::Output {
+                success: !self.fails,
+                stdout: b"# 1 \"/dev/null\"\n".to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            })
+        }
+    }
+
+    /// A Clang building for Linux is asked where its system headers are,
+    /// and they are its include directories, in its order with `..`
+    /// resolved, so the build's records see them; a Clang that cannot say
+    /// is an error naming it. On Windows nothing is asked.
+    ///
+    /// Mutation: leave the Linux arm with no include directories, ask a
+    /// Windows Clang, or take a failed answer as an empty list; this test
+    /// fails.
+    #[test]
+    fn a_linux_clang_lists_its_own_system_headers() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let clang = Selected {
+            kind: CompilerKind::Clang,
+            executable: "/usr/bin/clang".into(),
+            ..selected(None)
+        };
+        let run = LinuxClang::answering();
+        let prepared = prepare(
+            &clang,
+            &env(),
+            HostOs::Linux,
+            linux,
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap();
+        assert_eq!(
+            prepared.include_dirs(),
+            [
+                "/usr/include/c++/13",
+                "/usr/include/x86_64-linux-gnu/c++/13",
+                "/usr/include/c++/13/backward",
+                "/usr/lib/llvm-18/lib/clang/18/include",
+                "/usr/local/include",
+                "/usr/include/x86_64-linux-gnu",
+                "/usr/include",
+            ]
+            .map(PathBuf::from)
+        );
+        assert!(prepared.sdk.is_none() && prepared.gcc.is_none());
+
+        let broken = LinuxClang {
+            fails: true,
+            ..LinuxClang::answering()
+        };
+        let err = prepare(
+            &clang,
+            &env(),
+            HostOs::Linux,
+            linux,
+            &Kits(PathBuf::new()),
+            &broken,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, ToolchainError::DriverUnreadable { compiler: "clang", output, .. }
+                if output.contains("no such file")),
+            "{err:?}"
+        );
+
+        let on_windows = LinuxClang::answering();
+        let prepared = prepare(
+            &clang,
+            &env(),
+            HostOs::Windows,
+            windows(),
+            &Kits(PathBuf::new()),
+            &on_windows,
+        )
+        .unwrap();
+        assert!(prepared.include_dirs().is_empty());
+        assert_eq!(on_windows.asked.get(), 0);
+    }
+
+    fn linux_clang() -> Selected {
+        Selected {
+            kind: CompilerKind::Clang,
+            executable: "/usr/bin/clang".into(),
+            ..selected(None)
+        }
+    }
+
+    /// Clang is asked with its messages untranslated whatever the user's
+    /// locale: `LC_ALL=C`, and no `LANGUAGE`, which GNU gettext reads
+    /// before `LC_ALL` and would translate the list's markers.
+    ///
+    /// Mutation: drop `.without(&["LANGUAGE"])` from `driver_include`; this
+    /// test fails.
+    #[test]
+    fn clang_is_asked_without_the_user_s_language() {
+        let env = Env::from_pairs(
+            [
+                ("LANGUAGE".into(), "ja".into()),
+                ("LC_ALL".into(), "ja_JP.UTF-8".into()),
+            ],
+            NameCase::Sensitive,
+        );
+        let run = LinuxClang::answering();
+        prepare(
+            &linux_clang(),
+            &env,
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap();
+        assert_eq!(run.asked.get(), 1);
+    }
+
+    /// On Linux only `clang` is asked for its header list: cl and
+    /// clang-cl build for Windows only, and GCC is asked by
+    /// `crate::gcc::install` instead.
+    ///
+    /// Mutation: ask `Clang | ClangCl` (or any other kind) on Linux; this
+    /// test fails.
+    #[test]
+    fn only_clang_is_asked_for_its_headers_on_linux() {
+        for kind in [CompilerKind::Msvc, CompilerKind::ClangCl] {
+            let run = LinuxClang::answering();
+            let prepared = prepare(
+                &Selected {
+                    kind,
+                    ..linux_clang()
+                },
+                &env(),
+                HostOs::Linux,
+                Target::native(HostOs::Linux).unwrap(),
+                &Kits(PathBuf::new()),
+                &run,
+            )
+            .unwrap();
+            assert_eq!(run.asked.get(), 0, "{kind:?}");
+            assert!(prepared.driver_include.is_empty(), "{kind:?}");
+        }
+    }
+
+    /// A Clang that exits with success but writes no search list it can
+    /// be read from is an error naming it, not a Clang with no system
+    /// headers, whose records would then miss every one.
+    ///
+    /// Mutation: take an unreadable answer as an empty list; this test
+    /// fails.
+    #[test]
+    fn a_zero_exit_with_no_search_list_is_an_error() {
+        let run = LinuxClang {
+            stderr: Some("clang version 18.1.3\nTarget: x86_64-pc-linux-gnu\n"),
+            ..LinuxClang::answering()
+        };
+        let err = prepare(
+            &linux_clang(),
+            &env(),
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, ToolchainError::DriverUnreadable { compiler: "clang", output, .. }
+                if output.contains("Target: x86_64-pc-linux-gnu")),
+            "{err:?}"
+        );
+    }
+
     /// Answers as a GCC whose libraries are in `libs` would, and only when
     /// run in its own directory with its messages untranslated.
-    #[cfg(windows)]
     struct Answers {
         libs: PathBuf,
     }
 
-    #[cfg(windows)]
     impl Runner for Answers {
         fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
             panic!("GCC is asked in its own directory")
@@ -463,8 +790,10 @@ mod tests {
                 ),
                 "-print-search-dirs" => ok(
                     format!(
-                        "install: C:/m/\nlibraries: =C:/nowhere;{}\n",
-                        self.libs.display()
+                        "install: C:/m/\nlibraries: ={}\n",
+                        std::env::join_paths([Path::new("/nowhere"), &self.libs])
+                            .unwrap()
+                            .to_string_lossy()
                     ),
                     "",
                 ),
@@ -483,19 +812,16 @@ mod tests {
     /// another compiler's `PATH`, leave its include directories out, keep
     /// the `..`, or leave a runtime file (`libstdc++exp.a` among them) out
     /// of the identity; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #336 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn gcc_finds_its_own_dlls() {
         let path = |dirs: &[&str]| std::env::join_paths(dirs).unwrap();
         let env = Env::from_pairs(
-            [("PATH".into(), path(&["C:/Windows"]))],
+            [("PATH".into(), path(&["/Windows"]))],
             NameCase::Insensitive,
         );
         let gcc = Selected {
             kind: CompilerKind::Gcc,
-            executable: "C:/msys64/ucrt64/bin/gcc.exe".into(),
+            executable: "/msys64/ucrt64/bin/gcc.exe".into(),
             ..selected(None)
         };
         let libs = tempfile::tempdir().unwrap();
@@ -508,6 +834,7 @@ mod tests {
             &gcc,
             &env,
             HostOs::Windows,
+            windows(),
             &Kits("C:/nowhere".into()),
             &answers,
         )
@@ -532,7 +859,7 @@ mod tests {
 
         assert_eq!(
             prepared.env.get("PATH"),
-            Some(path(&["C:/msys64/ucrt64/bin", "C:/Windows"]).as_os_str())
+            Some(path(&["/msys64/ucrt64/bin", "/Windows"]).as_os_str())
         );
         assert!(prepared.sdk.is_none());
         for kind in [
@@ -548,6 +875,7 @@ mod tests {
                 &other,
                 &env,
                 HostOs::Windows,
+                windows(),
                 &Kits("C:/nowhere".into()),
                 &Nothing,
             )
@@ -688,6 +1016,7 @@ mod tests {
             &selected(None),
             &env,
             HostOs::Windows,
+            windows(),
             &Kits(PathBuf::new()),
             &Nothing,
         )

@@ -87,8 +87,9 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
     };
     let selected =
         select::select(&settings.compiler, found, &settings.constraints, host).expect("a compiler");
-    let prepared =
-        prepare::prepare(&selected, &env, host, &SystemRegistry, &runner).expect("its environment");
+    let target = Target::native(host).expect("a host cuno builds on");
+    let prepared = prepare::prepare(&selected, &env, host, target, &SystemRegistry, &runner)
+        .expect("its environment");
     let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-build/headers");
     let request = Request {
         package,
@@ -96,7 +97,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         profile: Profile::Dev,
         goal: Goal::Test,
         host,
-        target: Target::native(host).expect("a host cuno builds on"),
+        target,
         bundled: &bundled,
         jobs: 4,
         started: Instant::now(),
