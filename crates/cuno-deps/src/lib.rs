@@ -322,6 +322,9 @@ pub fn fetch_tools(
     Ok(())
 }
 
+mod license;
+pub use license::{LicenseWarning, LicenseWarningKind, license_warnings};
+
 /// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
 /// commit>`, `url <URL>` or `path <path>`, a fetched source followed by
 /// `:<path>` for a package inside it (`docs/en/specs/commands.md`,
@@ -1392,6 +1395,7 @@ impl Resolver<'_> {
         if let Some(lib) = &mut manifest.lib {
             lib.public_headers = vec![build.install_dir().join("include")];
         }
+        manifest.package.license = recipe.license.clone();
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
         resolved.recipe = Some(build);
@@ -1516,6 +1520,7 @@ impl Resolver<'_> {
         if let Some(lib) = &mut manifest.lib {
             lib.public_headers = vec![root.join(&system.include)];
         }
+        manifest.package.license = recipe.license.clone();
         // Linked from where it is installed; no DLL is copied, the one the
         // driver or the system placed is loaded.
         manifest.build.links = Some(recipe.links.clone());

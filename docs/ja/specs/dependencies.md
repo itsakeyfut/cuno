@@ -227,6 +227,15 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - `static`: 静的リンク。依存を実行ファイルに取り込む。既定値。
   - `dynamic`: 動的リンク。依存を DLL / 共有ライブラリとして実行時に読み込む。
 - **ライセンス**: cuno は依存のライセンスを表示する。LGPL（FFmpeg 等）のように、静的リンクで配布すると問題になりうる場合は警告する。
+  - ライセンスは SPDX の式で、cuno 形式のパッケージは `[package] license`、レシピは `license` に書く。書かれていなければ表示も警告もしない。
+  - 表示は `cuno tree` の各行の末尾（[commands.md](commands.md#cuno-tree)）。
+  - ビルド系コマンド（`build`・`run`・`check`・`test`・`lint`）は、ビルドする依存ごとに次の場合に警告する。ビルドは止めない。
+    - LGPL（`LGPL-` で始まる識別子）の依存を静的にリンクするとき（static のレシピと、`kind = "static"` の cuno 形式のパッケージ）。``warning: `<名前>` is under <ライセンス> and is linked statically; distributing the program carries obligations under that license`` と `help: check what <ライセンス> asks of a program that links it statically`。
+    - GPL か AGPL（`GPL-`・`AGPL-` で始まる識別子）の依存をリンクするとき（リンクの仕方によらない）。``warning: `<名前>` is under <ライセンス>, which extends to a program distributed with it`` と `help: check what <ライセンス> asks of a program that links it`。
+    - 式が `OR` で別のライセンスを選べるとき（選べるもののどれかが上のどちらにも当たらないとき）は警告しない。選べるものがすべて当たれば、`OR` の組み合わせ（`LGPL-2.1-only OR GPL-3.0-only` を静的にリンクするなど）でも警告する（選べるものがすべて GPL のときだけ GPL の警告、ほかは LGPL の警告）。`WITH` で例外の付いた識別子（`GPL-2.0-or-later WITH GCC-exception-3.1` など）と、例外を名前に含む SPDX の非推奨の識別子（`GPL-2.0-with-autoconf-exception`・`GPL-2.0-with-bison-exception`・`GPL-2.0-with-classpath-exception`・`GPL-2.0-with-font-exception`・`GPL-2.0-with-GCC-exception`・`GPL-3.0-with-autoconf-exception`・`GPL-3.0-with-GCC-exception`）は当たらない。識別子と演算子は大文字小文字を区別しない。
+    - SPDX の式として読めないもの（識別子に使えない文字を含む、括弧の対応が取れない、入れ子が 64 段を超える）は、そのことを警告する。``warning: cannot read the license of `<名前>` (<ライセンス>) as an SPDX expression`` と `help: check what it asks of a program yourself`。
+      - 理由: 書き損じた GPL を、黙って見逃さないため。
+    - 理由: 静的リンクした LGPL のライブラリは、利用者が差し替えられる形での配布が求められ、GPL はプログラム全体に及ぶ。どちらもビルドは成功し、配布する段になって初めて問題になる。ライセンスの書かれていない依存を警告すると、自作のパッケージのたびに警告が出る。
 
 ## 段階 2: レシピで既存ライブラリを使う
 
@@ -249,6 +258,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 利用者の `config.toml` の `[index] path` で、手元のディレクトリをインデックスとして使える（レシピを作って確かめるため）。
 - 版は、そのライブラリのファイルにある版のうち、依存グラフの中でそのライブラリに付いたすべての条件を満たす最も新しいもの。`Cuno.lock` の記録がすべてを満たしていれば、それを使う。すべてを満たす版がなければエラー（終了コード 3）で、条件を付けた依存を示す。
   ``error: `<名前>` is needed as <条件> by <依存>, as <条件> by <依存>, and no version in the recipe index meets them all`` と `help: change one of these requirements`
+- レシピは `license` に、ライブラリのライセンスを SPDX の式で書ける（上の「リンク方式」）。
 - レシピは、`name` がファイルの名前と同じで、`links`（リンクするライブラリ）を 1 つ以上挙げ、同じ版を 2 度書かない。`options`（CMake の設定）には、`CMAKE_` か `CUNO_` で始まるものを書けない（大文字小文字を問わない）。ただし `CMAKE_POLICY_VERSION_MINIMUM` は書ける。そうでないレシピはエラー（終了コード 3）。
   - 理由: `CMAKE_` の設定はコンパイラ・フラグ・構成・インストール先を変えられ、cuno が渡したもの（下の「ビルド」）を上書きすると、パッケージと違う設定でビルドされても気づけない。`CMAKE_POLICY_VERSION_MINIMUM` は、古い CMake を求めるライブラリを CMake 4 でビルドするために要る。同じ版が 2 つあると、ビルドのたびに選ばれるものが変わりうる。
 - エラー（どれも終了コード 3）:
@@ -349,6 +359,19 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - グラフの中で、同じライブラリをインストール済みで使う依存と、レシピからビルドする依存があればエラー（終了コード 3）。``error: two different `<名前>` are needed: <依存> needs the installed one, <依存> needs it built from its recipe``（順は先に見つけたものから）と `help: write system = true in both, or in neither`。
   - 理由: ライブラリは 1 つ（上の「バージョン」）。どちらかに黙って揃えると、先に見つけた依存によって結果が変わる。
 - インストール済みのものは、それを使うすべての依存の `version` の条件を満たさなければならない。満たさない依存があれば、その依存の位置で、上の ``error: the installed `<名前>` at <パス> is <版>, which does not meet <条件>``。
+
+## vendor（依存をリポジトリに置く）
+
+- `cuno vendor` は、取得する依存のソースをプロジェクトの `vendor/` に写し、プロジェクトの `.cuno/config.toml` に `[vendor] dir = "vendor"` を書く（[commands.md](commands.md#cuno-vendor)）。`vendor/` と `Cuno.lock` をコミットすれば、ほかのマシンでも依存を取得せずにビルドできる。
+- 写すもの: `git`・`url` の cuno 形式のパッケージと、レシピからビルドするライブラリのソース。`vendor/<名前>-<版>/` に置く。`path` の依存とインストール済みのもの（`system = true`）は写さない。CMake と Ninja は写さない（それぞれのマシンの cuno home に置く。`cuno fetch` で取得できる）。
+  - 理由: リポジトリを小さく保ち、OS に依らない形にする。ツールはマシンごとに一度取得すれば足りる。
+- `[vendor] dir` が設定されていれば、依存を取得せず、`Cuno.lock` が記録する版を `vendor/<名前>-<版>/` から使う。`Cuno.lock` はそのまま使う（`vendor/` の中身とは照らし合わせない）。
+  - そこにない依存はエラー（終了コード 3）。``error: `<名前>` v<版> is not in vendor/`` と `help: run cuno vendor to copy it`。
+  - `Cuno.lock` を変えることになる操作（依存を足した、版の条件を変えた）は、`cuno vendor` をもう一度実行するまでエラー。
+- `vendor/` の中のソースは書き換えてよく、ビルドは書き換えたソースを使う（変更はビルドが追う）。レシピのライブラリは、`vendor/` のソースからビルドするとき、ビルドのキーにその場所を含める（cuno home の、取得したソースのビルドを使わない）。
+  - 理由: vendor したコードに手を入れるのはよくあることで、それを拒むと、`path` の依存に書き換えることを強いる。
+- `cuno vendor` をもう一度実行すると、`Cuno.lock` のとおりに写し直す。書き換えられた依存があれば、何も上書きせずにエラー（終了コード 3）。``error: vendor/<名前>-<版> has changes cuno vendor would overwrite`` と `help: move the changes elsewhere, or remove vendor/<名前>-<版>`。使われなくなった依存のディレクトリは消す（書き換えられていれば同じくエラー）。
+  - 書き換えは、取得し直したソースとファイルごとに比べて見つける。
 
 ## バイナリキャッシュ
 

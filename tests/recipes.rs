@@ -1359,7 +1359,24 @@ fn a_feature_turns_on_the_recipe_s_settings_for_it() {
     assert_eq!(on.code, Some(0), "{}", on.stderr);
     assert_eq!(on.stdout.trim(), "7");
     assert!(
-        tree(&p).contains("mini v1.0.0 (index) [big]"),
+        tree(&p).contains("mini v1.0.0 (index) [big]\n"),
+        "{}",
+        tree(&p)
+    );
+    // The recipe's license follows its features (`dependencies.md`,
+    // "Linking").
+    let file = p.path().join("idx/mi/mini.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace(
+            "build-system = \"cmake\"\n",
+            "build-system = \"cmake\"\nlicense = \"Zlib\"\n",
+        ),
+    )
+    .unwrap();
+    assert!(
+        tree(&p).contains("mini v1.0.0 (index) [big] Zlib\n"),
         "{}",
         tree(&p)
     );
@@ -1502,7 +1519,7 @@ fn an_installed_library_is_used_where_its_recipe_says() {
     std::fs::create_dir_all(&idx).unwrap();
     std::fs::write(
         idx.join("fake.toml"),
-        "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"kernel32\"]\n\n\
+        "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlicense = \"MIT\"\nlinks = [\"kernel32\"]\n\n\
          [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
     )
     .unwrap();
@@ -1598,7 +1615,7 @@ fn an_installed_library_is_used_where_its_recipe_says() {
     );
     let tree = run(&p, &["tree"], Some(&first));
     assert!(
-        tree.stdout.contains("fake v1.2.3 (system)"),
+        tree.stdout.contains("fake v1.2.3 (system) MIT"),
         "{}",
         tree.stdout
     );

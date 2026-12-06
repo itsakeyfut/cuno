@@ -424,9 +424,9 @@ const HIDDEN: [char; 29] = [
 
 /// `text`, one line of cuno's own that may hold a value cuno did not write,
 /// with every control character but a tab, newlines included, and every one
-/// of [`HIDDEN`], written as `\xNN` below U+0080 and `\u{NN}` above
+/// of the characters that hide text (`HIDDEN`), written as `\xNN` below U+0080 and `\u{NN}` above
 /// (`docs/en/specs/commands.md`, "Format").
-fn escaped_text(text: &str) -> Cow<'_, str> {
+pub fn escaped_text(text: &str) -> Cow<'_, str> {
     escaped_str(text, false, false)
 }
 

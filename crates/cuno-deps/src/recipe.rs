@@ -21,6 +21,9 @@ pub struct Recipe {
     pub links: Vec<String>,
     /// The CMake cache variables every version is built with.
     pub options: BTreeMap<String, String>,
+    /// The library's license, an SPDX expression, when the recipe gives
+    /// one (`docs/en/specs/dependencies.md`, "Linking").
+    pub license: Option<String>,
     /// How the installed library is found, for `system = true`
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
@@ -69,6 +72,7 @@ struct RawRecipe {
     #[serde(default)]
     features: BTreeMap<String, BTreeMap<String, String>>,
     system: Option<RawSystem>,
+    license: Option<String>,
     #[serde(default)]
     version: Vec<RawVersion>,
 }
@@ -257,6 +261,7 @@ fn parse(text: &str) -> Result<Recipe, String> {
         kind,
         links: raw.links,
         options: raw.options,
+        license: raw.license,
         system,
         features: raw.features,
         versions,

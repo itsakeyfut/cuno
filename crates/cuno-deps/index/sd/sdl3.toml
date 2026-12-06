@@ -1,6 +1,7 @@
 name = "sdl3"
 kind = "shared"
 build-system = "cmake"
+license = "Zlib"
 links = ["SDL3"]
 
 [options]

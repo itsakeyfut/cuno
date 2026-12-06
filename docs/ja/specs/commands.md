@@ -581,6 +581,7 @@ Continue? [y/N] y
 ### `cuno tree`
 
 - 依存グラフを、ルートから字下げして表示する（標準出力）。子は名前の順。同じパッケージが 2 回目に出るときは `(*)` を付けて、その先を省く。取得元は `git <URL>#<コミットの先頭 12 桁>`、`url <URL>`、`path <パス>`。取得元の中にあるパッケージは、その後に `:<取得元の中のパス>` を続ける（同じリポジトリの 2 つのパッケージを見分けるため）。
+- ライセンスが書かれていれば、行の末尾にその SPDX の式を示す（[dependencies.md](dependencies.md#リンク方式)）。
 - 取得や `Cuno.lock` の表示（状態の行）は標準エラーに出す。
   ```
   app v0.1.0
@@ -588,6 +589,13 @@ Continue? [y/N] y
   └── mylib v1.0.0 (url https://example.com/mylib-1.0.zip)
       └── fmt v1.2.0 (*)
   ```
+
+### `cuno vendor`
+
+- 依存を取得し、ソースを `vendor/` に写し、`.cuno/config.toml` に `[vendor] dir = "vendor"` を書く（なければ作る。ほかの行とコメントは残す）。何を写し、どう使うかは [dependencies.md](dependencies.md#vendor依存をリポジトリに置く)。
+- 写すたびに `   Vendoring <名前> v<版> (<取得元>)` を表示する。写すものがなければ何も表示しない。
+- `Cuno.lock` がなければ書く。`--offline` と `--locked` はビルドと同じ。
+- 終了コードは、成功で 0、書き換えられた依存があるなど、写せなければ 3。
 
 ### `cuno fetch`
 
