@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob d789ee8a23cd7d102a47c6eff8de503a09d83064 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob a1d3def520b5e9ec2b05c7eb1629bf8409a861d6 -->
 
 # Dependency Management
 
@@ -216,7 +216,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - When the same static dependency is used both by a shared dependency and by what depends on that shared dependency, the library is taken into both the DLL and the executable, and its state, such as global variables, exists twice. To have one, make that library shared.
   - These files are made by steps of the same build, so when they change the dependent is linked again (not through a path that goes untracked, as in #430).
 - When compiling or linking a dependency fails, the error names the dependency, as in ``could not compile `<dependency>` ``.
-- A shared dependency's DLL is placed in the same profile directory of the output directory as the root's, so it sits next to the executable. `cuno test` adds this directory to the front of `PATH` when it runs a test executable (test executables are in another directory).
+- A shared dependency's DLL is placed in the same profile directory of the output directory as the root's, so it sits next to the executable. When `cuno test` runs a test executable, on Windows it adds this directory to the front of `PATH` (test executables are in another directory). On Linux it adds nothing: the `.so` is in the same directory, and test executables look there through their rpath ([build.md](build.md#linking)).
 - `compile_commands.json`, `cuno lint` and `cuno doctor` use the same dependency include paths and definitions as the build. Dependency sources are not acted on by `cuno fmt` / `cuno lint` (they are not the package's code).
 
 ## Linking

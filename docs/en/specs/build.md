@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob e4cb8b8e10aca47d7915450ed625da3d16c3a00f -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 52dc79370e5ae5f6ae3776438763dcff2cba442c -->
 
 # Build
 
@@ -97,7 +97,8 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | A C file of a test build (a value per file; [testing.md](testing.md#common-rules)) | `/DCUNO_TEST_UNIT=<value>` (just before the source) | — | — | — |
 | Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, for each dependency, the generated-files directory of a dependency whose rules ran and that dependency's public header directories ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
 | The public header directories of a library from the recipe index (as system headers, after the include paths above; with `exceptions` or `rtti` set to `false`, among the include paths above instead; [dependencies.md](dependencies.md#building-together-with-dependencies)) | `/external:I<dir>` (with `/external:W0` once when there is any) | `/external:I<dir>` (likewise) | `-isystem<dir>` | `-isystem<dir>` |
-| `runtime` `dynamic` / `static` | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
+| `runtime` `dynamic` / `static` (Windows only; see below) | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
+| The sources of a `[lib] kind = "shared"` package (Linux only; [project-layout.md](project-layout.md#libraries)) | — | — | `-fPIC -fvisibility=hidden` | `-fPIC -fvisibility=hidden` |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
 | `opt-level` `0` / `1` / `2` / `3` / `"s"` | `/Od` / `/O2` / `/O2` / `/O2` / `/O1` | Same as MSVC | `-O0` / `-O1` / `-O2` / `-O3` / `-Os` | `-O0` / `-O1` / `-O2` / `-O3` / `-Os` |
@@ -106,20 +107,28 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `lto = true` | `/GL` | `-flto` | `-flto` | `-flto -ffat-lto-objects` |
 | `[build.<compiler>] flags` | After the flags made from settings, as given | After the flags made from settings, as given | After the flags made from settings, as given | After the flags made from settings, as given |
 
+- On Linux, no compiler gets the `runtime` row's arguments. `runtime = "static"` is the same as `dynamic` and changes nothing on Linux.
+  - Rationale: `-fms-runtime-lib` chooses MSVC's C runtime, which means nothing to Clang on Linux. Given it, Clang warns `argument unused during compilation`, and with `warnings-as-errors` every compile fails (checked with Clang 18 on Ubuntu 24.04). Linux's C runtime (glibc) and GCC's runtime are part of the system, so, as in GCC's row for linking, the driver's defaults are kept.
+- The sources of a `[lib] kind = "shared"` package (the body, the entry files and the tests; the body is also used for the executables and tests) are compiled on Linux with `-fPIC -fvisibility=hidden`. `-fPIC` is needed by objects that go into a `.so`; `-fvisibility=hidden` makes only what `<NAME>_API` marks public ([project-layout.md](project-layout.md#libraries)). They come right after the `runtime` row.
+
 ### Building a library
 
 A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the following from the objects of its package body. `header-only` makes nothing.
 
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| Tool that makes `static` | `lib.exe` in the same directory as cl (`/NOLOGO /OUT:<file>`) | `llvm-lib` in the same directory as clang-cl (`/OUT:<file>`) | `llvm-lib` in the same directory as clang (`/OUT:<file>`) | `ar` in the same directory as GCC (`rcs <file>`) |
-| `static` file | `<name>.lib` | `<name>.lib` | `<name>.lib` | `lib<name>.a` |
+| Tool that makes `static` | `lib.exe` in the same directory as cl (`/NOLOGO /OUT:<file>`) | `llvm-lib` in the same directory as clang-cl (`/OUT:<file>`) | `llvm-lib` in the same directory as clang (`/OUT:<file>`; on Linux, `ar` in the same directory as clang (`rcs <file>`)) | `ar` in the same directory as GCC (`rcs <file>`) |
+| `static` file | `<name>.lib` | `<name>.lib` | `<name>.lib` (on Linux, `lib<name>.a`) | `lib<name>.a` |
 | `shared` link | `/LD`, `/Fe:<dll>` and `/link /IMPLIB:<import>` to the same driver as for linking (with `debug-info`, also `/PDB:<pdb>`) | `/LD`, `/Fe:<dll>` and `/link /IMPLIB:<import>` to the same driver as for linking (with `debug-info`, also `/PDB:<pdb>`) | `-shared`, `-o <dll>`, `-Xlinker /implib:<import>` (with `debug-info`, also `-Xlinker /pdb:<pdb>`) | `-shared`, `-o <dll>`, `-Xlinker --out-implib -Xlinker <import>` |
 | `shared` files | `<name>.dll`, the import library `<name>.lib`, and `<name>.pdb` | `<name>.dll`, the import library `<name>.lib`, and `<name>.pdb` | `<name>.dll`, the import library `<name>.lib`, and `<name>.pdb` | `<name>.dll` and the import library `lib<name>.dll.a` |
 | `<NAME>_API` (exported from `shared`) | `/D<NAME>_API=__declspec(dllexport)` | `/D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` | `-D<NAME>_API=__declspec(dllexport)` |
 | `<NAME>_API` (`static`, `header-only`) | `/D<NAME>_API=` | `/D<NAME>_API=` | `-D<NAME>_API=` | `-D<NAME>_API=` |
 
+- On Linux, `shared` is linked by both clang and GCC with `-shared`, `-o <so>`, `-Wl,-soname,lib<name>.so` and `-Wl,-rpath,$ORIGIN` (where the `subsystem` row of "Linking" below would go). There is no import library and no PDB. `<NAME>_API` is `-D<NAME>_API=__attribute__((visibility("default")))` both for exporting and for importing (`static` and `header-only` are empty, as on Windows).
+  - Rationale (`-soname`): a dependent links the `.so` by its path (there is no import library). Without a SONAME, GNU `ld` writes that path (`target/debug/libm.so`) into the executable's `DT_NEEDED`, and the loader then reads it from the current directory and ignores `$ORIGIN`. The program starts from the project root (where `cuno run` and `cuno test` start it), and elsewhere fails to start or loads an old `.so` found at that path. With a SONAME, `DT_NEEDED` is the bare `libm.so`, and `$ORIGIN` finds it (checked with GCC 13 on Ubuntu 24.04).
+  - Rationale (`-rpath` on the `.so`): when a `.so` uses another `.so`, the loader looks for it with the RUNPATH of the `.so` that uses it (an executable's RUNPATH applies only to what the executable itself uses directly). Shared dependencies all sit in the same directory, so `$ORIGIN` finds them.
 - Rationale: `clang` builds with the same ABI as MSVC (`--target=x86_64-pc-windows-msvc`), so its libraries take MSVC's format too. `llvm-lib` ships with LLVM, so no other tool is required.
+  - On Linux, `clang` makes GCC's format (`lib<name>.a`), so it uses `ar`, as GCC does. Linux's LLVM may install `llvm-ar` only under a versioned name (`llvm-ar-18`), while `ar` is part of binutils, in the same directory as clang (`/usr/bin`). `ar` indexes LTO objects through LLVM's linker plugin (which Clang's LTO link needs too) (checked with Clang 18 on Ubuntu 24.04).
 - Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). Neither `subsystem` nor the import-library row of "Linking" below is used.
 - The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file, and a `shared` library's import library, are removed first. A `shared` library is made again when either the DLL or the import library is missing.
   - Rationale: `ar` adds to a file that already exists, so the objects of a removed source would stay in the library. cl makes no import library for a DLL that exports nothing, so a previous one left there would be taken for this DLL's.
@@ -135,25 +144,28 @@ A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the f
 
 ### Linking
 
-Linking goes through the compiler driver (so that each driver adds the C runtime and other libraries itself). GCC's driver is `g++` for a package with C++ sources or a package that links a static dependency holding C++ objects (and the `runtime` row is then the C++ one too), and `gcc` for any other, C-only package (only `g++` adds the C++ standard library).
+Linking goes through the compiler driver (so that each driver adds the C runtime and other libraries itself). GCC's driver is `g++` for a package with C++ sources or a package that links a static dependency holding C++ objects (and the `runtime` row is then the C++ one too), and `gcc` for any other, C-only package (only `g++` adds the C++ standard library). Linux clang likewise links C++ with the `clang++` in the same directory as clang (its name with `clang` read `clang++`: `clang++-18` for `clang-18`). Windows clang stays `clang`, since the objects name MSVC's standard library themselves.
 
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
 | Always | `/nologo` | `/nologo` | `--target=x86_64-pc-windows-msvc` | — |
-| Linker | `link.exe` (arguments after `/link`) | `-fuse-ld=lld`, `lld-link` (arguments after `/link`) | `-fuse-ld=lld` | GCC's `ld` (not specified) |
+| Linker | `link.exe` (arguments after `/link`) | `-fuse-ld=lld`, `lld-link` (arguments after `/link`) | `-fuse-ld=lld` (not specified on Linux) | GCC's `ld` (not specified) |
 | Output | `/Fe:<exe>` | `/Fe:<exe>` | `-o <exe>` | `-o <exe>` |
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
-| `subsystem = "console"` | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:CONSOLE` | `-Wl,/subsystem:console` | `-mconsole` |
-| The import library of a `kind = "shared"` package's executable (right after the `subsystem` arguments) | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | None (`ld` makes one only when asked) |
-| `subsystem = "windows"` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
+| `subsystem = "console"` (Windows only) | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:CONSOLE` | `-Wl,/subsystem:console` | `-mconsole` |
+| The import library of a `kind = "shared"` package's executable (right after the `subsystem` arguments; Windows only) | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | None (`ld` makes one only when asked) |
+| `subsystem = "windows"` (Windows only) | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | None (given when compiling) | None (given when compiling) | None (given when compiling) | Both: for C, `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`; for C++, `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic` (from GCC 14, `-lstdc++exp` before `-lstdc++`) |
 | `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |
-| `lto = true` | `/LTCG` | `-flto`, `/opt:lldlto=<n>` | `-flto -Wl,/opt:lldlto=<n>` | `-flto=auto` |
+| `lto = true` | `/LTCG` | `-flto`, `/opt:lldlto=<n>` | `-flto -Wl,/opt:lldlto=<n>` (on Linux, `-flto -O<n>`) | `-flto=auto` |
 | `link-flags` | Last after `/link`, as given | Last after `/link`, as given | Last, each as `-Xlinker <flag>` | Last, each as `-Xlinker <flag>` |
 
 - `<n>` is `opt-level` (`0` / `1` / `2` / `3`; `"s"` is `2`).
 - `--target=x86_64-pc-windows-msvc` is added on Windows only, as for compiling. Linux GCC gets none of the `runtime` row's arguments (GCC's runtime is part of the system, so the driver's defaults are kept).
+- On Linux, the arguments of the Windows-only rows (`subsystem`, the import library, `-fuse-ld=lld`, `/opt:lldlto`) are not given. `subsystem` means nothing on Linux and does nothing with either value. Instead, an executable gets `-Wl,-rpath,$ORIGIN` and a test executable `-Wl,-rpath,$ORIGIN/../../..`, as one argument, where the `subsystem` row would go (no shell is involved, so `$ORIGIN` reaches `ld` as written). Both name the profile's directory (where a `shared` `.so` is placed; [Output](#output)).
+  - Rationale (test executables): test executables are in `test/<package name>/bin/`, not beside the `.so`. Naming the same directory relative to `$ORIGIN` lets `cuno test` start the tests without adding an environment variable, and a test started outside cuno loads the same `.so`.
+- With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimisation level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).
 
 ### Rationale
 
@@ -164,7 +176,7 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 - `c++23` and `c23` name their standard on every compiler. "Latest" (`/std:c++latest`, or `/std:clatest` used for C++) is not used: on cl 19.52 and clang-cl 22, `/std:c++latest` is already the C++26 working draft (`__cplusplus` is `202400`), so the same `Cuno.toml` would get a different standard than with clang, and different programs would build.
   - cl only warns about a `/std` it does not know and compiles with the old standard. So whether the standard is accepted is decided from cl's version, and it is an error when that is too old ([toolchain.md](toolchain.md)). `/std:c++23` needs cl 19.52 or later, the oldest version checked (no official document says which version accepts it; this is lowered if an older one is confirmed), and `/std:clatest` (the latest C, which includes C23) needs Visual Studio 2022 17.7 (cl 19.37) or later.
   - clang-cl ignores `/std:c++23` and `/std:c23`, so clang's switch is passed through `/clang:`. C23 is written `c2x`, which Clang 17 also accepts (`c23` is from Clang 18).
-- `-fms-runtime-lib`: without it, the GNU-style `clang` uses the static C runtime, which contradicts the `runtime = "dynamic"` default. It matters only when compiling (the objects record which C runtime they use, and the linker follows them), so it is not passed when linking.
+- `-fms-runtime-lib` (Windows): without it, the GNU-style `clang` uses the static C runtime, which contradicts the `runtime = "dynamic"` default. It matters only when compiling (the objects record which C runtime they use, and the linker follows them), so it is not passed when linking.
 - `/SUBSYSTEM:CONSOLE`: without it, the linker silently links a program that has `WinMain` and no `main` as a GUI program, with no console. Stated, the missing `main` is a link error.
 - `-Xlinker`: `-Wl,` splits its value at commas, which breaks linker flags that contain one, such as `/OPT:REF,ICF`.
 - `/opt:lldlto=<n>`: with LTO, optimisation runs again at link time, and lld uses level `2` whatever `opt-level` says unless told.
@@ -172,7 +184,7 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 - `_HAS_EXCEPTIONS=0`: when exceptions are disabled, the standard library uses its non-throwing implementation whatever the compiler.
 - `/we4530`, `/we4541`, `-Werror=rtti`: with exceptions or RTTI disabled, clang makes `try` / `throw` and `typeid` / `dynamic_cast` errors, but cl and clang-cl only warn and build a program whose destructors do not run or that crashes at run time. These stop the build on every compiler. cl still cannot detect a `throw` without a `try`, with any flag.
 - `pedantic` asks for strict conformance, so clang and clang-cl point out `__uuidof`, which the Windows SDK's `IID_PPV_ARGS` and the like use, as an extension (an error together with `warnings-as-errors`); cl does not. On cl, `/std:c++20` and later and the C standards already include `/permissive-`, so `pedantic` differs little from `all` there.
-- `-fuse-ld=lld`: without it, clang-cl uses `link.exe` and refuses LTO.
+- `-fuse-ld=lld`: without it, clang-cl uses `link.exe` and refuses LTO. It is not given on Linux: lld is not always installed (Ubuntu 24.04's `clang` package does not include it), and the system's `ld` links. `/opt:lldlto` is lld-link's syntax, which GNU `ld` reads as the name of an input file, failing the link.
 - `debug-info` does not use `/Zi`, because PDB writes conflict in parallel builds and it cannot be cached by sccache. `clang -g` emits CodeView and links as with `/DEBUG`.
 - `opt-level = 1` is `/O2` on MSVC, which has no equivalent level.
 - The debug C runtime (`/MDd`) is not the default, because mixing it with prebuilt dependencies causes link errors (the same policy as Rust).
@@ -285,9 +297,9 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 ## Output
 
 - **File names on Linux**: objects are `.o` (with `.d` for the header dependency files), executables and test executables have no extension, `static` is `lib<name>.a` (`ar rcs`) and `shared` is `lib<name>.so`. There is no import library.
-  - A `shared` package's `.so` is placed beside the executables, like a DLL on Windows. Executables and test executables are linked with `-Wl,-rpath,$ORIGIN`, so they look for the `.so` beside themselves. A recipe's `.so` is also copied beside the executables.
+  - A `shared` package's `.so` is placed beside the executables, like a DLL on Windows. Executables are linked with `-Wl,-rpath,$ORIGIN`, so they look for the `.so` beside themselves. Test executables look in the same directory by a path relative to their own place (`-Wl,-rpath,$ORIGIN/../../..`; [Linking](#linking)). A recipe's `.so` is also copied beside the executables (the `*.so` and `*.so.*` in the recipe's `install/lib/`).
     - Rationale: they start outside cuno (run by hand, in a debugger, or with the whole `target/` copied elsewhere) without setting `LD_LIBRARY_PATH`. It is the same placement as on Windows, so the rules that decide where outputs go do not differ by OS.
-  - The sources of a `shared` package are compiled with `-fPIC` (the body is also used for the executables and tests, so the same objects are linked into them too).
+  - The sources of a `shared` package are compiled with `-fPIC -fvisibility=hidden` (the body is also used for the executables and tests, so the same objects are linked into them too; [Compiling](#compiling)).
 
 - **compile_commands.json is always generated** (for clang-tidy and editor completion).
   - It is placed **at the project root** (`<project>/compile_commands.json`). `cuno new` adds it to `.gitignore`.
