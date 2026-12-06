@@ -458,7 +458,7 @@ mod tests {
         );
         let found = find_llvm_tools(
             &env(r, &["onpath/v18"]),
-            HostOs::Other,
+            HostOs::Linux,
             &ExplicitPaths::default(),
             &[vs(r, "VS")],
             &ByDir,

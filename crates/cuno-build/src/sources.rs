@@ -1129,7 +1129,7 @@ path = \"main.cpp\"
             &root,
             &m,
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            HostOs::Other,
+            HostOs::Linux,
         )
         .unwrap();
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
@@ -1415,7 +1415,7 @@ path = \"tools/b.cpp\"
             &root,
             &m,
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            HostOs::Other,
+            HostOs::Linux,
         )
         .unwrap();
         assert_eq!(names(&s), ["app", "APP"]);
@@ -1873,7 +1873,7 @@ path = \"src/main.cpp\"
         );
         assert!(refused("app", &["tests/Foo.c", "tests/foo.cpp"], HostOs::Windows).is_some());
         assert_eq!(
-            refused("app", &["tests/Foo.c", "tests/foo.cpp"], HostOs::Other),
+            refused("app", &["tests/Foo.c", "tests/foo.cpp"], HostOs::Linux),
             None
         );
     }
@@ -2155,7 +2155,7 @@ path = \"src/sub/deep/main.cpp\"
             &root,
             &m,
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            HostOs::Other,
+            HostOs::Linux,
         )
         .unwrap_err();
         assert_eq!(

@@ -74,7 +74,7 @@ impl Detected {
 pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runner) -> Detected {
     let installs = match host {
         HostOs::Windows => msvc::find_installations(env, run),
-        HostOs::Other => Ok(Vec::new()),
+        HostOs::Linux | HostOs::Other(_) => Ok(Vec::new()),
     };
     let found = installs.as_deref().unwrap_or(&[]);
     // Without what clang reads options from, which would change what its
@@ -586,7 +586,7 @@ mod tests {
     /// Mutation: look for Visual Studio on every host; this test fails.
     #[test]
     fn other_hosts_look_for_no_visual_studio() {
-        let detected = detect(&env(), HostOs::Other, &ExplicitPaths::default(), &Nothing);
+        let detected = detect(&env(), HostOs::Linux, &ExplicitPaths::default(), &Nothing);
         assert!(
             matches!(detected.installs, Ok(ref v) if v.is_empty()),
             "{detected:?}"

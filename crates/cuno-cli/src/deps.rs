@@ -12,7 +12,7 @@ use cuno_manifest::{
     ConfigError, DependencyKey, DependencySource, GitReference, MANIFEST, ResolvedPackage,
     Settings, WrittenDependency,
 };
-use cuno_toolchain::HostOs;
+use cuno_toolchain::{HostOs, Target};
 
 use crate::Fetching;
 use crate::build::{boxed, in_project};
@@ -75,6 +75,7 @@ fn resolve(
     prefetched: &[(String, LockedSource)],
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<Resolved, ConfigError> {
@@ -85,6 +86,7 @@ fn resolve(
         prefetched,
         env,
         host,
+        target,
         cwd,
         |options| cuno_deps::resolve(package, options, shell),
     )
@@ -100,6 +102,7 @@ pub(crate) fn with_resolve_options<T>(
     prefetched: &[(String, LockedSource)],
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     body: impl FnOnce(&ResolveOptions<'_>) -> T,
 ) -> T {
@@ -110,7 +113,7 @@ pub(crate) fn with_resolve_options<T>(
     let recipes_dir = settings.target_dir.as_path().join("recipes");
     let options = ResolveOptions {
         case: host.name_case(),
-        os: cuno_build::target_os(host),
+        os: cuno_manifest::Os::from(target.os()),
         cwd,
         home: &settings.home,
         env,
@@ -226,6 +229,7 @@ pub(crate) fn add(
     settings: Result<Settings, ConfigError>,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -337,7 +341,7 @@ pub(crate) fn add(
             if added.version.is_some() {
                 return Err(Box::new(AddUsage::NameWithVersion));
             }
-            return add_from_index(&name, offline, &settings, env, host, cwd, shell);
+            return add_from_index(&name, offline, &settings, env, host, target, cwd, shell);
         }
     };
     if let Some(version) = added.version {
@@ -358,6 +362,7 @@ pub(crate) fn add(
         &[],
         env,
         host,
+        target,
         cwd,
         |options| cuno_deps::identify(&source, package.root(), options, shell),
     )
@@ -385,6 +390,7 @@ pub(crate) fn add(
         &prefetched,
         env,
         host,
+        target,
         cwd,
         shell,
     )
@@ -413,12 +419,15 @@ pub(crate) fn add(
 /// given, then resolved and locked as any added dependency is; nothing is
 /// written unless all of it succeeds (`docs/en/specs/commands.md`,
 /// "`cuno add`").
+// The host and the target travel apart (`cuno_toolchain::Target`).
+#[allow(clippy::too_many_arguments)]
 fn add_from_index(
     given: &str,
     offline: bool,
     settings: &Settings,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -461,6 +470,7 @@ fn add_from_index(
         &[],
         env,
         host,
+        target,
         cwd,
         |options| cuno_deps::index_version(name, requirement.as_ref(), options),
     )
@@ -484,6 +494,7 @@ fn add_from_index(
         &[],
         env,
         host,
+        target,
         cwd,
         shell,
     )
@@ -506,12 +517,15 @@ fn add_from_index(
 
 /// `cuno remove`: removes `names` from `[dependencies]` and resolves; any
 /// name not there removes none.
+// The host and the target travel apart (`cuno_toolchain::Target`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn remove(
     names: &[String],
     offline: bool,
     settings: Result<Settings, ConfigError>,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -545,6 +559,7 @@ pub(crate) fn remove(
         &[],
         env,
         host,
+        target,
         cwd,
         shell,
     )
@@ -565,6 +580,7 @@ pub(crate) fn update(
     settings: Result<Settings, ConfigError>,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -597,6 +613,7 @@ pub(crate) fn update(
         &[],
         env,
         host,
+        target,
         cwd,
         shell,
     )
@@ -612,6 +629,7 @@ pub(crate) fn fetch(
     settings: Result<Settings, ConfigError>,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -625,6 +643,7 @@ pub(crate) fn fetch(
         &[],
         env,
         host,
+        target,
         cwd,
         shell,
     )
@@ -638,6 +657,7 @@ pub(crate) fn fetch(
         &[],
         env,
         host,
+        target,
         cwd,
         |options| cuno_deps::fetch_tools(&resolved.root, options, shell),
     )
@@ -654,6 +674,7 @@ pub(crate) fn vendor(
     settings: Result<Settings, ConfigError>,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -673,6 +694,7 @@ pub(crate) fn vendor(
         &[],
         env,
         host,
+        target,
         cwd,
         shell,
     )
@@ -686,6 +708,7 @@ pub(crate) fn vendor(
         &[],
         env,
         host,
+        target,
         cwd,
         |options| cuno_deps::vendor(&resolved.lock, options, &dir, shell),
     )
@@ -750,6 +773,7 @@ pub(crate) fn tree(
     settings: Result<Settings, ConfigError>,
     env: &Env,
     host: HostOs,
+    target: Target,
     cwd: &Path,
     out: &mut dyn Write,
     shell: &mut Shell,
@@ -764,6 +788,7 @@ pub(crate) fn tree(
         &[],
         env,
         host,
+        target,
         cwd,
         shell,
     )

@@ -1,0 +1,109 @@
+//! The system a build makes programs for, received as a value as the host
+//! is, so that each system's output is tested on any machine
+//! (`docs/en/specs/architecture.md`, "Dependencies between crates"). The
+//! host decides how tools are found and names compared; the target decides
+//! what the build writes.
+
+use crate::{HostOs, ToolchainError};
+
+/// An operating system cuno builds programs for. Every fact about the
+/// files a build writes is a `match` on it, so a new system cannot be
+/// added without answering each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetOs {
+    /// Windows, with the MSVC ABI or MinGW's.
+    Windows,
+    /// Linux (`docs/en/specs/toolchain.md`, "Linux (M8)").
+    Linux,
+}
+
+/// What a build makes programs for.
+///
+/// A build takes it beside the host, as an argument of its own, though
+/// today one follows from the other ([`Target::native`]): the host decides
+/// how tools are found and names compared, the target what is written, and
+/// the two diverge once a build can be asked for another target (#620).
+/// That is why functions that take both may carry more arguments than
+/// clippy likes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    os: TargetOs,
+}
+
+impl Target {
+    /// The target of a build on `host` for itself, since cuno does not
+    /// cross-compile yet. A host cuno cannot build on yet is an error that
+    /// names it.
+    pub fn native(host: HostOs) -> Result<Target, ToolchainError> {
+        let os = match host {
+            HostOs::Windows => TargetOs::Windows,
+            HostOs::Linux => TargetOs::Linux,
+            HostOs::Other(os) => return Err(ToolchainError::UnsupportedHost { os }),
+        };
+        Ok(Target { os })
+    }
+
+    /// The operating system it makes programs for.
+    pub fn os(self) -> TargetOs {
+        self.os
+    }
+
+    /// `name` as an executable or test executable file name
+    /// (`docs/en/specs/build.md`, "Output").
+    pub fn executable(self, name: &str) -> String {
+        match self.os {
+            TargetOs::Windows => format!("{name}.exe"),
+            TargetOs::Linux => name.to_owned(),
+        }
+    }
+
+    /// What an object file's name ends with, after its source's whole name
+    /// (`docs/en/specs/build.md`, "Output"). Every compiler cuno uses on
+    /// Windows writes `.obj`, MinGW's GCC included.
+    pub fn object_suffix(self) -> &'static str {
+        match self.os {
+            TargetOs::Windows => ".obj",
+            TargetOs::Linux => ".o",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows builds for Windows and Linux for Linux; any other system is
+    /// an error naming it.
+    ///
+    /// Mutation: map Linux to Windows, or give another system a target;
+    /// this test fails.
+    #[test]
+    fn a_host_builds_for_itself() {
+        assert_eq!(
+            Target::native(HostOs::Windows).unwrap().os(),
+            TargetOs::Windows
+        );
+        assert_eq!(Target::native(HostOs::Linux).unwrap().os(), TargetOs::Linux);
+        let err = Target::native(HostOs::Other("macos")).unwrap_err();
+        assert!(err.to_string().contains("macos"), "{err}");
+    }
+
+    /// Executables end in `.exe` on Windows and have no suffix on Linux;
+    /// objects end in `.obj` and `.o`.
+    ///
+    /// Mutation: give Linux `.exe` or `.obj`, or Windows `.o`; this test
+    /// fails.
+    #[test]
+    fn output_names_follow_the_target() {
+        let windows = Target {
+            os: TargetOs::Windows,
+        };
+        let linux = Target {
+            os: TargetOs::Linux,
+        };
+        assert_eq!(windows.executable("app"), "app.exe");
+        assert_eq!(linux.executable("app"), "app");
+        assert_eq!(windows.object_suffix(), ".obj");
+        assert_eq!(linux.object_suffix(), ".o");
+    }
+}

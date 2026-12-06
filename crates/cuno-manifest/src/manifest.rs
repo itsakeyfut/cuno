@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cuno_core::CunoError;
+use cuno_toolchain::TargetOs;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Lang, OptLevel, Runtime, Standard, Subsystem, Warnings};
 use cuno_toolchain::select::{Constraints, VersionReq};
@@ -529,6 +530,18 @@ impl CompilerName {
             CompilerName::ClangCl => Some(CompilerKind::ClangCl),
             CompilerName::Gcc => Some(CompilerKind::Gcc),
             CompilerName::Safec => None,
+        }
+    }
+}
+
+/// The `<OS>` of `[platform.<OS>.build]` a build for each target reads:
+/// the one place a target is mapped to the names `Cuno.toml` is read with
+/// (which also include systems cuno cannot build for yet).
+impl From<TargetOs> for Os {
+    fn from(os: TargetOs) -> Os {
+        match os {
+            TargetOs::Windows => Os::Windows,
+            TargetOs::Linux => Os::Linux,
         }
     }
 }
@@ -2349,6 +2362,16 @@ mod tests {
             );
         }
         assert_eq!(CompilerName::Safec.kind(), None);
+    }
+
+    /// Each target reads its own `[platform.<OS>.build]`.
+    ///
+    /// Mutation: swap or change any arm of `From<TargetOs> for Os`; this
+    /// test fails.
+    #[test]
+    fn each_target_reads_its_own_platform_table() {
+        assert_eq!(Os::from(TargetOs::Windows), Os::Windows);
+        assert_eq!(Os::from(TargetOs::Linux), Os::Linux);
     }
 
     /// `[toolchain.version]` reaches the constraint of every compiler cuno

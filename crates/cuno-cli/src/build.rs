@@ -14,7 +14,7 @@ use cuno_build::{bundled, toolchain};
 use cuno_core::{CunoError, Env, ExitClass, Shell};
 use cuno_manifest::{ConfigError, Profile, Settings};
 use cuno_toolchain::msvc::SystemRegistry;
-use cuno_toolchain::{HostOs, SystemRunner};
+use cuno_toolchain::{HostOs, SystemRunner, Target};
 
 /// The options of `cuno build` (`commands.md`, "Available for build commands
 /// (`build` / `run` / `check` / `test`)").
@@ -92,6 +92,7 @@ pub fn build(
     env: &Env,
     cwd: &Path,
     host: HostOs,
+    build_target: Target,
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -105,6 +106,7 @@ pub fn build(
         crate::Tools::Fetch,
         env,
         host,
+        build_target,
         cwd,
         shell,
     )
@@ -131,6 +133,7 @@ pub fn build(
         profile,
         env,
         host,
+        build_target,
         temp,
         &runner,
         &SystemRegistry,
@@ -164,6 +167,7 @@ pub fn build(
         profile,
         goal: pipeline_goal,
         host,
+        target: build_target,
         bundled: &bundled,
         jobs,
         started,
@@ -190,7 +194,13 @@ pub fn build(
         // Beside the test build's own output, so `cuno clean` removes
         // whatever an interrupted run leaves; each run makes a directory of
         // its own there (`build.md`, "Output directory").
-        let layout = cuno_build::layout::Layout::new(&settings.target_dir, profile, root, host);
+        let layout = cuno_build::layout::Layout::new(
+            &settings.target_dir,
+            profile,
+            root,
+            host,
+            build_target,
+        );
         let scratch = layout.for_tests().test_dir();
         // The DLLs of shared dependencies sit beside the program's
         // executables, not the tests'; the tests find them on `PATH`

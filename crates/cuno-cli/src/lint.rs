@@ -13,7 +13,7 @@ use cuno_manifest::{ConfigError, Profile, Settings};
 use cuno_toolchain::llvm::Tool;
 use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::select;
-use cuno_toolchain::{HostOs, SystemRunner};
+use cuno_toolchain::{HostOs, SystemRunner, Target};
 use cuno_tools::targets::{self, Targets, relative};
 use cuno_tools::tidy::{self, ClangTidy};
 
@@ -33,6 +33,7 @@ pub fn lint(
     env: &Env,
     cwd: &Path,
     host: HostOs,
+    target: Target,
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
@@ -64,6 +65,7 @@ pub fn lint(
         Profile::Dev,
         env,
         host,
+        target,
         temp,
         &runner,
         &SystemRegistry,
@@ -76,16 +78,23 @@ pub fn lint(
     let compiler = Toolchain::new(&selected, &prepared);
     // Written before the rules run, so a rule that fails leaves editors the
     // file all the same (`docs/en/specs/build.md`, "Output").
-    let described =
-        pipeline::write_compile_commands(package, &settings.target_dir, host, &compiler, &bundled)
-            .map_err(boxed)?
-            .map_err(|e| boxed(CompdbError(e.to_string())))?;
+    let described = pipeline::write_compile_commands(
+        package,
+        &settings.target_dir,
+        host,
+        target,
+        &compiler,
+        &bundled,
+    )
+    .map_err(boxed)?
+    .map_err(|e| boxed(CompdbError(e.to_string())))?;
     // What the package's rules make, before anything is analysed: a source
     // may include it (`docs/en/specs/build.md`, "Custom rules").
     pipeline::run_rules(
         package,
         &settings.target_dir,
         host,
+        target,
         &compiler,
         settings.jobs.get() as usize,
         &cuno_build::exec::SystemSpawner,
@@ -97,7 +106,7 @@ pub fn lint(
     // source is analysed (toolchain.md, "Minimum compiler versions").
     let clang_tidy = select::select_tool(Tool::ClangTidy, &llvm, host).map_err(boxed)?;
     if let Some(tidy_compile) =
-        toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, host, &bundled)
+        toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, target, &bundled)
     {
         toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, "lint", &runner)?;
     }

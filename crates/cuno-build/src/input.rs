@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
-use cuno_toolchain::HostOs;
+use cuno_toolchain::Target;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{BuildSettings, CompileInput, Lang, Mode, ProfileSettings, Standard};
 
@@ -65,7 +65,7 @@ pub fn editor_settings(
     package: Option<&ResolvedPackage>,
     kind: CompilerKind,
     lang: Lang,
-    host: HostOs,
+    target: Target,
     bundled: &Path,
 ) -> CompileSettings {
     compile_settings(
@@ -73,7 +73,7 @@ pub fn editor_settings(
         kind,
         Profile::Dev,
         lang,
-        host,
+        target,
         bundled,
         true,
         Mode::Compile,
@@ -82,7 +82,7 @@ pub fn editor_settings(
 
 /// The settings for compiling a `lang` source of the project at `root` with
 /// `manifest` (or, with no project, the defaults) with `kind` in `profile`,
-/// for a host `host` building for itself: `[build]`, `[platform.<os>.build]`,
+/// for `target`: `[build]`, `[platform.<os>.build]`,
 /// `[build.<compiler>]` and the profile, layered as `manifest.md` says;
 /// `lang`'s own standard, its key as written or its default
 /// (`project-layout.md`, "Target files"); `src/`, a library's
@@ -96,7 +96,7 @@ pub fn compile_settings(
     kind: CompilerKind,
     profile: Profile,
     lang: Lang,
-    host: HostOs,
+    target: Target,
     bundled: &Path,
     test: bool,
     mode: Mode,
@@ -111,7 +111,8 @@ pub fn compile_settings(
         }
     };
     let standard = manifest.package.standard(lang);
-    let mut build = manifest.build_settings(target_os(host), CompilerName::from(kind), profile);
+    let mut build =
+        manifest.build_settings(Os::from(target.os()), CompilerName::from(kind), profile);
     // Only a project's own `[lib]`: outside a project the defaults have
     // none. After the user's own defines, which may not name it (the
     // manifest refuses that).
@@ -188,17 +189,6 @@ pub fn compile_settings(
     }
 }
 
-/// The OS a build for `host` targets, which picks `[platform.<os>.build]`:
-/// the host's own, since cross-compiling is not supported yet.
-pub fn target_os(host: HostOs) -> Os {
-    match host {
-        HostOs::Windows => Os::Windows,
-        // The only other host cuno builds on before Linux and macOS are
-        // told apart (M8).
-        HostOs::Other => Os::Linux,
-    }
-}
-
 /// The manifest of a project with nothing written: what a command run
 /// outside a project builds with.
 fn default_manifest() -> Manifest {
@@ -214,6 +204,7 @@ fn default_manifest() -> Manifest {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use cuno_toolchain::HostOs;
     use cuno_toolchain::flags::compile_flags;
 
     /// A bundled include directory for the tests' settings. Only compared,
@@ -257,7 +248,7 @@ defines = ["RELEASE_ONLY"]
             kind,
             profile,
             lang,
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
             false,
             Mode::Compile,
@@ -328,7 +319,7 @@ defines = ["RELEASE_ONLY"]
                 CompilerKind::Gcc,
                 Profile::Dev,
                 Lang::Cxx,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
                 false,
                 Mode::Compile,
@@ -390,7 +381,7 @@ defines = ["RELEASE_ONLY"]
             CompilerKind::Gcc,
             Profile::Dev,
             Lang::Cxx,
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
             false,
             Mode::Compile,
@@ -432,7 +423,7 @@ defines = ["RELEASE_ONLY"]
             CompilerKind::Clang,
             Profile::Dev,
             Lang::Cxx,
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
             true,
             Mode::Check,
@@ -451,19 +442,21 @@ defines = ["RELEASE_ONLY"]
         assert!(args.contains(&"-fsyntax-only".to_owned()), "{args:?}");
     }
 
-    /// Each host builds for its own OS, which picks its `[platform]` layer.
+    /// A Linux target reads `[platform.linux.build]`, as a Windows one
+    /// reads `[platform.windows.build]`
+    /// (`every_layer_for_this_host_compiler_and_profile_applies`).
     ///
-    /// Mutation: map either host to another OS; this test fails.
+    /// Mutation: read the layer of another OS than the target's; this test
+    /// fails.
     #[test]
-    fn a_host_builds_for_its_own_os() {
-        assert_eq!(target_os(HostOs::Windows), Os::Windows);
+    fn a_target_reads_its_own_platform_layer() {
         let m = manifest(LAYERED);
         let other = compile_settings(
             Some(&ResolvedPackage::new("C:/p", m.clone())),
             CompilerKind::Clang,
             Profile::Dev,
             Lang::Cxx,
-            HostOs::Other,
+            Target::native(HostOs::Linux).unwrap(),
             Path::new(BUNDLED),
             false,
             Mode::Compile,

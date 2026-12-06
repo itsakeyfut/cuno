@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::paths;
 use cuno_manifest::Profile;
-use cuno_toolchain::HostOs;
+use cuno_toolchain::{HostOs, Target};
 
 use crate::sources::SOURCE_DIRS;
 
@@ -116,7 +116,11 @@ pub struct Layout {
     /// which a dependency's layout keeps ([`Layout::for_dependency`]).
     runs_in: PathBuf,
     profile_dir: PathBuf,
+    /// How the host compares names, deciding whether a path is inside
+    /// another.
     host: HostOs,
+    /// What the build makes programs for, which names its files.
+    target: Target,
     variant: Variant,
 }
 
@@ -142,12 +146,13 @@ fn profile_dir_name(profile: Profile) -> &'static str {
 
 impl Layout {
     /// The layout of `profile`'s build of the project at `root` in
-    /// `target_dir`, for executables run on `host`.
+    /// `target_dir` on `host`, its files named for `target`.
     pub fn new(
         target_dir: &cuno_manifest::OutputDir,
         profile: Profile,
         root: &Path,
         host: HostOs,
+        target: Target,
     ) -> Layout {
         Layout {
             root: paths::lexical(root),
@@ -156,6 +161,7 @@ impl Layout {
             // executable a path `cuno run` can show (commands.md, "`cuno run`").
             profile_dir: paths::lexical(target_dir.as_path()).join(profile_dir_name(profile)),
             host,
+            target,
             variant: Variant::Normal,
         }
     }
@@ -186,6 +192,11 @@ impl Layout {
             variant: Variant::Test,
             ..self.clone()
         }
+    }
+
+    /// What the build makes programs for, which names its files.
+    pub fn target(&self) -> Target {
+        self.target
     }
 
     /// Whether this lays out a test build, whose sources must be compiled
@@ -221,16 +232,16 @@ impl Layout {
     }
 
     /// The object file for `source` of `package`:
-    /// `obj/<package>/<source's path in the project>.obj`, so two sources
-    /// of the same name in different directories, or `util.c` beside
-    /// `util.cpp`, do not collide. Every compiler cuno uses targets the MSVC
-    /// ABI, so the extension is `.obj` for all of them.
+    /// `obj/<package>/<source's path in the project>.obj` (`.o` on Linux,
+    /// `docs/en/specs/build.md`, "Output"), so two sources of the same name
+    /// in different directories, or `util.c` beside `util.cpp`, do not
+    /// collide.
     ///
     /// `source` is one [`crate::sources::classify`] gave for the same root,
     /// so it lies in the project; one that does not is a bug in cuno, and
     /// panics rather than put an object outside the target directory.
     pub fn object(&self, package: &str, source: &Path) -> PathBuf {
-        self.beside_object(package, source, ".obj")
+        self.beside_object(package, source, self.target.object_suffix())
     }
 
     /// The stamp `cuno check` leaves for `source` of `package` once it is
@@ -340,24 +351,21 @@ impl Layout {
     }
 
     /// The object of `file`, a source of cuno's bundled test runtime, for
-    /// `package`: `test/<package>/cuno/<file>.obj`. The runtime lies outside
-    /// the project, so it has a directory of its own rather than a place
-    /// beside the project's sources. Only a test layout has one.
+    /// `package`: `test/<package>/cuno/<file>.obj` (`.o` on Linux). The
+    /// runtime lies outside the project, so it has a directory of its own
+    /// rather than a place beside the project's sources. Only a test layout
+    /// has one.
     pub fn runtime_object(&self, package: &str, file: &str) -> PathBuf {
         assert!(self.is_test(), "a runtime object from a program's layout");
         self.test_dir()
             .join(package)
             .join("cuno")
-            .join(format!("{file}.obj"))
+            .join(format!("{file}{}", self.target.object_suffix()))
     }
 
-    /// `name` with the host's executable suffix.
+    /// `name` as the target names an executable.
     fn executable(&self, name: &str) -> String {
-        let suffix = match self.host {
-            HostOs::Windows => ".exe",
-            HostOs::Other => "",
-        };
-        format!("{name}{suffix}")
+        self.target.executable(name)
     }
 }
 
@@ -380,6 +388,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/w/geo/examples/app"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         let geo = root.for_dependency(Path::new("C:/w/geo"));
         let object = geo.object("geo", Path::new("C:/w/geo/src/geo.c"));
@@ -403,6 +412,7 @@ mod tests {
             profile,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         )
     }
 
@@ -450,6 +460,7 @@ mod tests {
             Profile::Dev,
             root,
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         assert_eq!(
             dev.object("app", &root.join("src/日本語/a%b.c")),
@@ -497,6 +508,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p/x/.."),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         assert_eq!(
             dev.object("app", Path::new("c:/P/src/a.cpp")),
@@ -523,6 +535,7 @@ mod tests {
                 Profile::Dev,
                 Path::new("C:/p"),
                 HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
             );
             let source = dev.gen_dir("app").join("sub/a.cpp");
             assert_eq!(
@@ -544,6 +557,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         assert_eq!(dev.exe("app"), Path::new("C:/p/out/debug/app.exe"));
     }
@@ -574,16 +588,45 @@ mod tests {
         assert!(!is_claimed(&cuno_manifest::OutputDir::for_tests(&src)));
     }
 
-    /// Mutation: give executables `.exe` on every host; this test fails.
+    /// A Linux target's executables, test executables and objects are
+    /// named as build.md, "Output", says: no suffix, and `.o`; a Windows
+    /// target's end in `.exe` and `.obj` (the tests above). The target names
+    /// them, not the host: a Windows host laying out a Linux build names
+    /// them the same.
+    ///
+    /// Mutation: give Linux executables `.exe` or objects `.obj`, or name
+    /// files by the host; this test fails.
     #[test]
-    fn only_windows_executables_end_in_exe() {
-        let other = Layout::new(
-            &cuno_manifest::OutputDir::for_tests(Path::new("/p/target")),
-            Profile::Dev,
-            Path::new("/p"),
-            HostOs::Other,
-        );
-        assert_eq!(other.exe("app"), Path::new("/p/target/debug/app"));
+    fn a_linux_target_names_its_files_for_linux() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        for (host, root) in [(HostOs::Linux, "/p"), (HostOs::Windows, "C:/p")] {
+            let root = Path::new(root);
+            let dev = Layout::new(
+                &cuno_manifest::OutputDir::for_tests(root.join("target")),
+                Profile::Dev,
+                root,
+                host,
+                linux,
+            );
+            let test = dev.for_tests();
+            assert_eq!(dev.exe("app"), root.join("target/debug/app"));
+            assert_eq!(
+                dev.object("app", &root.join("src/a.cpp")),
+                root.join("target/debug/obj/app/src/a.cpp.o")
+            );
+            assert_eq!(
+                test.test_exe("app", "tests-foo"),
+                root.join("target/debug/test/app/bin/tests-foo")
+            );
+            assert_eq!(
+                test.object("app", &root.join("tests/foo.cpp")),
+                root.join("target/debug/test/app/tests/foo.cpp.o")
+            );
+            assert_eq!(
+                test.runtime_object("app", "test_main.c"),
+                root.join("target/debug/test/app/cuno/test_main.c.o")
+            );
+        }
     }
 
     /// A source spelled through a junction to the project's `src/` gets its
@@ -611,6 +654,7 @@ mod tests {
             Profile::Dev,
             &root,
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         assert_eq!(
             dev.object("app", &alias.join("a.cpp")),
@@ -643,6 +687,7 @@ mod tests {
             Profile::Dev,
             &root,
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         assert_eq!(
             dev.object("app", &root.join("src").join("a.cpp")),
@@ -697,7 +742,8 @@ mod tests {
             &cuno_manifest::OutputDir::for_tests(Path::new("/p/target")),
             Profile::Dev,
             Path::new("/p"),
-            HostOs::Other,
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
         )
         .for_tests();
         assert_eq!(
@@ -755,6 +801,7 @@ mod tests {
             Profile::Dev,
             &root,
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         )
         .for_tests();
         assert_eq!(

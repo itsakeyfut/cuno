@@ -284,7 +284,7 @@ mod tests {
     fn which_kinds_use_an_msvc_toolset() {
         for kind in CompilerKind::ALL {
             let windows = kind.uses_msvc_toolset(HostOs::Windows);
-            let other = kind.uses_msvc_toolset(HostOs::Other);
+            let other = kind.uses_msvc_toolset(HostOs::Linux);
             let want = match kind {
                 CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => (true, false),
                 CompilerKind::Gcc => (false, false),

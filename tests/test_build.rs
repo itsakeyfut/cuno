@@ -22,7 +22,7 @@ use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{CliSettings, Inputs, Profile};
 use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::select::{self, Found};
-use cuno_toolchain::{HostOs, SystemRunner, prepare};
+use cuno_toolchain::{HostOs, SystemRunner, Target, prepare};
 
 use support::Project;
 use support::compilers::{Compiler, Language, require};
@@ -96,6 +96,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         profile: Profile::Dev,
         goal: Goal::Test,
         host,
+        target: Target::native(host).expect("a host cuno builds on"),
         bundled: &bundled,
         jobs: 4,
         started: Instant::now(),
@@ -523,6 +524,7 @@ fn ready_asks_the_registry_it_is_given() {
             Profile::Dev,
             &env,
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             &std::env::temp_dir(),
             &SystemRunner::new(),
             &registry,

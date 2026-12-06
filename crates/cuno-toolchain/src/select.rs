@@ -79,7 +79,7 @@ impl Choices {
             None => match host {
                 HostOs::Windows => Ok((CompilerKind::Msvc, Source::Automatic)),
                 // GCC on Linux and Apple Clang on macOS come after the MVP.
-                HostOs::Other => Err(ToolchainError::UnsupportedCompiler {
+                HostOs::Linux | HostOs::Other(_) => Err(ToolchainError::UnsupportedCompiler {
                     name: "gcc".to_owned(),
                     source: Source::Automatic.to_string(),
                 }),
@@ -1104,7 +1104,7 @@ mod tests {
                 choices,
                 found(&[], llvm),
                 &Constraints::default(),
-                HostOs::Other,
+                HostOs::Linux,
             )
         };
         let err = other(&Choices::default(), &[]).unwrap_err();

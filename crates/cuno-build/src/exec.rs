@@ -378,7 +378,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
     // did (`docs/en/specs/build.md`, "Custom rules").
     let stale: Vec<&Path> = match &step.kind {
         StepKind::Archive { .. } => vec![step.output.as_path()],
-        StepKind::LinkShared { import, .. } => vec![import.as_path()],
+        StepKind::LinkShared { import, .. } => import.as_deref().into_iter().collect(),
         StepKind::Rule { also, .. } => std::iter::once(step.output.as_path())
             .chain(also.iter().map(PathBuf::as_path))
             .chain(step.headers.as_ref().map(|h| h.file()))
@@ -464,7 +464,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         // keeps its own error.
         StepKind::LinkShared {
             ref lib,
-            ref import,
+            import: Some(ref import),
         } if output.success && !import.is_file() => {
             let mut output = output;
             output.success = false;
@@ -563,7 +563,11 @@ fn without_echo(step: &Step, output: Output) -> Output {
 /// shown in the console's language. Known by the two file names in it,
 /// which are ASCII as package names are; only from a link that succeeded.
 fn without_import_notice(step: &Step, mut output: Output) -> Output {
-    let StepKind::LinkShared { import, .. } = &step.kind else {
+    let StepKind::LinkShared {
+        import: Some(import),
+        ..
+    } = &step.kind
+    else {
         return output;
     };
     let (Some(lib), Some(exp)) = (
@@ -680,7 +684,7 @@ mod tests {
         };
         let shared = step(StepKind::LinkShared {
             lib: "app".into(),
-            import: PathBuf::from("t/lib/app.lib"),
+            import: Some(PathBuf::from("t/lib/app.lib")),
         });
         let printed = "   Creating library t\\lib\\app.lib and object t\\lib\\app.exp\r\nLINK : warning LNK4000: kept\r\nwarning: app.lib alone is kept\r\n";
         let output = |success| Output {

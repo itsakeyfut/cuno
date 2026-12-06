@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use cuno_build::layout::{Layout, is_claimed};
 use cuno_core::{CunoError, ExitClass, Shell};
 use cuno_manifest::{ConfigError, Settings};
-use cuno_toolchain::HostOs;
+use cuno_toolchain::{HostOs, Target};
 
 use crate::build::{in_project, profile_named};
 
@@ -32,6 +32,7 @@ pub fn clean(
     resolved: Result<Settings, ConfigError>,
     cwd: &Path,
     host: HostOs,
+    target: Target,
     shell: &mut Shell,
 ) -> Result<(), Box<dyn CunoError>> {
     let profile = match (args.release, &args.profile) {
@@ -57,7 +58,7 @@ pub fn clean(
             None => target_dir.as_path().to_owned(),
             // The build's own layout names the directory, so clean removes
             // what the build wrote wherever the layout puts it.
-            Some(profile) => Layout::new(&target_dir, profile, &root, host)
+            Some(profile) => Layout::new(&target_dir, profile, &root, host, target)
                 .profile_dir()
                 .to_owned(),
         };

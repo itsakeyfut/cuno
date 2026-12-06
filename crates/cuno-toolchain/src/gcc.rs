@@ -192,7 +192,7 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
         .filter(|t| !t.is_empty());
     let empty_input = match host {
         HostOs::Windows => "NUL",
-        HostOs::Other => "/dev/null",
+        HostOs::Linux | HostOs::Other(_) => "/dev/null",
     };
     let args = ["-dM", "-E", "-x", "c", "-include", "_mingw.h", empty_input];
     // A GCC that cannot preprocess cannot build either; calling it MSVCRT
@@ -255,7 +255,7 @@ pub fn install(
     let cwd = path.parent().unwrap_or(Path::new("."));
     let empty_input = match host {
         HostOs::Windows => "NUL",
-        HostOs::Other => "/dev/null",
+        HostOs::Linux | HostOs::Other(_) => "/dev/null",
     };
     let ask = |asked: &'static str, args: &[&str], stderr: bool| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -624,6 +624,53 @@ mod tests {
         }
     }
 
+    /// Detection and the questions about the install give GCC an empty
+    /// input: `NUL` on Windows, `/dev/null` on any other host.
+    ///
+    /// Mutation: give `probe` or `install` `/dev/null` on Windows or `NUL`
+    /// elsewhere; this test fails.
+    #[test]
+    fn gcc_reads_the_host_s_empty_input() {
+        /// Records the last argument of each question that reads an input.
+        struct Inputs(std::cell::RefCell<Vec<String>>);
+
+        impl Runner for Inputs {
+            fn run(&self, _: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<Output> {
+                let (stdout, stderr) = match args[0].to_str().unwrap() {
+                    "-dumpfullversion" => ("15.2.0", ""),
+                    "-print-search-dirs" => ("libraries: =", ""),
+                    "-E" => (
+                        "",
+                        "#include <...> search starts here:\nEnd of search list.\n",
+                    ),
+                    _ => ("", ""),
+                };
+                if matches!(args[0].to_str(), Some("-dM" | "-E")) {
+                    let last = args.last().unwrap().to_string_lossy().into_owned();
+                    self.0.borrow_mut().push(last);
+                }
+                Ok(Output {
+                    success: true,
+                    stdout: stdout.into(),
+                    stderr: stderr.into(),
+                })
+            }
+        }
+
+        let gcc = Path::new("C:/mingw/bin/gcc.exe");
+        for (host, want) in [
+            (HostOs::Windows, "NUL"),
+            (HostOs::Linux, "/dev/null"),
+            (HostOs::Other("macos"), "/dev/null"),
+        ] {
+            let runner = Inputs(Default::default());
+            let env = env_with_path(&[]);
+            assert!(matches!(probe(gcc, host, &runner, &env), Probe::Ran { .. }));
+            install(gcc, host, &env, &runner).unwrap();
+            assert_eq!(*runner.0.borrow(), [want, want], "{host:?}");
+        }
+    }
+
     /// A configured path with no file is an error naming the setting.
     ///
     /// Mutation: skip a missing configured file; this test fails.
@@ -695,7 +742,7 @@ mod tests {
         for gcc in [&on_path, &ucrt, &mingw] {
             std::fs::write(gcc.with_file_name("gcc"), "").unwrap();
         }
-        let elsewhere = find_in(&env, HostOs::Other, None, &msys2, &ByDir).unwrap();
+        let elsewhere = find_in(&env, HostOs::Linux, None, &msys2, &ByDir).unwrap();
         assert_eq!(elsewhere.len(), 1);
         assert_eq!(
             found[1].cxx(HostOs::Windows),
