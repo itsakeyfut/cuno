@@ -151,17 +151,17 @@ jobs:
         # other jobs already hold the workspace's Cargo.lock to its manifests.
         run: cargo package --workspace
 
-  # Every test, on each system cuno is brought to (#609, #616). A test that
-  # needs Windows or its compilers is `#[cfg(windows)]` with the issue that
-  # brings it to the others, so it is absent there rather than skipped and
-  # counted as passed. Off Windows, clippy also runs here, for the code that
+  # Every test, on each system cuno runs on so far (#609; macOS joins with
+  # #617). A test that needs Windows or its compilers is `#[cfg(windows)]`
+  # with the issue that brings it to the others, so it is absent there
+  # rather than skipped and counted as passed. Off Windows, clippy also runs here, for the code that
   # only builds there.
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
