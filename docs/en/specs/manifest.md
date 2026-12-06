@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob cf81cc0c068f42a996be6c2378ba4c764ead6bcf -->
+<!-- translated-from: docs/ja/specs/manifest.md @ blob 707bc465565c2223ab14a51cdcbda73fc4c71b0b -->
 
 # Configuration Files
 
@@ -109,7 +109,7 @@ Items and values outside MVP fall into two categories by their behavior when spe
 - Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
-- `link`, `system` and `default-features` in `[dependencies]`
+- `link` and `default-features` in `[dependencies]`
 
 Everything else (including `[platform.<OS>.build]` and the `msvc` / `clang` / `clang-cl` / `gcc` keys of `[toolchain.version]`) is implemented. The `safec` keys of `[toolchain.version]` / `[build.<compiler>]` are harmless unless that compiler is used, so they do not cause an error if present.
 
