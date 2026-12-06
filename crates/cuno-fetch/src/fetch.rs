@@ -172,8 +172,11 @@ fn location(headers: &str) -> Option<String> {
 mod tests {
     use super::*;
     use cuno_core::NameCase;
+    #[cfg(windows)]
     use std::io::{BufRead, BufReader, Write};
+    #[cfg(windows)]
     use std::net::TcpListener;
+    #[cfg(windows)]
     use std::sync::{Arc, Mutex};
 
     /// The `Location` header, in any case, the last of several when curl
@@ -192,6 +195,9 @@ mod tests {
     }
 
     /// This machine's curl, allowed the local server's `http://` and files.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     fn local_curl() -> Curl {
         // The test's own environment, for the curl on this machine; no
         // proxy is asked for the local server.
@@ -207,6 +213,7 @@ mod tests {
     /// A local HTTP server answering each request by its path: `respond`
     /// returns the whole response. It records `"<METHOD> <path>"` of every
     /// request, and serves until the test ends.
+    #[cfg(windows)]
     fn serve(respond: fn(&str) -> String) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -233,6 +240,7 @@ mod tests {
         (base, seen)
     }
 
+    #[cfg(windows)]
     fn response(status: &str, headers: &str, body: &str) -> String {
         format!(
             "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -244,6 +252,9 @@ mod tests {
     /// without following it.
     ///
     /// Mutation: drop `-I`, or follow the redirect; this test fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn the_redirect_is_asked_with_head_and_not_followed() {
         let (base, seen) = serve(|path| match path {
@@ -260,6 +271,9 @@ mod tests {
     ///
     /// Mutation: drop `-L`, which saves the redirect's empty body; this test
     /// fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn a_download_follows_redirects() {
         let (base, _) = serve(|path| match path {
@@ -279,6 +293,9 @@ mod tests {
     /// `-f`, curl writes the 404 page and exits 0.
     ///
     /// Mutation: drop `-f`; this test fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn an_http_error_is_not_a_download() {
         let (base, _) = serve(|_| response("404 Not Found", "", "not found"));
@@ -297,6 +314,9 @@ mod tests {
     /// curl cuno runs.
     ///
     /// Mutation: drop `--proto`; this test fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn only_https_is_used() {
         let (base, seen) = serve(|_| response("200 OK", "", "plain"));
@@ -319,6 +339,9 @@ mod tests {
     ///
     /// Mutation: drop `--speed-limit` / `--speed-time`; this test fails
     /// (after its own limit).
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn a_silent_server_is_given_up_on() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -347,6 +370,9 @@ mod tests {
     ///
     /// Mutation: give `--proto-redir` the protocols `allowing_files`
     /// widens; this test fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn a_redirect_never_leads_to_a_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -378,6 +404,7 @@ mod tests {
 
     /// Where `a_redirect_never_leads_to_a_file` tells its server the place
     /// to redirect to: named for this test alone.
+    #[cfg(windows)]
     const REDIRECT_PLACE: &str = "cuno-fetch-test-a_redirect_never_leads_to_a_file";
 
     /// cuno's curl for a dependency starts with `https` or a file, and is
@@ -397,6 +424,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     fn file_url(path: &Path) -> String {
         format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
     }
@@ -407,6 +435,9 @@ mod tests {
     ///
     /// Mutation: report another URL, take a line other than curl's, or map
     /// a failed start to a download error; this test fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn a_failed_download_says_why() {
         let dir = tempfile::tempdir().unwrap();
@@ -433,6 +464,9 @@ mod tests {
     ///
     /// Mutation: drop `-q`, or give it after another argument (curl reads
     /// it only first); this test fails.
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn no_curlrc_is_read() {
         let (base, seen) = serve(|_| response("200 OK", "", "x"));
@@ -453,6 +487,9 @@ mod tests {
     ///
     /// Mutation: change `STALL_SECONDS`, or leave `stall_seconds` out of
     /// `Curl::find`; this test fails (the second does not compile).
+    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
+    // #614 makes cuno take the `curl` on `PATH` there.
+    #[cfg(windows)]
     #[test]
     fn cunos_curl_gives_up_after_30_seconds() {
         let curl = Curl::find(&Env::from_process()).unwrap();
