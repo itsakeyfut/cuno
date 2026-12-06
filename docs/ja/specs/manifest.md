@@ -1,5 +1,7 @@
 # 設定ファイル
 
+利用者が書く設定ファイルと、その各項目を決める。項目ごとの既定値と取りうる値、設定を重ねる順番、プロジェクトに置かれた設定をどこまで信用するかもここで決める。
+
 ## ファイル構成
 
 | ファイル | 役割 | cargo での対応 |
@@ -15,10 +17,23 @@
 
 プロジェクトの設定ファイルの名前は `Cuno.toml`（先頭が大文字）。
 
-- 大文字と小文字を区別するファイルシステムで、`Cuno.toml` がなく、大文字と小文字だけが違う名前のファイル（`cuno.toml`、`CUNO.TOML` など）があるディレクトリに出会うと、プロジェクトを探すのをそこで止めてエラーにする（終了コード 3）。`error: found <ファイル> in <ディレクトリ>; the manifest is named Cuno.toml` と `help: rename it to Cuno.toml`。`cuno init` も、そのディレクトリでは同じエラーにする。ソースを集めるときに別のパッケージの境界を見分けるのも同じ判定により、メッセージは実際のファイル名を示す。
-  - ディレクトリの中身を一覧できないときは、`Cuno.toml` を開けるかどうかで判断する。
-  - 理由: 無視すると、さらに上のディレクトリにある別のプロジェクトを黙って使い、違うパッケージをビルドしてしまう。
-  - Windows ではファイルシステムが `cuno.toml` を `Cuno.toml` として開くため、小文字のままでも読める。
+大文字と小文字を区別するファイルシステムで、`Cuno.toml` がなく、大文字と小文字だけが違う名前のファイル（`cuno.toml`、`CUNO.TOML` など）があるディレクトリに出会うと、プロジェクトを探すのをそこで止めてエラーにする（終了コード 3）。メッセージは実際のファイル名を示す。
+
+```text
+error: found <ファイル> in <ディレクトリ>; the manifest is named Cuno.toml
+help: rename it to Cuno.toml
+```
+
+- ディレクトリの中身を一覧できないときは、`Cuno.toml` を開けるかどうかで判断する。
+- 理由: 無視すると、さらに上のディレクトリにある別のプロジェクトを黙って使い、違うパッケージをビルドしてしまう。
+
+同じ判定をほかの場面でも使う。
+
+- `cuno init` も、そのディレクトリでは同じエラーにする。
+- ソースを集めるときに別のパッケージの境界を見分けるのも同じ判定による。
+
+> [!NOTE]
+> Windows ではファイルシステムが `cuno.toml` を `Cuno.toml` として開くため、小文字のままでも読める。
 
 ## Cuno.toml（MVP 範囲）
 
@@ -93,39 +108,56 @@ lto = false
 
 ### MVP で実装する範囲
 
-MVP 外の項目・値は、指定されたときの挙動で 2 種類に分ける。
+MVP 外の項目や値は、指定されたときの扱いで 2 種類に分ける。ここに挙げたもの以外（`[platform.<OS>.build]`、`[toolchain.version]` の `msvc` / `clang` / `clang-cl` / `gcc` を含む）は実装する。
 
-**警告して無視する**（無視しても、ビルド結果の意味は変わらないもの）:
+**警告して無視する**: 無視しても、ビルド結果の意味は変わらないもの。
 
-- `[build] unity`、`[build] precompiled-header`（既定値の `false` / `""` のままなら、何も無視しないので警告しない）
-- `.cuno/config.toml` の `[alias]`、`[build] cache`（MVP ではビルドキャッシュを使わない。既定値 `auto` も MVP では効かない）
+- `[build] unity`、`[build] precompiled-header`
+  - 既定値の `false` / `""` のままなら、何も無視しないので警告しない。
+- `.cuno/config.toml` の `[alias]`
+- `.cuno/config.toml` の `[build] cache`
+  - MVP ではビルドキャッシュを使わない。既定値 `auto` も MVP では効かない。
 
-**エラーにする**（終了コード 3。無視すると、利用者の意図と違うものが黙ってビルドされるもの）:
+**エラーにする**（終了コード 3）: 無視すると、利用者の意図と違うものが黙ってビルドされるもの。
 
-- `compiler = "safec"`（`--compiler`、`CUNO_COMPILER`、config.toml での指定を含む）。使うコンパイラとして選ばれたときだけエラーにする。上位の層で別のコンパイラに上書きされていればエラーにしない（`[toolchain.version]` が使うコンパイラの制約だけを見るのと同じ）。
+- `compiler = "safec"`（`--compiler`、`CUNO_COMPILER`、config.toml での指定を含む）
+  - 使うコンパイラとして選ばれたときだけエラーにする。上位の層で別のコンパイラに上書きされていればエラーにしない（`[toolchain.version]` が使うコンパイラの制約だけを見るのと同じ）。
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - 独自プロファイル（`inherits`、および `dev` / `release` 以外の `--profile`）
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]` の `link`・`default-features`
 
-上記以外（`[platform.<OS>.build]`、`[toolchain.version]` の `msvc` / `clang` / `clang-cl` / `gcc` を含む）は実装する。`[toolchain.version]` / `[build.<compiler>]` の `safec` キーは、そのコンパイラを使わない限り無害なので、書かれていてもエラーにしない。
+`[toolchain.version]` / `[build.<compiler>]` の `safec` キーは、書かれていてもエラーにしない。そのコンパイラを使わない限り無害なため。
 
 ### 未知のキー
 
-- `Cuno.toml` / `config.toml` に cuno が知らないキーがあれば、**警告**を出して続行する（エラーにしない）。
+`Cuno.toml` / `config.toml` に cuno が知らないキーがあれば、**警告**を出して続行する（エラーにしない）。
+
 - 理由: 新しい cuno で追加された項目を古い cuno で読んでも止まらないようにするため（cargo と同じ）。
-- 設定ファイルについての警告とエラーには、ファイルと行・列を示す（例: `--> Cuno.toml:12:1`）。綴りの誤りなどをすぐ直せるようにするため。
+
+設定ファイルについての警告とエラーには、ファイルと行・列を示す（例: `--> Cuno.toml:12:1`）。
+
+- 理由: 綴りの誤りなどをすぐ直せるようにするため。
 
 ### プロジェクトの探し方とパスの基準
 
-- cuno はカレントディレクトリから親ディレクトリへさかのぼって `Cuno.toml` を探し、最初に見つかった場所をプロジェクトのルートとする（cargo と同じ）。サブディレクトリから `cuno build` 等を実行できる。
-- 設定ファイルに書いた相対パスは、**そのファイルが置かれている場所**を基準に解決する。
-  - `Cuno.toml` の `include-dirs` / `lib-dirs` 等: プロジェクトのルート基準。
-  - `.cuno/config.toml` の `target-dir` 等: `.cuno/` の親（プロジェクトのルート）基準。
-  - ユーザー単位の config.toml: `<管理ディレクトリ>` 基準。
-- Windows で、ドライブを書かずに `\` や `/` で始まるパス（例: `/inc`）と、ドライブの後に区切りがないパス（例: `C:inc`）はエラー（終了コード 3）。絶対パスか相対パスで書く。
-  - 理由: どちらも、どこを指すかが書いたファイルの場所ではなく、そのときのドライブやカレントディレクトリで変わる。黙って解決すると、意図しない場所を見たままビルドが成功しうる。
+cuno はカレントディレクトリから親ディレクトリへさかのぼって `Cuno.toml` を探し、最初に見つかった場所をプロジェクトのルートとする（cargo と同じ）。そのため、サブディレクトリから `cuno build` 等を実行できる。
+
+設定ファイルに書いた相対パスは、**そのファイルが置かれている場所**を基準に解決する。
+
+| ファイル | 例 | 基準 |
+|---|---|---|
+| `Cuno.toml` | `include-dirs` / `lib-dirs` 等 | プロジェクトのルート |
+| `.cuno/config.toml` | `target-dir` 等 | `.cuno/` の親（プロジェクトのルート） |
+| ユーザー単位の config.toml | | `<管理ディレクトリ>` |
+
+Windows では、次の 2 つの書き方をエラーにする（終了コード 3）。絶対パスか相対パスで書く。
+
+- ドライブを書かずに `\` や `/` で始まるパス（例: `/inc`）
+- ドライブの後に区切りがないパス（例: `C:inc`）
+
+理由: どちらも、どこを指すかが、書いたファイルの場所ではなく、そのときのドライブやカレントディレクトリで変わる。黙って解決すると、意図しない場所を見たままビルドが成功しうる。
 
 ## 各項目の説明
 
@@ -142,23 +174,37 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 
 `c-std` の値:
 
-- `c11`: C11。C の最低サポート規格。
-- `c17`: C17。C の既定。
-- `c23`: C23。コンパイラが対応している場合のみ。
+| 値 | 意味 |
+|---|---|
+| `c11` | C11。C の最低サポート規格 |
+| `c17` | C17。C の既定 |
+| `c23` | C23。コンパイラが対応している場合のみ |
 
 `cxx-std` の値:
 
-- `c++17`: C++17。C++ の最低サポート規格。
-- `c++20`: C++20。C++ の既定。
-- `c++23`: C++23。コンパイラが対応している場合のみ。
+| 値 | 意味 |
+|---|---|
+| `c++17` | C++17。C++ の最低サポート規格 |
+| `c++20` | C++20。C++ の既定 |
+| `c++23` | C++23。コンパイラが対応している場合のみ |
 
-規格のキーの決まり:
+それぞれのキーは、その言語のソース（`.c` か `.cpp` / `.cc` / `.cxx`。[project-layout.md](project-layout.md#対象ファイル)）をコンパイルする規格を決める。書いていない言語のソースは、その言語の既定の規格でコンパイルする。
 
-- それぞれ、その言語のソース（`.c` か `.cpp` / `.cc` / `.cxx`。[project-layout.md](project-layout.md#対象ファイル)）をコンパイルする規格。書いていない言語のソースは、その言語の既定の規格でコンパイルする。
-- もう一方の言語の値（`c-std = "c++20"` など）はエラー（終了コード 3）で、正しいキーを示す: `` error: `c-std` is the standard of C, and "c++20" is one of C++ `` と `` help: write `cxx-std = "c++20"` ``。
-- **パッケージの言語**: `c-std` だけを書けば C、それ以外（`cxx-std` だけ、両方、どちらもなし）は C++。パッケージの言語は、既定のエントリファイル（`src/main.c` か `src/main.cpp`）、`.h` をどちらの言語として扱うか（[dev-tools.md](dev-tools.md)）、`cuno new` が作るものを決める。
-  - C のつもりのパッケージでも、両方を書けば C++ のパッケージになる（既定のエントリファイルは `src/main.cpp`、`.h` は C++）。C のパッケージにする場合は `cxx-std` を書かない。
-  - 理由: 言語を別のキーで書かずに済む。C のパッケージの多くは C のソースだけを持ち、`c-std` だけを書く。
+もう一方の言語の値（`c-std = "c++20"` など）はエラー（終了コード 3）で、正しいキーを示す。
+
+```text
+error: `c-std` is the standard of C, and "c++20" is one of C++
+help: write `cxx-std = "c++20"`
+```
+
+**パッケージの言語**は、規格のキーから決まる。`c-std` だけを書けば C、それ以外（`cxx-std` だけ、両方、どちらもなし）は C++。
+
+- 理由: 言語を別のキーで書かずに済む。C のパッケージの多くは C のソースだけを持ち、`c-std` だけを書く。
+
+パッケージの言語は、既定のエントリファイル（`src/main.c` か `src/main.cpp`）、`.h` をどちらの言語として扱うか（[dev-tools.md](dev-tools.md)）、`cuno new` が作るものを決める。
+
+> [!NOTE]
+> C のつもりのパッケージでも、両方を書けば C++ のパッケージになる（既定のエントリファイルは `src/main.cpp`、`.h` は C++）。C のパッケージにする場合は `cxx-std` を書かない。
 
 ### `[toolchain]`
 
@@ -169,7 +215,7 @@ MVP 外の項目・値は、指定されたときの挙動で 2 種類に分け�
 
 #### `[toolchain.version]`
 
-コンパイラ名ごとにバージョン制約を書く。**実際に使用するコンパイラの制約だけ**を確認する（`--compiler` 等で別のコンパイラに切り替えても、無関係な制約で失敗しない）。
+コンパイラ名ごとにバージョン制約を書く。**実際に使用するコンパイラの制約だけ**を確認する。`--compiler` 等で別のコンパイラに切り替えても、無関係な制約で失敗しない。
 
 ```toml
 [toolchain.version]
@@ -179,16 +225,18 @@ clang = ">=17"
 
 - キー: `msvc` / `clang` / `clang-cl` / `gcc` / `safec`。
 - 値: 比較演算子 `>=` / `>` / `<=` / `<` / `=` とバージョンの組。カンマ区切りで複数の条件を組み合わせられる（例: `">=17, <19"`）。
-- 照合は**書かれた桁まで**比較する（例: `"=19.40"` は `19.40.33811` に一致する。`">=17"` は `17.0.6` に一致する）。
-- 書かれていないコンパイラには制約をかけない（最低バージョンは [toolchain.md](toolchain.md) に従う）。
+- 照合は**書かれた桁まで**比較する。`"=19.40"` は `19.40.33811` に一致し、`">=17"` は `17.0.6` に一致する。
+- 書かれていないコンパイラには制約をかけない。最低バージョンは [toolchain.md](toolchain.md) に従う。
 
 `compiler` の値:
 
-- `msvc`: Microsoft Visual C++（cl.exe）。Windows の自動選択の既定。
-- `clang`: Clang（GCC 形式のフラグを使う `clang` / `clang++`）。
-- `clang-cl`: MSVC 互換モードの Clang（MSVC 形式のフラグを使う）。
-- `gcc`: GCC。Windows では MinGW-w64 の GCC（[toolchain.md](toolchain.md#mingwgcc)）。
-- `safec`: cuno の開発者が別途開発している実験的コンパイラ（[toolchain.md](toolchain.md)）。主要コンパイラでの成立後に対応。
+| 値 | 意味 |
+|---|---|
+| `msvc` | Microsoft Visual C++（cl.exe）。Windows の自動選択の既定 |
+| `clang` | Clang（GCC 形式のフラグを使う `clang` / `clang++`） |
+| `clang-cl` | MSVC 互換モードの Clang（MSVC 形式のフラグを使う） |
+| `gcc` | GCC。Windows では MinGW-w64 の GCC（[toolchain.md](toolchain.md#mingwgcc)） |
+| `safec` | cuno の開発者が別途開発している実験的コンパイラ（[toolchain.md](toolchain.md)）。主要コンパイラでの成立後に対応 |
 
 ### `[build]`
 
@@ -198,7 +246,7 @@ clang = ">=17"
 | `warnings-as-errors` | `false` | 警告をエラーとして扱うか |
 | `defines` | `[]` | プリプロセッサ定義（例: `["GAME_DEBUG", "VERSION=3"]`） |
 | `include-dirs` | `[]` | 追加のインクルードパス |
-| `links` | `[]` | リンクするシステムライブラリ。名前だけ書けば、cuno が各コンパイラの形式に変換する（[build.md](build.md#設定とフラグの対応)）。パス（`/` か `\` を含むもの）や、`.lib` を付けて書くとエラー（終了コード 3。パスは GCC ではリンクできず、ほかのコンパイラでもそのファイルの変更を追えないため）。ライブラリのあるディレクトリは `lib-dirs` に書く |
+| `links` | `[]` | リンクするシステムライブラリ（下記） |
 | `lib-dirs` | `[]` | ライブラリの検索パス |
 | `link-flags` | `[]` | リンカにそのまま渡すフラグ（逃げ道） |
 | `runtime` | `"dynamic"` | C ランタイムのリンク方式 |
@@ -206,33 +254,50 @@ clang = ">=17"
 | `rtti` | `true` | C++ の RTTI を使うか（C では無視） |
 | `precompiled-header` | なし | プリコンパイルヘッダとして扱うヘッダのパス |
 | `unity` | `false` | ユニティビルドを使うか |
-| `target-dir` | `target/` | 出力先（[build.md](build.md)）。`[build]` にだけ書ける（`[platform.<OS>.build]` / `[profile.<name>.build]` には書けない） |
+| `target-dir` | `target/` | 出力先（[build.md](build.md)、下記） |
+
+`links` には名前だけを書く。cuno が各コンパイラの形式に変換する（[build.md](build.md#設定とフラグの対応)）。ライブラリのあるディレクトリは `lib-dirs` に書く。
+
+- パス（`/` か `\` を含むもの）や、`.lib` を付けた名前はエラー（終了コード 3）。
+  - 理由: パスは GCC ではリンクできず、ほかのコンパイラでもそのファイルの変更を追えない。
+
+`target-dir` は `[build]` にだけ書ける。`[platform.<OS>.build]` / `[profile.<name>.build]` には書けない。
 
 `warnings` の値（フラグは [build.md](build.md#設定とフラグの対応) を参照）:
 
-- `default`: コンパイラの既定の警告のみ。
-- `all`: 一般的に推奨される警告を有効にする。既定値。新規プロジェクトは厳しめから始める方が後で楽なため。
-- `pedantic`: `all` に加え、規格への厳密な準拠を求める。
+| 値 | 意味 |
+|---|---|
+| `default` | コンパイラの既定の警告のみ |
+| `all` | 一般的に推奨される警告を有効にする。既定値。新規プロジェクトは厳しめから始める方が後で楽なため |
+| `pedantic` | `all` に加え、規格への厳密な準拠を求める |
 
 `warnings-as-errors`:
 
-- `true`: 警告をエラーにする。CI での利用を想定。
-- `false`: 警告は警告のまま。既定値。書きかけのコードでビルドが止まらないようにするため。
+| 値 | 意味 |
+|---|---|
+| `true` | 警告をエラーにする。CI での利用を想定 |
+| `false` | 警告は警告のまま。既定値。書きかけのコードでビルドが止まらないようにするため |
 
 `runtime` の値:
 
-- `dynamic`: C ランタイムを DLL としてリンクする。既定値。全プロファイルでリリース版の C ランタイムを使う（デバッグ版は既定にしない。理由は [build.md](build.md#設定とフラグの対応)）。
-- `static`: C ランタイムを実行ファイルに取り込む。配布時にランタイムの同梱が不要になる。
+| 値 | 意味 |
+|---|---|
+| `dynamic` | C ランタイムを DLL としてリンクする。既定値。全プロファイルでリリース版の C ランタイムを使う（デバッグ版は既定にしない。理由は [build.md](build.md#設定とフラグの対応)） |
+| `static` | C ランタイムを実行ファイルに取り込む。配布時にランタイムの同梱が不要になる |
 
 `exceptions`:
 
-- `true`: C++ の例外を使う。既定値。
-- `false`: 例外を無効にする。ゲーム開発で多い設定。
+| 値 | 意味 |
+|---|---|
+| `true` | C++ の例外を使う。既定値 |
+| `false` | 例外を無効にする。ゲーム開発で多い設定 |
 
 `rtti`:
 
-- `true`: RTTI（`dynamic_cast` / `typeid`）を使う。既定値。
-- `false`: RTTI を無効にする。
+| 値 | 意味 |
+|---|---|
+| `true` | RTTI（`dynamic_cast` / `typeid`）を使う。既定値 |
+| `false` | RTTI を無効にする |
 
 ### `[build.<compiler>]`
 
@@ -244,11 +309,13 @@ clang = ">=17"
 
 `<compiler>` の値:
 
-- `msvc`: MSVC 使用時のみ渡す。
-- `clang`: Clang 使用時のみ渡す。
-- `clang-cl`: clang-cl 使用時のみ渡す。MSVC 形式のフラグを受け付けるが、独自のフラグもあるため `msvc` とは分ける。
-- `gcc`: GCC 使用時のみ渡す。
-- `safec`: safec 使用時のみ渡す。
+| 値 | 意味 |
+|---|---|
+| `msvc` | MSVC 使用時のみ渡す |
+| `clang` | Clang 使用時のみ渡す |
+| `clang-cl` | clang-cl 使用時のみ渡す。MSVC 形式のフラグを受け付けるが、独自のフラグもあるため `msvc` とは分ける |
+| `gcc` | GCC 使用時のみ渡す |
+| `safec` | safec 使用時のみ渡す |
 
 ### `[platform.<OS>.build]`
 
@@ -262,14 +329,17 @@ links = ["d3d12", "dxgi"]
 
 `<OS>` の値:
 
-- `windows`: Windows 向けのビルドのとき。
-- `linux`: Linux 向けのビルドのとき。
-- `macos`: macOS 向けのビルドのとき。
-- `android`: Android 向けのビルドのとき。
-- `wasm`: WebAssembly 向けのビルドのとき。
+| 値 | 意味 |
+|---|---|
+| `windows` | Windows 向けのビルドのとき |
+| `linux` | Linux 向けのビルドのとき |
+| `macos` | macOS 向けのビルドのとき |
+| `android` | Android 向けのビルドのとき |
+| `wasm` | WebAssembly 向けのビルドのとき |
 
 - 「どの OS 向けか」はビルド対象環境で判定する（ビルドするマシンの OS ではない）。
-- Rust の `cfg(...)` のような条件式は使わない（読みにくくなるため）。名前付きの表だけにする。
+- Rust の `cfg(...)` のような条件式は使わない。名前付きの表だけにする。
+  - 理由: 条件式は読みにくくなる。
 
 ### `[profile.<name>.build]`
 
@@ -289,9 +359,18 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 3. `[build.<compiler>]`
 4. `[profile.<name>.build]`
 
-- リストの項目（`defines`、`include-dirs`、`links`、`lib-dirs`、`link-flags`、`flags`）は、後の設定の内容が**追加**される。
-- 単一の値の項目（`warnings`、`warnings-as-errors`、`runtime`、`exceptions`、`rtti`、`precompiled-header`、`unity`）は、後の設定で**上書き**される。
-- `flags` は `[build.<compiler>]` にだけ書ける項目。`[platform.<OS>.build]` / `[profile.<name>.build]` の下に `[build.<compiler>]` を入れ子にすることはできない（複雑化を避けるため）。
+後の設定の扱いは、項目の種類で決まる。
+
+| 種類 | 項目 | 後の設定 |
+|---|---|---|
+| リスト | `defines`、`include-dirs`、`links`、`lib-dirs`、`link-flags`、`flags` | 内容が**追加**される |
+| 単一の値 | `warnings`、`warnings-as-errors`、`runtime`、`exceptions`、`rtti`、`precompiled-header`、`unity` | **上書き**される |
+
+`flags` は `[build.<compiler>]` にだけ書ける項目。
+
+`[platform.<OS>.build]` / `[profile.<name>.build]` の下に `[build.<compiler>]` を入れ子にすることはできない。
+
+- 理由: 複雑化を避けるため。
 
 ### `[[bin]]`
 
@@ -303,12 +382,21 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 
 `subsystem` の値:
 
-- `console`: コンソールアプリとして起動する。既定値。
-- `windows`: コンソールウィンドウを出さずに起動する。ゲームで必須。`WinMain` ではなく通常の `main` のまま書けるよう、cuno がエントリポイントも指定する（[build.md](build.md#設定とフラグの対応)）。
+| 値 | 意味 |
+|---|---|
+| `console` | コンソールアプリとして起動する。既定値 |
+| `windows` | コンソールウィンドウを出さずに起動する。ゲームで必須。`WinMain` ではなく通常の `main` のまま書けるよう、cuno がエントリポイントも指定する（[build.md](build.md#設定とフラグの対応)） |
 
-- `[[bin]]` を 1 つも書かない場合: 既定の実行ファイル（`src/main.cpp` / `src/main.c`）と、`src/bin/` 直下の C/C++ ソース（`*.c` / `*.cpp` / `*.cc` / `*.cxx`。1 ファイル = 1 実行ファイル、ファイル名が実行ファイル名）を自動検出する。
-- `[[bin]]` を 1 つでも書いた場合: **自動検出はしない**。書いたものだけが実行ファイルになる（既定の `src/main.cpp` が意図せずエントリファイル扱いにならず、`main` が重複するのを防ぐため）。
-- 実行ファイルが複数あるとき、`--bin` を付けない `cuno run` はエラー（終了コード 2）にし、選べる名前を表示する。
+`[[bin]]` を 1 つも書かない場合は、次を自動検出する。
+
+- 既定の実行ファイル（`src/main.cpp` / `src/main.c`）
+- `src/bin/` 直下の C/C++ ソース（`*.c` / `*.cpp` / `*.cc` / `*.cxx`）。1 ファイルが 1 実行ファイルになり、ファイル名が実行ファイル名になる。
+
+`[[bin]]` を 1 つでも書いた場合は、**自動検出はしない**。書いたものだけが実行ファイルになる。
+
+- 理由: 既定の `src/main.cpp` が意図せずエントリファイル扱いになり、`main` が重複するのを防ぐため。
+
+実行ファイルが複数あるとき、`--bin` を付けない `cuno run` はエラー（終了コード 2）にし、選べる名前を表示する。
 
 ### `[lib]`
 
@@ -322,13 +410,20 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 
 `kind` の値:
 
-- `static`: 静的ライブラリ（`.lib` / `.a`）。利用側の実行ファイルに取り込まれる。既定値。
-- `shared`: 動的ライブラリ（Windows では `.dll` と、リンクに使う import ライブラリ）。実行時に読み込まれる。
-- `header-only`: ヘッダのみのライブラリ。コンパイル成果物を持たない。
+| 値 | 意味 |
+|---|---|
+| `static` | 静的ライブラリ（`.lib` / `.a`）。利用側の実行ファイルに取り込まれる。既定値 |
+| `shared` | 動的ライブラリ（Windows では `.dll` と、リンクに使う import ライブラリ）。実行時に読み込まれる |
+| `header-only` | ヘッダのみのライブラリ。コンパイル成果物を持たない |
 
 ### `[dependencies]`
 
-依存のパッケージ。キーはパッケージの名前、値はインラインテーブル。取得、`Cuno.lock`、ビルドのされ方は [dependencies.md](dependencies.md#段階-1-cuno-形式のパッケージを-git--url--パスから使う)。
+依存のパッケージ。キーはパッケージの名前、値はインラインテーブル。取得、`Cuno.lock`、ビルドのされ方は [dependencies.md](dependencies.md#段階-1-cuno-形式のパッケージを-git--url--パスから使う) を参照。
+
+```toml
+[dependencies]
+fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
+```
 
 | 項目 | 説明 |
 |---|---|
@@ -337,14 +432,10 @@ defines = ["GAME_DEBUG"]   # dev プロファイルのときだけ追加
 | `url` | 圧縮ファイル（.zip / .tar.gz）の URL |
 | `path` | ローカルのパッケージ。この `Cuno.toml` のディレクトリからの相対パスか、絶対パス |
 | `version` | 取得したパッケージの版が満たすべき条件 |
-| `allow-build` | その依存のカスタムルール（[build.md](build.md#カスタムルール)）を実行してよいか（`true` / `false`）。既定は `false`。効くのは利用者のプロジェクトの `Cuno.toml` に書いたものだけで、依存の `Cuno.toml` に書かれたものは、その依存の依存の許可にならない |
+| `allow-build` | その依存のカスタムルール（[build.md](build.md#カスタムルール)）を実行してよいか（`true` / `false`）。既定は `false`（下記） |
 
 - `git`・`url`・`path` のどれか 1 つが要る。
-
-```toml
-[dependencies]
-fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
-```
+- `allow-build` が効くのは、利用者のプロジェクトの `Cuno.toml` に書いたものだけ。依存の `Cuno.toml` に書かれたものは、その依存の依存の許可にならない。
 
 ### `[test]`
 
@@ -354,10 +445,12 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 
 `framework` の値:
 
-- `cuno`: cuno 独自のテスト（C++20 は `cuno/test.hpp`、C / C++17 は `cuno/test.h`）。導入作業なしで使え、ソース内テストにも対応する。既定値。詳細は [testing.md](testing.md)。
-- `gtest`: GoogleTest。既存資産を持つ利用者向け。後。
-- `catch2`: Catch2。後。
-- `doctest`: doctest。後。
+| 値 | 意味 |
+|---|---|
+| `cuno` | cuno 独自のテスト（C++20 は `cuno/test.hpp`、C / C++17 は `cuno/test.h`）。導入作業なしで使え、ソース内テストにも対応する。既定値。詳細は [testing.md](testing.md) |
+| `gtest` | GoogleTest。既存資産を持つ利用者向け。後 |
+| `catch2` | Catch2。後 |
+| `doctest` | doctest。後 |
 
 ### `[profile.<name>]`
 
@@ -373,26 +466,34 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 
 `opt-level` の値（フラグは [build.md](build.md#設定とフラグの対応) を参照）:
 
-- `0`: 最適化なし。
-- `1`: 軽い最適化。
-- `2`: 標準的な最適化。
-- `3`: 最大の最適化。
-- `"s"`: サイズ優先の最適化。
+| 値 | 意味 |
+|---|---|
+| `0` | 最適化なし |
+| `1` | 軽い最適化 |
+| `2` | 標準的な最適化 |
+| `3` | 最大の最適化 |
+| `"s"` | サイズ優先の最適化 |
 
 `debug-info`:
 
-- `true`: デバッグ情報を出す。
-- `false`: 出さない。
+| 値 | 意味 |
+|---|---|
+| `true` | デバッグ情報を出す |
+| `false` | 出さない |
 
 `debug-assertions`（cargo と同じ名前）:
 
-- `true`: `assert` を有効にする（`NDEBUG` を定義しない）。
-- `false`: `assert` を無効にする（`NDEBUG` を定義する）。
+| 値 | 意味 |
+|---|---|
+| `true` | `assert` を有効にする（`NDEBUG` を定義しない） |
+| `false` | `assert` を無効にする（`NDEBUG` を定義する） |
 
 `lto`:
 
-- `true`: リンク時最適化を使う。リンク時間が長くなるため opt-in。
-- `false`: 使わない。既定値（cargo と同じ）。
+| 値 | 意味 |
+|---|---|
+| `true` | リンク時最適化を使う。リンク時間が長くなるため opt-in |
+| `false` | 使わない。既定値（cargo と同じ） |
 
 ## .cuno/config.toml
 
@@ -403,31 +504,50 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | プロジェクト単位 | `<プロジェクト>/.cuno/config.toml` | そのプロジェクト | 入れない（`cuno new` が `.gitignore` に追加） |
 | ユーザー単位 | `<管理ディレクトリ>/config.toml` | そのマシンの全プロジェクト | — |
 
-- どちらもマシン固有の設定を書く。チームで共有する設定は `Cuno.toml` に書く。
-- ユーザー単位の config の `[toolchain] compiler` は、`cuno toolchain default` でも書ける（[commands.md](commands.md#cuno-toolchain-default-コンパイラ)）。
-- 優先順位（上ほど優先）:
-  1. コマンド引数
-  2. 環境変数
-  3. プロジェクト単位の `.cuno/config.toml`
-  4. `Cuno.toml`（`Cuno.toml` でも設定できる項目の場合。例: `compiler`）
-  5. ユーザー単位の `<管理ディレクトリ>/config.toml`
-  6. 既定値
-- プロジェクトで決めた設定（`Cuno.toml`）は、個人の全体設定（ユーザー単位の config）より優先する。
-- 例外: 色付けでは、設定ファイルの `[term] color` が環境変数 `NO_COLOR` より優先する（[commands.md](commands.md#全コマンドで使えるもの)）。
-- cuno の環境変数（`CUNO_HOME`・`CUNO_COMPILER`・`CUNO_TARGET_DIR`）は、値が空なら設定されていないものとして扱う。`NO_COLOR` は例外で、値が空でも設定されていれば有効（[commands.md](commands.md#全コマンドで使えるもの)）。
-  - 理由: POSIX のシェルでは、`CUNO_TARGET_DIR= cuno build` のように書いて、その実行だけ変数を外す使い方をする。`NO_COLOR` は、ツールをまたいだ慣習で空でも有効と決まっている。
-- 管理ディレクトリは [distribution.md](distribution.md) を参照。
+どちらもマシン固有の設定を書く。チームで共有する設定は `Cuno.toml` に書く。管理ディレクトリは [distribution.md](distribution.md) を参照。
+
+ユーザー単位の config の `[toolchain] compiler` は、`cuno toolchain default` でも書ける（[commands.md](commands.md#cuno-toolchain-default-コンパイラ)）。
+
+同じ項目が複数の場所にあれば、次の順で上ほど優先する。
+
+1. コマンド引数
+2. 環境変数
+3. プロジェクト単位の `.cuno/config.toml`
+4. `Cuno.toml`（`Cuno.toml` でも設定できる項目の場合。例: `compiler`）
+5. ユーザー単位の `<管理ディレクトリ>/config.toml`
+6. 既定値
+
+プロジェクトで決めた設定（`Cuno.toml`）は、個人の全体設定（ユーザー単位の config）より優先する。
+
+例外として、色付けでは、設定ファイルの `[term] color` が環境変数 `NO_COLOR` より優先する（[commands.md](commands.md#全コマンドで使えるもの)）。
+
+cuno の環境変数（`CUNO_HOME`・`CUNO_COMPILER`・`CUNO_TARGET_DIR`）は、値が空なら設定されていないものとして扱う。`NO_COLOR` は例外で、値が空でも設定されていれば有効（[commands.md](commands.md#全コマンドで使えるもの)）。
+
+- 理由: POSIX のシェルでは、`CUNO_TARGET_DIR= cuno build` のように書いて、その実行だけ変数を外す使い方をする。`NO_COLOR` は、ツールをまたいだ慣習で空でも有効と決まっている。
 
 ### プロジェクトの設定と信用
 
-- `cuno build` などのビルド系コマンド、`cuno lint`、`cuno doctor`、`cuno toolchain` は、プロジェクトに置かれた設定（`Cuno.toml`、`.cuno/config.toml`）を信用する。`.cuno/config.toml` の `[toolchain.paths]` に書いたツールも、そのまま実行する。
-  - 理由: `[build.<compiler>]` の生フラグだけでも、コンパイラにプラグインを読ませるなどして任意のコードを実行させられる。ビルドする時点で、そのプロジェクトはすでに信用されている。ツールのパスだけを制限しても安全にはならず、リポジトリに LLVM を同梱するプロジェクトが使えなくなる。
-  - 他人のプロジェクトをビルドする前に、`Cuno.toml` と `.cuno/config.toml` を確かめるのは利用者の責任とする。
-  - `cuno doctor` と `cuno toolchain` も、その場所のビルドが選ぶものを示すために、同じ設定でツールを実行して版を調べる。プロジェクトの層を外すと、示すものが実際のビルドと食い違うため。他人のプロジェクトの中でこれらを実行する前にも、設定を確かめる。
-  - `cuno lint` は、ビルドと同じコンパイラと `Cuno.toml` のフラグで解析する（[dev-tools.md](dev-tools.md)）。ツールの場所だけをビルドと変えると、ビルドとは別のコンパイラで解析した結果を示すことになり、フラグを渡す時点で信用していることも変わらないため。
-- `cuno fmt`（`--check` を含む）は、プロジェクトに置かれた層の `[toolchain.paths]` を使わない。ツールは、ユーザー単位の設定と自動検出だけで選ぶ。`.cuno/config.toml` の `[toolchain.paths]` に `clang-format` が書かれ、ユーザー単位の設定の値と違えば、警告 `` warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there `` を出し、終了コードは変えない。
-  - 理由: `fmt` はコンパイラもプロジェクトのフラグも使わないので、ツールの場所を外せば、プロジェクトの設定から何も実行されなくなる。整形の確認は、他人の変更を読む前に流すことが多い。リポジトリに同梱された clang-format を使いたい利用者は、そのパスを自分のユーザー単位の設定に絶対パスで書く（ユーザー単位の設定の相対パスは管理ディレクトリから解決される）。
-- ビルド系コマンドの信用にも例外があり、プロジェクトに置かれた層の `target-dir` はプロジェクトの中に限る（[build.md](build.md#出力先ディレクトリ)）。`cuno clean` は何も実行せずに出力先を削除するため、ビルドとは別の扱いにする。
+ビルド系コマンド（`cuno build` など）、`cuno lint`、`cuno doctor`、`cuno toolchain` は、プロジェクトに置かれた設定（`Cuno.toml`、`.cuno/config.toml`）を信用する。`.cuno/config.toml` の `[toolchain.paths]` に書いたツールも、そのまま実行する。
+
+- 理由: `[build.<compiler>]` の生フラグだけでも、コンパイラにプラグインを読ませるなどして任意のコードを実行させられる。ビルドする時点で、そのプロジェクトはすでに信用されている。ツールのパスだけを制限しても安全にはならず、リポジトリに LLVM を同梱するプロジェクトが使えなくなる。
+- `cuno doctor` と `cuno toolchain` も、その場所のビルドが選ぶものを示すために、同じ設定でツールを実行して版を調べる。プロジェクトの層を外すと、示すものが実際のビルドと食い違うため。
+- `cuno lint` は、ビルドと同じコンパイラと `Cuno.toml` のフラグで解析する（[dev-tools.md](dev-tools.md)）。ツールの場所だけをビルドと変えると、ビルドとは別のコンパイラで解析した結果を示すことになり、フラグを渡す時点で信用していることも変わらないため。
+
+> [!WARNING]
+> 他人のプロジェクトをビルドする前に、`Cuno.toml` と `.cuno/config.toml` を確かめるのは利用者の責任とする。他人のプロジェクトの中で `cuno doctor` と `cuno toolchain` を実行する前にも、設定を確かめる。
+
+`cuno fmt`（`--check` を含む）は、プロジェクトに置かれた層の `[toolchain.paths]` を使わない。ツールは、ユーザー単位の設定と自動検出だけで選ぶ。
+
+`.cuno/config.toml` の `[toolchain.paths]` に `clang-format` が書かれ、ユーザー単位の設定の値と違えば、次の警告を出す。終了コードは変えない。
+
+```text
+warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there
+```
+
+- 理由: `fmt` はコンパイラもプロジェクトのフラグも使わないので、ツールの場所を外せば、プロジェクトの設定から何も実行されなくなる。整形の確認は、他人の変更を読む前に流すことが多い。
+- リポジトリに同梱された clang-format を使いたい利用者は、そのパスを自分のユーザー単位の設定に絶対パスで書く（ユーザー単位の設定の相対パスは管理ディレクトリから解決される）。
+
+ビルド系コマンドの信用にも例外があり、プロジェクトに置かれた層の `target-dir` はプロジェクトの中に限る（[build.md](build.md#出力先ディレクトリ)）。`cuno clean` は何も実行せずに出力先を削除するため、ビルドとは別の扱いにする。
 
 ### 項目
 
@@ -473,24 +593,32 @@ rr = "run --release"
 
 `cache` の値:
 
-- `auto`: sccache → ccache の順に探し、見つかったものを使う。どちらもなければ使わない。既定値。
-- `sccache`: sccache を使う。見つからなければエラー。
-- `ccache`: ccache を使う。見つからなければエラー。
-- `none`: ビルドキャッシュを使わない。
+| 値 | 意味 |
+|---|---|
+| `auto` | sccache → ccache の順に探し、見つかったものを使う。どちらもなければ使わない。既定値 |
+| `sccache` | sccache を使う。見つからなければエラー |
+| `ccache` | ccache を使う。見つからなければエラー |
+| `none` | ビルドキャッシュを使わない |
 
 #### `[toolchain]`
 
 | 項目 | 既定値 | 説明 |
 |---|---|---|
-| `compiler` | なし | このマシンで使うコンパイラ。値は `Cuno.toml` の `compiler` と同じ。プロジェクト単位なら `Cuno.toml` より優先、ユーザー単位なら `Cuno.toml` より劣後する（[toolchain.md](toolchain.md)） |
+| `compiler` | なし | このマシンで使うコンパイラ。値は `Cuno.toml` の `compiler` と同じ |
+
+プロジェクト単位の `compiler` は `Cuno.toml` より優先し、ユーザー単位の `compiler` は `Cuno.toml` より劣後する（[toolchain.md](toolchain.md)）。
 
 #### `[toolchain.paths]`
 
 ツール名ごとに場所を書く。書いたものは自動検出より優先される。
 
-- `msvc`: Visual Studio（または Build Tools）の**インストールディレクトリ**を書く（例: `"C:/Program Files/Microsoft Visual Studio/2022/Community"`）。MSVC は cl.exe 単体では動かず、cuno がそのインストールから環境を解決するため（[toolchain.md](toolchain.md)）。
-  - 書いた場合、Visual Studio はこのディレクトリのものだけを使う（clang / clang-cl が使う MSVC のツールセットも含む）。ここに C++ x64 ツールを持つ Visual Studio が見つからなければエラー（終了コード 3）。
-- `clang` / `clang-cl` / `gcc` / `safec` / `clang-format` / `clang-tidy` / `sccache` / `ccache`: 実行ファイルのパスを書く。
+`msvc` には、Visual Studio（または Build Tools）の**インストールディレクトリ**を書く（例: `"C:/Program Files/Microsoft Visual Studio/2022/Community"`）。
+
+- 理由: MSVC は cl.exe 単体では動かず、cuno がそのインストールから環境を解決するため（[toolchain.md](toolchain.md)）。
+- 書いた場合、Visual Studio はこのディレクトリのものだけを使う（clang / clang-cl が使う MSVC のツールセットも含む）。
+- ここに C++ x64 ツールを持つ Visual Studio が見つからなければエラー（終了コード 3）。
+
+`clang` / `clang-cl` / `gcc` / `safec` / `clang-format` / `clang-tidy` / `sccache` / `ccache` には、実行ファイルのパスを書く。
 
 #### `[target.<ビルド対象環境>]`
 
@@ -505,8 +633,10 @@ rr = "run --release"
 
 `verbose`:
 
-- `true`: 常に `-v` 付きと同じ表示にする。ただし `-q` を指定したときは `-q` に従う（[commands.md](commands.md#全コマンドで使えるもの)）。
-- `false`: 通常の表示。既定値。
+| 値 | 意味 |
+|---|---|
+| `true` | 常に `-v` 付きと同じ表示にする。ただし `-q` を指定したときは `-q` に従う（[commands.md](commands.md#全コマンドで使えるもの)） |
+| `false` | 通常の表示。既定値 |
 
 #### `[index]`
 
@@ -514,9 +644,11 @@ rr = "run --release"
 |---|---|---|
 | `path` | なし | 手元のディレクトリをレシピインデックスとして使う（[dependencies.md](dependencies.md#段階-2-レシピで既存ライブラリを使う)） |
 
-- ユーザー単位の config だけに書ける。プロジェクト単位の `.cuno/config.toml` に書くと、知らないキーと同じく警告して無視する。
-  - 理由: レシピを作る人がマシンで確かめるための設定で、プロジェクトの中に置くと、そのプロジェクトをビルドする人ごとに使うレシピが変わる。
-- 相対パスは管理ディレクトリから解決する（ほかのユーザー単位の設定と同じ）。
+ユーザー単位の config だけに書ける。プロジェクト単位の `.cuno/config.toml` に書くと、知らないキーと同じく警告して無視する。
+
+- 理由: レシピを作る人がマシンで確かめるための設定で、プロジェクトの中に置くと、そのプロジェクトをビルドする人ごとに使うレシピが変わる。
+
+相対パスは管理ディレクトリから解決する（ほかのユーザー単位の設定と同じ）。
 
 #### `[vendor]`
 
@@ -524,9 +656,11 @@ rr = "run --release"
 |---|---|---|
 | `dir` | なし | `cuno vendor` が依存のソースを写したディレクトリ。あれば依存を取得せず、ここから使う（[dependencies.md](dependencies.md#vendor依存をリポジトリに置く)） |
 
-- プロジェクト単位の `.cuno/config.toml` だけに書ける。ユーザー単位の config に書くと、知らないキーと同じく警告して無視する。
-  - 理由: どの依存をどこに置いたかはプロジェクトのもので、マシンごとに変えるものではない。
-- 相対パスはプロジェクトのルートから解決する。プロジェクトの外を指せばエラー（終了コード 3）。
+プロジェクト単位の `.cuno/config.toml` だけに書ける。ユーザー単位の config に書くと、知らないキーと同じく警告して無視する。
+
+- 理由: どの依存をどこに置いたかはプロジェクトのもので、マシンごとに変えるものではない。
+
+相対パスはプロジェクトのルートから解決する。プロジェクトの外を指せばエラー（終了コード 3）。
 
 #### `[alias]`
 
