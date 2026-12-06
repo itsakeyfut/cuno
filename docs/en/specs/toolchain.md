@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/toolchain.md @ blob e98ff7fa6bda8518443f68e9d97c92ccce7ea77c -->
+<!-- translated-from: docs/ja/specs/toolchain.md @ blob 5fd896737885e46c440e2b5e370429a3fd9d7c1e -->
 
 # Toolchain
 
@@ -41,9 +41,17 @@ All three major families are supported.
   - Rationale: looking for every versioned name would add rules for which one to pick, and the same `Cuno.toml` would pick a different compiler depending on how the machine was set up.
 - The target is the compiler's default (the host, `x86_64-unknown-linux-gnu`); cuno does not pass `--target`. Neither the MSVC toolset nor Visual Studio is needed. The C++ standard library is the compiler's default (usually libstdc++ for both GCC and Clang).
 - Only a GCC whose `-dumpmachine` names x86_64 Linux with glibc (one starting with `x86_64-` and ending in `-linux-gnu` or `-linux`: Debian's `x86_64-linux-gnu`, GCC's own `x86_64-pc-linux-gnu`, Fedora's `x86_64-redhat-linux` and the like) is used. Any other (MinGW's `x86_64-w64-mingw32` and the like) is left out with the reason, as a GCC that is not UCRT is on Windows.
+- Likewise, only a Clang whose default target (the `Target:` line of `--version`) names x86_64 Linux with glibc (`x86_64-unknown-linux-gnu`, `x86_64-pc-linux-gnu` and the like; judged as for GCC) is used. Any other (a wrapper that runs Clang with `--target=x86_64-w64-windows-gnu`, a Clang whose configuration file changes its default target, and the like) is left out with the reason `it targets <target>, not x86_64-linux-gnu`. One with no `Target:` line is left out with the reason `it reports no target`.
+  - Rationale: cuno passes no `--target` on Linux, so a Clang whose default target is another system would silently build for that system and report success.
+- When no `gcc` is found, or none is usable, the `help:` says to install GCC with the distribution's package manager or to write where it is in `[toolchain.paths] gcc`. If a Clang that would be used when selected was found, it continues with ``, or build with the clang found (--compiler clang, or [toolchain] compiler = "clang")``, to show the way through Clang as well. Without a usable Clang it is not added.
+  - Rationale: GCC is the default on Linux, so this error is met by users who have not chosen a compiler. On a machine with only Clang installed, selecting Clang builds without installing GCC.
 - The default for automatic selection is GCC ("Selection" below).
 - On an OS cuno does not support yet (anything but Windows and Linux for now), a command that builds or depends on the build (`build`, `check`, `run`, `test`, `clean`, `lint`, `doctor`, the dependency commands) is an error (exit code 3): ``error: cuno cannot build on <OS> yet`` and `help: cuno builds on Windows and Linux` (`<OS>` is Rust's name for it, such as `macos`). `new`, `init`, `fmt`, `toolchain` and `self` do not depend on the OS and work as they do elsewhere.
 - When `msvc` or `clang-cl` is selected on Linux, it is an error (exit code 3), with ``error: `<name>` is not available on Linux`` and `help: use gcc or clang`. cuno does not silently build with another compiler.
+  - It is an error when the compiler is selected (the build commands, `cuno doctor`). `cuno new --compiler msvc` and `cuno toolchain default msvc`, which only write the name, accept it on Linux too (`toolchain default` warns, as it does for any compiler that cannot be used; [commands.md](commands.md#cuno-toolchain-default-compiler)).
+  - Rationale: so the same `Cuno.toml` or user-level config can be shared with Windows. Writing a name does not depend on the OS.
+- Of what is read when GCC is found ("MinGW (GCC)"), whether the C runtime is UCRT (`_mingw.h`) is asked only on Windows. On Linux cuno checks only that GCC can preprocess an empty input (`-dM -E -x c /dev/null`), and a GCC that cannot is treated as one that cannot run.
+  - Rationale: a Linux GCC has no `_mingw.h`, so with `-include _mingw.h` preprocessing fails and every GCC would be judged as not running. Whether the runtime is UCRT is a question about Windows' C runtime; selection on Linux is decided by `-dumpmachine` and the version alone.
 
 ## Language standards
 
@@ -214,7 +222,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
   - If characters follow the number directly (`19.1.0-rc1`, `23.0.0git`), it is recorded as a pre-release.
   - If there is a `Target:` line, its default target (such as `x86_64-pc-windows-msvc`) is recorded.
   - A tool that cannot be started, or exits with an error, is recorded as "failed to run", and no version is read. One with no version line is recorded as "no version". Both stay in the list (so that `cuno doctor` can show them).
-- Which one is used when several are found is decided by "Selection". It chooses, among those that run, are not pre-releases and, on Windows, have an MSVC default target (`*-windows-msvc`), the newest that satisfies the version conditions (a Clang for MinGW cannot be linked together with MSVC; the list keeps this search order).
+- Which one is used when several are found is decided by "Selection". It chooses, among those that run, are not pre-releases and, have an MSVC default target (`*-windows-msvc`) on Windows or an x86_64 Linux one on Linux ([Linux (M8)](#linux-m8)), the newest that satisfies the version conditions (a Clang for MinGW cannot be linked together with MSVC; the list keeps this search order).
   - For clang-format and clang-tidy the default target does not matter (clang-tidy prints none).
 - **A tool whose path is written in `[toolchain.paths]` is used from that file only.** Other copies found are not used, even if they are newer.
   - If the written path has no file, or the tool written does not meet the conditions above (it does not run, prints no version, is a pre-release, is a Clang not targeting MSVC, or does not satisfy the version conditions), it is an error (exit code 3; a problem in `cuno doctor`) naming the setting and the reason.
@@ -246,6 +254,8 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
     - Rationale: with `CPATH` or a similar variable pointing at another `_mingw.h`, a UCRT GCC would be judged MSVCRT, and the user told to install the GCC they already have. With `GCC_EXEC_PREFIX` or `COMPILER_PATH` set, detection would inspect a different `cc1` from the one the build runs.
   - A GCC whose preprocessing (`-dM -E`) fails is treated as one that cannot run, not as MSVCRT.
     - Rationale: a GCC that cannot preprocess cannot build either. Treating it as MSVCRT would tell a user who has a UCRT GCC installed to install a UCRT GCC.
+  - One whose `--version` first line contains `clang version` (a Clang named `gcc`, such as a `gcc -> clang` link) is not GCC, and is left out with the reason `it is clang, not gcc`, whatever it answers to `-dumpfullversion`.
+    - Rationale: a Clang named `gcc` prints nothing for `-dumpfullversion` (Ubuntu's Clang 18 prints `no input files` and exits with success), so it would otherwise be left out as printing no version, which is not what is wrong. Even if it printed one, that would be Clang's version, and selecting it as GCC would run Clang with GCC's flags.
   - Rationale: the first number on the first line of `--version` can be a number in the name the distributor gave (`2023.02.1` in `gcc (Buildroot 2023.02.1) 12.3.0`). The `gcc version` line of `-v` is translated according to the language setting.
 - Which one is used when several are found is decided by "Selection", as for LLVM: among those that run, are not pre-releases, target `x86_64-w64-mingw32` and use the UCRT C runtime, the newest that satisfies the version conditions.
 - A GCC whose C runtime is MSVCRT (MSYS2's mingw64, older distributions, etc.) is not used. If only such GCCs are found, it is an error (exit code 3) with guidance on installing a UCRT GCC (MSYS2's ucrt64).

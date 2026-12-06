@@ -432,6 +432,17 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 - `Accepted`: Clang を選んだとき、MSVC 標準ライブラリがそれを受け付けたこと（[toolchain.md](toolchain.md#コンパイラの最低バージョン)）。
 - `Found`: clang-format と clang-tidy。
 - `Info`: 選ぼうとしたもの以外のコンパイラ。そのコンパイラを選んだら使われるもののバージョン、見つからなければ `not found`、見つかったが使えなければ `not usable` とその理由（cuno の最低バージョンを満たさない、など）。判定は選択と同じで、`[toolchain.version]` だけは当てない（実際に使うコンパイラにだけ当てるため）。終了コードに影響しない。ただし `[toolchain.paths]` に書いたものが使えない場合は、`Info` の代わりに問題として出す（そのコンパイラに切り替えたときに初めて分かるのを防ぐため）。
+- Linux では MSVC のツールセットも Windows SDK も使わないので、`Using` と `Accepted` の行は出ない。`Info` の行は gcc と clang だけ（msvc と clang-cl は Linux で使えない。[toolchain.md](toolchain.md#linuxm8)）。
+
+  ```
+      Selected gcc 13.3.0 (automatic selection)
+               /usr/bin/gcc
+         Found clang-format 18.1.3
+         Found clang-tidy 18.1.3
+          Info clang 18.1.3 (not selected)
+      Finished no problems found
+  ```
+
 - 問題は、見つかった場所で `error:` と `help:` の行として出し、診断は続ける。設定ファイルの警告は `warning:` として最初に出す。
 - `-q` では、設定ファイルの警告と問題（`error:` と `help:`）だけを表示する。問題がなければ何も表示しない（終了コードで分かる）。
 - 最後の行は `Finished no problems found`、問題があれば `Finished <数> problems found`（1 件なら `problem`）。
@@ -446,6 +457,7 @@ cuno が検出したコンパイラと、clang-format / clang-tidy を一覧に�
   - ほかの行の判定は `cuno doctor` の `Info` の行と同じで、`[toolchain.version]` は当てない（実際に使うコンパイラにだけ当てるため）。
   - 見つからなければ `not found`、見つかったが使えなければ `not usable: <理由>`。`[toolchain.paths]` に書いたものが使えない場合も `not usable: <理由>` とする（問題として報告するのは `cuno doctor`）。
   - 選ばれるはずのコンパイラが選べない場合（見つからない、バージョンが条件に合わない）は、その行に理由を出し、末尾に `(would be selected: <理由>)` を付ける。
+  - Linux では、`msvc` と `clang-cl` の行も出し、``not usable: `msvc` is not available on Linux`` のように使えない理由を出す（[toolchain.md](toolchain.md#linuxm8)）。
 - 一覧は標準出力に出す（このコマンドの結果のため。`-q` でも消えない）。設定ファイルの警告などは、ほかのコマンドと同じく標準エラーに出す。
   - 理由: `cuno toolchain list > toolchains.txt` や、ほかのコマンドへのパイプで扱えるように。プログラムが読む形式が要るときは、別のオプション（`--format json` など）として足す。
 - 終了コードは、一覧を出せれば `0`（何が見つからなくても）。設定ファイルを読めないときは、ほかのコマンドと同じくエラー（終了コード 3）。

@@ -71,15 +71,21 @@ pub struct ProjectChoices {
 
 impl Choices {
     /// The compiler asked for and where the request came from: the
-    /// highest-precedence name given, else the platform's default. An
-    /// unknown or unsupported name is an error naming where it was given.
+    /// highest-precedence name given, else the platform's default: MSVC on
+    /// Windows, GCC on Linux (`docs/en/specs/toolchain.md`, "Selection").
+    /// An unknown or unsupported name is an error naming where it was
+    /// given. A name of a compiler that cannot build here (`msvc` on Linux)
+    /// is answered, not refused: it is refused when selected ([`copy_of`]),
+    /// so that `cuno new` and `cuno toolchain default` can write it
+    /// (`toolchain.md`, "Linux (M8)").
     pub fn kind(&self, host: HostOs) -> Result<(CompilerKind, Source), ToolchainError> {
         match self.requested() {
             Some((name, source)) => Ok((CompilerKind::parse(name, source)?, source)),
             None => match host {
                 HostOs::Windows => Ok((CompilerKind::Msvc, Source::Automatic)),
-                // GCC on Linux and Apple Clang on macOS come after the MVP.
-                HostOs::Linux | HostOs::Other(_) => Err(ToolchainError::UnsupportedCompiler {
+                HostOs::Linux => Ok((CompilerKind::Gcc, Source::Automatic)),
+                // Apple Clang on macOS comes later.
+                HostOs::Other(_) => Err(ToolchainError::UnsupportedCompiler {
                     name: "gcc".to_owned(),
                     source: Source::Automatic.to_string(),
                 }),
@@ -287,13 +293,25 @@ pub fn select(
 /// the newest eligible copy; cuno's minimum and `constraints` apply either
 /// way. The one answer `select` and `cuno doctor`'s `Info` lines share. A
 /// Clang is answered without Visual Studio, which `select` requires
-/// separately.
+/// separately. A compiler that cannot build for the host's target (`msvc`
+/// or `clang-cl` on Linux) is an error, never a reason to take another
+/// (`docs/en/specs/toolchain.md`, "Linux (M8)").
 pub fn copy_of(
     kind: CompilerKind,
     found: Found<'_>,
     constraints: &Constraints,
     host: HostOs,
 ) -> Result<(PathBuf, Version, Option<MsvcToolset>), ToolchainError> {
+    // A host cuno cannot build on has no target to ask; what it can find
+    // there is still listed (`cuno toolchain list`).
+    if let Ok(target) = Target::native(host)
+        && !kind.builds_for(target)
+    {
+        return Err(ToolchainError::NotAvailable {
+            compiler: kind.name(),
+            os: target.os(),
+        });
+    }
     let requirement = constraints.of(kind);
     let acceptable = |version: &Version| {
         *version >= kind.minimum() && requirement.is_none_or(|r| r.matches(version))
@@ -383,16 +401,26 @@ pub fn copy_of(
         }
     }
     if candidates.is_empty() {
+        // GCC is Linux's default, so one missing there is most often met
+        // by somebody who has not chosen it; a Clang that selecting it
+        // would use is offered as the other way out (`toolchain.md`,
+        // "Linux (M8)").
+        let linux_gcc = kind == CompilerKind::Gcc
+            && Target::native(host).is_ok_and(|t| t.os() == TargetOs::Linux);
+        let instead = (linux_gcc && copy_of(CompilerKind::Clang, found, constraints, host).is_ok())
+            .then_some(CompilerKind::Clang.name());
         return Err(if excluded.is_empty() {
             ToolchainError::CompilerNotFound {
                 compiler: kind.name(),
                 host,
+                instead,
             }
         } else {
             ToolchainError::NoUsableCompiler {
                 compiler: kind.name(),
                 excluded,
                 host,
+                instead,
             }
         });
     }
@@ -465,23 +493,44 @@ fn release(tool: &LlvmTool) -> Result<Version, String> {
     }
 }
 
-/// The version of a tool that ran, is a release, and on Windows targets MSVC (a
-/// MinGW Clang cannot be linked with MSVC; `toolchain.md`, "LLVM (clang /
-/// clang-cl / clang-format / clang-tidy)"), or why it is not eligible.
+/// The version of a tool that ran, is a release, and whose default target
+/// is the one it builds for on `host`, or why it is not eligible: on
+/// Windows MSVC's (a MinGW Clang cannot be linked with MSVC;
+/// `toolchain.md`, "LLVM (clang / clang-cl / clang-format / clang-tidy)"),
+/// on Linux x86_64 Linux with glibc as for GCC, since cuno passes no
+/// `--target` there and a Clang defaulting to another system would build
+/// for it (`toolchain.md`, "Linux (M8)"). A host cuno cannot build on has
+/// no target to hold it to; what is found there is still listed.
 fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
     let version = release(tool)?;
-    if host == HostOs::Windows {
-        let target = match &tool.probe {
-            Probe::Ran { target, .. } => target,
-            _ => &None,
-        };
-        match target.as_deref() {
-            Some(t) if t.ends_with("-windows-msvc") => {}
-            Some(t) => return Err(format!("it targets {t}, not MSVC")),
-            None => return Err("it reports no target".to_owned()),
+    let Ok(target) = Target::native(host) else {
+        return Ok(version);
+    };
+    let reported = match &tool.probe {
+        Probe::Ran { target, .. } => target.as_deref(),
+        _ => None,
+    };
+    let Some(t) = reported else {
+        return Err("it reports no target".to_owned());
+    };
+    match target.os() {
+        TargetOs::Windows if !t.ends_with("-windows-msvc") => {
+            Err(format!("it targets {t}, not MSVC"))
         }
+        TargetOs::Linux if !is_x86_64_linux_gnu(t) => {
+            Err(format!("it targets {t}, not x86_64-linux-gnu"))
+        }
+        TargetOs::Windows | TargetOs::Linux => Ok(version),
     }
-    Ok(version)
+}
+
+/// Whether a compiler's default target is x86_64 Linux with glibc, however
+/// the distribution spells it: Debian's `x86_64-linux-gnu`, GCC's and
+/// Clang's own `x86_64-pc-linux-gnu` and `x86_64-unknown-linux-gnu`,
+/// Fedora's `x86_64-redhat-linux` (`docs/en/specs/toolchain.md`, "Linux
+/// (M8)").
+fn is_x86_64_linux_gnu(target: &str) -> bool {
+    target.starts_with("x86_64-") && (target.ends_with("-linux-gnu") || target.ends_with("-linux"))
 }
 
 /// The version of a GCC that ran, is a release and builds for `target`, or
@@ -494,6 +543,7 @@ fn gcc_release(gcc: &Gcc, target: Target) -> Result<Version, String> {
     match &gcc.probe {
         GccProbe::Failed => Err("it did not run".to_owned()),
         GccProbe::NoVersion => Err("it printed no version".to_owned()),
+        GccProbe::Clang => Err("it is clang, not gcc".to_owned()),
         GccProbe::Ran {
             version,
             prerelease,
@@ -518,13 +568,7 @@ fn gcc_release(gcc: &Gcc, target: Target) -> Result<Version, String> {
                     }
                 }
                 TargetOs::Linux => {
-                    // x86_64 Linux with glibc, however the distribution
-                    // spells it: Debian's `x86_64-linux-gnu`, GCC's own
-                    // `x86_64-pc-linux-gnu`, Fedora's `x86_64-redhat-linux`
-                    // (`docs/en/specs/toolchain.md`, "Linux (M8)").
-                    let linux_gnu = machine.starts_with("x86_64-")
-                        && (machine.ends_with("-linux-gnu") || machine.ends_with("-linux"));
-                    if !linux_gnu {
+                    if !is_x86_64_linux_gnu(machine) {
                         return Err(format!("it targets {machine}, not x86_64-linux-gnu"));
                     }
                 }
@@ -555,10 +599,11 @@ pub const TOOL_MINIMUM: Version = Version {
 /// / clang-cl / clang-format / clang-tidy)"): the one written in
 /// `[toolchain.paths]` when there is one, which must be eligible, or else the
 /// newest eligible copy; among equals, the first in search order. Eligible is a
-/// release that ran, and for clang and clang-cl on Windows one targeting MSVC;
-/// clang-format and clang-tidy have no target to check (clang-tidy prints
-/// none), and must be at least [`TOOL_MINIMUM`]; the compilers' minimum and
-/// `[toolchain.version]` are the compiler selection's.
+/// release that ran, and for clang and clang-cl one defaulting to the target
+/// cuno builds for on the host (`release_for`); clang-format and clang-tidy
+/// have no target to check (clang-tidy prints none), and must be at least
+/// [`TOOL_MINIMUM`]; the compilers' minimum and `[toolchain.version]` are the
+/// compiler selection's.
 pub fn select_tool(
     tool: Tool,
     llvm: &[LlvmTool],
@@ -611,11 +656,13 @@ pub fn select_tool(
         None if excluded.is_empty() => Err(ToolchainError::CompilerNotFound {
             compiler: tool.name(),
             host,
+            instead: None,
         }),
         None => Err(ToolchainError::NoUsableCompiler {
             compiler: tool.name(),
             excluded,
             host,
+            instead: None,
         }),
     }
 }
@@ -1127,33 +1174,100 @@ mod tests {
         );
     }
 
-    /// Mutation: elsewhere than on Windows, select a default other than the
-    /// unsupported GCC, accept MSVC, or require Visual Studio or an MSVC
-    /// target for Clang; this test fails.
+    /// On Linux nothing asked is GCC, by automatic selection; on a host
+    /// cuno cannot build on yet nothing asked is still an error.
+    ///
+    /// Mutation: give Linux another default, or give the other hosts GCC;
+    /// this test fails.
     #[test]
-    fn other_hosts_need_no_visual_studio_and_have_no_msvc() {
-        let other = |choices: &Choices, llvm: &[LlvmTool]| {
+    fn linux_selects_gcc_when_nothing_is_asked() {
+        assert_eq!(
+            Choices::default().kind(HostOs::Linux).unwrap(),
+            (CompilerKind::Gcc, Source::Automatic)
+        );
+        let err = Choices::default().kind(HostOs::Other("macos")).unwrap_err();
+        assert!(
+            matches!(&err, ToolchainError::UnsupportedCompiler { source, .. } if source == "automatic selection"),
+            "{err:?}"
+        );
+        // A name asked for is answered as given: `cuno new` writes it.
+        assert_eq!(
+            asking("msvc").kind(HostOs::Linux).unwrap(),
+            (CompilerKind::Msvc, Source::CommandLine)
+        );
+    }
+
+    /// On Linux GCC is selected without Visual Studio, Clang needs neither
+    /// Visual Studio nor an MSVC target, and `msvc` or `clang-cl` asked
+    /// for is an error naming it, though a copy of clang-cl is found and
+    /// GCC is there to fall back to.
+    ///
+    /// Mutation: fall back to GCC (or any copy) for `msvc` or `clang-cl`,
+    /// accept them on Linux, or require Visual Studio or an MSVC target for
+    /// Clang; this test fails.
+    #[test]
+    fn linux_has_no_msvc_and_needs_no_visual_studio() {
+        let gcc = [gcc(
+            "/usr/bin/gcc",
+            gcc_ran(v(13, 3, 0), "x86_64-linux-gnu", false),
+            GccOrigin::Path,
+        )];
+        let llvm = [
+            tool(
+                Tool::Clang,
+                "/usr/bin/clang",
+                ran(v(18, 1, 3), false, Some("x86_64-pc-linux-gnu")),
+            ),
+            tool(
+                Tool::ClangCl,
+                "/usr/bin/clang-cl",
+                ran(v(18, 1, 3), false, Some("x86_64-pc-windows-msvc")),
+            ),
+        ];
+        let on_linux = |choices: &Choices| {
             select(
                 choices,
-                found(&[], llvm),
+                Found {
+                    installs: &[],
+                    llvm: &llvm,
+                    gcc: &gcc,
+                    explicit_msvc: None,
+                },
                 &Constraints::default(),
                 HostOs::Linux,
             )
         };
-        let err = other(&Choices::default(), &[]).unwrap_err();
-        assert!(
-            matches!(&err, ToolchainError::UnsupportedCompiler { name, source } if name == "gcc" && source == "automatic selection"),
-            "{err:?}"
+        let selected = on_linux(&Choices::default()).unwrap();
+        assert_eq!(
+            (
+                selected.kind,
+                selected.executable,
+                selected.msvc,
+                selected.source
+            ),
+            (
+                CompilerKind::Gcc,
+                PathBuf::from("/usr/bin/gcc"),
+                None,
+                Source::Automatic
+            )
         );
-        let err = other(&asking("msvc"), &[]).unwrap_err();
-        assert!(matches!(err, ToolchainError::NoVisualStudio), "{err:?}");
-        let llvm = [tool(
-            Tool::Clang,
-            "clang",
-            ran(v(22, 1, 8), false, Some("x86_64-pc-linux-gnu")),
-        )];
-        let selected = other(&asking("clang"), &llvm).unwrap();
-        assert_eq!((selected.version, selected.msvc), (v(22, 1, 8), None));
+        let selected = on_linux(&asking("clang")).unwrap();
+        assert_eq!(
+            (selected.executable, selected.version, selected.msvc),
+            (PathBuf::from("/usr/bin/clang"), v(18, 1, 3), None)
+        );
+        for name in ["msvc", "clang-cl"] {
+            let err = on_linux(&asking(name)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("`{name}` is not available on Linux")
+            );
+            assert_eq!(
+                cuno_core::CunoError::help(&err).unwrap(),
+                "use gcc or clang"
+            );
+        }
     }
 
     /// Mutation: compare every component instead of only those written, or
@@ -1741,6 +1855,117 @@ mod tests {
         );
     }
 
+    /// On Linux a Clang must default to x86_64 Linux with glibc, as a GCC
+    /// must, since cuno passes it no `--target` there: one defaulting to
+    /// MinGW (a wrapper adding `--target=x86_64-w64-windows-gnu`, or a
+    /// Clang configuration file) is left out with why, and a newer one is
+    /// no reason to take it, nor is one alone.
+    ///
+    /// Mutation: skip the target check on Linux; this test fails.
+    #[test]
+    fn a_linux_clang_must_build_for_linux() {
+        let copy = |path: &str, version, target: &str| {
+            tool(Tool::Clang, path, ran(version, false, Some(target)))
+        };
+        let pick = |llvm: &[LlvmTool]| {
+            copy_of(
+                CompilerKind::Clang,
+                found(&[], llvm),
+                &Constraints::default(),
+                HostOs::Linux,
+            )
+            .map(|(path, version, _)| (path, version))
+        };
+        for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-linux-gnu"] {
+            let llvm = [
+                copy("/opt/mingw/clang", v(22, 1, 8), "x86_64-w64-windows-gnu"),
+                copy("/usr/bin/clang", v(18, 1, 3), target),
+            ];
+            assert_eq!(
+                pick(&llvm).unwrap(),
+                (PathBuf::from("/usr/bin/clang"), v(18, 1, 3)),
+                "{target}"
+            );
+        }
+        let err = pick(&[copy(
+            "/opt/mingw/clang",
+            v(22, 1, 8),
+            "x86_64-w64-windows-gnu",
+        )])
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "no usable clang was found; left out: /opt/mingw/clang \
+             (it targets x86_64-w64-windows-gnu, not x86_64-linux-gnu)"
+        );
+    }
+
+    /// On Linux, with no usable GCC, the error says why each copy was left
+    /// out (one that is Clang as such) and offers Clang when selecting it
+    /// would succeed: not when none was found, nor when the one found
+    /// cannot be used.
+    ///
+    /// Mutation: offer Clang whatever was found, never offer it, or call a
+    /// `gcc` that is Clang anything but Clang; this test fails.
+    #[test]
+    fn no_linux_gcc_offers_the_clang_found() {
+        let clang_as_gcc = [gcc("/usr/bin/gcc", GccProbe::Clang, GccOrigin::Path)];
+        let linux_clang = [tool(
+            Tool::Clang,
+            "/usr/bin/clang",
+            ran(v(18, 1, 3), false, Some("x86_64-pc-linux-gnu")),
+        )];
+        let mingw_clang = [tool(
+            Tool::Clang,
+            "/opt/mingw/clang",
+            ran(v(18, 1, 3), false, Some("x86_64-w64-windows-gnu")),
+        )];
+        let gcc_error = |gcc: &[Gcc], llvm: &[LlvmTool]| {
+            copy_of(
+                CompilerKind::Gcc,
+                Found {
+                    installs: &[],
+                    llvm,
+                    gcc,
+                    explicit_msvc: None,
+                },
+                &Constraints::default(),
+                HostOs::Linux,
+            )
+            .unwrap_err()
+        };
+        for llvm in [&linux_clang[..], &[], &mingw_clang] {
+            let offered = (llvm == &linux_clang[..]).then_some("clang");
+            match gcc_error(&[], llvm) {
+                ToolchainError::CompilerNotFound { instead, .. } => {
+                    assert_eq!(instead, offered, "{llvm:?}");
+                }
+                err => panic!("{err:?}"),
+            }
+            match gcc_error(&clang_as_gcc, llvm) {
+                ToolchainError::NoUsableCompiler {
+                    instead, excluded, ..
+                } => {
+                    assert_eq!(instead, offered, "{llvm:?}");
+                    assert_eq!(excluded, ["/usr/bin/gcc (it is clang, not gcc)"]);
+                }
+                err => panic!("{err:?}"),
+            }
+        }
+        // Windows has MSVC by default; nothing is offered there.
+        let err = copy_of(
+            CompilerKind::Gcc,
+            found(&[], &[clang(Tool::Clang, "clang", v(22, 1, 8))]),
+            &Constraints::default(),
+            HostOs::Windows,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ToolchainError::CompilerNotFound { instead: None, .. }),
+            "{err:?}"
+        );
+    }
+
     fn detected(llvm: Vec<LlvmTool>, gcc: Option<Vec<Gcc>>) -> Detected {
         Detected {
             installs: Ok(Vec::new()),
@@ -1838,5 +2063,34 @@ mod tests {
             })
             .collect();
         assert_eq!(lines, ["msvc not found", "clang 20.1.0"]);
+    }
+
+    /// On a host cuno cannot build on, which `cuno toolchain list` still
+    /// surveys, cl and clang-cl are not found, not "not available on
+    /// Linux": that host has no target to judge them by, and is not Linux.
+    ///
+    /// Mutation: take Linux's target for a host cuno cannot build on
+    /// (`Target::native(host).or_else(|_| Target::native(HostOs::Linux))`
+    /// in `copy_of`); this test fails.
+    #[test]
+    fn a_host_cuno_cannot_build_on_is_not_taken_for_linux() {
+        let detected = detected(Vec::new(), None);
+        let lines: Vec<String> = survey(
+            &detected,
+            detected.found(None),
+            None,
+            false,
+            HostOs::Other("macos"),
+        )
+        .iter()
+        .map(|(k, o)| match o {
+            Availability::NotFound => format!("{} not found", k.name()),
+            other => format!("{} {other:?}", k.name()),
+        })
+        .collect();
+        assert_eq!(
+            lines,
+            ["msvc not found", "clang not found", "clang-cl not found"]
+        );
     }
 }

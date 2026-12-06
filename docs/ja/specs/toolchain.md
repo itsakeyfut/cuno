@@ -39,9 +39,17 @@
   - 理由: 版付きの名前をすべて探すと、どれを選ぶかの規則が増え、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。
 - ビルド対象はコンパイラの既定（ホストの `x86_64-unknown-linux-gnu`）で、cuno は `--target` を渡さない。MSVC のツールセットも Visual Studio も要らない。C++ の標準ライブラリはコンパイラの既定（GCC・Clang とも、ふつうは libstdc++）。
 - GCC は、`-dumpmachine` が x86_64 の Linux（glibc）を示すもの（`x86_64-` で始まり、`-linux-gnu` か `-linux` で終わるもの。Debian 系の `x86_64-linux-gnu`、GCC 自身の `x86_64-pc-linux-gnu`、Fedora 系の `x86_64-redhat-linux` など）だけを使う。ほかのもの（MinGW の `x86_64-w64-mingw32` など）は、Windows で UCRT でない GCC と同じく、理由を添えて候補から外す。
+- Clang も同じく、既定のターゲット（`--version` の `Target:` の行）が x86_64 の Linux（glibc）を示すもの（`x86_64-unknown-linux-gnu`、`x86_64-pc-linux-gnu` など。判定は GCC と同じ）だけを使う。ほかのもの（`--target=x86_64-w64-windows-gnu` を付けて Clang を起動するラッパーや、Clang の設定ファイルで既定のターゲットを変えたものなど）は、`it targets <ターゲット>, not x86_64-linux-gnu` という理由を添えて候補から外す。`Target:` の行がないものも、`it reports no target` という理由で外す。
+  - 理由: Linux では cuno は `--target` を渡さないので、既定のターゲットが別のシステムの Clang を選ぶと、黙ってそのシステム向けにビルドし、成功と報告する。
+- `gcc` が見つからない、または使えるものがないときの `help:` は、ディストリビューションのパッケージマネージャーで GCC を入れるか、`[toolchain.paths] gcc` に場所を書くよう案内する。このとき、選べば使える Clang が見つかっていれば、``, or build with the clang found (--compiler clang, or [toolchain] compiler = "clang")`` を続けて、Clang を使う道も示す。使える Clang がなければ付けない。
+  - 理由: Linux の既定は GCC なので、コンパイラを選んでいない利用者がこのエラーに会う。Clang だけを入れたマシンでは、GCC を入れなくても Clang を選べばビルドできる。
 - 自動選択の既定は GCC（下の「選択」）。
 - cuno が対応していない OS（今は Windows と Linux 以外）で、ビルドに関わるコマンド（`build`・`check`・`run`・`test`・`clean`・`lint`・`doctor`・依存のコマンド）を実行するとエラー（終了コード 3）。``error: cuno cannot build on <OS> yet`` と `help: cuno builds on Windows and Linux`（`<OS>` は Rust の名前、`macos` など）。`new`・`init`・`fmt`・`toolchain`・`self` は OS に関係しないので、そのまま動く。
 - Linux で `msvc` か `clang-cl` が選ばれたらエラー（終了コード 3）。``error: `<名前>` is not available on Linux`` と `help: use gcc or clang`。別のコンパイラで黙ってビルドしない。
+  - エラーになるのは選ぶとき（ビルド系コマンド、`cuno doctor`）。名前を書くだけの `cuno new --compiler msvc` と `cuno toolchain default msvc` は Linux でも受け付ける（`toolchain default` は、ほかの使えないコンパイラと同じく警告を出す。[commands.md](commands.md#cuno-toolchain-default-コンパイラ)）。
+  - 理由: 同じ `Cuno.toml` やユーザー単位の設定を Windows と共有できるように。名前を書くこと自体は OS に関係しない。
+- GCC を見つけるときに読むもの（「MinGW（GCC）」）のうち、C ランタイムが UCRT か（`_mingw.h`）は Windows でだけ調べる。Linux では、空の入力を前処理できること（`-dM -E -x c /dev/null`）だけを確かめ、できない GCC は動かないものとして扱う。
+  - 理由: Linux の GCC には `_mingw.h` がなく、`-include _mingw.h` を付けると前処理が失敗して、どの GCC も動かないと判定される。UCRT かどうかは Windows の C ランタイムの問いで、Linux の選択は `-dumpmachine` とバージョンだけで決まる。
 
 ## 言語規格
 
@@ -212,7 +220,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
   - 数字の直後に続く文字がある場合（`19.1.0-rc1`、`23.0.0git`）はプレリリースとして記録する。
   - `Target:` の行があれば、その既定のターゲット（`x86_64-pc-windows-msvc` など）を記録する。
   - 起動できない、またはエラーで終了したツールは「実行に失敗した」と記録し、バージョンを読まない。バージョンの行がないものは「バージョンなし」と記録する。いずれも一覧には残す（`cuno doctor` で示せるように）。
-- 複数見つかった場合にどれを使うかは「選択」が決める。選ぶのは、実行でき、プレリリースでなく、Windows では既定のターゲットが MSVC（`*-windows-msvc`）のもののうち、バージョンの条件を満たす最新のもの（MinGW 向けの Clang は MSVC と混ぜてリンクできないため。並びはこの探索順を保つ）。
+- 複数見つかった場合にどれを使うかは「選択」が決める。選ぶのは、実行でき、プレリリースでなく、Windows では既定のターゲットが MSVC（`*-windows-msvc`）、Linux では x86_64 の Linux（[Linux（M8）](#linuxm8)）のもののうち、バージョンの条件を満たす最新のもの（MinGW 向けの Clang は MSVC と混ぜてリンクできないため。並びはこの探索順を保つ）。
   - clang-format と clang-tidy は既定のターゲットを問わない（clang-tidy は表示しない）。
 - **`[toolchain.paths]` にパスを書いたツールは、そのファイルだけを使う。** ほかに見つかったものが新しくても使わない。
   - 書いたパスにファイルがない場合、または書いたツールが上の条件を満たさない（実行できない、バージョンを表示しない、プレリリース、MSVC 向けでない Clang、バージョンの条件を満たさない）場合はエラー（終了コード 3、`cuno doctor` では問題）にし、その設定と理由を示す。
@@ -244,6 +252,8 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
     - 理由: `CPATH` などが別の `_mingw.h` を指していると、UCRT の GCC を MSVCRT と判定し、入っている GCC を入れるよう案内してしまう。`GCC_EXEC_PREFIX` や `COMPILER_PATH` があると、ビルドとは別の `cc1` で調べることになる。
   - 前処理（`-dM -E`）が失敗した GCC は、実行できないものとして扱う。MSVCRT とは扱わない。
     - 理由: 前処理できない GCC はビルドもできない。MSVCRT として扱うと、UCRT の GCC を入れている利用者に、UCRT の GCC を入れるよう案内してしまう。
+  - `--version` の 1 行目が `clang version` を含むもの（`gcc -> clang` のリンクなど、`gcc` という名前の Clang）は GCC ではないものとして、`it is clang, not gcc` という理由を添えて候補から外す。`-dumpfullversion` の答えによらない。
+    - 理由: `gcc` という名前の Clang は `-dumpfullversion` に何も表示しない（Ubuntu の Clang 18。`no input files` と出して成功で終わる）ので、そのままでは「バージョンを表示しない」と、事実と違う理由で外すことになる。表示したとしても、それは Clang のバージョンで、GCC として選ぶと GCC 用のフラグで Clang を動かす。
   - 理由: `--version` の 1 行目の最初の数字は、配布元が付けた名前の中の数字（`gcc (Buildroot 2023.02.1) 12.3.0` の `2023.02.1`）のことがある。`-v` の `gcc version` の行は、言語の設定によって訳される。
 - 複数見つかった場合にどれを使うかは、LLVM と同じく「選択」が決める。選ぶのは、実行でき、プレリリースでなく、ビルド対象が `x86_64-w64-mingw32` で、C ランタイムが UCRT のもののうち、バージョンの条件を満たす最新のもの。
 - C ランタイムが MSVCRT の GCC（MSYS2 の mingw64、古い配布物など）は使わない。それしか見つからない場合はエラー（終了コード 3）にし、UCRT の GCC（MSYS2 の ucrt64）を入れるよう案内する。

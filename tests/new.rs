@@ -103,8 +103,8 @@ fn a_drive_relative_path_is_refused_by_new_and_init() {
     assert!(!p.path().join("np").exists(), "a refusal made nothing");
 }
 
-// Built with the Windows compilers; runs on Linux once #611 adds GCC and
-// Clang there.
+// Built with the Windows compilers; it links, tests and runs, so it runs on
+// Linux with GCC and Clang once #612 and #613 make those work there.
 #[cfg(windows)]
 support::per_compiler! {
     /// Every standard `cuno new` takes gives a package that builds, passes its

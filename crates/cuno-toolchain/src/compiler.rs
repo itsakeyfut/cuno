@@ -107,14 +107,28 @@ impl CompilerKind {
         }
     }
 
+    /// Whether it can build for `target`: on Windows every compiler can; on
+    /// Linux only GCC and Clang, cl and clang-cl being refused when selected
+    /// (`docs/en/specs/toolchain.md`, "Linux (M8)"). A new compiler must
+    /// answer here before it can be selected.
+    pub fn builds_for(self, target: Target) -> bool {
+        match target.os() {
+            TargetOs::Windows => true,
+            TargetOs::Linux => match self {
+                CompilerKind::Gcc | CompilerKind::Clang => true,
+                CompilerKind::Msvc | CompilerKind::ClangCl => false,
+            },
+        }
+    }
+
     /// Whether it builds with an MSVC toolset (its standard library, the
     /// Windows SDK and its environment) on `host`, so selecting it needs
     /// Visual Studio (`docs/en/specs/toolchain.md`, "Environment resolution
     /// on Windows"). On Windows cl does, and Clang and clang-cl target the
-    /// MSVC ABI and borrow its toolset; elsewhere none does (cl does not run
-    /// there, and is refused as not found). MinGW's GCC brings its own
-    /// headers, libraries and runtime. A new compiler must answer here
-    /// before it can be selected.
+    /// MSVC ABI and borrow its toolset; elsewhere none does (cl and clang-cl
+    /// are not available there, [`CompilerKind::builds_for`]). MinGW's GCC
+    /// brings its own headers, libraries and runtime. A new compiler must
+    /// answer here before it can be selected.
     pub fn uses_msvc_toolset(self, host: HostOs) -> bool {
         match self {
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
@@ -301,6 +315,23 @@ mod tests {
             };
             assert_eq!((windows, other), want, "{}", kind.name());
         }
+    }
+
+    /// Every compiler builds for Windows; only GCC and Clang build for
+    /// Linux.
+    ///
+    /// Mutation: let cl or clang-cl build for Linux, or refuse GCC or Clang
+    /// there or any compiler on Windows; this test fails.
+    #[test]
+    fn only_gcc_and_clang_build_for_linux() {
+        let builds = |target| -> Vec<bool> {
+            CompilerKind::ALL
+                .iter()
+                .map(|k| k.builds_for(target))
+                .collect()
+        };
+        assert_eq!(builds(windows()), [true, true, true, true]);
+        assert_eq!(builds(linux()), [false, true, false, true]);
     }
 
     /// Mutation: answer true for clang, clang-cl or GCC, or false for MSVC;

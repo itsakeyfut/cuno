@@ -69,10 +69,14 @@ pub enum Probe {
         /// What `-dumpmachine` printed (`x86_64-w64-mingw32`), if anything.
         target: Option<String>,
         /// Whether its C runtime is UCRT: its `_mingw.h` defines `_UCRT`.
+        /// Asked on Windows only, and `false` elsewhere.
         ucrt: bool,
     },
     /// It ran but gave no version that could be read.
     NoVersion,
+    /// It is Clang under GCC's name (a `gcc -> clang` link): `--version`'s
+    /// first line names `clang version`.
+    Clang,
     /// It could not be started, or exited with an error.
     Failed,
 }
@@ -175,26 +179,44 @@ pub fn env_for(gcc: &Path, env: &Env) -> Env {
 }
 
 /// Runs `gcc` for its version, whether it is a snapshot, its target and
-/// its C runtime, with its own directory first on `PATH`.
+/// its C runtime, or finds it is Clang, with its own directory first on
+/// `PATH`.
 fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     let env = &env_for(path, env);
-    let Some(full) = ask(path, &["-dumpfullversion"], run, env) else {
+    let full = ask(path, &["-dumpfullversion"], run, env);
+    let banner = ask(path, &["--version"], run, env).unwrap_or_default();
+    let first = banner.lines().next().unwrap_or_default();
+    // Clang named `gcc` answers `-dumpfullversion` with nothing, which
+    // would read as a GCC that printed no version, and the version a
+    // Clang that answered it would give is Clang's; its banner says what
+    // it is either way (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
+    if first.contains("clang version") {
+        return Probe::Clang;
+    }
+    let Some(full) = full else {
         return Probe::Failed;
     };
     let Some(version) = Version::find_in(full.trim()) else {
         return Probe::NoVersion;
     };
-    let banner = ask(path, &["--version"], run, env).unwrap_or_default();
-    let first = banner.lines().next().unwrap_or_default();
     let prerelease = first.contains("experimental") || first.contains("prerelease");
     let target = ask(path, &["-dumpmachine"], run, env)
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty());
-    let empty_input = match host {
-        HostOs::Windows => "NUL",
-        HostOs::Linux | HostOs::Other(_) => "/dev/null",
+    // Whether the C runtime is UCRT is MinGW's question, asked on Windows
+    // only: a Linux GCC has no `_mingw.h`, and asked to include it would
+    // fail to preprocess and be judged unable to run. Selection there reads
+    // the target and the version alone (`docs/en/specs/toolchain.md`,
+    // "Linux (M8)").
+    let (empty_input, mingw): (&str, &[&str]) = match host {
+        HostOs::Windows => ("NUL", &["-include", "_mingw.h"]),
+        HostOs::Linux | HostOs::Other(_) => ("/dev/null", &[]),
     };
-    let args = ["-dM", "-E", "-x", "c", "-include", "_mingw.h", empty_input];
+    let args: Vec<&str> = ["-dM", "-E", "-x", "c"]
+        .into_iter()
+        .chain(mingw.iter().copied())
+        .chain([empty_input])
+        .collect();
     // A GCC that cannot preprocess cannot build either; calling it MSVCRT
     // would send its user to install the GCC they already have.
     let Some(macros) = ask(path, &args, run, env) else {
@@ -672,6 +694,109 @@ mod tests {
             install(gcc, host, &env, &runner).unwrap();
             assert_eq!(*runner.0.borrow(), [want, want], "{host:?}");
         }
+    }
+
+    /// A GCC on Linux is not asked for `_mingw.h`, which it does not have
+    /// (asked, it fails to preprocess, as Ubuntu's GCC 13 does), yet is
+    /// still asked to preprocess, so one that cannot is not taken as one
+    /// that runs.
+    ///
+    /// Mutation: ask a Linux GCC for `_mingw.h`, or stop asking it to
+    /// preprocess; this test fails.
+    #[test]
+    fn a_linux_gcc_is_not_asked_for_mingw_h() {
+        /// Answers as Ubuntu 24.04's GCC 13: no `_mingw.h`; `cc1` missing
+        /// in a directory named `nocc1`.
+        struct Ubuntu;
+
+        impl Runner for Ubuntu {
+            fn run(&self, program: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<Output> {
+                let output = |success: bool, stdout: &str| Output {
+                    success,
+                    stdout: stdout.as_bytes().to_vec(),
+                    stderr: Vec::new(),
+                };
+                let no_cc1 = program.parent().unwrap().ends_with("nocc1");
+                Ok(match args[0].to_str().unwrap() {
+                    "-dumpfullversion" => output(true, "13.3.0\n"),
+                    "--version" => output(true, "gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0\n"),
+                    "-dumpmachine" => output(true, "x86_64-linux-gnu\n"),
+                    "-dM" if no_cc1 || args.contains(&OsStr::new("_mingw.h")) => output(false, ""),
+                    "-dM" => output(true, "#define __linux__ 1\n"),
+                    _ => output(false, ""),
+                })
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let usr = root.path().join("usr").join("bin");
+        let broken = root.path().join("nocc1");
+        for dir in [&usr, &broken] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("gcc"), "").unwrap();
+        }
+        let env = env_with_path(&[&usr, &broken]);
+        let found = find_in(&env, HostOs::Linux, None, &[], &Ubuntu).unwrap();
+        let probes: Vec<&Probe> = found.iter().map(|g| &g.probe).collect();
+        assert_eq!(
+            probes,
+            [
+                &Probe::Ran {
+                    version: Version::find_in("13.3.0").unwrap(),
+                    prerelease: false,
+                    target: Some("x86_64-linux-gnu".to_owned()),
+                    ucrt: false,
+                },
+                &Probe::Failed,
+            ]
+        );
+    }
+
+    /// A `gcc` that is Clang (a `gcc -> clang` link) is found to be Clang,
+    /// whether it answers `-dumpfullversion` with nothing, as Ubuntu's
+    /// Clang 18 does, or with a version of its own.
+    ///
+    /// Mutation: stop reading `--version` for `clang version`, or read it
+    /// only once `-dumpfullversion` gave a version; this test fails.
+    #[test]
+    fn a_gcc_that_is_clang_is_found_to_be_clang() {
+        /// Answers as Ubuntu 24.04's Clang 18 named `gcc`; in a directory
+        /// named `answers`, one that prints a version for
+        /// `-dumpfullversion`.
+        struct ClangAsGcc;
+
+        impl Runner for ClangAsGcc {
+            fn run(&self, program: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<Output> {
+                let answers = program.parent().unwrap().ends_with("answers");
+                let output = |stdout: &str, stderr: &str| Output {
+                    success: true,
+                    stdout: stdout.as_bytes().to_vec(),
+                    stderr: stderr.as_bytes().to_vec(),
+                };
+                Ok(match args[0].to_str().unwrap() {
+                    "-dumpfullversion" if answers => output("18.1.3\n", ""),
+                    "-dumpfullversion" => output("", "clang: error: no input files\n"),
+                    "--version" => output(
+                        "Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\n",
+                        "",
+                    ),
+                    "-dumpmachine" => output("x86_64-pc-linux-gnu\n", ""),
+                    _ => output("#define __clang__ 1\n", ""),
+                })
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let silent = root.path().join("silent");
+        let answers = root.path().join("answers");
+        for dir in [&silent, &answers] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("gcc"), "").unwrap();
+        }
+        let env = env_with_path(&[&silent, &answers]);
+        let found = find_in(&env, HostOs::Linux, None, &[], &ClangAsGcc).unwrap();
+        let probes: Vec<&Probe> = found.iter().map(|g| &g.probe).collect();
+        assert_eq!(probes, [&Probe::Clang, &Probe::Clang]);
     }
 
     /// A configured path with no file is an error naming the setting.
