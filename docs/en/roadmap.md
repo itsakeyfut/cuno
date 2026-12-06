@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/roadmap.md @ blob 956bdf243e334b143134b21693a413a4b8f40185 -->
+<!-- translated-from: docs/ja/roadmap.md @ blob c9248712bd73078b4a1add8d98c8dc10914d3a7d -->
 
 # cuno Roadmap
 
@@ -9,6 +9,7 @@
 
 - Milestones are worked on **in order**. Work on the next milestone starts only after everything in the current milestone is complete.
 - **There are no deadlines**. A milestone is complete when its completion criteria are met.
+- From M8 on, each milestone adds about five libraries to the recipe index (more if needed). They are chosen from "[Recipe candidates](#recipe-candidates)" below, and each milestone gets one tracking issue for them.
 
 ## Overview
 
@@ -130,6 +131,7 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 
 - Linux / macOS support (including distribution of cuno itself)
 - Cross-compilation (`--target`, Android / WebAssembly)
+- Add five recipes: fmt, nlohmann/json, spdlog (used header-only), zlib and glfw. For that, make header-only libraries expressible in a recipe
 
 **Completion criteria**: the MVP workflow works on Linux / macOS, and builds for Android / WebAssembly can be made from Windows.
 
@@ -166,6 +168,24 @@ Enable building what runs with no standard library and no OS (an OS kernel, a bo
 - Guides for OS and embedded development
 
 **Completion criteria**: a project with an assembly entry and a C kernel builds with `cuno build` for bare-metal x86_64 and boots under QEMU with `cuno run`. Firmware for ARM Cortex-M builds with both GCC and Clang.
+
+## Recipe candidates
+
+Candidate libraries to add to the recipe index after M8, in the order they are to be added. The parentheses say what making that library a recipe needs or should watch for. What the current recipe format lacks (definitions handed to the user's compile, a dependency on another recipe) is built in the milestone that adds that library. The order is reviewed in each milestone's tracking issue.
+
+1. glm (header-only)
+2. tinyxml2
+3. Box2D
+4. CLI11 (header-only)
+5. Building spdlog as a library (definitions passed to the dependent's compiles)
+6. yaml-cpp (definitions passed to the dependent's compiles)
+7. libpng (a dependency on another recipe: zlib)
+8. freetype (a dependency on another recipe: zlib)
+9. Eigen (header-only)
+10. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
+11. curl (many settings; TLS uses the OS's)
+
+The criteria for choosing are in [dependencies.md](specs/dependencies.md#the-index-and-recipes).
 
 ## Future considerations
 

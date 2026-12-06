@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob c8d9d3fa9340689f0e89c80081a5f539ccbd8fe7 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 8a346f3890f5dcec2841b03813279f2cc091a8e1 -->
 
 # Dependency Management
 
@@ -261,6 +261,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
   ``error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all`` and `help: change one of these requirements`
 - A recipe may write its library's license as an SPDX expression in `license` ("Linking" above).
+- A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
+  - With every compiler cuno handles on Windows (MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand with each of the four compilers, and puts one usage example in `examples/`.
+    - Rationale: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, it shows up as a readable error on the user's machine.
+  - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
 - A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
   - Rationale: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
 - Errors (all exit code 3):
