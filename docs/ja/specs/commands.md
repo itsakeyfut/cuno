@@ -118,6 +118,8 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 - **パッケージ名の規則**: 英数字・`-`・`_` のみ。先頭は英字。違反すればエラー（終了コード 2）。`--name` を省略してディレクトリ名が規則に合わない場合もエラーにし、`--name` での指定を案内する。
   - Windows の予約名（`con`、`prn`、`aux`、`nul`、`com1`〜`com9`、`lpt1`〜`lpt9`。大文字・小文字を問わない）も、どの OS でもエラーにする。
     - 理由: パッケージ名はディレクトリ名と実行ファイル名になる。Windows ではこれらの名前のファイルやディレクトリを作れないか、作れても消しにくい。
+  - cuno がプロファイルのディレクトリに作るディレクトリの名前（`gen`、`lib`、`obj`、`test`。大文字・小文字を問わない）も、どの OS でもエラー（終了コード 3）にし、何も作らない。`--lib` では、既定の実行ファイルを作らないので、エラーにしない。
+    - 理由: パッケージ名は既定の実行ファイルの名前になり、ビルド系コマンドはその名前の実行ファイルをエラー（終了コード 3）にする（[project-layout.md](project-layout.md#エントリファイルとパッケージ本体)）。作った直後のパッケージがビルドできないことを、作る前に示す。終了コードもビルドと同じにする。
 - **作成先のディレクトリが既にある場合**はエラー（終了コード 2）。既存ディレクトリのプロジェクト化は [`cuno init`](#cuno-init-パス) で扱う。
 - Windows で、`<パス>` がドライブに依存する形（ドライブを書かずに `\` や `/` で始まる `/x`、ドライブの後に区切りがない `C:x`）ならエラー（終了コード 3）にし、何も作らない。``error: the path is `<パス>`, which depends on the current drive`` と `help: write an absolute path, or a path relative to the current directory`。
   - 理由: どこに作るかが、そのときのドライブやドライブごとのカレントディレクトリで変わる。`--target-dir` などのパスと同じ扱い（[manifest.md](manifest.md)）。
@@ -181,6 +183,7 @@ cargo を基準に、C/C++ と cuno 固有の事情を加えたコマンド体�
 |---|---|
 | 名前が規則に合わない | `` error: `<名前>` is not a valid package name `` と `help: a package name starts with a letter and has only letters, digits, - and _`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
 | 名前が Windows の予約名 | `` error: `<名前>` is a reserved name on Windows `` と `help: choose another name` |
+| 名前が cuno のディレクトリの名前 | `` error: `<名前>` cannot name a package: its executable would take the name of cuno's `<ディレクトリ>` directory `` と `help: choose another name; gen, lib, obj and test are cuno's`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
 | 作成先がある | `` error: `<パス>` already exists `` |
 | `--std` が知らない規格 | `` error: `<規格>` is not a standard cuno knows `` と `help: use one of c11, c17, c23, c++17, c++20, c++23` |
 

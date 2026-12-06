@@ -97,6 +97,7 @@
 | レシピインデックスのライブラリの公開ヘッダのディレクトリ（システムヘッダとして。上のインクルードパスの後。`exceptions` か `rtti` が `false` なら、上のインクルードパスに加える。[dependencies.md](dependencies.md#依存とともにビルドする)） | `/external:I<dir>`（1 つ以上あれば `/external:W0` を 1 回） | `/external:I<dir>`（同じ） | `-isystem<dir>` | `-isystem<dir>` |
 | `runtime` `dynamic` / `static`（Windows だけ。下記） | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
 | `[lib] kind = "shared"` のパッケージのソース（Linux だけ。[project-layout.md](project-layout.md#ライブラリ)） | — | — | `-fPIC -fvisibility=hidden` | `-fPIC -fvisibility=hidden` |
+| `[lib] kind = "static"` のパッケージのソース（Linux だけ） | — | — | `-fPIC` | `-fPIC` |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
 | `opt-level` `0` / `1` / `2` / `3` / `"s"` | `/Od` / `/O2` / `/O2` / `/O2` / `/O1` | MSVC と同じ | `-O0` / `-O1` / `-O2` / `-O3` / `-Os` | `-O0` / `-O1` / `-O2` / `-O3` / `-Os` |
@@ -108,6 +109,8 @@
 - Linux では、コンパイルには `runtime` の行の引数をどのコンパイラにも付けない。`runtime = "static"` は、リンクで GCC のランタイムと C++ の標準ライブラリを取り込む（下の「リンク」）。
   - 理由: `-fms-runtime-lib` は MSVC の C ランタイムを選ぶ引数で、Linux の Clang には意味がない。付けると Clang は `argument unused during compilation` と警告し、`warnings-as-errors` ではすべてのコンパイルが失敗する（Ubuntu 24.04 の Clang 18 で確認）。Linux でランタイムを取り込むかどうかは、コンパイルではなくリンクで決まる（下の「リンク」）。
 - `[lib] kind = "shared"` のパッケージのソース（本体、エントリファイル、テスト。本体は実行ファイルとテストにも使う）は、Linux では `-fPIC -fvisibility=hidden` でコンパイルする。`-fPIC` は `.so` に入れるオブジェクトに要る。`-fvisibility=hidden` は、`<NAME>_API` を付けたものだけを公開するため（[project-layout.md](project-layout.md#ライブラリ)）。`runtime` の行の直後に置く。
+- `[lib] kind = "static"` のパッケージのソースも、Linux では `-fPIC` でコンパイルする（同じ位置。`-fvisibility=hidden` は付けない）。
+  - 理由: static のライブラリは、それに依存する shared のライブラリの `.so` に取り込まれることがある。位置独立でないオブジェクト（Ubuntu の GCC・Clang の既定の `-fPIE` を含む）がグローバルなデータを使うと、`.so` のリンクが `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` で失敗する（Ubuntu 24.04 の GCC 13 で確認）。どこに取り込まれるかはライブラリのビルドでは決まらないので、いつも付ける。`-fvisibility=hidden` を付けないのは、static のライブラリは `<NAME>_API` で公開を示さず（空）、隠すと、それを取り込んだ `.so` を通して使う側から見えなくなるため。
 
 ### ライブラリの作成
 
@@ -115,7 +118,7 @@
 
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| `static` を作るツール | cl と同じディレクトリの `lib.exe`（`/NOLOGO /OUT:<ファイル>`） | clang-cl と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`） | clang と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`。Linux では clang と同じディレクトリの `ar`（`rcs <ファイル>`）） | GCC と同じディレクトリの `ar`（`rcs <ファイル>`） |
+| `static` を作るツール | cl と同じディレクトリの `lib.exe`（`/NOLOGO /OUT:<ファイル>`） | clang-cl と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`） | clang と同じディレクトリの `llvm-lib`（`/OUT:<ファイル>`。Linux では clang と同じディレクトリの `llvm-ar`（`rcs <ファイル>`。下記）） | GCC と同じディレクトリの `ar`（`rcs <ファイル>`） |
 | `static` のファイル | `<名前>.lib` | `<名前>.lib` | `<名前>.lib`（Linux では `lib<名前>.a`） | `lib<名前>.a` |
 | `shared` のリンク | リンクと同じドライバに `/LD`、`/Fe:<dll>`、`/link /IMPLIB:<import>`（`debug-info` では `/PDB:<pdb>` も） | リンクと同じドライバに `/LD`、`/Fe:<dll>`、`/link /IMPLIB:<import>`（`debug-info` では `/PDB:<pdb>` も） | `-shared`、`-o <dll>`、`-Xlinker /implib:<import>`（`debug-info` では `-Xlinker /pdb:<pdb>` も） | `-shared`、`-o <dll>`、`-Xlinker --out-implib -Xlinker <import>` |
 | `shared` のファイル | `<名前>.dll` と import `<名前>.lib`、`<名前>.pdb` | `<名前>.dll` と import `<名前>.lib`、`<名前>.pdb` | `<名前>.dll` と import `<名前>.lib`、`<名前>.pdb` | `<名前>.dll` と import `lib<名前>.dll.a` |
@@ -126,7 +129,8 @@
   - 理由（`-soname`）: 依存する側は `.so` をパスで渡してリンクする（import ライブラリがないため）。SONAME がないと、GNU の `ld` はそのパス（`target/debug/libm.so`）を実行ファイルの `DT_NEEDED` に書き、ローダはそれをカレントディレクトリから読んで `$ORIGIN` を見ない。プロジェクトのルートからなら起動する（`cuno run` と `cuno test` はそこから起動する）が、ほかのディレクトリからは起動しないか、そのパスにある古い `.so` を読む。SONAME があれば `DT_NEEDED` は `libm.so` だけになり、`$ORIGIN` で見つかる（Ubuntu 24.04 の GCC 13 で確認）。
   - 理由（`.so` の `-rpath`）: `.so` が別の `.so` を使うとき、ローダはそれを、使う側の `.so` の RUNPATH で探す（実行ファイルの RUNPATH は、実行ファイル自身が直接使うものにしか効かない）。shared の依存はすべて同じディレクトリにあるので、`$ORIGIN` で見つかる。
 - 理由: `clang` は MSVC と同じ ABI（`--target=x86_64-pc-windows-msvc`）で作るので、ライブラリの形式も MSVC と同じにする。`llvm-lib` は LLVM に同梱されているので、ほかの道具を求めない。
-  - Linux の `clang` は GCC と同じ形式（`lib<名前>.a`）を作るので、GCC と同じく `ar` を使う。Linux の LLVM は `llvm-ar` を版の付いた名前（`llvm-ar-18`）でしか入れないことがあるが、`ar` は binutils の一部として clang と同じディレクトリ（`/usr/bin`）にある。LTO のオブジェクトの索引は、`ar` が LLVM のリンカのプラグイン（Clang の LTO のリンクにも要るもの）を通して作る（Ubuntu 24.04 の Clang 18 で確認）。
+  - Linux の `clang` は GCC と同じ形式（`lib<名前>.a`）を作り、clang と同じディレクトリの `llvm-ar` を使う。名前には clang の版の付け方を引き継ぐ（`clang-22` なら `llvm-ar-22`、`/usr/lib/llvm-22/bin/clang` なら同じディレクトリの `llvm-ar`）。その `llvm-ar` がないときだけ、clang と同じディレクトリの `ar`、それもなければ `PATH` の `ar` を使う。
+    - 理由: binutils の `ar` は、LTO のオブジェクトの索引を、システムの `/usr/lib/bfd-plugins` にある LLVM のプラグインで作る。そのプラグインが選んだ Clang より古い版のものだと、索引からシンボルが落ち、リンクが `undefined reference` で失敗する（Ubuntu 24.04 で、Clang 22 の LTO のオブジェクトを Clang 18 のプラグインの `ar` で束ねて確認）。`llvm-ar` はその Clang 自身の LLVM で読む。Linux の LLVM は `llvm-ar` を版の付いた名前（`llvm-ar-18`）でしか入れないことがあり、`/usr/lib/llvm-22/bin` には `ar` がないため、名前を clang から作り、なければ `ar` に戻る。
 - `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` と、下の「リンク」の import ライブラリの行は使わない。
 - ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルと、`shared` の import ライブラリを消してから作る。`shared` は、DLL と import ライブラリのどちらかがなければ作り直す。
   - 理由: `ar` は既にあるファイルに書き足すので、消したソースのオブジェクトがライブラリに残る。cl は何も公開しない DLL には import ライブラリを作らないので、前のものが残ると、それを今の DLL のものと取り違える。
@@ -134,7 +138,7 @@
 - `kind = "shared"` のパッケージの実行ファイルは、公開を持つ本体をリンクするので、そのままでは実行ファイルと同じ名前の import ライブラリ（link.exe では `.exp` も）を作り、link.exe はそれを毎回表示する。そのため、下の「リンク」の表の import ライブラリの行で作らせない。ほかのパッケージには付けない。
   - 理由: lld（clang・clang-cl）は、`/NOIMPLIB` を後の `/IMPLIB:` より優先し、何も言わない。いつも付けると、プラグイン用に API を公開する実行ファイルが `link-flags` に書いた `/IMPLIB` が、clang 系だけ黙って効かなくなる。`shared` のパッケージの実行ファイルでは、clang 系でこれが起きる。
 - link.exe は DLL をリンクするたびに、import ライブラリと `.exp` を作ったことを、コンソールの言語で 1 行表示する。リンクが成功したときは、この行を表示しない（両方のファイル名を含む行として見分ける）。cuno の作業の記録で、利用者のコードのことではないため。
-- ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
+- ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う（Linux の clang の `llvm-ar` がない場合だけ上の順に探す）。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
 - `lto = true` でも、同じツールと引数で作る（MSVC・clang-cl・clang・GCC で、LTO のオブジェクトからライブラリを作り、それをリンクした実行ファイルが動くことを確認した）。
   - GCC で `gcc-ar` でなく `ar` で足りるのは、LTO のオブジェクトに `-ffat-lto-objects` で通常のコードも入れているため（上の「コンパイル」の `lto`）。
 - オブジェクトは、パッケージ本体のソースのパスの順に渡す。
@@ -142,7 +146,7 @@
 
 ### リンク
 
-リンクはコンパイラのドライバ経由で行う（各ドライバが C ランタイム等のライブラリを自分で加えるため）。GCC のドライバは、C++ のソースを含むパッケージ、または C++ のオブジェクトを含む static の依存をリンクするパッケージでは `g++`（`runtime` の行も C++ のもの）、それ以外の C だけのパッケージでは `gcc`（C++ の標準ライブラリを加えるのは `g++` だけのため）。Linux の clang も同じく、C++ では clang と同じディレクトリの `clang++`（名前の `clang` を `clang++` にしたもの。`clang-18` なら `clang++-18`）でリンクする。Windows の clang は、オブジェクトが MSVC の標準ライブラリを自分で指定するので、`clang` のまま。
+リンクはコンパイラのドライバ経由で行う（各ドライバが C ランタイム等のライブラリを自分で加えるため）。GCC のドライバは、C++ のソースを含むパッケージ、または C++ のオブジェクトを含む static の依存をリンクするパッケージでは `g++`（`runtime` の行も C++ のもの）、それ以外の C だけのパッケージでは `gcc`（C++ の標準ライブラリを加えるのは `g++` だけのため）。`g++` は、`gcc` と同じディレクトリの、名前の `gcc` を `g++` にしたもの（`gcc-13` なら `g++-13`、`gcc.exe` なら `g++.exe`。名前が `gcc` で始まらなければ `g++`）。版の付いた名前を引き継ぐのは、版のない `g++` が別の版の GCC で、コンパイルに使ったものと違う C++ の標準ライブラリをリンクしうるため。Linux の clang も同じく、C++ では clang と同じディレクトリの `clang++`（名前の `clang` を `clang++` にしたもの。`clang-18` なら `clang++-18`）でリンクする。Windows の clang は、オブジェクトが MSVC の標準ライブラリを自分で指定するので、`clang` のまま。
 
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
@@ -160,7 +164,7 @@
 | `link-flags` | `/link` の後に最後にそのまま | `/link` の後に最後にそのまま | ひとつずつ `-Xlinker <flag>` として最後に | ひとつずつ `-Xlinker <flag>` として最後に |
 
 - `<n>` は `opt-level`（`0` / `1` / `2` / `3`、`"s"` は `2`）。
-- `--target=x86_64-pc-windows-msvc` は、コンパイルと同じく Windows だけで付ける。Linux では、`runtime = "static"` のとき GCC・Clang とも `-static-libgcc` を付け、C++ のときは `-static-libstdc++` も付けて、GCC のランタイムと C++ の標準ライブラリを実行ファイルに取り込む。glibc は共有のまま。`dynamic` では何も付けない（ドライバの既定のまま）。
+- `--target=x86_64-pc-windows-msvc` は、コンパイルと同じく Windows だけで付ける。Linux では、`runtime = "static"` のとき GCC・Clang とも `-static-libgcc` を付け、C++ のときは `-static-libstdc++` も付けて、GCC のランタイムと C++ の標準ライブラリを実行ファイルと `shared` の `.so` に取り込む。glibc は共有のまま。`dynamic` では何も付けない（ドライバの既定のまま）。
   - 理由: Windows の `static` と同じく、配った先に同じ版のランタイムがなくても動くように。glibc を取り込む完全な静的リンクは、ホスト名の解決などが動かなくなるため、しない。
 - Linux では、Windows だけの行（`subsystem`、import ライブラリ、`-fuse-ld=lld`、`/opt:lldlto`）の引数を付けない。`subsystem` は Linux では意味がなく、どちらの値でも何もしない。代わりに、実行ファイルには `-Wl,-rpath,$ORIGIN`、テストの実行ファイルには `-Wl,-rpath,$ORIGIN/../../..` を、`subsystem` の行の位置に 1 つの引数として付ける（シェルを通さないので、`$ORIGIN` はそのまま `ld` に届く）。どちらも、そのプロファイルのディレクトリ（`shared` の `.so` を置く場所。[出力](#出力)）を指す。
   - 理由（テストの実行ファイル）: テストの実行ファイルは `test/<パッケージ名>/bin/` にあり、`.so` の隣にない。`$ORIGIN` からの相対パスで同じディレクトリを指せば、`cuno test` は環境変数を足さずにテストを起動でき、cuno の外で起動しても同じ `.so` を読む。
@@ -298,7 +302,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
 - **Linux でのファイル名**: オブジェクトは `.o`（ヘッダ依存のファイルは `.d`）、実行ファイルとテストの実行ファイルは拡張子なし、`static` は `lib<名前>.a`（`ar rcs`）、`shared` は `lib<名前>.so`。import ライブラリはない。
   - `shared` の `.so` は、Windows の DLL と同じく実行ファイルの隣に置く。実行ファイルは `-Wl,-rpath,$ORIGIN` を付けてリンクし、`.so` を自分の隣から探させる。テストの実行ファイルは、同じディレクトリを自分の場所からの相対パス（`-Wl,-rpath,$ORIGIN/../../..`）で探させる（[リンク](#リンク)）。レシピの `.so` も実行ファイルの隣に写す（レシピの `install/lib/` の `*.so` と `*.so.*`）。
     - 理由: `LD_LIBRARY_PATH` を設定しなくても、cuno の外（手で実行する、デバッガ、`target/` ごと写す）で起動できる。Windows と同じ置き方なので、出力の場所を決める規則が OS で分かれない。
-  - `shared` のパッケージのソースは `-fPIC -fvisibility=hidden` でコンパイルする（本体は実行ファイルとテストにも使うので、それらにも同じオブジェクトをリンクする。[コンパイル](#コンパイル)）。
+  - `shared` のパッケージのソースは `-fPIC -fvisibility=hidden`、`static` のパッケージのソースは `-fPIC` でコンパイルする（本体は実行ファイルとテストにも使うので、それらにも同じオブジェクトをリンクする。[コンパイル](#コンパイル)）。
 
 - **compile_commands.json を常に出力する**（clang-tidy とエディタ補完のため）。
   - 置き場所は**プロジェクト直下**（`<プロジェクト>/compile_commands.json`）。`cuno new` が `.gitignore` に追加する。

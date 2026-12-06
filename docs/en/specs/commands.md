@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob fa0d693075f9abee815c9c09de707ab085dd6899 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob acfb15e1de3aaca58ebe64a1786d9e35b806faf0 -->
 
 # Commands
 
@@ -120,6 +120,8 @@ Values of `--color`:
 - **Package name rules**: Only alphanumerics, `-`, and `_`. Must start with a letter. Violations are an error (exit code 2). If `--name` is omitted and the directory name does not satisfy the rules, it is also an error, and the user is directed to specify the name with `--name`.
   - Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
     - Reason: a package name becomes a directory name and an executable name. On Windows, files or directories with these names cannot be created, or are hard to remove once created.
+  - The names of the directories cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 3), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
+    - Reason: the package name becomes the default executable's name, and the build commands refuse an executable of that name (exit code 3; [project-layout.md](project-layout.md#entry-files-and-package-body)). That a package just made would not build is shown before it is made, with the build's exit code.
 - **If the target directory already exists**, it is an error (exit code 2). Turning an existing directory into a project is handled by [`cuno init`](#cuno-init-path).
 - On Windows, if `<path>` depends on the drive (`/x`, which starts with `\` or `/` without a drive, or `C:x`, which has no separator after the drive), it is an error (exit code 3) and nothing is created: ``error: the path is `<path>`, which depends on the current drive`` and `help: write an absolute path, or a path relative to the current directory`.
   - Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([manifest.md](manifest.md)).
@@ -183,6 +185,7 @@ Values of `--vcs`:
 |---|---|
 | The name does not satisfy the rules | `` error: `<name>` is not a valid package name `` and `help: a package name starts with a letter and has only letters, digits, - and _`. If the name came from the directory name, `help: name the package with --name` is also printed |
 | The name is a Windows reserved name | `` error: `<name>` is a reserved name on Windows `` and `help: choose another name` |
+| The name is the name of a cuno directory | `` error: `<name>` cannot name a package: its executable would take the name of cuno's `<directory>` directory `` and `help: choose another name; gen, lib, obj and test are cuno's`. When the name came from the directory name, `help: name the package with --name` is shown as well |
 | The target already exists | `` error: `<path>` already exists `` |
 | `--std` is a standard cuno does not know | `` error: `<standard>` is not a standard cuno knows `` and `help: use one of c11, c17, c23, c++17, c++20, c++23` |
 
