@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 3971e35c04a762d5bc65f990bf4956634229c048 -->
+<!-- translated-from: docs/ja/specs/build.md @ blob aa9ba37e9e67b4d7518546a62e568aafbfc4415e -->
 
 # Build
 
@@ -281,6 +281,11 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 - The command's output is shown as a compiler's is ([commands.md](commands.md#format)). With `-v`, the command run is shown.
 
 ## Output
+
+- **File names on Linux**: objects are `.o` (with `.d` for the header dependency files), executables and test executables have no extension, `static` is `lib<name>.a` (`ar rcs`) and `shared` is `lib<name>.so`. There is no import library.
+  - A `shared` package's `.so` is placed beside the executables, like a DLL on Windows. Executables and test executables are linked with `-Wl,-rpath,$ORIGIN`, so they look for the `.so` beside themselves. A recipe's `.so` is also copied beside the executables.
+    - Rationale: they start outside cuno (run by hand, in a debugger, or with the whole `target/` copied elsewhere) without setting `LD_LIBRARY_PATH`. It is the same placement as on Windows, so the rules that decide where outputs go do not differ by OS.
+  - The sources of a `shared` package are compiled with `-fPIC` (the body is also used for the executables and tests, so the same objects are linked into them too).
 
 - **compile_commands.json is always generated** (for clang-tidy and editor completion).
   - It is placed **at the project root** (`<project>/compile_commands.json`). `cuno new` adds it to `.gitignore`.

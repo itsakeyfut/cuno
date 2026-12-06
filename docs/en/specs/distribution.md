@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/distribution.md @ blob 160b670a7488a7ae9062a06735dfa06b4cf91d2a -->
+<!-- translated-from: docs/ja/specs/distribution.md @ blob 94222753a54c2c2cfdf2a254defddf1fce02cbb9 -->
 
 # Distribution and Operation of cuno Itself
 
@@ -22,6 +22,7 @@
     - Reason: the `.sha256` is served from the same place as the zip, so whoever can rewrite the one can rewrite the other. The attestation is recorded by GitHub, and checked apart from what is served.
   - A final release also publishes all crates to crates.io (installable with `cargo install --locked cuno`). Release candidates are not published to crates.io ([Release process](#release-process)).
 - Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
+- Linux: a shell one-liner ([below](#the-shell-one-liner-linux)). The release also attaches `cuno-<version>-x86_64-unknown-linux-musl.tar.gz` (with `cuno`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level), its `.sha256`, and `install.sh`, which carry the attestation as the Windows ones do.
 - For Rust users: `cargo install --locked cuno`. `--locked` installs with the dependency versions cuno was tested with (the `Cargo.lock` included in the published package). Without it, cargo picks the newest compatible versions at install time, which may be untested or include a malicious update.
 
 ## cuno home directory
@@ -66,12 +67,29 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 - It downloads with `curl.exe`, as cuno does ([Downloads](#downloads)), and unpacks the zip with `tar.exe`, both the ones Windows includes, run from `%SystemRoot%\System32`.
   - Reason: in PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`, and a `PATH` with Git for Windows' tools first finds a GNU tar that cannot read a zip.
 
+### The shell one-liner (Linux)
+
+```
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
+```
+
+- `install.sh` sits at the root of the repository, as `install.ps1` does, and is attached to each release. It runs in POSIX `sh`.
+- The steps are those of `install.ps1` (the cuno home is `CUNO_HOME` or `~/.cuno`; learn the latest version; check the tar.gz against its `.sha256`; put `cuno` at `<cuno home>/bin/cuno`). Only the way it adds to `PATH` differs.
+  - It writes `<cuno home>/env`, a `sh` script that adds `<cuno home>/bin` to `PATH` if it is not there.
+  - To each of `~/.profile`, `~/.bashrc` and `~/.zshenv` that exists, it adds one line that reads that script (`. "<cuno home>/env"`), unless the line is already there. `cuno self uninstall` removes this line.
+  - Reason: as with rewriting `PATH` on Windows, cuno works in a new terminal right after installing. Only one line is added, and the installer prints what it did.
+- A saved `install.sh` takes `--version <x.y.z>` and `--releases <URL>` (the same as `install.ps1`'s `-Version` and `-Releases`). When piping, use `sh -s -- --version <x.y.z>`.
+- It downloads and unpacks with the `curl` and `tar` on `PATH`, and checks with `sha256sum` or `shasum -a 256`. If any of them is missing, it stops with an error naming what is missing and puts nothing in place. It never skips the check.
+- cuno for Linux is statically linked with musl (`x86_64-unknown-linux-musl`).
+  - Reason: one file runs on any distribution, whatever its glibc version (design principle 7 in [concept.md](../concept.md)). cuno does little computation and mostly starts other programs, so musl's slow memory allocation does not matter.
+
 ## Downloads
 
 - When cuno fetches from the network (`cuno self update`, fetching for dependency management), it runs `curl`. On Windows, it runs `%SystemRoot%\System32\curl.exe`, which Windows 10 1803 and later include, by its location, and otherwise the `curl.exe` found on `PATH`.
   - Reason: an older curl earlier on `PATH` (Git for Windows') would otherwise be run. `PATH` is searched too, so that where Windows' own has been removed, a curl the user installed works.
   - Reason: Windows' `curl.exe` verifies TLS against the Windows certificate store and follows the proxy variables such as `HTTPS_PROXY`, so it works behind a company proxy or TLS inspection without the user configuring anything. Building a Rust HTTP library in would leave cuno to handle these itself, and make the binary larger.
-- If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it.
+- On Linux, it runs the `curl` on `PATH`. The same goes for the `tar` used for unpacking.
+- If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it. On Linux, the `help:` says to install it with the distribution's package. A missing `tar` is the same.
 - `curl` is started with `-q` as its first argument, so it reads no user configuration file (`.curlrc`).
   - Reason: a `.curlrc` can say `insecure`, which turns off certificate checks, or name another place to connect to. cuno checks what it downloads, and a configuration file must not quietly change what that check rests on.
   - A proxy is given through environment variables (`HTTPS_PROXY` and the like), not a `.curlrc`. Where a proxy or a certificate is set only in a `.curlrc`, the download fails with curl's error.
@@ -82,9 +100,9 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 ## Self-update
 
 - `cuno self update` updates cuno to the latest release ([commands.md](commands.md#cuno-self-update)).
-- How cuno was installed is told by where the running `cuno.exe` is (compared by path identity).
+- How cuno was installed is told by where the running `cuno.exe` (`cuno` on Linux) is (compared by path identity). On Linux, read `\bin\cuno.exe` below as `/bin/cuno`.
   - `<cuno home>\bin\cuno.exe`: installed by cuno's own installer (the one-liner). cuno updates and removes it.
-  - `<CARGO_HOME>\bin\cuno.exe` (`%USERPROFILE%\.cargo` when `CARGO_HOME` is not set): installed by `cargo install`. cuno points to cargo for updating and removing it.
+  - `<CARGO_HOME>\bin\cuno.exe` (`%USERPROFILE%\.cargo` when `CARGO_HOME` is not set, `~/.cargo` on Linux): installed by `cargo install`. cuno points to cargo for updating and removing it.
   - When the two are the same place (`CARGO_HOME` is the cuno home), it counts as installed by cuno's own installer.
   - Anywhere else (a zip unpacked by hand, for example): cuno does not rewrite itself, and points to installing again with the one-liner.
   - Reason: if the installer recorded how cuno was installed, a record that disagrees with where cuno actually is (when a cuno elsewhere is run, for example) could have the wrong `cuno.exe` rewritten. Telling by location leaves no record to disagree.
@@ -111,7 +129,7 @@ Supported in the order Windows x64 → Linux x64 → macOS (arm64).
 - Before a final release, release candidates `<x.y.z>-rc.<n>` are released. Numbering starts at `rc.1` and goes up by 1. When a release candidate turns up something to fix, the fix is taken in and the next release candidate is released.
   - The release branch's `CHANGELOG.md` holds a single section for the version, whose heading is rewritten as `## [<x.y.z>-rc.<n>]` to match the release candidate being released. When a fix is taken in, it is added to that section.
   - When nothing is left to fix, the final release is the last release candidate's content with `-rc.<n>` taken off the version number and the section's heading changed to `## [<x.y.z>]`.
-- A release candidate is published on GitHub Releases as a pre-release, with the same attachments as a final release. The tag is `v<x.y.z>-rc.<n>`, and the attachments are `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip`, its `.sha256`, and `install.ps1`. The release notes are the section as it stands at that point. It is not published to crates.io.
+- A release candidate is published on GitHub Releases as a pre-release, with the same attachments as a final release. The tag is `v<x.y.z>-rc.<n>`, and the attachments are `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip`, its `.sha256`, and `install.ps1`; for Linux, `cuno-<x.y.z>-rc.<n>-x86_64-unknown-linux-musl.tar.gz`, its `.sha256`, and `install.sh`. The release notes are the section as it stands at that point. It is not published to crates.io.
   - Reason: versions on crates.io cannot be withdrawn, and every candidate would leave a version of every crate behind.
   - GitHub never makes a pre-release the latest release, so the PowerShell one-liner and `cuno self update` do not take a release candidate unless a version is given.
 - Publishing starts by running the release workflow by hand on the release branch (`gh workflow run release.yml --ref release-0.2.0`). Both release candidates and final releases wait for the owner's approval in the `crates-io` environment before publishing. After approval, a final release is first published to crates.io; then the tag is created, and last the GitHub release. A release candidate is tagged, then its GitHub release is created. If the workflow stops partway, running it again on the same commit of the same branch continues from what has not finished. A tag of the same version on this commit whose GitHub release is not yet published is taken as that unfinished run: it counts neither as an already released version below nor in the comparison for the latest release.

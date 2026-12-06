@@ -144,11 +144,12 @@ sources = ["Private"]
   - 理由（`lib/`）: 既定の実行ファイルはパッケージと同じ名前なので、実行ファイルのリンクが作る `.pdb` と shared の `.pdb` が、同じディレクトリでは上書きし合う（`shared` のパッケージの実行ファイルの import ライブラリは、作らない。[build.md](build.md#リンク)）。
   - 理由（DLL）: Windows は、実行ファイルと同じディレクトリから DLL を探す。`lib/` に置くと、DLL を使う実行ファイルが cuno の外（手で実行する、デバッガ、配布）で起動しない。
 - **公開するシンボル**: `[lib]` のパッケージでは、cuno はそのパッケージのソースと `tests/` のコンパイルのたびに（compile_commands.json と `cuno lint` の解析も同じ）マクロ `<NAME>_API` を定義する。`[lib]` のないパッケージでは定義しない。`<NAME>` はパッケージ名を大文字にし、`-` を `_` にしたもの（`my-lib` なら `MY_LIB_API`）。公開する関数や変数の宣言に付ける（`MY_LIB_API int add(int a, int b);`）。
-  - `kind = "shared"` のパッケージ自身のコンパイル（本体、エントリファイル、テスト）では、公開する印（MSVC・clang-cl・clang・GCC とも Windows では `__declspec(dllexport)`。Windows 以外の値はマルチプラットフォーム対応のときに決める）。
-  - そのライブラリに依存する側のコンパイルでは、取り込む印（`__declspec(dllimport)`。依存は [dependencies.md](dependencies.md)）。
+  - `kind = "shared"` のパッケージ自身のコンパイル（本体、エントリファイル、テスト）では、公開する印（MSVC・clang-cl・clang・GCC とも Windows では `__declspec(dllexport)`。Linux では `__attribute__((visibility("default")))` で、そのパッケージのソースは `-fvisibility=hidden` でコンパイルする）。
+  - そのライブラリに依存する側のコンパイルでは、取り込む印（Windows では `__declspec(dllimport)`、Linux では `__attribute__((visibility("default")))`。依存は [dependencies.md](dependencies.md)）。
   - `static` と `header-only` では、どちらでも空。
   - `[lib]` のパッケージで、`Cuno.toml` のどの `defines`（`[build]`、すべての `[platform.<OS>.build]`、すべての `[profile.<name>.build]`。今のビルドで使わない層も含む）でも、`=` の前の名前が `<NAME>_API` と同じものは、`Cuno.toml` を読むときにエラー（終了コード 3）。``error: `<表>.defines` in Cuno.toml defines <NAME>_API, which cuno defines for `[lib]` `` と `help: remove <NAME>_API from `<表>.defines``。`[build.<compiler>] flags` は調べない（生フラグは利用者の責任）。
     - 理由: cuno の定義と重なり、MSVC は黙って一方を使い、clang・GCC は警告し、`warnings-as-errors` では失敗する。同じ設定でコンパイラごとに結果が変わる。
+  - 理由（Linux）: Linux の既定ではすべてのシンボルが公開されるが、それでは印の付け忘れが Linux では見つからず、Windows で初めてリンクエラーになる。印を付けたものだけを公開すれば、どの OS でも同じものが公開される。
   - 理由: Windows の DLL は、印を付けたものしか公開せず、取り込む側にも印が要る。書き方はコンパイラによって違うので、cuno が定義し、利用者は 1 つの名前を書くだけにする（[concept.md](../concept.md) の設計原則 4）。本体は 1 回だけコンパイルして実行ファイルとテストでも共有するので、パッケージ自身の中では値を変えない。
 - `[lib]` だけで実行ファイルのないパッケージでは、実行ファイルがないことはエラーにしない。`cuno build` は本体をコンパイルしてライブラリを作り、`cuno check` は本体を確かめるだけで（ライブラリは作らない。ほかの `check` と同じくリンクしない）、`cuno test` はテストを作って動かす（ライブラリは作らない）。`cuno run` だけは、何もビルドする前に、実行ファイルがないときの既存のエラー（終了コード 3）にする。`[lib]` のないパッケージは今までどおり、実行ファイルがなければエラー。
 

@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob 71c529389e6e9ceca7293ccae0c8ea623d925ef3 -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob d789ee8a23cd7d102a47c6eff8de503a09d83064 -->
 
 # Dependency Management
 
@@ -357,6 +357,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - A recipe without `[[version]]` (one that cannot be built from source, as Vulkan cannot) can be used only with `system = true`. Without it, it is an error (exit code 3). ``error: `<name>` cannot be built from source`` and `help: write <name> = { version = "<condition>", system = true }`.
   - Rationale: so that reading `Cuno.toml` shows it relies on what is installed on the machine.
   - For such a recipe, `cuno add <name>` writes `<name> = { version = "<version>", system = true }` with the installed version. If it is not installed, the error is the one for `system = true` above.
+- A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used. `links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. How the version is read on Linux will be decided in the design of Linux support (#614).
 - `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
 - When the variable's value is a relative path, it is read from the directory cuno was run in.
 - If the installation has no `include` or `lib` directory, it is an error (exit code 3). ``error: the installed `<name>` at <path> has no <directory>`` and `help: set <variable> to where <name> is installed`.

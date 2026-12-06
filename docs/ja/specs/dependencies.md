@@ -355,6 +355,7 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - `[[version]]` のないレシピ（Vulkan のように、ソースからビルドできないもの）は、`system = true` でしか使えない。書かなければエラー（終了コード 3）。``error: `<名前>` cannot be built from source`` と `help: write <名前> = { version = "<条件>", system = true }`。
   - 理由: `Cuno.toml` を読めば、マシンに入っているものに頼っていると分かるように。
   - `cuno add <名前>` は、このレシピでは、インストール済みの版で `<名前> = { version = "<版>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
+- レシピは、OS ごとに見つけ方を変えられる。`[system.linux]` のように OS の名前（`windows` / `linux`）の表を書けば、その OS ではそれを使う。OS の表がなければ `[system]` を使う。`links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。Linux での版の読み方は、Linux 対応の設計（#614）で決める。
 - `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
 - 環境変数の値が相対パスなら、cuno を実行したディレクトリからのものとして読む。
 - インストール先に `include` か `lib` のディレクトリがなければエラー（終了コード 3）。``error: the installed `<名前>` at <パス> has no <ディレクトリ>`` と `help: set <環境変数> to where <名前> is installed`。

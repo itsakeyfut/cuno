@@ -32,6 +32,15 @@
 - GCC は MVP 直後に追加する。Windows の MinGW-w64（ビルド対象は `x86_64-w64-mingw32`）から対応する。MinGW は MSVC のツールセットを使わず、自分のランタイムで動くため、Visual Studio がなくても使える。
   - 理由: cuno 自体は Windows のまま、コンパイラだけを増やせる。Linux の GCC は、cuno 自体を Linux で動かす M8 で扱う。
 
+### Linux（M8）
+
+- OS: Linux x86_64。コンパイラは **GCC** と **Clang**。
+- `PATH` から、C は `gcc` / `clang`、C++ は `g++` / `clang++` の名前で探す。`gcc-13` や `clang-18` のような版付きの名前は探さない。別の場所や版のものは `[toolchain.paths]` で指定する。
+  - 理由: 版付きの名前をすべて探すと、どれを選ぶかの規則が増え、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。
+- ビルド対象はコンパイラの既定（ホストの `x86_64-unknown-linux-gnu`）で、cuno は `--target` を渡さない。MSVC のツールセットも Visual Studio も要らない。C++ の標準ライブラリはコンパイラの既定（GCC・Clang とも、ふつうは libstdc++）。
+- 自動選択の既定は GCC（下の「選択」）。
+- Linux で `msvc` か `clang-cl` が選ばれたらエラー（終了コード 3）。``error: `<名前>` is not available on Linux`` と `help: use gcc or clang`。別のコンパイラで黙ってビルドしない。
+
 ## 言語規格
 
 | | 最低サポート | `cuno new` の既定 |

@@ -175,6 +175,7 @@ cuno_test("add works") {
 - テストの一覧と各テストの結果（成功・失敗・スキップとその理由、失敗した確認の位置と値、`info` の補足）は、cuno が環境変数 `CUNO_TEST_RESULT` で渡したファイルに、cuno だけが解釈する形式で書く。標準出力・標準エラー出力は利用者のものとして捕まえて表示するだけで、cuno は中身を解釈しない。
   - 理由: 利用者の出力にどんな文字列が含まれても、結果を取り違えないため。一覧を標準出力に書くと、プログラムの開始時に何かを表示するライブラリがあるだけで、テストの名前が壊れて実行されなくなる。
 - 結果のファイルを書かずに終わったテスト（クラッシュ、`exit` の呼び出しなど）は失敗とする。終了コードが 0 でも同じ。
+  - クラッシュには `cuno run` と同じ名前を付ける（Windows の終了コード、Linux のシグナル。[commands.md](commands.md#cuno-run)）。
 - 失敗した確認のあとに `skip` したテストは失敗とする（スキップより失敗を優先する）。
 - テストの名前と `CUNO_TEST_RESULT` のパスは、Windows でもコードページに関係なく受け渡す（日本語の名前やパスをそのまま使える）。
 
@@ -203,7 +204,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - cuno が色を付けるとき（[commands.md](commands.md#全コマンドで使えるもの) の `--color` と、その順位）、各テストの行の結果の語に色を付ける: `ok` は緑、`FAILED` は赤、`skipped` は黄（理由は色なし）。`test result:` の行の結果の語も同じ色にする。テストの名前と、テスト実行ファイルが出力したものには色を付けない。
   - 理由: 多くのテストの中から失敗を目で探せるように。色はほかの cuno の表示（`error` は赤、`warning` は黄、`Compiling` などは緑）と同じ太字の色。
 - 各テストの行は、終わった順に出す（並列に実行するため、名前の順とは限らない）。スキップしたテストは、理由があれば `test slow path ... skipped (理由)` と示す。
-- 失敗の詳細は `failures:` の下に、テストごとに `---- 名前 ----` の後、失敗した確認（`ファイル:行: メッセージ`。ファイルはプロジェクトのルートからの相対パス）、`info` の補足、捕まえた標準出力・標準エラー出力の順に出す。結果のファイルを書かずに終わったテストは、終了コードを `the test ended without reporting a result (exit code 3)` のように示す。Windows でクラッシュを表す終了コード（`0xC0000005` など、負の値になるもの）は 16 進で示す。[commands.md](commands.md#cuno-run) の表にあるものは、続けて名前を示す（`the test ended without reporting a result (exit code 0xC0000005, access violation)`）。表にないものはコードだけを示す。`--list` が 0 以外で終わったときの終了コードも同じ。
+- 失敗の詳細は `failures:` の下に、テストごとに `---- 名前 ----` の後、失敗した確認（`ファイル:行: メッセージ`。ファイルはプロジェクトのルートからの相対パス）、`info` の補足、捕まえた標準出力・標準エラー出力の順に出す。結果のファイルを書かずに終わったテストは、終了コードを `the test ended without reporting a result (exit code 3)` のように示す。Windows でクラッシュを表す終了コード（`0xC0000005` など、負の値になるもの）は 16 進で示す。[commands.md](commands.md#cuno-run) の表にあるものは、続けて名前を示す（`the test ended without reporting a result (exit code 0xC0000005, access violation)`）。表にないものはコードだけを示す。Linux でシグナルで終わったものは、`the test ended without reporting a result (killed by signal 11, SIGSEGV)` のように示す（名前を付けるシグナルは commands.md と同じ）。`--list` が 0 以外で終わったときの終了コードも同じ。
 - `--nocapture` では、各テストの出力を、そのテストの行の直後にまとめて出す。並列に実行していても、2 つのテストの出力が混ざることはない。
 - 一覧を取れないテスト実行ファイル（起動できない、`--list` が 0 以外で終わる、同じ名前のテストが別の位置にある、1 つの翻訳単位が同じ位置から同じ名前を 2 回以上登録した、ヘッダ内のマクロ API のテスト、`tests/` のファイルなのに cuno に登録したテストが 1 つもない）は、`error:` で示し、そのテスト実行ファイルのテストは実行しない。
   - `tests/` のファイルのテストが 0 件の場合は `` error: `tests/calc_test.cpp` registers no test with cuno `` と `help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet` を出す。名前の絞り込みの前に、そのファイル自身が登録したテストを数える（絞り込みで 0 件になるのは誤りではない。`tests/` のサブディレクトリの補助ファイルが登録したテストは数えない）。

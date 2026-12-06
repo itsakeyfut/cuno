@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/commands.md @ blob 51af16debac8a7583a7e2a34412ded1807037d01 -->
+<!-- translated-from: docs/ja/specs/commands.md @ blob e0b106ba72fee447d377798ebd0e6201bdee490f -->
 
 # Commands
 
@@ -273,6 +273,9 @@ What it writes depends on what the directory holds.
 | `0xC0000135` | `DLL not found` | A DLL that is needed cannot be found |
 | `0xC0000139` | `entry point not found` | A function the program needs is missing from a DLL (a different version of the DLL) |
 | `0xC0000142` | `DLL initialization failed` | A DLL failed to initialize |
+
+- On Linux, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and one line, `` error: `target/debug/app` was killed by signal 11 (SIGSEGV) ``, goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown.
+  - Rationale: using the same number as the shell lets a script tell it apart from a normal exit. Returning 1 for a signal would make it indistinguishable from a program that exited normally with 1.
 
 ### `cuno test [filter]`
 
