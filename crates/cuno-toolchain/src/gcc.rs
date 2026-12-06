@@ -74,6 +74,9 @@ pub enum Probe {
     },
     /// It ran but gave no version that could be read.
     NoVersion,
+    /// It is Clang under GCC's name (a `gcc -> clang` link): `--version`'s
+    /// first line names `clang version`.
+    Clang,
     /// It could not be started, or exited with an error.
     Failed,
 }
@@ -176,17 +179,26 @@ pub fn env_for(gcc: &Path, env: &Env) -> Env {
 }
 
 /// Runs `gcc` for its version, whether it is a snapshot, its target and
-/// its C runtime, with its own directory first on `PATH`.
+/// its C runtime, or finds it is Clang, with its own directory first on
+/// `PATH`.
 fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     let env = &env_for(path, env);
-    let Some(full) = ask(path, &["-dumpfullversion"], run, env) else {
+    let full = ask(path, &["-dumpfullversion"], run, env);
+    let banner = ask(path, &["--version"], run, env).unwrap_or_default();
+    let first = banner.lines().next().unwrap_or_default();
+    // Clang named `gcc` answers `-dumpfullversion` with nothing, which
+    // would read as a GCC that printed no version, and the version a
+    // Clang that answered it would give is Clang's; its banner says what
+    // it is either way (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
+    if first.contains("clang version") {
+        return Probe::Clang;
+    }
+    let Some(full) = full else {
         return Probe::Failed;
     };
     let Some(version) = Version::find_in(full.trim()) else {
         return Probe::NoVersion;
     };
-    let banner = ask(path, &["--version"], run, env).unwrap_or_default();
-    let first = banner.lines().next().unwrap_or_default();
     let prerelease = first.contains("experimental") || first.contains("prerelease");
     let target = ask(path, &["-dumpmachine"], run, env)
         .map(|t| t.trim().to_owned())
@@ -195,7 +207,7 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     // only: a Linux GCC has no `_mingw.h`, and asked to include it would
     // fail to preprocess and be judged unable to run. Selection there reads
     // the target and the version alone (`docs/en/specs/toolchain.md`,
-    // "Linux (M8)"). The target is the host's, as cuno builds for itself.
+    // "Linux (M8)").
     let (empty_input, mingw): (&str, &[&str]) = match host {
         HostOs::Windows => ("NUL", &["-include", "_mingw.h"]),
         HostOs::Linux | HostOs::Other(_) => ("/dev/null", &[]),
@@ -738,6 +750,53 @@ mod tests {
                 &Probe::Failed,
             ]
         );
+    }
+
+    /// A `gcc` that is Clang (a `gcc -> clang` link) is found to be Clang,
+    /// whether it answers `-dumpfullversion` with nothing, as Ubuntu's
+    /// Clang 18 does, or with a version of its own.
+    ///
+    /// Mutation: stop reading `--version` for `clang version`, or read it
+    /// only once `-dumpfullversion` gave a version; this test fails.
+    #[test]
+    fn a_gcc_that_is_clang_is_found_to_be_clang() {
+        /// Answers as Ubuntu 24.04's Clang 18 named `gcc`; in a directory
+        /// named `answers`, one that prints a version for
+        /// `-dumpfullversion`.
+        struct ClangAsGcc;
+
+        impl Runner for ClangAsGcc {
+            fn run(&self, program: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<Output> {
+                let answers = program.parent().unwrap().ends_with("answers");
+                let output = |stdout: &str, stderr: &str| Output {
+                    success: true,
+                    stdout: stdout.as_bytes().to_vec(),
+                    stderr: stderr.as_bytes().to_vec(),
+                };
+                Ok(match args[0].to_str().unwrap() {
+                    "-dumpfullversion" if answers => output("18.1.3\n", ""),
+                    "-dumpfullversion" => output("", "clang: error: no input files\n"),
+                    "--version" => output(
+                        "Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\n",
+                        "",
+                    ),
+                    "-dumpmachine" => output("x86_64-pc-linux-gnu\n", ""),
+                    _ => output("#define __clang__ 1\n", ""),
+                })
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let silent = root.path().join("silent");
+        let answers = root.path().join("answers");
+        for dir in [&silent, &answers] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("gcc"), "").unwrap();
+        }
+        let env = env_with_path(&[&silent, &answers]);
+        let found = find_in(&env, HostOs::Linux, None, &[], &ClangAsGcc).unwrap();
+        let probes: Vec<&Probe> = found.iter().map(|g| &g.probe).collect();
+        assert_eq!(probes, [&Probe::Clang, &Probe::Clang]);
     }
 
     /// A configured path with no file is an error naming the setting.

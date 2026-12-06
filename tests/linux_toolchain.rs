@@ -215,3 +215,111 @@ fn doctor_names_gcc_and_clang_and_nothing_of_windows() {
         );
     }
 }
+
+/// `cuno toolchain list` on Linux lists msvc and clang-cl as not usable
+/// there, with why, rather than not found or left out, and GCC as the
+/// compiler automatic selection takes.
+///
+/// Mutation: in `survey`, map `NotAvailable` to dropping the row; this
+/// test fails.
+#[test]
+fn toolchain_list_says_msvc_and_clang_cl_are_not_available() {
+    let Some(here) = here() else { return };
+    let run = cuno(&package(""), &here, &["toolchain", "list"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let row = |name: &str| {
+        run.stdout
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} row:\n{}", run.stdout))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for name in ["msvc", "clang-cl"] {
+        assert_eq!(
+            row(name),
+            format!("{name} not usable: `{name}` is not available on Linux")
+        );
+    }
+    assert_eq!(
+        row("gcc"),
+        format!(
+            "gcc {} {} (selected: automatic selection)",
+            here.gcc_version,
+            here.gcc.display()
+        )
+    );
+}
+
+/// Naming msvc is not selecting it: `cuno toolchain default msvc` on
+/// Linux writes it and warns that it is not available here (exit code 0),
+/// and `cuno new --compiler msvc` writes it into the new `Cuno.toml`, so
+/// that a configuration shared with Windows can be written on Linux.
+///
+/// Mutation: make `cuno toolchain default` refuse a compiler not
+/// available here (`return Err(...)` instead of the warning); this test
+/// fails.
+#[test]
+fn msvc_can_be_named_on_linux() {
+    let Some(here) = here() else { return };
+    let p = package("");
+    cuno(&p, &here, &["toolchain", "default", "msvc"]).assert(
+        0,
+        "",
+        &format!(
+            "     Updated [toolchain] compiler = \"msvc\" in {}\n\
+             warning: `msvc` is not available on Linux\n\
+             help: use gcc or clang\n",
+            p.home().join("config.toml").display()
+        ),
+    );
+    let config = std::fs::read_to_string(p.home().join("config.toml")).unwrap();
+    assert!(config.contains("compiler = \"msvc\""), "{config}");
+
+    let run = cuno(&p, &here, &["new", "x", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let manifest = std::fs::read_to_string(p.path().join("x").join("Cuno.toml")).unwrap();
+    assert!(
+        manifest.contains("[toolchain]\ncompiler = \"msvc\"\n"),
+        "{manifest}"
+    );
+}
+
+/// `cuno doctor --compiler msvc` on Linux reports msvc as a problem with
+/// its help (exit code 1, as for every problem doctor finds), and has
+/// `Info` lines for gcc and clang only. clang-format and clang-tidy, which
+/// this machine may not have, are left out of what is compared.
+///
+/// Mutation: give msvc or clang-cl an `Info` line on Linux (drop the
+/// `builds_for` filter in `doctor`); this test fails.
+#[test]
+fn doctor_reports_msvc_as_not_available() {
+    let Some(here) = here() else { return };
+    let run = cuno(&package(""), &here, &["doctor", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let mut skip_help = false;
+    let shown: Vec<&str> = run
+        .stderr
+        .lines()
+        .filter(|l| {
+            // A missing clang-format or clang-tidy is an error and a help.
+            let tool = l.contains("clang-format") || l.contains("clang-tidy");
+            let keep = !tool && !(skip_help && l.starts_with("help: "));
+            skip_help = tool && l.starts_with("error: ");
+            keep
+        })
+        .filter(|l| !l.starts_with("    Finished "))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "error: `msvc` is not available on Linux".to_owned(),
+            "help: use gcc or clang".to_owned(),
+            format!("        Info clang {} (not selected)", here.clang_version),
+            format!("        Info gcc {} (not selected)", here.gcc_version),
+        ],
+        "{}",
+        run.stderr
+    );
+}

@@ -56,6 +56,9 @@ pub enum ToolchainError {
         /// Where it was looked for, whose way of installing it the help
         /// names.
         host: HostOs,
+        /// Another compiler found here that selecting would use, which the
+        /// help offers instead (`clang`, when no GCC is usable on Linux).
+        instead: Option<&'static str>,
     },
     /// Copies were found, but none is eligible (a preview, a MinGW build, one
     /// that does not run).
@@ -67,6 +70,9 @@ pub enum ToolchainError {
         /// Where it was looked for, whose way of installing it the help
         /// names.
         host: HostOs,
+        /// Another compiler found here that selecting would use, which the
+        /// help offers instead (`clang`, when no GCC is usable on Linux).
+        instead: Option<&'static str>,
     },
     /// Copies were found, but none satisfies the requirements.
     NoMatchingVersion {
@@ -336,6 +342,18 @@ fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
     }
 }
 
+/// The end of a not-found help offering `instead`, the compiler found
+/// that selecting would use, and the two ways to select it
+/// (`toolchain.md`, "Linux (M8)"); nothing when there is none.
+fn or_instead(instead: Option<&str>) -> String {
+    match instead {
+        Some(other) => format!(
+            ", or build with the {other} found (--compiler {other}, or [toolchain] compiler = \"{other}\")"
+        ),
+        None => String::new(),
+    }
+}
+
 impl ToolchainError {
     /// The error on one line, for a place that has one line to give it (a
     /// row of `cuno toolchain list`, `cuno doctor`'s `Info` line): the
@@ -375,13 +393,24 @@ impl CunoError for ToolchainError {
             ToolchainError::UnknownCompiler { .. } | ToolchainError::UnsupportedCompiler { .. } => {
                 Some(format!("choose {}", crate::compiler::CompilerKind::names()))
             }
-            ToolchainError::CompilerNotFound { compiler, host } => Some(format!(
-                "{}, or write where {compiler} is in [toolchain.paths] {compiler}",
-                how_to_install(Found::Nothing, compiler, *host)
+            ToolchainError::CompilerNotFound {
+                compiler,
+                host,
+                instead,
+            } => Some(format!(
+                "{}, or write where {compiler} is in [toolchain.paths] {compiler}{}",
+                how_to_install(Found::Nothing, compiler, *host),
+                or_instead(*instead)
             )),
-            ToolchainError::NoUsableCompiler { compiler, host, .. } => Some(format!(
-                "{}, or write where a usable {compiler} is in [toolchain.paths] {compiler}",
-                how_to_install(Found::NoneUsable, compiler, *host)
+            ToolchainError::NoUsableCompiler {
+                compiler,
+                host,
+                instead,
+                ..
+            } => Some(format!(
+                "{}, or write where a usable {compiler} is in [toolchain.paths] {compiler}{}",
+                how_to_install(Found::NoneUsable, compiler, *host),
+                or_instead(*instead)
             )),
             ToolchainError::NoMatchingVersion { compiler, .. } => Some(format!(
                 "install a {compiler} that satisfies it, or change [toolchain.version] {compiler}"
@@ -434,7 +463,11 @@ impl CunoError for ToolchainError {
             ),
             ToolchainError::NotAvailable { os, .. } => Some(match os {
                 TargetOs::Linux => "use gcc or clang".to_owned(),
-                // Every compiler builds for Windows; answered all the same.
+                // Nothing reaches this today: every compiler builds for
+                // Windows (`CompilerKind::builds_for`). The arm, and
+                // Display's, are kept rather than the type narrowed to
+                // Linux, so that a new `TargetOs` must answer here (a
+                // compile error) instead of inheriting Linux's words.
                 TargetOs::Windows => format!("choose {}", crate::compiler::CompilerKind::names()),
             }),
             ToolchainError::UnsupportedHost { .. } => {
@@ -509,11 +542,13 @@ mod tests {
             ToolchainError::CompilerNotFound {
                 compiler: "x",
                 host: HostOs::Windows,
+                instead: None,
             },
             ToolchainError::NoUsableCompiler {
                 compiler: "x",
                 excluded: vec![],
                 host: HostOs::Windows,
+                instead: None,
             },
             ToolchainError::NoMatchingVersion {
                 compiler: "x",
@@ -628,6 +663,16 @@ mod tests {
                 "`clang-cl` is not available on Linux",
                 "use gcc or clang",
             ),
+            // Unreached today (every compiler builds for Windows), and
+            // still worded for Windows rather than Linux.
+            (
+                ToolchainError::NotAvailable {
+                    compiler: "gcc",
+                    os: TargetOs::Windows,
+                },
+                "`gcc` is not available on Windows",
+                "choose msvc, clang, clang-cl or gcc",
+            ),
             (
                 ToolchainError::NoMatchingVersion {
                     compiler: "msvc",
@@ -681,6 +726,7 @@ mod tests {
                 ToolchainError::CompilerNotFound {
                     compiler: "clang",
                     host: HostOs::Windows,
+                    instead: None,
                 },
                 "no clang was found",
                 "[toolchain.paths] clang",
@@ -690,6 +736,7 @@ mod tests {
                     compiler: "clang",
                     excluded: vec!["a (x)".into(), "b (y)".into()],
                     host: HostOs::Windows,
+                    instead: None,
                 },
                 "no usable clang was found; left out: a (x); b (y)",
                 "release of LLVM",
@@ -698,6 +745,7 @@ mod tests {
                 ToolchainError::CompilerNotFound {
                     compiler: "gcc",
                     host: HostOs::Windows,
+                    instead: None,
                 },
                 "no gcc was found",
                 "pacman -S mingw-w64-ucrt-x86_64-gcc`), or write where gcc is in [toolchain.paths] gcc",
@@ -709,6 +757,7 @@ mod tests {
                         "C:/mingw64/bin/gcc.exe (its C runtime is MSVCRT, not UCRT)".into(),
                     ],
                     host: HostOs::Windows,
+                    instead: None,
                 },
                 "left out: C:/mingw64/bin/gcc.exe (its C runtime is MSVCRT, not UCRT)",
                 "install MSYS2's UCRT64 GCC",
@@ -758,20 +807,24 @@ mod tests {
             ToolchainError::CompilerNotFound {
                 compiler: "gcc",
                 host: HostOs::Linux,
+                instead: None,
             },
             ToolchainError::NoUsableCompiler {
                 compiler: "gcc",
                 excluded: vec!["/opt/gcc (it did not run)".into()],
                 host: HostOs::Linux,
+                instead: None,
             },
             ToolchainError::CompilerNotFound {
                 compiler: "clang",
                 host: HostOs::Linux,
+                instead: None,
             },
             ToolchainError::NoUsableCompiler {
                 compiler: "clang-tidy",
                 excluded: vec![],
                 host: HostOs::Linux,
+                instead: None,
             },
             ToolchainError::DriverUnreadable {
                 compiler: "gcc",
@@ -796,6 +849,7 @@ mod tests {
             ToolchainError::CompilerNotFound {
                 compiler: "gcc",
                 host: HostOs::Linux,
+                instead: None,
             }
             .help()
             .unwrap(),
@@ -804,6 +858,7 @@ mod tests {
         let windows = ToolchainError::CompilerNotFound {
             compiler: "gcc",
             host: HostOs::Windows,
+            instead: None,
         }
         .help()
         .unwrap();
@@ -821,11 +876,16 @@ mod tests {
     /// test fails.
     #[test]
     fn each_way_to_install_is_said_in_full() {
-        let not_found = |compiler, host| ToolchainError::CompilerNotFound { compiler, host };
+        let not_found = |compiler, host| ToolchainError::CompilerNotFound {
+            compiler,
+            host,
+            instead: None,
+        };
         let none_usable = |compiler, host| ToolchainError::NoUsableCompiler {
             compiler,
             excluded: vec![],
             host,
+            instead: None,
         };
         let broken = |compiler, host| ToolchainError::DriverUnreadable {
             compiler,
@@ -870,6 +930,40 @@ mod tests {
         ];
         for (error, want) in cases {
             assert_eq!(error.help().unwrap(), want, "{error:?}");
+        }
+    }
+
+    /// A compiler not found, or none usable, with another found that
+    /// selecting would use, offers it after the ways to install, with both
+    /// ways to select it; without one, the help ends at the setting.
+    ///
+    /// Mutation: drop `instead` from either help, or reword it; this test
+    /// fails.
+    #[test]
+    fn the_help_offers_the_compiler_found_instead() {
+        let offer = ", or build with the clang found (--compiler clang, or [toolchain] compiler = \"clang\")";
+        let install = "install gcc with your distribution's package manager";
+        for instead in [Some("clang"), None] {
+            let end = if instead.is_some() { offer } else { "" };
+            let not_found = ToolchainError::CompilerNotFound {
+                compiler: "gcc",
+                host: HostOs::Linux,
+                instead,
+            };
+            assert_eq!(
+                not_found.help().unwrap(),
+                format!("{install}, or write where gcc is in [toolchain.paths] gcc{end}")
+            );
+            let none_usable = ToolchainError::NoUsableCompiler {
+                compiler: "gcc",
+                excluded: vec!["/usr/bin/gcc (it is clang, not gcc)".into()],
+                host: HostOs::Linux,
+                instead,
+            };
+            assert_eq!(
+                none_usable.help().unwrap(),
+                format!("{install}, or write where a usable gcc is in [toolchain.paths] gcc{end}")
+            );
         }
     }
 
