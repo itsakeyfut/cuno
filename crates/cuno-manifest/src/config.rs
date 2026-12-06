@@ -46,6 +46,9 @@ pub struct Config {
     /// `[index] path`, resolved against the file's base; read from the
     /// user's config only (`docs/en/specs/manifest.md`, "`[index]`").
     pub index: Option<PathBuf>,
+    /// `[vendor] dir`, resolved against the file's base; read from a
+    /// project's config only (`docs/en/specs/manifest.md`, "`[vendor]`").
+    pub vendor: Option<LocatedDir>,
 }
 
 /// Which of the two configs a file is (`docs/en/specs/manifest.md`,
@@ -109,12 +112,19 @@ struct RawConfig {
     term: Option<RawTerm>,
     alias: Option<toml::Table>,
     index: Option<RawIndex>,
+    vendor: Option<RawVendor>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
 struct RawIndex {
     path: Option<PathBuf>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(expecting = "a table")]
+struct RawVendor {
+    dir: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Default)]
@@ -310,6 +320,20 @@ pub fn parse_config(
         }
         (Some(RawIndex { path: None }) | None, _) => None,
     };
+    // Where a project keeps its dependencies is the project's, not a
+    // machine's (`manifest.md`, "`[vendor]`").
+    let vendor = match (raw.vendor, layer) {
+        (Some(RawVendor { dir: Some(dir) }), Layer::Project) => Some(LocatedDir {
+            path: path("vendor.dir", &dir)?,
+            written: dir,
+            location: doc.locate("vendor.dir"),
+        }),
+        (Some(RawVendor { dir: Some(_) }), Layer::User) => {
+            unknown.push("vendor.dir".to_owned());
+            None
+        }
+        (Some(RawVendor { dir: None }) | None, _) => None,
+    };
 
     let term = raw.term.unwrap_or_default();
     let color = match term.color.as_deref() {
@@ -337,6 +361,7 @@ pub fn parse_config(
             color,
             verbose: term.verbose,
             index,
+            vendor,
         },
         warnings,
     })
@@ -575,6 +600,35 @@ mod tests {
         assert_eq!(
             shown,
             [(2, "unknown key `index.path` in config.toml, ignored")]
+        );
+    }
+
+    /// `[vendor] dir` is read from a project's config, resolved against its
+    /// base; in the user's it is an unknown key, warned about and ignored
+    /// (`docs/en/specs/manifest.md`, "`[vendor]`").
+    ///
+    /// Mutation: read it in the user's config too, keep it unresolved, or
+    /// ignore it without the warning; this test fails.
+    #[test]
+    fn the_vendor_dir_is_the_project_s_alone() {
+        let text = "[vendor]\ndir = \"vendor\"\n";
+        let project =
+            parse_config(text, Path::new("config.toml"), &base(), Layer::Project).unwrap();
+        assert_eq!(
+            project.value.vendor.map(|d| d.path),
+            Some(base().join("vendor"))
+        );
+        assert!(project.warnings.is_empty());
+        let user = read(text).unwrap();
+        assert_eq!(user.value.vendor, None);
+        let shown: Vec<(usize, &str)> = user
+            .warnings
+            .iter()
+            .map(|w| (w.location.as_ref().unwrap().line, w.message.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [(2, "unknown key `vendor.dir` in config.toml, ignored")]
         );
     }
 

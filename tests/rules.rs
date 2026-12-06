@@ -41,6 +41,7 @@ const COLOR: &[(&str, Row)] = &[
     ("update", Runs(&["update"])),
     ("tree", Runs(&["tree"])),
     ("fetch", Runs(&["fetch"])),
+    ("vendor", Runs(&["vendor"])),
     ("toolchain", Runs(&["toolchain", "list"])),
     ("self", Runs(&["self", "update"])),
 ];
@@ -72,6 +73,7 @@ const OUTSIDE_A_PROJECT: &[(&str, Row)] = &[
     ("update", Runs(&["update"])),
     ("tree", Runs(&["tree"])),
     ("fetch", Runs(&["fetch"])),
+    ("vendor", Runs(&["vendor"])),
     (
         "toolchain",
         DoesNotApply("it lists the machine's compilers, in a project or not"),
@@ -100,6 +102,7 @@ const OUTPUT_DIRECTORY: &[(&str, Row)] = &[
     ("update", DoesNotApply("it has no output directory")),
     ("tree", DoesNotApply("it has no output directory")),
     ("fetch", DoesNotApply("it has no output directory")),
+    ("vendor", DoesNotApply("it has no output directory")),
     ("toolchain", Runs(&["toolchain", "list"])),
     ("self", DoesNotApply("it has no output directory")),
 ];
@@ -138,6 +141,10 @@ const CONFIGURED_COPY: &[(&str, Row)] = &[
         DoesNotApply("it runs git, curl and tar, never a compiler tool"),
     ),
     (
+        "vendor",
+        DoesNotApply("it runs git, curl and tar, never a compiler tool"),
+    ),
+    (
         "toolchain",
         DoesNotApply(
             "it lists the copy as not usable, with this reason, on stdout; reporting it as a problem is doctor's",
@@ -163,6 +170,7 @@ const DRIVE_RELATIVE_PATH: &[(&str, Row)] = &[
     ("update", DoesNotApply("it takes no path")),
     ("tree", DoesNotApply("it takes no path")),
     ("fetch", DoesNotApply("it takes no path")),
+    ("vendor", DoesNotApply("it takes no path")),
     ("toolchain", DoesNotApply("it takes no path")),
     ("self", DoesNotApply("it takes no path")),
 ];
@@ -209,6 +217,10 @@ const DEPENDENCY_VALUE: &[(&str, Row)] = &[
     ),
     (
         "fetch",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "vendor",
         DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
     ),
     ("toolchain", DoesNotApply("it takes no dependency")),

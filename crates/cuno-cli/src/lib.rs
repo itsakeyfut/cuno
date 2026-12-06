@@ -291,6 +291,11 @@ enum Command {
         #[command(flatten)]
         fetch: FetchOpts,
     },
+    /// Copy the dependencies' sources into vendor/, to build without fetching
+    Vendor {
+        #[command(flatten)]
+        fetch: FetchOpts,
+    },
     /// List the compilers cuno finds, or choose the default one
     Toolchain {
         #[command(subcommand)]
@@ -986,7 +991,8 @@ fn dispatch(
             | Command::Remove { .. }
             | Command::Update { .. }
             | Command::Tree { .. }
-            | Command::Fetch { .. }),
+            | Command::Fetch { .. }
+            | Command::Vendor { .. }),
         ) => {
             let cwd = given.cwd()?;
             let resolved = resolve_settings(
@@ -1041,6 +1047,9 @@ fn dispatch(
                 ),
                 Command::Fetch { fetch } => {
                     deps::fetch(fetch.into(), resolved, env, host, &cwd, shell)
+                }
+                Command::Vendor { fetch } => {
+                    deps::vendor(fetch.into(), resolved, env, host, &cwd, shell)
                 }
                 _ => unreachable!("only the dependency commands come here"),
             };

@@ -360,6 +360,11 @@ impl<'a> Cache<'a> {
         self.sources.join("git").join(kind).join(hash.short())
     }
 
+    /// The directory an archive whose SHA-256 is `sha256` is extracted into.
+    pub fn archive_dir(&self, sha256: &Sha256Digest) -> PathBuf {
+        self.sources.join("url").join(sha256.short())
+    }
+
     /// The directory the files of `commit` of `url` are in once checked
     /// out.
     pub fn checkout_dir(&self, url: &str, commit: &CommitId) -> PathBuf {
@@ -540,14 +545,19 @@ impl DownloadFile {
 
 /// The package directory in an extracted archive: its top level when that
 /// has a `Cuno.toml`, else its only directory, as GitHub's archives are
-/// made; else the top level, which the resolution then reports.
-fn package_in(dir: &Path) -> PathBuf {
+/// made; else the top level, which the resolution then reports. A vendored
+/// copy's record beside that directory is not counted.
+pub(crate) fn package_in(dir: &Path) -> PathBuf {
     if dir.join(cuno_manifest::MANIFEST).is_file() {
         return dir.to_owned();
     }
     let entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
         .unwrap_or_default();
+    let entries: Vec<PathBuf> = entries
+        .into_iter()
+        .filter(|e| e.file_name().is_none_or(|n| n != crate::vendor::RECORD))
+        .collect();
     match entries.as_slice() {
         [only] if only.is_dir() => only.clone(),
         _ => dir.to_owned(),

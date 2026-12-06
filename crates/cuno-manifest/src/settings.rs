@@ -78,6 +78,11 @@ pub struct ResolvedPackage {
 pub struct RecipeBuild {
     /// The fetched source, the directory holding its `CMakeLists.txt`.
     pub source: PathBuf,
+    /// Whether the source may change: a vendored copy, which its user may
+    /// edit, rather than a fetched one fixed by its digest
+    /// (`docs/en/specs/dependencies.md`, "vendor (dependencies kept in the
+    /// repository)").
+    pub editable: bool,
     /// This project's copy of what it installs, under the output
     /// directory: `install/` under it.
     pub dir: PathBuf,
@@ -223,6 +228,10 @@ pub struct Settings {
     /// The recipe index `[index] path` names in the user's config, if any
     /// (`docs/en/specs/manifest.md`, "`[index]`").
     pub index: Option<PathBuf>,
+    /// Where the project keeps its vendored dependencies, `[vendor] dir` in
+    /// its `.cuno/config.toml`, if it does (`docs/en/specs/dependencies.md`,
+    /// "vendor (dependencies kept in the repository)").
+    pub vendor: Option<PathBuf>,
 }
 
 impl Settings {
@@ -430,6 +439,27 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         paths.extend(local.paths.clone());
     }
 
+    // Inside the project: a dependency's copy the project does not hold
+    // would not travel with it (`manifest.md`, "`[vendor]`").
+    let vendor = match (local.and_then(|c| c.vendor.clone()), project.as_ref()) {
+        (Some(dir), Some((project, _, _))) => {
+            let resolved = paths::lexical(&dir.path);
+            if !paths::within(&resolved, &project.root, case) {
+                return Err(ConfigError {
+                    message: format!(
+                        "`vendor.dir` in .cuno/config.toml points outside the project: {}",
+                        resolved.display()
+                    ),
+                    location: Some(dir.location),
+                    help: Some("keep vendored dependencies inside the project".to_owned()),
+                    quoted: Vec::new(),
+                });
+            }
+            Some(resolved)
+        }
+        _ => None,
+    };
+
     let compiler = Choices {
         cli: cli.compiler.clone(),
         env: from_env("CUNO_COMPILER").map(|v| v.to_string_lossy().into_owned()),
@@ -465,6 +495,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .unwrap_or(false),
         dependency_sources: BTreeMap::new(),
         index: user.index.clone(),
+        vendor,
         project: project.map(|(project, manifest, _)| ResolvedPackage {
             project,
             manifest,
@@ -1711,6 +1742,33 @@ mod tests {
         );
         assert!(err.message.ends_with("is empty"), "{err}");
         assert_eq!(err.location.unwrap().line, 2);
+    }
+
+    /// `[vendor] dir` in the project's config is the project's own
+    /// directory, and may not point outside it (`manifest.md`, "`[vendor]`").
+    ///
+    /// Mutation: accept a directory outside the project, or drop the
+    /// setting; this test fails.
+    #[test]
+    fn the_vendor_dir_stays_inside_the_project() {
+        let f = Fixture::new();
+        let none = CliSettings::default();
+        f.write("project/.cuno/config.toml", "[vendor]\ndir = \"vendor\"\n");
+        assert_eq!(
+            f.resolve(&f.root, &f.env(&[]), &none).value.vendor,
+            Some(f.root.join("vendor"))
+        );
+        f.write(
+            "project/.cuno/config.toml",
+            "[vendor]\ndir = \"../elsewhere\"\n",
+        );
+        let err = resolve_err(&f, &f.root, &f.env(&[]), &none);
+        assert!(
+            err.message
+                .starts_with("`vendor.dir` in .cuno/config.toml points outside the project: "),
+            "{err}"
+        );
+        assert_eq!(err.location.map(|l| l.line), Some(2));
     }
 
     /// A file the project carries may not put the output outside the project,

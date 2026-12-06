@@ -125,6 +125,7 @@ pub(crate) fn with_resolve_options<T>(
         prefetched,
         index: settings.index.as_deref(),
         recipes_dir: &recipes_dir,
+        vendor: settings.vendor.as_deref(),
     };
     body(&options)
 }
@@ -234,7 +235,11 @@ pub(crate) fn add(
     if name.is_none() && added.git.is_none() && added.url.is_none() && added.path.is_none() {
         return Err(Box::new(AddUsage::NothingToAdd));
     }
-    let settings = in_project(settings, cwd)?;
+    let mut settings = in_project(settings, cwd)?;
+    // They write what a later `cuno vendor` copies: they fetch, whatever
+    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
+    // repository)").
+    settings.vendor = None;
     let (package, file) = project(&settings);
     // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
     // fetched, each value by its key and named by its option
@@ -510,7 +515,11 @@ pub(crate) fn remove(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(settings, cwd)?;
+    let mut settings = in_project(settings, cwd)?;
+    // They write what a later `cuno vendor` copies: they fetch, whatever
+    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
+    // repository)").
+    settings.vendor = None;
     let (package, file) = project(&settings);
     // Each name once, in the order given.
     let mut names = names.to_vec();
@@ -559,7 +568,11 @@ pub(crate) fn update(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(settings, cwd)?;
+    let mut settings = in_project(settings, cwd)?;
+    // They write what a later `cuno vendor` copies: they fetch, whatever
+    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
+    // repository)").
+    settings.vendor = None;
     let (package, file) = project(&settings);
     let forget = match name {
         None => Forget::Everything,
@@ -631,6 +644,103 @@ pub(crate) fn fetch(
     .map_err(boxed)?;
     print_resolved(&resolved, false, shell);
     Ok(0)
+}
+
+/// `cuno vendor`: fetches as `cuno fetch` does, whatever `[vendor]` says,
+/// copies the sources into `vendor/` and says so in `.cuno/config.toml`
+/// (`docs/en/specs/commands.md`, "`cuno vendor`").
+pub(crate) fn vendor(
+    fetching: Fetching,
+    settings: Result<Settings, ConfigError>,
+    env: &Env,
+    host: HostOs,
+    cwd: &Path,
+    shell: &mut Shell,
+) -> Result<i32, Box<dyn CunoError>> {
+    let mut settings = in_project(settings, cwd)?;
+    // This is what fills vendor/, so it fetches.
+    settings.vendor = None;
+    let (package, _) = project(&settings);
+    let root = package.root().to_owned();
+    let dir = root.join("vendor");
+    // An edit is told of before anything is fetched.
+    cuno_deps::vendored_unedited(&dir).map_err(boxed)?;
+    let resolved = resolve(
+        package.clone(),
+        &settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        shell,
+    )
+    .map_err(boxed)?;
+    print_resolved(&resolved, false, shell);
+    let ignored_config = ignored_by_git(&root, &root.join(".cuno").join("config.toml"));
+    with_resolve_options(
+        &settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        |options| cuno_deps::vendor(&resolved.lock, options, &dir, shell),
+    )
+    .map_err(boxed)?;
+    let config = root.join(".cuno").join("config.toml");
+    let text = match std::fs::read_to_string(&config) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(boxed(ConfigError {
+                message: format!("cannot read {}: {e}", config.display()),
+                location: None,
+                help: None,
+                quoted: Vec::new(),
+            }));
+        }
+    };
+    let shown = cuno_manifest::shown_path(&config, cwd);
+    let changed = cuno_manifest::set_vendor_dir(&text, &shown, "vendor").map_err(boxed)?;
+    if changed != text {
+        if let Some(parent) = config.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                boxed(ConfigError {
+                    message: format!("cannot write {}: {e}", config.display()),
+                    location: None,
+                    help: None,
+                    quoted: Vec::new(),
+                })
+            })?;
+        }
+        write(&config, &changed).map_err(boxed)?;
+    }
+    // A clone would not use vendor/ without it (`dependencies.md`, "vendor
+    // (dependencies kept in the repository)").
+    if ignored_config {
+        shell.warning(
+            ".cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/",
+        );
+        shell.help("commit it with git add -f .cuno/config.toml");
+    }
+    Ok(0)
+}
+
+/// Whether Git, run in `root`, ignores `file`; not when Git is not there or
+/// `root` is not in a repository.
+fn ignored_by_git(root: &Path, file: &Path) -> bool {
+    std::process::Command::new("git")
+        .arg("check-ignore")
+        .arg("-q")
+        .arg(file)
+        .current_dir(root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `cuno tree`: resolves as a build does, then writes the graph to `out`.
