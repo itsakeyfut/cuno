@@ -19,4 +19,3 @@ mod state;
 pub mod toolchain;
 
 pub use error::BuildError;
-pub use input::target_os;

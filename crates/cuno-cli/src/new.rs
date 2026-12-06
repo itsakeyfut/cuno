@@ -1266,7 +1266,7 @@ mod tests {
             vcs: Vcs::None,
             lib: false,
         };
-        let err = init(args, dir.path(), cuno_toolchain::HostOs::Other, &mut shell).unwrap_err();
+        let err = init(args, dir.path(), cuno_toolchain::HostOs::Linux, &mut shell).unwrap_err();
         assert!(err.to_string().starts_with("found cuno.toml in "), "{err}");
         let names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()

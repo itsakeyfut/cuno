@@ -24,7 +24,7 @@ use cuno_toolchain::msvc::Registry;
 use cuno_toolchain::prepare::{self, Detected, Prepared};
 use cuno_toolchain::probe::{self as stl, ProbeInputs};
 use cuno_toolchain::select::{self, Choices, LlvmChoice, Selected};
-use cuno_toolchain::{HostOs, Runner, ToolchainError};
+use cuno_toolchain::{HostOs, Runner, Target, ToolchainError};
 
 use crate::bundled;
 use crate::input::{CompileSettings, compile_settings, editor_settings};
@@ -131,7 +131,7 @@ pub fn probe_compiles(
     dependencies: bool,
     profile: Profile,
     cwd: &Path,
-    host: HostOs,
+    target: Target,
     bundled: &Path,
 ) -> Vec<ProbeCompile> {
     let compile = |of: Option<&ResolvedPackage>, cwd: &Path| ProbeCompile {
@@ -149,7 +149,7 @@ pub fn probe_compiles(
             selected.kind,
             profile,
             Lang::Cxx,
-            host,
+            target,
             bundled,
             false,
             Mode::Check,
@@ -198,7 +198,7 @@ pub fn tidy_compile(
     prepared: &Prepared,
     package: Option<&ResolvedPackage>,
     cwd: &Path,
-    host: HostOs,
+    target: Target,
     bundled: &Path,
 ) -> Option<TidyCompile> {
     let project = package.map(|p| (p.root(), &p.manifest));
@@ -213,7 +213,7 @@ pub fn tidy_compile(
     }
     Some(TidyCompile {
         env: prepared.env.clone(),
-        settings: editor_settings(package, selected.kind, Lang::Cxx, host, bundled),
+        settings: editor_settings(package, selected.kind, Lang::Cxx, target, bundled),
         cwd: project.map_or_else(|| cwd.to_owned(), |(root, _)| root.to_owned()),
         selected: selected.clone(),
         include: prepared.include_dirs(),
@@ -434,6 +434,7 @@ pub fn steps(
     cwd: &Path,
     env: &Env,
     host: HostOs,
+    target: Target,
     temp: &Path,
     runner: &dyn Runner,
     registry: &dyn Registry,
@@ -573,7 +574,7 @@ pub fn steps(
             ready_for.compiles_dependencies(),
             profile,
             cwd,
-            host,
+            target,
             &bundled,
         );
         let mut accepted = !compiles.is_empty();
@@ -748,6 +749,7 @@ pub fn ready(
     profile: Profile,
     env: &Env,
     host: HostOs,
+    target: Target,
     temp: &Path,
     runner: &dyn Runner,
     registry: &dyn Registry,
@@ -763,6 +765,7 @@ pub fn ready(
         project.0,
         env,
         host,
+        target,
         temp,
         runner,
         registry,
@@ -908,7 +911,7 @@ mod tests {
                 true,
                 Profile::Dev,
                 cwd,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 bundled,
             )
         };
@@ -916,15 +919,30 @@ mod tests {
             let stl = probes(project);
             assert_eq!(stl.len(), 1);
             assert_eq!(stl[0].cwd, want);
-            let tidy =
-                tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).unwrap();
+            let tidy = tidy_compile(
+                &selected,
+                &prepared,
+                project,
+                cwd,
+                Target::native(HostOs::Windows).unwrap(),
+                bundled,
+            )
+            .unwrap();
             assert_eq!(tidy.cwd, want);
         }
         let c_package = ResolvedPackage::new(root, c.clone());
         let project = Some(&c_package);
         assert!(probes(project).is_empty());
         assert!(
-            tidy_compile(&selected, &prepared, project, cwd, HostOs::Windows, bundled).is_none()
+            tidy_compile(
+                &selected,
+                &prepared,
+                project,
+                cwd,
+                Target::native(HostOs::Windows).unwrap(),
+                bundled
+            )
+            .is_none()
         );
         // A C package with a C++ dependency: the probe runs with the
         // dependency's settings, its own flags and defines and not the
@@ -962,7 +980,7 @@ mod tests {
             false,
             Profile::Dev,
             cwd,
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             bundled,
         );
         assert!(checked.is_empty());
@@ -1035,7 +1053,7 @@ mod tests {
                 &prepared,
                 Some(&with_cxx),
                 cwd,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 bundled
             )
             .is_none()
@@ -1057,7 +1075,7 @@ mod tests {
             &prepared(),
             None,
             Path::new("C:/here"),
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             Path::new("C:/home/include"),
         )
         .unwrap();
@@ -1234,7 +1252,8 @@ mod tests {
                 Profile::Dev,
                 dir.path(),
                 &env,
-                HostOs::Other,
+                HostOs::Linux,
+                Target::native(HostOs::Linux).unwrap(),
                 dir.path(),
                 &runner,
                 &cuno_toolchain::msvc::SystemRegistry,
@@ -1415,7 +1434,8 @@ mod tests {
             Profile::Dev,
             dir.path(),
             &env,
-            HostOs::Other,
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
             dir.path(),
             &runner,
             &cuno_toolchain::msvc::SystemRegistry,

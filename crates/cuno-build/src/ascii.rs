@@ -88,8 +88,8 @@ mod tests {
     use crate::sources::Source;
     use cuno_core::{CunoError, ExitClass, NameCase};
     use cuno_manifest::Profile;
-    use cuno_toolchain::HostOs;
     use cuno_toolchain::flags::{Lang, Subsystem};
+    use cuno_toolchain::{HostOs, Target};
 
     fn layout(root: &str) -> Layout {
         Layout::new(
@@ -97,6 +97,7 @@ mod tests {
             Profile::Dev,
             Path::new(root),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         )
     }
 

@@ -141,6 +141,11 @@ pub enum ToolchainError {
         /// Why it cannot be used, such as `it did not run`.
         why: String,
     },
+    /// cuno runs on a system it cannot build for yet (`Target::native`).
+    UnsupportedSystem {
+        /// The system, by the name Rust gives it (`macos`).
+        os: &'static str,
+    },
 }
 
 impl fmt::Display for ToolchainError {
@@ -241,6 +246,9 @@ impl fmt::Display for ToolchainError {
                     "{setting} is {}, but there is no file there",
                     path.display()
                 )
+            }
+            ToolchainError::UnsupportedSystem { os } => {
+                write!(f, "cuno cannot build on {os} yet")
             }
         }
     }
@@ -354,6 +362,9 @@ impl CunoError for ToolchainError {
             ToolchainError::VswhereFailed { .. } | ToolchainError::ClVersionUnknown { .. } => Some(
                 "repair the Visual Studio installation with the Visual Studio Installer".to_owned(),
             ),
+            ToolchainError::UnsupportedSystem { .. } => {
+                Some("cuno builds on Windows and Linux".to_owned())
+            }
         }
     }
 }
@@ -435,6 +446,7 @@ mod tests {
                 text: "x".into(),
             },
             ToolchainError::VisualStudioNotAt { path: "x".into() },
+            ToolchainError::UnsupportedSystem { os: "x" },
             ToolchainError::RejectedByStl {
                 compiler: "x",
                 version: Version {

@@ -10,7 +10,7 @@ use cuno_manifest::{ConfigError, Profile, Settings};
 use cuno_toolchain::llvm::Tool;
 use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::select::{self, Availability, Choices};
-use cuno_toolchain::{HostOs, SystemRunner};
+use cuno_toolchain::{HostOs, SystemRunner, Target};
 
 use cuno_build::toolchain::{self, ReadyFor, Steps, TidyCompile};
 
@@ -42,12 +42,15 @@ impl Problems<'_> {
 /// the problems, and the diagnosis goes on without them. The compiler goes
 /// through the build's own steps (`toolchain::steps`), which report here
 /// rather than stop.
+// Each argument answers its own question; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub fn doctor(
     compiler: Option<String>,
     resolved: Result<Settings, ConfigError>,
     env: &Env,
     cwd: &Path,
     host: HostOs,
+    target: Target,
     temp: &Path,
     shell: &mut Shell,
 ) -> usize {
@@ -74,6 +77,7 @@ pub fn doctor(
         cwd,
         env,
         host,
+        target,
         temp,
         &runner,
         &SystemRegistry,
@@ -97,7 +101,7 @@ pub fn doctor(
                 &ready.prepared,
                 project,
                 cwd,
-                host,
+                target,
                 &bundled,
             )
         });

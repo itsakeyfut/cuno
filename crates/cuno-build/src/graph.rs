@@ -47,13 +47,15 @@ pub enum StepKind {
         /// The library's name: the package's.
         lib: String,
     },
-    /// Links the package's DLL from the body's objects; its output is the
-    /// DLL, and it writes `import` too, without which it is not done.
+    /// Links the package's shared library from the body's objects; its
+    /// output is the library, and where the target has an import library
+    /// it writes `import` too, without which it is not done.
     LinkShared {
         /// The library's name: the package's.
         lib: String,
-        /// The import library it writes.
-        import: PathBuf,
+        /// The import library it writes; none on a target without them
+        /// (`docs/en/specs/build.md`, "Output").
+        import: Option<PathBuf>,
     },
     /// Runs a custom rule's command on one input (`docs/en/specs/build.md`,
     /// "Custom rules"); its output is the rule's first, and it writes the
@@ -93,7 +95,7 @@ impl StepKind {
     /// output's is. A file it may write and not need (a PDB) is not one.
     pub fn also_required(&self) -> &[PathBuf] {
         match self {
-            StepKind::LinkShared { import, .. } => std::slice::from_ref(import),
+            StepKind::LinkShared { import, .. } => import.as_slice(),
             StepKind::Rule { also, .. } | StepKind::Recipe { also, .. } => also,
             StepKind::Compile { .. }
             | StepKind::Check { .. }
@@ -276,7 +278,8 @@ pub struct Plan<'a> {
 /// A library of a package this one depends on, as a link takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DependencyLibrary {
-    /// The file: a static library, or a DLL's import library.
+    /// The file: a static library, a DLL's import library, or a shared
+    /// library itself on a target without import libraries.
     pub file: PathBuf,
     /// Whether it holds C++ objects, which a link must then take with the
     /// C++ runtime, as GCC's `g++` does, even from a package of C alone
@@ -530,7 +533,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     match library {
         None => {}
         Some(Library::Static(name)) => {
-            let file = layout.library(&static_library_file(p.kind, name));
+            let file = layout.library(&static_library_file(layout.target(), p.kind, name));
             steps.push(Step {
                 kind: StepKind::Archive {
                     lib: name.to_owned(),
@@ -550,26 +553,27 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             });
         }
         // The DLL beside the executables, where Windows looks for it; the
-        // import library and the PDB in `lib/`, apart from the PDB an
-        // executable of the same name writes (`project-layout.md`,
-        // "Libraries").
+        // import library and the PDB, where the target has them, in `lib/`,
+        // apart from the PDB an executable of the same name writes
+        // (`project-layout.md`, "Libraries").
         Some(Library::Shared(name)) => {
-            let files = shared_library_files(p.kind, name);
+            let files = shared_library_files(layout.target(), p.kind, name);
             let (dll, import, pdb) = (
-                layout.beside_executables(&files.dll),
-                layout.library(&files.import),
-                layout.library(&files.pdb),
+                layout.beside_executables(&files.library),
+                files.import.map(|f| layout.library(&f)),
+                files.pdb.map(|f| layout.library(&f)),
             );
             let cxx = dependency_cxx || body.iter().any(|&i| cxx[i]);
-            let (named_import, named_pdb) = (from_root(&import), from_root(&pdb));
+            let named_import = import.as_deref().map(from_root);
+            let named_pdb = pdb.as_deref().map(from_root);
             let input = LinkInput {
                 kind: p.kind,
                 version: p.version,
                 build: &link_build,
                 profile: p.link.1,
                 output: Linked::Shared {
-                    import: &named_import,
-                    pdb: &named_pdb,
+                    import: named_import.as_deref(),
+                    pdb: named_pdb.as_deref(),
                 },
                 cxx,
             };
@@ -711,9 +715,9 @@ mod tests {
     use crate::input::tests::BUNDLED;
     use crate::sources::Bin;
     use cuno_manifest::Profile;
-    use cuno_toolchain::HostOs;
     use cuno_toolchain::compiler::Dependencies;
     use cuno_toolchain::flags::{Mode, Subsystem};
+    use cuno_toolchain::{HostOs, Target};
 
     fn source(path: &str, lang: Lang) -> Source {
         Source {
@@ -777,6 +781,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         let compile = |lang, purpose: Purpose| {
             compile_settings(
@@ -784,7 +789,7 @@ mod tests {
                 kind,
                 Profile::Dev,
                 lang,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
                 purpose.test,
                 purpose.mode,
@@ -856,6 +861,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         // GCC names what it opens from the root.
         let objects: Vec<PathBuf> = body
@@ -921,7 +927,7 @@ mod tests {
             dll.kind,
             StepKind::LinkShared {
                 lib: "app".into(),
-                import: PathBuf::from("C:/p/target/debug/lib/app.lib"),
+                import: Some(PathBuf::from("C:/p/target/debug/lib/app.lib")),
             }
         );
         assert_eq!(dll.output, Path::new("C:/p/target/debug/app.dll"));
@@ -1126,7 +1132,7 @@ mod tests {
             CompilerKind::Clang,
             Profile::Dev,
             Lang::Cxx,
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
             false,
             Mode::Compile,
@@ -1163,7 +1169,7 @@ mod tests {
             CompilerKind::Gcc,
             Profile::Dev,
             Lang::Cxx,
-            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
             false,
             Mode::Compile,
@@ -1196,6 +1202,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         for kind in CompilerKind::ALL {
             let compile = |lang, purpose: Purpose| {
@@ -1204,7 +1211,7 @@ mod tests {
                     kind,
                     Profile::Dev,
                     lang,
-                    HostOs::Windows,
+                    Target::native(HostOs::Windows).unwrap(),
                     Path::new(BUNDLED),
                     purpose.test,
                     purpose.mode,
@@ -1299,6 +1306,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         let kind = CompilerKind::Gcc;
         let compile = |lang, purpose: Purpose| {
@@ -1307,7 +1315,7 @@ mod tests {
                 kind,
                 Profile::Dev,
                 lang,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
                 purpose.test,
                 purpose.mode,
@@ -1384,6 +1392,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         let kind = CompilerKind::Msvc;
         let compile = |lang, purpose: Purpose| {
@@ -1392,7 +1401,7 @@ mod tests {
                 kind,
                 Profile::Dev,
                 lang,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
                 purpose.test,
                 purpose.mode,
@@ -1449,6 +1458,7 @@ mod tests {
                 Profile::Dev,
                 Path::new("C:/p"),
                 HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
             );
             let compile = |lang, purpose: Purpose| {
                 compile_settings(
@@ -1456,7 +1466,7 @@ mod tests {
                     kind,
                     Profile::Dev,
                     lang,
-                    HostOs::Windows,
+                    Target::native(HostOs::Windows).unwrap(),
                     Path::new(BUNDLED),
                     purpose.test,
                     purpose.mode,
@@ -1562,6 +1572,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         );
         let kind = CompilerKind::Gcc;
         let compile = |lang, purpose: Purpose| {
@@ -1570,7 +1581,7 @@ mod tests {
                 kind,
                 Profile::Dev,
                 lang,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
                 purpose.test,
                 purpose.mode,
@@ -1669,6 +1680,7 @@ mod tests {
             Profile::Dev,
             Path::new("C:/p"),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
         )
         .for_tests();
         let kind = CompilerKind::Clang;
@@ -1678,7 +1690,7 @@ mod tests {
                 kind,
                 Profile::Dev,
                 lang,
-                HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
                 purpose.test,
                 purpose.mode,

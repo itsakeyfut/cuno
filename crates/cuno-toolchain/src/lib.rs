@@ -15,9 +15,11 @@ pub mod probe;
 mod run;
 pub mod select;
 pub mod short_path;
+mod target;
 mod version;
 
 pub use error::ToolchainError;
 pub use host::HostOs;
 pub use run::{Output, Runner, SystemRunner, TOOL_TIMEOUT};
+pub use target::{Target, TargetOs};
 pub use version::Version;

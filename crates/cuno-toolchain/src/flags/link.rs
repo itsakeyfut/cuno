@@ -41,15 +41,16 @@ pub enum Linked<'a> {
         /// own (`docs/en/specs/build.md`, "Linking").
         of_shared: bool,
     },
-    /// A DLL, with its import library at `import` and, with debug
-    /// information, its PDB at `pdb`: both beside the static libraries
-    /// rather than the DLL, where an executable of the same name would write
-    /// its own.
+    /// A shared library, with its import library at `import` and, with
+    /// debug information, its PDB at `pdb`: both beside the static
+    /// libraries rather than the DLL, where an executable of the same name
+    /// would write its own. A target without them has neither
+    /// (`docs/en/specs/build.md`, "Output").
     Shared {
-        /// The import library.
-        import: &'a Path,
-        /// The program database.
-        pdb: &'a Path,
+        /// The import library, where the target has one.
+        import: Option<&'a Path>,
+        /// The program database, where the target has one.
+        pdb: Option<&'a Path>,
     },
 }
 
@@ -210,14 +211,18 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                     }
                 }
                 (Linked::Shared { import, .. }, true) => {
-                    args.extend(["-Xlinker".into(), "--out-implib".into()]);
-                    args.extend(["-Xlinker".into(), import.into()]);
+                    if let Some(import) = import {
+                        args.extend(["-Xlinker".into(), "--out-implib".into()]);
+                        args.extend(["-Xlinker".into(), import.into()]);
+                    }
                 }
                 (Linked::Shared { import, pdb }, false) => {
-                    let mut arg = OsString::from("/implib:");
-                    arg.push(import);
-                    args.extend(["-Xlinker".into(), arg]);
-                    if profile.debug_info {
+                    if let Some(import) = import {
+                        let mut arg = OsString::from("/implib:");
+                        arg.push(import);
+                        args.extend(["-Xlinker".into(), arg]);
+                    }
+                    if let Some(pdb) = pdb.filter(|_| profile.debug_info) {
                         let mut arg = OsString::from("/pdb:");
                         arg.push(pdb);
                         args.extend(["-Xlinker".into(), arg]);
@@ -282,10 +287,12 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
         }
         Linked::Shared { import, pdb } => {
-            let mut arg = OsString::from("/IMPLIB:");
-            arg.push(import);
-            args.push(arg);
-            if profile.debug_info {
+            if let Some(import) = import {
+                let mut arg = OsString::from("/IMPLIB:");
+                arg.push(import);
+                args.push(arg);
+            }
+            if let Some(pdb) = pdb.filter(|_| profile.debug_info) {
                 let mut arg = OsString::from("/PDB:");
                 arg.push(pdb);
                 args.push(arg);
@@ -525,8 +532,8 @@ mod tests {
             ..profile()
         };
         let shared = Linked::Shared {
-            import: Path::new("lib/m.lib"),
-            pdb: Path::new("lib/m.pdb"),
+            import: Some(Path::new("lib/m.lib")),
+            pdb: Some(Path::new("lib/m.pdb")),
         };
         let cases: [(CompilerKind, &[&str]); 4] = [
             (

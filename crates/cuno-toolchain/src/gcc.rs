@@ -192,7 +192,7 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
         .filter(|t| !t.is_empty());
     let empty_input = match host {
         HostOs::Windows => "NUL",
-        HostOs::Other => "/dev/null",
+        HostOs::Linux | HostOs::Other(_) => "/dev/null",
     };
     let args = ["-dM", "-E", "-x", "c", "-include", "_mingw.h", empty_input];
     // A GCC that cannot preprocess cannot build either; calling it MSVCRT
@@ -255,7 +255,7 @@ pub fn install(
     let cwd = path.parent().unwrap_or(Path::new("."));
     let empty_input = match host {
         HostOs::Windows => "NUL",
-        HostOs::Other => "/dev/null",
+        HostOs::Linux | HostOs::Other(_) => "/dev/null",
     };
     let ask = |asked: &'static str, args: &[&str], stderr: bool| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -695,7 +695,7 @@ mod tests {
         for gcc in [&on_path, &ucrt, &mingw] {
             std::fs::write(gcc.with_file_name("gcc"), "").unwrap();
         }
-        let elsewhere = find_in(&env, HostOs::Other, None, &msys2, &ByDir).unwrap();
+        let elsewhere = find_in(&env, HostOs::Linux, None, &msys2, &ByDir).unwrap();
         assert_eq!(elsewhere.len(), 1);
         assert_eq!(
             found[1].cxx(HostOs::Windows),

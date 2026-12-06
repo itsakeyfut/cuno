@@ -10,11 +10,11 @@ use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{Lang, LibKind, OptLevel, Profile, RecipeBuild, ResolvedPackage};
-use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Mode, ToolContext};
 use cuno_toolchain::flags::{cmake_compiler, shared_library_files, static_library_file};
 use cuno_toolchain::prepare::Prepared;
 use cuno_toolchain::select::Selected;
+use cuno_toolchain::{HostOs, Target};
 
 use crate::BuildError;
 use crate::compdb;
@@ -37,17 +37,18 @@ pub fn write_compile_commands(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
+    target: Target,
     tool: &Toolchain<'_>,
     bundled: &Path,
 ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
     let sources = sources::classify(package.root(), &package.manifest, target_dir, host)?;
-    let generated = dev_rules(package, target_dir, host, tool.env)?;
+    let generated = dev_rules(package, target_dir, host, target, tool.env)?;
     let body: Vec<_> = (sources.body.iter().cloned())
         .chain(crate::rules::generated_sources(&generated.steps))
         .collect();
     sources::check_body(package.root(), &package.manifest, &body)?;
     Ok(compile_commands(
-        package, target_dir, host, tool, bundled, &sources, &generated,
+        package, target_dir, host, target, tool, bundled, &sources, &generated,
     ))
 }
 
@@ -65,12 +66,14 @@ fn dev_rules<'p>(
     package: &'p ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
+    target: Target,
     env: &Env,
 ) -> Result<DevRules<'p>, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
-    let dependencies = dependency_rules(package, target_dir, Profile::Dev, host, env)?;
-    let rules = manifest.rules(crate::input::target_os(host), Profile::Dev);
-    let gen_dir = Layout::new(target_dir, Profile::Dev, root, host).gen_dir(&manifest.package.name);
+    let dependencies = dependency_rules(package, target_dir, Profile::Dev, host, target, env)?;
+    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::Dev);
+    let gen_dir =
+        Layout::new(target_dir, Profile::Dev, root, host, target).gen_dir(&manifest.package.name);
     let steps = crate::rules::plan(
         &rules,
         root,
@@ -113,14 +116,15 @@ fn dependency_rules<'p>(
     target_dir: &cuno_manifest::OutputDir,
     profile: Profile,
     host: HostOs,
+    target: Target,
     env: &Env,
 ) -> Result<Vec<DependencyRules<'p>>, BuildError> {
-    let layout = Layout::new(target_dir, profile, package.root(), host);
+    let layout = Layout::new(target_dir, profile, package.root(), host, target);
     let mut planned = Vec::new();
     for dependency in package.dependencies_in_build_order() {
         let rules = dependency
             .manifest
-            .rules(crate::input::target_os(host), profile);
+            .rules(cuno_manifest::Os::from(target.os()), profile);
         let Some(rule) = rules.first() else { continue };
         let name = &dependency.manifest.package.name;
         let (message, help) = match package.manifest.dependencies.get(name) {
@@ -230,16 +234,19 @@ fn include_dependency_generated(
 /// It refuses a dependency's rules that are not allowed and removes what
 /// no rule makes any more, as a build does; a rule that fails is
 /// [`BuildError::Failed`], naming its package, its output already printed.
+// Each argument answers its own question; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub fn run_rules(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
+    target: Target,
     tool: &Toolchain<'_>,
     jobs: usize,
     spawner: &dyn Spawner,
     shell: &mut Shell,
 ) -> Result<(), BuildError> {
-    let rules = dev_rules(package, target_dir, host, tool.env)?;
+    let rules = dev_rules(package, target_dir, host, target, tool.env)?;
     let case = host.name_case();
     let mut steps = Vec::new();
     // Where each package's steps start, in the order they are added, for
@@ -264,6 +271,7 @@ pub fn run_rules(
                 tool,
                 Profile::Dev,
                 host,
+                target,
                 dependency,
                 recipe,
                 &mut graph,
@@ -282,7 +290,7 @@ pub fn run_rules(
         &tool.include,
         host.name_case(),
     );
-    let _recipes = hold_recipe_homes(package, tool, Profile::Dev, host, shell)?;
+    let _recipes = hold_recipe_homes(package, tool, Profile::Dev, target, shell)?;
     let result = exec::execute(
         &graph,
         tool.env,
@@ -323,10 +331,13 @@ fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
 
 /// compile_commands.json from sources already classified, with the same
 /// settings whatever is built (`editor_settings`); the sources it describes.
+// Each argument answers its own question; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn compile_commands(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
+    target: Target,
     tool: &Toolchain<'_>,
     bundled: &Path,
     sources: &Sources,
@@ -337,7 +348,8 @@ fn compile_commands(
     let mut with_generated = sources.clone();
     with_generated.body.extend(generated.iter().cloned());
     let for_editors = |lang, _: Purpose| {
-        let mut settings = editor_settings(Some(package), tool.selected.kind, lang, host, bundled);
+        let mut settings =
+            editor_settings(Some(package), tool.selected.kind, lang, target, bundled);
         include_dependency_generated(&mut settings.include_dirs, package, &rules.dependencies);
         if !rules.steps.is_empty() {
             include_generated(&mut settings.include_dirs, &rules.gen_dir);
@@ -358,7 +370,7 @@ fn compile_commands(
         products: Products::CompileCommands,
         // The test build's objects: what compile_commands.json describes is
         // compiled with `CUNO_TEST` (build.md, "Output").
-        layout: &Layout::new(target_dir, Profile::Dev, root, host),
+        layout: &Layout::new(target_dir, Profile::Dev, root, host, target),
         kind: tool.selected.kind,
         version: tool.selected.version,
         program: &tool.selected.executable,
@@ -464,6 +476,8 @@ pub struct Request<'a> {
     pub goal: Goal<'a>,
     /// The system cuno runs on.
     pub host: HostOs,
+    /// What the build makes programs for.
+    pub target: Target,
     /// Where cuno's bundled headers are, on every compile's include path.
     pub bundled: &'a Path,
     /// How many steps run at once.
@@ -552,6 +566,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         profile,
         goal,
         host,
+        target,
         bundled,
         ..
     } = *request;
@@ -571,19 +586,20 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // The package's custom rules for this build, and where they write,
     // which its compiles then search for what they generate (`build.md`,
     // "Custom rules").
-    let rules = manifest.rules(crate::input::target_os(host), profile);
-    let gen_dir = Layout::new(target_dir, profile, root, host).gen_dir(&manifest.package.name);
+    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), profile);
+    let gen_dir =
+        Layout::new(target_dir, profile, root, host, target).gen_dir(&manifest.package.name);
     // The dependencies' rules, refused when not allowed before anything
     // runs, and run by every command, a check's too, which builds no
     // dependency: what they make may be included here.
-    let dependency_rules = dependency_rules(package, target_dir, profile, host, tool.env)?;
+    let dependency_rules = dependency_rules(package, target_dir, profile, host, target, tool.env)?;
     let compile = |lang: Lang, purpose: Purpose| {
         let mut settings = compile_settings(
             Some(package),
             tool.selected.kind,
             profile,
             lang,
-            host,
+            target,
             bundled,
             purpose.test,
             purpose.mode,
@@ -602,7 +618,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let package = &manifest.package.name;
     // The plan takes the program or test variant itself; this one names
     // the executables the build leaves.
-    let layout = Layout::new(target_dir, profile, root, host);
+    let layout = Layout::new(target_dir, profile, root, host, target);
     let layout = if test { layout.for_tests() } else { layout };
     // What the compiler's tools could not open, refused before anything
     // compiles (toolchain.md, "MinGW (GCC)"). `lib-dirs` and `lto` are the
@@ -753,7 +769,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             package,
             sources: &with_generated,
             products,
-            layout: &Layout::new(target_dir, profile, root, host),
+            layout: &Layout::new(target_dir, profile, root, host, target),
             kind: tool.selected.kind,
             version: tool.selected.version,
             program: &tool.selected.executable,
@@ -847,7 +863,7 @@ fn link_inputs(
             tool.selected.kind,
             request.profile,
             dependency.manifest.package.lang,
-            request.host,
+            request.target,
             request.bundled,
             false,
             Mode::Compile,
@@ -916,6 +932,7 @@ fn plan_dependency(
             &request.toolchain,
             request.profile,
             request.host,
+            request.target,
             dependency,
             recipe,
             graph,
@@ -946,7 +963,7 @@ fn plan_dependency(
             tool.selected.kind,
             request.profile,
             lang,
-            request.host,
+            request.target,
             request.bundled,
             false,
             purpose.mode,
@@ -989,6 +1006,7 @@ fn plan_dependency(
             request.profile,
             request.package.root(),
             request.host,
+            request.target,
         )
         .for_dependency(dependency.root()),
         kind: tool.selected.kind,
@@ -1008,7 +1026,11 @@ fn plan_dependency(
     for (i, step) in graph.steps.iter().enumerate().skip(offset) {
         let file = match &step.kind {
             StepKind::Archive { .. } => step.output.clone(),
-            StepKind::LinkShared { import, .. } => import.clone(),
+            // Linked through its import library, or, on a target without
+            // one, the shared library itself.
+            StepKind::LinkShared { import, .. } => {
+                import.clone().unwrap_or_else(|| step.output.clone())
+            }
             StepKind::Compile { .. }
             | StepKind::Check { .. }
             | StepKind::Link { .. }
@@ -1046,7 +1068,7 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
 fn recipe_home(
     tool: &Toolchain<'_>,
     profile: Profile,
-    host: HostOs,
+    target: Target,
     dependency: &ResolvedPackage,
     recipe: &RecipeBuild,
 ) -> (PathBuf, String) {
@@ -1073,7 +1095,7 @@ fn recipe_home(
     key.extend((tool.identity.iter()).map(|i| format!("identity {}", i.to_string_lossy())));
     key.push(format!(
         "runtime {:?}",
-        recipe_runtime(tool, profile, host, dependency)
+        recipe_runtime(tool, profile, target, dependency)
     ));
     // Their versions are in their directories' names.
     key.push(format!("cmake {}", recipe.cmake.display()));
@@ -1089,12 +1111,12 @@ fn recipe_home(
 fn recipe_runtime(
     tool: &Toolchain<'_>,
     profile: Profile,
-    host: HostOs,
+    target: Target,
     dependency: &ResolvedPackage,
 ) -> cuno_toolchain::flags::Runtime {
     (dependency.manifest)
         .build_settings(
-            crate::input::target_os(host),
+            cuno_manifest::Os::from(target.os()),
             cuno_manifest::CompilerName::from(tool.selected.kind),
             profile,
         )
@@ -1147,7 +1169,7 @@ fn hold_recipe_homes(
     package: &ResolvedPackage,
     tool: &Toolchain<'_>,
     profile: Profile,
-    host: HostOs,
+    target: Target,
     shell: &mut Shell,
 ) -> Result<Vec<std::fs::File>, BuildError> {
     let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = package
@@ -1155,7 +1177,7 @@ fn hold_recipe_homes(
         .into_iter()
         .filter_map(|dependency| {
             let recipe = dependency.recipe.as_ref()?;
-            let (dir, key) = recipe_home(tool, profile, host, dependency, recipe);
+            let (dir, key) = recipe_home(tool, profile, target, dependency, recipe);
             Some((dir, key, &dependency.manifest.package))
         })
         .collect();
@@ -1214,10 +1236,13 @@ fn recipe_too_deep(name: &str, build_dir: &Path, host: HostOs) -> Option<BuildEr
 /// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
 /// The configure starts afresh whenever it runs, so a cache another
 /// compiler left is never reused.
+// Each argument answers its own question; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn plan_recipe(
     tool: &Toolchain<'_>,
     profile: Profile,
     host: HostOs,
+    target: Target,
     dependency: &ResolvedPackage,
     recipe: &RecipeBuild,
     graph: &mut Graph,
@@ -1230,12 +1255,12 @@ fn plan_recipe(
         .lib
         .as_ref()
         .is_some_and(|lib| lib.kind == LibKind::Shared);
-    let runtime = recipe_runtime(tool, profile, host, dependency);
+    let runtime = recipe_runtime(tool, profile, target, dependency);
     let compiler = cmake_compiler(kind, &tool.selected.executable, runtime);
     // Built and installed in cuno home, under the build's key, then copied
     // into the project (`dependencies.md`, "Building").
     // Claimed for its key once it is held, when the build runs.
-    let (home, _) = recipe_home(tool, profile, host, dependency, recipe);
+    let (home, _) = recipe_home(tool, profile, target, dependency, recipe);
     let build_dir = home.join("build");
     if let Some(error) = recipe_too_deep(name, &build_dir, host) {
         return Err(error);
@@ -1321,9 +1346,10 @@ fn plan_recipe(
     // own libraries.
     let file = |link: &str| {
         let name = if shared {
-            shared_library_files(kind, link).import
+            let files = shared_library_files(target, kind, link);
+            files.import.unwrap_or(files.library)
         } else {
-            static_library_file(kind, link)
+            static_library_file(target, kind, link)
         };
         install.join("lib").join(name)
     };
@@ -1380,7 +1406,7 @@ fn plan_recipe(
             .map(|link| {
                 install
                     .join("bin")
-                    .join(shared_library_files(kind, link).dll)
+                    .join(shared_library_files(target, kind, link).library)
             })
             .collect();
     }
@@ -1507,6 +1533,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         target_dir,
         profile,
         host,
+        target,
         bundled,
         ..
     } = *request;
@@ -1531,11 +1558,12 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     // Written before anything runs, so it is current even when a compile
     // fails.
     let include = &tool.include;
-    let written = dev_rules(request.package, target_dir, host, tool.env).map(|generated| {
+    let written = dev_rules(request.package, target_dir, host, target, tool.env).map(|generated| {
         compile_commands(
             request.package,
             target_dir,
             host,
+            target,
             tool,
             bundled,
             &sources,
@@ -1597,7 +1625,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     let mut held: Vec<(String, bool, Vec<u8>)> = Vec::new();
     // Until the build is done, so no other cuno builds a recipe this one is
     // building in cuno home (`dependencies.md`, "Building").
-    let _recipes = hold_recipe_homes(request.package, tool, profile, host, shell)?;
+    let _recipes = hold_recipe_homes(request.package, tool, profile, target, shell)?;
     let result = exec::execute(
         &graph,
         tool.env,
@@ -1698,7 +1726,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     // `PATH` too, as a shared dependency cuno built is.
     place_recipe_dlls(
         request.package,
-        &Layout::new(target_dir, profile, root, host),
+        &Layout::new(target_dir, profile, root, host, target),
     )?;
 
     let settings = manifest.profile_settings(profile);
@@ -1895,7 +1923,7 @@ mod tests {
             &dir("\u{1f600}".repeat(73) + "a"),
             HostOs::Windows
         ));
-        assert!(!too_deep(&ascii_151, HostOs::Other));
+        assert!(!too_deep(&ascii_151, HostOs::Linux));
         match recipe_too_deep("mini", &ascii_151, HostOs::Windows) {
             Some(BuildError::RecipeBuildTooDeep { name, dir, length }) => {
                 assert_eq!((name.as_str(), dir, length), ("mini", ascii_151, 151));
@@ -2100,6 +2128,7 @@ mod tests {
             profile: options.profile,
             goal: options.goal,
             host: HostOs::Windows,
+            target: Target::native(HostOs::Windows).unwrap(),
             bundled: Path::new(BUNDLED),
             jobs: options.jobs,
             started: Instant::now() - options.ago,
@@ -2506,6 +2535,7 @@ defines = [\"X=1\"]
                 &ResolvedPackage::new(root, manifest.clone()),
                 &cuno_manifest::OutputDir::for_tests(root.join("target")),
                 HostOs::Windows,
+                Target::native(HostOs::Windows).unwrap(),
                 &tool,
                 Path::new(BUNDLED),
             )
@@ -2545,6 +2575,7 @@ defines = [\"X=1\"]
             &ResolvedPackage::new(root.path(), manifest.clone()),
             &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
             HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
             &tool,
             Path::new(BUNDLED),
         )
@@ -2651,8 +2682,14 @@ defines = [\"X=1\"]
     #[test]
     fn a_test_runs_scratch_file_is_shorter_than_its_partial_files() {
         let target = cuno_manifest::OutputDir::for_tests(Path::new(r"C:\t"));
-        let layout =
-            Layout::new(&target, Profile::Dev, Path::new(r"C:\p"), HostOs::Windows).for_tests();
+        let layout = Layout::new(
+            &target,
+            Profile::Dev,
+            Path::new(r"C:\p"),
+            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
+        )
+        .for_tests();
         let object = layout.object("a", Path::new(r"C:\p\a.c"));
         let partial = crate::state::longest_partial(&object);
         let scratch = longest_scratch(&layout);
@@ -2773,7 +2810,13 @@ defines = [\"X=1\"]
         let base = clang(Version::find_in("22.1.8").unwrap());
         let key = |tool: &Toolchain<'_>, manifest: Manifest, recipe: &RecipeBuild| {
             let package = ResolvedPackage::new(dir.path(), manifest);
-            recipe_home(tool, Profile::Dev, HostOs::Windows, &package, recipe)
+            recipe_home(
+                tool,
+                Profile::Dev,
+                Target::native(HostOs::Windows).unwrap(),
+                &package,
+                recipe,
+            )
         };
         let (home, text) = key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe);
         assert_eq!(
