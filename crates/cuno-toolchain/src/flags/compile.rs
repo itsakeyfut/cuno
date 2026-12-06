@@ -50,12 +50,24 @@ pub struct CompileInput<'a> {
     pub system_include_dirs: &'a [PathBuf],
     /// A test build, which defines `CUNO_TEST`.
     pub test: bool,
-    /// Whether the source is of a `[lib] kind = "shared"` package, which a
-    /// Linux target compiles position-independent and exporting only what
-    /// `<NAME>_API` marks (`docs/en/specs/build.md`, "Compiling").
-    pub shared: bool,
+    /// The library the source's package builds from its body, if any: a
+    /// Linux target compiles a library's sources position-independent, and
+    /// a shared one's exporting only what `<NAME>_API` marks
+    /// (`docs/en/specs/build.md`, "Compiling").
+    pub library: Option<LibraryKind>,
     /// Compile or check.
     pub mode: Mode,
+}
+
+/// A library a package builds from its body, as its compiles see it: a
+/// `header-only` one builds none (`docs/en/specs/project-layout.md`,
+/// "Libraries").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryKind {
+    /// `kind = "static"`.
+    Static,
+    /// `kind = "shared"`.
+    Shared,
 }
 
 /// The flags every source of the build gets, without the mode, the source
@@ -120,14 +132,15 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         }),
         // No runtime switch: the C runtime and the compiler's are part of
         // the system, and Clang warns that `-fms-runtime-lib` is unused,
-        // an error under `-Werror`. A shared library's sources are
-        // position-independent and export only what `<NAME>_API` marks
-        // (build.md, "Compiling").
-        TargetOs::Linux => {
-            if input.shared {
-                out.push(&["-fPIC", "-fvisibility=hidden"]);
-            }
-        }
+        // an error under `-Werror`. A library's sources are
+        // position-independent, a static one's because a shared library
+        // may link it in; a shared one's export only what `<NAME>_API`
+        // marks (build.md, "Compiling").
+        TargetOs::Linux => out.push(match input.library {
+            None => &[][..],
+            Some(LibraryKind::Static) => &["-fPIC"],
+            Some(LibraryKind::Shared) => &["-fPIC", "-fvisibility=hidden"],
+        }),
     }
 
     if cxx {
@@ -470,7 +483,7 @@ mod tests {
         include_dirs: Vec<PathBuf>,
         system_include_dirs: Vec<PathBuf>,
         test: bool,
-        shared: bool,
+        library: Option<LibraryKind>,
     }
 
     impl Case {
@@ -484,7 +497,7 @@ mod tests {
                 include_dirs: vec![],
                 system_include_dirs: vec![],
                 test: false,
-                shared: false,
+                library: None,
             }
         }
 
@@ -499,7 +512,7 @@ mod tests {
                 include_dirs: &self.include_dirs,
                 system_include_dirs: &self.system_include_dirs,
                 test: self.test,
-                shared: self.shared,
+                library: self.library,
                 mode: Mode::Compile,
             };
             strings(compile_flags(&input))
@@ -592,17 +605,51 @@ mod tests {
     fn a_linux_shared_library_compiles_pic_and_hidden() {
         let mut case = Case::new();
         case.target = linux();
-        case.shared = true;
+        case.library = Some(LibraryKind::Shared);
         for kind in [CompilerKind::Clang, CompilerKind::Gcc] {
             let flags = case.flags(kind);
             let at = flags.iter().position(|f| f == "-fPIC").expect("-fPIC");
             assert_eq!(flags[at..at + 2], ["-fPIC", "-fvisibility=hidden"]);
             assert_eq!(flags[at + 2], "-O0", "{kind:?}");
         }
-        case.shared = false;
+        case.library = None;
         let plain = case.flags(CompilerKind::Gcc);
         assert!(!plain.iter().any(|f| f.starts_with("-f")), "{plain:?}");
-        case.shared = true;
+        case.library = Some(LibraryKind::Shared);
+        case.target = windows();
+        for kind in CompilerKind::ALL {
+            let flags = case.flags(kind);
+            assert!(
+                !flags
+                    .iter()
+                    .any(|f| f == "-fPIC" || f.contains("visibility")),
+                "{kind:?}: {flags:?}"
+            );
+        }
+    }
+
+    /// A static library's sources compile on Linux position-independent,
+    /// as a shared library that links it in needs, at the same place, but
+    /// hide nothing: what a static library does not mark is still
+    /// reached by its dependents. On Windows, neither
+    /// (`docs/en/specs/build.md`, "Compiling").
+    ///
+    /// Mutation: drop `-fPIC` for a static library, or give it
+    /// `-fvisibility=hidden` too; this test fails.
+    #[test]
+    fn a_linux_static_library_compiles_pic_but_not_hidden() {
+        let mut case = Case::new();
+        case.library = Some(LibraryKind::Static);
+        case.target = linux();
+        for kind in [CompilerKind::Clang, CompilerKind::Gcc] {
+            let flags = case.flags(kind);
+            let at = flags.iter().position(|f| f == "-fPIC").expect("-fPIC");
+            assert_eq!(flags[at + 1], "-O0", "{kind:?}");
+            assert!(
+                !flags.iter().any(|f| f.contains("visibility")),
+                "{kind:?}: {flags:?}"
+            );
+        }
         case.target = windows();
         for kind in CompilerKind::ALL {
             let flags = case.flags(kind);
@@ -1093,7 +1140,7 @@ mod tests {
                 include_dirs: &[],
                 system_include_dirs: &[],
                 test: false,
-                shared: false,
+                library: None,
                 mode,
             };
             let args = strings(compile_args(&input, source, Some(object)));
@@ -1222,7 +1269,7 @@ mod tests {
                 include_dirs: &[],
                 system_include_dirs: &[],
                 test: false,
-                shared: false,
+                library: None,
                 mode: Mode::Compile,
             };
             let args = strings(compile_args(&input, Path::new("a.cpp"), None));
@@ -1254,7 +1301,7 @@ mod tests {
                 include_dirs: &[],
                 system_include_dirs: &[],
                 test,
-                shared: false,
+                library: None,
                 mode,
             };
             strings(compile_args(&input, Path::new(source), None))

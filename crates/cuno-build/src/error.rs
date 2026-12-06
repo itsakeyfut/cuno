@@ -74,12 +74,12 @@ pub enum BuildError {
         entries: [String; 2],
     },
     /// An executable named as a directory the build makes beside the
-    /// executables, on a target whose executables have no suffix.
+    /// executables, in any case.
     ReservedName {
         /// The name.
         name: String,
-        /// The target's system, as named to the user (`Linux`).
-        os: &'static str,
+        /// The directory, as cuno names it.
+        dir: &'static str,
         /// Its entry file, as shown.
         entry: String,
     },
@@ -219,9 +219,9 @@ impl fmt::Display for BuildError {
                 "two executables are named `{name}`: {} and {}",
                 entries[0], entries[1]
             ),
-            BuildError::ReservedName { name, os, entry } => write!(
+            BuildError::ReservedName { name, dir, entry } => write!(
                 f,
-                "an executable cannot be named `{name}` on {os}, where cuno keeps a directory of that name beside the executables ({entry})"
+                "an executable cannot be named `{name}`, as cuno keeps its `{dir}` directory beside the executables ({entry})"
             ),
             BuildError::DuplicateTestName { name, sources } => write!(
                 f,
@@ -341,15 +341,10 @@ impl CunoError for BuildError {
             BuildError::DuplicateName { .. } => {
                 Some("give one of them another name with [[bin]] name".to_owned())
             }
-            BuildError::ReservedName { .. } => {
-                let (last, rest) = crate::layout::PROFILE_DIRS
-                    .split_last()
-                    .expect("the build makes directories");
-                Some(format!(
-                    "name the executable otherwise with [[bin]] name; {} and {last} are cuno's",
-                    rest.join(", ")
-                ))
-            }
+            BuildError::ReservedName { .. } => Some(format!(
+                "name the executable otherwise with [[bin]] name; {} are cuno's",
+                crate::layout::profile_dirs_listed()
+            )),
             // The in-source tests are named after the package, which is
             // the other thing that can be renamed.
             BuildError::DuplicateTestName { sources, .. } => Some(if sources[0] == "src/" {
@@ -441,6 +436,21 @@ mod tests {
             default: "src/main.cpp".into(),
         };
         assert_eq!(layout.exit_class(), ExitClass::Setup);
+    }
+
+    /// An executable named as one of cuno's directories is the project's
+    /// setup to fix, exit code 3, as every other layout refusal is
+    /// (`project-layout.md`, "Entry files and package body").
+    ///
+    /// Mutation: map `ReservedName` to `Usage`; this test fails.
+    #[test]
+    fn a_reserved_executable_name_is_a_setup_error() {
+        let error = BuildError::ReservedName {
+            name: "Test".into(),
+            dir: "test",
+            entry: "src/bin/Test.cpp".into(),
+        };
+        assert_eq!(error.exit_class(), ExitClass::Setup);
     }
 
     /// Two test executables of one name: what a user reads, the help and

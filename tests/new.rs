@@ -1,6 +1,7 @@
 //! `cuno new`: every error and exit code, the projects it generates
 //! building, testing and running on every compiler here, and when it runs
-//! `git init`. See docs/en/specs/commands.md, "`cuno new <path>`".
+//! `git init`. See docs/en/specs/commands.md, "`cuno new <path>`". Also the
+//! build's refusal of the executable names `cuno new` refuses for a package.
 
 mod support;
 
@@ -74,6 +75,86 @@ fn every_refusal_says_what_to_do() {
         .assert(2, "", "error: `taken` already exists\n");
     let unknown = p.cuno(&["new", "app", "--std", "rust"]);
     assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
+}
+
+/// A package name its executable could not have, one of the directories a
+/// build keeps beside the executables in any case, is refused by `cuno
+/// new` and `cuno init` on every system, exit 2 as the other names they
+/// refuse are, with nothing written; a `--lib` package, with no default
+/// executable, may be so named (`commands.md`, "`cuno new <path>`").
+///
+/// Mutation: delete either call of `profile_dir_named` in `new.rs`,
+/// compare with case, refuse the name with `--lib` too, or give it
+/// another exit code; this test
+/// fails.
+#[test]
+fn a_name_of_cuno_s_directories_is_refused_by_new_and_init() {
+    let p = Project::new();
+    for (name, dir) in [("test", "test"), ("Lib", "lib")] {
+        p.cuno(&["new", name, "--vcs", "none"]).assert(
+            2,
+            "",
+            &format!(
+                "error: `{name}` cannot name a package: its executable would take the name of cuno's `{dir}` directory\n\
+                 help: choose another name; gen, lib, obj and test are cuno's\n\
+                 help: name the package with --name\n"
+            ),
+        );
+        assert!(!p.path().join(name).exists(), "a refusal made {name}");
+    }
+    p.cuno(&["new", "app", "--name", "OBJ", "--vcs", "none"]).assert(
+        2,
+        "",
+        "error: `OBJ` cannot name a package: its executable would take the name of cuno's `obj` directory\n\
+         help: choose another name; gen, lib, obj and test are cuno's\n",
+    );
+    assert!(!p.path().join("app").exists(), "a refusal made app");
+    std::fs::create_dir(p.path().join("gen")).unwrap();
+    p.cuno(&["init", "gen", "--vcs", "none"]).assert(
+        2,
+        "",
+        "error: `gen` cannot name a package: its executable would take the name of cuno's `gen` directory\n\
+         help: choose another name; gen, lib, obj and test are cuno's\n\
+         help: name the package with --name\n",
+    );
+    let written: Vec<_> = std::fs::read_dir(p.path().join("gen")).unwrap().collect();
+    assert!(written.is_empty(), "init wrote {written:?}");
+    let lib = p.cuno(&["new", "test", "--lib", "--vcs", "none"]);
+    assert_eq!(lib.code, Some(0), "{}", lib.stderr);
+}
+
+/// The build refuses the same names for an executable that `cuno new`
+/// refuses for a package, on every system, exit 3 with the entry file
+/// named (`project-layout.md`, "Entry files and package body"): a project
+/// that builds on one system builds on the others.
+///
+/// Mutation: delete the `check_executable_names` call in `pipeline.rs`, or
+/// refuse the names only on Linux; this test fails.
+#[test]
+fn the_build_refuses_an_executable_named_as_cuno_s_directory() {
+    let (compiler, name, exe) = if cfg!(windows) {
+        (Compiler::Msvc, "msvc", "x.exe")
+    } else {
+        (Compiler::Gcc, "gcc", "x")
+    };
+    if require(compiler, Language::Cxx, "x.cpp", exe).is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"test\"\npath = \"src/main.cpp\"\n",
+        )
+        .file("src/main.cpp", "int main() { return 0; }\n");
+    for command in ["build", "check"] {
+        p.cuno(&[command, "--compiler", name]).assert(
+            3,
+            "",
+            "error: an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/main.cpp)\n\
+             help: name the executable otherwise with [[bin]] name; gen, lib, obj and test are cuno's\n",
+        );
+    }
+    assert!(!p.path().join("target/debug/test").exists());
 }
 
 /// A path that depends on the current drive (`C:np`) is refused by `cuno

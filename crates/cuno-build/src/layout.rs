@@ -108,10 +108,30 @@ pub fn is_claimed(target_dir: &cuno_manifest::OutputDir) -> bool {
 }
 
 /// The directories a build makes in a profile's directory, beside the
-/// executables: what an executable may not be named on a target whose
-/// executables have no suffix (`docs/en/specs/project-layout.md`, "Entry
-/// files and package body").
+/// executables: what an executable may not be named, in any case and on
+/// any target ([`profile_dir_named`]). In the order the refusals' help
+/// shows them to the user.
 pub const PROFILE_DIRS: [&str; 4] = [GEN_DIR, LIB_DIR, OBJ_DIR, TEST_DIR];
+
+/// [`PROFILE_DIRS`] as a refusal's help lists them: `gen, lib, obj and
+/// test`.
+pub fn profile_dirs_listed() -> String {
+    let (last, rest) = PROFILE_DIRS
+        .split_last()
+        .expect("PROFILE_DIRS is not empty");
+    format!("{} and {last}", rest.join(", "))
+}
+
+/// The directory of [`PROFILE_DIRS`] an executable named `name` would
+/// collide with, compared without case: refused on every target, so that
+/// a project that builds on one system builds on the others, where the
+/// executables have no suffix or the disk does not tell case apart
+/// (`docs/en/specs/project-layout.md`, "Entry files and package body").
+pub fn profile_dir_named(name: &str) -> Option<&'static str> {
+    PROFILE_DIRS
+        .into_iter()
+        .find(|dir| dir.eq_ignore_ascii_case(name))
+}
 
 /// Where the custom rules write.
 const GEN_DIR: &str = "gen";

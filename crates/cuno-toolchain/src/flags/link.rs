@@ -126,10 +126,11 @@ fn gcc_runtime_args(target: Target, cxx: bool, version: Version) -> Vec<&'static
     args
 }
 
-/// What `runtime` asks of a Linux link, GCC's and Clang's alike: with
-/// `static`, GCC's runtime and, for C++, the C++ standard library are
-/// linked into the program, so it starts where another version of them is
-/// installed; glibc stays shared (`docs/en/specs/build.md`, "Linking").
+/// What `runtime` asks of a Linux link, GCC's and Clang's alike, of a
+/// program or a shared library: with `static`, GCC's runtime and, for C++,
+/// the C++ standard library are linked into it, so it runs where the
+/// runtime it was built with is not installed; glibc stays shared
+/// (`docs/en/specs/build.md`, "Linking").
 fn linux_runtime_args(runtime: Runtime, cxx: bool) -> Vec<&'static str> {
     match (runtime, cxx) {
         (Runtime::Dynamic, _) => vec![],
@@ -246,14 +247,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
             let gcc = input.kind == CompilerKind::Gcc;
             match (input.output, gcc) {
-                // Linux has no subsystem and no import library. The program
-                // finds its shared libraries through the path it records,
-                // given as one argument with no shell between, so `$ORIGIN`
-                // reaches `ld` as written; a shared library records its own
-                // name, so that a program linking it by its path records
-                // only the name, and `$ORIGIN` too, for the shared libraries
-                // it loads itself (build.md, "Linking", "Building a
-                // library").
+                // Linux has no subsystem and no import library: an
+                // executable records where its shared libraries are, and a
+                // shared library its own name and where those it loads
+                // are. Why each, and why `$ORIGIN` reaches `ld` as written:
+                // build.md, "Linking" and "Building a library".
                 (Linked::Executable { libraries_at, .. }, _) if linux => {
                     args.push(rpath(libraries_at).into());
                 }
@@ -1067,6 +1065,29 @@ mod tests {
                     !dynamic.iter().any(|a| a.starts_with("-static")),
                     "{kind:?} cxx={cxx}: {dynamic:?}"
                 );
+            }
+        }
+    }
+
+    /// `runtime = "static"` links the runtime into a Linux shared library
+    /// as into a program, for GCC and Clang alike: the `.so` runs where its
+    /// runtime is not installed too (`docs/en/specs/build.md`, "Linking").
+    ///
+    /// Mutation: add the runtime's arguments only for executables; this
+    /// test fails.
+    #[test]
+    fn a_static_runtime_on_linux_links_into_a_shared_library_too() {
+        let shared = Linked::Shared {
+            import: None,
+            pdb: None,
+        };
+        let mut statik = build();
+        statik.runtime = Runtime::Static;
+        for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
+            let got = args_targeting(linux(), kind, &statik, &profile(), shared, true);
+            assert!(got.contains(&"-shared".to_owned()), "{kind:?}: {got:?}");
+            for arg in ["-static-libgcc", "-static-libstdc++"] {
+                assert!(got.contains(&arg.to_owned()), "{kind:?}: {got:?}");
             }
         }
     }

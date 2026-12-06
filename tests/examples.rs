@@ -295,6 +295,7 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
             // rather than read from Cuno.toml, so that a setting cuno
             // misreads cannot move the expectation with it.
             let pe = example.join("expected").join(format!("{bin}.pe.txt"));
+            // Read on Windows alone: elsewhere the executable is no PE.
             if let Some(expectations) = std::fs::read_to_string(&pe).ok().filter(|_| cfg!(windows))
             {
                 let exe = project
@@ -375,7 +376,8 @@ fn layered_settings_errors_on_warnings_in_release_only() {
 /// Mutation: drop `deny`, widen either `exclude` to the whole package, or
 /// leave the vendored file formatted or free of the finding; this test
 /// fails.
-// With MSVC; formatting and lint on Linux come with #613.
+// Windows only: it lints with `--compiler msvc`, which Linux does not
+// have, and `cuno fmt` and `cuno lint` on Linux come with #613.
 #[cfg(windows)]
 #[test]
 fn fmt_lint_settings_take_effect() {

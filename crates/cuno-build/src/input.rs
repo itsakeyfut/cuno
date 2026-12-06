@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{BuildSettings, CompileInput, Lang, Mode, ProfileSettings, Standard};
+use cuno_toolchain::flags::{
+    BuildSettings, CompileInput, Lang, LibraryKind, Mode, ProfileSettings, Standard,
+};
 use cuno_toolchain::{Target, TargetOs};
 
 /// Everything one compile is made from, owned, so a [`CompileInput`] can be
@@ -35,8 +37,8 @@ pub struct CompileSettings {
     pub system_include_dirs: Vec<PathBuf>,
     /// Whether `CUNO_TEST` is defined.
     pub test: bool,
-    /// Whether the source is of a `[lib] kind = "shared"` package.
-    pub shared: bool,
+    /// The library the source's package builds from its body, if any.
+    pub library: Option<LibraryKind>,
     /// Compile or check.
     pub mode: Mode,
 }
@@ -54,7 +56,7 @@ impl CompileSettings {
             include_dirs: &self.include_dirs,
             system_include_dirs: &self.system_include_dirs,
             test: self.test,
-            shared: self.shared,
+            library: self.library,
             mode: self.mode,
         }
     }
@@ -198,7 +200,11 @@ pub fn compile_settings(
             .collect(),
         system_include_dirs: system_headers,
         test,
-        shared: lib.is_some_and(|lib| lib.kind == LibKind::Shared),
+        library: lib.and_then(|lib| match lib.kind {
+            LibKind::Static => Some(LibraryKind::Static),
+            LibKind::Shared => Some(LibraryKind::Shared),
+            LibKind::HeaderOnly => None,
+        }),
         mode,
     }
 }
@@ -499,10 +505,10 @@ defines = ["RELEASE_ONLY"]
         let visible = "GEO_API=__attribute__((visibility(\"default\")))";
         let own = of(&geo, HostOs::Linux);
         assert_eq!(own.build.defines, [visible]);
-        assert!(own.shared);
+        assert_eq!(own.library, Some(LibraryKind::Shared));
         let dependent = of(&app, HostOs::Linux);
         assert_eq!(dependent.build.defines, [visible]);
-        assert!(!dependent.shared);
+        assert_eq!(dependent.library, None);
         assert_eq!(
             of(&geo, HostOs::Windows).build.defines,
             ["GEO_API=__declspec(dllexport)"]
@@ -511,6 +517,46 @@ defines = ["RELEASE_ONLY"]
             of(&app, HostOs::Windows).build.defines,
             ["GEO_API=__declspec(dllimport)"]
         );
+    }
+
+    /// A package's compiles know the library its body builds: a static
+    /// one's, which Linux compiles position-independent, and a
+    /// header-only one's, which build none and so are compiled as a
+    /// program's (`docs/en/specs/build.md`, "Compiling").
+    ///
+    /// Mutation: give a static library's compiles no library, or a
+    /// header-only one's a static one; this test fails.
+    #[test]
+    fn a_compile_knows_the_library_its_body_builds() {
+        for (kind, library) in [
+            ("static", Some(LibraryKind::Static)),
+            ("shared", Some(LibraryKind::Shared)),
+            ("header-only", None),
+        ] {
+            let lib = ResolvedPackage::new(
+                "C:/geo",
+                cuno_manifest::parse_manifest(
+                    &format!(
+                        "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"{kind}\"\n"
+                    ),
+                    Path::new("C:/geo/Cuno.toml"),
+                    Path::new("C:/geo"),
+                )
+                .unwrap()
+                .value,
+            );
+            let settings = compile_settings(
+                Some(&lib),
+                CompilerKind::Gcc,
+                Profile::Dev,
+                Lang::Cxx,
+                Target::native(HostOs::Linux).unwrap(),
+                Path::new(BUNDLED),
+                false,
+                Mode::Compile,
+            );
+            assert_eq!(settings.library, library, "{kind}");
+        }
     }
 
     /// A Linux target reads `[platform.linux.build]`, as a Windows one

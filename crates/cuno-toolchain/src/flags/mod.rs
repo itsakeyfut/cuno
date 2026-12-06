@@ -15,7 +15,8 @@ pub(crate) use clang_tools::include_dirs;
 pub use clang_tools::{ToolCommand, ToolContext, for_clang_tools};
 pub use cmake::{CMakeCompiler, cmake_compiler};
 pub use compile::{
-    CompileInput, Mode, check_standard, color_args, compile_args, compile_flags, dependency_args,
+    CompileInput, LibraryKind, Mode, check_standard, color_args, compile_args, compile_flags,
+    dependency_args,
 };
 pub use link::{LinkInput, Linked, library_files, link_args};
 

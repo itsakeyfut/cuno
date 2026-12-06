@@ -11,8 +11,8 @@ use cuno_core::paths::{self, Place};
 
 use cuno_core::NameCase;
 use cuno_manifest::{LibKind, Manifest};
+use cuno_toolchain::HostOs;
 use cuno_toolchain::flags::{Lang, Subsystem};
-use cuno_toolchain::{HostOs, Target, TargetOs};
 
 use crate::BuildError;
 
@@ -516,29 +516,24 @@ pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(
 }
 
 /// Refuses an executable of the package at `root` named as a directory
-/// the build makes beside the executables ([`crate::layout::PROFILE_DIRS`])
-/// on a `target` whose executables have no suffix: the executable would
-/// be that directory's path (`project-layout.md`, "Entry files and package
+/// the build makes beside the executables, in any case and on any target
+/// ([`crate::layout::profile_dir_named`]): on Linux the executable would
+/// be that directory's path, and a project must not build on one system
+/// and fail on another (`project-layout.md`, "Entry files and package
 /// body"). Asked of the package whose executables are built, not of its
 /// dependencies, whose executables are not.
-pub fn check_executable_names(root: &Path, bins: &[Bin], target: Target) -> Result<(), BuildError> {
-    let os = match target.os() {
-        // `.exe` keeps every executable apart from the directories.
-        TargetOs::Windows => return Ok(()),
-        TargetOs::Linux => "Linux",
-    };
+pub fn check_executable_names(root: &Path, bins: &[Bin]) -> Result<(), BuildError> {
     let root = paths::lexical(root);
-    match bins
-        .iter()
-        .find(|bin| crate::layout::PROFILE_DIRS.contains(&bin.name.as_str()))
-    {
-        Some(bin) => Err(BuildError::ReservedName {
-            name: bin.name.clone(),
-            os,
-            entry: shown(&root, &bin.entry.path),
-        }),
-        None => Ok(()),
+    for bin in bins {
+        if let Some(dir) = crate::layout::profile_dir_named(&bin.name) {
+            return Err(BuildError::ReservedName {
+                name: bin.name.clone(),
+                dir,
+                entry: shown(&root, &bin.entry.path),
+            });
+        }
     }
+    Ok(())
 }
 
 /// A test executable: the package's in-source tests, or one source
@@ -1308,49 +1303,53 @@ path = \"tools/b.cpp\"
         assert_eq!(shown, ["api/app/app.h", "src/main.cpp"]);
     }
 
-    /// On Linux, where executables have no suffix, an executable named as
-    /// a directory the build makes beside the executables is refused with
-    /// its entry file, whether named by `[[bin]]` or by `src/bin/`; `Test`
-    /// is another name there, and on Windows `.exe` keeps
-    /// every one apart (#152; `project-layout.md`, "Entry files and package
-    /// body").
+    /// An executable named as a directory the build makes beside the
+    /// executables is refused with its entry file, whether named by
+    /// `[[bin]]` or by `src/bin/`, in any case: on every system, so that a
+    /// project does not build on one and fail on another (#152;
+    /// `project-layout.md`, "Entry files and package body").
     ///
-    /// Mutation: allow the reserved names on Linux (return `Ok(())` from
-    /// `check_executable_names`), refuse them on Windows, or compare
-    /// without case; this test fails.
+    /// Mutation: allow the reserved names (return `Ok(())` from
+    /// `check_executable_names`), or compare with case; this test fails.
     #[test]
-    fn an_executable_named_as_a_profile_directory_is_refused_on_linux() {
-        let linux = Target::native(HostOs::Linux).unwrap();
-        let windows = Target::native(HostOs::Windows).unwrap();
-        let checked = |extra: &str, files: &[&str], target| {
+    fn an_executable_named_as_a_profile_directory_is_refused() {
+        let checked = |extra: &str, files: &[&str]| {
             let (_d, root, m) = project("c++", extra, files);
             let s = classify(
                 &root,
                 &m,
                 &cuno_manifest::OutputDir::for_tests(root.join("target")),
-                HostOs::Linux,
+                HostOs::current(),
             )
             .unwrap();
-            check_executable_names(&root, &s.bins, target)
+            check_executable_names(&root, &s.bins)
                 .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e).unwrap()))
         };
         let help =
             "name the executable otherwise with [[bin]] name; gen, lib, obj and test are cuno's";
         assert_eq!(
-            checked("", &["src/main.cpp", "src/bin/test.cpp"], linux),
+            checked("", &["src/main.cpp", "src/bin/test.cpp"]),
             Err((
-                "an executable cannot be named `test` on Linux, where cuno keeps a directory of that name beside the executables (src/bin/test.cpp)".to_owned(),
+                "an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)".to_owned(),
                 help.to_owned()
             ))
         );
-        for name in ["obj", "lib", "gen"] {
+        for (name, dir) in [
+            ("obj", "obj"),
+            ("Lib", "lib"),
+            ("GEN", "gen"),
+            ("Test", "test"),
+        ] {
             let bin = format!("[[bin]]\nname = \"{name}\"\npath = \"src/main.cpp\"\n");
-            let (message, _) = checked(&bin, &["src/main.cpp"], linux).unwrap_err();
-            assert!(message.contains(&format!("`{name}`")), "{message}");
-            assert!(checked(&bin, &["src/main.cpp"], windows).is_ok());
+            let (message, _) = checked(&bin, &["src/main.cpp"]).unwrap_err();
+            assert!(
+                message.starts_with(&format!(
+                    "an executable cannot be named `{name}`, as cuno keeps its `{dir}` directory"
+                )),
+                "{message}"
+            );
         }
-        assert!(checked("", &["src/main.cpp", "src/bin/Test.cpp"], linux).is_ok());
-        assert!(checked("", &["src/main.cpp", "src/bin/test.cpp"], windows).is_ok());
+        assert!(checked("", &["src/main.cpp", "src/bin/tests.cpp"]).is_ok());
     }
 
     /// Mutation: accept any of these layouts, or report them as another

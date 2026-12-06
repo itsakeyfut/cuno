@@ -182,38 +182,51 @@ impl CompilerKind {
 
     /// The driver that links objects compiled by `program` for `target`,
     /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
-    /// so C++ links with the `g++` beside it, and on Linux Clang's `clang`
-    /// none either, so C++ links with the `clang++` beside it, named as
-    /// `program` is with `clang` read `clang++` (`clang-18` gives
-    /// `clang++-18`; `docs/en/specs/build.md`, "Linking"). Every other
-    /// driver links both languages: on Windows the objects name the MSVC
-    /// standard library themselves.
+    /// so C++ links with the `g++` beside it, named as `program` is with
+    /// `gcc` read `g++` (`gcc-13` gives `g++-13`, `gcc.exe` `g++.exe`); and
+    /// on Linux Clang's `clang` none either, so C++ links with the
+    /// `clang++` beside it, named likewise (`clang-18` gives `clang++-18`;
+    /// `docs/en/specs/build.md`, "Linking"). Every other driver links both
+    /// languages: on Windows the objects name the MSVC standard library
+    /// themselves.
     pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
         let linux = match target.os() {
             TargetOs::Windows => false,
             TargetOs::Linux => true,
         };
+        let name = program
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         match self {
-            CompilerKind::Gcc if cxx => {
-                let mut name = std::ffi::OsString::from("g++");
-                if let Some(ext) = program.extension() {
-                    name.push(".");
-                    name.push(ext);
-                }
-                program.with_file_name(name)
-            }
-            CompilerKind::Clang if cxx && linux => {
-                let name = program
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                match name.strip_prefix("clang") {
-                    Some(rest) if !rest.starts_with("++") => {
-                        program.with_file_name(format!("clang++{rest}"))
+            CompilerKind::Gcc if cxx => match name.strip_prefix("gcc") {
+                // The version suffix kept: `g++` alone may be another
+                // GCC's, whose C++ library the objects were not built for.
+                Some(rest) => program.with_file_name(format!("g++{rest}")),
+                // A name that does not start with `gcc` (a cross
+                // compiler's `x86_64-w64-mingw32-gcc`) says no suffix to
+                // keep: the plain `g++` beside it, with its extension.
+                None => {
+                    let mut name = std::ffi::OsString::from("g++");
+                    if let Some(ext) = program.extension() {
+                        name.push(".");
+                        name.push(ext);
                     }
-                    _ => program.to_owned(),
+                    program.with_file_name(name)
                 }
-            }
+            },
+            CompilerKind::Clang if cxx && linux => match name.strip_prefix("clang") {
+                Some(rest) if !rest.starts_with("++") => {
+                    program.with_file_name(format!("clang++{rest}"))
+                }
+                // `clang++` already, or a name that does not start with
+                // `clang` (`cc` pointing at it), is kept as given: no
+                // `clang++` can be named from it, and one guessed beside
+                // it may be another Clang's. A C++ link through it then
+                // fails loudly for want of the C++ library, rather than
+                // linking with another compiler.
+                _ => program.to_owned(),
+            },
             CompilerKind::Gcc
             | CompilerKind::Msvc
             | CompilerKind::Clang
@@ -393,6 +406,34 @@ mod tests {
         assert_eq!(CompilerKind::ALL.len(), position(CompilerKind::Gcc) + 1);
     }
 
+    /// GCC keeps its version suffix in the `g++` it links C++ with, on
+    /// either system, and a name that does not start with `gcc` still
+    /// links with the `g++` beside it (`docs/en/specs/build.md`,
+    /// "Linking").
+    ///
+    /// Mutation: drop the suffix (always `g++`); this test fails.
+    #[test]
+    fn gcc_links_cxx_with_the_g_plus_plus_of_its_version() {
+        for (target, gcc, gxx) in [
+            (linux(), "/usr/bin/gcc-12", "/usr/bin/g++-12"),
+            (linux(), "/x/gcc-13", "/x/g++-13"),
+            (linux(), "/usr/bin/gcc", "/usr/bin/g++"),
+            (windows(), "C:/m/bin/gcc.exe", "C:/m/bin/g++.exe"),
+            (windows(), "C:/m/bin/gcc-14.exe", "C:/m/bin/g++-14.exe"),
+            (
+                windows(),
+                "C:/m/bin/x86_64-w64-mingw32-gcc.exe",
+                "C:/m/bin/g++.exe",
+            ),
+        ] {
+            assert_eq!(
+                CompilerKind::Gcc.link_driver(target, Path::new(gcc), true),
+                Path::new(gxx),
+                "{gcc}"
+            );
+        }
+    }
+
     /// GCC links C++ with the `g++` beside it, keeping the extension; every
     /// other driver, and GCC for C, links with itself.
     ///
@@ -442,6 +483,7 @@ mod tests {
             Path::new("/usr/bin/clang++")
         );
         assert_eq!(link("/usr/bin/clang", false), Path::new("/usr/bin/clang"));
+        assert_eq!(link("/usr/bin/cc", true), Path::new("/usr/bin/cc"));
     }
 
     fn windows() -> Target {

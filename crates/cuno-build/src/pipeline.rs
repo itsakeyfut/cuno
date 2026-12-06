@@ -612,7 +612,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     };
 
     let sources = sources::classify(root, manifest, target_dir, host)?;
-    sources::check_executable_names(root, &sources.bins, target)?;
+    sources::check_executable_names(root, &sources.bins)?;
     for warning in &sources.warnings {
         shell.warning(warning);
     }
@@ -1451,8 +1451,11 @@ fn recipe_installs(package: &ResolvedPackage, built: &[BuiltLibrary]) -> Vec<usi
 /// `install/lib`, each link of them copied as the file it leads to
 /// (`docs/en/specs/build.md`, "Output"). One there already with the same
 /// size and time is left alone.
-fn place_recipe_dlls(package: &ResolvedPackage, layout: &Layout) -> Result<(), BuildError> {
-    let (dir, loaded): (&str, fn(&str) -> bool) = match layout.target().os() {
+fn place_recipe_shared_libraries(
+    package: &ResolvedPackage,
+    layout: &Layout,
+) -> Result<(), BuildError> {
+    let (dir, is_shared_library): (&str, fn(&str) -> bool) = match layout.target().os() {
         TargetOs::Windows => ("bin", |name| {
             Path::new(name)
                 .extension()
@@ -1464,13 +1467,13 @@ fn place_recipe_dlls(package: &ResolvedPackage, layout: &Layout) -> Result<(), B
         let Some(recipe) = &dependency.recipe else {
             continue;
         };
-        let bin = recipe.install_dir().join(dir);
-        let Ok(entries) = std::fs::read_dir(&bin) else {
+        let dir = recipe.install_dir().join(dir);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let from = entry.path();
-            if !loaded(&entry.file_name().to_string_lossy()) {
+            if !is_shared_library(&entry.file_name().to_string_lossy()) {
                 continue;
             }
             let to = layout.beside_executables(&entry.file_name().to_string_lossy());
@@ -1493,13 +1496,20 @@ fn place_recipe_dlls(package: &ResolvedPackage, layout: &Layout) -> Result<(), B
                 file: to.display().to_string(),
                 reason: e.to_string(),
             };
+            // A copy cannot be written over a read-only one, as the copy of
+            // an installed library may be: the old copy goes first.
+            if to.symlink_metadata().is_ok() {
+                std::fs::remove_file(&to).map_err(not_placed)?;
+            }
             std::fs::copy(&from, &to).map_err(not_placed)?;
-            // The copy keeps the original's time, as Windows' copy does and
-            // Linux's does not, so the next build finds it the same.
+            // The copy keeps the original's time, so the next build finds
+            // it the same: Windows' copy keeps it itself; elsewhere it is
+            // set through a handle opened for reading, which a read-only
+            // copy allows its owner, where one opened for writing is
+            // refused.
+            #[cfg(not(windows))]
             if let Ok(modified) = std::fs::metadata(&from).and_then(|m| m.modified()) {
-                std::fs::File::options()
-                    .write(true)
-                    .open(&to)
+                std::fs::File::open(&to)
                     .and_then(|file| file.set_modified(modified))
                     .map_err(not_placed)?;
             }
@@ -1743,9 +1753,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
             link,
         });
     }
-    // Beside the executables of the profile, where `cuno test` puts them on
-    // `PATH` too, as a shared dependency cuno built is.
-    place_recipe_dlls(
+    // Beside the executables of the profile, where the tests find them
+    // too, as a shared dependency cuno built is.
+    place_recipe_shared_libraries(
         request.package,
         &Layout::new(target_dir, profile, root, host, target),
     )?;
@@ -2319,7 +2329,7 @@ mod tests {
             HostOs::Linux,
             Target::native(HostOs::Linux).unwrap(),
         );
-        place_recipe_dlls(&app, &layout).unwrap();
+        place_recipe_shared_libraries(&app, &layout).unwrap();
         let mut placed: Vec<String> = std::fs::read_dir(layout.profile_dir())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -2333,6 +2343,92 @@ mod tests {
             let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
             assert_eq!(modified, old, "{name}");
         }
+    }
+
+    /// A package depending on a shared recipe library `mini`, its two
+    /// directories, the recipe's install directory and a Linux layout.
+    #[cfg(unix)]
+    fn with_shared_recipe() -> ([tempfile::TempDir; 2], ResolvedPackage, PathBuf, Layout) {
+        let (root, manifest) = package();
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        mini.recipe = Some(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
+        });
+        let install = mini.recipe.as_ref().unwrap().install_dir();
+        std::fs::create_dir_all(install.join("lib")).unwrap();
+        app.dependencies.push(std::sync::Arc::new(mini));
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
+            Profile::Dev,
+            root.path(),
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+        );
+        ([root, recipes], app, install, layout)
+    }
+
+    /// Writes `contents` to `path` as a read-only file (`0444`) of time
+    /// `seconds` since the epoch, as an installed library may be.
+    #[cfg(unix)]
+    fn read_only(path: &Path, contents: &str, seconds: u64) -> std::time::SystemTime {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::remove_file(path);
+        std::fs::write(path, contents).unwrap();
+        let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        time
+    }
+
+    /// A recipe's read-only `.so` is placed, its copy read-only too and
+    /// with the original's time, and a second build leaves it alone.
+    ///
+    /// Mutation: set the copy's time through a handle opened for writing;
+    /// this test fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_recipe_library_is_placed() {
+        let (_dirs, app, install, layout) = with_shared_recipe();
+        let old = read_only(&install.join("lib/libmini.so"), "so", 1_000_000);
+        place_recipe_shared_libraries(&app, &layout).unwrap();
+        let to = layout.beside_executables("libmini.so");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "so");
+        let placed = std::fs::metadata(&to).unwrap();
+        assert!(placed.permissions().readonly());
+        assert_eq!(placed.modified().unwrap(), old);
+        place_recipe_shared_libraries(&app, &layout).unwrap();
+    }
+
+    /// A recipe's `.so` that changed is copied again over its read-only
+    /// copy from an earlier build.
+    ///
+    /// Mutation: copy over the old copy without removing it first; this
+    /// test fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_copy_is_replaced_when_its_library_changes() {
+        let (_dirs, app, install, layout) = with_shared_recipe();
+        let from = install.join("lib/libmini.so");
+        read_only(&from, "so", 1_000_000);
+        place_recipe_shared_libraries(&app, &layout).unwrap();
+        let new = read_only(&from, "so, rebuilt", 2_000_000);
+        place_recipe_shared_libraries(&app, &layout).unwrap();
+        let to = layout.beside_executables("libmini.so");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "so, rebuilt");
+        assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), new);
     }
 
     /// A recipe built for a Linux target tells CMake no compiler target:

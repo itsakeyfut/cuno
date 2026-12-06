@@ -538,7 +538,9 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 kind: StepKind::Archive {
                     lib: name.to_owned(),
                 },
-                program: archiver(layout.target(), p.kind, p.program),
+                // Which tools sit beside the driver is asked of the disk:
+                // a Linux Clang's own `llvm-ar`, where there is one.
+                program: archiver(layout.target(), p.kind, p.program, &|path| path.is_file()),
                 args: archive_args(layout.target(), p.kind, &objects, &from_root(&file)),
                 output: file,
                 after: body.clone(),
@@ -1402,8 +1404,9 @@ mod tests {
                 }
             }
             // Outside the root, a path stays as it is; the records keep the
-            // paths from the layout's root, absolute, either way (asked as
-            // the root's prefix, which a Linux host also reads as one).
+            // full paths, under the layout's root `C:/p`, either way. Asked
+            // as that prefix, not with `is_absolute`: a Linux host does not
+            // read `C:/p` as absolute.
             assert!(args.iter().any(|a| a.contains("D:/elsewhere")), "{kind:?}");
             assert!(
                 g.steps.iter().all(|s| s.output.starts_with("C:/p")),

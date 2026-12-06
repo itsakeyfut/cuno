@@ -664,3 +664,82 @@ fn linux_shared_library(name: &str, compiler: Compiler) {
         "{name}: {direct:?}"
     );
 }
+
+#[cfg(target_os = "linux")]
+support::per_compiler! {
+    /// On Linux, `app` (C) uses `geo`, a C++ shared library, which links in
+    /// `base`, a static C library whose global data `geo` reads: the static
+    /// library's sources are position-independent, so the `.so` links,
+    /// and the C++ shared library is linked with the C++ driver, so it
+    /// needs the C++ standard library itself and the C program that uses
+    /// it links and runs (`docs/en/specs/build.md`, "Compiling" and
+    /// "Linking").
+    ///
+    /// Mutation: drop `-fPIC` for a static library's sources (the `.so`
+    /// fails to link: `recompile with -fPIC`), or link a shared library
+    /// with the Windows target's driver in `graph.rs` (Clang's `.so`
+    /// needs no `libstdc++` and the program fails to link); this test
+    /// fails.
+    a_cxx_shared_library_links_a_static_one_in = cxx_shared_over_static,
+    [clang = Clang, gcc = Gcc]
+}
+
+/// [`a_cxx_shared_library_links_a_static_one_in`] on one compiler, when it
+/// is here.
+#[cfg(target_os = "linux")]
+fn cxx_shared_over_static(name: &str, compiler: Compiler) {
+    if require(compiler, Language::Cxx, "x.cpp", "x").is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "base/Cuno.toml",
+            "[package]\nname = \"base\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file(
+            "base/include/base/base.h",
+            "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nextern BASE_API int base_scale;\nBASE_API int base_add(int a, int b);\n#ifdef __cplusplus\n}\n#endif\n",
+        )
+        .file(
+            "base/src/base.c",
+            "#include <base/base.h>\nint base_scale = 10;\nint base_add(int a, int b) { return a * base_scale + b; }\n",
+        )
+        .file(
+            "geo/Cuno.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"shared\"\n\n[dependencies]\nbase = { path = \"../base\" }\n",
+        )
+        .file(
+            "geo/include/geo/geo.h",
+            "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nGEO_API int geo_label(int n);\n#ifdef __cplusplus\n}\n#endif\n",
+        )
+        .file(
+            "geo/src/geo.cpp",
+            "#include <string>\n#include <vector>\n#include <base/base.h>\n#include <geo/geo.h>\nint geo_label(int n) {\n    std::vector<std::string> labels(static_cast<std::size_t>(n), std::string(\"x\"));\n    return static_cast<int>(labels.size()) * base_scale + base_add(1, 2);\n}\n",
+        )
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <geo/geo.h>\nint main(void) { printf(\"%d\\n\", geo_label(3)); return 0; }\n",
+        );
+    let app = p.path().join("app");
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "build", "--compiler", name])
+        .current_dir(&app);
+    let built = p.run_command(cmd);
+    assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+    let debug = app.join("target/debug");
+    let dynamic = binutils("readelf", &["-d"], &debug.join("libgeo.so"));
+    assert!(
+        dynamic.contains("Shared library: [libstdc++.so"),
+        "{name}: {dynamic}"
+    );
+    let run = std::process::Command::new(debug.join("app"))
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{name}: {run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42", "{name}");
+}
