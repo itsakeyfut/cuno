@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/build.md @ blob 52dc79370e5ae5f6ae3776438763dcff2cba442c -->
+<!-- translated-from: docs/ja/specs/build.md @ blob 48b1b08fa6f83e26a3dc2c1a5ec3487aabfefcf2 -->
 
 # Build
 
@@ -107,8 +107,8 @@ How the settings in `Cuno.toml`, and the flags cuno always adds, become each com
 | `lto = true` | `/GL` | `-flto` | `-flto` | `-flto -ffat-lto-objects` |
 | `[build.<compiler>] flags` | After the flags made from settings, as given | After the flags made from settings, as given | After the flags made from settings, as given | After the flags made from settings, as given |
 
-- On Linux, no compiler gets the `runtime` row's arguments. `runtime = "static"` is the same as `dynamic` and changes nothing on Linux.
-  - Rationale: `-fms-runtime-lib` chooses MSVC's C runtime, which means nothing to Clang on Linux. Given it, Clang warns `argument unused during compilation`, and with `warnings-as-errors` every compile fails (checked with Clang 18 on Ubuntu 24.04). Linux's C runtime (glibc) and GCC's runtime are part of the system, so, as in GCC's row for linking, the driver's defaults are kept.
+- On Linux, no compiler gets the `runtime` row's arguments when compiling. `runtime = "static"` links GCC's runtime and the C++ standard library in, at the link ("Linking" below).
+  - Rationale: `-fms-runtime-lib` chooses MSVC's C runtime, which means nothing to Clang on Linux. Given it, Clang warns `argument unused during compilation`, and with `warnings-as-errors` every compile fails (checked with Clang 18 on Ubuntu 24.04). On Linux, whether the runtime is linked in is decided at the link, not when compiling ("Linking" below).
 - The sources of a `[lib] kind = "shared"` package (the body, the entry files and the tests; the body is also used for the executables and tests) are compiled on Linux with `-fPIC -fvisibility=hidden`. `-fPIC` is needed by objects that go into a `.so`; `-fvisibility=hidden` makes only what `<NAME>_API` marks public ([project-layout.md](project-layout.md#libraries)). They come right after the `runtime` row.
 
 ### Building a library
@@ -162,7 +162,8 @@ Linking goes through the compiler driver (so that each driver adds the C runtime
 | `link-flags` | Last after `/link`, as given | Last after `/link`, as given | Last, each as `-Xlinker <flag>` | Last, each as `-Xlinker <flag>` |
 
 - `<n>` is `opt-level` (`0` / `1` / `2` / `3`; `"s"` is `2`).
-- `--target=x86_64-pc-windows-msvc` is added on Windows only, as for compiling. Linux GCC gets none of the `runtime` row's arguments (GCC's runtime is part of the system, so the driver's defaults are kept).
+- `--target=x86_64-pc-windows-msvc` is added on Windows only, as for compiling. On Linux, with `runtime = "static"`, GCC and Clang alike get `-static-libgcc`, and for C++ also `-static-libstdc++`, linking GCC's runtime and the C++ standard library into the program; glibc stays shared. With `dynamic` nothing is added (the driver's defaults are kept).
+  - Rationale: as `static` on Windows, so that the program runs where the same version of the runtime is not installed. A fully static link that takes glibc in is not made, since things like host name lookup stop working.
 - On Linux, the arguments of the Windows-only rows (`subsystem`, the import library, `-fuse-ld=lld`, `/opt:lldlto`) are not given. `subsystem` means nothing on Linux and does nothing with either value. Instead, an executable gets `-Wl,-rpath,$ORIGIN` and a test executable `-Wl,-rpath,$ORIGIN/../../..`, as one argument, where the `subsystem` row would go (no shell is involved, so `$ORIGIN` reaches `ld` as written). Both name the profile's directory (where a `shared` `.so` is placed; [Output](#output)).
   - Rationale (test executables): test executables are in `test/<package name>/bin/`, not beside the `.so`. Naming the same directory relative to `$ORIGIN` lets `cuno test` start the tests without adding an environment variable, and a test started outside cuno loads the same `.so`.
 - With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimisation level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).

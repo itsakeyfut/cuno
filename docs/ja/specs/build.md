@@ -105,8 +105,8 @@
 | `lto = true` | `/GL` | `-flto` | `-flto` | `-flto -ffat-lto-objects` |
 | `[build.<compiler>] flags` | 設定から作るフラグの後にそのまま | 設定から作るフラグの後にそのまま | 設定から作るフラグの後にそのまま | 設定から作るフラグの後にそのまま |
 
-- Linux では、`runtime` の行の引数をどのコンパイラにも付けない。`runtime = "static"` は `dynamic` と同じで、Linux では何も変えない。
-  - 理由: `-fms-runtime-lib` は MSVC の C ランタイムを選ぶ引数で、Linux の Clang には意味がない。付けると Clang は `argument unused during compilation` と警告し、`warnings-as-errors` ではすべてのコンパイルが失敗する（Ubuntu 24.04 の Clang 18 で確認）。Linux の C ランタイム（glibc）と GCC のランタイムはシステムの一部なので、リンクの GCC の行と同じく、ドライバの既定のままにする。
+- Linux では、コンパイルには `runtime` の行の引数をどのコンパイラにも付けない。`runtime = "static"` は、リンクで GCC のランタイムと C++ の標準ライブラリを取り込む（下の「リンク」）。
+  - 理由: `-fms-runtime-lib` は MSVC の C ランタイムを選ぶ引数で、Linux の Clang には意味がない。付けると Clang は `argument unused during compilation` と警告し、`warnings-as-errors` ではすべてのコンパイルが失敗する（Ubuntu 24.04 の Clang 18 で確認）。Linux でランタイムを取り込むかどうかは、コンパイルではなくリンクで決まる（下の「リンク」）。
 - `[lib] kind = "shared"` のパッケージのソース（本体、エントリファイル、テスト。本体は実行ファイルとテストにも使う）は、Linux では `-fPIC -fvisibility=hidden` でコンパイルする。`-fPIC` は `.so` に入れるオブジェクトに要る。`-fvisibility=hidden` は、`<NAME>_API` を付けたものだけを公開するため（[project-layout.md](project-layout.md#ライブラリ)）。`runtime` の行の直後に置く。
 
 ### ライブラリの作成
@@ -160,7 +160,8 @@
 | `link-flags` | `/link` の後に最後にそのまま | `/link` の後に最後にそのまま | ひとつずつ `-Xlinker <flag>` として最後に | ひとつずつ `-Xlinker <flag>` として最後に |
 
 - `<n>` は `opt-level`（`0` / `1` / `2` / `3`、`"s"` は `2`）。
-- `--target=x86_64-pc-windows-msvc` は、コンパイルと同じく Windows だけで付ける。Linux の GCC には `runtime` の行の引数を付けない（GCC のランタイムはシステムの一部なので、ドライバの既定のままにする）。
+- `--target=x86_64-pc-windows-msvc` は、コンパイルと同じく Windows だけで付ける。Linux では、`runtime = "static"` のとき GCC・Clang とも `-static-libgcc` を付け、C++ のときは `-static-libstdc++` も付けて、GCC のランタイムと C++ の標準ライブラリを実行ファイルに取り込む。glibc は共有のまま。`dynamic` では何も付けない（ドライバの既定のまま）。
+  - 理由: Windows の `static` と同じく、配った先に同じ版のランタイムがなくても動くように。glibc を取り込む完全な静的リンクは、ホスト名の解決などが動かなくなるため、しない。
 - Linux では、Windows だけの行（`subsystem`、import ライブラリ、`-fuse-ld=lld`、`/opt:lldlto`）の引数を付けない。`subsystem` は Linux では意味がなく、どちらの値でも何もしない。代わりに、実行ファイルには `-Wl,-rpath,$ORIGIN`、テストの実行ファイルには `-Wl,-rpath,$ORIGIN/../../..` を、`subsystem` の行の位置に 1 つの引数として付ける（シェルを通さないので、`$ORIGIN` はそのまま `ld` に届く）。どちらも、そのプロファイルのディレクトリ（`shared` の `.so` を置く場所。[出力](#出力)）を指す。
   - 理由（テストの実行ファイル）: テストの実行ファイルは `test/<パッケージ名>/bin/` にあり、`.so` の隣にない。`$ORIGIN` からの相対パスで同じディレクトリを指せば、`cuno test` は環境変数を足さずにテストを起動でき、cuno の外で起動しても同じ `.so` を読む。
 - Linux の Clang の LTO では、`<n>` を `-O<n>` としてリンクのドライバに渡す。ドライバはそれを LTO のプラグインに渡し（`-plugin-opt=O<n>`）、リンク時の最適化の段階にする。指定しないと `2` で最適化する。lld ではなくシステムの `ld` と、Clang の LTO のプラグイン（`LLVMgold.so`）でリンクする（Ubuntu 24.04 の Clang 18 で確認）。
