@@ -45,7 +45,8 @@ Every document in `docs/ja/` follows the style below. The aim is that what has b
 5. **The rule, then the reason**: the rule comes first. The reason follows it, alone, as a sub-item starting with `Reason:` (or as an item when the rule is a paragraph, and as a paragraph when the rule ends in a list).
 6. **Tables**: when three or more things are compared on the same aspect (values, defaults, per-compiler flags and so on), use a table. The possible values of a setting go in a `| Value | Meaning |` table.
 7. **Examples right after the rule**: a TOML example, a command line or literal output (an error message and its `help:` line) goes in a code block right after the sentence that explains it. Do not embed it in a long sentence.
-8. **Callouts**: use `> [!NOTE]` for what is easy to miss, and `> [!WARNING]` for what silently gives a different result when missed. Use them sparingly.
+8. **Callouts**: use `> [!NOTE]` for what is easy to miss, and `> [!WARNING]` for what silently gives a different result when missed. Use them sparingly. `> [!TIP]`, which gives advice on usage, is used in the guides, not in the specs (the specs state rules, not advice).
 9. **Link instead of repeating**: what another document decides is linked, not rewritten.
 10. **Open questions last**: an "Open questions" section, if any, is the last section of the page.
 11. **Headings**: short noun phrases. A heading that code cites may be changed only together with every citation of it (`cargo test --test spec_citations` catches a missed one).
+12. **Additions follow the existing form**: when adding a rule, add it in the form the section already uses (a value table, a `Reason:` item, a code block of output). Do not invent a new form.
