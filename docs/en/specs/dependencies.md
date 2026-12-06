@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob a1d3def520b5e9ec2b05c7eb1629bf8409a861d6 -->
-
 # Dependency Management
 
 > Outside MVP scope. Implemented starting from "Dependency management stage 1" (see [README.md](README.md) for timeline labels).

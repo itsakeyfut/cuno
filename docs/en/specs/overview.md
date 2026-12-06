@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/overview.md @ blob 6fec7113ea956dad68499d0d39ef87ba659beba1 -->
-
 # Overview
 
 ## Purpose

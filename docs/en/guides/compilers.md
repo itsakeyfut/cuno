@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/guides/compilers.md @ blob 8c3fd53a63c3866dff5bfaa729352c3084f5552d -->
-
 # Compiler guide
 
 On Windows, cuno can use MSVC (cl), Clang (clang and clang-cl) and GCC (MinGW-w64). For each compiler, this page covers how to install it so that cuno can find it, how to tell cuno where it is, and how it differs from the other compilers.

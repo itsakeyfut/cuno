@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/README.md @ blob 4faaca1d9a548043c0267347d912edb0cbc91050 -->
-
 # cuno Specification
 
 This set of documents describes the decided specifications of cuno. Design and implementation follow the contents of this directory. Each document is written to be readable on its own, and also records the rationale behind its decisions.
@@ -9,11 +7,6 @@ This set of documents describes the decided specifications of cuno. Design and i
 - **The source of truth is the Japanese version (`docs/ja/specs/`).** The implementation follows it.
 - This English version (`docs/en/specs/`) is a translation for public readers. If the two disagree, the Japanese version prevails.
 - Whenever the Japanese version is changed, **the English version is updated in the same commit**.
-- The top of each file in the English version records the source file and the content hash of the Japanese file it was translated from:
-  ```
-  <!-- translated-from: docs/ja/specs/overview.md @ blob <git hash-object of the Japanese file> -->
-  ```
-  A content hash (not a commit hash) is used because it is known before committing, so the Japanese and English files can be committed together. If this record differs from the current `git hash-object` of the Japanese file, the English version is out of date.
 
 ## Contents
 

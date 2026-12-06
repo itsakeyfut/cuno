@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/dev-tools.md @ blob a989ee775efbdbe6ba3b6fdc9191a1c71fd1ed2d -->
-
 # Development Tools
 
 ## Commands

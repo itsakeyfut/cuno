@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/manifest.md @ blob 707bc465565c2223ab14a51cdcbda73fc4c71b0b -->
-
 # Configuration Files
 
 ## File layout

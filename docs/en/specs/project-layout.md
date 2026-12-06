@@ -1,5 +1,3 @@
-<!-- translated-from: docs/ja/specs/project-layout.md @ blob 70566c8779b3cca883987c4a834269d4e712dda2 -->
-
 # Project Kinds and Layout
 
 ## Basic policy: layout and coding rules are left to the developer

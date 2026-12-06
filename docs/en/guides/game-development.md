@@ -1,4 +1,3 @@
-<!-- translated-from: docs/ja/guides/game-development.md @ blob 949e9f89905f3cc299306f49345016723b2f2e1d -->
 # Settings for game development
 
 cuno's defaults are chosen so that any C/C++ project works as it is. Game development often picks settings other than the defaults, such as turning off exceptions and RTTI, or building the C runtime into the executable. This page shows how to write those settings in `Cuno.toml`, and what stops working once they are chosen.
