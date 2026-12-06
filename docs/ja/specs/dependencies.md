@@ -259,6 +259,10 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
 - 版は、そのライブラリのファイルにある版のうち、依存グラフの中でそのライブラリに付いたすべての条件を満たす最も新しいもの。`Cuno.lock` の記録がすべてを満たしていれば、それを使う。すべてを満たす版がなければエラー（終了コード 3）で、条件を付けた依存を示す。
   ``error: `<名前>` is needed as <条件> by <依存>, as <条件> by <依存>, and no version in the recipe index meets them all`` と `help: change one of these requirements`
 - レシピは `license` に、ライブラリのライセンスを SPDX の式で書ける（上の「リンク方式」）。
+- cuno に同梱するレシピは、次を満たすものにする。どのライブラリをいつ足すかは [roadmap.md](../roadmap.md#レシピの候補) に書く。
+  - cuno が対応する OS それぞれで、その OS で cuno が扱うすべてのコンパイラ（Windows では MSVC・Clang・clang-cl・GCC）で、`cuno add <名前>` → `cuno run` が通る。レシピを足す PR で、OS とコンパイラの組み合わせそれぞれで手で確かめ、`examples/` に使い方の例を 1 つ置く。
+    - 理由: どのコンパイラも同じに扱う（[設計原則 5](../concept.md#5-主要コンパイラをすべて平等に扱う)）。実際のソースからのビルドは時間がかかり、ネットワークにも左右されるので、CI では走らせない。後から壊れたときは、利用者の手元で読めるエラーとして見つかる。
+  - 許容的なライセンス（MIT・BSD・Zlib・Apache-2.0・BSL-1.0 など）のものを先にする。LGPL・GPL のライブラリは、上の「リンク方式」の警告を出したうえで、足す理由を issue に書いたときだけ同梱する。
 - レシピは、`name` がファイルの名前と同じで、`links`（リンクするライブラリ）を 1 つ以上挙げ、同じ版を 2 度書かない。`options`（CMake の設定）には、`CMAKE_` か `CUNO_` で始まるものを書けない（大文字小文字を問わない）。ただし `CMAKE_POLICY_VERSION_MINIMUM` は書ける。そうでないレシピはエラー（終了コード 3）。
   - 理由: `CMAKE_` の設定はコンパイラ・フラグ・構成・インストール先を変えられ、cuno が渡したもの（下の「ビルド」）を上書きすると、パッケージと違う設定でビルドされても気づけない。`CMAKE_POLICY_VERSION_MINIMUM` は、古い CMake を求めるライブラリを CMake 4 でビルドするために要る。同じ版が 2 つあると、ビルドのたびに選ばれるものが変わりうる。
 - エラー（どれも終了コード 3）:
