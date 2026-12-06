@@ -232,7 +232,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - ビルド系コマンド（`build`・`run`・`check`・`test`・`lint`）は、ビルドする依存ごとに次の場合に警告する。ビルドは止めない。
     - LGPL（`LGPL-` で始まる識別子）の依存を静的にリンクするとき（static のレシピと、`kind = "static"` の cuno 形式のパッケージ）。``warning: `<名前>` is under <ライセンス> and is linked statically; distributing the program carries obligations under that license`` と `help: check what <ライセンス> asks of a program that links it statically`。
     - GPL か AGPL（`GPL-`・`AGPL-` で始まる識別子）の依存をリンクするとき（リンクの仕方によらない）。``warning: `<名前>` is under <ライセンス>, which extends to a program distributed with it`` と `help: check what <ライセンス> asks of a program that links it`。
-    - 式が `OR` で別のライセンスを選べるとき（選べるもののどれかが上に当たらないとき）は警告しない。`WITH` で例外の付いた識別子（`GPL-2.0-or-later WITH GCC-exception-3.1` など）は当たらない。
+    - 式が `OR` で別のライセンスを選べるとき（選べるもののどれかが上のどちらにも当たらないとき）は警告しない。選べるものがすべて当たれば、`OR` の組み合わせ（`LGPL-2.1-only OR GPL-3.0-only` を静的にリンクするなど）でも警告する（選べるものがすべて GPL のときだけ GPL の警告、ほかは LGPL の警告）。`WITH` で例外の付いた識別子（`GPL-2.0-or-later WITH GCC-exception-3.1` など）と、例外を名前に含む非推奨の識別子（`GPL-2.0-with-classpath-exception` など）は当たらない。識別子と演算子は大文字小文字を区別しない。
+    - SPDX の式として読めないもの（識別子に使えない文字を含む、括弧の対応が取れない、入れ子が 64 段を超える）は警告しない。
     - 理由: 静的リンクした LGPL のライブラリは、利用者が差し替えられる形での配布が求められ、GPL はプログラム全体に及ぶ。どちらもビルドは成功し、配布する段になって初めて問題になる。ライセンスの書かれていない依存を警告すると、自作のパッケージのたびに警告が出る。
 
 ## 段階 2: レシピで既存ライブラリを使う

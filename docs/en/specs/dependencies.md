@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/specs/dependencies.md @ blob e40fafb6b1babe0d246ca5a12587feefc407514c -->
+<!-- translated-from: docs/ja/specs/dependencies.md @ blob 15b990aabc428e3deba6092cc5acc6ec4f8b30dc -->
 
 # Dependency Management
 
@@ -234,7 +234,8 @@ geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # versi
   - The build commands (`build`, `run`, `check`, `test`, `lint`) warn, for each dependency they build, in these cases. The build is not stopped.
     - An LGPL dependency (an identifier starting with `LGPL-`) linked statically (a static recipe, or a cuno-format package with `kind = "static"`). ``warning: `<name>` is under <license> and is linked statically; distributing the program carries obligations under that license`` and `help: check what <license> asks of a program that links it statically`.
     - A GPL or AGPL dependency (an identifier starting with `GPL-` or `AGPL-`), however it is linked. ``warning: `<name>` is under <license>, which extends to a program distributed with it`` and `help: check what <license> asks of a program that links it`.
-    - No warning when the expression offers another license through `OR` (when one of its choices meets neither case). An identifier with an exception through `WITH` (`GPL-2.0-or-later WITH GCC-exception-3.1` and the like) meets neither.
+    - No warning when the expression offers another license through `OR` (when one of its choices meets neither case). When every choice meets one, an `OR` warns too (`LGPL-2.1-only OR GPL-3.0-only` linked statically, say): the GPL warning only when every choice is GPL, the LGPL one otherwise. An identifier with an exception through `WITH` (`GPL-2.0-or-later WITH GCC-exception-3.1` and the like), and a deprecated one naming its exception (`GPL-2.0-with-classpath-exception` and the like), meets neither. Identifiers and operators are compared without regard to case.
+    - What cannot be read as an SPDX expression (a character no identifier may hold, unbalanced parentheses, nesting deeper than 64) gives no warning.
     - Rationale: an LGPL library linked statically has to be distributed so that the user can replace it, and the GPL extends to the whole program. Either way the build succeeds, and the problem first shows when the program is distributed. Warning about dependencies with no license written would warn about every package of one's own.
 
 ## Stage 2: using existing libraries through recipes
