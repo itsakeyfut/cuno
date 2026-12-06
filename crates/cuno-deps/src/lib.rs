@@ -85,6 +85,11 @@ pub struct ResolveOptions<'a> {
     /// Where a library from a recipe is built and installed, each in a
     /// directory of its name: under the build's output directory.
     pub recipes_dir: &'a Path,
+    /// Where the project keeps its vendored dependencies, `[vendor] dir`:
+    /// nothing is fetched, and what `Cuno.lock` records is used from there
+    /// (`docs/en/specs/dependencies.md`, "vendor (dependencies kept in the
+    /// repository)").
+    pub vendor: Option<&'a Path>,
 }
 
 /// Which records of `Cuno.lock` resolving does not use
@@ -323,7 +328,9 @@ pub fn fetch_tools(
 }
 
 mod license;
+mod vendor;
 pub use license::{LicenseWarning, LicenseWarningKind, license_warnings};
+pub use vendor::{RECORD as VENDOR_RECORD, unedited as vendored_unedited, vendor};
 
 /// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
 /// commit>`, `url <URL>` or `path <path>`, a fetched source followed by
@@ -1128,6 +1135,17 @@ impl Resolver<'_> {
             // Resolved by `recipe_package`, not located.
             DependencySource::Index => unreachable!("a recipe is not located"),
             DependencySource::Url { url } => {
+                if let Some((dir, source)) = self.vendored(
+                    entry,
+                    forgotten,
+                    |s| matches!(s, LockedSource::Url { url: u, path: None, .. } if u == url),
+                )? {
+                    let origin = Origin {
+                        source,
+                        fetched: Some(dir.clone()),
+                    };
+                    return Ok((cache::package_in(&dir), origin));
+                }
                 let wanted = Wanted {
                     name: entry.name,
                     url,
@@ -1173,6 +1191,16 @@ impl Resolver<'_> {
                 Ok((archived.package, origin))
             }
             DependencySource::Git { url, reference } => {
+                if let Some((dir, source)) = self.vendored(entry, forgotten, |s| {
+                    matches!(s, LockedSource::Git { url: u, reference: r, path: None, .. }
+                        if u == url && r == reference)
+                })? {
+                    let origin = Origin {
+                        source,
+                        fetched: Some(dir.clone()),
+                    };
+                    return Ok((dir, origin));
+                }
                 let wanted = Wanted {
                     name: entry.name,
                     url,
@@ -1340,7 +1368,20 @@ impl Resolver<'_> {
             name,
             url: &chosen.url,
         };
-        let archived = if self.deciding {
+        // From `vendor/`, at the version and digest `Cuno.lock` records.
+        let vendored = self.vendored(
+            entry,
+            forgotten,
+            |s| matches!(s, LockedSource::Index { sha256, .. } if *sha256 == chosen.sha256),
+        )?;
+        let editable = vendored.is_some();
+        let archived = if let Some((dir, _)) = vendored {
+            Archived {
+                package: cache::package_in(&dir),
+                root: dir,
+                sha256: chosen.sha256.clone(),
+            }
+        } else if self.deciding {
             // Not used: the pass that fetches follows.
             Archived {
                 package: self.options.recipes_dir.join(name),
@@ -1384,6 +1425,7 @@ impl Resolver<'_> {
         features.extend(self.feature_pins.get(name).into_iter().flatten().cloned());
         let build = RecipeBuild {
             source: root.clone(),
+            editable,
             dir: self.options.recipes_dir.join(name),
             builds: self.options.home.join("builds"),
             options: recipe.options_for(chosen, &features),
@@ -1455,6 +1497,44 @@ impl Resolver<'_> {
             ),
             "change one of these requirements",
         )
+    }
+
+    /// Where `entry`'s package is in `vendor/`, with the record `Cuno.lock`
+    /// keeps of it, when the project vendors its dependencies: the record
+    /// has to be one `written` holds, as `Cuno.toml` writes it
+    /// (`dependencies.md`, "vendor (dependencies kept in the repository)").
+    fn vendored(
+        &self,
+        entry: &Entry<'_>,
+        forgotten: bool,
+        written: impl Fn(&LockedSource) -> bool,
+    ) -> Result<Option<(PathBuf, LockedSource)>, ConfigError> {
+        let Some(vendor) = self.options.vendor else {
+            return Ok(None);
+        };
+        let name = entry.name;
+        let at = Some(&entry.dependency.location);
+        let help = "run cuno vendor to copy it";
+        let record = (self.record(name, forgotten))
+            .filter(|s| written(s))
+            .cloned()
+            .zip(self.old.and_then(|lock| lock.get(name)));
+        let Some((source, locked)) = record else {
+            return Err(error(
+                at,
+                format!("`{name}` is not in vendor/ as Cuno.toml writes it"),
+                help,
+            ));
+        };
+        let dir = vendor.join(format!("{name}-{}", locked.version));
+        if !dir.is_dir() {
+            return Err(error(
+                at,
+                format!("`{name}` v{} is not in vendor/", locked.version),
+                help,
+            ));
+        }
+        Ok(Some((dir, source)))
     }
 
     /// Whether `Cuno.lock`'s record of `name`, reached through `chain`, is
@@ -1799,6 +1879,7 @@ mod tests {
             prefetched: &[],
             index: None,
             recipes_dir: &dir.join("recipes"),
+            vendor: None,
         };
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);

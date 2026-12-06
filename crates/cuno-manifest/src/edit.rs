@@ -32,7 +32,7 @@ pub fn set_dependency(
     name: &str,
     dependency: &WrittenDependency,
 ) -> Result<(String, bool), ConfigError> {
-    edit(text, file, |table| {
+    edit(text, file, "dependencies", |table| {
         let existed = table.contains_key(name);
         // A version alone, over an entry written as a string: in place,
         // with its comments and spacing (`docs/en/specs/commands.md`,
@@ -100,6 +100,26 @@ fn written(key: &str, value: &str) -> toml_edit::Value {
     }
 }
 
+/// `text`, a `.cuno/config.toml` read from `file`, saying vendored
+/// dependencies are in `dir`, its other lines and comments kept
+/// (`docs/en/specs/commands.md`, "`cuno vendor`").
+pub fn set_vendor_dir(text: &str, file: &Path, dir: &str) -> Result<String, ConfigError> {
+    let (text, ()) = edit(text, file, "vendor", |table| {
+        match table.get_mut("dir").and_then(|item| item.as_value_mut()) {
+            Some(old) => {
+                let decor = old.decor().clone();
+                *old = toml_edit::Value::from(dir);
+                *old.decor_mut() = decor;
+            }
+            None => {
+                table.insert("dir", toml_edit::value(dir));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(text)
+}
+
 /// `text`, a `Cuno.toml` read from `file`, without the dependencies
 /// `names`. Any of them not in `[dependencies]` is an error, and then none
 /// is removed.
@@ -108,7 +128,7 @@ pub fn remove_dependencies(
     file: &Path,
     names: &[String],
 ) -> Result<String, ConfigError> {
-    edit(text, file, |table| {
+    edit(text, file, "dependencies", |table| {
         if let Some(missing) = names.iter().find(|n| !table.contains_key(n)) {
             return Err(ConfigError {
                 message: format!("`{missing}` is not a dependency in {}", file.display()),
@@ -153,13 +173,14 @@ fn remove_keeping_comments(table: &mut dyn toml_edit::TableLike, names: &[&str])
     }
 }
 
-/// `text` with `change` applied to its `[dependencies]`, written as a
-/// table or inline, and written back as the file was written: its byte
-/// order mark kept, and `\r\n` where most of its lines end so, since the
-/// editor writes `\n`.
+/// `text` with `change` applied to its table `name` (`[dependencies]`),
+/// written as a table or inline, and written back as the file was written:
+/// its byte order mark kept, and `\r\n` where most of its lines end so,
+/// since the editor writes `\n`.
 fn edit<T>(
     text: &str,
     file: &Path,
+    name: &str,
     change: impl FnOnce(&mut dyn toml_edit::TableLike) -> Result<T, ConfigError>,
 ) -> Result<(String, T), ConfigError> {
     let unreadable = |e: String| ConfigError {
@@ -182,12 +203,12 @@ fn edit<T>(
         .parse()
         .map_err(|e: toml_edit::TomlError| unreadable(e.to_string()))?;
     let dependencies = doc
-        .entry("dependencies")
+        .entry(name)
         .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
     let Some(table) = dependencies.as_table_like_mut() else {
-        return Err(unreadable(
-            "`dependencies` is neither a table nor an inline table".to_owned(),
-        ));
+        return Err(unreadable(format!(
+            "`{name}` is neither a table nor an inline table"
+        )));
     };
     let result = change(table)?;
     // An inline `dependencies` holds no comment, so its spacing can be put

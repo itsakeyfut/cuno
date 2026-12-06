@@ -1922,3 +1922,144 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
         std::fs::remove_dir_all(p.path().join("app/target")).unwrap();
     }
 }
+
+/// `cuno vendor` copies a recipe library's source and a URL package into
+/// `vendor/` and says so in `.cuno/config.toml`; then the project builds
+/// with the archives and the source cache gone, from the copies, as edited;
+/// running it again refuses to overwrite the edit, and a copy that is
+/// missing is named (`docs/en/specs/dependencies.md`, "vendor (dependencies
+/// kept in the repository)").
+///
+/// Mutation: fetch despite `[vendor]`, build a recipe from the fetched
+/// source, keep the build of the unedited copy, overwrite an edited copy,
+/// or leave the record out; this test fails.
+#[test]
+fn a_vendored_project_builds_from_its_copies() {
+    let Some((name, _)) = COMPILERS
+        .into_iter()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = project("1", None, true);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    // A header-only package from a URL.
+    let hdr = p.path().join("hpack/hdr-0.1.0");
+    std::fs::create_dir_all(hdr.join("include")).unwrap();
+    std::fs::write(
+        hdr.join("Cuno.toml"),
+        "[package]\nname = \"hdr\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+    )
+    .unwrap();
+    std::fs::write(hdr.join("include/hdr.h"), "#define HDR_EXTRA 0\n").unwrap();
+    tar(
+        &p.path().join("hpack"),
+        &["-czf", "../hdr.tar.gz", "hdr-0.1.0"],
+    );
+    let url = format!(
+        "file:///{}",
+        p.path()
+            .join("hdr.tar.gz")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\n\
+                 mini = \"1\"\nhdr = {{ url = \"{url}\" }}\n"
+            ),
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <mini.h>\n#include <hdr.h>\n\n\
+             int main(void) {\n    printf(\"%d\\n\", mini_answer() + HDR_EXTRA);\n    return 0;\n}\n",
+        );
+
+    let vendored = cuno(&p, &["vendor"], Some(&path));
+    assert_eq!(vendored.code, Some(0), "{}", vendored.stderr);
+    for line in [
+        "Vendoring hdr v0.1.0 (url ",
+        "Vendoring mini v1.0.0 (index)",
+    ] {
+        assert!(
+            vendored.stderr.contains(line),
+            "{line}: {}",
+            vendored.stderr
+        );
+    }
+    let app = p.path().join("app");
+    for copy in ["vendor/mini-1.0.0", "vendor/hdr-0.1.0"] {
+        assert!(app.join(copy).join(".cuno-vendor").is_file(), "{copy}");
+    }
+    let config = std::fs::read_to_string(app.join(".cuno/config.toml")).unwrap();
+    assert!(config.contains("[vendor]\ndir = \"vendor\""), "{config}");
+
+    // Nothing left to fetch from.
+    std::fs::remove_file(p.path().join("hdr.tar.gz")).unwrap();
+    std::fs::remove_file(p.path().join("mini-1.0.0.tar.gz")).unwrap();
+    std::fs::remove_dir_all(p.home().join("sources")).unwrap();
+    let run = |p: &Project| cuno(p, &["run", "--offline", "--compiler", name], Some(&path));
+    let ran = run(&p);
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "42");
+
+    // An edit to a vendored source is built.
+    let source = app.join("vendor/mini-1.0.0/mini-1.0.0/mini.cpp");
+    let text = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        text.replace("std::stoi(std::to_string(MINI_ANSWER))", "MINI_ANSWER - 1"),
+    )
+    .unwrap();
+    // CMake's install takes a file of the same size, dated within the same
+    // second, as up to date; a person does not edit and build again that
+    // fast, but this test does.
+    for build in std::fs::read_dir(p.home().join("builds")).unwrap() {
+        let dll = build.unwrap().path().join("install/bin/mini.dll");
+        if dll.is_file() {
+            let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+            std::fs::File::options()
+                .write(true)
+                .open(&dll)
+                .unwrap()
+                .set_modified(earlier)
+                .unwrap();
+        }
+    }
+    let edited = run(&p);
+    assert_eq!(edited.code, Some(0), "{}", edited.stderr);
+    assert_eq!(edited.stdout.trim(), "41");
+
+    let again = cuno(&p, &["vendor", "--offline"], Some(&path));
+    assert_eq!(again.code, Some(3), "{}", again.stderr);
+    assert!(
+        again
+            .stderr
+            .contains("error: vendor/mini-1.0.0 has changes cuno vendor would overwrite"),
+        "{}",
+        again.stderr
+    );
+    // The edit is still there.
+    assert!(
+        std::fs::read_to_string(&source)
+            .unwrap()
+            .contains("MINI_ANSWER - 1")
+    );
+
+    std::fs::remove_dir_all(app.join("vendor/hdr-0.1.0")).unwrap();
+    let missing = run(&p);
+    assert_eq!(missing.code, Some(3), "{}", missing.stderr);
+    assert!(
+        missing
+            .stderr
+            .contains("error: `hdr` v0.1.0 is not in vendor/")
+            && missing.stderr.contains("help: run cuno vendor to copy it"),
+        "{}",
+        missing.stderr
+    );
+}

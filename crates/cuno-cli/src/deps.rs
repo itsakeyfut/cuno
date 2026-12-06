@@ -125,6 +125,7 @@ pub(crate) fn with_resolve_options<T>(
         prefetched,
         index: settings.index.as_deref(),
         recipes_dir: &recipes_dir,
+        vendor: settings.vendor.as_deref(),
     };
     body(&options)
 }
@@ -630,6 +631,80 @@ pub(crate) fn fetch(
     )
     .map_err(boxed)?;
     print_resolved(&resolved, false, shell);
+    Ok(0)
+}
+
+/// `cuno vendor`: fetches as `cuno fetch` does, whatever `[vendor]` says,
+/// copies the sources into `vendor/` and says so in `.cuno/config.toml`
+/// (`docs/en/specs/commands.md`, "`cuno vendor`").
+pub(crate) fn vendor(
+    fetching: Fetching,
+    settings: Result<Settings, ConfigError>,
+    env: &Env,
+    host: HostOs,
+    cwd: &Path,
+    shell: &mut Shell,
+) -> Result<i32, Box<dyn CunoError>> {
+    let mut settings = in_project(settings, cwd)?;
+    // This is what fills vendor/, so it fetches.
+    settings.vendor = None;
+    let (package, _) = project(&settings);
+    let root = package.root().to_owned();
+    let dir = root.join("vendor");
+    // An edit is told of before anything is fetched.
+    cuno_deps::vendored_unedited(&dir).map_err(boxed)?;
+    let resolved = resolve(
+        package.clone(),
+        &settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        shell,
+    )
+    .map_err(boxed)?;
+    print_resolved(&resolved, false, shell);
+    with_resolve_options(
+        &settings,
+        fetching,
+        Forget::Nothing,
+        &[],
+        env,
+        host,
+        cwd,
+        |options| cuno_deps::vendor(&resolved.lock, options, &dir, shell),
+    )
+    .map_err(boxed)?;
+    let config = root.join(".cuno").join("config.toml");
+    let text = match std::fs::read_to_string(&config) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(boxed(ConfigError {
+                message: format!("cannot read {}: {e}", config.display()),
+                location: None,
+                help: None,
+                quoted: Vec::new(),
+            }));
+        }
+    };
+    let shown = cuno_manifest::shown_path(&config, cwd);
+    let changed = cuno_manifest::set_vendor_dir(&text, &shown, "vendor").map_err(boxed)?;
+    if changed != text {
+        if let Some(parent) = config.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                boxed(ConfigError {
+                    message: format!("cannot write {}: {e}", config.display()),
+                    location: None,
+                    help: None,
+                    quoted: Vec::new(),
+                })
+            })?;
+        }
+        write(&config, &changed).map_err(boxed)?;
+    }
     Ok(0)
 }
 

@@ -1024,6 +1024,21 @@ fn plan_dependency(
     Ok(())
 }
 
+/// Every file under `dir`, for a step that reads them all.
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            files_under(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
 /// Where `dependency`'s build is kept in cuno home for `tool` and `profile`,
 /// and the key it is kept by: every input of the build, one per line
 /// (`docs/en/specs/dependencies.md`, "Building"). The directory is named by
@@ -1333,6 +1348,14 @@ fn plan_recipe(
         also.clone(),
         Vec::new(),
     ));
+    // An edited vendored source builds again; Ninja then rebuilds what the
+    // edit touched, and configures again for an edited `CMakeLists.txt`.
+    if recipe.editable {
+        let mut files = Vec::new();
+        files_under(&recipe.source, &mut files);
+        files.sort();
+        graph.steps[install_step].reads = files;
+    }
     // The copy starts from an empty directory, so nothing an earlier key
     // installed is used; it runs again whenever the install in cuno home
     // changed, which it waits for.
@@ -1349,6 +1372,18 @@ fn plan_recipe(
         also.iter().map(|f| copied(f)).collect(),
         vec![copy.clone()],
     ));
+    // An edit may change only what the import library does not show, a
+    // DLL's body, so the copy reads the DLLs too: named by the links, so
+    // that they are in its record from the first build on.
+    if recipe.editable && shared {
+        graph.steps[copy_step].reads = (recipe.links.iter())
+            .map(|link| {
+                install
+                    .join("bin")
+                    .join(shared_library_files(kind, link).dll)
+            })
+            .collect();
+    }
     for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
             package: name.clone(),
@@ -2710,6 +2745,7 @@ defines = [\"X=1\"]
         let manifest = |extra: &str| versioned("1.0.0", extra);
         let recipe = RecipeBuild {
             source: PathBuf::from("H/sources/url/0123/mini-1.0.0"),
+            editable: false,
             dir: PathBuf::from("T/recipes/mini"),
             builds: PathBuf::from("H/builds"),
             options: [("A".to_owned(), "1".to_owned())].into_iter().collect(),
