@@ -151,16 +151,27 @@ jobs:
         # other jobs already hold the workspace's Cargo.lock to its manifests.
         run: cargo package --workspace
 
+  # Every test, on each system cuno is brought to (#609, #616). A test that
+  # needs Windows or its compilers is `#[cfg(windows)]` with the issue that
+  # brings it to the others, so it is absent there rather than skipped and
+  # counted as passed. Off Windows, clippy also runs here, for the code that
+  # only builds there.
   test:
-    runs-on: windows-latest
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
-      # Dependencies and build output, keyed on the job, the exact compiler and
-      # Cargo.lock: a new compiler or a changed lock file starts from scratch.
+      # Dependencies and build output, keyed on the system, the job, the exact
+      # compiler and Cargo.lock: a new compiler or a changed lock file starts
+      # from scratch.
       - name: Compiler version
         id: rustc
         run: echo "version=$(rustc -V | sed 's/ /_/g')" >> "$GITHUB_OUTPUT"
@@ -173,43 +184,19 @@ jobs:
             target
           key: ${{ runner.os }}-${{ github.job }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('Cargo.lock') }}
       # The clang the compiler tests use; see .github/actions/llvm.
-      - uses: ./.github/actions/llvm
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/llvm
       # MinGW GCC where users have it: MSYS2's UCRT64 in the image's own
       # MSYS2, left off PATH, so the tests find it where cuno looks
       # (docs/en/specs/toolchain.md, "MinGW (GCC)"). A missing GCC fails
       # the tests on CI, as any missing compiler does.
       - name: Install MinGW GCC
+        if: runner.os == 'Windows'
         run: |
           C:/msys64/usr/bin/bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc'
           C:/msys64/ucrt64/bin/gcc.exe -dumpfullversion
-      - run: cargo test --locked --workspace --no-fail-fast
-
-  # The workspace on Linux (#609): clippy for the code that only builds
-  # there, and every test that runs there. A test that needs Windows or its
-  # compilers is `#[cfg(windows)]` with the issue that brings it to Linux,
-  # so it is absent here rather than skipped and counted as passed.
-  test-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-      # Dependencies and build output, keyed on the job, the exact compiler and
-      # Cargo.lock: a new compiler or a changed lock file starts from scratch.
-      - name: Compiler version
-        id: rustc
-        run: echo "version=$(rustc -V | sed 's/ /_/g')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ github.job }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: runner.os != 'Windows'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --no-fail-fast
 
   msrv:
