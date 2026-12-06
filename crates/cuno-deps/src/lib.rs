@@ -330,7 +330,7 @@ pub fn fetch_tools(
 mod license;
 mod vendor;
 pub use license::{LicenseWarning, LicenseWarningKind, license_warnings};
-pub use vendor::{RECORD as VENDOR_RECORD, unedited as vendored_unedited, vendor};
+pub use vendor::{unedited as vendored_unedited, vendor};
 
 /// `source` as `cuno tree` shows it: `git <URL>#<first 12 digits of the
 /// commit>`, `url <URL>` or `path <path>`, a fetched source followed by
@@ -1526,6 +1526,17 @@ impl Resolver<'_> {
                 help,
             ));
         };
+        // The name and version make a path: only as a package's name and a
+        // version may, not reaching out of vendor/ by a lock written so.
+        if !cuno_manifest::valid_package_name(name)
+            || semver::Version::parse(&locked.version).is_err()
+        {
+            return Err(error(
+                at,
+                format!("`{name}` is not in vendor/ as Cuno.toml writes it"),
+                help,
+            ));
+        }
         let dir = vendor.join(format!("{name}-{}", locked.version));
         if !dir.is_dir() {
             return Err(error(

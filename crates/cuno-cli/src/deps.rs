@@ -235,7 +235,10 @@ pub(crate) fn add(
     if name.is_none() && added.git.is_none() && added.url.is_none() && added.path.is_none() {
         return Err(Box::new(AddUsage::NothingToAdd));
     }
-    let settings = in_project(settings, cwd)?;
+    let mut settings = in_project(settings, cwd)?;
+    // They write what a later `cuno vendor` copies: they fetch, whatever
+    // `[vendor]` says (`dependencies.md`, "vendor").
+    settings.vendor = None;
     let (package, file) = project(&settings);
     // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
     // fetched, each value by its key and named by its option
@@ -511,7 +514,10 @@ pub(crate) fn remove(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(settings, cwd)?;
+    let mut settings = in_project(settings, cwd)?;
+    // They write what a later `cuno vendor` copies: they fetch, whatever
+    // `[vendor]` says (`dependencies.md`, "vendor").
+    settings.vendor = None;
     let (package, file) = project(&settings);
     // Each name once, in the order given.
     let mut names = names.to_vec();
@@ -560,7 +566,10 @@ pub(crate) fn update(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(settings, cwd)?;
+    let mut settings = in_project(settings, cwd)?;
+    // They write what a later `cuno vendor` copies: they fetch, whatever
+    // `[vendor]` says (`dependencies.md`, "vendor").
+    settings.vendor = None;
     let (package, file) = project(&settings);
     let forget = match name {
         None => Forget::Everything,
@@ -666,6 +675,7 @@ pub(crate) fn vendor(
     )
     .map_err(boxed)?;
     print_resolved(&resolved, false, shell);
+    let ignored_config = ignored_by_git(&root, &root.join(".cuno").join("config.toml"));
     with_resolve_options(
         &settings,
         fetching,
@@ -705,7 +715,28 @@ pub(crate) fn vendor(
         }
         write(&config, &changed).map_err(boxed)?;
     }
+    // A clone would not use vendor/ without it (`dependencies.md`, "vendor").
+    if ignored_config {
+        shell.warning(
+            ".cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/",
+        );
+        shell.help("commit it with git add -f .cuno/config.toml");
+    }
     Ok(0)
+}
+
+/// Whether Git, run in `root`, ignores `file`; not when Git is not there or
+/// `root` is not in a repository.
+fn ignored_by_git(root: &Path, file: &Path) -> bool {
+    std::process::Command::new("git")
+        .arg("check-ignore")
+        .arg("-q")
+        .arg(file)
+        .current_dir(root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `cuno tree`: resolves as a build does, then writes the graph to `out`.

@@ -1930,7 +1930,8 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
 /// missing is named (`docs/en/specs/dependencies.md`, "vendor (dependencies
 /// kept in the repository)").
 ///
-/// Mutation: fetch despite `[vendor]`, build a recipe from the fetched
+/// Mutation: fetch despite `[vendor]`, read it in cuno update, skip the
+/// warning of an ignored config, build a recipe from the fetched
 /// source, keep the build of the unedited copy, overwrite an edited copy,
 /// or leave the record out; this test fails.
 #[test]
@@ -1979,9 +1980,25 @@ fn a_vendored_project_builds_from_its_copies() {
             "#include <stdio.h>\n#include <mini.h>\n#include <hdr.h>\n\n\
              int main(void) {\n    printf(\"%d\\n\", mini_answer() + HDR_EXTRA);\n    return 0;\n}\n",
         );
+    // A repository that ignores .cuno/, as cuno new's .gitignore does.
+    let p = p.file("app/.gitignore", ".cuno/\n");
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(p.path().join("app"))
+        .output();
+    let git = init.is_ok_and(|o| o.status.success());
 
     let vendored = cuno(&p, &["vendor"], Some(&path));
     assert_eq!(vendored.code, Some(0), "{}", vendored.stderr);
+    if git {
+        assert!(
+            vendored.stderr.contains(
+                "warning: .cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/\nhelp: commit it with git add -f .cuno/config.toml\n"
+            ),
+            "{}",
+            vendored.stderr
+        );
+    }
     for line in [
         "Vendoring hdr v0.1.0 (url ",
         "Vendoring mini v1.0.0 (index)",
@@ -1998,6 +2015,10 @@ fn a_vendored_project_builds_from_its_copies() {
     }
     let config = std::fs::read_to_string(app.join(".cuno/config.toml")).unwrap();
     assert!(config.contains("[vendor]\ndir = \"vendor\""), "{config}");
+
+    // cuno update resolves as written, whatever [vendor] says.
+    let update = cuno(&p, &["update"], Some(&path));
+    assert_eq!(update.code, Some(0), "{}", update.stderr);
 
     // Nothing left to fetch from.
     std::fs::remove_file(p.path().join("hdr.tar.gz")).unwrap();

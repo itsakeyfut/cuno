@@ -228,6 +228,29 @@ fn edit<T>(
 mod tests {
     use super::*;
 
+    /// `[vendor] dir` is written into an empty config, added beside what a
+    /// config holds, and replaced in place with its comment and the rest
+    /// kept (`docs/en/specs/commands.md`, "`cuno vendor`").
+    ///
+    /// Mutation: drop the comment of an existing `dir`, or rewrite the other
+    /// lines; this test fails.
+    #[test]
+    fn the_vendor_dir_is_written_keeping_the_rest() {
+        let file = Path::new(".cuno/config.toml");
+        assert_eq!(
+            set_vendor_dir("", file, "vendor").unwrap(),
+            "[vendor]\ndir = \"vendor\"\n"
+        );
+        assert_eq!(
+            set_vendor_dir("# mine\n[term]\ncolor = \"never\"\n", file, "vendor").unwrap(),
+            "# mine\n[term]\ncolor = \"never\"\n\n[vendor]\ndir = \"vendor\"\n"
+        );
+        assert_eq!(
+            set_vendor_dir("[vendor]\ndir = \"third_party\" # here\n", file, "vendor").unwrap(),
+            "[vendor]\ndir = \"vendor\" # here\n"
+        );
+    }
+
     fn git(url: &str, tag: &str) -> WrittenDependency {
         WrittenDependency {
             keys: vec![("git", url.to_owned()), ("tag", tag.to_owned())],
