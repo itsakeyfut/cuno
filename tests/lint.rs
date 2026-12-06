@@ -2,8 +2,8 @@
 //! what it analyses, shows, fixes and exits with
 //! (`docs/en/specs/commands.md`, "`cuno lint`";
 //! `docs/en/specs/dev-tools.md`, "`[lint]`").
-// Written for Windows and its compilers; runs on Linux once #613
-// rewrites it for GCC and Clang.
+// Written for Windows and its compilers, with clang-tidy found as cuno
+// does there. Runs on Linux once #613 rewrites it for GCC and Clang.
 #![cfg(windows)]
 
 mod support;
