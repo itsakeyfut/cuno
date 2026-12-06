@@ -1,4 +1,4 @@
-<!-- translated-from: docs/ja/roadmap.md @ blob aa4d51588807c01388fdd48f0fb77830b478a43d -->
+<!-- translated-from: docs/ja/roadmap.md @ blob 956bdf243e334b143134b21693a413a4b8f40185 -->
 
 # cuno Roadmap
 
@@ -121,7 +121,8 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 - Mechanism for invoking existing build systems (CMake, etc.) behind the scenes according to a recipe
 - `cuno vendor`
 - features, system libraries (`system = true`), license display and warnings
-- Custom rules (`[[build.rule]]`) and Lua build scripts (implemented here because recipes also need them). Both are designed according to [design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (allow complex configuration, and never be silently wrong)
+- Custom rules (`[[build.rule]]`), designed according to [design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (allow complex configuration, and never be silently wrong)
+  - Lua build scripts were placed here in the expectation that recipes would need them too, but the SDL3 and Vulkan SDK recipes needed only declarations (`[options]`, `[features]`, `[system]`), and generating files during a build was written as custom rules. They move to "Future considerations" until a need is shown
 
 **Completion criteria**: a project using SDL3 can be run with `cuno add sdl3` → `cuno run`.
 
@@ -175,6 +176,7 @@ Enable building what runs with no standard library and no OS (an OS kernel, a bo
 - `cuno doc`
 - Ninja backend
 - safec support
+- Lua build scripts (the way out for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one. When they are, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 - Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on). Many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured, so no milestone is set. When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 
 ## About v1.0
