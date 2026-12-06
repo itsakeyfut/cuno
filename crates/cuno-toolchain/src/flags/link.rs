@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::compile::target_switch;
-use super::{BuildSettings, OptLevel, ProfileSettings, Subsystem};
+use super::{BuildSettings, OptLevel, ProfileSettings, Runtime, Subsystem};
 use crate::compiler::{CompilerKind, Family};
 use crate::{Target, TargetOs, Version};
 
@@ -124,6 +124,18 @@ fn gcc_runtime_args(target: Target, cxx: bool, version: Version) -> Vec<&'static
     }
     args.extend(["-lwinpthread", "-Wl,-Bdynamic"]);
     args
+}
+
+/// What `runtime` asks of a Linux link, GCC's and Clang's alike: with
+/// `static`, GCC's runtime and, for C++, the C++ standard library are
+/// linked into the program, so it starts where another version of them is
+/// installed; glibc stays shared (`docs/en/specs/build.md`, "Linking").
+fn linux_runtime_args(runtime: Runtime, cxx: bool) -> Vec<&'static str> {
+    match (runtime, cxx) {
+        (Runtime::Dynamic, _) => vec![],
+        (Runtime::Static, false) => vec!["-static-libgcc"],
+        (Runtime::Static, true) => vec!["-static-libgcc", "-static-libstdc++"],
+    }
 }
 
 /// The argument recording, in a Linux program or shared library, where the
@@ -294,6 +306,9 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                         args.extend(["-Xlinker".into(), arg]);
                     }
                 }
+            }
+            if linux {
+                push(&mut args, &linux_runtime_args(build.runtime, input.cxx));
             }
             if gcc {
                 push(
@@ -1009,6 +1024,50 @@ mod tests {
                 "cxx={cxx}"
             );
             assert!(link(windows(), CompilerKind::Gcc, cxx).contains(&"-lwinpthread".to_owned()));
+        }
+    }
+
+    /// `runtime = "static"` on Linux links GCC's runtime, and for C++ the
+    /// C++ standard library, into the program, for GCC and Clang alike;
+    /// `dynamic` adds nothing (`docs/en/specs/build.md`, "Linking").
+    ///
+    /// Mutation: give a Linux link nothing for `static`, or drop
+    /// `-static-libstdc++` for C++, or add it for `dynamic`; this test
+    /// fails.
+    #[test]
+    fn a_static_runtime_on_linux_links_the_cxx_library_in() {
+        let exe = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: false,
+            libraries_at: "",
+        };
+        let mut statik = build();
+        statik.runtime = Runtime::Static;
+        for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
+            for cxx in [false, true] {
+                let with =
+                    |b: &BuildSettings| args_targeting(linux(), kind, b, &profile(), exe, cxx);
+                let wanted: &[&str] = if cxx {
+                    &["-static-libgcc", "-static-libstdc++"]
+                } else {
+                    &["-static-libgcc"]
+                };
+                let got = with(&statik);
+                for arg in wanted {
+                    assert!(
+                        got.contains(&(*arg).to_owned()),
+                        "{kind:?} cxx={cxx}: {got:?}"
+                    );
+                }
+                if !cxx {
+                    assert!(!got.contains(&"-static-libstdc++".to_owned()), "{got:?}");
+                }
+                let dynamic = with(&build());
+                assert!(
+                    !dynamic.iter().any(|a| a.starts_with("-static")),
+                    "{kind:?} cxx={cxx}: {dynamic:?}"
+                );
+            }
         }
     }
 
