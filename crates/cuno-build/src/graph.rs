@@ -1186,6 +1186,9 @@ mod tests {
     /// Mutation: give GCC an absolute object, executable or library
     /// directory, give another compiler a relative one, or record a
     /// relative output; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn gcc_s_paths_are_named_from_the_root() {
         let layout = Layout::new(

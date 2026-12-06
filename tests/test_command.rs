@@ -6,6 +6,9 @@
 //! The expected paths (`target\debug\...\calc.exe`) and the crash code
 //! (`0xC0000005`, an access violation) are Windows', where these compilers
 //! run; another host will need its own.
+// Written for Windows and its compilers; runs on Linux once #613
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

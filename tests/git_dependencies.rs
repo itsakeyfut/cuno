@@ -2,6 +2,9 @@
 //! repositories reached as `file://`, so that no test needs the network. See
 //! docs/en/specs/dependencies.md, "Fetching and the cache", "`Cuno.lock`" and
 //! "When sources are fetched and what is used".
+// Written for Windows and its compilers; runs on Linux once #614
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

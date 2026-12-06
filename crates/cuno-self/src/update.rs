@@ -192,6 +192,7 @@ fn io(path: &Path, e: std::io::Error) -> SelfError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use sha2::{Digest, Sha256};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
@@ -231,12 +232,14 @@ mod tests {
     }
 
     /// Windows' tar, which reads zips.
+    #[cfg(windows)]
     fn tar() -> PathBuf {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         Path::new(&root).join(r"System32\tar.exe")
     }
 
     /// A zip holding a `cuno.exe` of `content`, made with Windows' tar.
+    #[cfg(windows)]
     fn zip_holding(content: &[u8]) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cuno.exe"), content).unwrap();
@@ -256,6 +259,7 @@ mod tests {
 
     /// A server whose latest release is `version`, serving its zip and a
     /// `.sha256`, which `corrupt` makes wrong.
+    #[cfg(windows)]
     fn server(version: &'static str, content: &[u8], corrupt: bool) -> Files {
         let zip = zip_holding(content);
         let digest: String = Sha256::digest(&zip)
@@ -335,6 +339,9 @@ mod tests {
     ///
     /// Mutation: skip the copy, or leave the work directory behind; this
     /// test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_newer_release_replaces_the_executable() {
         let (_home, exe) = installed(b"old");
@@ -350,6 +357,9 @@ mod tests {
     ///
     /// Mutation: skip the checksum comparison, or replace before comparing;
     /// this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_wrong_checksum_changes_nothing() {
         let (_home, exe) = installed(b"old");
@@ -370,6 +380,9 @@ mod tests {
     /// A release missing a file is a download error, and changes nothing.
     ///
     /// Mutation: carry on past a failed download; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_failed_download_changes_nothing() {
         let (_home, exe) = installed(b"old");
@@ -474,6 +487,9 @@ mod tests {
     ///
     /// Mutation: ignore tar's exit status or the missing file, or carry on
     /// past the failure; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_zip_without_cuno_exe_changes_nothing() {
         let (_home, exe) = installed(b"old");
@@ -527,6 +543,9 @@ mod tests {
     /// The published SHA-256 may be in capitals.
     ///
     /// Mutation: compare the digests case-sensitively; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #615 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_checksum_is_compared_without_case() {
         let (_home, exe) = installed(b"old");

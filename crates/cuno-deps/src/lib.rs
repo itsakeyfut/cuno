@@ -1997,6 +1997,9 @@ mod tests {
     /// `..` and in another case, is one package.
     ///
     /// Mutation: compare the paths as written; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #614 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn one_directory_spelled_twice_is_one_package() {
         let dir = packages(&[
@@ -2022,6 +2025,9 @@ mod tests {
     /// visit, fold names without lower-casing them, or compare a name with
     /// the packages found so far but not those on the way to it; the row
     /// for it fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #614 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_graph_that_cannot_build_is_refused() {
         let cases: &[(&[(&str, &str)], &str)] = &[

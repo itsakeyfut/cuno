@@ -4,6 +4,9 @@
 //! program alone. `cuno test` will run the same build from the command
 //! line; until it exists the pipeline is driven here as cuno-cli drives it.
 //! See docs/en/specs/testing.md and docs/en/specs/build.md.
+// Written for Windows and its compilers; runs on Linux once #613
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

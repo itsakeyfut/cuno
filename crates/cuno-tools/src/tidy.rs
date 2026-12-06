@@ -961,10 +961,12 @@ warn = [\"bugprone-easily-swappable-parameters\"]
 
     /// A runner whose clang-tidy exports one fix, to `file`, and finds
     /// nothing to show.
+    #[cfg(windows)]
     struct Exports {
         file: String,
     }
 
+    #[cfg(windows)]
     impl Runner for Exports {
         fn run(
             &self,

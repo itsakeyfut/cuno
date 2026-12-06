@@ -1610,6 +1610,9 @@ mod tests {
     ///
     /// Mutation: take `user_paths` from the user layer that is not read in
     /// that case; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #611 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn one_file_serving_both_layers_gives_the_user_its_tool_paths() {
         let f = Fixture::new();

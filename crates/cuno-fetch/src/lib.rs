@@ -141,6 +141,7 @@ pub fn sha256(path: &Path) -> Result<Sha256Digest, FetchError> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     fn env(pairs: &[(&str, &str)]) -> cuno_core::Env {
         cuno_core::Env::from_pairs(
             pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())),
@@ -153,6 +154,9 @@ mod tests {
     ///
     /// Mutation: run `tar` from `PATH`, or change the default; this test
     /// fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #614 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn tar_is_windows_own() {
         assert_eq!(

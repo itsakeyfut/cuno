@@ -271,6 +271,9 @@ fn clean_outside_a_project_colors_as_configured() {
 ///
 /// Mutation: follow the link when removing the output directory; this test
 /// fails (the files outside the project are gone).
+// Makes its link with a Windows junction (`mklink /J`); runs on Linux
+// once #612 makes it with a symbolic link there.
+#[cfg(windows)]
 #[test]
 fn clean_removes_a_linked_target_and_not_what_it_points_to() {
     let outside = Project::new()

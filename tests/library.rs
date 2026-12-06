@@ -4,6 +4,9 @@
 //! its public headers and `<NAME>_API`, and builds, checks and tests with no
 //! executable at all. See docs/en/specs/project-layout.md, "Libraries", and
 //! docs/en/specs/build.md, "Building a library".
+// Written for Windows and its compilers; runs on Linux once #612
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 

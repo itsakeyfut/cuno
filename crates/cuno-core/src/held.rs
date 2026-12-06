@@ -64,7 +64,8 @@ pub fn hold(
     }
 }
 
-#[cfg(test)]
+// Holding a file without sharing is Windows behaviour; its test runs there.
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
@@ -73,7 +74,6 @@ mod tests {
     ///
     /// Mutation: do not wait, say it on every try, or ignore the limit;
     /// this test fails.
-    #[cfg(windows)]
     #[test]
     fn a_held_file_is_waited_for_and_said_so_once() {
         let dir = tempfile::tempdir().unwrap();

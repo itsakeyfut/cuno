@@ -418,6 +418,9 @@ mod tests {
     }
 
     /// Mutation: keep an empty entry, or change the order; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #336 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn include_dirs_keep_the_order_and_drop_empty_entries() {
         let value = OsString::from("C:\\a;;C:\\b;");

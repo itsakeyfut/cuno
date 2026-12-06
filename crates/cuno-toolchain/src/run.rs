@@ -166,6 +166,7 @@ impl SystemRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use cuno_core::NameCase;
 
     /// Mutation: drop `env_clear`, or the `envs` call; this test fails (the

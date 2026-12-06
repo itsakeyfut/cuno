@@ -992,6 +992,9 @@ path = \"tools/tool.c\"
     ///
     /// Mutation: compare the output directory by spelling, or walk into a
     /// directory with its own `Cuno.toml`; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn the_code_leaves_out_the_output_directory_and_other_packages() {
         let (_d, root, m) = project(
@@ -1345,6 +1348,9 @@ path = \"tools/b.cpp\"
     /// directory spelled in another case is still skipped.
     ///
     /// Mutation: compare any of these paths with case; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn one_file_is_one_source_in_any_case() {
         let (_d, root, m) = project("c++", "", &["src/Main.cpp", "src/util.cpp"]);
@@ -1686,6 +1692,9 @@ path = \"tools/b.cpp\"
     /// body (`project-layout.md`, "Source collection and linking").
     ///
     /// Mutation: compare the entry file's name with case; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn an_unlisted_main_in_another_case_is_warned_about() {
         let (_d, root, m) = project(
@@ -1932,6 +1941,9 @@ path = \"src/main.cpp\"
     /// Mutation: walk into a dependency when classifying, compare its path
     /// as written, recognise it under `src/` only, or let a package that
     /// holds a dependency go unwarned; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #612 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn a_nested_dependency_is_left_out_without_a_warning() {
         let (_d, root, m) = project(

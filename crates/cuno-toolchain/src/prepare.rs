@@ -247,6 +247,9 @@ mod tests {
     ///
     /// Mutation: read `INCLUDE` whether or not a toolset was used, or lose
     /// the order; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #336 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn include_dirs_are_the_toolset_s_only() {
         let env = Env::from_pairs(
@@ -423,10 +426,12 @@ mod tests {
 
     /// Answers as a GCC whose libraries are in `libs` would, and only when
     /// run in its own directory with its messages untranslated.
+    #[cfg(windows)]
     struct Answers {
         libs: PathBuf,
     }
 
+    #[cfg(windows)]
     impl Runner for Answers {
         fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
             panic!("GCC is asked in its own directory")
@@ -478,6 +483,9 @@ mod tests {
     /// another compiler's `PATH`, leave its include directories out, keep
     /// the `..`, or leave a runtime file (`libstdc++exp.a` among them) out
     /// of the identity; this test fails.
+    // Written for Windows (its paths, names or programs); runs on
+    // Linux once #336 rewrites it.
+    #[cfg(windows)]
     #[test]
     fn gcc_finds_its_own_dlls() {
         let path = |dirs: &[&str]| std::env::join_paths(dirs).unwrap();

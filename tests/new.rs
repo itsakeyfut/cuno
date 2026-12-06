@@ -7,9 +7,12 @@ mod support;
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(windows)]
+use support::assert_compiled_with;
 use support::compilers::{Compiler, Language, require};
-use support::{Project, Run, assert_compiled_with};
+use support::{Project, Run};
 
+#[cfg(windows)]
 const COMPILERS: [(&str, Compiler); 3] = [
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
@@ -79,6 +82,8 @@ fn every_refusal_says_what_to_do() {
 ///
 /// Mutation: join the path to the current directory as written; this test
 /// fails (the package is created, and success reported).
+// A drive-relative path is a Windows thing.
+#[cfg(windows)]
 #[test]
 fn a_drive_relative_path_is_refused_by_new_and_init() {
     let p = Project::new();
@@ -98,6 +103,9 @@ fn a_drive_relative_path_is_refused_by_new_and_init() {
     assert!(!p.path().join("np").exists(), "a refusal made nothing");
 }
 
+// Built with the Windows compilers; runs on Linux once #611 adds GCC and
+// Clang there.
+#[cfg(windows)]
 support::per_compiler! {
     /// Every standard `cuno new` takes gives a package that builds, passes its
     /// tests and runs on every compiler, and with no warning even at the
@@ -113,6 +121,7 @@ support::per_compiler! {
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl]
 }
 
+#[cfg(windows)]
 /// [`every_generated_package_builds_tests_and_runs`] on one compiler, when
 /// it is here.
 fn generated_package(name: &str, compiler: Compiler) {

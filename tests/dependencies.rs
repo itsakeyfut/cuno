@@ -5,6 +5,9 @@
 //! builds, and a package with a shared dependency runs its tests. The
 //! errors and warnings of a graph reach the user. See
 //! docs/en/specs/dependencies.md, "Building together with dependencies".
+// Written for Windows and its compilers; runs on Linux once #614
+// rewrites it for GCC and Clang.
+#![cfg(windows)]
 
 mod support;
 
