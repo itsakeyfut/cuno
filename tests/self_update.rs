@@ -159,3 +159,45 @@ fn no_curl_is_named_with_how_to_install_it() {
     };
     run.assert(3, "", expected);
 }
+
+/// `cuno self uninstall -y` on Linux, run as the binary: the cuno home
+/// goes, and so does `install.sh`'s line from the start-up files under
+/// `HOME`, even for this cuno, which no installer placed
+/// (`docs/en/specs/commands.md`, "`cuno self uninstall`"). `HOME` and the
+/// cuno home are temporary directories: no real start-up file is touched.
+///
+/// Mutation: pass Windows, or any host but the one cuno runs on, to the
+/// uninstall at dispatch; or undo the line only for the installer's cuno;
+/// this test fails.
+// `install.sh` and its start-up files are Linux's.
+#[cfg(target_os = "linux")]
+#[test]
+fn uninstall_on_linux_takes_the_line_out_with_the_home() {
+    let p = Project::new();
+    let user = p.path().join("user");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::create_dir_all(p.home()).unwrap();
+    std::fs::write(p.home().join("config.toml"), "").unwrap();
+    let bashrc = user.join(".bashrc");
+    std::fs::write(
+        &bashrc,
+        format!("alias x=y\n. \"{}/env\"\n", p.home().display()),
+    )
+    .unwrap();
+    let exe = copy_into(&p.path().join("tools"));
+    let mut cmd = Command::new(&exe);
+    cmd.args(["self", "uninstall", "-y"]);
+    let run = p.run_command_with(cmd, &[("HOME", user.to_str().unwrap())]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!p.home().exists(), "{}", run.stderr);
+    assert_eq!(std::fs::read_to_string(&bashrc).unwrap(), "alias x=y\n");
+    assert!(
+        run.stderr.contains(&format!(
+            "Removed the line that reads {}/env from {}",
+            p.home().display(),
+            bashrc.display()
+        )),
+        "{}",
+        run.stderr
+    );
+}

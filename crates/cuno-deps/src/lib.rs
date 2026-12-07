@@ -57,7 +57,7 @@ pub struct ResolveOptions<'a> {
     /// are one package.
     pub case: NameCase,
     /// Where the `tar` that extracts an archive comes from: the host's.
-    pub fetch_host: cuno_fetch::Host,
+    pub fetch_host: cuno_core::HostOs,
     /// The OS the build targets, whose `[platform.<OS>.build]` is used.
     pub os: Os,
     /// Where files are shown from.
@@ -1883,7 +1883,7 @@ mod tests {
         let home = dir.join("home");
         let options = ResolveOptions {
             case,
-            fetch_host: cuno_fetch::Host::Windows,
+            fetch_host: cuno_core::HostOs::Windows,
             os: Os::Windows,
             cwd: dir,
             home: &home,

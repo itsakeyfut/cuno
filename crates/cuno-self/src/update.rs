@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cuno_core::scratch;
+use cuno_core::{HostOs, scratch};
 
+use crate::SelfError;
 use crate::install::Method;
 use crate::release::{self, Version};
-use crate::{Platform, SelfError};
 use cuno_fetch::Fetch;
 
 /// What the latest release is to the running cuno.
@@ -29,14 +29,14 @@ pub enum Check {
 }
 
 /// Refuses a cuno its installer did not put in place: cargo updates one,
-/// and cuno rewrites no other, pointing to `platform`'s installer.
-pub fn refuse(method: Method, exe: &Path, platform: Platform) -> Result<(), SelfError> {
+/// and cuno rewrites no other, pointing to `host`'s installer.
+pub fn refuse(method: Method, exe: &Path, host: HostOs) -> Result<(), SelfError> {
     match method {
         Method::Installer => Ok(()),
         Method::Cargo => Err(SelfError::Cargo),
         Method::Other => Err(SelfError::NotInstaller {
             exe: exe.to_owned(),
-            platform,
+            host,
         }),
     }
 }
@@ -46,12 +46,12 @@ pub fn refuse(method: Method, exe: &Path, platform: Platform) -> Result<(), Self
 pub fn check(
     method: Method,
     exe: &Path,
-    platform: Platform,
+    host: HostOs,
     current: Version,
     fetch: &dyn Fetch,
     releases: &str,
 ) -> Result<Check, SelfError> {
-    refuse(method, exe, platform)?;
+    refuse(method, exe, host)?;
     let latest = release::latest(fetch, releases)?;
     Ok(if latest > current {
         Check::Newer { latest }
@@ -75,22 +75,22 @@ pub fn remove_renamed(exe: &Path) {
     let _ = std::fs::remove_file(renamed_aside(exe));
 }
 
-/// Downloads `platform`'s archive of the release of `version` into a
+/// Downloads `host`'s archive of the release of `version` into a
 /// directory of this run's own in `temp`, checks it against its SHA-256,
 /// unpacks the executable with `tar` and puts it at `exe`. Nothing at `exe`
 /// changes unless every step before the last succeeded.
 pub fn install(
     exe: &Path,
     version: Version,
-    platform: Platform,
+    host: HostOs,
     fetch: &dyn Fetch,
     releases: &str,
     temp: &Path,
     tar: &Path,
 ) -> Result<(), SelfError> {
+    let archive = release::archive_name(&version.to_string(), host)?;
     let work = scratch::in_temp(temp, "self-update", "download cuno")
         .map_err(|e| SelfError::Temp(e.to_string()))?;
-    let archive = release::archive_name(&version.to_string(), platform);
     let base = release::download_base(releases, version);
     let archive_path = work.path().join(&archive);
     let sum_path = work.path().join(format!("{archive}.sha256"));
@@ -108,7 +108,7 @@ pub fn install(
         tar,
         &archive_path,
         &archive,
-        platform.executable(),
+        crate::executable(host),
         work.path(),
     )?;
     replace(exe, &new)
@@ -117,7 +117,9 @@ pub fn install(
 /// The executable `name` taken out of the archive at `archive_path` into
 /// `dir` with `tar`: on Windows the `tar` Windows includes, which reads
 /// zips (a GNU tar found first on `PATH` does not); on Linux the system's,
-/// which reads a tar.gz.
+/// which reads a tar.gz. `tar` runs without the variables that change what
+/// it does ([`cuno_fetch::TAR_VARIABLES`]), and what it took out must be a
+/// file of its own: a link would put whatever it leads to in cuno's place.
 fn unpack(
     tar: &Path,
     archive_path: &Path,
@@ -130,17 +132,25 @@ fn unpack(
         exe: name,
         reason,
     };
-    let output = Command::new(tar)
+    let mut command = Command::new(tar);
+    command
         .arg("-xf")
         .arg(archive_path)
         .arg("-C")
         .arg(dir)
-        .arg(name)
-        .env_remove("TAR_OPTIONS")
+        .arg(name);
+    for variable in cuno_fetch::TAR_VARIABLES {
+        command.env_remove(variable);
+    }
+    let output = command
         .output()
         .map_err(|e| unpack_error(format!("cannot run {}: {e}", tar.display())))?;
     let exe = dir.join(name);
-    if !output.status.success() || !exe.is_file() {
+    let kind = std::fs::symlink_metadata(&exe).map(|meta| meta.file_type());
+    if output.status.success() && kind.as_ref().is_ok_and(|kind| kind.is_symlink()) {
+        return Err(unpack_error(format!("its {name} is a link, not a file")));
+    }
+    if !output.status.success() || !kind.is_ok_and(|kind| kind.is_file()) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let missing = format!("it holds no {name}");
         let reason = stderr
@@ -249,12 +259,12 @@ mod tests {
         }
     }
 
-    /// The platform the tests run on: its release archive is the one this
+    /// The system the tests run on: its release archive is the one this
     /// machine's tar makes and reads.
     #[cfg(windows)]
-    const HOST: Platform = Platform::Windows;
+    const HOST: HostOs = HostOs::Windows;
     #[cfg(not(windows))]
-    const HOST: Platform = Platform::Linux;
+    const HOST: HostOs = HostOs::Linux;
 
     /// The tar cuno uses on this machine: Windows' own, which reads zips,
     /// or the one on `PATH` elsewhere.
@@ -274,8 +284,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(name), content).unwrap();
         let out = dir.path().join(match HOST {
-            Platform::Windows => "out.zip",
-            Platform::Linux => "out.tar.gz",
+            HostOs::Windows => "out.zip",
+            HostOs::Linux | HostOs::Other(_) => "out.tar.gz",
         });
         // `-a` picks the format from the name, in Windows' tar and GNU tar.
         let status = Command::new(tar())
@@ -299,7 +309,7 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect();
         let digest = if corrupt { "0".repeat(64) } else { digest };
-        let name = release::archive_name(version, HOST);
+        let name = release::archive_name(version, HOST).unwrap();
         let base = format!("{RELEASES}/download/v{version}");
         let mut served = BTreeMap::new();
         served.insert(
@@ -319,7 +329,7 @@ mod tests {
     fn server(version: &'static str, content: &[u8], corrupt: bool) -> Files {
         serving(
             version,
-            archive_holding(HOST.executable(), content),
+            archive_holding(crate::executable(HOST), content),
             corrupt,
         )
     }
@@ -330,7 +340,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        let exe = bin.join(HOST.executable());
+        let exe = bin.join(crate::executable(HOST));
         std::fs::write(&exe, old).unwrap();
         (home, exe)
     }
@@ -355,7 +365,7 @@ mod tests {
             check(
                 Method::Installer,
                 exe,
-                Platform::Windows,
+                HostOs::Windows,
                 v(current),
                 &files,
                 RELEASES,
@@ -378,19 +388,19 @@ mod tests {
             super::check(
                 Method::Cargo,
                 exe,
-                Platform::Windows,
+                HostOs::Windows,
                 v("0.1.0"),
                 &quiet,
                 RELEASES
             ),
             Err(SelfError::Cargo)
         );
-        for platform in [Platform::Windows, Platform::Linux] {
+        for host in [HostOs::Windows, HostOs::Linux] {
             assert_eq!(
-                super::check(Method::Other, exe, platform, v("0.1.0"), &quiet, RELEASES),
+                super::check(Method::Other, exe, host, v("0.1.0"), &quiet, RELEASES),
                 Err(SelfError::NotInstaller {
                     exe: exe.to_owned(),
-                    platform,
+                    host,
                 })
             );
         }
@@ -423,7 +433,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 
-    /// Run only by `tar_options_do_not_reach_tar`, with `TAR_OPTIONS` set
+    /// Run only by `tar_options_do_not_reach_tar`, with the tar variables set
     /// and the release's archive at `CUNO_TEST_ARCHIVE`: the update must
     /// succeed.
     #[test]
@@ -446,18 +456,20 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
     }
 
-    /// GNU tar takes options from `TAR_OPTIONS`, which could make it
+    /// `tar` takes options from `TAR_OPTIONS` (GNU tar) and from
+    /// `TAR_READER_OPTIONS` (bsdtar, Windows' own), which could make it
     /// extract something else or somewhere else: the tar that unpacks the
-    /// update runs without it. A copy of this test binary updates with
-    /// `TAR_OPTIONS` naming an option no tar knows.
+    /// update runs without any of [`cuno_fetch::TAR_VARIABLES`]. A copy of
+    /// this test binary updates with each set to what makes tar fail.
     ///
-    /// Mutation: drop `env_remove("TAR_OPTIONS")` from `unpack`; this test
-    /// fails on Linux (Windows' tar does not read the variable).
+    /// Mutation: run `unpack`'s tar with the variables as they are; this
+    /// test fails, on Windows through `TAR_READER_OPTIONS` and on Linux
+    /// through `TAR_OPTIONS`.
     #[test]
     fn tar_options_do_not_reach_tar() {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("archive");
-        std::fs::write(&archive, archive_holding(HOST.executable(), b"new")).unwrap();
+        std::fs::write(&archive, archive_holding(crate::executable(HOST), b"new")).unwrap();
         let out = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",
@@ -465,7 +477,12 @@ mod tests {
                 "--nocapture",
                 "update::tests::update_under_tar_options",
             ])
+            // A value each tar refuses: GNU tar an option it does not
+            // know, bsdtar a character set it has no conversion for (it
+            // passes over a reader option it does not know).
             .env("TAR_OPTIONS", "--no-such-option")
+            .env("TAR_READER_OPTIONS", "zip:hdrcharset=NO-SUCH-CHARSET")
+            .env("TAR_WRITER_OPTIONS", "zip:hdrcharset=NO-SUCH-CHARSET")
             .env("CUNO_TEST_ARCHIVE", &archive)
             .output()
             .unwrap();
@@ -477,11 +494,11 @@ mod tests {
         );
     }
 
-    /// The platform's archive is the one downloaded: a Linux cuno asks for
-    /// the tar.gz and its `.sha256`, never the zip.
+    /// The host's archive is the one downloaded: a Linux cuno asks for the
+    /// tar.gz and its `.sha256`, never the zip.
     ///
-    /// Mutation: download the Windows name whatever the platform; this
-    /// test fails.
+    /// Mutation: download the Windows name whatever the host; this test
+    /// fails.
     #[test]
     fn the_platforms_archive_is_downloaded() {
         let (_home, exe) = installed(b"old");
@@ -493,7 +510,7 @@ mod tests {
         let result = install(
             &exe,
             v("0.2.0"),
-            Platform::Linux,
+            HostOs::Linux,
             &files,
             RELEASES,
             temp.path(),
@@ -532,7 +549,7 @@ mod tests {
         assert_eq!(
             result,
             Err(SelfError::Checksum {
-                archive: release::archive_name("0.2.0", HOST)
+                archive: release::archive_name("0.2.0", HOST).unwrap()
             })
         );
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
@@ -658,7 +675,7 @@ mod tests {
     #[test]
     fn the_copy_left_aside_is_cuno_exe_old_and_is_removed_next_time() {
         let (_home, exe) = installed(b"current");
-        let old = exe.with_file_name(format!("{}.old", HOST.executable()));
+        let old = exe.with_file_name(format!("{}.old", crate::executable(HOST)));
         assert_eq!(renamed_aside(&exe), old);
         std::fs::write(&old, b"old").unwrap();
         remove_renamed(&exe);
@@ -687,7 +704,7 @@ mod tests {
             &tar(),
         );
         assert!(
-            matches!(result, Err(SelfError::Unpack { exe, .. }) if exe == HOST.executable()),
+            matches!(result, Err(SelfError::Unpack { exe, .. }) if exe == crate::executable(HOST)),
             "{result:?}"
         );
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
@@ -738,5 +755,76 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+    }
+
+    /// No release is published for any other system: installing there is
+    /// refused before anything is downloaded or a directory made.
+    ///
+    /// Mutation: give another system Linux's archive; this test fails.
+    #[test]
+    fn another_system_has_no_release_to_install() {
+        let (_home, exe) = installed(b"old");
+        let temp = tempfile::tempdir().unwrap();
+        let files = server("0.2.0", b"new", false);
+        let result = install(
+            &exe,
+            v("0.2.0"),
+            HostOs::Other("macos"),
+            &files,
+            RELEASES,
+            temp.path(),
+            &tar(),
+        );
+        assert_eq!(result, Err(SelfError::NoRelease { os: "macos" }));
+        assert!(files.asked.borrow().is_empty());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+
+    /// An archive whose executable is a symbolic link is refused: the link
+    /// would put what it leads to in cuno's place. Nothing changes.
+    ///
+    /// Mutation: check the unpacked executable with `is_file`, which
+    /// follows the link; this test fails.
+    // Symbolic links need no privilege only off Windows.
+    #[cfg(unix)]
+    #[test]
+    fn an_executable_that_is_a_link_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, b"not cuno").unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("cuno")).unwrap();
+        let out = dir.path().join("out.tar.gz");
+        let status = Command::new(tar())
+            .arg("-czf")
+            .arg(&out)
+            .arg("-C")
+            .arg(dir.path())
+            .arg("cuno")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let (_home, exe) = installed(b"old");
+        let temp = tempfile::tempdir().unwrap();
+        let files = serving("0.2.0", std::fs::read(&out).unwrap(), false);
+        let result = install(
+            &exe,
+            v("0.2.0"),
+            HOST,
+            &files,
+            RELEASES,
+            temp.path(),
+            &tar(),
+        );
+        assert_eq!(
+            result,
+            Err(SelfError::Unpack {
+                archive: release::archive_name("0.2.0", HOST).unwrap(),
+                exe: "cuno",
+                reason: "its cuno is a link, not a file".to_owned(),
+            })
+        );
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(!renamed_aside(&exe).exists());
     }
 }

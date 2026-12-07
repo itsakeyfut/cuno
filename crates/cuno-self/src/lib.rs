@@ -12,43 +12,31 @@ pub mod update;
 use std::fmt;
 use std::path::PathBuf;
 
-use cuno_core::{CunoError, ExitClass};
+use cuno_core::{CunoError, ExitClass, HostOs};
 
-/// The system cuno updates and uninstalls itself on, which decides the
-/// release archive, the executable's name, how cuno is installed and how
-/// that is undone. The binary gives it (`docs/en/specs/architecture.md`):
-/// every system's branch is tested on any machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Platform {
-    /// Windows: `cuno.exe` from a zip, put on `PATH` in the registry.
-    Windows,
-    /// Linux: `cuno` from a tar.gz, put on `PATH` by a line in the shell's
-    /// start-up files.
-    Linux,
+/// The executable's name on `host`, in the release archive and in `<cuno
+/// home>/bin`.
+pub fn executable(host: HostOs) -> &'static str {
+    match host {
+        HostOs::Windows => "cuno.exe",
+        // Any other system names it as Linux does, though no release is
+        // published for one ([`release::archive_name`]).
+        HostOs::Linux | HostOs::Other(_) => "cuno",
+    }
 }
 
-impl Platform {
-    /// The executable's name, in the release archive and in `<cuno
-    /// home>/bin`.
-    pub fn executable(self) -> &'static str {
-        match self {
-            Platform::Windows => "cuno.exe",
-            Platform::Linux => "cuno",
-        }
-    }
-
-    /// The one-liner that installs cuno here, which an error points to
-    /// (`docs/en/specs/distribution.md`, "The PowerShell one-liner" and
-    /// "The shell one-liner (Linux)").
-    pub fn install_command(self) -> &'static str {
-        match self {
-            Platform::Windows => {
-                "powershell -c \"irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex\""
-            }
-            Platform::Linux => {
-                "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh"
-            }
-        }
+/// The one-liner that installs cuno on `host`, which an error points to
+/// (`docs/en/specs/distribution.md`, "The PowerShell one-liner" and "The
+/// shell one-liner (Linux)"); `None` where no installer of cuno's runs.
+pub fn install_command(host: HostOs) -> Option<&'static str> {
+    match host {
+        HostOs::Windows => Some(
+            "powershell -c \"irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex\"",
+        ),
+        HostOs::Linux => Some(
+            "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh",
+        ),
+        HostOs::Other(_) => None,
     }
 }
 
@@ -66,14 +54,14 @@ pub enum SelfError {
         /// Where the running cuno is.
         exe: PathBuf,
         /// The system, whose installer the help names.
-        platform: Platform,
+        host: HostOs,
     },
     /// `curl` cannot be found or started.
     NoCurl {
         /// Why it could not be started.
         reason: String,
-        /// Where it was looked for, which decides the help.
-        host: cuno_fetch::Host,
+        /// The system it was looked for on, which decides the help.
+        host: HostOs,
     },
     /// No `tar` is on `PATH`, to take the executable out of the archive.
     NoTar {
@@ -86,6 +74,12 @@ pub enum SelfError {
         url: String,
         /// curl's own message.
         reason: String,
+    },
+    /// No release of cuno is published for the system, by the name Rust
+    /// gives it (`macos`).
+    NoRelease {
+        /// The system.
+        os: &'static str,
     },
     /// The latest-release address did not redirect to a release.
     NotRedirected {
@@ -176,6 +170,7 @@ impl fmt::Display for SelfError {
             SelfError::NoCurl { reason, .. } => write!(f, "cannot run curl: {reason}"),
             SelfError::NoTar { reason } => write!(f, "cannot run tar: {reason}"),
             SelfError::Download { url, reason } => write!(f, "cannot download {url}: {reason}"),
+            SelfError::NoRelease { os } => write!(f, "cuno publishes no release for {os}"),
             SelfError::NotRedirected { url } => {
                 write!(f, "{url} did not redirect to a release")
             }
@@ -247,6 +242,7 @@ impl CunoError for SelfError {
             | SelfError::NoCurl { .. }
             | SelfError::NoTar { .. }
             | SelfError::Download { .. }
+            | SelfError::NoRelease { .. }
             | SelfError::NotRedirected { .. }
             | SelfError::Tag { .. }
             | SelfError::Checksum { .. }
@@ -265,14 +261,15 @@ impl CunoError for SelfError {
     fn help(&self) -> Option<String> {
         match self {
             SelfError::Cargo => Some("run cargo install --locked cuno".to_owned()),
-            SelfError::NotInstaller { platform, .. } => {
-                Some(format!("install cuno with: {}", platform.install_command()))
+            SelfError::NotInstaller { host, .. } => {
+                install_command(*host).map(|command| format!("install cuno with: {command}"))
             }
-            SelfError::NoCurl { host, .. } => Some(host.curl_help().to_owned()),
+            SelfError::NoCurl { host, .. } => Some(cuno_fetch::curl_help(*host).to_owned()),
             SelfError::NoTar { .. } => Some(cuno_fetch::TAR_HELP.to_owned()),
             SelfError::NoAnswer => Some("pass -y to remove without asking".to_owned()),
             SelfError::Exe(_)
             | SelfError::Download { .. }
+            | SelfError::NoRelease { .. }
             | SelfError::NotRedirected { .. }
             | SelfError::Tag { .. }
             | SelfError::Checksum { .. }
@@ -303,7 +300,7 @@ mod tests {
         let cases = [
             cuno_fetch::FetchError::NoCurl {
                 reason: "not found".into(),
-                host: cuno_fetch::Host::Windows,
+                host: HostOs::Windows,
             },
             cuno_fetch::FetchError::NoTar {
                 reason: "no tar on PATH".into(),
@@ -338,7 +335,7 @@ mod tests {
         );
         let other = SelfError::NotInstaller {
             exe: PathBuf::from(r"C:\tools\cuno.exe"),
-            platform: Platform::Windows,
+            host: HostOs::Windows,
         };
         assert_eq!(
             other.to_string(),
@@ -363,7 +360,7 @@ mod tests {
     fn linux_is_pointed_to_the_shell_one_liner() {
         let other = SelfError::NotInstaller {
             exe: PathBuf::from("/opt/cuno/cuno"),
-            platform: Platform::Linux,
+            host: HostOs::Linux,
         };
         assert_eq!(
             other.to_string(),
@@ -378,13 +375,21 @@ mod tests {
         assert_eq!(other.exit_class(), ExitClass::Setup);
     }
 
-    /// The executable is `cuno.exe` on Windows and `cuno` on Linux.
+    /// The executable is `cuno.exe` on Windows and `cuno` on Linux and any
+    /// other system; only Windows and Linux have an installer to point to.
     ///
-    /// Mutation: give Linux `cuno.exe`, or Windows `cuno`; this test fails.
+    /// Mutation: give Linux `cuno.exe`, or Windows `cuno`, or point another
+    /// system to either installer; this test fails.
     #[test]
-    fn the_executable_is_named_for_the_platform() {
-        assert_eq!(Platform::Windows.executable(), "cuno.exe");
-        assert_eq!(Platform::Linux.executable(), "cuno");
+    fn the_executable_is_named_for_the_host() {
+        assert_eq!(executable(HostOs::Windows), "cuno.exe");
+        assert_eq!(executable(HostOs::Linux), "cuno");
+        assert_eq!(executable(HostOs::Other("macos")), "cuno");
+        let other = SelfError::NotInstaller {
+            exe: PathBuf::from("/opt/cuno"),
+            host: HostOs::Other("macos"),
+        };
+        assert_eq!(other.help(), None);
     }
 
     /// Every error's message as the user reads it, each exit code 3, and
@@ -408,7 +413,7 @@ mod tests {
             (
                 SelfError::NoCurl {
                     reason: "gone".into(),
-                    host: cuno_fetch::Host::Windows,
+                    host: HostOs::Windows,
                 },
                 "cannot run curl: gone",
             ),
@@ -424,6 +429,10 @@ mod tests {
                     reason: "curl: (22) 404".into(),
                 },
                 "cannot download https://x/a.zip: curl: (22) 404",
+            ),
+            (
+                SelfError::NoRelease { os: "macos" },
+                "cuno publishes no release for macos",
             ),
             (
                 SelfError::NotRedirected {
@@ -514,7 +523,7 @@ mod tests {
         assert_eq!(
             SelfError::NoCurl {
                 reason: String::new(),
-                host: cuno_fetch::Host::Windows,
+                host: HostOs::Windows,
             }
             .help()
             .as_deref(),
@@ -525,7 +534,7 @@ mod tests {
         assert_eq!(
             SelfError::NoCurl {
                 reason: String::new(),
-                host: cuno_fetch::Host::Unix,
+                host: HostOs::Linux,
             }
             .help()
             .as_deref(),

@@ -95,7 +95,7 @@ pub fn doctor(
         let tidy = surveyed.ready.as_ref().and_then(|ready| {
             // Not written by doctor, which only looks: see
             // `toolchain::steps`.
-            let bundled = toolchain::bundled_include(settings, env)?;
+            let bundled = toolchain::bundled_include(settings, env, host)?;
             toolchain::tidy_compile(
                 &ready.selected,
                 &ready.prepared,

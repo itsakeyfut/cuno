@@ -1,7 +1,7 @@
 //! What the other cuno crates share: error classification, output, the cuno
 //! home, the environment snapshot, path identity, starting a built program,
-//! and the scratch directory. Nothing else belongs here without a change to
-//! the spec.
+//! the scratch directory, and the host operating system. Nothing else
+//! belongs here without a change to the spec.
 //!
 //! See `docs/en/specs/architecture.md`, "What goes in `cuno-core`".
 
@@ -9,6 +9,7 @@ mod env;
 mod error;
 pub mod held;
 mod home;
+mod host;
 pub mod paths;
 pub mod program;
 pub mod scratch;
@@ -16,7 +17,8 @@ mod shell;
 
 pub use env::{Env, NameCase};
 pub use error::{CunoError, ExitClass};
-pub use home::{HomeError, cuno_home};
+pub use home::{HomeError, cuno_home, user_home};
+pub use host::HostOs;
 pub use shell::{
     ColorChoice, Shell, Style, Verbosity, colors, escaped_message, escaped_text, without_color,
 };

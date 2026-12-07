@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cuno_core::Env;
+use cuno_core::{Env, HostOs};
 
-use crate::{FetchError, Host};
+use crate::FetchError;
 
 /// What cuno asks of the network, for its self-update and, later, its
 /// dependencies. The binary always uses [`Curl`]; tests answer from files.
@@ -26,7 +26,7 @@ pub struct Curl {
     pub(crate) program: PathBuf,
     /// The system it was found on, which decides the help when it cannot
     /// start.
-    pub(crate) host: Host,
+    pub(crate) host: HostOs,
     /// The environment it runs with, `PATH` and the proxy variables among
     /// it.
     pub(crate) env: Env,
@@ -68,23 +68,24 @@ const STALL_SECONDS: u32 = 30;
 impl Curl {
     /// The curl to run on `host`: on Windows, Windows' own `curl.exe` under
     /// `SystemRoot`, else the first `curl.exe` in an absolute directory of
-    /// `PATH`; elsewhere, the first `curl` in an absolute directory of
-    /// `PATH`.
-    pub fn find(env: &Env, host: Host) -> Result<Curl, FetchError> {
+    /// `PATH`; elsewhere, the first runnable `curl` in an absolute directory
+    /// of `PATH` (see `runnable`).
+    pub fn find(env: &Env, host: HostOs) -> Result<Curl, FetchError> {
         let (name, system, missing) = match host {
-            Host::Windows => (
+            HostOs::Windows => (
                 "curl.exe",
                 env.set_value("SystemRoot")
                     .map(|root| Path::new(root).join(r"System32\curl.exe")),
                 "no curl.exe in System32 or on PATH",
             ),
-            Host::Unix => ("curl", None, "no curl on PATH"),
+            // Any other system runs the `curl` on `PATH`, as Linux does.
+            HostOs::Linux | HostOs::Other(_) => ("curl", None, "no curl on PATH"),
         };
         let on_path = env.search_dirs().into_iter().map(|dir| dir.join(name));
         let program = system
             .into_iter()
             .chain(on_path)
-            .find(|candidate| candidate.is_file())
+            .find(|candidate| crate::runnable(candidate, host))
             .ok_or(FetchError::NoCurl {
                 reason: missing.to_owned(),
                 host,
@@ -189,10 +190,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// The system the tests run on, whose curl they run.
-    const HOST: Host = if cfg!(windows) {
-        Host::Windows
+    const HOST: HostOs = if cfg!(windows) {
+        HostOs::Windows
     } else {
-        Host::Unix
+        HostOs::Linux
     };
 
     /// The `Location` header, in any case, the last of several when curl
@@ -503,7 +504,7 @@ mod tests {
             )
         };
         let path = std::env::join_paths([Path::new("."), &user]).unwrap();
-        let found = |e: &Env| Curl::find(e, Host::Windows).map(|c| c.program);
+        let found = |e: &Env| Curl::find(e, HostOs::Windows).map(|c| c.program);
         let both = env(vec![
             ("SystemRoot", root.clone().into()),
             ("PATH", path.clone()),
@@ -518,7 +519,7 @@ mod tests {
         assert!(matches!(
             found(&none),
             Err(FetchError::NoCurl {
-                host: Host::Windows,
+                host: HostOs::Windows,
                 ..
             })
         ));
@@ -529,8 +530,8 @@ mod tests {
     /// system, whose help it gets.
     ///
     /// Mutation: look for `curl.exe` or under `SystemRoot` for
-    /// `Host::Unix`, take the last `curl` on `PATH`, or mark the error
-    /// `Host::Windows`; this test fails.
+    /// `HostOs::Linux`, take the last `curl` on `PATH`, or mark the error
+    /// `HostOs::Windows`; this test fails.
     #[test]
     fn off_windows_curl_is_the_one_on_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -542,11 +543,11 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         // Where only a search for Windows' names would look.
-        std::fs::write(root.join("System32").join("curl.exe"), "").unwrap();
-        std::fs::write(root.join("System32").join("curl"), "").unwrap();
-        std::fs::write(exe_only.join("curl.exe"), "").unwrap();
-        std::fs::write(first.join("curl"), "").unwrap();
-        std::fs::write(second.join("curl"), "").unwrap();
+        crate::tests::runnable_file(&root.join("System32").join("curl.exe"));
+        crate::tests::runnable_file(&root.join("System32").join("curl"));
+        crate::tests::runnable_file(&exe_only.join("curl.exe"));
+        crate::tests::runnable_file(&first.join("curl"));
+        crate::tests::runnable_file(&second.join("curl"));
         let env = |dirs: &[&PathBuf]| {
             Env::from_pairs(
                 [
@@ -556,7 +557,7 @@ mod tests {
                 NameCase::Sensitive,
             )
         };
-        let found = |e: &Env| Curl::find(e, Host::Unix).map(|c| c.program);
+        let found = |e: &Env| Curl::find(e, HostOs::Linux).map(|c| c.program);
         assert_eq!(
             found(&env(&[&exe_only, &first, &second])),
             Ok(first.join("curl"))
@@ -566,12 +567,40 @@ mod tests {
             none,
             Err(FetchError::NoCurl {
                 reason: "no curl on PATH".to_owned(),
-                host: Host::Unix,
+                host: HostOs::Linux,
             })
         );
         assert_eq!(
             none.unwrap_err().to_string(),
             "cannot run curl: no curl on PATH"
         );
+    }
+
+    /// Off Windows, a `curl` on `PATH` without the execute permission does
+    /// not hide a runnable one after it, and alone is no curl.
+    ///
+    /// Mutation: take any file named `curl`, dropping the execute check in
+    /// `runnable`; this test fails on Linux (Windows has no such
+    /// permission).
+    #[cfg(unix)]
+    #[test]
+    fn a_curl_that_cannot_run_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain");
+        let real = dir.path().join("real");
+        for d in [&plain, &real] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::write(plain.join("curl"), "").unwrap();
+        crate::tests::runnable_file(&real.join("curl"));
+        let env = |dirs: &[&PathBuf]| {
+            Env::from_pairs(
+                [("PATH".into(), std::env::join_paths(dirs).unwrap())],
+                NameCase::Sensitive,
+            )
+        };
+        let found = |e: &Env| Curl::find(e, HostOs::Linux).map(|c| c.program);
+        assert_eq!(found(&env(&[&plain, &real])), Ok(real.join("curl")));
+        assert!(found(&env(&[&plain])).is_err());
     }
 }

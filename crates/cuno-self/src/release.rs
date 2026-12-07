@@ -5,7 +5,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::{Platform, SelfError};
+use crate::SelfError;
+use cuno_core::HostOs;
 use cuno_fetch::Fetch;
 
 /// Where cuno's releases are published.
@@ -87,14 +88,16 @@ impl fmt::Display for Version {
     }
 }
 
-/// The archive a release of `version` carries for `platform`: a zip for
+/// The archive a release of `version` carries for `host`: a zip for
 /// Windows, a tar.gz for Linux, each with the executable at its top
 /// (`docs/en/specs/distribution.md`, "Installation").
 /// `.github/workflows/release.yml` packs them under the same names.
-pub fn archive_name(version: &str, platform: Platform) -> String {
-    match platform {
-        Platform::Windows => format!("cuno-{version}-x86_64-pc-windows-msvc.zip"),
-        Platform::Linux => format!("cuno-{version}-x86_64-unknown-linux-musl.tar.gz"),
+/// Any other system has none: [`SelfError::NoRelease`].
+pub fn archive_name(version: &str, host: HostOs) -> Result<String, SelfError> {
+    match host {
+        HostOs::Windows => Ok(format!("cuno-{version}-x86_64-pc-windows-msvc.zip")),
+        HostOs::Linux => Ok(format!("cuno-{version}-x86_64-unknown-linux-musl.tar.gz")),
+        HostOs::Other(os) => Err(SelfError::NoRelease { os }),
     }
 }
 
@@ -130,12 +133,12 @@ mod tests {
     use std::path::Path;
 
     /// Whether the release workflow sets `variable` to the archive cuno
-    /// downloads for `platform`, and the line looked for.
-    fn packed(variable: &str, platform: Platform) -> (bool, String) {
+    /// downloads for `host`, and the line looked for.
+    fn packed(variable: &str, host: HostOs) -> (bool, String) {
         let workflow =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
         let yml = std::fs::read_to_string(&workflow).unwrap();
-        let name = archive_name("${{ needs.check-version.outputs.version }}", platform);
+        let name = archive_name("${{ needs.check-version.outputs.version }}", host).unwrap();
         let line = format!("{variable}: {name}\n");
         (yml.contains(&line), line)
     }
@@ -148,7 +151,7 @@ mod tests {
     /// Windows name in `archive_name`; this test fails.
     #[test]
     fn the_zip_name_is_the_one_release_yml_packs() {
-        let (found, line) = packed("ZIP", Platform::Windows);
+        let (found, line) = packed("ZIP", HostOs::Windows);
         assert!(found, "{line} not in release.yml");
     }
 
@@ -160,8 +163,97 @@ mod tests {
     /// fails.
     #[test]
     fn the_tarball_name_is_the_one_release_yml_packs() {
-        let (found, line) = packed("TARBALL", Platform::Linux);
+        let (found, line) = packed("TARBALL", HostOs::Linux);
         assert!(found, "{line} not in release.yml");
+    }
+
+    /// The lines of `job` in the release workflow: from `  <job>:` to the
+    /// next job.
+    fn job(yml: &str, job: &str) -> String {
+        let start = format!("  {job}:");
+        let mut lines = yml.lines().skip_while(|l| *l != start);
+        let first = lines.next().unwrap_or_else(|| panic!("no job {job}"));
+        let rest =
+            lines.take_while(|l| l.is_empty() || l.starts_with("    ") || l.starts_with("  #"));
+        std::iter::once(first)
+            .chain(rest)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The Linux build reaches the release: it builds for musl, uploads the
+    /// tar.gz, its `.sha256` and `install.sh` under a name the release's
+    /// download takes, merged with the Windows files, the release waits for
+    /// it, and its files are attested as the zip's are. A rename or a line
+    /// lost in one job alone is found here, not after a release ships
+    /// without the Linux archive.
+    ///
+    /// Mutation: drop `binary-linux` from the release's `needs`, rename its
+    /// upload, drop `merge-multiple`, drop install.sh or the `.sha256` from
+    /// the upload, drop a Linux file from `subject-path`, or build without
+    /// the musl target; this test fails.
+    #[test]
+    fn the_linux_job_is_wired_into_the_release() {
+        let workflow =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
+        let yml = std::fs::read_to_string(&workflow).unwrap();
+        let linux = job(&yml, "binary-linux");
+        let release = job(&yml, "release");
+        let needs = release
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("needs: "))
+            .expect("the release job's needs");
+        let needs: Vec<&str> = needs
+            .trim_matches(|c| c == '[' || c == ']')
+            .split(',')
+            .map(str::trim)
+            .collect();
+        assert!(needs.contains(&"binary-linux"), "{needs:?}");
+        assert!(
+            linux.contains(
+                "cargo build --release --locked -p cuno --target x86_64-unknown-linux-musl"
+            ),
+            "{linux}"
+        );
+        let upload = linux
+            .split("actions/upload-artifact@")
+            .nth(1)
+            .expect("binary-linux uploads");
+        assert!(upload.contains("name: release-binary-linux\n"), "{upload}");
+        for file in [
+            "${{ env.TARBALL }}\n",
+            "${{ env.TARBALL }}.sha256\n",
+            "install.sh\n",
+        ] {
+            assert!(
+                upload.contains(&format!("            {file}")),
+                "{file} not uploaded"
+            );
+        }
+        // The download takes every upload whose name begins so, into one
+        // directory: `release-binary-linux` is one of them.
+        let download = release
+            .split("actions/download-artifact@")
+            .nth(1)
+            .expect("the release downloads");
+        let pattern = download
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("pattern: "))
+            .expect("the download's pattern");
+        assert_eq!(pattern, "release-binary*");
+        assert!(download.contains("merge-multiple: true\n"), "{download}");
+        let attested = release
+            .split("subject-path: |\n")
+            .nth(1)
+            .expect("the release attests");
+        let subjects: Vec<&str> = attested
+            .lines()
+            .take_while(|l| l.starts_with("            "))
+            .map(str::trim)
+            .collect();
+        for subject in ["dist/*.tar.gz", "dist/*.tar.gz.sha256", "dist/install.sh"] {
+            assert!(subjects.contains(&subject), "{subject} not in {subjects:?}");
+        }
     }
 
     /// `x.y.z` and `x.y.z-rc.n`, ordered by number, a release candidate

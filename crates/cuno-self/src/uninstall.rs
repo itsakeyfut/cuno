@@ -6,23 +6,24 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use cuno_core::{Env, NameCase, paths};
+use cuno_core::{Env, HostOs, NameCase, paths};
 
+use crate::SelfError;
 use crate::install::Method;
-use crate::{Platform, SelfError};
 
-/// What cuno's installer did to put `<home>/bin` on the user's `PATH`, as
-/// far as uninstalling undoes it. The binary uses [`RegistryPath`] on
-/// Windows and [`ProfileLines`] on Linux; tests touch neither the registry
-/// nor the user's own files.
-pub trait UserPath {
-    /// What [`UserPath::remove`] would take out for the cuno `home`, one
-    /// line each, for the question asked before anything is removed.
-    fn planned(&self, home: &Path) -> Vec<String>;
+/// What cuno's installer set up to put `<cuno home>/bin` on the user's
+/// `PATH` (the registry's entry, the start-up files' line), as far as
+/// uninstalling undoes it. The binary uses [`RegistryPath`] on Windows and
+/// [`ProfileLines`] on Linux; tests touch neither the registry nor the
+/// user's own files.
+pub trait PathSetup {
+    /// What [`PathSetup::remove`] would take out for `cuno_home`, one item
+    /// each, for the question asked before anything is removed.
+    fn planned(&self, cuno_home: &Path) -> Vec<String>;
 
-    /// Takes out what put the cuno `home`'s `bin` on `PATH`; what was
-    /// taken out, one line each, in the words of [`UserPath::planned`].
-    fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError>;
+    /// Takes out what put `cuno_home`'s `bin` on `PATH`; what was taken
+    /// out, one item each, in the words of [`PathSetup::planned`].
+    fn remove(&self, cuno_home: &Path) -> Result<Vec<String>, SelfError>;
 }
 
 /// How PowerShell compares `PATH` entries, as `install.ps1` does:
@@ -100,25 +101,25 @@ pub struct RegistryPath {
     pub env: Env,
 }
 
-/// `<home>\bin from PATH`, as the question and the report say it.
-fn path_entry(home: &Path) -> String {
-    format!("{} from PATH", home.join("bin").display())
+/// `<cuno home>\bin from PATH`, as the question and the report say it.
+fn path_entry(cuno_home: &Path) -> String {
+    format!("{} from PATH", cuno_home.join("bin").display())
 }
 
-impl UserPath for RegistryPath {
+impl PathSetup for RegistryPath {
     /// The entry, whether or not the registry holds it: it is not read
     /// before the answer.
-    fn planned(&self, home: &Path) -> Vec<String> {
-        vec![path_entry(home)]
+    fn planned(&self, cuno_home: &Path) -> Vec<String> {
+        vec![path_entry(cuno_home)]
     }
 
-    fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
+    fn remove(&self, cuno_home: &Path) -> Result<Vec<String>, SelfError> {
         let script = format!("{PATH_FUNCTIONS}{PATH_MAIN}");
-        let bin = home.join("bin");
+        let bin = cuno_home.join("bin");
         let answer = run_powershell(&self.env, &script, &[("CUNO_UNINSTALL_DIR", &bin)])
             .map_err(|reason| SelfError::PathEdit { reason })?;
         Ok(if answer.lines().last() == Some("removed") {
-            vec![path_entry(home)]
+            vec![path_entry(cuno_home)]
         } else {
             Vec::new()
         })
@@ -128,13 +129,14 @@ impl UserPath for RegistryPath {
 /// The shell start-up files in the user's home that `install.sh` adds its
 /// line to (`docs/en/specs/distribution.md`, "The shell one-liner
 /// (Linux)").
-pub const PROFILES: [&str; 3] = [".profile", ".bashrc", ".zshenv"];
+pub const START_UP_FILES: [&str; 3] = [".profile", ".bashrc", ".zshenv"];
 
 /// The lines `install.sh` added to the user's shell start-up files, each
-/// reading `<home>/env`.
+/// reading `<cuno home>/env`.
 pub struct ProfileLines {
-    /// The user's home directory, `~`: `None` when `HOME` is not an
-    /// absolute path, and then no file is looked at.
+    /// The user's home directory, `~`, where the start-up files are: `None`
+    /// when `HOME` is not an absolute path, and then no file is looked at.
+    /// Not the cuno home, which the trait's methods are given.
     pub user_home: Option<PathBuf>,
 }
 
@@ -153,7 +155,7 @@ impl ProfileLines {
         let Some(user) = &self.user_home else {
             return Vec::new();
         };
-        PROFILES
+        START_UP_FILES
             .iter()
             .map(|name| user.join(name))
             .filter(|file| file.is_file())
@@ -161,16 +163,16 @@ impl ProfileLines {
     }
 }
 
-/// The line `install.sh` adds: `. "<home>/env"`, exactly.
-fn env_line(home: &Path) -> String {
-    format!(". \"{}/env\"", home.display())
+/// The line `install.sh` adds: `. "<cuno home>/env"`, exactly.
+fn env_line(cuno_home: &Path) -> String {
+    format!(". \"{}/env\"", cuno_home.display())
 }
 
 /// The line out of `file`, as the question and the report say it.
-fn line_from(home: &Path, file: &Path) -> String {
+fn line_from(cuno_home: &Path, file: &Path) -> String {
     format!(
         "the line that reads {}/env from {}",
-        home.display(),
+        cuno_home.display(),
         file.display()
     )
 }
@@ -190,34 +192,50 @@ fn without_line(content: &[u8], line: &[u8]) -> Option<Vec<u8>> {
     found.then_some(kept)
 }
 
-impl UserPath for ProfileLines {
+impl PathSetup for ProfileLines {
     /// The files holding the line; one that cannot be read is left to
-    /// [`UserPath::remove`] to report.
-    fn planned(&self, home: &Path) -> Vec<String> {
-        let line = env_line(home);
+    /// [`PathSetup::remove`] to report.
+    fn planned(&self, cuno_home: &Path) -> Vec<String> {
+        let line = env_line(cuno_home);
         self.files()
             .into_iter()
             .filter(|file| {
                 std::fs::read(file)
                     .is_ok_and(|content| without_line(&content, line.as_bytes()).is_some())
             })
-            .map(|file| line_from(home, &file))
+            .map(|file| line_from(cuno_home, &file))
             .collect()
     }
 
-    fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
-        let line = env_line(home);
-        let mut removed = Vec::new();
+    /// Every start-up file is read, and every one that holds the line is
+    /// opened for writing, before any is changed: a file that cannot be
+    /// read or written is an error that leaves every file as it was, rather
+    /// than one file changed and the next refused.
+    fn remove(&self, cuno_home: &Path) -> Result<Vec<String>, SelfError> {
+        let line = env_line(cuno_home);
+        let io = |file: &Path, e: std::io::Error| SelfError::Io {
+            path: file.to_owned(),
+            reason: e.to_string(),
+        };
+        let mut changes = Vec::new();
         for file in self.files() {
-            let io = |e: std::io::Error| SelfError::Io {
-                path: file.clone(),
-                reason: e.to_string(),
-            };
-            let content = std::fs::read(&file).map_err(io)?;
+            let content = std::fs::read(&file).map_err(|e| io(&file, e))?;
             if let Some(kept) = without_line(&content, line.as_bytes()) {
-                std::fs::write(&file, kept).map_err(io)?;
-                removed.push(line_from(home, &file));
+                changes.push((file, kept));
             }
+        }
+        for (file, _) in &changes {
+            // Opened without truncating: this only asks whether it may be
+            // written.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(file)
+                .map_err(|e| io(file, e))?;
+        }
+        let mut removed = Vec::new();
+        for (file, kept) in changes {
+            std::fs::write(&file, kept).map_err(|e| io(&file, e))?;
+            removed.push(line_from(cuno_home, &file));
         }
         Ok(removed)
     }
@@ -295,56 +313,67 @@ pub fn refuse_links(home: &Path) -> Result<(), SelfError> {
 /// What uninstalling did.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
-    /// What came out of what put cuno on `PATH`, one line each
-    /// ([`UserPath::remove`]).
+    /// What came out of what put cuno on `PATH`, each item as the question
+    /// and the report show it ([`PathSetup::remove`]).
     pub removed: Vec<String>,
     /// Whether the running executable is still to be removed, once cuno has
     /// exited, by [`remove_after_exit`].
     pub exe_left: bool,
 }
 
-/// Removes the cuno `home`. For a cuno its installer placed, at `exe`,
-/// what put it on `PATH` goes first; then on Windows everything but `exe`
-/// itself is removed, since a running executable cannot be deleted there,
-/// and on Linux the whole home, `exe` included. Anything else that cannot
-/// be removed is an error naming it.
+/// Whether uninstalling a cuno installed by `method` on `host` undoes what
+/// put the cuno home on `PATH` ([`PathSetup`]), and so names it in the
+/// question (`docs/en/specs/commands.md`, "`cuno self uninstall`").
+pub fn undoes_path(method: Method, host: HostOs) -> bool {
+    match host {
+        // The registry's entry is the installer's, and goes with its cuno.
+        HostOs::Windows => method == Method::Installer,
+        // `install.sh`'s line reads `<cuno home>/env`, which is gone with
+        // the home whatever installed the cuno running, and a line left
+        // reading nothing stops some shells at every start. Any other
+        // system is taken as Linux is: `install.sh`'s way is any Unix's.
+        HostOs::Linux | HostOs::Other(_) => true,
+    }
+}
+
+/// Removes the cuno `home`. What put it on `PATH` goes first when
+/// [`undoes_path`] says so. Then, for a cuno its installer placed at `exe`
+/// on Windows, everything but `exe` itself, since a running executable
+/// cannot be deleted there; otherwise the whole home, a Linux `exe` in it
+/// included. Anything else that cannot be removed is an error naming it.
 pub fn uninstall(
     home: &Path,
     exe: &Path,
     method: Method,
-    platform: Platform,
-    path: &dyn UserPath,
+    host: HostOs,
+    path: &dyn PathSetup,
     case: NameCase,
 ) -> Result<Report, SelfError> {
     refuse_links(home)?;
-    match method {
-        Method::Installer => {
-            let removed = path.remove(home)?;
-            let exe_left = match platform {
-                Platform::Windows => {
-                    remove_all_but(home, exe, case)?;
-                    true
-                }
-                Platform::Linux => {
-                    remove(home)?;
-                    false
-                }
-            };
-            Ok(Report { removed, exe_left })
-        }
-        Method::Cargo | Method::Other => {
-            if paths::within(exe, home, case) {
-                // cuno is running from inside the home it was asked to
-                // remove, somewhere its installer does not put it.
-                return Err(remove_error(exe, "cuno is running from it"));
-            }
-            remove(home)?;
-            Ok(Report {
-                removed: Vec::new(),
-                exe_left: false,
-            })
-        }
+    if method != Method::Installer && paths::within(exe, home, case) {
+        // cuno is running from inside the home it was asked to remove,
+        // somewhere its installer does not put it.
+        return Err(remove_error(exe, "cuno is running from it"));
     }
+    let removed = if undoes_path(method, host) {
+        path.remove(home)?
+    } else {
+        Vec::new()
+    };
+    let exe_left = match (method, host) {
+        (Method::Installer, HostOs::Windows) => {
+            remove_all_but(home, exe, case)?;
+            true
+        }
+        // Linux unlinks a running executable, and any other system is
+        // taken as Linux is.
+        (Method::Installer, HostOs::Linux | HostOs::Other(_))
+        | (Method::Cargo | Method::Other, HostOs::Windows | HostOs::Linux | HostOs::Other(_)) => {
+            remove(home)?;
+            false
+        }
+    };
+    Ok(Report { removed, exe_left })
 }
 
 /// Removes everything under `dir` but `keep` and the directories holding it.
@@ -444,7 +473,7 @@ mod tests {
         present: bool,
     }
 
-    impl UserPath for FakePath {
+    impl PathSetup for FakePath {
         fn planned(&self, _: &Path) -> Vec<String> {
             vec!["the entry".to_owned()]
         }
@@ -501,7 +530,7 @@ mod tests {
             &home,
             &exe,
             Method::Installer,
-            Platform::Windows,
+            HostOs::Windows,
             &path,
             NameCase::Insensitive,
         )
@@ -539,7 +568,7 @@ mod tests {
             &home,
             &exe,
             Method::Installer,
-            Platform::Linux,
+            HostOs::Linux,
             &path,
             NameCase::Sensitive,
         )
@@ -555,110 +584,251 @@ mod tests {
         assert_eq!(names(parent.path()), ["sibling"]);
     }
 
-    /// For cargo's cuno, or one elsewhere: the whole home goes, and `PATH`
-    /// is not asked; one running from inside the home is refused.
+    /// For cargo's cuno, or one elsewhere, on Windows: the whole home goes,
+    /// and the registry's `PATH` is not asked; one running from inside the
+    /// home is refused, on any system, with nothing undone.
     ///
-    /// Mutation: edit `PATH` for them, or keep part of the home; this test
-    /// fails.
+    /// Mutation: edit `PATH` for them on Windows, keep part of the home, or
+    /// undo `PATH` before refusing a cuno inside the home; this test fails.
     #[test]
-    fn another_cuno_removes_the_home_alone() {
+    fn another_cuno_on_windows_removes_the_home_alone() {
         for method in [Method::Cargo, Method::Other] {
-            for platform in [Platform::Windows, Platform::Linux] {
+            let (parent, home, _) = home();
+            let path = FakePath {
+                present: true,
+                ..FakePath::default()
+            };
+            let elsewhere = parent.path().join("sibling").join("cuno.exe");
+            let report = uninstall(
+                &home,
+                &elsewhere,
+                method,
+                HostOs::Windows,
+                &path,
+                NameCase::Insensitive,
+            )
+            .unwrap();
+            assert!(report.removed.is_empty() && !report.exe_left);
+            assert!(path.removed.borrow().is_empty());
+            assert_eq!(names(parent.path()), ["sibling"]);
+        }
+        for host in [HostOs::Windows, HostOs::Linux] {
+            let (_parent, home, _) = home();
+            let inside = home.join("tools").join("cuno.exe");
+            let path = FakePath::default();
+            let result = uninstall(
+                &home,
+                &inside,
+                Method::Other,
+                host,
+                &path,
+                NameCase::Insensitive,
+            );
+            assert!(
+                matches!(result, Err(SelfError::Remove { .. })),
+                "{result:?}"
+            );
+            assert!(home.join("config.toml").exists());
+            assert!(path.removed.borrow().is_empty(), "{host:?}");
+        }
+    }
+
+    /// On Linux, and any other system, `install.sh`'s line goes with the
+    /// home whatever installed the cuno running: cargo's and one elsewhere
+    /// undo it too, and report it (`commands.md`, "`cuno self
+    /// uninstall`").
+    ///
+    /// Mutation: undo `PATH` only for the installer's cuno on Linux, or
+    /// drop what was undone from the report; this test fails.
+    #[test]
+    fn on_linux_the_line_goes_whatever_installed_cuno() {
+        for host in [HostOs::Linux, HostOs::Other("macos")] {
+            for method in [Method::Cargo, Method::Other] {
                 let (parent, home, _) = home();
-                let path = FakePath::default();
-                let elsewhere = parent.path().join("sibling").join("cuno.exe");
-                let report = uninstall(
-                    &home,
-                    &elsewhere,
-                    method,
-                    platform,
-                    &path,
-                    NameCase::Insensitive,
-                )
-                .unwrap();
-                assert!(report.removed.is_empty() && !report.exe_left);
-                assert!(path.removed.borrow().is_empty());
+                let path = FakePath {
+                    present: true,
+                    ..FakePath::default()
+                };
+                let elsewhere = parent.path().join("sibling").join("cuno");
+                let report =
+                    uninstall(&home, &elsewhere, method, host, &path, NameCase::Sensitive).unwrap();
+                assert_eq!(
+                    report,
+                    Report {
+                        removed: vec!["the entry".to_owned()],
+                        exe_left: false
+                    },
+                    "{host:?} {method:?}"
+                );
+                assert_eq!(*path.removed.borrow(), std::slice::from_ref(&home));
                 assert_eq!(names(parent.path()), ["sibling"]);
+                assert!(undoes_path(method, host));
             }
         }
-        let (_parent, home, _) = home();
-        let inside = home.join("tools").join("cuno.exe");
-        let result = uninstall(
-            &home,
-            &inside,
-            Method::Other,
-            Platform::Windows,
-            &FakePath::default(),
-            NameCase::Insensitive,
-        );
-        assert!(
-            matches!(result, Err(SelfError::Remove { .. })),
-            "{result:?}"
-        );
-        assert!(home.join("config.toml").exists());
+        assert!(undoes_path(Method::Installer, HostOs::Windows));
+        assert!(!undoes_path(Method::Cargo, HostOs::Windows));
+        assert!(!undoes_path(Method::Other, HostOs::Windows));
     }
 
-    /// A user's home with start-up files, and the line `install.sh` adds
-    /// for a cuno home at `<user>/.cuno`.
+    /// A user's home with start-up files, the cuno home at `<user>/.cuno`,
+    /// and the line `install.sh` adds for it. In each file's content,
+    /// `HOME` stands for the cuno home and `LINE` for the line.
     fn user_with_profiles(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, String) {
-        let user = tempfile::tempdir().unwrap();
-        let home = user.path().join(".cuno");
-        let line = format!(". \"{}/env\"", home.display());
+        let user_home = tempfile::tempdir().unwrap();
+        let cuno_home = user_home.path().join(".cuno");
+        let line = format!(". \"{}/env\"", cuno_home.display());
         for (name, content) in files {
             let content = content
-                .replace("HOME", &home.display().to_string())
+                .replace("HOME", &cuno_home.display().to_string())
                 .replace("LINE", &line);
-            std::fs::write(user.path().join(name), content).unwrap();
+            std::fs::write(user_home.path().join(name), content).unwrap();
         }
-        (user, home, line)
+        (user_home, cuno_home, line)
     }
 
-    /// Exactly the installer's line goes, from each start-up file that has
-    /// it; a line that only resembles it (commented, indented, another
-    /// home, the path alone, trailing words) and every other byte stay, and
-    /// a file without it, or that does not exist, is left as it was. The
-    /// question and the report name each file in the spec's words.
+    /// The line `install.sh` added to `file`, as the question and the
+    /// report say it.
+    fn said(cuno_home: &Path, file: &Path) -> String {
+        format!(
+            "the line that reads {}/env from {}",
+            cuno_home.display(),
+            file.display()
+        )
+    }
+
+    /// Exactly the installer's line goes, from each of the three start-up
+    /// files that has it; a line that only resembles it (commented,
+    /// indented, another home, the path alone, trailing words) and every
+    /// other byte stay, and a file that is not a start-up file, or a
+    /// start-up file that does not exist, is left as it was. The question
+    /// and the report name each file in the spec's words.
     ///
     /// Mutation: leave the installer's line in place; remove any line that
     /// contains `<home>/env` rather than one equal to the whole line; drop
-    /// the bytes after a last line with no line break; or create a missing
-    /// start-up file; this test fails.
+    /// the bytes after a last line with no line break; drop a name from
+    /// `START_UP_FILES`; or create a missing start-up file; this test fails.
     #[test]
     fn only_the_installers_line_goes_from_the_start_up_files() {
         let similar =
             "# . \"HOME/env\"\n  LINE\nLINE # cuno\n. \"/elsewhere/.cuno/env\"\nHOME/env\n";
         let profile = format!("export A=1\nLINE\n{similar}LINE\nlast line, no break");
-        let (user, home, line) = user_with_profiles(&[
+        let (user_home, cuno_home, line) = user_with_profiles(&[
             (".profile", &profile),
             (".bashrc", "alias x=y\nLINE"),
+            (".zshenv", "export Z=1\nLINE\n"),
             (".zshenv-not", "LINE\n"),
         ]);
-        let home_text = home.display().to_string();
-        let untouched = |text: &str| text.replace("HOME", &home_text).replace("LINE", &line);
+        let cuno_home_text = cuno_home.display().to_string();
+        let untouched = |text: &str| text.replace("HOME", &cuno_home_text).replace("LINE", &line);
         let lines = ProfileLines {
-            user_home: Some(user.path().to_owned()),
+            user_home: Some(user_home.path().to_owned()),
         };
-        let said = |file: &str| {
-            format!(
-                "the line that reads {}/env from {}",
-                home.display(),
-                user.path().join(file).display()
-            )
-        };
-        let both = vec![said(".profile"), said(".bashrc")];
-        assert_eq!(lines.planned(&home), both);
-        assert_eq!(lines.remove(&home).unwrap(), both);
-        let read = |name: &str| std::fs::read_to_string(user.path().join(name)).unwrap();
+        let file = |name: &str| user_home.path().join(name);
+        let all = vec![
+            said(&cuno_home, &file(".profile")),
+            said(&cuno_home, &file(".bashrc")),
+            said(&cuno_home, &file(".zshenv")),
+        ];
+        assert_eq!(lines.planned(&cuno_home), all);
+        assert_eq!(lines.remove(&cuno_home).unwrap(), all);
+        let read = |name: &str| std::fs::read_to_string(file(name)).unwrap();
         assert_eq!(
             read(".profile"),
             untouched(&format!("export A=1\n{similar}last line, no break"))
         );
         assert_eq!(read(".bashrc"), "alias x=y\n");
+        assert_eq!(read(".zshenv"), "export Z=1\n");
         assert_eq!(read(".zshenv-not"), untouched("LINE\n"));
-        assert!(!user.path().join(".zshenv").exists());
         // Undone already: nothing is planned or removed again.
-        assert!(lines.planned(&home).is_empty());
-        assert!(lines.remove(&home).unwrap().is_empty());
+        assert!(lines.planned(&cuno_home).is_empty());
+        assert!(lines.remove(&cuno_home).unwrap().is_empty());
+
+        let (only_bashrc, cuno_home, _) = user_with_profiles(&[(".bashrc", "LINE\n")]);
+        let lines = ProfileLines {
+            user_home: Some(only_bashrc.path().to_owned()),
+        };
+        assert_eq!(lines.remove(&cuno_home).unwrap().len(), 1);
+        assert!(!only_bashrc.path().join(".profile").exists());
+        assert!(!only_bashrc.path().join(".zshenv").exists());
+    }
+
+    /// A start-up file that holds the line and cannot be written stops the
+    /// uninstall before any file is changed: the one before it keeps its
+    /// line too, and the cuno home is left whole.
+    ///
+    /// Mutation: write each file as it is read, so `.profile` is changed
+    /// before `.bashrc` is refused, or skip a file that cannot be written;
+    /// this test fails.
+    #[test]
+    fn a_start_up_file_that_cannot_be_written_changes_nothing() {
+        let (user_home, cuno_home, line) =
+            user_with_profiles(&[(".profile", "LINE\n"), (".bashrc", "LINE\n")]);
+        std::fs::create_dir_all(cuno_home.join("bin")).unwrap();
+        std::fs::write(cuno_home.join("config.toml"), "").unwrap();
+        let bashrc = user_home.path().join(".bashrc");
+        let mut permissions = std::fs::metadata(&bashrc).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&bashrc, permissions.clone()).unwrap();
+        // Someone for whom permissions do not count (root) can write it:
+        // then there is nothing to show.
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&bashrc)
+            .is_ok()
+        {
+            return;
+        }
+        let lines = ProfileLines {
+            user_home: Some(user_home.path().to_owned()),
+        };
+        let result = uninstall(
+            &cuno_home,
+            &cuno_home.join("bin").join("cuno"),
+            Method::Installer,
+            HostOs::Linux,
+            &lines,
+            NameCase::Sensitive,
+        );
+        assert!(
+            matches!(&result, Err(SelfError::Io { path, .. }) if *path == bashrc),
+            "{result:?}"
+        );
+        let profile = std::fs::read_to_string(user_home.path().join(".profile")).unwrap();
+        assert_eq!(profile, format!("{line}\n"));
+        assert!(cuno_home.join("config.toml").exists());
+        // Writable again, so the temporary directory can be removed.
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&bashrc, permissions).unwrap();
+    }
+
+    /// A start-up file that cannot be read is an error naming it, not a
+    /// file passed over, and nothing is changed.
+    ///
+    /// Mutation: skip a start-up file that cannot be read; this test fails.
+    // A file no one may read exists only off Windows.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_up_file_that_cannot_be_read_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let (user_home, cuno_home, line) =
+            user_with_profiles(&[(".profile", "LINE\n"), (".bashrc", "LINE\n")]);
+        let profile = user_home.path().join(".profile");
+        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&profile).is_ok() {
+            // Run as root, whom permissions do not stop.
+            return;
+        }
+        let lines = ProfileLines {
+            user_home: Some(user_home.path().to_owned()),
+        };
+        let result = lines.remove(&cuno_home);
+        assert!(
+            matches!(&result, Err(SelfError::Io { path, .. }) if *path == profile),
+            "{result:?}"
+        );
+        let bashrc = std::fs::read_to_string(user_home.path().join(".bashrc")).unwrap();
+        assert_eq!(bashrc, format!("{line}\n"));
     }
 
     /// With no `HOME`, or a relative one, no start-up file is looked at.
@@ -748,7 +918,7 @@ mod tests {
             &home,
             &exe,
             Method::Installer,
-            Platform::Linux,
+            HostOs::Linux,
             &FakePath::default(),
             NameCase::Sensitive,
         );
@@ -764,7 +934,7 @@ mod tests {
             &home,
             &home.join("bin").join("cuno"),
             Method::Installer,
-            Platform::Linux,
+            HostOs::Linux,
             &FakePath::default(),
             NameCase::Sensitive,
         )
@@ -906,7 +1076,7 @@ mod tests {
                 &home,
                 &exe,
                 method,
-                Platform::Windows,
+                HostOs::Windows,
                 &FakePath::default(),
                 NameCase::Insensitive,
             );
@@ -925,7 +1095,7 @@ mod tests {
             &home,
             &exe,
             Method::Installer,
-            Platform::Windows,
+            HostOs::Windows,
             &FakePath::default(),
             NameCase::Insensitive,
         );
@@ -963,7 +1133,7 @@ mod tests {
                 &home,
                 &exe,
                 method,
-                Platform::Windows,
+                HostOs::Windows,
                 &FakePath::default(),
                 NameCase::Insensitive,
             )
@@ -989,7 +1159,7 @@ mod tests {
             fail: bool,
             saw_settings: RefCell<Option<bool>>,
         }
-        impl UserPath for Watching<'_> {
+        impl PathSetup for Watching<'_> {
             fn planned(&self, _: &Path) -> Vec<String> {
                 Vec::new()
             }
@@ -1003,7 +1173,7 @@ mod tests {
                 Ok(Vec::new())
             }
         }
-        for platform in [Platform::Windows, Platform::Linux] {
+        for host in [HostOs::Windows, HostOs::Linux] {
             let (_parent, home, exe) = home();
             let path = Watching {
                 home: &home,
@@ -1014,12 +1184,12 @@ mod tests {
                 &home,
                 &exe,
                 Method::Installer,
-                platform,
+                host,
                 &path,
                 NameCase::Insensitive,
             )
             .unwrap();
-            assert_eq!(*path.saw_settings.borrow(), Some(true), "{platform:?}");
+            assert_eq!(*path.saw_settings.borrow(), Some(true), "{host:?}");
             assert!(report.removed.is_empty());
 
             let (_parent, home, exe) = super::tests::home();
@@ -1032,7 +1202,7 @@ mod tests {
                 &home,
                 &exe,
                 Method::Installer,
-                platform,
+                host,
                 &failing,
                 NameCase::Insensitive,
             );
@@ -1040,7 +1210,7 @@ mod tests {
                 matches!(result, Err(SelfError::PathEdit { .. })),
                 "{result:?}"
             );
-            assert!(home.join("config.toml").exists(), "{platform:?}");
+            assert!(home.join("config.toml").exists(), "{host:?}");
         }
     }
 

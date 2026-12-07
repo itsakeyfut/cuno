@@ -107,13 +107,13 @@ pub(crate) fn with_resolve_options<T>(
     body: impl FnOnce(&ResolveOptions<'_>) -> T,
 ) -> T {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
-    let curl = cuno_fetch::Curl::find(env, fetch_host(host)).map(cuno_fetch::Curl::allowing_files);
+    let curl = cuno_fetch::Curl::find(env, host).map(cuno_fetch::Curl::allowing_files);
     // Built once for every profile, so beside them (`dependencies.md`,
     // "Building").
     let recipes_dir = settings.target_dir.as_path().join("recipes");
     let options = ResolveOptions {
         case: host.name_case(),
-        fetch_host: fetch_host(host),
+        fetch_host: host,
         os: cuno_manifest::Os::from(target.os()),
         cwd,
         home: &settings.home,
@@ -132,16 +132,6 @@ pub(crate) fn with_resolve_options<T>(
         vendor: settings.vendor.as_deref(),
     };
     body(&options)
-}
-
-/// Where the `curl` and `tar` cuno runs on `host` come from: Windows' own
-/// there, the ones on `PATH` on any other system
-/// (`docs/en/specs/distribution.md`, "Downloads").
-pub(crate) fn fetch_host(host: HostOs) -> cuno_fetch::Host {
-    match host {
-        HostOs::Windows => cuno_fetch::Host::Windows,
-        HostOs::Linux | HostOs::Other(_) => cuno_fetch::Host::Unix,
-    }
 }
 
 /// The project `settings` were read in, with its `Cuno.toml`'s path.
@@ -877,21 +867,4 @@ fn render_tree(resolved: &Resolved) -> String {
         &mut out,
     );
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Windows runs its own curl and tar; Linux, and any other system, the
-    /// ones on `PATH`.
-    ///
-    /// Mutation: map Linux or another system to Windows, or Windows to
-    /// `Unix`; this test fails.
-    #[test]
-    fn curl_and_tar_come_from_the_hosts_place() {
-        assert_eq!(fetch_host(HostOs::Windows), cuno_fetch::Host::Windows);
-        assert_eq!(fetch_host(HostOs::Linux), cuno_fetch::Host::Unix);
-        assert_eq!(fetch_host(HostOs::Other("macos")), cuno_fetch::Host::Unix);
-    }
 }

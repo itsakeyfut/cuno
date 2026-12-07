@@ -69,10 +69,10 @@ pub fn detect(
 /// home (a problem the configuration already reported). The standard
 /// library probe and clang-tidy's check both take it from here, so they
 /// analyse with the same include path as each other and as the build.
-pub fn bundled_include(settings: Option<&Settings>, env: &Env) -> Option<PathBuf> {
+pub fn bundled_include(settings: Option<&Settings>, env: &Env, host: HostOs) -> Option<PathBuf> {
     let home = settings
         .map(|s| s.home.clone())
-        .or_else(|| cuno_core::cuno_home(env).ok())?;
+        .or_else(|| cuno_core::cuno_home(env, host).ok())?;
     Some(bundled::include_dir(&home))
 }
 
@@ -564,7 +564,7 @@ pub fn steps(
     // build, and need not exist yet: the probe includes none of them, and a
     // missing include directory is no error to any compiler. Without a cuno
     // home there is no such path, and no probe.
-    if let Some(bundled) = bundled_include(settings, env)
+    if let Some(bundled) = bundled_include(settings, env, host)
         && stl::applies(&selected, target)
     {
         let compiles = probe_compiles(

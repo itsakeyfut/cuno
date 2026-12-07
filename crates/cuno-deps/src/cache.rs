@@ -38,7 +38,7 @@ pub struct Cache<'a> {
     env: &'a Env,
     runner: &'a dyn Runner,
     /// Where the `tar` that extracts an archive comes from.
-    fetch_host: cuno_fetch::Host,
+    fetch_host: cuno_core::HostOs,
     /// What downloads an archive, or why nothing can (no curl).
     downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
 }
@@ -152,7 +152,7 @@ impl<'a> Cache<'a> {
         network: Network,
         env: &'a Env,
         runner: &'a dyn Runner,
-        fetch_host: cuno_fetch::Host,
+        fetch_host: cuno_core::HostOs,
         downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
     ) -> Cache<'a> {
         Cache {
@@ -300,9 +300,7 @@ impl<'a> Cache<'a> {
             help: Some(cuno_fetch::TAR_HELP.to_owned()),
             quoted: Vec::new(),
         })?;
-        let env = self
-            .env
-            .without(&["TAR_READER_OPTIONS", "TAR_WRITER_OPTIONS", "TAR_OPTIONS"]);
+        let env = self.env.without(&cuno_fetch::TAR_VARIABLES);
         match self.runner.run_in(&tar, args, &env, cwd) {
             Ok(out) if out.success => Ok(out.stdout),
             Ok(out) => Err(ConfigError {
@@ -921,7 +919,7 @@ mod tests {
             Network::Online,
             &env,
             &runner,
-            cuno_fetch::Host::Unix,
+            cuno_core::HostOs::Linux,
             Err("no download in this test".to_owned()),
         );
         let wanted = Wanted {
