@@ -95,10 +95,13 @@ inline void cuno_test_value_of(cuno_test_value *r, decltype(nullptr)) {
     cuno_test_value_of(r, static_cast<const volatile void *>(nullptr));
 }
 #undef CUNO_TEST_FROM
-/* cuno_test_compare on the values of `a` and `b`, each made in a local. */
+/* cuno_test_compare on the values of `a` and `b`, each made in a local.
+ * Taken by reference, so a type that converts to a number but cannot be
+ * copied (std::atomic<int>) compares as it is; an array still decays and a
+ * bit-field binds to a temporary holding its value. */
 template <class A, class B>
-inline void cuno_test_compare_of(int op, A a, B b, const char *expression, const char *file,
-                                 int line, int fatal) {
+inline void cuno_test_compare_of(int op, const A &a, const B &b, const char *expression,
+                                 const char *file, int line, int fatal) {
     cuno_test_value x;
     cuno_test_value y;
     cuno_test_value_of(&x, a);

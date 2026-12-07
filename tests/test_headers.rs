@@ -1163,7 +1163,25 @@ static cuno::test::suite tests = [] {
     });
     test("cxx require ne", [] { require(ne(1, 1)); expect(false); });
     test("cxx skip after failure", [] { expect(false); skip("later"); });
+    test("cxx enum", [] {
+        enum class color { red = 1, green = 2 };
+        expect(eq(color::red, color::green));
+    });
 };
+"#;
+
+const OPS_CXX17: &str = r#"#include <climits>
+#include <cuno/test.h>
+cuno_test("cxx17_ops") {
+    long long lo = LLONG_MIN;
+    unsigned long long hi = ULLONG_MAX;
+    cuno_check_eq(1, 2);
+    cuno_check_lt(2u, 1);
+    cuno_check_eq(-1LL, 1ULL);
+    cuno_check_eq(lo, hi);
+    cuno_check_eq(-1LL, hi);
+    cuno_check_gt(lo, 0);
+}
 "#;
 
 /// Every comparison, in both entries, reports its own failure; a NaN is
@@ -1182,15 +1200,27 @@ static cuno::test::suite tests = [] {
 ///   (MSVC does not compile the enum);
 /// - map `float` or `long double` to another kind in the `_Generic` table;
 /// - let `cuno_require_approx` go on, or `cuno_test_skip` exit 0 after a
-///   failure.
+///   failure;
+/// - in `cuno_test_compare_of` (C++17), compare `&x` with `&x`, swap `&x`
+///   and `&y`, or fill `y` from `a`;
+/// - give `unsigned long long` the signed kind, or `long long` the
+///   unsigned kind, among C++'s `cuno_test_value_of` overloads;
+/// - show an enum as 0 rather than its underlying value in `test.hpp`.
 #[test]
 fn comparisons_report_exactly() {
     for &compiler in COMPILERS {
-        let p = Project::new().file("ops.c", OPS_C).file("ops.cpp", OPS_CPP);
+        let p = Project::new()
+            .file("ops.c", OPS_C)
+            .file("ops.cpp", OPS_CPP)
+            .file("ops17.cpp", OPS_CXX17);
+        let cxx17 = Flags {
+            std: Std::Cxx17,
+            ..TEST
+        };
         let Some(exe) = build(
             &p,
             compiler,
-            &[("ops.c", TEST), ("ops.cpp", CXX20)],
+            &[("ops.c", TEST), ("ops.cpp", CXX20), ("ops17.cpp", cxx17)],
             true,
             "ops",
         ) else {
@@ -1285,6 +1315,195 @@ fn comparisons_report_exactly() {
             ),
             "{who}"
         );
+        assert_eq!(
+            exact(&p, &exe, "cxx enum"),
+            (Some(1), format!("{}done", cxx(23, "eq", "1", "2"))),
+            "{who}"
+        );
+
+        let fail17 = |line: u32, what: &str, left: &str, right: &str| {
+            format!("fail ops17.cpp:{line} {what} failed\\n  left:  {left}\\n  right: {right}\n")
+        };
+        let (min, max) = ("-9223372036854775808", "18446744073709551615");
+        let cxx17_ops = [
+            fail17(6, "eq(1, 2)", "1", "2"),
+            fail17(7, "lt(2u, 1)", "2", "1"),
+            fail17(8, "eq(-1LL, 1ULL)", "-1", "1"),
+            fail17(9, "eq(lo, hi)", min, max),
+            fail17(10, "eq(-1LL, hi)", "-1", max),
+            fail17(11, "gt(lo, 0)", min, "0"),
+        ]
+        .concat();
+        assert_eq!(
+            exact(&p, &exe, "cxx17_ops"),
+            (Some(1), format!("{cxx17_ops}done")),
+            "{who}"
+        );
+    }
+}
+
+const CXX17_CONVERTS: &str = r#"#include <atomic>
+#include <cuno/test.h>
+struct counter {
+    int n;
+    explicit counter(int v) : n(v) {}
+    counter(const counter &) = delete;
+    counter &operator=(const counter &) = delete;
+    operator int() const { return n; }
+};
+struct flags {
+    unsigned bits : 3;
+};
+cuno_test("converts") {
+    std::atomic<int> n{3};
+    counter c{3};
+    flags f{};
+    int a[2] = {1, 2};
+    f.bits = 5;
+    cuno_check_eq(n, 3);
+    cuno_check_eq(c, 3);
+    cuno_check_eq(f.bits, 5u);
+    cuno_check_ne(a, nullptr);
+    cuno_check_eq(n, 4);
+    cuno_check_eq(c, 4);
+}
+"#;
+
+/// In C++17, the macros compare a value that converts to a number but
+/// cannot be copied (`std::atomic<int>`, a class with a deleted copy
+/// constructor and `operator int()`) as it compared before values went by
+/// pointer, alongside a bit-field and an array.
+///
+/// Mutation: make `cuno_test_compare_of` take its operands by value; the
+/// file does not compile and this test fails.
+#[test]
+fn cxx17_compares_what_cannot_be_copied() {
+    for &compiler in COMPILERS {
+        let p = Project::new().file("converts.cpp", CXX17_CONVERTS);
+        let cxx17 = Flags {
+            std: Std::Cxx17,
+            ..TEST
+        };
+        let Some(exe) = build(&p, compiler, &[("converts.cpp", cxx17)], true, "converts") else {
+            continue;
+        };
+        assert_eq!(
+            exact(&p, &exe, "converts"),
+            (
+                Some(1),
+                "fail converts.cpp:23 eq(n, 4) failed\\n  left:  3\\n  right: 4\n\
+                 fail converts.cpp:24 eq(c, 4) failed\\n  left:  3\\n  right: 4\n\
+                 done"
+                    .to_owned()
+            ),
+            "{}",
+            compiler.name()
+        );
+    }
+}
+
+const POINTERS_C: &str = r#"#include <cuno/test.h>
+cuno_test("c_pointers") {
+    int a[4] = {0, 1, 2, 3};
+    cuno_check_eq(&a[0], &a[3]);
+    cuno_check_lt(&a[3], &a[0]);
+}
+"#;
+
+const POINTERS_CXX20: &str = r#"#include <cuno/test.hpp>
+static cuno::test::suite tests = [] {
+    using namespace cuno::test;
+    test("cxx20 pointers", [] {
+        int a[4] = {0, 1, 2, 3};
+        expect(eq(&a[0], &a[3]));
+        expect(lt(&a[3], &a[0]));
+    });
+};
+"#;
+
+/// The two addresses a `fail` record shows, read as `%p` writes them: in
+/// hexadecimal, with a `0x` or without. Panics on anything else.
+fn shown_addresses(record: &str) -> (u64, u64) {
+    let address = |text: &str| {
+        let hex = text
+            .strip_prefix("0x")
+            .or_else(|| text.strip_prefix("0X"))
+            .unwrap_or(text);
+        u64::from_str_radix(hex, 16).unwrap_or_else(|_| panic!("not an address: {record}"))
+    };
+    let (_, values) = record
+        .split_once("\\n  left:  ")
+        .unwrap_or_else(|| panic!("no left: {record}"));
+    let (left, right) = values
+        .split_once("\\n  right: ")
+        .unwrap_or_else(|| panic!("no right: {record}"));
+    (address(left), address(right))
+}
+
+/// A failed comparison of two non-null pointers shows each as its address,
+/// in C, in C++17's macros and in `test.hpp`, and pointers into one array
+/// compare by their order. `%p` differs between C runtimes, so the shape is
+/// checked rather than the digits: both sides read as hexadecimal
+/// addresses, neither null, `&a[3]` three `int`s above `&a[0]`.
+///
+/// Mutations, each failing this test: show a pointer as `"PTR"` rather
+/// than with `%p` in `cuno_test_format`; give C's `cuno_test_pointer` the
+/// unsigned kind (a decimal number, or a file that does not compile).
+#[test]
+fn pointers_show_their_addresses() {
+    let int = 4; // sizeof(int) on every compiler here.
+    for &compiler in COMPILERS {
+        let p = Project::new()
+            .file("p.c", POINTERS_C)
+            .file(
+                "p17.cpp",
+                &POINTERS_C.replace("c_pointers", "cxx17_pointers"),
+            )
+            .file("p20.cpp", POINTERS_CXX20);
+        let cxx17 = Flags {
+            std: Std::Cxx17,
+            ..TEST
+        };
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[("p.c", TEST), ("p17.cpp", cxx17), ("p20.cpp", CXX20)],
+            true,
+            "pointers",
+        ) else {
+            continue;
+        };
+        let who = compiler.name();
+        for (name, eq, lt) in [
+            (
+                "c_pointers",
+                "fail p.c:4 eq(&a[0], &a[3]) failed",
+                "fail p.c:5 lt(&a[3], &a[0]) failed",
+            ),
+            (
+                "cxx17_pointers",
+                "fail p17.cpp:4 eq(&a[0], &a[3]) failed",
+                "fail p17.cpp:5 lt(&a[3], &a[0]) failed",
+            ),
+            (
+                "cxx20 pointers",
+                "fail p20.cpp:6 eq failed",
+                "fail p20.cpp:7 lt failed",
+            ),
+        ] {
+            let (code, text) = exact(&p, &exe, name);
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(code, Some(1), "{who}: {name}: {text}");
+            assert_eq!(lines.len(), 3, "{who}: {name}: {text}");
+            assert!(lines[0].starts_with(eq), "{who}: {text}");
+            assert!(lines[1].starts_with(lt), "{who}: {text}");
+            assert_eq!(lines[2], "done", "{who}: {text}");
+            let (first, last) = shown_addresses(lines[0]);
+            assert!(first != 0, "{who}: {text}");
+            assert_eq!(last.wrapping_sub(first), 3 * int, "{who}: {text}");
+            let (last, first) = shown_addresses(lines[1]);
+            assert_eq!(last.wrapping_sub(first), 3 * int, "{who}: {text}");
+        }
     }
 }
 
