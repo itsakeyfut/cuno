@@ -101,8 +101,20 @@ Apple Clang is treated as a separate compiler that Apple ships with Xcode, based
 cuno looks them up on `PATH` by the names `clang` / `clang++`, and treats one whose `--version` output starts, on its first line, with `Apple clang version` as `apple-clang` and any other as `clang`. As on Linux, versioned names are not looked for. One in another location is given with `[toolchain.paths] apple-clang` / `clang`. On macOS, `/usr/bin/clang` points to the Apple Clang of Xcode or the Command Line Tools.
 
 - One whose default target (the `Target:` line of `--version`) is not arm64 macOS (one starting with `arm64-apple-darwin` or `arm64-apple-macosx`) is left out with the reason, as on Linux. cuno does not pass `--target`.
-- For compiling and linking, the SDK that `xcrun --show-sdk-path` reports is passed to either Clang as `-isysroot <SDK>`. `xcrun` follows `SDKROOT` when it is set. When no SDK is found, it is an error (exit code 3), and the help says to install the Command Line Tools with `xcode-select --install`.
-- Reason: with the SDK written on the command line, changing the SDK causes a rebuild through the command comparison ([build.md](build.md#deciding-what-changed)). LLVM Clang does not find the SDK by itself.
+- To either Clang, the SDK that `xcrun --show-sdk-path` reports is passed as `SDKROOT` in the environment the compiler is started with (Clang reads `SDKROOT` when there is no `-isysroot`). `xcrun` follows `SDKROOT` when it is already set. When no SDK is found, it is an error (exit code 3).
+
+```text
+error: cannot find the macOS SDK: `xcrun --show-sdk-path` named none
+help: install Xcode's Command Line Tools: xcode-select --install
+```
+
+- Reason: LLVM Clang does not find the SDK by itself. `SDKROOT` and the header directories the driver reports (inside the SDK) are part of the command's identity, so changing the SDK causes a rebuild ([build.md](build.md#deciding-what-changed)).
+
+When no compiler is found, the `help:` says to install Xcode's Command Line Tools (`xcode-select --install`) for `apple-clang`, and Homebrew's LLVM (`brew install llvm`) for `clang`, clang-format and clang-tidy.
+
+On macOS, file and directory names are compared without regard to case, as on Windows. Wherever this specification says a comparison on Windows is case-insensitive, the same holds on macOS.
+
+- Reason: macOS's default file system (APFS) is case-insensitive. Comparing with case would treat the same directory as two, like `Target/` and `target/`, and could slip past the protection of the output directory. On a case-sensitive volume, cuno errs the other way: it treats two different files as the same and stops with a readable error.
 
 The C++ standard library is the compiler's default (libc++). `apple-clang` takes flags in the same form as `clang`, and the `flags` of `[build.clang]` are passed to `apple-clang` too ([manifest.md](manifest.md)).
 

@@ -298,7 +298,7 @@ help: set runtime = "dynamic" for macOS, in [platform.macos.build] to keep "stat
 
 - 理由: 書いたとおりにできない設定を、黙って共有のリンクに変えない。
 
-macOS の LTO の段階の渡し方は、Apple の `ld` で確かめて実装の時に決め、ここに書く。
+macOS の Clang の LTO も、Linux と同じく `<n>` を `-O<n>` としてリンクのドライバに渡す。
 
 Linux の Clang の LTO では、`<n>` を `-O<n>` としてリンクのドライバに渡す。ドライバはそれを LTO のプラグインに渡し（`-plugin-opt=O<n>`）、リンク時の最適化の段階にする。指定しないと `2` で最適化する。lld ではなくシステムの `ld` と、Clang の LTO のプラグイン（`LLVMgold.so`）でリンクする（Ubuntu 24.04 の Clang 18 で確認）。
 

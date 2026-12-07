@@ -78,7 +78,7 @@ A configuration file that cannot be read, or has an error, is an error (exit cod
 
 | Option | Description |
 |---|---|
-| `--compiler <name>` | Compiler to use (msvc / clang / clang-cl / gcc / safec). See `compiler` in [manifest.md](manifest.md) for the values. Specifying `safec` is an error (exit code 3, since it is not supported yet) |
+| `--compiler <name>` | Compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec). See `compiler` in [manifest.md](manifest.md) for the values. Specifying `safec` is an error (exit code 3, since it is not supported yet) |
 | `--target <target>` | Cross-compilation. Reserved only in the MVP; specifying it is an error (exit code 3) ([toolchain.md](toolchain.md)) |
 | `--target-dir <path>` | Output directory ([build.md](build.md)). Relative paths are resolved against the current directory (the same applies to the `CUNO_TARGET_DIR` environment variable) |
 | `-j, --jobs <n>` | Number of parallel jobs. Defaults to the number of CPU cores |
@@ -689,7 +689,7 @@ Lists the compilers cuno detects, and clang-format and clang-tidy.
 
 It can run outside a project. Which compiler is selected follows the same selection precedence as the build commands ([toolchain.md](toolchain.md#selection)).
 
-One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use (the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one).
+One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `apple-clang`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use (the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one).
 
 - The line of the compiler that is selected shows the copy chosen by the same judgement selection makes (cuno's minimum and `[toolchain.version]`). It ends with `(selected: <reason>)`. The reason is the one on `cuno doctor`'s `Selected` line (`CUNO_COMPILER`, one of the configuration files, or `automatic selection`; this command takes no `--compiler`).
 - The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]`.

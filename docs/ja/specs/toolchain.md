@@ -101,8 +101,20 @@ Apple Clang は、LLVM の Clang を元に Apple が Xcode とともに出して
 `PATH` から `clang` / `clang++` の名前で探し、`--version` の 1 行目が `Apple clang version` で始まるものを `apple-clang`、それ以外を `clang` とする。版付きの名前は Linux と同じく探さない。別の場所のものは `[toolchain.paths] apple-clang` / `clang` で指定する。macOS の `/usr/bin/clang` は Xcode か Command Line Tools の Apple Clang を指す。
 
 - 既定のターゲット（`--version` の `Target:` の行）が arm64 の macOS（`arm64-apple-darwin` か `arm64-apple-macosx` で始まるもの）でないものは、Linux と同じく理由を添えて候補から外す。cuno は `--target` を渡さない。
-- コンパイルとリンクには、`xcrun --show-sdk-path` が示す SDK を `-isysroot <SDK>` として、どちらの Clang にも渡す。`xcrun` は `SDKROOT` があればそれに従う。SDK が見つからないときはエラー（終了コード 3）で、`xcode-select --install` で Command Line Tools を入れるよう案内する。
-- 理由: SDK をコマンドラインに書けば、SDK を変えたときに、コマンドの比較で作り直される（[build.md](build.md#変更の判定)）。LLVM の Clang は SDK を自分では見つけない。
+- どちらの Clang にも、`xcrun --show-sdk-path` が示す SDK を、コンパイラを起動する環境の `SDKROOT` として渡す（Clang は `-isysroot` がなければ `SDKROOT` を読む）。`xcrun` は `SDKROOT` が既にあればそれに従う。SDK が見つからないときはエラー（終了コード 3）。
+
+```text
+error: cannot find the macOS SDK: `xcrun --show-sdk-path` named none
+help: install Xcode's Command Line Tools: xcode-select --install
+```
+
+- 理由: LLVM の Clang は SDK を自分では見つけない。`SDKROOT` と、ドライバが示すヘッダのディレクトリ（SDK の中）を、コマンドの同一性に入れるので、SDK を変えると作り直される（[build.md](build.md#変更の判定)）。
+
+コンパイラが見つからないときの `help:` は、`apple-clang` では Xcode の Command Line Tools（`xcode-select --install`）、`clang` と clang-format・clang-tidy では Homebrew の LLVM（`brew install llvm`）を入れるよう案内する。
+
+macOS では、ファイルやディレクトリの名前を、Windows と同じく大文字と小文字を区別せずに比べる。この仕様で Windows について「大文字と小文字を区別しない」とある比べ方は、macOS でも同じ。
+
+- 理由: macOS の既定のファイルシステム（APFS）は、大文字と小文字を区別しない。区別して比べると、`Target/` と `target/` のように同じディレクトリを別のものとみなし、出力先の保護をすり抜けうる。区別するボリュームでは、別のファイルを同じとみなして、読めるエラーで止まる側に倒れる。
 
 C++ の標準ライブラリはコンパイラの既定（libc++）。`apple-clang` のフラグは `clang` と同じ形式で、`[build.clang]` の `flags` は `apple-clang` にも渡す（[manifest.md](manifest.md)）。
 

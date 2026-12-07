@@ -78,7 +78,7 @@ cuno のコマンドと、その共通オプション・コマンド別オプシ
 
 | オプション | 説明 |
 |---|---|
-| `--compiler <名前>` | 使用するコンパイラ（msvc / clang / clang-cl / gcc / safec）。値の説明は [manifest.md](manifest.md) の `compiler`。`safec` を指定するとエラー（終了コード 3。まだ対応していないため） |
+| `--compiler <名前>` | 使用するコンパイラ（msvc / clang / clang-cl / gcc / apple-clang / safec）。値の説明は [manifest.md](manifest.md) の `compiler`。`safec` を指定するとエラー（終了コード 3。まだ対応していないため） |
 | `--target <ビルド対象環境>` | クロスコンパイル。MVP では予約のみで、指定するとエラー（終了コード 3）（[toolchain.md](toolchain.md)） |
 | `--target-dir <パス>` | 出力先（[build.md](build.md)）。相対パスはカレントディレクトリ基準（環境変数 `CUNO_TARGET_DIR` も同じ） |
 | `-j, --jobs <数>` | 並列数。既定は CPU コア数 |
@@ -689,7 +689,7 @@ cuno が検出したコンパイラと、clang-format / clang-tidy を一覧に�
 
 プロジェクトの外でも実行できる。どのコンパイラが選ばれるかは、ビルド系コマンドと同じ選択の優先順位で決める（[toolchain.md](toolchain.md#選択)）。
 
-種類ごとに 1 行（`msvc`、`clang`、`clang-cl`、`gcc`、`clang-format`、`clang-tidy` の順）。その種類を選んだときに使われるもの（`[toolchain.paths]` に書いたものがあればそれ、なければ使える中で最新のもの）のバージョンと場所を出す。
+種類ごとに 1 行（`msvc`、`clang`、`clang-cl`、`gcc`、`apple-clang`、`clang-format`、`clang-tidy` の順）。その種類を選んだときに使われるもの（`[toolchain.paths]` に書いたものがあればそれ、なければ使える中で最新のもの）のバージョンと場所を出す。
 
 - 選ばれるコンパイラの行は、選択と同じ判定（cuno の最低バージョンと `[toolchain.version]`）で選んだものを出し、末尾に `(selected: <理由>)` を付ける。理由は `cuno doctor` の `Selected` の行と同じ（`CUNO_COMPILER`、設定ファイルのどれか、または `automatic selection`。このコマンドに `--compiler` はない）。
 - ほかの行の判定は `cuno doctor` の `Info` の行と同じで、`[toolchain.version]` は当てない。
