@@ -9,6 +9,8 @@ use support::here;
 
 use std::process::Command;
 
+// The tests that use them run where GCC is, not on macOS.
+#[cfg(not(target_os = "macos"))]
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
