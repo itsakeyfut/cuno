@@ -942,12 +942,26 @@ fn plan_dependency(
     }
     let tool = &request.toolchain;
     let name = &dependency.manifest.package.name;
-    let mut sources = sources::classify(
-        dependency.root(),
-        &dependency.manifest,
-        request.target_dir,
-        request.host,
-    )?;
+    // An installed library (`system = true`) has no sources of cuno's: its
+    // root is where it is installed, `/usr` on Linux, whose `src/` is not
+    // its body (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
+    let installed = dependency.from_index && dependency.recipe.is_none();
+    let mut sources = if installed {
+        sources::Sources {
+            bins: Vec::new(),
+            body: Vec::new(),
+            integration_tests: Vec::new(),
+            test_helpers: Vec::new(),
+            warnings: Vec::new(),
+        }
+    } else {
+        sources::classify(
+            dependency.root(),
+            &dependency.manifest,
+            request.target_dir,
+            request.host,
+        )?
+    };
     let own = ran.own(dependency);
     if let Some((rules, _)) = &own {
         sources

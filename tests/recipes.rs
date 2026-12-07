@@ -1623,8 +1623,9 @@ fn features_asked_by_many_packages_are_gathered_in_one_pass() {
 ///
 /// Mutation: imply `system` for a recipe without versions, skip the
 /// version check, read the version from somewhere else, record it as a
-/// recipe's, or leave the installation's headers out of the build; this
-/// test fails.
+/// recipe's, leave the installation's headers out of the build, or
+/// collect the installation's `src/` as the package's body; this test
+/// fails.
 #[test]
 fn an_installed_library_is_used_where_its_recipe_says() {
     let Some((compiler, _)) = COMPILERS
@@ -1658,6 +1659,10 @@ fn an_installed_library_is_used_where_its_recipe_says() {
             format!("#define FAKE_VALUE {value}\n"),
         )
         .unwrap();
+        // A `src/` beside them, as `/usr/src` holds kernel sources on a
+        // Linux system: an installation is no package of cuno's.
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/stray.c"), "int stray;\n").unwrap();
         root.display().to_string()
     };
     let first = install("1.2.3", 1);
