@@ -4,9 +4,15 @@
 //! selection, which `tests/toolchain_detection.rs` already holds to the
 //! independent reference; what is tested here is the command: what it
 //! chooses, what it prints, and how it exits.
-#![cfg(windows)]
+
+// The helpers and imports of the Windows tests go unused elsewhere; on
+// Windows, where every test here compiles, clippy still finds dead code.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 mod support;
+
+#[cfg(target_os = "linux")]
+use support::here;
 
 use std::path::Path;
 use std::process::Command;
@@ -161,6 +167,7 @@ fn llvm_tools_here() -> bool {
 /// Mutation: change any line's verb, order or text, leave out the probe, or
 /// exit non-zero with no problem; this test fails.
 #[test]
+#[cfg(windows)]
 fn each_compiler_is_diagnosed_outside_a_project() {
     for (name, compiler) in [
         ("msvc", Compiler::Msvc),
@@ -183,6 +190,7 @@ fn each_compiler_is_diagnosed_outside_a_project() {
 /// Mutation: ignore the project's layers, or name another source; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn inside_a_project_its_choice_is_diagnosed() {
     let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
     if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_some() {
@@ -210,6 +218,7 @@ fn inside_a_project_its_choice_is_diagnosed() {
 /// Mutation: fall back to automatic selection for `safec`, or exit 0; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn an_unsupported_compiler_is_a_problem() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -236,6 +245,7 @@ fn an_unsupported_compiler_is_a_problem() {
 /// Mutation: stop at the first problem, report the selection's
 /// `NoVisualStudio` as well, or exit 0; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_missing_visual_studio_is_reported_not_fatal() {
     let project = Project::new();
     let empty = project.path().join("empty");
@@ -304,6 +314,7 @@ fn a_missing_visual_studio_is_reported_not_fatal() {
 ///
 /// Mutation: stop at the configuration error; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_broken_configuration_is_reported_and_diagnosis_goes_on() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -338,6 +349,7 @@ fn before_check(healthy: &str) -> &str {
 /// Mutation: print the plain `automatic selection`, drop `CUNO_COMPILER`
 /// from the fallback, or take an empty one as a name; this test fails.
 #[test]
+#[cfg(windows)]
 fn an_unreadable_configuration_does_not_pass_for_its_choice() {
     let broken = "error: key with no value, expected `=` in .cuno\\config.toml\n --> .cuno\\config.toml:1:4\n";
     let project = || {
@@ -381,6 +393,7 @@ fn an_unreadable_configuration_does_not_pass_for_its_choice() {
 ///
 /// Mutation: drop the warnings, or count them as problems; this test fails.
 #[test]
+#[cfg(windows)]
 fn configuration_warnings_come_first() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -406,6 +419,7 @@ fn configuration_warnings_come_first() {
 /// MSVC path, or print `Info clang not found` after the configured path
 /// failed; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_toolchain_settings_constrain_the_selection() {
     if !llvm_tools_here() || require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -476,6 +490,7 @@ fn the_toolchain_settings_constrain_the_selection() {
 /// Mutation: check another standard than the project's, or drop the check;
 /// this test fails on a cl older than 19.52 (as on CI).
 #[test]
+#[cfg(windows)]
 fn a_standard_the_compiler_lacks_is_a_problem() {
     use cuno_core::CunoError;
     use cuno_toolchain::flags::{Standard, check_standard};
@@ -506,6 +521,7 @@ fn a_standard_the_compiler_lacks_is_a_problem() {
 ///
 /// Mutation: make either check in C projects too; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_c_project_is_not_checked_against_the_standard_library() {
     if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -528,6 +544,7 @@ fn a_c_project_is_not_checked_against_the_standard_library() {
 /// probe's failure as passing, for the compiler or for clang-tidy; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn the_check_uses_the_builds_dev_flags_and_reports_its_failure() {
     if require(Compiler::ClangCl, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -580,6 +597,7 @@ fn the_check_uses_the_builds_dev_flags_and_reports_its_failure() {
 /// Mutation: create the directory with its parents, report it with the
 /// probe's help, or name the wrong check; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_missing_temporary_directory_is_reported_not_created() {
     if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -626,6 +644,7 @@ const STL1000: &str =
 /// Mutation: skip clang-tidy's check, run it only for Clang, give it no
 /// `src`, or report it as the compiler; this test fails.
 #[test]
+#[cfg(windows)]
 fn clang_tidy_is_checked_against_the_standard_library() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -658,6 +677,7 @@ fn clang_tidy_is_checked_against_the_standard_library() {
 /// Mutation: make a missing clang-format or clang-tidy information, or a
 /// missing unselected compiler a problem; this test fails.
 #[test]
+#[cfg(windows)]
 fn missing_llvm_tools_are_problems_and_missing_compilers_are_not() {
     let project = Project::new();
     let empty = project.home().join("empty");
@@ -724,6 +744,7 @@ fn configured(project: &Project, tools: &[(&str, &str)]) -> String {
 /// clang-tidy's for clang-format), or let a newer copy found win over the
 /// configured one; this test fails.
 #[test]
+#[cfg(windows)]
 fn each_tool_line_names_its_own_configured_copy() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -774,6 +795,7 @@ fn each_tool_line_names_its_own_configured_copy() {
 /// Mutation: fall back to another copy when the configured one did not
 /// run; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_configured_tool_that_does_not_run_is_a_problem() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -809,6 +831,7 @@ fn a_configured_tool_that_does_not_run_is_a_problem() {
 ///
 /// Mutation: probe every project as one fixed standard; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_checks_use_the_projects_standard() {
     if !llvm_tools_here() || require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -843,6 +866,7 @@ fn the_checks_use_the_projects_standard() {
 /// Mutation: let the installed clang win over the configured one, or fall
 /// back to it when the configured one does not run; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_configured_compiler_is_the_one_diagnosed() {
     if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -889,6 +913,7 @@ fn a_configured_compiler_is_the_one_diagnosed() {
 /// Mutation: list it as `Info clang not found`, or leave it out; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn an_unusable_configured_compiler_is_a_problem_even_unselected() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -920,6 +945,7 @@ fn an_unusable_configured_compiler_is_a_problem_even_unselected() {
 /// Mutation: judge the `Info` lines without cuno's minimum, or give the
 /// compiler asked for an `Info` line too; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_configured_clang_below_the_minimum_is_one_problem_either_way() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1004,6 +1030,7 @@ fn without_llvm(empty: &Path, extra: Option<&Path>) -> Command {
 /// Mutation: list it as `not found`, or count it as a problem; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn a_found_but_unusable_compiler_is_listed_with_its_reason() {
     let project = Project::new();
     let empty = project.home().join("empty");
@@ -1063,6 +1090,7 @@ int main(void) { puts(\"clang version 16.0.6\");          puts(\"Target: x86_64-
 /// Studio, list a missing Visual Studio as `not usable`, or print an MSVC
 /// `Info` line after its configured path was reported; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_configured_clang_is_reported_when_visual_studio_stops_selection() {
     let fake_clang = "clang version 16.0.6\nTarget: x86_64-pc-windows-msvc";
     let below = |fake: &Path| {
@@ -1138,6 +1166,7 @@ fn a_configured_clang_is_reported_when_visual_studio_stops_selection() {
 /// Mutation: apply `[toolchain.version]` to the `Info` lines; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn the_info_lines_ignore_toolchain_version() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1158,6 +1187,7 @@ fn the_info_lines_ignore_toolchain_version() {
 /// Mutation: check only clang there, not every LLVM compiler; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn a_configured_clang_cl_is_reported_when_visual_studio_stops_selection() {
     let project = Project::new().file("Cuno.toml", &manifest(""));
     let config = configured(&project, &[("clang-cl", "")]);
@@ -1190,6 +1220,7 @@ fn a_configured_clang_cl_is_reported_when_visual_studio_stops_selection() {
 /// Mutation: build the probe's flags from another compiler's table; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn the_check_takes_the_selected_compilers_own_flags() {
     let header = "#ifdef OWN_FLAGS\n#error own flags reached the probe\n#endif\n\
                   #ifdef OTHER_FLAGS\n#error another compiler's flags reached the probe\n#endif\n";
@@ -1239,6 +1270,7 @@ fn the_check_takes_the_selected_compilers_own_flags() {
 /// Mutation: build doctor's check for another host or OS than the one it
 /// runs on; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_check_takes_the_hosts_platform_layer() {
     if require(Compiler::ClangCl, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1285,6 +1317,7 @@ fn the_check_takes_the_hosts_platform_layer() {
 /// Mutation: probe, or run clang-tidy's check, in the directory doctor was
 /// started in or in the scratch directory; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_probe_runs_in_the_project_root() {
     if require(Compiler::ClangCl, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1325,6 +1358,7 @@ fn the_probe_runs_in_the_project_root() {
 /// Mutation: give clang-tidy the cl command without the clang-cl reading,
 /// or keep `/GL` in it; this test fails.
 #[test]
+#[cfg(windows)]
 fn clang_tidy_reads_an_msvc_projects_flags_as_clang_cl() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1353,6 +1387,7 @@ fn clang_tidy_reads_an_msvc_projects_flags_as_clang_cl() {
 /// Mutation: print the findings under `-q`, or drop warnings or problems
 /// under it; this test fails.
 #[test]
+#[cfg(windows)]
 fn quiet_shows_only_warnings_and_problems() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1411,6 +1446,7 @@ fn recording_tidy(version: &str) -> String {
 /// compile_commands.json writes, or run clang-tidy without the resolved
 /// environment; this test fails.
 #[test]
+#[cfg(windows)]
 fn clang_tidy_is_checked_on_compile_commands_json_s_command() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1483,6 +1519,7 @@ fn clang_tidy_is_checked_on_compile_commands_json_s_command() {
 /// Mutation: skip preparing the environment when the compiler has no MSVC
 /// toolset; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_gcc_the_build_refuses_is_a_problem() {
     let gcc = "@echo off\r\n\
                if \"%~1\"==\"-dumpfullversion\" (echo 15.2.0& exit /b 0)\r\n\
@@ -1517,6 +1554,7 @@ fn a_gcc_the_build_refuses_is_a_problem() {
 ///
 /// Mutation: leave GCC's detection error unreported; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_configured_gcc_with_no_file_is_a_problem_whatever_is_diagnosed() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -1533,4 +1571,99 @@ fn a_configured_gcc_with_no_file_is_a_problem_whatever_is_diagnosed() {
         run.stderr
     );
     assert_eq!(run.code, Some(1), "{}", run.stderr);
+}
+
+/// `cuno doctor` on Linux selects GCC with nothing named and names Clang
+/// as the other compiler, and with `--compiler clang` the reverse, each
+/// with its version and nothing of Windows: no Visual Studio, Windows SDK
+/// or standard library lines, and no msvc or clang-cl. clang-format and
+/// clang-tidy, which this machine may not have, are left out of what is
+/// compared.
+///
+/// Mutation: give msvc or clang-cl an `Info` line on Linux, or report a
+/// Windows SDK or an MSVC toolset there; this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn doctor_names_gcc_and_clang_and_nothing_of_windows() {
+    let Some(here) = here::here() else { return };
+    for (args, selected, path, other) in [
+        (
+            &["doctor"][..],
+            format!("gcc {} (automatic selection)", here.gcc_version),
+            here.gcc.display().to_string(),
+            format!("clang {}", here.clang_version),
+        ),
+        (
+            &["doctor", "--compiler", "clang"][..],
+            format!("clang {} (--compiler)", here.clang_version),
+            here.clang.display().to_string(),
+            format!("gcc {}", here.gcc_version),
+        ),
+    ] {
+        let run = here::cuno(&here::package(""), &here, args);
+        let shown: Vec<&str> = run
+            .stderr
+            .lines()
+            .filter(|l| !l.contains("clang-format") && !l.contains("clang-tidy"))
+            .filter(|l| !l.starts_with("    Finished "))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                format!("    Selected {selected}"),
+                format!("             {path}"),
+                format!("        Info {other} (not selected)"),
+            ],
+            "{args:?}:\n{}",
+            run.stderr
+        );
+        assert!(
+            run.stderr
+                .lines()
+                .last()
+                .unwrap()
+                .starts_with("    Finished "),
+            "{}",
+            run.stderr
+        );
+    }
+}
+
+/// `cuno doctor --compiler msvc` on Linux reports msvc as a problem with
+/// its help (exit code 1, as for every problem doctor finds), and has
+/// `Info` lines for gcc and clang only. clang-format and clang-tidy, which
+/// this machine may not have, are left out of what is compared.
+///
+/// Mutation: give msvc or clang-cl an `Info` line on Linux (drop the
+/// `builds_for` filter in `doctor`); this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn doctor_reports_msvc_as_not_available() {
+    let Some(here) = here::here() else { return };
+    let run = here::cuno(&here::package(""), &here, &["doctor", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let mut skip_help = false;
+    let shown: Vec<&str> = run
+        .stderr
+        .lines()
+        .filter(|l| {
+            // A missing clang-format or clang-tidy is an error and a help.
+            let tool = l.contains("clang-format") || l.contains("clang-tidy");
+            let keep = !tool && !(skip_help && l.starts_with("help: "));
+            skip_help = tool && l.starts_with("error: ");
+            keep
+        })
+        .filter(|l| !l.starts_with("    Finished "))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "error: `msvc` is not available on Linux".to_owned(),
+            "help: use gcc or clang".to_owned(),
+            format!("        Info clang {} (not selected)", here.clang_version),
+            format!("        Info gcc {} (not selected)", here.gcc_version),
+        ],
+        "{}",
+        run.stderr
+    );
 }

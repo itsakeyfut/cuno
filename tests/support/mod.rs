@@ -20,6 +20,8 @@
 
 pub mod archive;
 pub mod compilers;
+#[cfg(target_os = "linux")]
+pub mod here;
 pub mod pe;
 
 use std::ffi::{OsStr, OsString};
