@@ -218,6 +218,10 @@ Linux の `clang` は GCC と同じ形式（`lib<名前>.a`）を作り、clang 
 
 - 理由: binutils の `ar` は、LTO のオブジェクトの索引を、システムの `/usr/lib/bfd-plugins` にある LLVM のプラグインで作る。そのプラグインが選んだ Clang より古い版のものだと、索引からシンボルが落ち、リンクが `undefined reference` で失敗する（Ubuntu 24.04 で、Clang 22 の LTO のオブジェクトを Clang 18 のプラグインの `ar` で束ねて確認）。`llvm-ar` はその Clang 自身の LLVM で読む。Linux の LLVM は `llvm-ar` を版の付いた名前（`llvm-ar-18`）でしか入れないことがあり、`/usr/lib/llvm-22/bin` には `ar` がないため、名前を clang から作り、なければ `ar` に戻る。
 
+macOS では、`static` は `lib<名前>.a` を `rcs <ファイル>` で作る。Apple Clang では clang と同じディレクトリの `ar`、LLVM の Clang では Linux と同じ順（clang と同じディレクトリの `llvm-ar`、なければ同じディレクトリの `ar`、それもなければ `PATH` の `ar`。macOS では版付きの名前を探さないので、名前は `llvm-ar` のまま）。`shared` は `lib<名前>.dylib` で、`-shared`、`-o <dylib>`、`-Wl,-install_name,@rpath/lib<名前>.dylib`、`-Wl,-rpath,@loader_path` でリンクする（下の「リンク」の `subsystem` の行の位置）。`<NAME>_API` は Linux と同じ。
+
+- 理由: install name を `@rpath/` にすると、依存する側は自分の rpath でライブラリを探す。ライブラリを作るときに、使う側の場所を決めずに済む（テストの実行ファイルのように、置き場所の違う使う側からも読める）。
+
 `shared` のリンクには、実行ファイルのリンクと同じ設定（`links`・`lib-dirs`・`debug-info`・`lto` など）を使う。`subsystem` と、下の「リンク」の import ライブラリの行は使わない。
 
 ライブラリを作る手順も、ほかの手順と同じく記録し、入力のオブジェクトとコマンドラインが変わらなければ作り直さない（[差分ビルド・並列ビルド](#差分ビルド並列ビルド)）。作り直すときは、前の `static` のファイルと、`shared` の import ライブラリを消してから作る。`shared` は、DLL と import ライブラリのどちらかがなければ作り直す。
@@ -234,7 +238,7 @@ link.exe は DLL をリンクするたびに、import ライブラリと `.exp` 
 
 - 理由: cuno の作業の記録で、利用者のコードのことではないため。
 
-ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う（Linux の clang の `llvm-ar` がない場合だけ上の順に探す）。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
+ツールは、選ばれたコンパイラのドライバと同じディレクトリのものを使う（Linux と macOS の LLVM の clang で `llvm-ar` がない場合だけ上の順に探す）。ない場合は、その手順が失敗し、動かせなかったプログラムを示す（ほかの手順と同じ）。
 
 `lto = true` でも、同じツールと引数で作る（MSVC・clang-cl・clang・GCC で、LTO のオブジェクトからライブラリを作り、それをリンクした実行ファイルが動くことを確認した）。
 
@@ -282,6 +286,21 @@ Linux では、Windows だけの行（`subsystem`、import ライブラリ、`-f
 代わりに、実行ファイルには `-Wl,-rpath,$ORIGIN`、テストの実行ファイルには `-Wl,-rpath,$ORIGIN/../../..` を、`subsystem` の行の位置に 1 つの引数として付ける（シェルを通さないので、`$ORIGIN` はそのまま `ld` に届く）。どちらも、そのプロファイルのディレクトリ（`shared` の `.so` を置く場所。[出力](#出力)）を指す。
 
 - 理由: テストの実行ファイルは `test/<パッケージ名>/bin/` にあり、`.so` の隣にない。`$ORIGIN` からの相対パスで同じディレクトリを指せば、`cuno test` は環境変数を足さずにテストを起動でき、cuno の外で起動しても同じ `.so` を読む。
+
+macOS では、Linux と同じく Windows だけの行の引数を付けない。リンカはドライバの既定（Apple の `ld`）で、`-fuse-ld` は指定しない。実行ファイルには `-Wl,-rpath,@executable_path`、テストの実行ファイルには `-Wl,-rpath,@executable_path/../../..` を、`subsystem` の行の位置に 1 つの引数として付ける。Linux の `$ORIGIN` と同じく、そのプロファイルのディレクトリを指す。
+
+macOS で `runtime = "static"` はエラー（終了コード 3）。C ランタイムも C++ の標準ライブラリ（libc++）も OS の共有ライブラリで、取り込む手段がない。OS ごとに分けるなら `[platform.<OS>.build]` に書く。
+
+```text
+error: `runtime = "static"` is not available on macOS
+help: set runtime = "dynamic" for macOS, in [platform.macos.build] to keep "static" elsewhere
+```
+
+- 理由: 書いたとおりにできない設定を、黙って共有のリンクに変えない。
+
+macOS の Clang の LTO では、`<n>` を `-Wl,-mllvm,-O<n>` として渡す。
+
+- 理由: macOS のドライバは `-O<n>` をそのまま Apple の `ld` に渡すが、`ld` はそれを LTO（libLTO）に伝えず、リンク時の最適化は `2` になる。`-mllvm` の引数は `ld` が libLTO に渡す。
 
 Linux の Clang の LTO では、`<n>` を `-O<n>` としてリンクのドライバに渡す。ドライバはそれを LTO のプラグインに渡し（`-plugin-opt=O<n>`）、リンク時の最適化の段階にする。指定しないと `2` で最適化する。lld ではなくシステムの `ld` と、Clang の LTO のプラグイン（`LLVMgold.so`）でリンクする（Ubuntu 24.04 の Clang 18 で確認）。
 

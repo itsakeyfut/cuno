@@ -1299,7 +1299,8 @@ mod tests {
     /// signal from the note, or say "ended with" for it; this test fails.
     #[test]
     fn a_test_killed_by_a_signal_fails_naming_it() {
-        let abort = if cfg!(target_os = "linux") {
+        // Named on Linux and macOS, each by its own numbers.
+        let abort = if cfg!(any(target_os = "linux", target_os = "macos")) {
             "killed by signal 6, SIGABRT"
         } else {
             "killed by signal 6"
@@ -1342,7 +1343,7 @@ mod tests {
         };
         assert_eq!(
             format!("app {} listing its tests", ended_with(&out)),
-            if cfg!(target_os = "linux") {
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
                 "app was killed by signal 11, SIGSEGV listing its tests"
             } else {
                 "app was killed by signal 11 listing its tests"

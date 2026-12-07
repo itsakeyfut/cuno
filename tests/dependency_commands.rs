@@ -11,11 +11,13 @@ use support::archive;
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
-/// The compiler the tests that build use: MSVC on Windows, GCC elsewhere.
+/// The compiler the tests that build use: MSVC on Windows, GCC on Linux and Apple Clang on macOS.
 #[cfg(windows)]
 const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
+#[cfg(target_os = "macos")]
+const COMPILER: (&str, Compiler) = ("apple-clang", Compiler::AppleClang);
 
 /// Runs `git` with `args` in `dir`, as a fixed author, and returns what it
 /// printed.

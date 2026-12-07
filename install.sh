@@ -5,9 +5,9 @@
 #
 # It puts cuno in <cuno home>/bin, writes <cuno home>/env, which puts that
 # directory on PATH, and has ~/.profile, ~/.bashrc and ~/.zshenv read it.
-# See docs/en/specs/distribution.md, "The shell one-liner (Linux)". Runs on
-# any POSIX sh with the POSIX utilities, and needs besides them curl, tar
-# (with gzip for -z), mktemp, and sha256sum or shasum.
+# See docs/en/specs/distribution.md, "The shell one-liner (Linux and
+# macOS)". Runs on any POSIX sh with the POSIX utilities, and needs besides
+# them curl, tar (with gzip for -z), mktemp, and sha256sum or shasum.
 #
 # Options, for a saved copy or `curl ... | sh -s -- <options>`:
 #   --version <x.y.z>   The version to install, x.y.z or a release candidate
@@ -169,6 +169,13 @@ latest_version() {
 # Downloads the release's tar.gz and checksum into $tmp, checks them, and
 # unpacks cuno to $tmp/unpacked/cuno.
 fetch_cuno() {
+    # The one archive released for a shell so far is x86_64 Linux's; on
+    # anything else installing it would place a cuno that cannot run.
+    # macOS's comes with its release.
+    system="$(uname -s)"
+    machine="$(uname -m)"
+    [ "$system" = Linux ] && [ "$machine" = x86_64 ] ||
+        err "cuno is released for x86_64 Linux here, not $system $machine"
     tarball="cuno-$version-x86_64-unknown-linux-musl.tar.gz"
     base="$releases/download/v$version"
     fetch "$base/$tarball" -fsSL -o "$tmp/$tarball"

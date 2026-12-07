@@ -78,7 +78,7 @@ A configuration file that cannot be read, or has an error, is an error (exit cod
 
 | Option | Description |
 |---|---|
-| `--compiler <name>` | Compiler to use (msvc / clang / clang-cl / gcc / safec). See `compiler` in [manifest.md](manifest.md) for the values. Specifying `safec` is an error (exit code 3, since it is not supported yet) |
+| `--compiler <name>` | Compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec). See `compiler` in [manifest.md](manifest.md) for the values. Specifying `safec` is an error (exit code 3, since it is not supported yet) |
 | `--target <target>` | Cross-compilation. Reserved only in the MVP; specifying it is an error (exit code 3) ([toolchain.md](toolchain.md)) |
 | `--target-dir <path>` | Output directory ([build.md](build.md)). Relative paths are resolved against the current directory (the same applies to the `CUNO_TARGET_DIR` environment variable) |
 | `-j, --jobs <n>` | Number of parallel jobs. Defaults to the number of CPU cores |
@@ -397,7 +397,7 @@ The path is the one in the `Running` line. The DLL rows are failures before the 
 - Reason: codes not in the table get no name because they cannot be told apart from an ordinary exit (`abort()` in an MSVC Debug build ends with `3`, the same as `exit(3)`).
 - Reason: `0xC000013A`, from stopping with `Ctrl+C`, is not in the table, because the user knows they stopped it.
 
-On Linux, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and the following line goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown.
+On Linux and macOS, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and the following line goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown. The numbers are that system's (`SIGBUS` is 7 on Linux and 10 on macOS).
 
 ```text
 error: `target/debug/app` was killed by signal 11 (SIGSEGV)
@@ -689,7 +689,7 @@ Lists the compilers cuno detects, and clang-format and clang-tidy.
 
 It can run outside a project. Which compiler is selected follows the same selection precedence as the build commands ([toolchain.md](toolchain.md#selection)).
 
-One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use (the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one).
+One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `apple-clang`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use (the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one).
 
 - The line of the compiler that is selected shows the copy chosen by the same judgement selection makes (cuno's minimum and `[toolchain.version]`). It ends with `(selected: <reason>)`. The reason is the one on `cuno doctor`'s `Selected` line (`CUNO_COMPILER`, one of the configuration files, or `automatic selection`; this command takes no `--compiler`).
 - The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]`.
@@ -770,7 +770,7 @@ By how cuno was installed ([distribution.md](distribution.md#self-update)):
   help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
   ```
 
-  On Linux, `help:` gives the shell one-liner ([distribution.md](distribution.md#the-shell-one-liner-linux)).
+  On Linux and macOS, `help:` gives the shell one-liner ([distribution.md](distribution.md#the-shell-one-liner-linux-and-macos)).
 
   ```text
   help: install cuno with: curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh

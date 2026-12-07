@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{Lang, LibKind, OptLevel, Profile, RecipeBuild, ResolvedPackage};
-use cuno_toolchain::flags::{Mode, ToolContext};
+use cuno_toolchain::flags::{Mode, Runtime, ToolContext};
 use cuno_toolchain::flags::{cmake_compiler, shared_library_files, static_library_file};
 use cuno_toolchain::prepare::Prepared;
 use cuno_toolchain::select::Selected;
@@ -354,6 +354,21 @@ fn compile_commands(
         if !rules.steps.is_empty() {
             include_generated(&mut settings.include_dirs, &rules.gen_dir);
         }
+        // The build is given the SDK in its environment; an editor or a
+        // tool reading this file has none, so the command names it
+        // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+        match target.os() {
+            TargetOs::Macos => {
+                if let Some(sdk) = tool.env.get("SDKROOT") {
+                    settings.build.flags.push("-isysroot".to_owned());
+                    settings
+                        .build
+                        .flags
+                        .push(sdk.to_string_lossy().into_owned());
+                }
+            }
+            TargetOs::Windows | TargetOs::Linux => {}
+        }
         settings
     };
     // Never linked; the plan takes link settings all the same.
@@ -643,6 +658,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Test => Some(linking(&[][..])),
     };
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
+    static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or
     // two test executables of one name cost nothing.
     let (mode, exe) = match goal {
@@ -1235,6 +1251,16 @@ fn hold_recipe_homes(
     Ok(held)
 }
 
+/// `runtime` refused for `target` where it cannot be had: `static` on
+/// macOS, whose C runtime and libc++ are the system's shared libraries
+/// (`docs/en/specs/build.md`, "Linking").
+fn static_runtime_available(target: Target, runtime: Runtime) -> Result<(), BuildError> {
+    match (target.os(), runtime) {
+        (TargetOs::Macos, Runtime::Static) => Err(BuildError::StaticRuntimeOnMacos),
+        (TargetOs::Macos, Runtime::Dynamic) | (TargetOs::Windows | TargetOs::Linux, _) => Ok(()),
+    }
+}
+
 /// The longest a recipe's build directory may be: CMake fails at an
 /// object path over 250 characters, and this leaves 100 for the library's
 /// own paths under it.
@@ -1490,6 +1516,8 @@ fn place_recipe_shared_libraries(
                 .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
         }),
         TargetOs::Linux => ("lib", |name| name.ends_with(".so") || name.contains(".so.")),
+        // A recipe's `.dylib` (recipes on macOS are #669's).
+        TargetOs::Macos => ("lib", |name| name.ends_with(".dylib")),
     };
     for dependency in package.dependencies_in_build_order() {
         let Some(recipe) = &dependency.recipe else {
@@ -2959,6 +2987,43 @@ defines = [\"X=1\"]
         );
     }
 
+    /// On macOS each command in compile_commands.json names the SDK the
+    /// build is given in `SDKROOT`, which a tool reading the file does not
+    /// have; elsewhere none is named (`toolchain.md`, "macOS (M8)").
+    ///
+    /// Mutation: leave `-isysroot` out on macOS, or write it for another
+    /// target; this test fails.
+    #[test]
+    fn compile_commands_name_the_sdk_on_macos() {
+        let (root, manifest) = package_with("", &[]);
+        let env = Env::from_pairs([("SDKROOT".into(), "/sdk".into())], NameCase::Sensitive);
+        let version = Version::find_in("22.1.8").unwrap();
+        let tool = Toolchain {
+            selected: clang(version),
+            env: &env,
+            include: Vec::new(),
+            identity: vec![OsString::from("22.1.8")],
+        };
+        for (host, names) in [(HostOs::Macos, true), (HostOs::Linux, false)] {
+            write_compile_commands(
+                &ResolvedPackage::new(root.path(), manifest.clone()),
+                &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
+                host,
+                Target::native(host).unwrap(),
+                &tool,
+                Path::new(BUNDLED),
+            )
+            .unwrap()
+            .unwrap();
+            let written = std::fs::read_to_string(root.path().join(compdb::FILE)).unwrap();
+            assert_eq!(
+                written.contains(r#""-isysroot""#) && written.contains(r#""/sdk""#),
+                names,
+                "{host:?}: {written}"
+            );
+        }
+    }
+
     /// The sources `write_compile_commands` returns are exactly those the
     /// file it wrote has entries for: entry files, the body, the tests in
     /// `tests/` and their helpers, so lint analyses no fewer and no more.
@@ -3372,6 +3437,32 @@ defines = [\"X=1\"]
         ];
         for (what, changed) in changes {
             assert_ne!(changed, home, "{what} is not in the key");
+        }
+    }
+
+    /// `runtime = "static"` is refused on macOS, in the spec's words
+    /// (`build.md`, "Linking"), and taken on Windows and Linux.
+    ///
+    /// Mutation: let it through on macOS, or refuse it elsewhere; this
+    /// test fails.
+    #[test]
+    fn a_static_runtime_is_refused_on_macos_only() {
+        use cuno_core::CunoError;
+        let target = |host| Target::native(host).unwrap();
+        let refused = static_runtime_available(target(HostOs::Macos), Runtime::Static).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`runtime = \"static\"` is not available on macOS"
+        );
+        assert_eq!(
+            refused.help().as_deref(),
+            Some(
+                "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
+            )
+        );
+        assert!(static_runtime_available(target(HostOs::Macos), Runtime::Dynamic).is_ok());
+        for host in [HostOs::Windows, HostOs::Linux] {
+            assert!(static_runtime_available(target(host), Runtime::Static).is_ok());
         }
     }
 }

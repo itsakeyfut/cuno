@@ -77,9 +77,10 @@ pub enum Linked<'a> {
 pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<String> {
     match target.os() {
         TargetOs::Windows => match kind {
-            CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang => {
-                vec![format!("{lib}.lib")]
-            }
+            CompilerKind::Msvc
+            | CompilerKind::ClangCl
+            | CompilerKind::Clang
+            | CompilerKind::AppleClang => vec![format!("{lib}.lib")],
             CompilerKind::Gcc => vec![
                 format!("lib{lib}.dll.a"),
                 format!("{lib}.dll.a"),
@@ -91,6 +92,8 @@ pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<Strin
             ],
         },
         TargetOs::Linux => vec![format!("lib{lib}.so"), format!("lib{lib}.a")],
+        // Apple's `ld` takes the `.dylib` before the `.a` in each directory.
+        TargetOs::Macos => vec![format!("lib{lib}.dylib"), format!("lib{lib}.a")],
     }
 }
 
@@ -109,7 +112,7 @@ pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<Strin
 fn gcc_runtime_args(target: Target, cxx: bool, version: Version) -> Vec<&'static str> {
     match target.os() {
         TargetOs::Windows => {}
-        TargetOs::Linux => return Vec::new(),
+        TargetOs::Linux | TargetOs::Macos => return Vec::new(),
     }
     let mut args = vec!["-static-libgcc"];
     if cxx {
@@ -143,10 +146,16 @@ fn linux_runtime_args(runtime: Runtime, cxx: bool) -> Vec<&'static str> {
 /// shared libraries it loads are: `$ORIGIN`, its own directory, followed
 /// by `relative` when that is not empty.
 fn rpath(relative: &str) -> String {
+    rpath_from("$ORIGIN", relative)
+}
+
+/// The argument recording, from `origin` (Linux's `$ORIGIN`, macOS's
+/// `@executable_path` or `@loader_path`), where the shared libraries are.
+fn rpath_from(origin: &str, relative: &str) -> String {
     if relative.is_empty() {
-        "-Wl,-rpath,$ORIGIN".to_owned()
+        format!("-Wl,-rpath,{origin}")
     } else {
-        format!("-Wl,-rpath,$ORIGIN/{relative}")
+        format!("-Wl,-rpath,{origin}/{relative}")
     }
 }
 
@@ -179,10 +188,14 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         CompilerKind::Msvc | CompilerKind::ClangCl if shared.is_some() => {
             push(&mut args, &["/LD"]);
         }
-        CompilerKind::Clang | CompilerKind::Gcc if shared.is_some() => {
+        CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc if shared.is_some() => {
             push(&mut args, &["-shared"]);
         }
-        CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::Gcc => {}
+        CompilerKind::Msvc
+        | CompilerKind::ClangCl
+        | CompilerKind::Clang
+        | CompilerKind::AppleClang
+        | CompilerKind::Gcc => {}
     }
     match input.kind {
         CompilerKind::Msvc => push(&mut args, &["/nologo"]),
@@ -192,16 +205,17 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 push(&mut args, &["-flto"]);
             }
         }
-        CompilerKind::Clang => {
+        CompilerKind::Clang | CompilerKind::AppleClang => {
             // `-fms-runtime-lib` is left out: the objects already say which C
             // runtime they use, and the linker follows them.
             // On Linux, no target: the driver's default is the one cuno
             // builds for (toolchain.md, "Linux (M8)"); and no lld, which the
             // system need not have, its own `ld` linking as well.
             args.extend(target_switch(input.target, input.kind).map(OsString::from));
+            // On macOS the driver's own, Apple's `ld` (build.md, "Linking").
             match format {
                 BinaryFormat::Coff => push(&mut args, &["-fuse-ld=lld"]),
-                BinaryFormat::Elf => {}
+                BinaryFormat::Elf | BinaryFormat::MachO => {}
             }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
@@ -211,8 +225,12 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 // The driver hands the level to its LTO plugin
                 // (`-plugin-opt=O<n>`), which otherwise optimises at 2;
                 // lld for COFF is told it after the objects.
+                // Apple's `ld` takes `-O<n>` but does not pass it on to
+                // libLTO, which does take `-mllvm` arguments (build.md,
+                // "Linking").
                 match format {
                     BinaryFormat::Elf => args.push(format!("-O{lto_level}").into()),
+                    BinaryFormat::MachO => args.push(format!("-Wl,-mllvm,-O{lto_level}").into()),
                     BinaryFormat::Coff => {}
                 }
             }
@@ -235,7 +253,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
     match input.kind {
         // The GNU-style drivers: clang linking with lld for the MSVC ABI,
         // and MinGW's GCC with its own ld.
-        CompilerKind::Clang | CompilerKind::Gcc => {
+        CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc => {
             args.extend(["-o".into(), exe.into()]);
             for lib in &build.links {
                 args.push(format!("-l{lib}").into());
@@ -259,6 +277,17 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                     let name = exe.file_name().unwrap_or_default().to_string_lossy();
                     args.push(format!("-Wl,-soname,{name}").into());
                     args.push(rpath("").into());
+                }
+                // macOS: a library is found through the user's rpath, and
+                // finds what it loads beside itself (build.md, "Building a
+                // library" and "Linking").
+                (Linked::Executable { libraries_at, .. }, _, BinaryFormat::MachO) => {
+                    args.push(rpath_from("@executable_path", libraries_at).into());
+                }
+                (Linked::Shared { .. }, _, BinaryFormat::MachO) => {
+                    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+                    args.push(format!("-Wl,-install_name,@rpath/{name}").into());
+                    args.push(rpath_from("@loader_path", "").into());
                 }
                 (
                     Linked::Executable {
@@ -306,11 +335,13 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                     }
                 }
             }
+            // On macOS `runtime = "static"` is refused before linking, and
+            // `dynamic` is the driver's default.
             match format {
                 BinaryFormat::Elf => {
                     push(&mut args, &linux_runtime_args(build.runtime, input.cxx));
                 }
-                BinaryFormat::Coff => {}
+                BinaryFormat::Coff | BinaryFormat::MachO => {}
             }
             if gcc {
                 push(
@@ -322,7 +353,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                     BinaryFormat::Coff => {
                         args.push(format!("-Wl,/opt:lldlto={lto_level}").into());
                     }
-                    BinaryFormat::Elf => {}
+                    BinaryFormat::Elf | BinaryFormat::MachO => {}
                 }
             }
             // `-Xlinker`, not `-Wl,`, which would split a flag at its commas.
@@ -428,9 +459,10 @@ mod tests {
     fn a_library_is_the_files_its_linker_tries() {
         for kind in CompilerKind::ALL {
             let want: Vec<&str> = match kind {
-                CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang => {
-                    vec!["foo.lib"]
-                }
+                CompilerKind::Msvc
+                | CompilerKind::ClangCl
+                | CompilerKind::Clang
+                | CompilerKind::AppleClang => vec!["foo.lib"],
                 CompilerKind::Gcc => vec![
                     "libfoo.dll.a",
                     "foo.dll.a",
@@ -1197,6 +1229,96 @@ mod tests {
             line(CompilerKind::Gcc, shared),
             with(&[&["-shared"][..], &gcc].concat(), &so)
         );
+    }
+
+    /// The whole macOS link line of Apple Clang and Clang, for an
+    /// executable, a test executable and a shared library, every setting
+    /// on: the system's linker (no `-fuse-ld`), no subsystem, import
+    /// library or `-soname`; the executable records `@executable_path`,
+    /// the test executable the profile directory from it, and the library
+    /// an `@rpath` install name and `@loader_path`; LTO's level goes to
+    /// libLTO through `-mllvm` (`docs/en/specs/build.md`, "Building a
+    /// library" and "Linking").
+    ///
+    /// Mutation: give Mach-O ELF's answers (`$ORIGIN`, `-soname`, a bare
+    /// `-O<n>` for LTO), drop the install name or an rpath, or link with
+    /// lld; this test fails.
+    #[test]
+    fn a_macos_link_line_records_rpaths_and_an_install_name() {
+        let macos = Target::native(crate::HostOs::Macos).unwrap();
+        let full_build = BuildSettings {
+            links: vec!["m".into()],
+            lib_dirs: vec!["libs".into()],
+            link_flags: vec!["-dead_strip".into()],
+            ..build()
+        };
+        let full_profile = ProfileSettings {
+            opt_level: OptLevel::O3,
+            debug_info: true,
+            lto: true,
+            ..profile()
+        };
+        let exe = |libraries_at| Linked::Executable {
+            subsystem: Subsystem::Windows,
+            of_shared: true,
+            libraries_at,
+        };
+        let shared = Linked::Shared {
+            import: None,
+            pdb: None,
+        };
+        for kind in [CompilerKind::AppleClang, CompilerKind::Clang] {
+            let line = |output, out: &str| {
+                let input = LinkInput {
+                    kind,
+                    target: macos,
+                    version: Version {
+                        major: 16,
+                        minor: 0,
+                        patch: 0,
+                    },
+                    build: &full_build,
+                    profile: &full_profile,
+                    output,
+                    cxx: true,
+                };
+                link_args(&input, &[PathBuf::from("a.o")], Path::new(out))
+                    .into_iter()
+                    .map(|a| a.into_string().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let with = |head: &[&str], out: &str, last: &[&str]| -> Vec<String> {
+                head.iter()
+                    .chain(&["a.o", "-o", out, "-lm", "-Llibs"])
+                    .chain(last)
+                    .chain(&["-Xlinker", "-dead_strip"])
+                    .map(|a| a.to_string())
+                    .collect()
+            };
+            let driver = ["-g", "-flto", "-Wl,-mllvm,-O3"];
+            assert_eq!(
+                line(exe(""), "app"),
+                with(&driver, "app", &["-Wl,-rpath,@executable_path"]),
+                "{kind:?}"
+            );
+            assert_eq!(
+                line(exe("../../.."), "t"),
+                with(&driver, "t", &["-Wl,-rpath,@executable_path/../../.."]),
+                "{kind:?}"
+            );
+            assert_eq!(
+                line(shared, "libm.dylib"),
+                with(
+                    &[&["-shared"][..], &driver].concat(),
+                    "libm.dylib",
+                    &[
+                        "-Wl,-install_name,@rpath/libm.dylib",
+                        "-Wl,-rpath,@loader_path"
+                    ]
+                ),
+                "{kind:?}"
+            );
+        }
     }
 
     /// A Linux Clang LTO link passes `opt-level` as the driver's `-O<n>`,

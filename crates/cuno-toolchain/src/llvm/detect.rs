@@ -20,25 +20,47 @@ pub enum Tool {
     ClangFormat,
     /// `clang-tidy`.
     ClangTidy,
+    /// Apple Clang, macOS's `clang` from Xcode's tools, found under the
+    /// name `clang` and told apart by what it reports
+    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    AppleClang,
 }
 
 impl Tool {
     /// Every tool, in a fixed order.
-    pub const ALL: [Tool; 4] = [
+    pub const ALL: [Tool; 5] = [
         Tool::Clang,
         Tool::ClangCl,
         Tool::ClangFormat,
         Tool::ClangTidy,
+        Tool::AppleClang,
     ];
 
-    /// The executable's name without a suffix, which is also its key in
-    /// `[toolchain.paths]`.
+    /// Its key in `[toolchain.paths]`.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Clang => "clang",
             Tool::ClangCl => "clang-cl",
             Tool::ClangFormat => "clang-format",
             Tool::ClangTidy => "clang-tidy",
+            Tool::AppleClang => "apple-clang",
+        }
+    }
+
+    /// The executable's name without a suffix: Apple Clang's is `clang`.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Tool::AppleClang => "clang",
+            Tool::Clang | Tool::ClangCl | Tool::ClangFormat | Tool::ClangTidy => self.name(),
+        }
+    }
+
+    /// Whether it is looked for on `host`: Apple Clang on macOS only, so
+    /// that no other system runs each `clang` twice.
+    pub fn looked_for_on(self, host: HostOs) -> bool {
+        match self {
+            Tool::AppleClang => host == HostOs::Macos,
+            Tool::Clang | Tool::ClangCl | Tool::ClangFormat | Tool::ClangTidy => true,
         }
     }
 }
@@ -68,6 +90,8 @@ pub struct ExplicitPaths {
     pub clang_format: Option<PathBuf>,
     /// `[toolchain.paths] clang-tidy`.
     pub clang_tidy: Option<PathBuf>,
+    /// `[toolchain.paths] apple-clang`.
+    pub apple_clang: Option<PathBuf>,
 }
 
 impl ExplicitPaths {
@@ -77,6 +101,7 @@ impl ExplicitPaths {
             Tool::ClangCl => self.clang_cl.as_deref(),
             Tool::ClangFormat => self.clang_format.as_deref(),
             Tool::ClangTidy => self.clang_tidy.as_deref(),
+            Tool::AppleClang => self.apple_clang.as_deref(),
         }
     }
 }
@@ -106,6 +131,9 @@ pub enum Probe {
         prerelease: bool,
         /// The `Target:` it reports, if any (`x86_64-pc-windows-msvc`).
         target: Option<String>,
+        /// Whether it is Apple Clang: its first line starts `Apple clang
+        /// version`.
+        apple: bool,
     },
     /// It ran but printed no version it could be read from.
     NoVersion,
@@ -159,7 +187,7 @@ pub fn find_llvm_tools(
     }
 
     let mut found = Vec::new();
-    for tool in Tool::ALL {
+    for tool in Tool::ALL.into_iter().filter(|t| t.looked_for_on(host)) {
         let mut seen: Vec<PathBuf> = Vec::new();
         let mut candidates: Vec<(PathBuf, Origin)> = Vec::new();
         let mut configured = None;
@@ -182,7 +210,7 @@ pub fn find_llvm_tools(
             configured = Some(probe_of(version.as_ref()));
             candidates.push((path.to_owned(), Origin::Configured));
         }
-        let file = host.executable(tool.name());
+        let file = host.executable(tool.file_name());
         candidates.extend(
             dirs.iter()
                 .map(|(dir, origin)| (dir.join(&file), origin.clone()))
@@ -227,6 +255,8 @@ fn identity(
     let text = String::from_utf8_lossy(&output.stdout);
     let is = if text.contains("clang-format version") {
         Tool::ClangFormat
+    } else if text.trim_start().starts_with("Apple clang version") {
+        Tool::AppleClang
     } else if text.contains("clang version") {
         // clang-cl answers `/?` with its option list; clang takes it for a
         // file and fails.
@@ -281,10 +311,12 @@ fn probe_of(output: Option<&crate::Output>) -> Probe {
         .lines()
         .find_map(|l| l.trim().strip_prefix("Target:"))
         .map(|t| t.trim().to_owned());
+    let apple = text.trim_start().starts_with("Apple clang version");
     Probe::Ran {
         version,
         prerelease,
         target,
+        apple,
     }
 }
 
@@ -518,7 +550,12 @@ mod tests {
         )
         .unwrap();
         let tools: Vec<_> = found.iter().map(|t| t.tool).collect();
-        assert_eq!(tools, Tool::ALL);
+        // Apple Clang is looked for on macOS only.
+        let looked_for: Vec<_> = Tool::ALL
+            .into_iter()
+            .filter(|t| t.looked_for_on(HostOs::Windows))
+            .collect();
+        assert_eq!(tools, looked_for);
     }
 
     /// Answers as each real LLVM tool does, by its file name: what
@@ -632,6 +669,7 @@ mod tests {
             clang_cl: at("clang-cl.exe"),
             clang_format: at("clang-format.exe"),
             clang_tidy: at("clang-tidy.exe"),
+            apple_clang: None,
         };
         assert_eq!(refused(right), None);
         // A vendor's clang-tidy names itself `Ubuntu LLVM version` alone.
@@ -764,6 +802,7 @@ mod tests {
                 },
                 prerelease: false,
                 target: Some("x86_64-pc-windows-msvc".into()),
+                apple: false,
             }
         );
         for banner in [
@@ -808,6 +847,7 @@ mod tests {
             clang_cl: Some(r.join("b/clang-cl.exe")),
             clang_format: Some(r.join("c/clang-format.exe")),
             clang_tidy: Some(r.join("d/clang-tidy.exe")),
+            apple_clang: None,
         };
         let found =
             find_llvm_tools(&env(r, &[]), HostOs::Windows, &explicit, &[], &ByName).unwrap();
@@ -907,6 +947,33 @@ mod tests {
                 Origin::VisualStudio(r.join("VS1")),
                 Origin::VisualStudio(r.join("VS2"))
             ]
+        );
+    }
+
+    /// Apple Clang is told apart by its first line, LLVM's Clang is not
+    /// taken for it, and a configured `apple-clang` that is LLVM's is
+    /// refused (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    ///
+    /// Mutation: take every `clang` for Apple's, or none; this test fails.
+    #[test]
+    fn apple_clang_is_told_apart_by_its_first_line() {
+        let apple = one_clang(&Says(
+            true,
+            "Apple clang version 16.0.0 (clang-1600.0.26.6)\nTarget: arm64-apple-darwin24.1.0\n",
+        ));
+        assert!(
+            matches!(apple.probe, Probe::Ran { apple: true, .. }),
+            "{:?}",
+            apple.probe
+        );
+        let llvm = one_clang(&Says(
+            true,
+            "Homebrew clang version 19.1.7\nTarget: arm64-apple-darwin24.1.0\n",
+        ));
+        assert!(
+            matches!(llvm.probe, Probe::Ran { apple: false, .. }),
+            "{:?}",
+            llvm.probe
         );
     }
 }

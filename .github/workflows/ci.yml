@@ -151,17 +151,17 @@ jobs:
         # other jobs already hold the workspace's Cargo.lock to its manifests.
         run: cargo package --workspace
 
-  # Every test, on each system cuno runs on so far (#609; macOS joins with
-  # #617). A test that needs Windows or its compilers is `#[cfg(windows)]`
-  # with the issue that brings it to the others, so it is absent there
-  # rather than skipped and counted as passed. Off Windows, clippy also runs here, for the code that
+  # Every test, on each system cuno runs on (#609, #617). A test that needs
+  # one system or its compilers is gated to it with `#[cfg(...)]`, so it is
+  # absent elsewhere rather than skipped and counted as passed; one waiting
+  # for an issue to bring it to a system is ignored there, naming the issue. Off Windows, clippy also runs here, for the code that
   # only builds there.
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -209,6 +209,18 @@ jobs:
             libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev \
             libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
             libwayland-dev wayland-protocols libvulkan-dev
+      # LLVM's Clang beside Apple's, which cuno and the tests tell apart:
+      # Homebrew's is keg-only, so it is put on PATH, ahead of Xcode's in
+      # /usr/bin, where cuno looks for it, and the tests are pointed at it
+      # (docs/en/specs/toolchain.md, "macOS (M8)").
+      - name: Install LLVM
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "CUNO_TEST_LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
+          "$(brew --prefix llvm)/bin/clang" --version
+          /usr/bin/clang --version
       - if: runner.os != 'Windows'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --no-fail-fast

@@ -106,10 +106,11 @@ fn fmt_styles_in_the_package_s_language_from_cuno_toml() {
 /// `src/third_party/` alone (`dev-tools.md`, "`[fmt]` / `[lint]` keys").
 ///
 /// Mutation: hand `targets::select` a case-sensitive comparison; this test
-/// fails.
-#[cfg(windows)]
+/// fails. macOS compares names as Windows does (`toolchain.md`, "macOS
+/// (M8)").
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
-fn exclude_matches_without_regard_to_case_on_windows() {
+fn exclude_matches_without_regard_to_case_on_windows_and_macos() {
     if require_llvm_tool("clang-format").is_none() {
         return;
     }
@@ -131,16 +132,16 @@ exclude = [\"SRC/Third_Party/**\"]
     project.cuno(&["fmt", "--check"]).assert(0, "", "");
 }
 
-/// Off Windows an `exclude` pattern matches with regard to case, since the
-/// spec makes matching case-insensitive on Windows alone:
+/// On Linux an `exclude` pattern matches with regard to case, since the
+/// spec makes matching case-insensitive on Windows and macOS alone:
 /// `SRC/Third_Party/**` does not leave `src/third_party/` alone
 /// (`dev-tools.md`, "`[fmt]` / `[lint]` keys").
 ///
-/// Mutation: hand `targets::select` a case-insensitive comparison off
-/// Windows; this test fails.
-#[cfg(not(windows))]
+/// Mutation: hand `targets::select` a case-insensitive comparison on
+/// Linux; this test fails.
+#[cfg(target_os = "linux")]
 #[test]
-fn exclude_is_case_sensitive_off_windows() {
+fn exclude_is_case_sensitive_on_linux() {
     if require_llvm_tool("clang-format").is_none() {
         return;
     }

@@ -3,7 +3,7 @@
 //! environment it runs in. `cuno doctor` and the build commands both call
 //! these, so they diagnose and build with the same answers.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use cuno_core::Env;
@@ -36,7 +36,9 @@ impl Detected {
     pub fn search_error(&self, kind: CompilerKind) -> Option<&ToolchainError> {
         match kind {
             CompilerKind::Msvc => self.installs.as_ref().err(),
-            CompilerKind::Clang | CompilerKind::ClangCl => self.llvm.as_ref().err(),
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
+                self.llvm.as_ref().err()
+            }
             CompilerKind::Gcc => self.gcc.as_ref().and_then(|g| g.as_ref().err()),
         }
     }
@@ -62,7 +64,9 @@ impl Detected {
     pub fn looked_for(&self, kind: CompilerKind) -> bool {
         match kind {
             CompilerKind::Msvc => true,
-            CompilerKind::Clang | CompilerKind::ClangCl => self.llvm.is_ok(),
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
+                self.llvm.is_ok()
+            }
             CompilerKind::Gcc => matches!(self.gcc, Some(Ok(_))),
         }
     }
@@ -74,7 +78,7 @@ impl Detected {
 pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runner) -> Detected {
     let installs = match host {
         HostOs::Windows => msvc::find_installations(env, run),
-        HostOs::Linux | HostOs::Other(_) => Ok(Vec::new()),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Ok(Vec::new()),
     };
     let found = installs.as_deref().unwrap_or(&[]);
     // Without what clang reads options from, which would change what its
@@ -135,6 +139,11 @@ pub struct Prepared {
     /// <...>`, as it listed them; empty for any other compiler, whose
     /// system headers are its toolset's or GCC's own.
     pub driver_include: Vec<PathBuf>,
+    /// On macOS, what besides those identifies a command: the compiler's
+    /// first `--version` line, the SDK's version and
+    /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS
+    /// (M8)"); empty elsewhere.
+    pub macos_identity: Vec<OsString>,
 }
 
 impl Prepared {
@@ -168,13 +177,80 @@ impl Prepared {
             var("INCLUDE"),
             var("LIB"),
             var("LIBPATH"),
+            var("SDKROOT"),
         ];
         if let Some(gcc) = &self.gcc {
             out.extend(gcc.runtime.iter().map(OsString::from));
         }
         out.extend(self.driver_include.iter().map(OsString::from));
+        out.extend(self.macos_identity.iter().cloned());
         out
     }
+}
+
+/// `env` with `SDKROOT` set to the macOS SDK `xcrun --show-sdk-path`
+/// names, which honours an `SDKROOT` already set (`docs/en/specs/toolchain.md`,
+/// "macOS (M8)"). No SDK is [`ToolchainError::NoMacosSdk`].
+fn macos_sdk(env: Env, host: HostOs, run: &dyn Runner) -> Result<Env, ToolchainError> {
+    let xcrun = host.executable("xcrun");
+    let output = run
+        .run(Path::new(&xcrun), &[OsStr::new("--show-sdk-path")], &env)
+        .map_err(|e| ToolchainError::NoMacosSdk {
+            output: e.to_string(),
+        })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let sdk = text.trim();
+    if !output.success {
+        return Err(ToolchainError::NoMacosSdk {
+            output: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    // What it named, quoted, when that is no SDK cuno can use. A macOS
+    // path, absolute when it starts with `/`, whatever system asks.
+    if !sdk.starts_with('/') {
+        return Err(ToolchainError::NoMacosSdk {
+            output: format!("it printed {sdk:?}, not an absolute path"),
+        });
+    }
+    Ok(env.with("SDKROOT", sdk.into()))
+}
+
+/// What identifies a macOS command besides its arguments: `compiler`'s
+/// first `--version` line, which carries Apple's build number where the
+/// version stays the same (`Apple clang version 16.0.0
+/// (clang-1600.0.26.6)`), the version of the SDK `env`'s `SDKROOT` names,
+/// and `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS
+/// (M8)"). What a program cannot be asked is left empty: the build then
+/// fails or succeeds as it would, and the identity is still the same each
+/// time.
+fn macos_identity(
+    compiler: &Path,
+    host: HostOs,
+    env: &Env,
+    run: &dyn Runner,
+) -> Result<Vec<OsString>, ToolchainError> {
+    let first_line = |program: &Path, args: &[&OsStr]| -> OsString {
+        run.run(program, args, env)
+            .ok()
+            .filter(|o| o.success)
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .into()
+            })
+            .unwrap_or_default()
+    };
+    let xcrun = host.executable("xcrun");
+    Ok(vec![
+        first_line(compiler, &[OsStr::new("--version")]),
+        first_line(Path::new(&xcrun), &[OsStr::new("--show-sdk-version")]),
+        env.get("MACOSX_DEPLOYMENT_TARGET")
+            .unwrap_or_default()
+            .to_owned(),
+    ])
 }
 
 /// `env` with its temporary directory, as Windows finds it (`TMP`, else
@@ -225,11 +301,22 @@ pub fn prepare(
                 (env, Some(install))
             }
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => (clean, None),
+            // The SDK xcrun names, as `SDKROOT`, which the Clangs read when
+            // no `-isysroot` is given (`docs/en/specs/toolchain.md`, "macOS
+            // (M8)").
+            CompilerKind::AppleClang => (macos_sdk(clean, host, run)?, None),
+        };
+        // LLVM's Clang on macOS reads the SDK the same way.
+        let env = match (target.os(), selected.kind) {
+            (TargetOs::Macos, CompilerKind::Clang) => macos_sdk(env, host, run)?,
+            (_, _) => env,
         };
         // On Windows a Clang's system headers are its toolset's `INCLUDE`;
-        // on Linux they are the driver's own, which only it can list.
+        // on Linux and macOS they are the driver's own (on macOS the SDK's),
+        // which only it can list.
         let driver_include = match (target.os(), selected.kind) {
-            (TargetOs::Linux, CompilerKind::Clang) => {
+            (TargetOs::Linux, CompilerKind::Clang)
+            | (TargetOs::Macos, CompilerKind::Clang | CompilerKind::AppleClang) => {
                 driver_include(&selected.executable, selected.kind, host, &env, run)?
             }
             (
@@ -237,11 +324,23 @@ pub fn prepare(
                 CompilerKind::Msvc
                 | CompilerKind::Clang
                 | CompilerKind::ClangCl
-                | CompilerKind::Gcc,
+                | CompilerKind::Gcc
+                | CompilerKind::AppleClang,
             )
-            | (TargetOs::Linux, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc) => {
+            | (
+                TargetOs::Linux,
+                CompilerKind::Msvc
+                | CompilerKind::ClangCl
+                | CompilerKind::Gcc
+                | CompilerKind::AppleClang,
+            )
+            | (TargetOs::Macos, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc) => {
                 Vec::new()
             }
+        };
+        let macos_identity = match target.os() {
+            TargetOs::Macos => macos_identity(&selected.executable, host, &env, run)?,
+            TargetOs::Windows | TargetOs::Linux => Vec::new(),
         };
         return Ok(Prepared {
             env,
@@ -249,6 +348,7 @@ pub fn prepare(
             ignored,
             gcc,
             driver_include,
+            macos_identity,
         });
     };
     let sdk = msvc::find_windows_sdk(env, registry)?;
@@ -258,6 +358,7 @@ pub fn prepare(
         ignored,
         gcc: None,
         driver_include: Vec::new(),
+        macos_identity: Vec::new(),
     })
 }
 
@@ -325,6 +426,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            macos_identity: Vec::new(),
         };
         assert_eq!(
             with_toolset.include_dirs(),
@@ -336,13 +438,14 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            macos_identity: Vec::new(),
         };
         assert!(without.include_dirs().is_empty());
     }
 
     /// A step's command is identified by the compiler's version and the
-    /// `INCLUDE`, `LIB` and `LIBPATH` it runs with, so an updated compiler
-    /// or SDK rebuilds.
+    /// `INCLUDE`, `LIB`, `LIBPATH` and, on macOS, `SDKROOT` it runs with, so
+    /// an updated compiler or SDK rebuilds.
     ///
     /// Mutation: leave out the version or any of the variables; this test
     /// fails.
@@ -354,23 +457,25 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            macos_identity: Vec::new(),
         };
         let env = Env::from_pairs(
             [
                 ("include".into(), "C:/inc".into()),
                 ("LIB".into(), "C:/lib".into()),
                 ("LIBPATH".into(), "C:/libpath".into()),
+                ("SDKROOT".into(), "/sdk".into()),
                 ("PATH".into(), "C:/bin".into()),
             ],
             NameCase::Insensitive,
         );
         assert_eq!(
             prepared(env).identity("19.52.1"),
-            ["19.52.1", "C:/inc", "C:/lib", "C:/libpath"].map(OsStr::new)
+            ["19.52.1", "C:/inc", "C:/lib", "C:/libpath", "/sdk"].map(OsStr::new)
         );
         assert_eq!(
             prepared(Env::default()).identity("1"),
-            ["1", "", "", ""].map(OsStr::new)
+            ["1", "", "", "", ""].map(OsStr::new)
         );
     }
 
@@ -388,6 +493,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: dirs.iter().map(PathBuf::from).collect(),
+            macos_identity: Vec::new(),
         };
         let gcc13 = prepared(&["/usr/include/c++/13", "/usr/include"]);
         let gcc14 = prepared(&["/usr/include/c++/14", "/usr/include"]);
@@ -847,7 +953,7 @@ End of search list.
             ]
         );
         let identity = prepared.identity("16.2.0");
-        let runtime: Vec<&OsString> = identity[4..].iter().collect();
+        let runtime: Vec<&OsString> = identity[5..].iter().collect();
         assert_eq!(runtime.len(), 2, "{identity:?}");
         for (stamp, file) in runtime.iter().zip(["libstdc++.a", "libstdc++exp.a"]) {
             let stamp = stamp.to_string_lossy();
@@ -1053,12 +1159,88 @@ End of search list.
         };
         assert_eq!(
             looked(&detected(true, Some(true))),
-            [true, true, true, true]
+            [true, true, true, true, true]
         );
-        assert_eq!(looked(&detected(true, None)), [true, true, true, false]);
+        assert_eq!(
+            looked(&detected(true, None)),
+            [true, true, true, false, true]
+        );
         assert_eq!(
             looked(&detected(false, Some(false))),
-            [true, false, false, false]
+            [true, false, false, false, false]
         );
+    }
+
+    /// On macOS a command is also identified by the compiler's first
+    /// `--version` line, which carries Apple's build number, the SDK's
+    /// version and `MACOSX_DEPLOYMENT_TARGET`, and each reaches the
+    /// identity (`toolchain.md`, "macOS (M8)").
+    ///
+    /// Mutation: leave out any of the three, or leave `macos_identity` out
+    /// of `identity`; this test fails.
+    #[test]
+    fn a_macos_command_is_identified_by_its_build_sdk_and_target() {
+        struct Says;
+        impl Runner for Says {
+            fn run(&self, program: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+                let stdout = if program.ends_with("xcrun") {
+                    "15.2\n"
+                } else {
+                    "Apple clang version 16.0.0 (clang-1600.0.26.6)\nTarget: arm64-apple-darwin24.1.0\n"
+                };
+                Ok(crate::Output {
+                    success: true,
+                    stdout: stdout.into(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let env = Env::from_pairs(
+            [("MACOSX_DEPLOYMENT_TARGET".into(), "13.0".into())],
+            NameCase::Sensitive,
+        );
+        let got = macos_identity(Path::new("/usr/bin/clang"), HostOs::Macos, &env, &Says).unwrap();
+        let want = [
+            "Apple clang version 16.0.0 (clang-1600.0.26.6)",
+            "15.2",
+            "13.0",
+        ]
+        .map(OsString::from);
+        assert_eq!(got, want);
+        let prepared = Prepared {
+            env: Env::default(),
+            sdk: None,
+            ignored: Vec::new(),
+            gcc: None,
+            driver_include: Vec::new(),
+            macos_identity: got,
+        };
+        assert!(prepared.identity("16.0.0").ends_with(&want));
+    }
+
+    /// An SDK path xcrun names that is not absolute is no SDK, and the
+    /// error quotes what it printed; one that is becomes `SDKROOT`
+    /// (`toolchain.md`, "macOS (M8)").
+    ///
+    /// Mutation: take a relative path as the SDK, or drop what xcrun
+    /// printed from the error; this test fails.
+    #[test]
+    fn the_sdk_xcrun_names_must_be_absolute() {
+        struct Names(&'static str);
+        impl Runner for Names {
+            fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+                Ok(crate::Output {
+                    success: true,
+                    stdout: self.0.into(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let refused =
+            macos_sdk(Env::default(), HostOs::Macos, &Names("relative/sdk\n")).unwrap_err();
+        let shown = cuno_core::CunoError::detail(&refused).join("\n");
+        assert!(shown.contains("relative/sdk"), "{shown}");
+        let env = macos_sdk(Env::default(), HostOs::Macos, &Names("/sdk/MacOSX.sdk\n")).unwrap();
+        assert_eq!(env.get("SDKROOT"), Some(OsStr::new("/sdk/MacOSX.sdk")));
     }
 }

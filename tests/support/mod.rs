@@ -45,8 +45,16 @@ impl Project {
             .prefix("cuno-test-")
             .tempdir()
             .expect("a temporary directory should be created");
-        let project = root.path().join("project");
-        let home = root.path().join("home");
+        // On macOS the temporary directory is reached through a link
+        // (`/var` is `/private/var`), and cuno names what it holds by
+        // where it is: the tests do too.
+        let base = if cfg!(target_os = "macos") {
+            std::fs::canonicalize(root.path()).expect("the temporary directory exists")
+        } else {
+            root.path().to_owned()
+        };
+        let project = base.join("project");
+        let home = base.join("home");
         for dir in [&project, &home] {
             std::fs::create_dir(dir).expect("the test's directories should be created");
         }
@@ -265,7 +273,7 @@ pub fn assert_compiled_with(root: &Path, compiler: compilers::Compiler, at: &str
     // has to say what it is run as.
     let expected: &[&str] = match compiler {
         Compiler::Msvc => &["cl"],
-        Compiler::Clang => &["clang", "clang++"],
+        Compiler::Clang | Compiler::AppleClang => &["clang", "clang++"],
         Compiler::ClangCl => &["clang-cl"],
         Compiler::Gcc => &["gcc", "g++"],
     };

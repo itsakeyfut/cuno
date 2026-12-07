@@ -40,6 +40,7 @@ fn test_compiler(kind: CompilerKind) -> Compiler {
         CompilerKind::Clang => Compiler::Clang,
         CompilerKind::ClangCl => Compiler::ClangCl,
         CompilerKind::Gcc => Compiler::Gcc,
+        CompilerKind::AppleClang => unreachable!("Apple Clang does not build for Windows"),
     }
 }
 
@@ -322,6 +323,7 @@ fn runtime_rtti_and_assertions_reach_the_program() {
                 CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
                     expected.to_owned()
                 }
+                CompilerKind::AppleClang => unreachable!("Apple Clang does not build for Windows"),
             };
             assert_eq!(rest, expected, "{kind:?} {runtime:?}");
         }
@@ -498,6 +500,7 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
                     "/OPT:REF,ICF",
                 )
             }
+            CompilerKind::AppleClang => unreachable!("Apple Clang does not build for Windows"),
         };
         let status = Command::new(archiver)
             .args(archive)
@@ -609,6 +612,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
                 assert!(!linked, "{kind:?} linked WinMain as a console program");
             }
+            CompilerKind::AppleClang => unreachable!("Apple Clang does not build for Windows"),
         }
 
         for (runtime, imports) in [(Runtime::Dynamic, true), (Runtime::Static, false)] {

@@ -71,6 +71,8 @@ pub fn check(exe: &Path, compiler: Compiler, expectations: &str, at: &str) {
                         "{at}: imports vcruntime140.dll"
                     );
                 }
+                // PE is Windows's, where there is no Apple Clang.
+                Compiler::AppleClang => unreachable!("Apple Clang writes no PE"),
                 Compiler::Msvc | Compiler::Clang | Compiler::ClangCl => assert_eq!(
                     imports(exe, "vcruntime140.dll"),
                     line == "runtime dynamic",

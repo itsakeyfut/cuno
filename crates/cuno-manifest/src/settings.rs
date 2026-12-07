@@ -245,6 +245,7 @@ impl Settings {
             clang_cl: path(Tool::ClangCl),
             clang_format: path(Tool::ClangFormat),
             clang_tidy: path(Tool::ClangTidy),
+            apple_clang: path(Tool::AppleClang),
         }
     }
 
@@ -725,7 +726,7 @@ impl Manifest {
         for (index, table) in layers.into_iter().enumerate() {
             // `[build.<compiler>]` sits between the platform and the profile.
             if index == 2
-                && let Some(flags) = self.compiler_flags.get(&compiler)
+                && let Some(flags) = self.compiler_flags.get(&compiler.flags_table())
             {
                 out.flags.extend(flags.iter().cloned());
             }
@@ -1964,5 +1965,38 @@ target-dir = \"link/out\"
             err.message.contains("points outside the project: "),
             "{err}"
         );
+    }
+
+    /// Apple Clang takes `[build.clang]`'s flags, its own version
+    /// constraint is `[toolchain.version] apple-clang`, and a
+    /// `[build.apple-clang]` is an unknown key, not a table of flags
+    /// (`docs/en/specs/manifest.md`, "`[build.<compiler>]`").
+    ///
+    /// Mutation: read Apple Clang's flags from a table of its own, or its
+    /// constraint into `clang`'s; this test fails.
+    #[test]
+    fn apple_clang_takes_clang_s_flags_and_its_own_version() {
+        let text = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\
+                    [toolchain.version]\napple-clang = \">=16\"\n\
+                    [build.clang]\nflags = [\"-fcolor-diagnostics\"]\n\
+                    [build.apple-clang]\nflags = [\"-x\"]\n";
+        let loaded = crate::parse_manifest(text, Path::new("Cuno.toml"), Path::new("r")).unwrap();
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("build.apple-clang")),
+            "{:?}",
+            loaded
+                .warnings
+                .iter()
+                .map(|w| &w.message)
+                .collect::<Vec<_>>()
+        );
+        let m = loaded.value;
+        let apple = m.build_settings(Os::Macos, CompilerName::AppleClang, Profile::Dev);
+        assert_eq!(apple.flags, ["-fcolor-diagnostics"]);
+        assert!(m.constraints.apple_clang.is_some());
+        assert!(m.constraints.clang.is_none());
     }
 }

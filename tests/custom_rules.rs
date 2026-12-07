@@ -29,8 +29,10 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 const TOOL: &str = r#"#define _POSIX_C_SOURCE 200809L

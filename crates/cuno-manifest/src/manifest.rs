@@ -499,6 +499,8 @@ choices!(
         ClangCl = "clang-cl",
         /// GCC.
         Gcc = "gcc",
+        /// Apple Clang, whose flags are `[build.clang]`'s.
+        AppleClang = "apple-clang",
         /// safec.
         Safec = "safec",
     }
@@ -514,6 +516,7 @@ impl From<CompilerKind> for CompilerName {
             CompilerKind::Clang => CompilerName::Clang,
             CompilerKind::ClangCl => CompilerName::ClangCl,
             CompilerKind::Gcc => CompilerName::Gcc,
+            CompilerKind::AppleClang => CompilerName::AppleClang,
         }
     }
 }
@@ -529,7 +532,22 @@ impl CompilerName {
             CompilerName::Clang => Some(CompilerKind::Clang),
             CompilerName::ClangCl => Some(CompilerKind::ClangCl),
             CompilerName::Gcc => Some(CompilerKind::Gcc),
+            CompilerName::AppleClang => Some(CompilerKind::AppleClang),
             CompilerName::Safec => None,
+        }
+    }
+
+    /// The `[build.<compiler>]` whose flags it takes: Apple Clang takes
+    /// `[build.clang]`'s, its flags being Clang's (`docs/en/specs/manifest.md`,
+    /// "`[build.<compiler>]`"); there is no `[build.apple-clang]`.
+    pub fn flags_table(self) -> CompilerName {
+        match self {
+            CompilerName::AppleClang => CompilerName::Clang,
+            CompilerName::Msvc
+            | CompilerName::Clang
+            | CompilerName::ClangCl
+            | CompilerName::Gcc
+            | CompilerName::Safec => self,
         }
     }
 }
@@ -542,6 +560,7 @@ impl From<TargetOs> for Os {
         match os {
             TargetOs::Windows => Os::Windows,
             TargetOs::Linux => Os::Linux,
+            TargetOs::Macos => Os::Macos,
         }
     }
 }

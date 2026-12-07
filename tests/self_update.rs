@@ -27,6 +27,7 @@ fn copy_into(dir: &Path) -> std::path::PathBuf {
 /// Mutation: let `Method::Other` through to the update, exit 0 for it, or
 /// give either system the other's one-liner; this test fails.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS's installer is #618's")]
 fn a_cuno_placed_by_hand_is_pointed_to_the_installer() {
     let p = Project::new();
     let cargo = p.path().join("cargo");
@@ -153,6 +154,9 @@ fn no_curl_is_named_with_how_to_install_it() {
     let expected = if cfg!(windows) {
         "error: cannot run curl: no curl.exe in System32 or on PATH\n\
          help: curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL\n"
+    } else if cfg!(target_os = "macos") {
+        "error: cannot run curl: no curl on PATH\n\
+         help: curl is part of macOS; put it on PATH (/usr/bin/curl)\n"
     } else {
         "error: cannot run curl: no curl on PATH\n\
          help: install curl with your distribution's packages\n"

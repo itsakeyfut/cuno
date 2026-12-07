@@ -557,7 +557,8 @@ fn installed_in(
         }
         None => match host {
             cuno_core::HostOs::Linux => distribution.to_path_buf(),
-            cuno_core::HostOs::Windows | cuno_core::HostOs::Other(_) => {
+            // macOS has no such place of its own; #669 decides.
+            cuno_core::HostOs::Windows | cuno_core::HostOs::Macos | cuno_core::HostOs::Other(_) => {
                 return Err((
                     format!("`{name}` is to be the installed one, but {variable} is not set"),
                     help(),

@@ -124,7 +124,7 @@ impl CunoError for TempError {
     fn help(&self) -> Option<String> {
         let variable = match self.host {
             HostOs::Windows => "TMP and TEMP",
-            HostOs::Linux | HostOs::Other(_) => "TMPDIR",
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => "TMPDIR",
         };
         Some(format!(
             "set {variable} to a directory that exists and can be written"

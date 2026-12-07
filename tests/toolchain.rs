@@ -9,6 +9,8 @@ use support::here;
 
 use std::process::Command;
 
+// The tests that use them run where GCC is, not on macOS.
+#[cfg(not(target_os = "macos"))]
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
@@ -59,6 +61,7 @@ fn list_names_every_kind_and_marks_the_selected() {
             "clang",
             "clang-cl",
             "gcc",
+            "apple-clang",
             "clang-format",
             "clang-tidy"
         ],
@@ -228,6 +231,8 @@ help: correct [toolchain.paths] clang"
 /// Mutation: warn even when the user's layer is what selects, or leave
 /// GCC unsearched for its own default or for the list; this test fails.
 #[test]
+// GCC is not available on macOS.
+#[cfg(not(target_os = "macos"))]
 fn a_default_that_selects_and_works_here_is_written_quietly() {
     if require(Compiler::Gcc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -259,7 +264,7 @@ fn list_warns_about_a_name_it_cannot_select_and_still_lists() {
         "{}",
         run.stderr
     );
-    assert_eq!(run.stdout.lines().count(), 6, "{}", run.stdout);
+    assert_eq!(run.stdout.lines().count(), 7, "{}", run.stdout);
 }
 
 /// A layer above the default that names no compiler cuno knows is what

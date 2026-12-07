@@ -149,6 +149,9 @@ pub enum BuildError {
         /// Its length in UTF-16 units.
         length: usize,
     },
+    /// `runtime = "static"` on macOS, where the C runtime and libc++ are
+    /// the system's shared libraries (`docs/en/specs/build.md`, "Linking").
+    StaticRuntimeOnMacos,
     /// A recipe's build directory too deep for the paths CMake makes under
     /// it (`dependencies.md`, "Building").
     RecipeBuildTooDeep {
@@ -254,6 +257,9 @@ impl fmt::Display for BuildError {
                 "the build would write {}, which is {length} characters, longer than Windows allows",
                 path.display()
             ),
+            BuildError::StaticRuntimeOnMacos => {
+                f.write_str("`runtime = \"static\"` is not available on macOS")
+            }
             BuildError::RecipeBuildTooDeep { name, dir, length } => write!(
                 f,
                 "the build of `{name}` would be in {}, which is {length} characters, longer than a CMake build can use",
@@ -308,7 +314,8 @@ impl CunoError for BuildError {
             | BuildError::Unlockable { .. }
             | BuildError::NotAscii { .. }
             | BuildError::PathTooLong { .. }
-            | BuildError::RecipeBuildTooDeep { .. } => ExitClass::Setup,
+            | BuildError::RecipeBuildTooDeep { .. }
+            | BuildError::StaticRuntimeOnMacos => ExitClass::Setup,
         }
     }
 
@@ -374,6 +381,10 @@ impl CunoError for BuildError {
             BuildError::RecipeBuildTooDeep { .. } => {
                 Some("set CUNO_HOME to a shorter directory".to_owned())
             }
+            BuildError::StaticRuntimeOnMacos => Some(
+                "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
+                    .to_owned(),
+            ),
             BuildError::Unlockable { .. } => Some(
                 "set CUNO_HOME to a directory on a file system that can lock files".to_owned(),
             ),

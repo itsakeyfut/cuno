@@ -128,7 +128,7 @@ impl PathSetup for RegistryPath {
 
 /// The shell start-up files in the user's home that `install.sh` adds its
 /// line to (`docs/en/specs/distribution.md`, "The shell one-liner
-/// (Linux)").
+/// (Linux and macOS)").
 pub const START_UP_FILES: [&str; 3] = [".profile", ".bashrc", ".zshenv"];
 
 /// The lines `install.sh` added to the user's shell start-up files, each
@@ -332,7 +332,7 @@ pub fn undoes_path(method: Method, host: HostOs) -> bool {
         // the home whatever installed the cuno running, and a line left
         // reading nothing stops some shells at every start. Any other
         // system is taken as Linux is: `install.sh`'s way is any Unix's.
-        HostOs::Linux | HostOs::Other(_) => true,
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => true,
     }
 }
 
@@ -367,8 +367,11 @@ pub fn uninstall(
         }
         // Linux unlinks a running executable, and any other system is
         // taken as Linux is.
-        (Method::Installer, HostOs::Linux | HostOs::Other(_))
-        | (Method::Cargo | Method::Other, HostOs::Windows | HostOs::Linux | HostOs::Other(_)) => {
+        (Method::Installer, HostOs::Linux | HostOs::Macos | HostOs::Other(_))
+        | (
+            Method::Cargo | Method::Other,
+            HostOs::Windows | HostOs::Linux | HostOs::Macos | HostOs::Other(_),
+        ) => {
             remove(home)?;
             false
         }

@@ -53,12 +53,16 @@ pub fn detect(
     let explicit = settings.map(Settings::llvm_paths).unwrap_or_default();
     let mut detected = prepare::detect(env, host, &explicit, runner);
     if gcc {
-        detected.gcc = Some(find_gcc(
-            env,
-            host,
-            settings.and_then(Settings::gcc_path),
-            runner,
-        ));
+        detected.gcc = Some(match host {
+            // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
+            // Clang's shim, which opens an install dialog on a machine
+            // without Xcode's tools: none is run, and selection says why
+            // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+            HostOs::Macos => Ok(Vec::new()),
+            HostOs::Windows | HostOs::Linux | HostOs::Other(_) => {
+                find_gcc(env, host, settings.and_then(Settings::gcc_path), runner)
+            }
+        });
     }
     detected
 }
@@ -882,6 +886,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            macos_identity: Vec::new(),
         }
     }
 

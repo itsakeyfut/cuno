@@ -99,9 +99,10 @@ impl ArchiveKind {
             (ArchiveKind::TarGz, _) | (ArchiveKind::Zip, cuno_core::HostOs::Windows) => {
                 Extractor::Tar
             }
-            (ArchiveKind::Zip, cuno_core::HostOs::Linux | cuno_core::HostOs::Other(_)) => {
-                Extractor::Unzip
-            }
+            (
+                ArchiveKind::Zip,
+                cuno_core::HostOs::Linux | cuno_core::HostOs::Macos | cuno_core::HostOs::Other(_),
+            ) => Extractor::Unzip,
         }
     }
 }
@@ -794,12 +795,19 @@ fn pinned_tools(host: cuno_core::HostOs) -> Result<&'static PinnedTools, ConfigE
     match host {
         cuno_core::HostOs::Windows => Ok(&WINDOWS_TOOLS),
         cuno_core::HostOs::Linux => Ok(&LINUX_TOOLS),
-        cuno_core::HostOs::Other(os) => Err(ConfigError {
-            message: format!("cuno has no CMake and Ninja to build a recipe with on {os}"),
-            location: None,
-            help: Some("recipes build on Windows and Linux".to_owned()),
-            quoted: Vec::new(),
-        }),
+        // macOS's come with #669.
+        cuno_core::HostOs::Macos => Err(no_pinned_tools("macos")),
+        cuno_core::HostOs::Other(os) => Err(no_pinned_tools(os)),
+    }
+}
+
+/// The error for a host with no CMake and Ninja of cuno's.
+fn no_pinned_tools(os: &str) -> ConfigError {
+    ConfigError {
+        message: format!("cuno has no CMake and Ninja to build a recipe with on {os}"),
+        location: None,
+        help: Some("recipes build on Windows and Linux".to_owned()),
+        quoted: Vec::new(),
     }
 }
 

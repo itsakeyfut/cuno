@@ -14,8 +14,10 @@ use support::{Project, Run};
 /// The compiler every test builds with: MSVC on Windows, GCC elsewhere.
 #[cfg(windows)]
 const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
+#[cfg(target_os = "macos")]
+const COMPILER: (&str, Compiler) = ("apple-clang", Compiler::AppleClang);
 const CC: &str = COMPILER.0;
 
 /// The variable that would break the system's `tar`, were it passed:

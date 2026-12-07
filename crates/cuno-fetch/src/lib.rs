@@ -24,6 +24,8 @@ pub fn curl_help(host: HostOs) -> &'static str {
         }
         // Any other system runs the `curl` on `PATH`, as Linux does.
         HostOs::Linux | HostOs::Other(_) => "install curl with your distribution's packages",
+        // macOS comes with curl (`docs/en/specs/distribution.md`, "Downloads").
+        HostOs::Macos => "curl is part of macOS; put it on PATH (/usr/bin/curl)",
     }
 }
 
@@ -169,9 +171,11 @@ pub fn system_tar(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, FetchEr
             Ok(root.join(r"System32\tar.exe"))
         }
         // Any other system runs the `tar` on `PATH`, as Linux does.
-        HostOs::Linux | HostOs::Other(_) => on_path(env, "tar", host).ok_or(FetchError::NoTar {
-            reason: "no tar on PATH".to_owned(),
-        }),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => {
+            on_path(env, "tar", host).ok_or(FetchError::NoTar {
+                reason: "no tar on PATH".to_owned(),
+            })
+        }
     }
 }
 
@@ -204,7 +208,7 @@ pub(crate) fn runnable(path: &Path, host: HostOs) -> bool {
     };
     match host {
         HostOs::Windows => meta.is_file(),
-        HostOs::Linux | HostOs::Other(_) => meta.is_file() && executable(&meta),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => meta.is_file() && executable(&meta),
     }
 }
 

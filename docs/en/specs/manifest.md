@@ -49,9 +49,9 @@ description = ""           # Description (optional)
 license = ""               # License (optional, SPDX expression)
 
 [toolchain]
-compiler = "msvc"          # Compiler to use (msvc / clang / clang-cl / gcc / safec)
+compiler = "msvc"          # Compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec)
 
-[toolchain.version]        # Per-compiler version constraints (msvc / clang / clang-cl / gcc / safec). Optional
+[toolchain.version]        # Per-compiler version constraints (msvc / clang / clang-cl / gcc / apple-clang / safec). Optional
 msvc = ">=19.29"
 clang = ">=17"
 
@@ -223,7 +223,7 @@ msvc = ">=19.29"     # cl.exe version (not the VS product version)
 clang = ">=17"
 ```
 
-- Keys: `msvc` / `clang` / `clang-cl` / `gcc` / `safec`.
+- Keys: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang` / `safec`. `apple-clang` versions are Apple's numbers (aligned with Xcode), separate from `clang`'s LLVM numbers ([toolchain.md](toolchain.md#macos-m8)).
 - Values: a pair of a comparison operator `>=` / `>` / `<=` / `<` / `=` and a version. Multiple conditions can be combined, separated by commas (e.g. `">=17, <19"`).
 - Matching compares **only up to the components written**. `"=19.40"` matches `19.40.33811`, and `">=17"` matches `17.0.6`.
 - Compilers not listed have no constraint. Minimum versions follow [toolchain.md](toolchain.md).
@@ -236,6 +236,7 @@ Values of `compiler`:
 | `clang` | Clang (`clang` / `clang++`, using GCC-style flags) |
 | `clang-cl` | Clang in MSVC-compatible mode (using MSVC-style flags) |
 | `gcc` | GCC. On Windows, MinGW-w64 GCC ([toolchain.md](toolchain.md#mingw-gcc)) |
+| `apple-clang` | Apple Clang (the `clang` on macOS that is Apple's). The default for automatic selection on macOS ([toolchain.md](toolchain.md#macos-m8)) |
 | `safec` | An experimental compiler developed separately by the cuno developer ([toolchain.md](toolchain.md)). Supported after cuno is established on the major compilers |
 
 ### `[build]`
@@ -312,7 +313,7 @@ Values of `<compiler>`:
 | Value | Meaning |
 |---|---|
 | `msvc` | Passed only when using MSVC |
-| `clang` | Passed only when using Clang |
+| `clang` | Passed only when using Clang. Also passed to Apple Clang (`apple-clang`), since it takes flags in the same form |
 | `clang-cl` | Passed only when using clang-cl. It accepts MSVC-style flags but also has its own flags, so it is kept separate from `msvc` |
 | `gcc` | Passed only when using GCC |
 | `safec` | Passed only when using safec |

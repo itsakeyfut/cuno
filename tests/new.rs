@@ -18,7 +18,10 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// Runs cuno with `args` in `dir`, with the project's hermetic environment
@@ -135,6 +138,8 @@ fn a_name_of_cuno_s_directories_is_refused_by_new_and_init() {
 fn the_build_refuses_an_executable_named_as_cuno_s_directory() {
     let (compiler, name, exe) = if cfg!(windows) {
         (Compiler::Msvc, "msvc", "x.exe")
+    } else if cfg!(target_os = "macos") {
+        (Compiler::AppleClang, "apple-clang", "x")
     } else {
         (Compiler::Gcc, "gcc", "x")
     };
@@ -199,7 +204,7 @@ support::per_compiler! {
     /// `std::format` fallback (GCC 13's libstdc++ has no `<print>`); a test
     /// here fails.
     every_generated_package_builds_tests_and_runs = generated_package,
-    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`every_generated_package_builds_tests_and_runs`] on one compiler, when

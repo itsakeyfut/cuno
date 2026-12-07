@@ -109,13 +109,16 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
 
     out.push(match (build.warnings, input.kind) {
         (Warnings::Default, _) => &[][..],
-        (Warnings::All, CompilerKind::Clang | CompilerKind::Gcc) => &["-Wall", "-Wextra"],
+        (Warnings::All, CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc) => {
+            &["-Wall", "-Wextra"]
+        }
         (Warnings::All, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/W4"],
         (Warnings::Pedantic, CompilerKind::Msvc) => &["/W4", "/permissive-"],
         (Warnings::Pedantic, CompilerKind::ClangCl) => &["/W4", "-Wpedantic"],
-        (Warnings::Pedantic, CompilerKind::Clang | CompilerKind::Gcc) => {
-            &["-Wall", "-Wextra", "-Wpedantic"]
-        }
+        (
+            Warnings::Pedantic,
+            CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc,
+        ) => &["-Wall", "-Wextra", "-Wpedantic"],
     });
     if build.warnings_as_errors {
         out.push(&[if msvc_style { "/WX" } else { "-Werror" }]);
@@ -128,7 +131,10 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
             (Runtime::Static, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/MT"],
             (Runtime::Dynamic, CompilerKind::Clang) => &["-fms-runtime-lib=dll"],
             (Runtime::Static, CompilerKind::Clang) => &["-fms-runtime-lib=static"],
-            (Runtime::Dynamic | Runtime::Static, CompilerKind::Gcc) => &[],
+            // Apple Clang is not available on Windows.
+            (Runtime::Dynamic | Runtime::Static, CompilerKind::Gcc | CompilerKind::AppleClang) => {
+                &[]
+            }
         }),
         // No runtime switch: the C runtime and the compiler's are part of
         // the system, and Clang warns that `-fms-runtime-lib` is unused,
@@ -136,7 +142,9 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         // position-independent, a static one's because a shared library
         // may link it in; a shared one's export only what `<NAME>_API`
         // marks (build.md, "Compiling").
-        TargetOs::Linux => out.push(match input.library {
+        // macOS the same; `runtime = "static"` is refused there before any
+        // compile (build.md, "Linking").
+        TargetOs::Linux | TargetOs::Macos => out.push(match input.library {
             None => &[][..],
             Some(LibraryKind::Static) => &["-fPIC"],
             Some(LibraryKind::Shared) => &["-fPIC", "-fvisibility=hidden"],
@@ -148,17 +156,21 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         // `try` / `throw` and `typeid` / `dynamic_cast`; these make it an
         // error, as clang does (build.md, "Settings and flags").
         out.push(match (build.exceptions, input.kind) {
-            (true, CompilerKind::Clang | CompilerKind::Gcc) => &[][..],
+            (true, CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc) => &[][..],
             (true, CompilerKind::Msvc | CompilerKind::ClangCl) => &["/EHsc"],
             (false, CompilerKind::Msvc) => &["/we4530"],
             (false, CompilerKind::ClangCl) => &[],
-            (false, CompilerKind::Clang | CompilerKind::Gcc) => &["-fno-exceptions"],
+            (false, CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc) => {
+                &["-fno-exceptions"]
+            }
         });
         if !build.rtti {
             out.push(match input.kind {
                 CompilerKind::Msvc => &["/GR-", "/we4541"][..],
                 CompilerKind::ClangCl => &["/GR-", "-Werror=rtti"],
-                CompilerKind::Clang | CompilerKind::Gcc => &["-fno-rtti"],
+                CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc => {
+                    &["-fno-rtti"]
+                }
             });
         }
     }
@@ -336,9 +348,17 @@ pub fn dependency_args(kind: CompilerKind, file: &Path) -> Vec<OsString> {
 /// The language standard switch, naming the standard on every driver:
 /// `/std:c++latest` is already C++26 on current cl and clang-cl, and
 /// clang-cl ignores `/std:c++23` and `/std:c23`, so it gets clang's own
-/// through `/clang:`. C23 is `c2x`, which Clang 17 also accepts.
+/// through `/clang:`. C23 is `c2x`, which Clang 17 also accepts. Apple
+/// Clang is given C++23 as `c++2b`, which every Apple Clang cuno supports
+/// takes, where `c++23` came with LLVM 17's.
 pub(super) fn std_flag(kind: CompilerKind, standard: Standard) -> &'static str {
     match (kind, standard) {
+        (CompilerKind::AppleClang, Standard::Cxx23) => "-std=c++2b",
+        (CompilerKind::AppleClang, Standard::Cxx17) => "-std=c++17",
+        (CompilerKind::AppleClang, Standard::Cxx20) => "-std=c++20",
+        (CompilerKind::AppleClang, Standard::C11) => "-std=c11",
+        (CompilerKind::AppleClang, Standard::C17) => "-std=c17",
+        (CompilerKind::AppleClang, Standard::C23) => "-std=c2x",
         (CompilerKind::Clang | CompilerKind::Gcc, Standard::Cxx17) => "-std=c++17",
         (CompilerKind::Clang | CompilerKind::Gcc, Standard::Cxx20) => "-std=c++20",
         (CompilerKind::Clang | CompilerKind::Gcc, Standard::Cxx23) => "-std=c++23",
@@ -391,8 +411,9 @@ pub fn check_standard(
             },
             _ => return Ok(()),
         },
-        // Every supported Clang accepts every standard (as `c2x` for C23).
-        CompilerKind::Clang | CompilerKind::ClangCl => return Ok(()),
+        // Every supported Clang accepts every standard (as `c2x` for C23,
+        // and on Apple Clang `c++2b` for C++23).
+        CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => return Ok(()),
     };
 
     if version >= needed {

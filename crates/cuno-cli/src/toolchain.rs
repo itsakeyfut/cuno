@@ -268,6 +268,7 @@ mod tests {
                 version: v(version),
                 prerelease: false,
                 target: Some("x86_64-pc-windows-msvc".to_owned()),
+                apple: false,
             },
             origin: Origin::Path,
         }
@@ -336,6 +337,7 @@ mod tests {
              clang         22.1.8  C:/llvm/clang.exe\n\
              clang-cl      22.1.8  C:/llvm/clang-cl.exe\n\
              gcc           16.2.0  C:/msys64/ucrt64/bin/gcc.exe  (selected: CUNO_COMPILER)\n\
+             apple-clang   not usable: `apple-clang` is not available on Windows\n\
              clang-format  21.1.0  C:/llvm/clang-format.exe\n\
              clang-tidy    20.1.0  C:/llvm/clang-tidy.exe\n"
         );
@@ -401,7 +403,7 @@ mod tests {
             matches!(unknown, Some(ToolchainError::UnknownCompiler { .. })),
             "{unknown:?}"
         );
-        assert_eq!(list.lines().count(), 6, "{list}");
+        assert_eq!(list.lines().count(), 7, "{list}");
         assert!(!list.contains('('), "{list}");
     }
 

@@ -54,10 +54,11 @@ impl<'a> ToolContext<'a> {
     pub fn of(selected: &'a Selected, include: &'a [PathBuf], target: Target) -> ToolContext<'a> {
         let (include, gnuc) = match (target.os(), selected.kind.family()) {
             (TargetOs::Windows, Family::Gnu) => (include, Some(&selected.version)),
-            (TargetOs::Windows, Family::Msvc | Family::Llvm) | (TargetOs::Linux, Family::Msvc) => {
-                (include, None)
-            }
-            (TargetOs::Linux, Family::Llvm | Family::Gnu) => (&[][..], None),
+            (TargetOs::Windows, Family::Msvc | Family::Llvm)
+            | (TargetOs::Linux | TargetOs::Macos, Family::Msvc) => (include, None),
+            // macOS as Linux: the tool finds the SDK's headers as the
+            // driver does, from the SDK the command names (`-isysroot`).
+            (TargetOs::Linux | TargetOs::Macos, Family::Llvm | Family::Gnu) => (&[][..], None),
         };
         ToolContext {
             kind: selected.kind,
@@ -165,7 +166,10 @@ pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolComma
                 }
             }
         }
-        CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::Gcc => {}
+        CompilerKind::ClangCl
+        | CompilerKind::Clang
+        | CompilerKind::Gcc
+        | CompilerKind::AppleClang => {}
     }
     // A tool reading `gcc`'s command learns no target from its name, and
     // on Windows reads MinGW's headers as the MSVC ABI's otherwise

@@ -30,8 +30,8 @@ This page decides how cuno itself is distributed and run as a project. It covers
     - `install.ps1` does not check it (so that `gh` is not required).
   - A final release also publishes all crates to crates.io (installable with `cargo install --locked cuno`). Release candidates are not published to crates.io ([Release process](#release-process)).
 - Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
-- Linux: a shell one-liner ([below](#the-shell-one-liner-linux)).
-  - The release also attaches `cuno-<version>-x86_64-unknown-linux-musl.tar.gz` (with `cuno`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level), its `.sha256`, and `install.sh`, which carry the attestation as the Windows ones do.
+- Linux and macOS: a shell one-liner ([below](#the-shell-one-liner-linux-and-macos)).
+  - The release also attaches `cuno-<version>-x86_64-unknown-linux-musl.tar.gz` and `cuno-<version>-aarch64-apple-darwin.tar.gz` (each with `cuno`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level), their `.sha256` files, and `install.sh`, which carry the attestation as the Windows ones do.
 - For Rust users: `cargo install --locked cuno`.
   - Reason: `--locked` installs with the dependency versions cuno was tested with (the `Cargo.lock` included in the published package). Without it, cargo picks the newest compatible versions at install time, which may be untested or include a malicious update.
 
@@ -96,7 +96,7 @@ It downloads with `curl.exe`, as cuno does ([Downloads](#downloads)), and unpack
 
 - Reason: in PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`, and a `PATH` with Git for Windows' tools first finds a GNU tar that cannot read a zip.
 
-### The shell one-liner (Linux)
+### The shell one-liner (Linux and macOS)
 
 ```text
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
@@ -120,6 +120,13 @@ cuno for Linux is statically linked with musl (`x86_64-unknown-linux-musl`).
 
 - Reason: one file runs on any distribution, whatever its glibc version (design principle 7 in [concept.md](../concept.md)). cuno does little computation and mostly starts other programs, so musl's slow memory allocation does not matter.
 
+cuno for macOS is arm64 (`aarch64-apple-darwin`). `install.sh` recognizes arm64 macOS with `uname` and takes that tar.gz. On any other macOS (Intel), it stops with an error and puts nothing in place.
+
+cuno for macOS is not signed with an Apple Developer ID and not notarized. It is distributed with only the ad-hoc signature that the arm64 linker adds.
+
+- Reason: `install.sh` and `cuno self update` both download with `curl`, so the file gets no quarantine attribute (`com.apple.quarantine`), and Gatekeeper does not block it from starting. Signing and notarization would require enrolling in the Apple Developer Program (a yearly fee) and holding the certificate as a CI secret.
+- A tar.gz downloaded in a browser and unpacked gets the quarantine attribute and is blocked from starting. The installation instructions say to remove it with `xattr -d com.apple.quarantine <path to cuno>`, or to install with the one-liner.
+
 ## Downloads
 
 When cuno fetches from the network (`cuno self update`, fetching for dependency management), it runs `curl`. On Windows, it runs `%SystemRoot%\System32\curl.exe`, which Windows 10 1803 and later include, by its location, and otherwise the `curl.exe` found on `PATH`.
@@ -129,7 +136,7 @@ When cuno fetches from the network (`cuno self update`, fetching for dependency 
 
 On Linux, it runs the `curl` on `PATH`. The same goes for the `tar` used for unpacking.
 
-If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it. On Linux, the `help:` says to install it with the distribution's package. The same goes for a missing `tar`, and on Linux for a missing `unzip`, which extracts `.zip` archives.
+If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it. On Linux, the `help:` says to install it with the distribution's package. On macOS, curl and tar are part of the OS, so it says to put them on `PATH`. The same goes for a missing `tar`, and on Linux for a missing `unzip`, which extracts `.zip` archives.
 
 `curl` is started with `-q` as its first argument, so it reads no user configuration file (`.curlrc`).
 
@@ -159,7 +166,7 @@ Uninstalling is `cuno self uninstall` ([commands.md](commands.md#cuno-self-unins
 
 ## Platforms supported by cuno itself
 
-Supported in the order Windows x64 → Linux x64 → macOS (arm64).
+Supported in the order Windows x64 → Linux x64 → macOS (arm64). Intel macOS (x86_64) is not a target.
 
 ## Versioning policy
 
@@ -183,7 +190,7 @@ Whether to release 1.0 will be considered once production adoption is reported. 
   - The release branch's `CHANGELOG.md` holds a single section for the version, whose heading is rewritten as `## [<x.y.z>-rc.<n>]` to match the release candidate being released. When a fix is taken in, it is added to that section.
   - When nothing is left to fix, the final release is the last release candidate's content with `-rc.<n>` taken off the version number and the section's heading changed to `## [<x.y.z>]`.
 - A release candidate is published on GitHub Releases as a pre-release, with the same attachments as a final release.
-  - The tag is `v<x.y.z>-rc.<n>`, and the attachments are `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip`, its `.sha256`, and `install.ps1`. For Linux, `cuno-<x.y.z>-rc.<n>-x86_64-unknown-linux-musl.tar.gz`, its `.sha256`, and `install.sh`.
+  - The tag is `v<x.y.z>-rc.<n>`, and the attachments are `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip`, its `.sha256`, and `install.ps1`. For Linux, `cuno-<x.y.z>-rc.<n>-x86_64-unknown-linux-musl.tar.gz`, and for macOS `cuno-<x.y.z>-rc.<n>-aarch64-apple-darwin.tar.gz`, each with its `.sha256`, and `install.sh`.
   - The release notes are the section as it stands at that point.
   - It is not published to crates.io.
     - Reason: versions on crates.io cannot be withdrawn, and every candidate would leave a version of every crate behind.

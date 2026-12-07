@@ -210,7 +210,7 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     // "Linux (M8)").
     let (empty_input, mingw): (&str, &[&str]) = match host {
         HostOs::Windows => ("NUL", &["-include", "_mingw.h"]),
-        HostOs::Linux | HostOs::Other(_) => ("/dev/null", &[]),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("/dev/null", &[]),
     };
     let args: Vec<&str> = ["-dM", "-E", "-x", "c"]
         .into_iter()
@@ -277,7 +277,7 @@ pub fn install(
     let cwd = path.parent().unwrap_or(Path::new("."));
     let empty_input = match host {
         HostOs::Windows => "NUL",
-        HostOs::Linux | HostOs::Other(_) => "/dev/null",
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => "/dev/null",
     };
     let ask = |asked: &'static str, args: &[&str], stderr: bool| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -329,7 +329,8 @@ pub fn install(
 
 /// The directories between `#include <...> search starts here:` and `End
 /// of search list.` in `gcc -E -v`'s stderr (or Clang's, which prints the
-/// list the same way), or `None` without both.
+/// list the same way, marking a macOS SDK's frameworks directory with ` (framework
+/// directory)` after it), or `None` without both.
 pub(crate) fn search_list(stderr: &str) -> Option<Vec<PathBuf>> {
     let mut lines = stderr.lines();
     lines.find(|l| l.trim() == "#include <...> search starts here:")?;
@@ -338,7 +339,9 @@ pub(crate) fn search_list(stderr: &str) -> Option<Vec<PathBuf>> {
         if line.trim() == "End of search list." {
             return Some(dirs);
         }
-        dirs.push(normal(Path::new(line.trim())));
+        let dir = line.trim();
+        let dir = dir.strip_suffix(" (framework directory)").unwrap_or(dir);
+        dirs.push(normal(Path::new(dir)));
     }
     None
 }
@@ -966,5 +969,25 @@ End of search list.
         );
         let unended = &clang_18[..clang_18.find("End of search list.").unwrap()];
         assert_eq!(search_list(unended), None);
+    }
+
+    /// A macOS Clang marks the SDK's frameworks directory with
+    /// ` (framework directory)` after it: the directory is read without
+    /// the mark.
+    ///
+    /// Mutation: keep the mark in the path; this test fails.
+    #[test]
+    fn a_framework_directory_is_read_without_its_mark() {
+        let apple = "#include <...> search starts here:\n \
+                     /sdk/usr/include\n \
+                     /sdk/System/Library/Frameworks (framework directory)\n\
+                     End of search list.\n";
+        assert_eq!(
+            search_list(apple),
+            Some(vec![
+                normal(Path::new("/sdk/usr/include")),
+                normal(Path::new("/sdk/System/Library/Frameworks")),
+            ])
+        );
     }
 }

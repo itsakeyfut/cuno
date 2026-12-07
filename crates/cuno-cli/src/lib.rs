@@ -115,7 +115,7 @@ enum Command {
         #[arg(long, value_name = "STANDARD")]
         std: Option<String>,
         /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
-        /// clang-cl / gcc); none is written when not given
+        /// clang-cl / gcc / apple-clang); none is written when not given
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
         /// The package's name (default: the directory's)
@@ -139,7 +139,7 @@ enum Command {
         #[arg(long, value_name = "STANDARD")]
         std: Option<String>,
         /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
-        /// clang-cl / gcc); none is written when not given
+        /// clang-cl / gcc / apple-clang); none is written when not given
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
         /// The package's name (default: the directory's)
@@ -202,7 +202,7 @@ enum Command {
         /// Fix what clang-tidy can, in the sources themselves
         #[arg(long)]
         fix: bool,
-        /// The compiler whose commands are analysed (msvc / clang / clang-cl / gcc / safec)
+        /// The compiler whose commands are analysed (msvc / clang / clang-cl / gcc / apple-clang / safec)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
         /// The target to analyse for (reserved: an error for now)
@@ -231,7 +231,7 @@ enum Command {
     },
     /// Diagnose the environment and show a fix for each problem
     Doctor {
-        /// The compiler to diagnose (msvc / clang / clang-cl / gcc / safec)
+        /// The compiler to diagnose (msvc / clang / clang-cl / gcc / apple-clang / safec)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
     },
@@ -330,7 +330,7 @@ enum ToolchainCommand {
     List,
     /// Make a compiler this user's default
     Default {
-        /// The compiler (msvc / clang / clang-cl / gcc)
+        /// The compiler (msvc / clang / clang-cl / gcc / apple-clang)
         #[arg(value_name = "COMPILER")]
         compiler: String,
     },
@@ -346,7 +346,7 @@ struct BuildOpts {
     /// Build with the given profile (dev / release)
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
-    /// The compiler to use (msvc / clang / clang-cl / gcc / safec)
+    /// The compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec)
     #[arg(long, value_name = "NAME")]
     compiler: Option<String>,
     /// Cross-compile for a target (reserved)
@@ -1445,7 +1445,7 @@ mod tests {
     /// `UnsupportedHost`; this test fails.
     #[test]
     fn an_unsupported_host_stops_exactly_the_commands_that_build() {
-        let macos = HostOs::Other("macos");
+        let macos = HostOs::Other("freebsd");
         let stops: [&[&str]; 13] = [
             &["build"],
             &["check"],
@@ -1466,8 +1466,8 @@ mod tests {
             assert_eq!(code, 3, "{args:?}: {err}");
             let lines: Vec<&str> = err.lines().collect();
             assert!(
-                lines.contains(&"error: cuno cannot build on macos yet")
-                    && lines.contains(&"help: cuno builds on Windows and Linux"),
+                lines.contains(&"error: cuno cannot build on freebsd yet")
+                    && lines.contains(&"help: cuno builds on Windows, Linux and macOS"),
                 "{args:?}: {err}"
             );
         }

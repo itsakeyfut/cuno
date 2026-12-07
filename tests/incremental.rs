@@ -16,16 +16,20 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// The compiler a test runs on when what it tests is no compiler's: the
-/// host's own, MSVC on Windows and GCC elsewhere.
+/// host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
 #[cfg(windows)]
 const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const HOST: (&str, Compiler) = ("gcc", Compiler::Gcc);
+#[cfg(target_os = "macos")]
+const HOST: (&str, Compiler) = ("apple-clang", Compiler::AppleClang);
 
 fn here(compiler: Compiler) -> bool {
     require(compiler, Language::C, "x.c", "x.exe").is_some()

@@ -289,7 +289,7 @@ mod tests {
         std::fs::write(dir.path().join(name), content).unwrap();
         let out = dir.path().join(match HOST {
             HostOs::Windows => "out.zip",
-            HostOs::Linux | HostOs::Other(_) => "out.tar.gz",
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => "out.tar.gz",
         });
         // `-a` picks the format from the name, in Windows' tar and GNU tar.
         let status = Command::new(tar())

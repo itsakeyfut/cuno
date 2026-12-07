@@ -217,7 +217,8 @@ pub fn build(
                 }
                 env.with("PATH", path)
             }
-            cuno_toolchain::TargetOs::Linux => env.clone(),
+            // macOS's test executables record it too (`@executable_path`).
+            cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
         };
         let summary = cuno_test::run(
             &cuno_test::TestRun {

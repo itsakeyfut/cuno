@@ -16,6 +16,8 @@ pub enum TargetOs {
     Windows,
     /// Linux (`docs/en/specs/toolchain.md`, "Linux (M8)").
     Linux,
+    /// macOS on arm64 (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    Macos,
 }
 
 /// The kind of file a target's linker writes. The decisions about a link
@@ -34,6 +36,8 @@ pub enum BinaryFormat {
     Coff,
     /// ELF, Linux's.
     Elf,
+    /// Mach-O, macOS's.
+    MachO,
 }
 
 /// What a build makes programs for.
@@ -57,6 +61,7 @@ impl Target {
         let os = match host {
             HostOs::Windows => TargetOs::Windows,
             HostOs::Linux => TargetOs::Linux,
+            HostOs::Macos => TargetOs::Macos,
             HostOs::Other(os) => return Err(ToolchainError::UnsupportedHost { os }),
         };
         Ok(Target { os })
@@ -72,6 +77,7 @@ impl Target {
         match self.os {
             TargetOs::Windows => BinaryFormat::Coff,
             TargetOs::Linux => BinaryFormat::Elf,
+            TargetOs::Macos => BinaryFormat::MachO,
         }
     }
 
@@ -80,7 +86,7 @@ impl Target {
     pub fn executable(self, name: &str) -> String {
         match self.os {
             TargetOs::Windows => format!("{name}.exe"),
-            TargetOs::Linux => name.to_owned(),
+            TargetOs::Linux | TargetOs::Macos => name.to_owned(),
         }
     }
 
@@ -90,7 +96,7 @@ impl Target {
     pub fn object_suffix(self) -> &'static str {
         match self.os {
             TargetOs::Windows => ".obj",
-            TargetOs::Linux => ".o",
+            TargetOs::Linux | TargetOs::Macos => ".o",
         }
     }
 }
@@ -108,17 +114,20 @@ impl Target {
 /// link with MSVC-built libraries, and GCC for MinGW-w64, which a
 /// Clang-based tool reading GCC's command would not otherwise assume
 /// (`docs/en/specs/build.md`, "Settings and flags" and "Output"). On Linux
-/// the target is the compiler's default, the host's, and cuno passes no
-/// `--target` (`docs/en/specs/toolchain.md`, "Linux (M8)").
+/// and macOS the target is the compiler's default, the host's, and cuno
+/// passes no `--target` (`docs/en/specs/toolchain.md`, "Linux (M8)",
+/// "macOS (M8)"). Apple Clang is not available on Windows; it would be told
+/// the LLVM drivers' value.
 pub fn triple(target: Target, kind: CompilerKind) -> Option<&'static str> {
     match target.os {
         TargetOs::Windows => Some(match kind {
-            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
-                "x86_64-pc-windows-msvc"
-            }
+            CompilerKind::Msvc
+            | CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::AppleClang => "x86_64-pc-windows-msvc",
             CompilerKind::Gcc => "x86_64-w64-mingw32",
         }),
-        TargetOs::Linux => None,
+        TargetOs::Linux | TargetOs::Macos => None,
     }
 }
 
@@ -194,8 +203,10 @@ mod tests {
         let msvc = Some("x86_64-pc-windows-msvc");
         assert_eq!(
             told(windows),
-            [msvc, msvc, msvc, Some("x86_64-w64-mingw32")]
+            [msvc, msvc, msvc, Some("x86_64-w64-mingw32"), msvc]
         );
-        assert_eq!(told(linux), [None, None, None, None]);
+        assert_eq!(told(linux), [None, None, None, None, None]);
+        let macos = Target::native(HostOs::Macos).unwrap();
+        assert_eq!(told(macos), [None, None, None, None, None]);
     }
 }

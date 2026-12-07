@@ -550,7 +550,7 @@ inst_log() {
 inst_tools() {
     local d="$1" t; shift
     mkdir "$d/tools"
-    for t in curl tar gzip mktemp rm mkdir cp mv chmod grep sed tr tail cat cut sha256sum; do
+    for t in curl tar gzip mktemp rm mkdir cp mv chmod grep sed tr tail cat cut uname sha256sum; do
         case " $* " in
             *" $t "*) continue ;;
         esac
@@ -647,6 +647,17 @@ expect "a CUNO_HOME holding \$ places nothing" "untouched" "$(inst_untouched "$d
 expect "a HOME holding \" is refused" "exit 1" \
     "$(env -u CUNO_HOME HOME="$d/h\"o" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")"
 expect "a HOME holding \" is named" "error: the cuno home cannot hold \", \$, \`, \\ or a newline: $d/h\"o/.cuno" "$(cat "$d/err")"
+rm -rf "$d"
+# The archive is x86_64 Linux's: on a Mac (a uname that says so first on
+# PATH) the installer stops before fetching, and places nothing. Guards
+# the system check: without it, the Linux cuno is installed there.
+d="$(inst_case)"
+mkdir "$d/fake"
+printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n' > "$d/fake/uname"
+chmod +x "$d/fake/uname"
+expect "a Mac is refused" "exit 1|error: cuno is released for x86_64 Linux here, not Darwin arm64" \
+    "$(PATH="$d/fake:$PATH" HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?|$(cat "$d/err")")"
+expect "a Mac places nothing" "untouched" "$(inst_untouched "$d")"
 rm -rf "$d"
 # Guards the HOME check: without it, a CUNO_HOME with no HOME reaches the
 # profiles, where `set -u` stops the shell with its own message.

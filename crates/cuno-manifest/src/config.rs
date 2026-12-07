@@ -72,6 +72,8 @@ pub enum Tool {
     ClangCl,
     /// GCC.
     Gcc,
+    /// Apple Clang (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    AppleClang,
     /// safec.
     Safec,
     /// clang-format.
@@ -91,6 +93,7 @@ impl Tool {
         (Tool::Clang, "clang"),
         (Tool::ClangCl, "clang-cl"),
         (Tool::Gcc, "gcc"),
+        (Tool::AppleClang, "apple-clang"),
         (Tool::Safec, "safec"),
         (Tool::ClangFormat, "clang-format"),
         (Tool::ClangTidy, "clang-tidy"),

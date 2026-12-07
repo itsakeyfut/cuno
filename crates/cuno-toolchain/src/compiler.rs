@@ -21,6 +21,9 @@ pub enum CompilerKind {
     ClangCl,
     /// MinGW-w64's GCC (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
     Gcc,
+    /// Apple Clang, macOS's, a compiler of its own with Apple's versions
+    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    AppleClang,
 }
 
 /// How a compiler's command line is written.
@@ -61,11 +64,12 @@ pub enum Dependencies {
 impl CompilerKind {
     /// Every compiler, in the order cuno lists them. A new variant is added
     /// here as well as to the matches below.
-    pub const ALL: [CompilerKind; 4] = [
+    pub const ALL: [CompilerKind; 5] = [
         CompilerKind::Msvc,
         CompilerKind::Clang,
         CompilerKind::ClangCl,
         CompilerKind::Gcc,
+        CompilerKind::AppleClang,
     ];
 
     /// The name used in settings (`msvc`, `clang`, `clang-cl`).
@@ -75,6 +79,7 @@ impl CompilerKind {
             CompilerKind::Clang => "clang",
             CompilerKind::ClangCl => "clang-cl",
             CompilerKind::Gcc => "gcc",
+            CompilerKind::AppleClang => "apple-clang",
         }
     }
 
@@ -82,7 +87,7 @@ impl CompilerKind {
     pub fn syntax(self) -> Syntax {
         match self {
             CompilerKind::Msvc | CompilerKind::ClangCl => Syntax::Cl,
-            CompilerKind::Clang | CompilerKind::Gcc => Syntax::Gnu,
+            CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang => Syntax::Gnu,
         }
     }
 
@@ -90,7 +95,7 @@ impl CompilerKind {
     pub fn family(self) -> Family {
         match self {
             CompilerKind::Msvc => Family::Msvc,
-            CompilerKind::Clang | CompilerKind::ClangCl => Family::Llvm,
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => Family::Llvm,
             CompilerKind::Gcc => Family::Gnu,
         }
     }
@@ -103,20 +108,34 @@ impl CompilerKind {
     pub fn found_by_running(self) -> bool {
         match self {
             CompilerKind::Gcc => true,
-            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => false,
+            CompilerKind::Msvc
+            | CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::AppleClang => false,
         }
     }
 
-    /// Whether it can build for `target`: on Windows every compiler can; on
-    /// Linux only GCC and Clang, cl and clang-cl being refused when selected
-    /// (`docs/en/specs/toolchain.md`, "Linux (M8)"). A new compiler must
-    /// answer here before it can be selected.
+    /// Whether it can build for `target`: on Windows every compiler but
+    /// Apple Clang; on Linux only GCC and Clang; on macOS only Apple Clang
+    /// and Clang. The others are refused when selected
+    /// (`docs/en/specs/toolchain.md`, "Linux (M8)", "macOS (M8)"). A new
+    /// compiler must answer here before it can be selected.
     pub fn builds_for(self, target: Target) -> bool {
         match target.os() {
-            TargetOs::Windows => true,
+            TargetOs::Windows => match self {
+                CompilerKind::Msvc
+                | CompilerKind::Clang
+                | CompilerKind::ClangCl
+                | CompilerKind::Gcc => true,
+                CompilerKind::AppleClang => false,
+            },
             TargetOs::Linux => match self {
                 CompilerKind::Gcc | CompilerKind::Clang => true,
-                CompilerKind::Msvc | CompilerKind::ClangCl => false,
+                CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::AppleClang => false,
+            },
+            TargetOs::Macos => match self {
+                CompilerKind::AppleClang | CompilerKind::Clang => true,
+                CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc => false,
             },
         }
     }
@@ -134,7 +153,7 @@ impl CompilerKind {
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
                 host == HostOs::Windows
             }
-            CompilerKind::Gcc => false,
+            CompilerKind::Gcc | CompilerKind::AppleClang => false,
         }
     }
 
@@ -145,7 +164,7 @@ impl CompilerKind {
     pub fn borrows_msvc_toolset(self) -> bool {
         match self {
             CompilerKind::Clang | CompilerKind::ClangCl => true,
-            CompilerKind::Msvc | CompilerKind::Gcc => false,
+            CompilerKind::Msvc | CompilerKind::Gcc | CompilerKind::AppleClang => false,
         }
     }
 
@@ -159,9 +178,9 @@ impl CompilerKind {
         match target.os() {
             TargetOs::Windows => match self {
                 CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => true,
-                CompilerKind::Gcc => false,
+                CompilerKind::Gcc | CompilerKind::AppleClang => false,
             },
-            TargetOs::Linux => false,
+            TargetOs::Linux | TargetOs::Macos => false,
         }
     }
 
@@ -174,9 +193,12 @@ impl CompilerKind {
         match target.os() {
             TargetOs::Windows => match self {
                 CompilerKind::Gcc => true,
-                CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => false,
+                CompilerKind::Msvc
+                | CompilerKind::Clang
+                | CompilerKind::ClangCl
+                | CompilerKind::AppleClang => false,
             },
-            TargetOs::Linux => false,
+            TargetOs::Linux | TargetOs::Macos => false,
         }
     }
 
@@ -184,9 +206,9 @@ impl CompilerKind {
     /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
     /// so C++ links with the `g++` beside it, named as `program` is with
     /// `gcc` read `g++` (`gcc-13` gives `g++-13`, `gcc.exe` `g++.exe`); and
-    /// on Linux Clang's `clang` none either, so C++ links with the
-    /// `clang++` beside it, named likewise (`clang-18` gives `clang++-18`;
-    /// `docs/en/specs/build.md`, "Linking"). Every other driver links both
+    /// on Linux and macOS Clang's `clang` (Apple's too) none either, so C++
+    /// links with the `clang++` beside it, named likewise (`clang-18` gives
+    /// `clang++-18`; `docs/en/specs/build.md`, "Linking"). Every other driver links both
     /// languages: on Windows the objects name the MSVC standard library
     /// themselves.
     pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
@@ -194,7 +216,7 @@ impl CompilerKind {
         // the only ABI cuno's Clang builds COFF for.
         let adds_no_cxx_library = match target.format() {
             BinaryFormat::Coff => false,
-            BinaryFormat::Elf => true,
+            BinaryFormat::Elf | BinaryFormat::MachO => true,
         };
         let name = program
             .file_name()
@@ -217,22 +239,25 @@ impl CompilerKind {
                     program.with_file_name(name)
                 }
             },
-            CompilerKind::Clang if cxx && adds_no_cxx_library => match name.strip_prefix("clang") {
-                Some(rest) if !rest.starts_with("++") => {
-                    program.with_file_name(format!("clang++{rest}"))
+            CompilerKind::Clang | CompilerKind::AppleClang if cxx && adds_no_cxx_library => {
+                match name.strip_prefix("clang") {
+                    Some(rest) if !rest.starts_with("++") => {
+                        program.with_file_name(format!("clang++{rest}"))
+                    }
+                    // `clang++` already, or a name that does not start with
+                    // `clang` (`cc` pointing at it), is kept as given: no
+                    // `clang++` can be named from it, and one guessed beside
+                    // it may be another Clang's. A C++ link through it then
+                    // fails loudly for want of the C++ library, rather than
+                    // linking with another compiler.
+                    _ => program.to_owned(),
                 }
-                // `clang++` already, or a name that does not start with
-                // `clang` (`cc` pointing at it), is kept as given: no
-                // `clang++` can be named from it, and one guessed beside
-                // it may be another Clang's. A C++ link through it then
-                // fails loudly for want of the C++ library, rather than
-                // linking with another compiler.
-                _ => program.to_owned(),
-            },
+            }
             CompilerKind::Gcc
             | CompilerKind::Msvc
             | CompilerKind::Clang
-            | CompilerKind::ClangCl => program.to_owned(),
+            | CompilerKind::ClangCl
+            | CompilerKind::AppleClang => program.to_owned(),
         }
     }
 
@@ -242,7 +267,10 @@ impl CompilerKind {
     pub fn echoes_source_name(self) -> bool {
         match self {
             CompilerKind::Msvc => true,
-            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::Gcc => false,
+            CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::Gcc
+            | CompilerKind::AppleClang => false,
         }
     }
 
@@ -256,7 +284,7 @@ impl CompilerKind {
     pub fn checks_by_compiling(self) -> bool {
         match self {
             CompilerKind::Msvc | CompilerKind::Gcc => true,
-            CompilerKind::Clang | CompilerKind::ClangCl => false,
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => false,
         }
     }
 
@@ -264,17 +292,21 @@ impl CompilerKind {
     pub fn dependencies(self) -> Dependencies {
         match self {
             CompilerKind::Msvc => Dependencies::SourceDependencies,
-            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::Gcc => {
-                Dependencies::DepFile
-            }
+            CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::Gcc
+            | CompilerKind::AppleClang => Dependencies::DepFile,
         }
     }
 
-    /// The LLVM tool it is found as, for the LLVM family.
+    /// The LLVM tool it is found as, for the LLVM family. Apple Clang is
+    /// found as `clang` is and told apart by what it reports
+    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
     pub fn llvm_tool(self) -> Option<Tool> {
         match self {
             CompilerKind::Msvc | CompilerKind::Gcc => None,
             CompilerKind::Clang => Some(Tool::Clang),
+            CompilerKind::AppleClang => Some(Tool::AppleClang),
             CompilerKind::ClangCl => Some(Tool::ClangCl),
         }
     }
@@ -295,6 +327,13 @@ impl CompilerKind {
             },
             CompilerKind::Gcc => Version {
                 major: 10,
+                minor: 0,
+                patch: 0,
+            },
+            // Apple's numbers: Xcode 16, LLVM 17's equal (`toolchain.md`,
+            // "Minimum compiler versions").
+            CompilerKind::AppleClang => Version {
+                major: 16,
                 minor: 0,
                 patch: 0,
             },
@@ -346,7 +385,7 @@ mod tests {
             let other = kind.uses_msvc_toolset(HostOs::Linux);
             let want = match kind {
                 CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => (true, false),
-                CompilerKind::Gcc => (false, false),
+                CompilerKind::Gcc | CompilerKind::AppleClang => (false, false),
             };
             assert_eq!((windows, other), want, "{}", kind.name());
         }
@@ -355,8 +394,12 @@ mod tests {
     /// Every compiler builds for Windows; only GCC and Clang build for
     /// Linux.
     ///
-    /// Mutation: let cl or clang-cl build for Linux, or refuse GCC or Clang
-    /// there or any compiler on Windows; this test fails.
+    /// Every compiler but Apple Clang builds for Windows; GCC and Clang for
+    /// Linux; Apple Clang and Clang for macOS.
+    ///
+    /// Mutation: let cl or clang-cl build for Linux or macOS, GCC for
+    /// macOS, Apple Clang anywhere but macOS, or refuse one of the others;
+    /// this test fails.
     #[test]
     fn only_gcc_and_clang_build_for_linux() {
         let builds = |target| -> Vec<bool> {
@@ -365,8 +408,10 @@ mod tests {
                 .map(|k| k.builds_for(target))
                 .collect()
         };
-        assert_eq!(builds(windows()), [true, true, true, true]);
-        assert_eq!(builds(linux()), [false, true, false, true]);
+        let macos = Target::native(HostOs::Macos).unwrap();
+        assert_eq!(builds(windows()), [true, true, true, true, false]);
+        assert_eq!(builds(linux()), [false, true, false, true, false]);
+        assert_eq!(builds(macos), [false, true, false, false, true]);
     }
 
     /// Mutation: answer true for clang, clang-cl or GCC, or false for MSVC;
@@ -389,7 +434,7 @@ mod tests {
             .iter()
             .map(|k| k.checks_by_compiling())
             .collect();
-        assert_eq!(by_compiling, [true, false, false, true]);
+        assert_eq!(by_compiling, [true, false, false, true, false]);
     }
 
     /// Mutation: leave a compiler out of `ALL`, list it twice, or reorder it;
@@ -402,10 +447,14 @@ mod tests {
             CompilerKind::Clang => 1,
             CompilerKind::ClangCl => 2,
             CompilerKind::Gcc => 3,
+            CompilerKind::AppleClang => 4,
         };
         let positions: Vec<usize> = CompilerKind::ALL.iter().map(|k| position(*k)).collect();
         assert_eq!(positions, (0..positions.len()).collect::<Vec<_>>());
-        assert_eq!(CompilerKind::ALL.len(), position(CompilerKind::Gcc) + 1);
+        assert_eq!(
+            CompilerKind::ALL.len(),
+            position(CompilerKind::AppleClang) + 1
+        );
     }
 
     /// GCC keeps its version suffix in the `g++` it links C++ with, on
@@ -506,7 +555,7 @@ mod tests {
             .iter()
             .map(|k| k.needs_ascii_paths(windows()))
             .collect();
-        assert_eq!(ascii, [false, false, false, true]);
+        assert_eq!(ascii, [false, false, false, true, false]);
     }
 
     /// On Linux no compiler needs ASCII paths, GCC included.
@@ -519,7 +568,7 @@ mod tests {
             .iter()
             .map(|k| k.needs_ascii_paths(linux()))
             .collect();
-        assert_eq!(ascii, [false, false, false, false]);
+        assert_eq!(ascii, [false, false, false, false, false]);
     }
 
     /// Mutation: say any compiler but GCC does not use the MSVC standard
@@ -530,7 +579,7 @@ mod tests {
             .iter()
             .map(|k| k.uses_msvc_stl(windows()))
             .collect();
-        assert_eq!(msvc_stl, [true, true, true, false]);
+        assert_eq!(msvc_stl, [true, true, true, false, false]);
     }
 
     /// On Linux no compiler builds against the MSVC standard library, so
@@ -544,7 +593,7 @@ mod tests {
             .iter()
             .map(|k| k.uses_msvc_stl(linux()))
             .collect();
-        assert_eq!(msvc_stl, [false, false, false, false]);
+        assert_eq!(msvc_stl, [false, false, false, false, false]);
     }
 
     /// Mutation: say cl or GCC borrows a toolset, or a Clang does not; this
@@ -562,6 +611,7 @@ mod tests {
                 (CompilerKind::Clang, true),
                 (CompilerKind::ClangCl, true),
                 (CompilerKind::Gcc, false),
+                (CompilerKind::AppleClang, false),
             ]
         );
     }
@@ -619,8 +669,19 @@ mod tests {
                     dep,
                     "10.0.0".to_owned()
                 ),
+                (
+                    "apple-clang",
+                    Syntax::Gnu,
+                    Family::Llvm,
+                    Some(Tool::AppleClang),
+                    dep,
+                    "16.0.0".to_owned()
+                ),
             ]
         );
-        assert_eq!(CompilerKind::names(), "msvc, clang, clang-cl or gcc");
+        assert_eq!(
+            CompilerKind::names(),
+            "msvc, clang, clang-cl, gcc or apple-clang"
+        );
     }
 }

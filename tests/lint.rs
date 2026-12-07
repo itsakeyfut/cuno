@@ -20,7 +20,10 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// `path` (written with `/`) as cuno shows it on this system.
@@ -209,7 +212,7 @@ support::per_compiler! {
     /// `bugprone-exception-escape` back in the preset, or drop the NOLINT on
     /// `CUNO_TEST_VALUE`'s conditional; the test of each compiler here fails.
     a_fresh_package_lints_clean = fresh_package_lints_clean,
-    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`a_fresh_package_lints_clean`] on one compiler, when it and clang-tidy

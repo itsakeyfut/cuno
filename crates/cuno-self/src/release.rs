@@ -97,6 +97,8 @@ pub fn archive_name(version: &str, host: HostOs) -> Result<String, SelfError> {
     match host {
         HostOs::Windows => Ok(format!("cuno-{version}-x86_64-pc-windows-msvc.zip")),
         HostOs::Linux => Ok(format!("cuno-{version}-x86_64-unknown-linux-musl.tar.gz")),
+        // macOS's comes with #618.
+        HostOs::Macos => Err(SelfError::NoRelease { os: "macos" }),
         HostOs::Other(os) => Err(SelfError::NoRelease { os }),
     }
 }

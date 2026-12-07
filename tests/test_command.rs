@@ -23,6 +23,8 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang-cl", Compiler::ClangCl),
     #[cfg(target_os = "linux")]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// `path`, written with `/`, as cuno prints a path on this host.
@@ -544,6 +546,7 @@ support::per_compiler! {
         clang = Clang,
         #[cfg(windows)] clang_cl = ClangCl,
         #[cfg(target_os = "linux")] gcc = Gcc,
+        #[cfg(target_os = "macos")] apple_clang = AppleClang,
     ]
 }
 
