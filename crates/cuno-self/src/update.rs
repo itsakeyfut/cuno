@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cuno_core::{HostOs, scratch};
+use cuno_core::{CunoError, HostOs, scratch};
 
 use crate::SelfError;
 use crate::install::Method;
@@ -89,8 +89,12 @@ pub fn install(
     tar: &Path,
 ) -> Result<(), SelfError> {
     let archive = release::archive_name(&version.to_string(), host)?;
-    let work = scratch::in_temp(temp, host, "self-update", "download cuno")
-        .map_err(|e| SelfError::Temp(e.to_string()))?;
+    let work = scratch::in_temp(temp, host, "self-update", "download cuno").map_err(|e| {
+        SelfError::Temp {
+            message: e.to_string(),
+            help: e.help(),
+        }
+    })?;
     let base = release::download_base(releases, version);
     let archive_path = work.path().join(&archive);
     let sum_path = work.path().join(format!("{archive}.sha256"));
@@ -581,6 +585,36 @@ mod tests {
         );
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+
+    /// A temporary directory that cannot hold the work directory is the
+    /// error every command gives, with its help naming the variable that
+    /// decides the directory on the host (`architecture.md`, "What goes in
+    /// `cuno-core`"), and changes nothing.
+    ///
+    /// Mutation: keep only the message of the scratch error, dropping its
+    /// help; this test fails.
+    #[test]
+    fn a_missing_temporary_directory_says_how_to_fix_it() {
+        let (_home, exe) = installed(b"old");
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("missing");
+        let files = server("0.2.0", b"new", false);
+        for (host, variable) in [(HostOs::Windows, "TMP and TEMP"), (HostOs::Linux, "TMPDIR")] {
+            let result = install(&exe, v("0.2.0"), host, &files, RELEASES, &missing, &tar());
+            let Err(err @ SelfError::Temp { .. }) = result else {
+                panic!("{host:?}: {result:?}");
+            };
+            assert_eq!(
+                err.help().as_deref(),
+                Some(
+                    format!("set {variable} to a directory that exists and can be written")
+                        .as_str()
+                ),
+                "{host:?}"
+            );
+        }
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
     }
 
     /// Waits, so that a copy of this test binary runs while another test

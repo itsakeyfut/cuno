@@ -1157,20 +1157,30 @@ mod tests {
     }
 
     /// A temporary directory that does not exist is a setup problem naming
-    /// the check, and the check does not run.
+    /// the check, with the help of the host it was given, and the check
+    /// does not run.
     ///
-    /// Mutation: create the directory with its parents, or run the check
-    /// anyway; this test fails.
+    /// Mutation: create the directory with its parents, run the check
+    /// anyway, or hand `in_temp` another host than the one given; this test
+    /// fails.
     #[test]
     fn a_missing_temporary_directory_is_a_setup_problem() {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("missing");
-        let err = in_scratch(&missing, HostOs::Windows, "doctor", "clang-tidy", |_| {
-            panic!("the check ran without a scratch directory")
-        })
-        .unwrap_err();
-        assert_eq!(err.exit_class(), ExitClass::Setup);
-        assert!(err.to_string().contains(" to check clang-tidy: "), "{err}");
+        for (host, variable) in [(HostOs::Windows, "TMP and TEMP"), (HostOs::Linux, "TMPDIR")] {
+            let err = in_scratch(&missing, host, "doctor", "clang-tidy", |_| {
+                panic!("the check ran without a scratch directory")
+            })
+            .unwrap_err();
+            assert_eq!(err.exit_class(), ExitClass::Setup);
+            assert!(err.to_string().contains(" to check clang-tidy: "), "{err}");
+            assert_eq!(
+                err.help(),
+                Some(format!(
+                    "set {variable} to a directory that exists and can be written"
+                ))
+            );
+        }
         assert!(!missing.exists());
     }
 
