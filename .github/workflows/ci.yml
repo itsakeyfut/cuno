@@ -196,16 +196,19 @@ jobs:
           C:/msys64/usr/bin/bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc'
           C:/msys64/ucrt64/bin/gcc.exe -dumpfullversion
       # What the recipe tests build against on Linux: SDL3's configure
-      # refuses to run without X11 or Wayland development files, and the
-      # Vulkan headers and loader let the installed-Vulkan test run against
-      # /usr instead of skipping (docs/en/specs/dependencies.md).
+      # refuses to run without its video dependencies (the X11 and Wayland
+      # part of https://wiki.libsdl.org/SDL3/README-linux#build-dependencies),
+      # and the Vulkan headers and loader let the installed-Vulkan test run
+      # against /usr instead of skipping (docs/en/specs/dependencies.md).
       - name: Install the libraries the recipe tests use
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libx11-dev libxext-dev libwayland-dev libxkbcommon-dev \
-            wayland-protocols libegl1-mesa-dev libgl1-mesa-dev libvulkan-dev
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev \
+            libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
+            libwayland-dev wayland-protocols libvulkan-dev
       - if: runner.os != 'Windows'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --no-fail-fast
