@@ -23,9 +23,9 @@ pub fn curl_help(host: HostOs) -> &'static str {
             "curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL"
         }
         // Any other system runs the `curl` on `PATH`, as Linux does.
-        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => {
-            "install curl with your distribution's packages"
-        }
+        HostOs::Linux | HostOs::Other(_) => "install curl with your distribution's packages",
+        // macOS comes with curl (`docs/en/specs/distribution.md`, "Downloads").
+        HostOs::Macos => "curl is part of macOS; put it on PATH (/usr/bin/curl)",
     }
 }
 

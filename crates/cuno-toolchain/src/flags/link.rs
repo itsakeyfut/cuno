@@ -225,10 +225,12 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 // The driver hands the level to its LTO plugin
                 // (`-plugin-opt=O<n>`), which otherwise optimises at 2;
                 // lld for COFF is told it after the objects.
+                // Apple's `ld` takes `-O<n>` but does not pass it on to
+                // libLTO, which does take `-mllvm` arguments (build.md,
+                // "Linking").
                 match format {
-                    BinaryFormat::Elf | BinaryFormat::MachO => {
-                        args.push(format!("-O{lto_level}").into())
-                    }
+                    BinaryFormat::Elf => args.push(format!("-O{lto_level}").into()),
+                    BinaryFormat::MachO => args.push(format!("-Wl,-mllvm,-O{lto_level}").into()),
                     BinaryFormat::Coff => {}
                 }
             }
@@ -1234,11 +1236,13 @@ mod tests {
     /// on: the system's linker (no `-fuse-ld`), no subsystem, import
     /// library or `-soname`; the executable records `@executable_path`,
     /// the test executable the profile directory from it, and the library
-    /// an `@rpath` install name and `@loader_path` (`docs/en/specs/build.md`,
-    /// "Building a library" and "Linking").
+    /// an `@rpath` install name and `@loader_path`; LTO's level goes to
+    /// libLTO through `-mllvm` (`docs/en/specs/build.md`, "Building a
+    /// library" and "Linking").
     ///
-    /// Mutation: give Mach-O ELF's answers (`$ORIGIN`, `-soname`), drop the
-    /// install name or an rpath, or link with lld; this test fails.
+    /// Mutation: give Mach-O ELF's answers (`$ORIGIN`, `-soname`, a bare
+    /// `-O<n>` for LTO), drop the install name or an rpath, or link with
+    /// lld; this test fails.
     #[test]
     fn a_macos_link_line_records_rpaths_and_an_install_name() {
         let macos = Target::native(crate::HostOs::Macos).unwrap();
@@ -1291,7 +1295,7 @@ mod tests {
                     .map(|a| a.to_string())
                     .collect()
             };
-            let driver = ["-g", "-flto", "-O3"];
+            let driver = ["-g", "-flto", "-Wl,-mllvm,-O3"];
             assert_eq!(
                 line(exe(""), "app"),
                 with(&driver, "app", &["-Wl,-rpath,@executable_path"]),

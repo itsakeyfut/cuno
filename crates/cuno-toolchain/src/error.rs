@@ -357,7 +357,10 @@ fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
         (HostOs::Macos, _) if compiler == APPLE_CLANG => {
             format!("{verb} Xcode's Command Line Tools (xcode-select --install)")
         }
-        (HostOs::Macos, _) => format!("{verb} LLVM with Homebrew (brew install llvm)"),
+        // Homebrew's LLVM is off PATH (keg-only), where cuno looks.
+        (HostOs::Macos, _) => format!(
+            "{verb} LLVM with Homebrew (brew install llvm) and put its bin, $(brew --prefix llvm)/bin, on PATH"
+        ),
         (HostOs::Other(_), _) => format!("{verb} {compiler}"),
     }
 }
@@ -493,7 +496,7 @@ impl CunoError for ToolchainError {
                 TargetOs::Windows => "use msvc, clang, clang-cl or gcc".to_owned(),
             }),
             ToolchainError::UnsupportedHost { .. } => {
-                Some("cuno builds on Windows and Linux".to_owned())
+                Some("cuno builds on Windows, Linux and macOS".to_owned())
             }
         }
     }

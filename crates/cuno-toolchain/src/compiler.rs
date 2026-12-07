@@ -330,9 +330,10 @@ impl CompilerKind {
                 minor: 0,
                 patch: 0,
             },
-            // Apple's numbers: Xcode 15.
+            // Apple's numbers: Xcode 16, LLVM 17's equal (`toolchain.md`,
+            // "Minimum compiler versions").
             CompilerKind::AppleClang => Version {
-                major: 15,
+                major: 16,
                 minor: 0,
                 patch: 0,
             },
@@ -674,7 +675,7 @@ mod tests {
                     Family::Llvm,
                     Some(Tool::AppleClang),
                     dep,
-                    "15.0.0".to_owned()
+                    "16.0.0".to_owned()
                 ),
             ]
         );

@@ -57,7 +57,7 @@ impl<'a> ToolContext<'a> {
             (TargetOs::Windows, Family::Msvc | Family::Llvm)
             | (TargetOs::Linux | TargetOs::Macos, Family::Msvc) => (include, None),
             // macOS as Linux: the tool finds the SDK's headers as the
-            // driver does, given the same `-isysroot`.
+            // driver does, from the SDK the command names (`-isysroot`).
             (TargetOs::Linux | TargetOs::Macos, Family::Llvm | Family::Gnu) => (&[][..], None),
         };
         ToolContext {
