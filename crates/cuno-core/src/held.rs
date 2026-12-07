@@ -20,23 +20,34 @@ pub fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-/// Elsewhere, not yet exclusive: the hosts cuno builds on besides Windows
-/// come with M8.
+/// Elsewhere, `path` opened and locked with the standard library's file
+/// lock (`flock` on Linux), which the operating system releases when the
+/// file is closed or the process ends, however it ends
+/// (`docs/en/specs/architecture.md`, "Rust"). Held by another, it
+/// is an error of kind `WouldBlock`.
 #[cfg(not(windows))]
 pub fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(path)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// Whether `e` says another process holds the file: Windows' sharing
-/// violation.
+/// violation, or the lock another holds elsewhere.
 pub fn is_held(e: &std::io::Error) -> bool {
     const ERROR_SHARING_VIOLATION: i32 = 32;
     e.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+        || (!cfg!(windows) && e.kind() == std::io::ErrorKind::WouldBlock)
 }
 
 /// `path` held for this process until the file is dropped, waiting while
@@ -64,16 +75,15 @@ pub fn hold(
     }
 }
 
-// Holding a file without sharing is Windows behaviour; its test runs there.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// A file another holder has is waited for, and said so once; it is
     /// had once that holder lets go; with a limit, the wait ends.
     ///
-    /// Mutation: do not wait, say it on every try, or ignore the limit;
-    /// this test fails.
+    /// Mutation: do not wait, say it on every try, ignore the limit, or
+    /// (off Windows) drop the `try_lock`; this test fails.
     #[test]
     fn a_held_file_is_waited_for_and_said_so_once() {
         let dir = tempfile::tempdir().unwrap();
