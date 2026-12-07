@@ -138,6 +138,8 @@ fn a_name_of_cuno_s_directories_is_refused_by_new_and_init() {
 fn the_build_refuses_an_executable_named_as_cuno_s_directory() {
     let (compiler, name, exe) = if cfg!(windows) {
         (Compiler::Msvc, "msvc", "x.exe")
+    } else if cfg!(target_os = "macos") {
+        (Compiler::AppleClang, "apple-clang", "x")
     } else {
         (Compiler::Gcc, "gcc", "x")
     };
