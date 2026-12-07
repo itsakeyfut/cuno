@@ -33,13 +33,13 @@ inline void cuno_test_values_failed(const char *, int, const char *, const char 
 inline void cuno_test_info(const char *) {}
 inline void cuno_test_infof(const char *, ...) {}
 inline void cuno_test_skip(const char *) {}
-inline void cuno_test_format(cuno_test_value, char *buffer, size_t size) {
+inline void cuno_test_format(const cuno_test_value *, char *buffer, size_t size) {
     if (size > 0) {
         buffer[0] = '\0';
     }
 }
-inline void cuno_test_compare(int, cuno_test_value, cuno_test_value, const char *, const char *,
-                              int, int) {}
+inline void cuno_test_compare(int, const cuno_test_value *, const cuno_test_value *,
+                              const char *, const char *, int, int) {}
 inline void cuno_test_approx(long double, long double, long double, const char *, const char *,
                              int, int) {}
 inline void cuno_test_truth(int, int, const char *, const char *, int, int) {}
@@ -101,6 +101,14 @@ inline std::size_t length(const char *s) {
     return n;
 }
 
+// Writes the arithmetic or pointer `value` as the runtime shows it.
+template <class T>
+void show_value(T value, char *out, std::size_t size) {
+    cuno_test_value v;
+    cuno_test_value_of(&v, value);
+    cuno_test_format(&v, out, size);
+}
+
 template <class T>
 void show(const T &value, char *out, std::size_t size) {
     using U = std::remove_cvref_t<T>;
@@ -113,7 +121,7 @@ void show(const T &value, char *out, std::size_t size) {
         out[i] = '\0';
     } else if constexpr (std::is_same_v<U, char *> || std::is_same_v<U, const char *>) {
         if (value == nullptr) {
-            cuno_test_format(cuno_test_value_of(nullptr), out, size);
+            show_value(nullptr, out, size);
         } else {
             quote(value, length(value), out, size);
         }
@@ -123,11 +131,10 @@ void show(const T &value, char *out, std::size_t size) {
     } else if constexpr (text<U>) {
         quote(value.data(), value.size(), out, size);
     } else if constexpr (std::is_enum_v<U>) {
-        cuno_test_format(cuno_test_value_of(static_cast<std::underlying_type_t<U>>(value)), out,
-                         size);
+        show_value(static_cast<std::underlying_type_t<U>>(value), out, size);
     } else if constexpr (std::is_arithmetic_v<U> || std::is_pointer_v<U> ||
                          std::is_null_pointer_v<U>) {
-        cuno_test_format(cuno_test_value_of(value), out, size);
+        show_value(value, out, size);
     } else {
         quote("{?}", 3, out, size);
     }

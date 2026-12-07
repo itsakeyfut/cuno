@@ -729,6 +729,82 @@ fn registration_survives_link_time_optimisation() {
     }
 }
 
+/// GCC compiles tests and the runtime without a `note:`: a value travels
+/// by pointer, since passing or returning the
+/// union holding a `long double` by value makes GCC note its ABI change in
+/// GCC 4.4 (`-Wpsabi`), which `-Werror` does not stop. Linux only: MinGW's
+/// GCC passes that union by reference anyway and notes nothing.
+///
+/// Mutation: make `cuno_test_format` take its value by value again; GCC
+/// notes the ABI change where `test.hpp` calls it and this test fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn gcc_notes_nothing_in_the_headers() {
+    let p = Project::new()
+        .file(
+            "c.c",
+            "#include <cuno/test.h>\n\
+             cuno_test(\"values\") {\n\
+                 long double x = 1.5L;\n\
+                 cuno_check_eq(1, 1);\n\
+                 cuno_check_eq(2.0, 2.0);\n\
+                 cuno_check_eq(x, x);\n\
+                 cuno_check_approx(1.0, 1.0, 0.1);\n\
+             }\n",
+        )
+        .file(
+            "cxx17.cpp",
+            "#include <cuno/test.h>\n\
+             cuno_test(\"values\") {\n\
+                 long double x = 1.5L;\n\
+                 cuno_check_eq(1, 1);\n\
+                 cuno_check_eq(2.0f, 2.0f);\n\
+                 cuno_check_eq(x, x);\n\
+                 cuno_check_approx(1.0, 1.0, 0.1);\n\
+             }\n",
+        )
+        .file(
+            "cxx20.cpp",
+            "#include <cuno/test.hpp>\n\
+             static cuno::test::suite s = [] {\n\
+                 using namespace cuno::test;\n\
+                 test(\"values\", [] {\n\
+                     long double x = 1.5L;\n\
+                     expect(eq(1, 1));\n\
+                     expect(eq(2.0, 2.0));\n\
+                     expect(eq(x, x));\n\
+                     expect(approx(1.0, 1.0, 0.1));\n\
+                 });\n\
+             };\n",
+        );
+    let main = headers().join("cuno").join("test_main.c");
+    let sources = [
+        (p.path().join("c.c"), TEST),
+        (
+            p.path().join("cxx17.cpp"),
+            Flags {
+                std: Std::Cxx17,
+                ..TEST
+            },
+        ),
+        (p.path().join("cxx20.cpp"), CXX20),
+        (main, TEST),
+    ];
+    for (i, (source, flags)) in sources.iter().enumerate() {
+        let Some(cmd) = compile(Compiler::Gcc, *flags, source, &format!("o{i}.obj")) else {
+            return;
+        };
+        let run = p.run_command(cmd);
+        assert_eq!(run.code, Some(0), "{}:\n{}", source.display(), run.stderr);
+        assert!(
+            !run.stderr.contains("note:"),
+            "{}:\n{}",
+            source.display(),
+            run.stderr
+        );
+    }
+}
+
 /// Without `CUNO_TEST`, a file holding tests compiles with no warning and
 /// runs no test code: it links without the runtime (testing.md, "Common
 /// rules"), and a suite's function is never called.
