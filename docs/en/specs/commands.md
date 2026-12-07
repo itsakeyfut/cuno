@@ -1,6 +1,6 @@
 # Commands
 
-The command structure is based on cargo, with additions for C/C++ and for circumstances specific to cuno.
+This page defines cuno's commands, their common and per-command options, the output format and the exit codes. The command structure is based on cargo, with additions for C/C++ and for circumstances specific to cuno.
 
 ## List
 
@@ -35,7 +35,8 @@ See [dependencies.md](dependencies.md) for the stages of dependency management.
 
 ## cuno-specific commands
 
-- **`doctor`**: C/C++ development on Windows often stumbles on the initial environment setup. This command immediately shows what is missing and how to fix it, addressing the "can't start casually" pain point.
+- **`doctor`**: Immediately shows what is missing and how to fix it, addressing the "can't start casually" pain point.
+  - Reason: C/C++ development on Windows often stumbles on the initial environment setup.
 - **`toolchain`**: Toolchain management is integrated into cuno itself rather than split into a separate tool like rustup.
 
 ## Common options
@@ -48,12 +49,21 @@ See [dependencies.md](dependencies.md) for the stages of dependency management.
 | `-q, --quiet` | Minimal output |
 | `--color <when>` | Coloring (auto / always / never) |
 
-- `-q` leaves out only status lines. Status lines are progress and summary lines (`Compiling`, `Running`, `Finished`, `Created`, `Removed`, `cuno doctor`'s `Selected`, `Found` and `Info`, and so on). Errors, warnings, `help:`, a command's results (`cuno test`'s line for each test and its `test result:` line, and so on), and the output of other programs such as the compiler are kept. The note on `-q` in each command's section applies this rule, and new commands follow it too.
-- `-v` and `-q` cannot be given together (a usage error, exit code 2). Between `[term] verbose = true` in a configuration file and `-q`, `-q` wins.
-  - Reason: as with `--color`, a setting given explicitly in command arguments takes precedence over the configuration files.
-- After the arguments are parsed, every command reads the configuration files ([manifest.md](manifest.md)) before it starts its own work, so `[term] color` and `[term] verbose` apply to every command (`--help`, `cuno` with no command, and usage errors are printed before the files are read, as below). A configuration file that cannot be read, or has an error, is an error (exit code 3), and the command's work does not start; `cuno doctor`, however, reports it as a problem and goes on diagnosing ([`cuno doctor`](#cuno-doctor)).
-  - `cuno new` alone reads only the user's `<cuno home>/config.toml`, and does not read the `Cuno.toml` and `.cuno/config.toml` of a project around the current directory. When the user's `config.toml` cannot be read or has an error, it is an error (exit code 3) as for other commands, and nothing is created.
-  - Reason: what `cuno new` creates is a new package, and the surrounding project's settings do not belong to that package. Even if that project's settings are broken, that is no reason to stop creating the new package.
+`-q` leaves out only status lines. Status lines are progress and summary lines (`Compiling`, `Running`, `Finished`, `Created`, `Removed`, `cuno doctor`'s `Selected`, `Found` and `Info`, and so on).
+
+Even with `-q`, errors, warnings, `help:`, a command's results (`cuno test`'s line for each test and its `test result:` line, and so on), and the output of other programs such as the compiler are kept. The note on `-q` in each command's section applies this rule, and new commands follow it too.
+
+`-v` and `-q` cannot be given together (a usage error, exit code 2). Between `[term] verbose = true` in a configuration file and `-q`, `-q` wins.
+
+- Reason: as with `--color`, a setting given explicitly in command arguments takes precedence over the configuration files.
+
+After the arguments are parsed, every command reads the configuration files ([manifest.md](manifest.md)) before it starts its own work. So `[term] color` and `[term] verbose` apply to every command (`--help`, `cuno` with no command, and usage errors are printed before the files are read, as below).
+
+A configuration file that cannot be read, or has an error, is an error (exit code 3), and the command's work does not start. `cuno doctor`, however, reports it as a problem and goes on diagnosing ([`cuno doctor`](#cuno-doctor)).
+
+`cuno new` alone reads only the user's `<cuno home>/config.toml`, and does not read the `Cuno.toml` and `.cuno/config.toml` of a project around the current directory. When the user's `config.toml` cannot be read or has an error, it is an error (exit code 3) as for other commands, and nothing is created.
+
+- Reason: what `cuno new` creates is a new package, and the surrounding project's settings do not belong to that package. Even if that project's settings are broken, that is no reason to stop creating the new package.
 
 ### Available for build commands (`build` / `run` / `check` / `test`)
 
@@ -62,7 +72,7 @@ See [dependencies.md](dependencies.md) for the stages of dependency management.
 | `--release` | Build with the release profile |
 | `--profile <name>` | Build with the specified profile. In the MVP, only `dev` / `release` (anything else is an error, exit code 3) |
 
-- `cuno lint` does not accept these two (specifying one is an unknown option, exit code 2). The reason is in [dev-tools.md](dev-tools.md#target-files).
+`cuno lint` does not accept these two (specifying one is an unknown option, exit code 2). The reason is in [dev-tools.md](dev-tools.md#target-files).
 
 ### Available for build commands and `lint` (`build` / `run` / `check` / `test` / `lint`)
 
@@ -77,20 +87,28 @@ See [dependencies.md](dependencies.md) for the stages of dependency management.
 
 Values of `--color`:
 
-- `auto`: Color only when writing to a terminal. The default.
-- `always`: Always color.
-- `never`: Never color.
+| Value | Meaning |
+|---|---|
+| `auto` | Color only when writing to a terminal. The default |
+| `always` | Always color |
+| `never` | Never color |
 
-- Coloring follows the highest of the following:
-  1. `--color`
-  2. `[term] color` in a configuration file ([manifest.md](manifest.md#term))
-  3. The `NO_COLOR` environment variable. If it is set, it is treated as `never`, even when its value is empty
-  4. The default `auto`
-  - Reason: under the NO_COLOR convention, a setting the user gave explicitly in arguments or a configuration file takes precedence over NO_COLOR. You can keep `NO_COLOR` set for the whole environment and still color cuno alone.
-- The `CLICOLOR` / `CLICOLOR_FORCE` environment variables are not read. To color output that is not a terminal, use `--color always` or `[term] color = "always"`.
-  - Reason: there are already two ways to always color, and this avoids adding more environment variables to read and more precedence rules.
-- `--help`, `cuno` with no command, and usage errors (exit code 2) are printed before the configuration files are read, so `[term] color` does not apply; they follow `--color`, `NO_COLOR` and the default `auto`, in that order. When the value of `--color` itself is invalid, the color of that usage error is decided as if `--color` were absent.
-- Errors shown before the configuration files have been read (such as errors in a configuration file itself) are colored as decided by `--color` and `NO_COLOR` alone.
+Coloring follows the highest of the following.
+
+1. `--color`
+2. `[term] color` in a configuration file ([manifest.md](manifest.md#term))
+3. The `NO_COLOR` environment variable. If it is set, it is treated as `never`, even when its value is empty
+4. The default `auto`
+
+Reason: under the NO_COLOR convention, a setting the user gave explicitly in arguments or a configuration file takes precedence over NO_COLOR. You can keep `NO_COLOR` set for the whole environment and still color cuno alone.
+
+The `CLICOLOR` / `CLICOLOR_FORCE` environment variables are not read. To color output that is not a terminal, use `--color always` or `[term] color = "always"`.
+
+- Reason: there are already two ways to always color, and this avoids adding more environment variables to read and more precedence rules.
+
+`--help`, `cuno` with no command, and usage errors (exit code 2) are printed before the configuration files are read, so `[term] color` does not apply; they follow `--color`, `NO_COLOR` and the default `auto`, in that order. When the value of `--color` itself is invalid, the color of that usage error is decided as if `--color` were absent.
+
+Errors shown before the configuration files have been read (such as errors in a configuration file itself) are colored as decided by `--color` and `NO_COLOR` alone.
 
 ### Without a command (`--version` / `--help` / no arguments)
 
@@ -100,8 +118,11 @@ Values of `--color`:
 | `cuno --help` (`-h`) | stdout | Usage (English) | `0` |
 | `cuno` (no command) | stdout | The same usage as `--help` | `0` |
 
-- `cuno` with no command is not treated as a usage error (same as Cargo).
-- The format of the first line of `--version` is fixed, because scripts and `cuno self update` read it. Any additional information, such as a commit hash, goes on the second and later lines.
+`cuno` with no command is not treated as a usage error (same as cargo).
+
+The format of the first line of `--version` is fixed. Any additional information, such as a commit hash, goes on the second and later lines.
+
+- Reason: scripts and `cuno self update` read it.
 
 ## Per-command options (MVP)
 
@@ -115,36 +136,54 @@ Values of `--color`:
 | `--vcs <kind>` | Version control (git / none). Default git |
 | `--lib` | Create a library package (`kind = "static"`; change the kind in `Cuno.toml` after creation) |
 
-- **Package name rules**: Only alphanumerics, `-`, and `_`. Must start with a letter. Violations are an error (exit code 2). If `--name` is omitted and the directory name does not satisfy the rules, it is also an error, and the user is directed to specify the name with `--name`.
-  - Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
-    - Reason: a package name becomes a directory name and an executable name. On Windows, files or directories with these names cannot be created, or are hard to remove once created.
-  - The names of the directories cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 3), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
-    - Reason: the package name becomes the default executable's name, and the build commands refuse an executable of that name (exit code 3; [project-layout.md](project-layout.md#entry-files-and-package-body)). That a package just made would not build is shown before it is made, with the build's exit code.
-- **If the target directory already exists**, it is an error (exit code 2). Turning an existing directory into a project is handled by [`cuno init`](#cuno-init-path).
-- On Windows, if `<path>` depends on the drive (`/x`, which starts with `\` or `/` without a drive, or `C:x`, which has no separator after the drive), it is an error (exit code 3) and nothing is created: ``error: the path is `<path>`, which depends on the current drive`` and `help: write an absolute path, or a path relative to the current directory`.
-  - Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([manifest.md](manifest.md)).
-- The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++; [manifest.md](manifest.md)).
-- A valid `--compiler` name is written as it is. Whether that compiler is on this machine is not checked (if it is not found, the first build reports it as a selection error; [toolchain.md](toolchain.md)). An unknown name and `safec` give the same error as the build commands' `--compiler` (exit code 3), and nothing is created.
-  - Rationale: the detected compiler is not written when none is given, because `Cuno.toml` is shared by the team and the build would fail for a member who lacks that compiler. A per-machine choice goes in `.cuno/config.toml` or the user-level config.
-- `--lib` creates a library package ([project-layout.md](project-layout.md#libraries)). What it creates is listed in "Files generated with `--lib`" below.
+**Package name rules**: Only alphanumerics, `-`, and `_`. Must start with a letter. Violations are an error (exit code 2). If `--name` is omitted and the directory name does not satisfy the rules, it is also an error, and the user is directed to specify the name with `--name`.
+
+- Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
+  - Reason: a package name becomes a directory name and an executable name. On Windows, files or directories with these names cannot be created, or are hard to remove once created.
+- The names of the directories cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 3), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
+  - Reason: the package name becomes the default executable's name, and the build commands refuse an executable of that name (exit code 3; [project-layout.md](project-layout.md#entry-files-and-package-body)). That a package just made would not build is shown before it is made. The exit code is also the build's.
+
+**If the target directory already exists**, it is an error (exit code 2). Turning an existing directory into a project is handled by [`cuno init`](#cuno-init-path).
+
+On Windows, if `<path>` depends on the drive (`/x`, which starts with `\` or `/` without a drive, or `C:x`, which has no separator after the drive), it is an error (exit code 3) and nothing is created.
+
+```text
+error: the path is `<path>`, which depends on the current drive
+help: write an absolute path, or a path relative to the current directory
+```
+
+- Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([manifest.md](manifest.md)).
+
+The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++) ([manifest.md](manifest.md)).
+
+A valid `--compiler` name is written as it is. Whether that compiler is on this machine is not checked (if it is not found, the first build reports it as a selection error; [toolchain.md](toolchain.md)). An unknown name and `safec` give the same error as the build commands' `--compiler` (exit code 3), and nothing is created.
+
+- Reason: the detected compiler is not written when none is given, because `Cuno.toml` is shared by the team and the build would fail for a member who lacks that compiler. A per-machine choice goes in `.cuno/config.toml` or the user-level config.
+
+`--lib` creates a library package ([project-layout.md](project-layout.md#libraries)). What it creates is listed in "Files generated with `--lib`" below.
 
 Values of `--vcs`:
 
-- `git`: Initialize as a Git repository and generate `.gitignore`. The default.
-  - If git is not installed, a warning is printed and the behavior is the same as `none`.
-  - When creating inside an existing Git repository, `git init` is not run (same as cargo). `.gitignore` is still generated.
-- `none`: Do not initialize version control.
+| Value | Meaning |
+|---|---|
+| `git` | Initialize as a Git repository and generate `.gitignore`. The default |
+| `none` | Do not initialize version control |
+
+With `git`:
+
+- If git is not installed, a warning is printed and the behavior is the same as `none`.
+- When creating inside an existing Git repository, `git init` is not run (same as cargo). `.gitignore` is still generated.
 
 #### Generated files
 
 | File | Contents |
 |---|---|
 | `Cuno.toml` | `name` / `version` (`0.1.0`) under `[package]`, and the key for `--std`'s language (`c-std` or `cxx-std`; `cxx-std = "c++20"` without `--std`). `compiler` under `[toolchain]` only when `--compiler` is given. Otherwise no compiler is written (left to automatic selection) |
-| `src/main.cpp` (`src/main.c` for C) | A `main` that calls a function in `src/calc.cpp` and prints the result, in the way its standard would: `std::cout << ... << '\n'` for C++17 and C++20, `std::println` for C++23, `printf` for C |
+| `src/main.cpp` (`src/main.c` for C) | A `main` that calls a function in `src/calc.cpp` and prints the result. The output fits the standard: `std::cout << ... << '\n'` for C++17 / C++20, `std::println` for C++23, `printf` for C |
 | `src/calc.cpp` / `src/calc.h` (`.c` / `.h` for C) | A small function and its in-source tests ([testing.md](testing.md)). Names that clash with standard headers (`math.h`, etc.) are avoided (since `src/` is on the include path, a clash would cause the standard library's `#include <math.h>` to pick up this file instead) |
 | `.gitignore` | `target/`, `.cuno/`, `compile_commands.json`, `.clang-format`, `.clang-tidy` (the last three are generated by cuno; see [dev-tools.md](dev-tools.md)) |
 
-- Empty `tests/` / `examples/` / `benches/` directories are not created.
+Empty `tests/` / `examples/` / `benches/` directories are not created.
 
 #### Files generated with `--lib`
 
@@ -156,38 +195,69 @@ Values of `--vcs`:
 | `tests/<name>.cpp` (`.c` for C) | An integration test that reads only the public header, with `#include <name/name.h>`, and calls the function |
 | `.gitignore` | The same as above |
 
-- No `main` is created. Right after creation, `cuno build`, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler (MSVC, clang-cl, clang, GCC) and every standard.
-- The public function is `int add(int a, int b)`, as in the `cuno new` sample. File and directory names use the package name as it is (`include/my-lib/my-lib.h` for `my-lib`). Inside the code, the identifier made from the package name with `-` turned into `_` is used (`my_lib` for `my-lib`).
-- With `--lib`, a name the generated code would break on is an error (exit code 2), and nothing is created: ``error: `<name>` cannot name a library: <reason>`` and `help: name the package with --name`. Whatever the language, these names are refused.
-  - The keywords of C and C++ (`int`, `class`, `and_eq` and so on). Whatever `--std` is, the keywords of every standard cuno handles (up to C23 and C++23) are refused. Compared with case.
-  - `std` (the C++ standard library's namespace), compared with case.
-  - The names of these macros (those cuno defines and those the standard headers read by the samples and the test runtime define): `NDEBUG`, `assert`, `errno`, `NULL`, `EOF`, `stdin`, `stdout`, `stderr`, `offsetof`, `setjmp`, `va_arg`, `va_copy`, `va_end`, `va_start`. Only these, compared with case.
-  - A name whose identifier contains `__` or ends with `_` (`a__b`, `a-_b`, `a_`, `a-` and so on): C and C++ reserve such identifiers.
-  - `cuno`, or a name beginning with `cuno_` or `cuno-` (in any case), so as not to collide with cuno's own names (`CUNO_TEST`, `<cuno/...>`).
-  - `main` (in any case): `src/main.*` would be an entry file, not part of the library's body.
-  - Rationale: the name becomes a C++ namespace, a C prefix and file names. With these names `cuno new` would report success while the generated package does not build (with `std` it builds, with undefined behaviour).
-- The code is written the way its language writes a library.
-  - C++: the header uses `#pragma once`. `add` is in the identifier's namespace (`my_lib::add` for `my-lib`). Tests in the modern API, from C++20, write `cuno::test::` in full (a `using namespace` would collide with a package named `test` and the like).
-    - Rationale: so that packages that depend on one another do not collide in their names.
-  - C: the header uses an include guard (`<NAME>_<NAME>_H`; `MY_LIB_MY_LIB_H` for `my-lib`). The function name has the identifier as its prefix (`my_lib_add` for `my-lib`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
-    - Rationale (prefix): C has no namespaces. When two libraries with a function of the same name are linked, one of them is used silently, by link order.
-    - Rationale: so that a C++ package depending on this library does not fail to link because of how names are mangled.
-- The tests are written as `cuno new` chooses by standard (the modern API from C++20, the macro API for C++17 and C; [testing.md](testing.md)). No `main` is written (`cuno test` provides it).
+No `main` is created. Right after creation, `cuno build`, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler (MSVC, clang-cl, clang, GCC) and every standard.
+
+The public function is `int add(int a, int b)`, as in the `cuno new` sample. File and directory names use the package name as it is (`include/my-lib/my-lib.h` for `my-lib`). Inside the code, the identifier made from the package name with `-` turned into `_` is used (`my_lib` for `my-lib`).
+
+With `--lib`, a name the generated code would break on is an error (exit code 2), and nothing is created.
+
+```text
+error: `<name>` cannot name a library: <reason>
+help: name the package with --name
+```
+
+Whatever the language, these names are refused.
+
+- The keywords of C and C++ (`int`, `class`, `and_eq` and so on). Whatever `--std` is, the keywords of every standard cuno handles (up to C23 and C++23) are refused. Compared with case.
+- `std` (the C++ standard library's namespace). Compared with case.
+- The names of these macros (those cuno defines and those the standard headers read by the samples and the test runtime define): `NDEBUG`, `assert`, `errno`, `NULL`, `EOF`, `stdin`, `stdout`, `stderr`, `offsetof`, `setjmp`, `va_arg`, `va_copy`, `va_end`, `va_start`. Only these, compared with case.
+- A name whose identifier contains `__` or ends with `_` (`a__b`, `a-_b`, `a_`, `a-` and so on). C and C++ reserve such identifiers.
+- `cuno`, or a name beginning with `cuno_` or `cuno-` (in any case). This keeps them from colliding with cuno's own names (`CUNO_TEST`, `<cuno/...>`).
+- `main` (in any case). `src/main.*` would be an entry file, not part of the library's body.
+
+Reason: the name becomes a C++ namespace, a C prefix and file names. With these names `cuno new` would report success while the generated package does not build (with `std` it builds, with undefined behaviour).
+
+The code is written the way its language writes a library.
+
+- C++: the header uses `#pragma once`. `add` is in the identifier's namespace (`my_lib::add` for `my-lib`). Tests in the modern API, from C++20, write `cuno::test::` in full (a `using namespace` would collide with a package named `test` and the like).
+  - Reason: so that packages that depend on one another do not collide in their names.
+- C: the header uses an include guard (`<NAME>_<NAME>_H`; `MY_LIB_MY_LIB_H` for `my-lib`).
+  - The function name has the identifier as its prefix (`my_lib_add` for `my-lib`).
+    - Reason: C has no namespaces. When two libraries with a function of the same name are linked, one of them is used silently, by link order.
+  - The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
+    - Reason: so that a C++ package depending on this library does not fail to link because of how names are mangled.
+
+The tests are written as `cuno new` chooses by standard (the modern API from C++20, the macro API for C++17 and C; [testing.md](testing.md)). No `main` is written (`cuno test` provides it).
 
 #### Output and errors
 
-- Once everything is created, ``     Created `<name>` package`` is printed (not under `-q`).
-- The errors in the table below are exit code 2. A file or directory that cannot be created is exit code 3.
+Once everything is created, the following line is printed (not under `-q`).
+
+```text
+     Created `<name>` package
+```
+
+The errors in the table below are exit code 2. A file or directory that cannot be created is exit code 3.
 
 | Case | Message |
 |---|---|
 | The name does not satisfy the rules | `` error: `<name>` is not a valid package name `` and `help: a package name starts with a letter and has only letters, digits, - and _`. If the name came from the directory name, `help: name the package with --name` is also printed |
 | The name is a Windows reserved name | `` error: `<name>` is a reserved name on Windows `` and `help: choose another name` |
-| The name is the name of a cuno directory | `` error: `<name>` cannot name a package: its executable would take the name of cuno's `<directory>` directory `` and `help: choose another name; gen, lib, obj and test are cuno's`. When the name came from the directory name, `help: name the package with --name` is shown as well |
+| The name is the name of a cuno directory | `` error: `<name>` cannot name a package: its executable would take the name of cuno's `<directory>` directory `` and `help: choose another name; gen, lib, obj and test are cuno's`. If the name came from the directory name, `help: name the package with --name` is also printed |
 | The target already exists | `` error: `<path>` already exists `` |
 | `--std` is a standard cuno does not know | `` error: `<standard>` is not a standard cuno knows `` and `help: use one of c11, c17, c23, c++17, c++20, c++23` |
 
-- If git is not found, `warning: git was not found; the package is not under version control` is printed. If `git init` fails, this too is only a warning, `warning: git init failed: <git's output>` (the files have already been created, so what was created is not removed).
+If git is not found, the following warning is printed.
+
+```text
+warning: git was not found; the package is not under version control
+```
+
+If `git init` fails, this too is only a warning (the files have already been created, so what was created is not removed).
+
+```text
+warning: git init failed: <git's output>
+```
 
 ### `cuno init [path]`
 
@@ -201,21 +271,35 @@ What it writes depends on what the directory holds.
 | No source at all (`.c` / `.cpp` / `.cc` / `.cxx`) | `Cuno.toml`, plus the same `src/main.*` and `src/calc.*` as `cuno new` |
 | Sources, but neither of the above (sources only outside `src/`, or no entry file in `src/`) | Nothing; an error (exit code 2) |
 
-- Without `--std`, the language is decided from the sources in `src/`: C++ if there is any C++ source (`cxx-std = "c++20"`), C if there are only `.c` files (`c-std = "c17"`), and C++ when there are no sources (as for `cuno new`).
-- `Cuno.toml` holds what `cuno new` writes (`name` / `version` of `[package]` and the language's key; `[toolchain]` only when `--compiler` is given).
-- With `--lib`, a name that cannot name a library is an error, as with `cuno new --lib`. `Cuno.toml` also gets the `[lib]` that `cuno new --lib` writes, and the table above reads as follows.
-  - No source at all: the files `cuno new --lib` makes are written.
-  - Sources in `src/`: only `Cuno.toml` is written. Having no entry file is not an error (the error `src/ has no executable to build`, for the table's third row when there is no entry file, does not happen with `--lib`). With an entry file, the package has both a library and an executable.
-  - That `src/` cannot become a library (only entry files, so a `static` library has no body source, for example): the same error the build gives (exit code 3; [project-layout.md](project-layout.md#libraries)), and nothing is written. Every error the build gives when it collects the sources is treated this way.
-  - Sources only outside `src/`: the same error as without `--lib`.
-  - When existing sources define `<NAME>_API` themselves (`#define <NAME>_API __declspec(dllexport)` and the like, common in Windows libraries), it overlaps cuno's definition (`<NAME>_API` on the command line), and the build may give a redefinition warning (an error with `warnings-as-errors`). `cuno init --lib` does not look for this. The user removes that definition and leaves it to cuno's ([project-layout.md](project-layout.md#libraries)).
-- **No existing file is overwritten.** If any file it would write is already there, it writes nothing and reports an error. `.gitignore` is the exception: missing lines are added, as below.
-- With `--vcs git` (the default), the `.gitignore` lines of `cuno new` (`target/` and the others) that an existing `.gitignore` lacks are added at its end. Its existing lines, line endings and BOM are kept. Without a `.gitignore`, one is created.
-  - Rationale: making an existing project into a package creates new files that cuno generates (`target/` and the others). Without these lines they are easy to commit by mistake.
-- Git is handled as by `cuno new`:
-  - inside an existing repository there is no `git init`;
-  - when git is missing or `git init` fails, there is only a warning.
-- When done, it prints ``     Created `<name>` package`` (not under `-q`).
+- Reason: a source outside `src/` is not written into `[[bin]]` because cuno gathers the package body only from `src/`. Writing only the entry point would leave the other sources unbuilt, and the link would fail.
+
+Without `--std`, the language is decided from the sources in `src/`: C++ if there is any C++ source (`cxx-std = "c++20"`), C if there are only `.c` files (`c-std = "c17"`), and C++ when there are no sources (as for `cuno new`).
+
+`Cuno.toml` holds what `cuno new` writes (`name` / `version` of `[package]` and the language's key; `[toolchain]` only when `--compiler` is given).
+
+With `--lib`, a name that cannot name a library is an error, as with `cuno new --lib`. `Cuno.toml` also gets the `[lib]` that `cuno new --lib` writes, and the table above reads as follows.
+
+- No source at all: the files `cuno new --lib` makes are written.
+- Sources in `src/`: only `Cuno.toml` is written. Having no entry file is not an error (the error `src/ has no executable to build`, for the table's third row when there is no entry file, does not happen with `--lib`). With an entry file, the package has both a library and an executable.
+- That `src/` cannot become a library (only entry files, so a `static` library has no body source, for example): the same error the build gives (exit code 3; [project-layout.md](project-layout.md#libraries)), and nothing is written. Every error the build gives when it collects the sources is treated this way.
+- Sources only outside `src/`: the same error as without `--lib`.
+
+> [!NOTE]
+> When existing sources define `<NAME>_API` themselves (`#define <NAME>_API __declspec(dllexport)` and the like, common in Windows libraries), it overlaps cuno's definition (`<NAME>_API` on the command line), and the build may give a redefinition warning (an error with `warnings-as-errors`). `cuno init --lib` does not look for this. The user removes that definition and leaves it to cuno's ([project-layout.md](project-layout.md#libraries)).
+
+**No existing file is overwritten.** If any file it would write is already there, it writes nothing and reports an error. `.gitignore` is the exception: missing lines are added, as below.
+
+With `--vcs git` (the default), the `.gitignore` lines of `cuno new` (`target/` and the others) that an existing `.gitignore` lacks are added at its end (its existing lines, line endings and BOM are kept). Without a `.gitignore`, one is created.
+
+- Reason: making an existing project into a package creates new files that cuno generates (`target/` and the others). Without these lines they are easy to commit by mistake.
+
+Git is handled as by `cuno new` (inside an existing repository there is no `git init`; when git is missing or `git init` fails, there is only a warning).
+
+When done, it prints the following line (not under `-q`).
+
+```text
+     Created `<name>` package
+```
 
 | Case | Message |
 |---|---|
@@ -227,13 +311,22 @@ What it writes depends on what the directory holds.
 | Something else is already where a file it would write, or a directory above it, goes (`src` is a file when `src/main.cpp` is to be written, for example) | `` error: <file> already exists `` and `help: cuno init writes no file that is there; move it aside, or add Cuno.toml by hand` |
 | With `--vcs git`, an existing `.gitignore` cannot be added to (not a file, a link, or not readable as UTF-8) | `` error: cannot add to .gitignore: <reason> `` and `help: make it a text file in UTF-8, or use --vcs none` |
 
-- When many sources are found, the first 5 are named, with the number of the rest (`and 2 more`).
-- Inside `src/`, sources are looked for by the same rules the build uses to collect them (a directory whose name starts with `.` is read too; [project-layout.md](project-layout.md#entry-files-and-package-body)).
-  - Rationale: if init and the build looked by different rules, they could disagree, for example init writing the template because it found "no source" while the build then collected other sources too and linked them.
-  - As in the build, `src/` itself having its own `Cuno.toml` (`error: src/ has its own Cuno.toml, which would make it another package`) or a directory in `src/` that cannot be read (``error: cannot read <directory>: <reason>``) is an error (exit code 3), and nothing is written. These are decided before other mistakes, such as in the name or the language.
-- Outside `src/`, where the package body is not collected from, sources are not looked for in the top-level `target/`, in a directory whose name starts with `.` (where tools keep their files, such as `.git/`), in a directory with its own `Cuno.toml` (another package), or through a link. Whether a directory is `src/` and whether it is `target/` are decided by the file system's rules, as the build decides them (on Windows, `Src/` is `src/` and `Target/` is `target/`).
-- Every error is decided before anything is written. When it stops on an error, nothing half-written is left behind.
-- Rationale for not writing a source outside `src/` into `[[bin]]`: cuno gathers the package body only from `src/`. Writing only the entry point would leave the other sources unbuilt, and the link would fail.
+When many sources are found, the first 5 are named, with the number of the rest (`and 2 more`).
+
+Inside `src/`, sources are looked for by the same rules the build uses to collect them (a directory whose name starts with `.` is read too; [project-layout.md](project-layout.md#entry-files-and-package-body)).
+
+- Reason: if init and the build looked by different rules, they could disagree, for example init writing the template because it found "no source" while the build then collected other sources too and linked them.
+
+As in the build, the following are errors (exit code 3), and nothing is written. These are decided before other mistakes, such as in the name or the language.
+
+| Case | Message |
+|---|---|
+| `src/` itself has its own `Cuno.toml` | `error: src/ has its own Cuno.toml, which would make it another package` |
+| A directory in `src/` cannot be read | ``error: cannot read <directory>: <reason>`` |
+
+Outside `src/`, where the package body is not collected from, sources are not looked for in the top-level `target/`, in a directory whose name starts with `.` (where tools keep their files, such as `.git/`), in a directory with its own `Cuno.toml` (another package), or through a link. Whether a directory is `src/` and whether it is `target/` are decided by the file system's rules, as the build decides them (on Windows, `Src/` is `src/` and `Target/` is `target/`).
+
+Every error is decided before anything is written. When it stops on an error, nothing half-written is left behind.
 
 ### `cuno run`
 
@@ -242,23 +335,47 @@ What it writes depends on what the directory holds.
 | `--bin <name>` | The executable to run (required if there are several; if omitted, an error lists the candidates) |
 | `-- <args...>` | Everything after `--` is passed to the program |
 
-- The working directory at run time is **the project root** (where `Cuno.toml` is). This is the base for loading game assets with relative paths.
-- Builds as `cuno build` does (with the same output and the same handling of failures), then runs the chosen executable.
-- How the executable is chosen: if there is only one, that one; with `--bin`, the one of that name. On Windows, names are compared without regard to case, as when checking for duplicate executable names (`--bin APP` runs `app`; see [project-layout.md](project-layout.md#entry-files-and-package-body)). Both are checked before building.
-  - Reason: comparing the same way as the duplicate check means exactly one executable matches, and it is the same file in the output directory too.
-  - Several, and no `--bin`: `error: several executables can be run; choose one with --bin` and `help: available: app, tool` (the candidates' names), exit code 2.
-  - No executable of the name given to `--bin`: ``error: no executable named `x` `` and the same `help:`, exit code 2.
-- Before running, a `Running` line shows the executable's path (relative to the current directory; absolute if it is not under it). Not printed with `-q`.
+The working directory at run time is **the project root** (where `Cuno.toml` is). This is the base for loading game assets with relative paths.
 
+Builds as `cuno build` does (with the same output and the same handling of failures), then runs the chosen executable.
+
+How the executable is chosen: if there is only one, that one; with `--bin`, the one of that name. On Windows, names are compared without regard to case, as when checking for duplicate executable names (`--bin APP` runs `app`; see [project-layout.md](project-layout.md#entry-files-and-package-body)). Both are checked before building.
+
+- Reason: comparing the same way as the duplicate check means exactly one executable matches, and it is the same file in the output directory too.
+
+If there are several and no `--bin`, it is an error (exit code 2), and `help:` lists the candidates' names.
+
+```text
+error: several executables can be run; choose one with --bin
+help: available: app, tool
 ```
+
+When there is no executable of the name given to `--bin`, it is also an error (exit code 2), with the same `help:`.
+
+```text
+error: no executable named `x`
+```
+
+Before running, a `Running` line shows the executable's path (relative to the current directory; absolute if it is not under it). Not printed with `-q`.
+
+```text
     Finished `dev` profile [unoptimized + debuginfo] in 1.24s
      Running `target\debug\app.exe`
 ```
 
-- The program is given the environment variables cuno received, as they are (not the Windows environment resolved for the compiler). stdin, stdout and stderr stay connected.
-- The exit code is the program's exit code ([Exit codes](#exit-codes)).
-- When the program ends with one of the exit codes in the table below (a crash, or a DLL that failed to load), the exit code is still returned as it is, and one line is written to standard error: `` error: `target\debug\app.exe` ended with exit code 0xC0000005, access violation `` (the path as in the `Running` line; the DLL rows are failures before the program starts, so no line says it crashed). With an exit code not in the table, nothing is written. `cuno test` gives the same names to the exit code of a test that ended without writing its result, and of a test executable whose `--list` failed ([testing.md](testing.md#output)).
-  - Reason: these exit codes cannot be read without knowing Windows' exception codes (NTSTATUS). `0xC0000409` is `STATUS_STACK_BUFFER_OVERRUN` in Windows, but its main causes are `abort()` and an uncaught exception, so it is called by the name of the mechanism that raises it (fail fast). Codes not in the table get no name because they cannot be told apart from an ordinary exit (`abort()` in an MSVC Debug build ends with `3`, the same as `exit(3)`). `0xC000013A`, from stopping with `Ctrl+C`, is not in the table, because the user knows they stopped it.
+The program is given the environment variables cuno received, as they are (not the Windows environment resolved for the compiler). stdin, stdout and stderr stay connected.
+
+The exit code is the program's exit code ([Exit codes](#exit-codes)).
+
+When the program ends with one of the exit codes in the table below (a crash, or a DLL that failed to load), the exit code is still returned as it is, and the following line is written to standard error. With an exit code not in the table, nothing is written.
+
+```text
+error: `target\debug\app.exe` ended with exit code 0xC0000005, access violation
+```
+
+The path is the one in the `Running` line. The DLL rows are failures before the program starts, so no line says it crashed.
+
+`cuno test` gives the same names to the exit code of a test that ended without writing its result, and of a test executable whose `--list` failed ([testing.md](testing.md#output)).
 
 | Exit code | Name | Common causes |
 |---|---|---|
@@ -275,8 +392,18 @@ What it writes depends on what the directory holds.
 | `0xC0000139` | `entry point not found` | A function the program needs is missing from a DLL (a different version of the DLL) |
 | `0xC0000142` | `DLL initialization failed` | A DLL failed to initialize |
 
-- On Linux, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and one line, `` error: `target/debug/app` was killed by signal 11 (SIGSEGV) ``, goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown.
-  - Rationale: using the same number as the shell lets a script tell it apart from a normal exit. Returning 1 for a signal would make it indistinguishable from a program that exited normally with 1.
+- Reason: these exit codes cannot be read without knowing Windows' exception codes (NTSTATUS).
+- Reason: `0xC0000409` is `STATUS_STACK_BUFFER_OVERRUN` in Windows, but its main causes are `abort()` and an uncaught exception, so it is called by the name of the mechanism that raises it (fail fast).
+- Reason: codes not in the table get no name because they cannot be told apart from an ordinary exit (`abort()` in an MSVC Debug build ends with `3`, the same as `exit(3)`).
+- Reason: `0xC000013A`, from stopping with `Ctrl+C`, is not in the table, because the user knows they stopped it.
+
+On Linux, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and the following line goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown.
+
+```text
+error: `target/debug/app` was killed by signal 11 (SIGSEGV)
+```
+
+- Reason: using the same number as the shell lets a script tell it apart from a normal exit. Returning 1 for a signal would make it indistinguishable from a program that exited normally with 1.
 
 ### `cuno test [filter]`
 
@@ -285,11 +412,15 @@ What it writes depends on what the directory holds.
 | `[filter]` | Run only tests whose names contain the given string |
 | `--nocapture` | Always show stdout and stderr during tests (by default, only for failed tests) |
 
-- The common options for build commands (`--release`, `--profile`, `--compiler`, `--target-dir`, `-j`) are also available.
-- cuno builds the test build ([build.md](build.md#output-directory)) the same way as `cuno build` (with the same output and the same handling of failures). Then, for each test executable, a `Running` line shows the executable's path before it runs, and the results are shown in the format of [testing.md](testing.md#output).
-- The executable path on the `Running` line is relative to the current directory, as for `cuno run` (absolute if it is not under it). With `-q`, the `Running` line is not printed (the test lines, the failure details and the `test result:` line still are).
-- The filter applies to every test executable alike. An executable with no matching tests still prints `running 0 tests`.
-- Exit codes: `0` when everything passes (including when the filter matches no tests). `1` if even one test fails. A test executable whose list cannot be taken ([testing.md](testing.md#output)) also gives `1`. A build failure is also `1` ([Exit codes](#exit-codes)).
+The common options for build commands (`--release`, `--profile`, `--compiler`, `--target-dir`, `-j`) are also available.
+
+cuno builds the test build ([build.md](build.md#output-directory)) the same way as `cuno build` (with the same output and the same handling of failures). Then, for each test executable, a `Running` line shows the executable's path before it runs, and the results are shown in the format of [testing.md](testing.md#output).
+
+The executable path on the `Running` line is relative to the current directory, as for `cuno run` (absolute if it is not under it). With `-q`, the `Running` line is not printed (the test lines, the failure details and the `test result:` line still are).
+
+The filter applies to every test executable alike. An executable with no matching tests still prints `running 0 tests`.
+
+Exit codes: `0` when everything passes (including when the filter matches no tests). `1` if even one test fails. A test executable whose list cannot be taken ([testing.md](testing.md#output)) also gives `1`. A build failure is also `1` ([Exit codes](#exit-codes)).
 
 ### `cuno clean`
 
@@ -298,15 +429,26 @@ What it writes depends on what the directory holds.
 | `--release` / `--profile <name>` | Delete only that profile's output. If not specified, the entire output directory is deleted |
 | `--target-dir <path>` | The output directory to delete (follows the precedence in [build.md](build.md)) |
 
-- Without a profile, the entire output directory is deleted; with one, only `<output dir>/<profile dir>` (`debug` for `dev`). Nothing outside the output directory is deleted.
-- Before deleting, the output directory is checked by the rules in [build.md](build.md#output-directory). An output directory that is the project itself or above it, or one outside the project set by the project's own settings (`Cuno.toml`, `.cuno/config.toml`), is an error (exit code 3), and nothing is deleted.
-- Run outside a project, it is the same error as `cuno build` (exit code 3).
-- If the output directory exists and has no cuno marker (`.cuno-target`, [build.md](build.md#output-directory)) directly in it, nothing is deleted and it is an error. With a profile too, it is the marker directly in the output directory that is checked (``error: `<output dir>` was not made by cuno; not removing it``, `help: remove it yourself, or set target-dir to a directory cuno builds into`, exit code 3).
-- If the directory to delete does not exist, nothing is done and it succeeds.
-- If a removal fails (a file is in use by another program, for example), it is an error (exit code 3). What was already removed stays removed.
-- At the end, the number of files deleted is shown (`file` for one; not printed with `-q`).
+Without a profile, the entire output directory is deleted; with one, only `<output dir>/<profile dir>` (`debug` for `dev`). Nothing outside the output directory is deleted.
 
+Before deleting, the output directory is checked by the rules in [build.md](build.md#output-directory). An output directory that is the project itself or above it, or one outside the project set by the project's own settings (`Cuno.toml`, `.cuno/config.toml`), is an error (exit code 3), and nothing is deleted.
+
+Run outside a project, it is the same error as `cuno build` (exit code 3).
+
+If the output directory exists and has no cuno marker (`.cuno-target`, [build.md](build.md#output-directory)) directly in it, nothing is deleted and it is an error (exit code 3). With a profile too, it is the marker directly in the output directory that is checked.
+
+```text
+error: `<output dir>` was not made by cuno; not removing it
+help: remove it yourself, or set target-dir to a directory cuno builds into
 ```
+
+If the directory to delete does not exist, nothing is done and it succeeds.
+
+If a removal fails (a file is in use by another program, for example), it is an error (exit code 3). What was already removed stays removed.
+
+At the end, the number of files deleted is shown (`file` for one; not printed with `-q`).
+
+```text
      Removed 42 files
 ```
 
@@ -316,17 +458,32 @@ What it writes depends on what the directory holds.
 |---|---|
 | `--check` | Do not format; fail if any file is not formatted (for CI) |
 
-- At the end, the number of files rewritten is shown (`file` for one; not printed with `-q`).
+At the end, the number of files rewritten is shown (`file` for one; not printed with `-q`).
 
-```
+```text
    Formatted 3 files
 ```
 
-- `--check` writes nothing. For each file that is not formatted it prints ``error: `src/main.cpp` is not formatted``, then ends with `help: run cuno fmt to format them` and exit code 1. If every file is formatted, it prints nothing and exits with code 0.
-  - Reason: clang-format's own check prints several lines for each place that is off, so even a single misformatted line takes a dozen or more lines. There is only one way to fix it, `cuno fmt`, so the file names are enough.
-- A file that could not be formatted is reported as ``error: could not format `src/main.cpp`: <reason>`` and left as it was. The other files are still formatted, the `Formatted` line is still printed, and the exit code is 1. A file that changed while it was being formatted, and a non-empty file for which clang-format printed nothing, are also reported this way and not rewritten.
-  - Reason: a file is not rewritten in place; the new content is written next to it and then replaces it. If cuno stops partway, no half-written file is left behind, and changes saved during formatting are not lost.
-- If clang-format does not accept `[fmt.clang-format]` (an unknown key, for example), it is an error (exit code 3) before any formatting starts.
+`--check` writes nothing. For each file that is not formatted it prints an `error:` line, then ends with a `help:` line and exit code 1. If every file is formatted, it prints nothing and exits with code 0.
+
+```text
+error: `src/main.cpp` is not formatted
+help: run cuno fmt to format them
+```
+
+- Reason: clang-format's own check prints several lines for each place that is off, so even a single misformatted line takes a dozen or more lines. There is only one way to fix it, `cuno fmt`, so the file names are enough.
+
+A file that could not be formatted is reported in the following form and left as it was. The other files are still formatted, the `Formatted` line is still printed, and the exit code is 1.
+
+```text
+error: could not format `src/main.cpp`: <reason>
+```
+
+A file that changed while it was being formatted, and a non-empty file for which clang-format printed nothing, are also reported in this form and not rewritten.
+
+- Reason: a file is not rewritten in place; the new content is written next to it and then replaces it. If cuno stops partway, no half-written file is left behind, and changes saved during formatting are not lost.
+
+If clang-format does not accept `[fmt.clang-format]` (an unknown key, for example), it is an error (exit code 3) before any formatting starts.
 
 ### `cuno lint`
 
@@ -334,19 +491,59 @@ What it writes depends on what the directory holds.
 |---|---|
 | `--fix` | Fix findings that can be fixed automatically |
 
-- Findings are printed as clang-tidy shows them (`file:line:column: warning: ... [check name]` and an excerpt of the code). clang-tidy runs for each source in parallel according to `-j`, and its output is grouped per source so that it does not interleave.
-- clang-tidy's summary lines (`N warnings generated.` and the like) are not printed. When the same finding in the same header comes from several sources, it is printed only once. Findings in files outside the package are not printed, but compile errors (`clang-diagnostic-*` errors) are printed and counted whichever file they are in (because that source could not be analyzed).
-  - Reason: keeping the findings in their original form lets editors and CI read them as they are. Rebuilding them risks missing findings when a clang-tidy version changes how they are shown.
-- The sources analyzed are those with a command in compile_commands.json (the package body, entry files and the sources in `tests/`). Sources that are not built yet, such as those in `examples/` and `benches/`, are not analyzed. A header is analyzed through the sources that include it. Each file is analyzed and counted once (also when two `[[bin]]` name the same file). Files are analyzed and shown in path order (as `cuno fmt` does, without regard to case on Windows).
-- `--fix` fixes only findings in the source files themselves. Headers are not rewritten, and findings in headers are not shown (check them with `cuno lint` without `--fix`). A source that is a link to a file is not fixed either, and ``warning: `src/x.cpp` is a link; cuno lint --fix leaves it`` is printed. With `--fix`, sources are analyzed one at a time. A finding it fixed is shown but counted as neither a warning nor an error. A source whose fix would reach a file outside the package (such as a declaration in an `include-dirs` header) is not fixed, and ``warning: `src/main.cpp` is not fixed: a fix would change `C:\vend\v.h`, which is not the package's`` is printed. A source whose fix would change a link inside the package (a header that is a link, for example) is not fixed either, and ``warning: `src/main.cpp` is not fixed: a fix would change `C:\proj\include\v.h`, which is a link cuno does not write through`` is printed (the link may lead outside the project). A source that could not be written (read-only, for example) is reported as ``error: could not lint``.
-  - Reason: clang-tidy's `--fix` rewrites every header whose findings it is allowed to show. A regular expression that narrows this to the package's own headers cannot be built reliably given the variations in spelling on Windows (letter case, separators), and would end up rewriting third-party headers in `include-dirs`. Analyzing in parallel could let two analyses rewrite the same file at the same time.
-- When no check is enabled (`preset = "none"` and `warn` / `deny` are both empty), clang-tidy is not run; ``warning: no checks are enabled ([lint] preset = "none" and no warn / deny); nothing was analysed`` is printed, and the exit code is 0.
-- When a name written in `allow` / `warn` / `deny` is not known to the clang-tidy in use (for a wildcard, when it matches no check), ``warning: `bugprone-typoo` in `lint.deny` names no check this clang-tidy has`` is printed and the analysis continues. `clang-diagnostic-*` (the compiler's own warnings) is exempt from this check, because clang-tidy does not list those as checks.
-  - Reason: clang-tidy silently ignores names it does not know, so a misspelled `deny` that does nothing would go unnoticed.
-- clang-tidy is stopped after 10 minutes per source, and that source is reported as ``error: could not lint `src/x.cpp`: <reason>`` (exit code 1). The same form is used when clang-tidy exits with a non-zero status and no error finding explains it.
-- At the end, the number of files analyzed and the number of findings are shown (not printed with `-q`).
+Findings are printed as clang-tidy shows them (`file:line:column: warning: ... [check name]` and an excerpt of the code). clang-tidy runs for each source in parallel according to `-j`, and its output is grouped per source so that it does not interleave.
 
+clang-tidy's summary lines (`N warnings generated.` and the like) are not printed. When the same finding in the same header comes from several sources, it is printed only once. Findings in files outside the package are not printed, but compile errors (`clang-diagnostic-*` errors) are printed and counted whichever file they are in (because that source could not be analyzed).
+
+- Reason: keeping the findings in their original form lets editors and CI read them as they are. Rebuilding them risks missing findings when a clang-tidy version changes how they are shown.
+
+The sources analyzed are those with a command in compile_commands.json (the package body, entry files and the sources in `tests/`). Sources that are not built yet, such as those in `examples/` and `benches/`, are not analyzed. A header is analyzed through the sources that include it.
+
+Each file is analyzed and counted once (also when two `[[bin]]` name the same file). Files are analyzed and shown in path order (as `cuno fmt` does, without regard to case on Windows).
+
+`--fix` fixes only findings in the source files themselves. Headers are not rewritten, and findings in headers are not shown (check them with `cuno lint` without `--fix`).
+
+- Reason: clang-tidy's `--fix` rewrites every header whose findings it is allowed to show. A regular expression that narrows this to the package's own headers cannot be built reliably given the variations in spelling on Windows (letter case, separators), and would end up rewriting third-party headers in `include-dirs`.
+
+With `--fix`, sources are analyzed one at a time. A finding it fixed is shown but counted as neither a warning nor an error.
+
+- Reason: analyzing in parallel could let two analyses rewrite the same file at the same time.
+
+`--fix` does not fix the following sources, and prints a warning.
+
+| Source not fixed | Warning |
+|---|---|
+| A source that is a link to a file | ``warning: `src/x.cpp` is a link; cuno lint --fix leaves it`` |
+| A source whose fix would reach a file outside the package (such as a declaration in an `include-dirs` header) | ``warning: `src/main.cpp` is not fixed: a fix would change `C:\vend\v.h`, which is not the package's`` |
+| A source whose fix would reach a link inside the package (a header that is a link, for example), since the link may lead outside the project | ``warning: `src/main.cpp` is not fixed: a fix would change `C:\proj\include\v.h`, which is a link cuno does not write through`` |
+
+- Reason: allowing a fix that reaches a file outside the package would rewrite third-party headers in `include-dirs`.
+
+A source that `--fix` could not write (read-only, for example) is reported as `error: could not lint`.
+
+When no check is enabled (`preset = "none"` and `warn` / `deny` are both empty), clang-tidy is not run; the following warning is printed, and the exit code is 0.
+
+```text
+warning: no checks are enabled ([lint] preset = "none" and no warn / deny); nothing was analysed
 ```
+
+When a name written in `allow` / `warn` / `deny` is not known to the clang-tidy in use (for a wildcard, when it matches no check), the following warning is printed and the analysis continues. `clang-diagnostic-*` (the compiler's own warnings) is exempt from this check, because clang-tidy does not list those as checks.
+
+```text
+warning: `bugprone-typoo` in `lint.deny` names no check this clang-tidy has
+```
+
+- Reason: clang-tidy silently ignores names it does not know, so a misspelled `deny` that does nothing would go unnoticed.
+
+clang-tidy is stopped after 10 minutes per source, and that source is reported in the following form (exit code 1). The same form is used when clang-tidy exits with a non-zero status and no error finding explains it.
+
+```text
+error: could not lint `src/x.cpp`: <reason>
+```
+
+At the end, the number of files analyzed and the number of findings are shown (not printed with `-q`).
+
+```text
       Linted 12 files: 3 warnings, 1 error
 ```
 
@@ -361,35 +558,59 @@ What it writes depends on what the directory holds.
 | `--all-targets` | Check both the program and the tests |
 
 - Reason: targets are chosen the same way as Cargo's `cargo check`. Test code is not checked by default because checking the tests means checking the package body again (with `CUNO_TEST` defined), which would slow down everyday checks.
-- Giving both `--tests` and `--all-targets` is the same as `--all-targets`.
-- Checking the test build uses the same output location as `cuno test` (where the test build goes). On MSVC it runs the same compile as `cuno test`, so a following `cuno test` only links and runs.
 
-- Run outside a project, it is an error (`error: could not find Cuno.toml in <directory> or any parent directory`, exit code 3). When the settings are also wrong (a wrong output directory setting, a user's `config.toml` that cannot be read or has an error, and so on), only the missing project is reported. `cuno run`, `cuno test` and `cuno clean` do the same.
-  - Reason: outside a project these commands can do nothing. Only the one thing to fix (run inside a project) is reported.
-- Before building, the compiler's selection and its pairing with the standard library are checked ([toolchain.md](toolchain.md#minimum-compiler-versions)); if they fail, nothing is built and it is an error (exit code 3).
-- Output (in the form of [Output](#output)):
+Giving both `--tests` and `--all-targets` is the same as `--all-targets`.
 
+Checking the test build uses the same output location as `cuno test` (where the test build goes). On MSVC it runs the same compile as `cuno test`, so a following `cuno test` only links and runs.
+
+Run outside a project, it is an error (exit code 3). When the settings are also wrong (a wrong output directory setting, a user's `config.toml` that cannot be read or has an error, and so on), only the missing project is reported. `cuno run`, `cuno test` and `cuno clean` do the same.
+
+```text
+error: could not find Cuno.toml in <directory> or any parent directory
 ```
+
+- Reason: outside a project these commands can do nothing. Only the one thing to fix (run inside a project) is reported.
+
+Before building, the compiler's selection and its pairing with the standard library are checked ([toolchain.md](toolchain.md#minimum-compiler-versions)). If they fail, nothing is built and it is an error (exit code 3).
+
+The output is in the form of [Output](#output).
+
+```text
    Compiling mylib v0.2.0 (path ../mylib)
    Compiling app v0.1.0 (msvc 19.52.37029)
      Running `cl.exe /nologo /utf-8 ... /c src\main.cpp /Fo...`
     Finished `dev` profile [unoptimized + debuginfo] in 1.24s
 ```
 
-  - One `Compiling` line for each package, before its first step starts. The lines come in the order each package's first step starts. With `-j 1` steps start in build order, so a dependency's line comes first; in parallel, the project's compiles, which do not wait for a dependency, can start first and put its line first (the link waits for the dependency).
-    - The project's package: its name and version, the compiler and its version.
-    - A dependency: its name, version and source, written as `cuno tree` writes it (`(path ../mylib)` and the like).
-    - A package that is up to date and runs nothing gets no line. When everything is up to date and nothing runs, only the `Finished` line is printed.
-    - Reason: which dependencies were compiled, and when something fails, whose step it was, can be seen before reading the error.
-  - With `-v`, a `Running` line with the command before each step (a compile, a link) starts.
-  - A `Finished` line at the end. Inside the brackets is `unoptimized` when `opt-level` is `0` and `optimized` otherwise, followed by `+ debuginfo` when `debug-info` is on.
-  - With `-q`, only errors, warnings and the compilers' output are shown.
-- When a compile or a link fails, the compiler's output is followed by an `error: could not compile` line (`could not link` for a link; both followed by the package's name), exit code 1. After the first failure no new step starts; the steps running are waited for and their output shown too.
-- The output of steps run in parallel is shown step by step, each when it finishes, so their lines do not mix.
-- `--target` is reserved for cross-compiling; giving it is an error (`error: --target is not supported yet`, exit code 3).
-- `cuno check` checks the same sources as the build with syntax-and-type-check-only flags ([build.md](build.md#settings-and-flags)); it produces no object files and does not link (MSVC is the exception; see below). Its output has a `Checking` line instead of `Compiling`, and the same `Finished` line. A failure ends, as a failed compile in a build does, with a `could not compile` line (followed by the package's name), exit code 1.
-  - By the same mechanism as the build, unchanged sources are not checked again ([build.md](build.md#deciding-what-changed)).
-  - On MSVC, `check` runs the build's own compile without linking and produces the build's own objects (`/Zs` does not emit the diagnostics raised during code generation, so `check` could succeed where the build fails; [build.md](build.md#always-on-flags)). The build that follows only links.
+One `Compiling` line is printed for each package, before its first step starts. The lines come in the order each package's first step starts. With `-j 1` steps start in build order, so a dependency's line comes first; in parallel, the project's compiles, which do not wait for a dependency, can start first and put its line first (the link waits for the dependency).
+
+- The project's package: its name and version, the compiler and its version.
+- A dependency: its name, version and source, written as `cuno tree` writes it (`(path ../mylib)` and the like).
+- A package that is up to date and runs nothing gets no line. When everything is up to date and nothing runs, only the `Finished` line is printed.
+
+Reason: which dependencies were compiled, and when something fails, whose step it was, can be seen before reading the error.
+
+With `-v`, a `Running` line shows the command before each step (a compile, a link) starts.
+
+A `Finished` line comes at the end. Inside the brackets is `unoptimized` when `opt-level` is `0` and `optimized` otherwise, followed by `+ debuginfo` when `debug-info` is on.
+
+With `-q`, only errors, warnings and the compilers' output are shown.
+
+When a compile or a link fails, the compiler's output is followed by an `error: could not compile` line (`could not link` for a link; both followed by the package's name), exit code 1. After the first failure no new step starts; the steps running are waited for and their output shown too.
+
+The output of steps run in parallel is shown step by step, each when it finishes, so their lines do not mix.
+
+`--target` is reserved for cross-compiling; giving it is an error (exit code 3).
+
+```text
+error: --target is not supported yet
+```
+
+`cuno check` checks the same sources as the build with syntax-and-type-check-only flags ([build.md](build.md#settings-and-flags)); it produces no object files and does not link (MSVC is the exception; see below). Its output has a `Checking` line instead of `Compiling`, and the same `Finished` line. A failure ends, as a failed compile in a build does, with a `could not compile` line (followed by the package's name), exit code 1.
+
+- By the same mechanism as the build, unchanged sources are not checked again ([build.md](build.md#deciding-what-changed)).
+- On MSVC, `check` runs the build's own compile without linking and produces the build's own objects. The build that follows only links.
+  - Reason: `/Zs` does not emit the diagnostics raised during code generation, so `check` could succeed where the build fails ([build.md](build.md#always-on-flags)).
 
 ### `cuno doctor`
 
@@ -399,10 +620,13 @@ Diagnoses the environment and shows a fix for each problem.
 |---|---|
 | `--compiler <name>` | The compiler to diagnose. Same as `--compiler` of the build commands. If not specified, diagnoses the compiler chosen by the same selection precedence as the build commands ([toolchain.md](toolchain.md#selection)) |
 
-- Can be run outside a project (where no `Cuno.toml` is found). In that case, the compiler is chosen by the precedence without the project layers ([toolchain.md](toolchain.md#selection)).
-- Even if a configuration file (`Cuno.toml`, `.cuno/config.toml`, the user-level config) has an error, or a compiler not supported yet (`safec`) is selected, `doctor` does not stop: it reports it as a problem (exit code `1`) and continues diagnosing the other items.
-  - When a configuration file cannot be read, the compiler is chosen from `--compiler`, `CUNO_COMPILER` and automatic selection only. When that comes to automatic selection, the reason on the `Selected` line says `automatic selection; the configuration could not be read`, so it is not taken for the compiler the configuration chose.
-  - Rationale: `doctor` is what users run when the environment or settings are wrong, so stopping at a configuration error would make it useless.
+Can be run outside a project (where no `Cuno.toml` is found). In that case, the compiler is chosen by the precedence without the project layers ([toolchain.md](toolchain.md#selection)).
+
+Even if a configuration file (`Cuno.toml`, `.cuno/config.toml`, the user-level config) has an error, or a compiler not supported yet (`safec`) is selected, `doctor` does not stop: it reports it as a problem (exit code `1`) and continues diagnosing the other items.
+
+- Reason: `doctor` is what users run when the environment or settings are wrong, so stopping at a configuration error would make it useless.
+
+When a configuration file cannot be read, the compiler is chosen from `--compiler`, `CUNO_COMPILER` and automatic selection only. When that comes to automatic selection, the reason on the `Selected` line says `automatic selection; the configuration could not be read`, so it is not taken for the compiler the configuration chose.
 
 | Result | Condition | Exit code |
 |---|---|---|
@@ -419,7 +643,7 @@ If there are no problems, the exit code is `0`.
 
 One line per item, in the same form as the status lines of the other commands ([Output](#output)). Everything goes to stderr (stdout is kept for a future output that programs read).
 
-```
+```text
     Selected clang-cl 22.1.8 (--compiler)
              C:\Program Files\LLVM\bin\clang-cl.exe
        Using MSVC 19.52.37029 (C:\Program Files\Microsoft Visual Studio\18\Community)
@@ -436,38 +660,47 @@ One line per item, in the same form as the status lines of the other commands ([
 - `Using`: the MSVC toolset used (cl's version and the Visual Studio location; when MSVC is selected, the `Selected` line serves for it) and the Windows SDK.
 - `Accepted`: when Clang is selected, that the MSVC standard library accepts it ([toolchain.md](toolchain.md#minimum-compiler-versions)).
 - `Found`: clang-format and clang-tidy.
-- `Info`: the compilers other than the one asked for: the version of the copy selecting it would use, `not found` when there is none, or `not usable` with the reason when one is found but cannot be used (below cuno's minimum, for example). It is judged as selection judges, except that `[toolchain.version]` is not applied (it applies only to the compiler actually used). They do not affect the exit code. But when the one written in `[toolchain.paths]` cannot be used, it is printed as a problem instead of `Info` (so that it is not first found when switching to that compiler).
-- On Linux neither an MSVC toolset nor a Windows SDK is used, so there are no `Using` and `Accepted` lines. The `Info` lines are for gcc and clang only (msvc and clang-cl are not available on Linux; [toolchain.md](toolchain.md#linux-m8)).
+- `Info`: the compilers other than the one asked for: the version of the copy selecting it would use, `not found` when there is none, or `not usable` with the reason when one is found but cannot be used (below cuno's minimum, for example).
+  - It is judged as selection judges, except that `[toolchain.version]` is not applied.
+    - Reason: it applies only to the compiler actually used.
+  - It does not affect the exit code. But when the one written in `[toolchain.paths]` cannot be used, it is printed as a problem instead of `Info`.
+    - Reason: so that it is not first found out when switching to that compiler.
 
-  ```
-      Selected gcc 13.3.0 (automatic selection)
-               /usr/bin/gcc
-         Found clang-format 18.1.3
-         Found clang-tidy 18.1.3
-          Info clang 18.1.3 (not selected)
-      Finished no problems found
-  ```
+On Linux neither an MSVC toolset nor a Windows SDK is used, so there are no `Using` and `Accepted` lines. The `Info` lines are for gcc and clang only (msvc and clang-cl are not available on Linux; [toolchain.md](toolchain.md#linux-m8)).
 
-- A problem is printed where it is found, as an `error:` and a `help:` line, and diagnosis continues. Warnings about configuration files come first, as `warning:`.
-- With `-q`, only the configuration file warnings and the problems (`error:` and `help:`) are printed. When there is no problem, nothing is printed (the exit code tells).
-- The last line is `Finished no problems found`, or `Finished <n> problems found` (`problem` for one).
+```text
+    Selected gcc 13.3.0 (automatic selection)
+             /usr/bin/gcc
+       Found clang-format 18.1.3
+       Found clang-tidy 18.1.3
+        Info clang 18.1.3 (not selected)
+    Finished no problems found
+```
+
+A problem is printed where it is found, as an `error:` and a `help:` line, and diagnosis continues. Warnings about configuration files come first, as `warning:`.
+
+With `-q`, only the configuration file warnings and the problems (`error:` and `help:`) are printed. When there is no problem, nothing is printed (the exit code tells).
+
+The last line is `Finished no problems found`, or `Finished <n> problems found` (`problem` for one).
 
 ### `cuno toolchain list`
 
 Lists the compilers cuno detects, and clang-format and clang-tidy.
 
-- It can run outside a project. Which compiler is selected follows the same selection precedence as the build commands ([toolchain.md](toolchain.md#selection)).
-- One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use: the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one.
-  - The line of the compiler that is selected shows the copy chosen by the same judgement selection makes (cuno's minimum and `[toolchain.version]`). It ends with `(selected: <reason>)`. The reason is the one on `cuno doctor`'s `Selected` line: `CUNO_COMPILER`, one of the configuration files, or `automatic selection` (this command takes no `--compiler`).
-  - The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]` (which applies only to the compiler actually used).
-  - When nothing is found the line says `not found`. When copies are found and none can be used it says `not usable: <reason>`. A copy written in `[toolchain.paths]` that cannot be used is also `not usable: <reason>`; reporting it as a problem is `cuno doctor`'s job.
-  - When the compiler that should be selected cannot be (not found, or no version meets the requirements), its line gives the reason and ends with `(would be selected: <reason>)`.
-  - On Linux the `msvc` and `clang-cl` lines are printed too, and say why they cannot be used, as in ``not usable: `msvc` is not available on Linux`` ([toolchain.md](toolchain.md#linux-m8)).
-- The list goes to standard output, since it is this command's result, and `-q` does not remove it. Configuration warnings and the like go to standard error, as for every other command.
-  - Rationale: so the list can be redirected (`cuno toolchain list > toolchains.txt`) or piped into another command. A format for programs to read would be added as a separate option, such as `--format json`.
-- The exit code is `0` whenever the list can be printed, whatever is missing. A configuration that cannot be read is an error (exit code 3), as for every other command.
+It can run outside a project. Which compiler is selected follows the same selection precedence as the build commands ([toolchain.md](toolchain.md#selection)).
 
-```
+One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use (the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one).
+
+- The line of the compiler that is selected shows the copy chosen by the same judgement selection makes (cuno's minimum and `[toolchain.version]`). It ends with `(selected: <reason>)`. The reason is the one on `cuno doctor`'s `Selected` line (`CUNO_COMPILER`, one of the configuration files, or `automatic selection`; this command takes no `--compiler`).
+- The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]`.
+  - Reason: it applies only to the compiler actually used.
+- When nothing is found the line says `not found`. When copies are found but cannot be used it says `not usable: <reason>`. A copy written in `[toolchain.paths]` that cannot be used is also `not usable: <reason>` (reporting it as a problem is `cuno doctor`'s job).
+- When the compiler that should be selected cannot be (not found, or the version does not meet the requirement), its line gives the reason and ends with `(would be selected: <reason>)`.
+- On Linux the `msvc` and `clang-cl` lines are printed too, and say why they cannot be used, as in ``not usable: `msvc` is not available on Linux`` ([toolchain.md](toolchain.md#linux-m8)).
+
+Names and versions are padded with spaces to the longest of each.
+
+```text
 msvc          19.52.37029  C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\cl.exe  (selected: automatic selection)
 clang         22.1.8       C:\Program Files\LLVM\bin\clang.exe
 clang-cl      22.1.8       C:\Program Files\LLVM\bin\clang-cl.exe
@@ -476,51 +709,103 @@ clang-format  22.1.8       C:\Program Files\LLVM\bin\clang-format.exe
 clang-tidy    22.1.8       C:\Program Files\LLVM\bin\clang-tidy.exe
 ```
 
-- Names and versions are padded with spaces to the longest of each.
+The list goes to standard output (it is this command's result, and `-q` does not remove it). Configuration warnings and the like go to standard error, as for every other command.
+
+- Reason: so the list can be redirected (`cuno toolchain list > toolchains.txt`) or piped into another command. A format for programs to read would be added as a separate option, such as `--format json`.
+
+The exit code is `0` whenever the list can be printed, whatever is missing. A configuration that cannot be read is an error (exit code 3), as for every other command.
 
 ### `cuno toolchain default <compiler>`
 
 Writes the default compiler to `[toolchain] compiler` in the per-user `<cuno home>/config.toml` ([manifest.md](manifest.md#cunoconfigtoml)). It applies to every build by this user where no other layer chooses a compiler.
 
-- Only `[toolchain] compiler` is changed. The file's other keys, its comments and its order are kept. The file and the cuno home are created if they do not exist.
-- `<compiler>` takes the same names as `--compiler`. A name cuno does not know, or one not supported yet (`safec`), gives the same error as with `--compiler` (exit code 3), and nothing is written.
-- A configuration file that cannot be read, or a `[toolchain]` that is not a table, is an error (exit code 3), and nothing is written.
-- Once written, an `Updated` status line names the key written and the file (on standard error).
+Only `[toolchain] compiler` is changed. The file's other keys, its comments and its order are kept. The file and the cuno home are created if they do not exist.
 
-```
+`<compiler>` takes the same names as `--compiler`. A name cuno does not know, or one not supported yet (`safec`), gives the same error as with `--compiler` (exit code 3), and nothing is written.
+
+A configuration file that cannot be read, or a `[toolchain]` that is not a table, is an error (exit code 3), and nothing is written.
+
+Once written, an `Updated` status line names the key written and the file (on standard error).
+
+```text
      Updated [toolchain] compiler = "gcc" in C:\Users\me\.cuno\config.toml
 ```
 
-- In these cases the default is written and a warning follows (exit code `0`):
-  - Where the command runs, a layer with higher precedence (`--compiler`, `CUNO_COMPILER`, the project's `.cuno/config.toml` or `Cuno.toml`) selects another compiler: `warning: gcc is the default, but here [toolchain] compiler in Cuno.toml selects clang`.
-  - The compiler is not found on this machine, or cannot be used: the `warning:` gives the reason a build would give, and `help:` says how to install it.
-  - Rationale: the default is a setting for all of this user's builds, and choosing a compiler before installing it is a legitimate use, so the write itself is not stopped. A mismatch with what the next build will select should still be visible when the default is written.
+In these cases the default is written and a warning follows (exit code `0`).
+
+- Where the command runs, a layer with higher precedence (`--compiler`, `CUNO_COMPILER`, the project's `.cuno/config.toml` or `Cuno.toml`) selects another compiler.
+
+  ```text
+  warning: gcc is the default, but here [toolchain] compiler in Cuno.toml selects clang
+  ```
+
+- The compiler is not found on this machine, or cannot be used: the `warning:` gives the reason a build would give, and `help:` says how to install it.
+
+Reason: the default is a setting for all of this user's builds, and choosing a compiler before installing it is a legitimate use, so the write itself is not stopped. A mismatch with what the next build will select should still be visible when the default is written.
 
 ### `cuno self update`
 
 Updates cuno to the latest release.
 
-- Runs outside a project too. It does not ask first (installing again the same way undoes it).
-- By how cuno was installed ([distribution.md](distribution.md#self-update)):
-  - By cuno's own installer: it finds the latest version, and when that is newer than the running cuno, downloads the zip and its `.sha256`, checks them, and replaces `cuno.exe`.
-  - By `cargo install`: it does nothing, with `error: cuno was installed by cargo install, so cargo updates it` and `help: run cargo install --locked cuno` (exit code 3).
-  - Otherwise: it does nothing, with `error: <exe> was not installed by cuno's installer, so cuno cannot update it` (`<exe>` is where the running `cuno.exe` is) and `help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"` (exit code 3).
-  - Reason: with exit code 0, a script left to update cuno would take it as updated.
-- The latest version is learnt from where `https://github.com/itsakeyfut/cuno/releases/latest` redirects to (`…/releases/tag/v<version>`), and compared with the running one as `x.y.z`. Anything not of the form `x.y.z` is an error (exit code 3). When the running cuno is a release candidate (`x.y.z-rc.n`, [distribution.md](distribution.md#release-process)), a final release of `x.y.z` or later counts as newer. For a release candidate, the version shown includes `-rc.n` (`   Unchanged cuno 0.3.0-rc.1 is newer than the latest release, 0.2.0`).
-  - When it is the running version, `   Unchanged cuno 0.2.0 is the latest release`; when the running one is newer (a build before a release, say), `   Unchanged cuno 0.3.0 is newer than the latest release, 0.2.0`; nothing is done (exit code 0). It never goes back to an older version.
-- Replacing: the new `cuno.exe` is written to `bin\cuno.exe.new`, then `bin\cuno.exe` is renamed aside to `bin\cuno.exe.old` (a running file cannot be deleted, but can be renamed) and `cuno.exe.new` renamed to `cuno.exe`. If that last rename fails, `cuno.exe.old` is renamed back, and if that fails too, the error says the previous cuno is at `cuno.exe.old`. The next `cuno self update` or `cuno self uninstall` deletes `cuno.exe.old`.
-  - Reason: so that a run stopped part way leaves `cuno.exe` missing or half-written only between two renames.
-- Output (standard error):
+Runs outside a project too. It does not ask first (installing again the same way undoes it).
 
+By how cuno was installed ([distribution.md](distribution.md#self-update)):
+
+- By cuno's own installer: it finds the latest version, and when that is newer than the running cuno, downloads the zip and its `.sha256`, checks them, and replaces `cuno.exe`.
+- By `cargo install`: it does nothing, with the following error (exit code 3).
+
+  ```text
+  error: cuno was installed by cargo install, so cargo updates it
+  help: run cargo install --locked cuno
+  ```
+
+- Otherwise: it does nothing, with the following error (exit code 3). `<exe>` is where the running `cuno.exe` is.
+
+  ```text
+  error: <exe> was not installed by cuno's installer, so cuno cannot update it
+  help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
+  ```
+
+Reason: with exit code 0, a script left to update cuno would take it as updated.
+
+The latest version is learnt from where `https://github.com/itsakeyfut/cuno/releases/latest` redirects to (`…/releases/tag/v<version>`), and compared with the running one as `x.y.z`. Anything not of the form `x.y.z` is an error (exit code 3).
+
+When the running cuno is a release candidate (`x.y.z-rc.n`, [distribution.md](distribution.md#release-process)), a final release of `x.y.z` or later counts as newer. For a release candidate, the version shown includes `-rc.n`.
+
+```text
+   Unchanged cuno 0.3.0-rc.1 is newer than the latest release, 0.2.0
 ```
+
+When the latest is the running version, or the running one is newer (a build before a release, say), nothing is done (exit code 0). It never goes back to an older version. The first line below is shown when they are the same, the second when the running one is newer.
+
+```text
+   Unchanged cuno 0.2.0 is the latest release
+   Unchanged cuno 0.3.0 is newer than the latest release, 0.2.0
+```
+
+Replacing: the new `cuno.exe` is written to `bin\cuno.exe.new`, then `bin\cuno.exe` is renamed aside to `bin\cuno.exe.old` (a running file cannot be deleted, but can be renamed) and `cuno.exe.new` renamed to `cuno.exe`.
+
+If that last rename fails, `cuno.exe.old` is renamed back, and if that fails too, the error says the previous cuno is at `cuno.exe.old`. The next `cuno self update` or `cuno self uninstall` deletes `cuno.exe.old`.
+
+- Reason: so that a run stopped part way leaves `cuno.exe` missing or half-written only between two renames.
+
+Output (standard error):
+
+```text
  Downloading cuno 0.2.0
      Updated cuno 0.1.0 -> 0.2.0
 ```
 
-- These are errors (exit code 3), and `cuno.exe` is not replaced:
-  - `curl` cannot be run, or the download fails ([distribution.md](distribution.md#downloads));
-  - the SHA-256 does not match: `error: <zip> does not match its checksum` (`<zip>` is the zip's name);
-  - the zip holds no `cuno.exe`, or it cannot be taken out or put in place: the reason and the place are shown.
+These are errors (exit code 3), and `cuno.exe` is not replaced.
+
+- `curl` cannot be run, or the download fails ([distribution.md](distribution.md#downloads)).
+- The SHA-256 does not match. `<zip>` is the zip's name.
+
+  ```text
+  error: <zip> does not match its checksum
+  ```
+
+- The zip holds no `cuno.exe`, or it cannot be taken out or put in place: the reason and the place are shown.
 
 ### `cuno self uninstall`
 
@@ -530,23 +815,60 @@ Removes cuno's home and, for a cuno installed by cuno's own installer, its `cuno
 |---|---|
 | `-y` / `--yes` | Remove without asking |
 
-- What it removes: the whole cuno home (`config.toml`, the unpacked bundled headers, compilers installed automatically and so on) and, when cuno's own installer installed it, `<cuno home>\bin` on the user's `PATH`. Nothing in a project (`.cuno/`, `target/`) or anywhere else is touched.
-- If the cuno home is the root of a drive or of a share (`\\server\share`), the user's home directory (`USERPROFILE`, `HOME`) or a directory holding one of them (spelled with `\\?\` or not), nothing is removed and it is an error (exit code 3): `error: refusing to remove <home>: it is not a directory of cuno's own` (`<home>` is the cuno home).
-  - Reason: a mistaken `CUNO_HOME` would otherwise remove the user's files wholesale.
-- If the cuno home or `<cuno home>\bin` is a link (a junction, a symbolic link), nothing is removed and it is an error (exit code 3): `error: refusing to remove <path>: it is a link; remove it and what it leads to by hand`. A link inside the cuno home is removed itself, and what it leads to is not followed.
-  - Reason: following a link would remove files outside the cuno home.
-- Before removing, it shows what it will remove, one line each, and asks `Continue? [y/N]` (standard error). `y` or `yes`, in any case, goes on; anything else ends with nothing removed (exit code 0).
-  - With `-y`, it does not ask.
-  - Without `-y`, when standard input is not a terminal, nothing is removed, with `error: cuno self uninstall asks before deleting, and standard input is not a terminal` and `help: pass -y to remove without asking` (exit code 2).
-  - Reason: so that it never waits for an answer that cannot come.
-- By how cuno was installed:
-  - By cuno's own installer: it takes the entry out of `PATH` and removes the cuno home. The running `cuno.exe` cannot delete itself, so cuno removes everything else, then starts a PowerShell process that waits for cuno to exit and removes `cuno.exe` and the directories left.
-  - By `cargo install`: it removes the cuno home only, with `help: cuno itself was installed by cargo install; run cargo uninstall cuno to remove it` (exit code 0).
-  - Otherwise: it removes the cuno home only, with `help: cuno itself is at <exe>; remove it yourself` (exit code 0).
-- With no cuno home, it shows `warning: nothing to remove: <home> does not exist` (exit code 0).
-- Output (standard error):
+What it removes: the whole cuno home (`config.toml`, the unpacked bundled headers, compilers installed automatically and so on) and, when cuno's own installer installed it, `<cuno home>\bin` on the user's `PATH`. Nothing in a project (`.cuno/`, `target/`) or anywhere else is touched.
 
+If the cuno home is the root of a drive or of a share (`\\server\share`), the user's home directory (`USERPROFILE`, `HOME`) or a directory holding one of them (spelled with `\\?\` or not), nothing is removed and it is an error (exit code 3). `<home>` is the cuno home.
+
+```text
+error: refusing to remove <home>: it is not a directory of cuno's own
 ```
+
+- Reason: a mistaken `CUNO_HOME` would otherwise remove the user's files wholesale.
+
+If the cuno home or `<cuno home>\bin` is a link (a junction, a symbolic link), nothing is removed and it is an error (exit code 3). A link inside the cuno home is removed itself, and what it leads to is not followed.
+
+```text
+error: refusing to remove <path>: it is a link; remove it and what it leads to by hand
+```
+
+- Reason: following a link would remove files outside the cuno home.
+
+Before removing, it shows what it will remove, one line each, and asks `Continue? [y/N]` (standard error). `y` or `yes`, in any case, goes on; anything else ends with nothing removed (exit code 0).
+
+- With `-y`, it does not ask.
+- Without `-y`, when standard input is not a terminal, nothing is removed and it is an error (exit code 2).
+
+  ```text
+  error: cuno self uninstall asks before deleting, and standard input is not a terminal
+  help: pass -y to remove without asking
+  ```
+
+Reason: so that it never waits for an answer that cannot come.
+
+By how cuno was installed:
+
+- By cuno's own installer: it takes the entry out of `PATH` and removes the cuno home. The running `cuno.exe` cannot delete itself, so cuno removes everything else, then starts a PowerShell process that waits for cuno to exit and removes `cuno.exe` and the directories left.
+- By `cargo install`: it removes the cuno home only, and shows the following line (exit code 0).
+
+  ```text
+  help: cuno itself was installed by cargo install; run cargo uninstall cuno to remove it
+  ```
+
+- Otherwise: it removes the cuno home only, and shows the following line (exit code 0).
+
+  ```text
+  help: cuno itself is at <exe>; remove it yourself
+  ```
+
+With no cuno home, it shows the following line (exit code 0).
+
+```text
+warning: nothing to remove: <home> does not exist
+```
+
+Output (standard error):
+
+```text
 This removes:
   C:\Users\me\.cuno
   C:\Users\me\.cuno\bin from PATH
@@ -555,7 +877,7 @@ Continue? [y/N] y
      Removed C:\Users\me\.cuno
 ```
 
-- Anything it cannot remove (other than `cuno.exe`) is an error (exit code 3), naming the place and the reason.
+Anything it cannot remove (other than `cuno.exe`) is an error (exit code 3), naming the place and the reason.
 
 ### `cuno add`
 
@@ -568,101 +890,260 @@ Adds a dependency to `[dependencies]` in `Cuno.toml`, fetches it and records it 
 | `--url <URL>` | From an archive (.zip / .tar.gz) |
 | `--path <path>` | From a local package |
 | `--version <condition>` | Writes down a condition the fetched package's version must satisfy |
-| `--offline` | As in the shared options above (`--locked` is not accepted, as `add` always rewrites `Cuno.lock`) |
+| `--offline` | As in the common options above (`--locked` is not accepted, as `add` always rewrites `Cuno.lock`) |
 
-- Exactly one of `--git`, `--url` and `--path` is required. None (``error: give one of --git, --url and --path``), or two or more, is a usage error (exit code 2). So is giving two or more of `--tag`, `--rev` and `--branch`, or any of them without `--git`.
-- The name is the fetched package's `[package] name`. The key is that name, written as an inline table at the end of `[dependencies]`. If there is no `[dependencies]`, it is created.
-- A relative path given to `--path` is resolved from the current directory, and is written as a path relative to the directory of `Cuno.toml`, separated by `/`.
-- Each value goes through the same checks as a dependency written in `Cuno.toml` (the value rules in [dependencies.md](dependencies.md), the form of `url`, how `version` is written), before anything is fetched. If a check fails, it is an error (exit code 3): nothing is fetched and nothing is written. The exit code is the one the same value written in `Cuno.toml` gives (as with an unknown name given to `--compiler`, the value is wrong, not the way the option is used). The error names the option typed, not a key that is not in `Cuno.toml` yet. The reason part is the same as in the `Cuno.toml` error.
-  ``error: --tag is "a..b", which git cannot take as a reference name``, ``error: --url is "<value>", which is not an https:// or file:// URL``, ``error: --version "<value>" is not a version requirement: <reason>``
-  - If `--path` depends on the drive (`/x`, `C:x`), it is the same error as `cuno new` (``error: the path is `<path>`, which depends on the current drive``).
-- `cuno add <name>` with only a name (`<name>@<condition>` may be written too) adds from the recipe index ([dependencies.md](dependencies.md#stage-2-using-existing-libraries-through-recipes)). Without a requirement, it writes the newest version in the index (pre-releases left out; one named with `@` can be used) as `<name> = "<version>"` (as in Cargo, meaning that version or a compatible later one); with `@<condition>`, it writes that condition. A name the index does not have, or a requirement no version meets, is the same error as written in `Cuno.toml` (exit code 3), and nothing is written. It prints `      Adding <name> v<version> (index)`.
-  - Giving a name together with `--git`, `--url` or `--path` is a usage error (exit code 2), because the name is determined by what is fetched. A name with `--version` is a usage error too (the requirement is written with `@`).
-- To learn the name, the source is fetched first. Since there is no name yet, the fetching line shows only the source (`    Fetching <source>`). Resolution uses what was fetched as is, without fetching it again.
-- If a dependency with the same name already exists, only its source keys (`git`, `tag`, `rev`, `branch`, `url`, `path`) are replaced, keeping the way it is written (an inline table, a `[dependencies.<name>]` table, and so on), and the other keys (such as `version`) are kept. `version` is replaced only when `--version` is given. When adding by name (`cuno add <name>`), however, `version` is replaced too, since setting it is the point; an entry written as a string (`<name> = "1.0"`) has only its value replaced, keeping its comments and spacing. `    Replacing <name> in Cuno.toml` is displayed. Otherwise, `      Adding <name> v<version> (<source>)` is displayed. `<source>` is written as in `cuno tree`. The `Cuno.lock` lines follow ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
-- The other keys, comments and order in `Cuno.toml` are kept as they are. The line endings follow whichever (`\r\n` or `\n`) the original file mostly uses, and the BOM also follows the original. When the dependencies are written as an inline table, `dependencies = { … }`, a dependency is added and replaced in the same way (and `remove` removes one in the same way).
-- If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten. `Cuno.toml` is written first, and `Cuno.lock` only if that succeeded (if `Cuno.toml` cannot be written, both stay as they were). A resolution error does not point at lines of the `Cuno.toml` that has not been written yet.
+Exactly one of `--git`, `--url` and `--path` is required. None, or two or more, is a usage error (exit code 2). So is giving two or more of `--tag`, `--rev` and `--branch`, or any of them without `--git`. The error when none is given is the following.
+
+```text
+error: give one of --git, --url and --path
+```
+
+The name is the fetched package's `[package] name`. The key is that name, written as an inline table at the end of `[dependencies]`. If there is no `[dependencies]`, it is created.
+
+A relative path given to `--path` is resolved from the current directory, and is written as a path relative to the directory of `Cuno.toml`, separated by `/`.
+
+Each value goes through the same checks as a dependency written in `Cuno.toml` (the value rules in [dependencies.md](dependencies.md), the form of `url`, how `version` is written), before anything is fetched. If a check fails, it is an error (exit code 3): nothing is fetched and nothing is written.
+
+The exit code is the one the same value written in `Cuno.toml` gives (as with an unknown name given to `--compiler`, the value is wrong, not the way the option is used). The error names the option typed, not a key that is not in `Cuno.toml` yet. The reason part is the same as in the `Cuno.toml` error.
+
+```text
+error: --tag is "a..b", which git cannot take as a reference name
+error: --url is "<value>", which is not an https:// or file:// URL
+error: --version "<value>" is not a version requirement: <reason>
+```
+
+If `--path` depends on the drive (`/x`, `C:x`), it is the same error as `cuno new`.
+
+```text
+error: the path is `<path>`, which depends on the current drive
+```
+
+`cuno add <name>` with only a name (`<name>@<condition>` may be written too) adds from the recipe index ([dependencies.md](dependencies.md#stage-2-using-existing-libraries-through-recipes)). Without a condition, it writes the newest version in the index (pre-releases left out; one named with `@` can be used) as `<name> = "<version>"` (as in Cargo, meaning that version or a compatible later one); with `@<condition>`, it writes that condition.
+
+A name the index does not have, or a condition no version meets, is the same error as written in `Cuno.toml` (exit code 3), and nothing is written. It prints the following line.
+
+```text
+      Adding <name> v<version> (index)
+```
+
+- Giving a name together with `--git`, `--url` or `--path` is a usage error (exit code 2).
+  - Reason: the name is determined by what is fetched.
+- A name with `--version` is a usage error too (the condition is written with `@`).
+
+To learn the name, the source is fetched first. Since there is no name yet, the fetching line then shows only the source. Resolution uses what was fetched as is, without fetching it again.
+
+```text
+    Fetching <source>
+```
+
+If a dependency with the same name already exists, only its source keys (`git`, `tag`, `rev`, `branch`, `url`, `path`) are replaced, keeping the way it is written (an inline table, a `[dependencies.<name>]` table, and so on), and the other keys (such as `version`) are kept. `version` is replaced only when `--version` is given.
+
+When adding by name (`cuno add <name>`), however, `version` is replaced too, since setting its version or condition is the point; an entry written as a string (`<name> = "1.0"`) has only its value replaced, keeping its comments and spacing.
+
+If a dependency with the same name exists, the following line is displayed.
+
+```text
+    Replacing <name> in Cuno.toml
+```
+
+Otherwise, the following line is displayed. `<source>` is written as in `cuno tree`.
+
+```text
+      Adding <name> v<version> (<source>)
+```
+
+The `Cuno.lock` lines follow ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
+
+The other keys, comments and order in `Cuno.toml` are kept as they are. The line endings follow whichever (`\r\n` or `\n`) the original file mostly uses, and the BOM also follows the original. When the dependencies are written as an inline table, `dependencies = { … }`, a dependency is added and replaced in the same way (and `remove` removes one in the same way).
+
+If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten. `Cuno.toml` is written first, and `Cuno.lock` only if that succeeded (if `Cuno.toml` cannot be written, both stay as they were). A resolution error does not point at lines of the `Cuno.toml` that has not been written yet.
 
 ### `cuno remove <name>...`
 
-- Removes each `<name>` from `[dependencies]` and updates `Cuno.lock` to match. Displays `    Removing <name> from Cuno.toml` for each name (once for a name given more than once). `Cuno.toml` and `Cuno.lock` are written as in `add`.
-- If any of the names is not a dependency, it is an error (exit code 3), and none is removed. The message is ``error: `<name>` is not a dependency in <file>`` with `help: cuno tree shows the dependencies`.
-- `--locked` is not accepted (for the same reason as `add`).
-- A comment on the line just before a removed dependency is not removed; it is kept before the next dependency.
-- If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten.
+Removes each `<name>` from `[dependencies]` and updates `Cuno.lock` to match. `Cuno.toml` and `Cuno.lock` are written as in `add`. For each name (once for a name given more than once), the following line is displayed.
+
+```text
+    Removing <name> from Cuno.toml
+```
+
+If any of the names is not a dependency, it is an error (exit code 3), and none is removed.
+
+```text
+error: `<name>` is not a dependency in <file>
+help: cuno tree shows the dependencies
+```
+
+`--locked` is not accepted (for the same reason as `add`).
+
+A comment on the line just before a removed dependency is not removed; it is kept before the next dependency.
+
+If fetching or resolution fails, neither `Cuno.toml` nor `Cuno.lock` is rewritten.
 
 ### `cuno update [name]`
 
-- With no name, every dependency, and with a name, `<name>` and every package reachable from it through the records in `Cuno.lock` (including those shared with other dependencies), is fetched again and resolved without using the record, and `Cuno.lock` is rewritten. What is reachable is decided before resolution starts, and does not depend on the order in which dependencies are followed. The current commit of a tag or branch, and the current contents of a URL, are recorded.
-- For each dependency that changed, `    Updating <name> <previous record> -> <new record>` is displayed. The record is the first 12 digits of the commit for Git, and the first 16 digits of the SHA-256 for a URL. If nothing changed, nothing is displayed (the fetching lines still appear). `Updating` is displayed only when the record it shows changed (never `x -> x`). A package where only another part of the record changed, and a newly added package, are displayed with `Locking`, and a package that is gone with `Removing` ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
-- If `<name>` is not a dependency written in the root's `Cuno.toml`, it is an error (exit code 3). Dependencies of dependencies are updated together with the dependency that writes them. A `path` dependency is not fetched, but its record is rewritten if its version changed (the `Updating` line shows the previous and new versions).
-- It cannot be used with `--offline` or `--locked` (it fetches again and rewrites): a usage error (exit code 2).
+With no name, every dependency, and with a name, `<name>` and every package reachable from it through the records in `Cuno.lock` (including those shared with other dependencies), is fetched again and resolved without using the record, and `Cuno.lock` is rewritten. What is reachable is decided before resolution starts, and does not depend on the order in which dependencies are followed. The current commit of a tag or branch, and the current contents of a URL, are recorded.
+
+For each dependency that changed, the following line is displayed. The record is the first 12 digits of the commit for Git, and the first 16 digits of the SHA-256 for a URL.
+
+```text
+    Updating <name> <previous record> -> <new record>
+```
+
+If nothing changed, nothing is displayed (the fetching lines still appear). `Updating` is displayed only when the record it shows changed (never `x -> x`). A package where only another part of the record changed, and a newly added package, are displayed with `Locking`, and a package that is gone with `Removing` ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)).
+
+If `<name>` is not a dependency written in the root's `Cuno.toml`, it is an error (exit code 3). Dependencies of dependencies are updated together with the dependency that writes them. A `path` dependency is not fetched, but its record is rewritten if its version changed (the `Updating` line shows the previous and new versions).
+
+It cannot be used with `--offline` or `--locked` (it fetches again and rewrites): a usage error (exit code 2).
 
 ### `cuno tree`
 
-- Displays the dependency graph, indented from the root (standard output). Children are in name order. When the same package appears a second time, it is marked `(*)` and what lies below it is omitted. The source is shown as `git <URL>#<first 12 digits of the commit>`, `url <URL>` or `path <path>`. For a package inside a source, `:<path inside the source>` follows it (to tell apart two packages in the same repository).
-- When a license is written, its SPDX expression ends the line ([dependencies.md](dependencies.md#linking)).
-- The fetching and `Cuno.lock` lines (status lines) go to standard error.
-  ```
-  app v0.1.0
-  ├── fmt v1.2.0 (git https://github.com/example/fmt.git#4b825dc642cb)
-  └── mylib v1.0.0 (url https://example.com/mylib-1.0.zip)
-      └── fmt v1.2.0 (*)
-  ```
+Displays the dependency graph, indented from the root (standard output). Children are in name order. When the same package appears a second time, it is marked `(*)` and what lies below it is omitted.
+
+```text
+app v0.1.0
+├── fmt v1.2.0 (git https://github.com/example/fmt.git#4b825dc642cb)
+└── mylib v1.0.0 (url https://example.com/mylib-1.0.zip)
+    └── fmt v1.2.0 (*)
+```
+
+The source is shown as `git <URL>#<first 12 digits of the commit>`, `url <URL>` or `path <path>`. For a package inside a source, `:<path inside the source>` follows it (to tell apart two packages in the same repository).
+
+When a license is written, its SPDX expression ends the line ([dependencies.md](dependencies.md#linking)).
+
+The fetching and `Cuno.lock` lines (status lines) go to standard error.
 
 ### `cuno vendor`
 
-- Fetches the dependencies, copies their sources to `vendor/`, and writes `[vendor] dir = "vendor"` in `.cuno/config.toml` (created when missing; its other lines and comments are kept). What is copied and how it is used: [dependencies.md](dependencies.md#vendor-dependencies-kept-in-the-repository).
-- Each copy shows `   Vendoring <name> v<version> (<source>)`. Nothing is shown when nothing is copied.
-- `Cuno.lock` is written when missing. `--offline` and `--locked` are as for a build.
-- The exit code is 0 on success, and 3 when it cannot copy, such as when a dependency has been edited.
+Fetches the dependencies, copies their sources to `vendor/`, and writes `[vendor] dir = "vendor"` in `.cuno/config.toml` (created when missing; its other lines and comments are kept). What is copied and how it is used: [dependencies.md](dependencies.md#vendor-dependencies-kept-in-the-repository).
+
+Each copy shows the following line. Nothing is shown when nothing is copied.
+
+```text
+   Vendoring <name> v<version> (<source>)
+```
+
+`Cuno.lock` is written when missing. `--offline` and `--locked` are as for a build.
+
+The exit code is 0 on success, and 3 when it cannot copy, such as when a dependency has been edited.
 
 ### `cuno fetch`
 
-- Fetches every dependency and writes `Cuno.lock`. Does not build. Use it before working offline.
-- Makes the same checks as the build (name, `version`, `[lib]`, conflicts). Only the fetching and `Cuno.lock` status lines are displayed, and if there is nothing to fetch, nothing is displayed.
+Fetches every dependency and writes `Cuno.lock`. Does not build. Use it before working offline.
+
+Makes the same checks as the build (name, `version`, `[lib]`, conflicts). Only the fetching and `Cuno.lock` status lines are displayed, and if there is nothing to fetch, nothing is displayed.
 
 ## Output
 
 ### Language
 
-- Output messages are **unified in English**.
-  - Rationale: international users are expected, error messages are easier to search for, and this is consistent with cargo and others.
-  - Localization is a future consideration.
+Output messages are **unified in English**. Localization is a future consideration.
+
+- Reason: international users are expected, error messages are easier to search for, and this is consistent with cargo and others.
 
 ### Names of other tools
 
-- cuno's own output (the `--help` description, messages) does not name the tools cuno was modeled on (cargo, CMake, etc.).
-  - Rationale: cuno is presented as a tool whose description stands on its own, not as "something like" another tool, so that the description makes sense to users who do not know the tools it was modeled on.
-  - The compilers and tools cuno actually invokes (MSVC, clang, clang-format, etc.) may be named, since diagnostics and guidance need them.
+cuno's own output (the `--help` description, messages) does not name the tools cuno was modeled on (cargo, CMake, etc.).
+
+- Reason: cuno is presented as a tool whose description stands on its own, not as "something like" another tool, so that the description makes sense to users who do not know the tools it was modeled on.
+
+The compilers and tools cuno actually invokes (MSVC, clang, clang-format, etc.) may be named, since diagnostics and guidance need them.
 
 ### Format
 
 Follows cargo.
 
-```
+```text
    Compiling mygame v0.1.0 (msvc 19.40)
     Finished `dev` profile [unoptimized + debuginfo] in 1.24s
      Running `target/debug/mygame.exe`
 ```
 
-- cuno's own errors are shown as `error: ...`, and fixes as `help: ...`.
-- When a cuno error quotes, as its reason, the output of a tool it started to check something (GCC not answering what cuno asked it (such as where its headers are), the MSVC standard library check giving no verdict, and so on), the error line ends with `:` and the quote starts on the next line, not indented. Trailing whitespace in the output, newlines included, is dropped first. If nothing is left (the output is empty or only whitespace), the error line does not end with `:` and nothing is quoted. If what is left runs past 20 lines, the first 20 lines are shown, followed on the next line by `(and <n> more lines)` (`(and 1 more line)` when `<n>` is 1); exactly 20 lines are shown whole. The output of a compile or link step follows the rule for compiler errors and warnings below, not this one.
-  - Rationale: an error line ending with `:` over empty output makes the blank line that follows look like the reason. When a tool prints thousands of lines, all of them land in one `error:` and the `help:` that matters is buried. GCC and Clang often print the fatal error first, so the start is kept.
-- Control characters in what cuno shows but did not write (the output of a compiler, a linker or clang-tidy, a tool's output quoted in an error, and values from `Cuno.toml` and other settings) are shown in the form `\x1b` (`\x` and two hex digits). This covers 0x00–0x1F and 0x7F, except a newline, a tab, a CR right before a newline, and the color in the output of a compiler cuno asked for color when it colors its output. Color here is what only changes how shown text looks (an SGR, starting `ESC [` and ending in `m`, made only of bold, italic, underline, a foreground color, their undoing, and a reset) and the erase to the end of the line GCC writes after a color (`ESC [ K`). A sequence that conceals, reverses, blinks or sets a background color is not color, and is shown escaped. The values in cuno's messages are Unicode strings, so there U+0080–U+009F are also shown, in the form `\u{9b}`. Likewise in cuno's messages, the bidirectional controls that reorder how a line is displayed (Unicode `Bidi_Control`: U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) U+2028 and U+2029 (line and paragraph separators), which show a value as more than one line, and the invisible U+200B (zero-width space), U+2060–U+2064, U+206A–U+206F (deprecated format controls), U+00AD (soft hyphen), U+180E and U+FEFF are shown in the form `\u{202e}`. A tool's output is handled as bytes, so these are not covered there.
-  - A newline in cuno's messages is also shown, as `\x0a` (and a CR before a newline as `\x0d`). A message's text is one line, and the lines that follow it (the place in `Cuno.toml`, ` --> Cuno.toml:2:1`, the output of a tool quoted as the reason, and the like) are written by cuno as lines of their own. What cuno puts together over several lines, such as `cuno self uninstall`'s confirmation question, is written one line at a time too. clap's text telling of a command-line mistake keeps its newlines, since clap puts it together over several lines itself (the arguments are what the user typed).
-    - Reason: a newline in a value can make a second line that looks like one of cuno's (`help:` and the like). Stopping every newline in a message, rather than guarding each place a value is put in, makes a place left unguarded visible as `\x0a`.
-  - cuno's messages are, besides the `error:`, `warning:`, `help:` and status lines, the text that tells of a command-line mistake (written by clap, which quotes the argument as it is; clap's color is kept by the same color rule as a tool's output; without color, clap itself drops the escape sequences in the argument it quotes; the output of `--help` and `--version` is not covered), the line giving why a test of `cuno test` could not be started, and `cuno self uninstall`'s confirmation question. The data written to standard output (`cuno tree`, the list of `cuno toolchain list`, `compile_commands.json`) is for other tools to read and is written as it is.
-  - Reason (the bidirectional controls and the rest): in a setting's value or a path, they make an error's line read in an order other than what it says. A line separator can put a second line (one that looks like `help:`, for example) inside a value. U+200C and U+200D (zero-width non-joiner and joiner) and the tag characters (U+E0020–U+E007F) are shown as they are, since emoji (flags among them) and scripts such as Persian need them. A tool's output is not covered because, in the output of the Japanese edition of cl.exe (CP932), the same bytes can be part of correct Japanese text. The output of the programs `cuno test` and `cuno run` run (the test names and the reasons for failure `cuno test` reads from it included) is shown as is.
-  - Why: so that what is in a project (its sources, its settings' values) cannot rewrite the terminal with escape sequences (hiding a line, changing the window title). They are shown rather than dropped so that the user can notice something was planted. A compiler's output may be in the console's code page (CP932, for example), where 0x80–0x9F are the first byte of a two-byte character, so only 0x00–0x1F and 0x7F, which can be judged byte by byte, are covered. A program that runs can write to the terminal directly, so changing its output protects nothing and would only break the user's program's colors and screen control. GCC writes the escape sequences written in a source as they are, so when cuno asks GCC for color, a color written in a source cannot be told from GCC's own. Color is limited as above so that even then no text can be hidden (making the foreground close to the terminal's background, so that it is hard to see, is not prevented).
-- Compiler errors and warnings are displayed as is (control characters by the rule above). A step that is up to date and does not run shows the output of its last successful run (warnings, for example) as is ([build.md](build.md#deciding-what-changed)). When cuno does not color its output (the color rule below), the color (color in the sense above) is removed from that output first. An escape sequence that is not color is not removed; it is shown escaped by the rule above. It is shown where a step that ran would be: after the `Compiling` line in a build that runs other steps, and before the `Finished` line in a build that runs none.
-  - Rationale: the inputs and the command are the same, so the output is the same. If it were not shown, merely building again without changing anything would make the warnings disappear, leaving no way to see a missed warning again.
-  - The exception is the source's file name (`main.cpp`, for example) that cl.exe prints as the first line of every compile, which is not shown. It is removed only when the first line of the output is the compiled source's file name. cl prints a name with non-ASCII characters in the console's code page (CP932 on Japanese Windows), so for such a name the line counts as the file name when the ASCII parts at its start and end match and it holds no `:` (no Windows file name has a `:`, and every cl diagnostic does).
-    - Rationale: it is neither an error nor a warning, appears once per source with MSVC alone, and makes the output differ from the other compilers'.
-  - They are not translated (cl.exe from a Japanese-language Visual Studio stays in Japanese). Only cuno's own messages are unified in English.
-  - Compilers that can produce colored output, such as Clang, are displayed in color. MSVC does not produce color, so its output is shown as is, without color.
-    - Only when cuno colors its output (by the order in "Available for all commands" above) does it pass `-fcolor-diagnostics -fansi-escape-codes` to clang and clang-cl, and `-fdiagnostics-color=always` to GCC. GCC, too, does not color output written to a pipe unless told. cuno receives the compiler's output through a pipe, so without them Clang does not color it. On Windows, `-fansi-escape-codes` is also needed so that the colors are written as escape sequences. These flags are placed first among the arguments, so a `-fno-color-diagnostics` the user writes in `[build.clang] flags` or the like comes later and wins. They are not passed to a link (the linker's output has no color). The command `-v` shows includes them (it shows the command that was run).
-    - These flags are kept out of both the command line used to decide what changed ([build.md](build.md#deciding-what-changed)) and `compile_commands.json`. Rationale: changing only the color setting should not recompile everything. The generated code does not change. Clang and GCC do record their command line in debug info, though, so in a build with debug info the object files and PDB differ by whether these flags were passed (and since nothing is recompiled, the previous build's stay).
+cuno's own errors are shown as `error: ...`, and fixes as `help: ...`.
+
+When a cuno error quotes, as its reason, the output of a tool it started to check something (GCC not answering what cuno asked it (such as where its headers are), the MSVC standard library check giving no verdict, and so on), the error line ends with `:` and the quote starts on the next line, not indented. Trailing whitespace in the output, newlines included, is dropped first.
+
+If nothing is left (the output is empty or only whitespace), the error line does not end with `:` and nothing is quoted. If what is left runs past 20 lines, the first 20 lines are shown, followed on the next line by `(and <n> more lines)` (`(and 1 more line)` when `<n>` is 1). Exactly 20 lines are shown whole.
+
+- Reason: an error line ending with `:` over empty output makes the blank line that follows look like the reason. When a tool prints thousands of lines, all of them land in one `error:` and the `help:` that matters is buried. GCC and Clang often print the fatal error first, so the start is kept.
+
+The output of a compile or link step follows the rule for compiler errors and warnings below, not this one.
+
+Control characters in what cuno shows on the terminal but did not write (the output of a compiler, a linker or clang-tidy, a tool's output quoted in an error, and values from `Cuno.toml` and other settings) are shown in the form `\x1b` (`\x` and two hex digits). This covers 0x00–0x1F and 0x7F, except a newline, a tab, a CR right before a newline, and the color in the output of a compiler cuno asked for color when it colors its output.
+
+- Reason: so that what is in a project (its sources, its settings' values) cannot rewrite the terminal with escape sequences (hiding a line, changing the window title). They are shown rather than dropped so that the user can notice something was planted.
+- Reason: a compiler's output may be in the console's code page (CP932, for example), where 0x80–0x9F are the first byte of a two-byte character, so only 0x00–0x1F and 0x7F, which can be judged byte by byte, are covered.
+
+Color here is what only changes how shown text looks (an SGR, starting `ESC [` and ending in `m`, made only of bold, italic, underline, a foreground color, their undoing, and a reset) and the erase to the end of the line GCC writes after a color (`ESC [ K`). A sequence that conceals, reverses, blinks or sets a background color is not color, and is shown escaped.
+
+- Reason: GCC writes the escape sequences written in a source as they are, so when cuno asks GCC for color, a color written in a source cannot be told from GCC's own. Color is limited as above so that even then no text can be hidden (making the foreground close to the terminal's background, so that it is hard to see, is not prevented).
+
+The values in cuno's messages are Unicode strings, so there U+0080–U+009F are also shown, in the form `\u{9b}`. Likewise in cuno's messages, the following characters are shown in the form `\u{202e}`.
+
+- The bidirectional controls that reorder how a line is displayed (Unicode `Bidi_Control`: U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069)
+- U+2028 and U+2029 (line and paragraph separators), which show a value as more than one line
+- The invisible U+200B (zero-width space), U+2060–U+2064, U+206A–U+206F (deprecated format controls), U+00AD (soft hyphen), U+180E and U+FEFF
+
+Reason: in a setting's value or a path, the bidirectional controls and the like make an error's line read in an order other than what it says. A line separator can put a second line (one that looks like `help:`, for example) inside a value.
+
+A tool's output is handled as bytes, so these are not covered there.
+
+- Reason: in the output of the Japanese edition of cl.exe (CP932), the same bytes can be part of correct Japanese text.
+
+U+200C and U+200D (zero-width non-joiner and joiner) and the tag characters (U+E0020–U+E007F) are shown as they are.
+
+- Reason: emoji (flags among them) and scripts such as Persian need them to be written correctly.
+
+A newline in cuno's messages is also shown, as `\x0a` (and a CR right before a newline as `\x0d`). A message's text is one line, and the lines that follow it (the place in `Cuno.toml`, ` --> Cuno.toml:2:1`, the output of a tool quoted as the reason, and the like) are written by cuno as lines of their own.
+
+What cuno puts together over several lines, such as `cuno self uninstall`'s confirmation question, is written one line at a time too. clap's text telling of a command-line mistake keeps its newlines, since clap puts it together over several lines itself (the arguments are what the user typed).
+
+- Reason: a newline in a value can make a second line that looks like one of cuno's (`help:` and the like). Stopping every newline in a message, rather than guarding each place a value is put in, makes a place left unguarded visible as `\x0a`.
+
+cuno's messages include the following.
+
+- The `error:`, `warning:` and `help:` lines and the status lines
+- The text that tells of a command-line mistake. clap writes it, quoting the argument as it is. The output of `--help` and `--version` is not covered.
+  - clap's color is kept by the same color rule as a tool's output. Without color, clap itself drops the escape sequences in the argument it quotes.
+- The line giving why a test of `cuno test` could not be started
+- `cuno self uninstall`'s confirmation question
+
+The data written to standard output (`cuno tree`, the list of `cuno toolchain list`, `compile_commands.json`) is for other tools to read and is written as it is.
+
+The output of the programs `cuno test` and `cuno run` run (the test names and the reasons for failure `cuno test` reads from it included) is shown as it is.
+
+- Reason: a program that runs can write to the terminal directly, so changing its output protects nothing and would only break the user's program's colors and screen control.
+
+Compiler errors and warnings are displayed as is (control characters by the rule above).
+
+A step that is up to date and does not run shows the output of its last successful run (warnings, for example) as is ([build.md](build.md#deciding-what-changed)). When cuno does not color its output (the color rule below), however, the color (color in the sense above) is removed from that output. An escape sequence that is not color is not removed; it is shown escaped by the rule above.
+
+It is shown where a step that ran would be: after the `Compiling` line in a build that runs other steps, and before the `Finished` line in a build that runs none.
+
+- Reason: the inputs and the command are the same, so the output is the same. If it were not shown, merely building again without changing anything would make the warnings disappear, leaving no way to see a missed warning again.
+
+The exception is the source's file name (`main.cpp`, for example) that cl.exe prints as the first line of every compile, which is not shown. It is removed only when the first line of the output is the compiled source's file name. cl prints a name with non-ASCII characters in the console's code page (CP932 on Japanese Windows), so for such a name the line counts as the file name when the ASCII parts at its start and end match and it holds no `:` (no Windows file name has a `:`, and every cl diagnostic does).
+
+- Reason: it is neither an error nor a warning, appears once per source with MSVC alone, and makes the output differ from the other compilers'.
+
+They are not translated (cl.exe from a Japanese-language Visual Studio stays in Japanese). Only cuno's own messages are unified in English.
+
+Compilers that can produce colored output, such as Clang, are displayed in color. MSVC does not produce color, so its output is shown as is, without color.
+
+Only when cuno colors its output (by the order in "Available for all commands" above) does it pass `-fcolor-diagnostics -fansi-escape-codes` to clang and clang-cl, and `-fdiagnostics-color=always` to GCC.
+
+- Reason: cuno receives the compiler's output through a pipe, so without them Clang does not color it. GCC, too, does not color output written to a pipe unless told.
+- Reason: on Windows, `-fansi-escape-codes` is also needed so that the colors are written as escape sequences.
+
+These flags are placed first among the arguments. A `-fno-color-diagnostics` the user writes in `[build.clang] flags` or the like comes later, so it wins.
+
+They are not passed to a link (the linker's output has no color). The command `-v` shows includes these flags too (it shows the command that was run).
+
+These flags are kept out of both the command line used to decide what changed ([build.md](build.md#deciding-what-changed)) and `compile_commands.json`.
+
+- Reason: changing only the color setting should not recompile everything. The generated code does not change.
+
+> [!NOTE]
+> Clang and GCC record their command line in debug info, so in a build with debug info the object files and PDB differ by whether these flags were passed (since nothing is recompiled, the previous build's stay).
 
 ## Exit codes
 
@@ -674,8 +1155,9 @@ Follows cargo.
 | `3` | Configuration or environment problem | Error in `Cuno.toml`, compiler not found, compiler version does not satisfy the requirement |
 | `101` | Internal error in cuno itself (bug) | Unexpected failure. Same value as a Rust panic |
 
-- `cuno run` returns the exit code of the program it ran as is (same as cargo). If the build fails, the table above applies.
-- Rationale: being able to distinguish "code problems (1)" from "environment problems (3)" in CI speeds up isolating the cause of a failure.
+- Reason: being able to distinguish "code problems (1)" from "environment problems (3)" in CI speeds up isolating the cause of a failure.
+
+`cuno run` returns the exit code of the program it ran as is (same as cargo). If the build fails, the table above applies.
 
 ## Open questions
 
