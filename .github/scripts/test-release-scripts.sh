@@ -444,4 +444,128 @@ bash "$here/check-pinned-actions.sh" "$empty/missing" > /dev/null 2>&1
 expect "a missing directory fails" "1" "$?"
 rm -rf "$empty"
 
+# install.sh, run by sh (dash on Ubuntu) as a user would, against a fake
+# release served from a directory through `--releases file://...`, with
+# HOME, CUNO_HOME and TMPDIR in a scratch directory per case. 1.2.3 is a
+# good release; 1.2.4 holds the same tar.gz under a checksum of other bytes.
+install_sh_path="$here/../../install.sh"
+inst_rel="$(mktemp -d)"
+inst_stage="$(mktemp -d)"
+touch "$inst_stage/README.md" "$inst_stage/LICENSE-MIT" "$inst_stage/LICENSE-APACHE"
+for v in 1.2.3 1.2.4; do
+    mkdir -p "$inst_rel/download/v$v"
+    printf '#!/bin/sh\necho "fake cuno %s"\n' "$v" > "$inst_stage/cuno"
+    chmod 755 "$inst_stage/cuno"
+    tar -czf "$inst_rel/download/v$v/cuno-$v-x86_64-unknown-linux-musl.tar.gz" \
+        -C "$inst_stage" cuno README.md LICENSE-MIT LICENSE-APACHE
+    (cd "$inst_rel/download/v$v" && sha256sum "cuno-$v-x86_64-unknown-linux-musl.tar.gz" \
+        > "cuno-$v-x86_64-unknown-linux-musl.tar.gz.sha256")
+done
+printf '%s  cuno-1.2.4-x86_64-unknown-linux-musl.tar.gz\n' "$(printf 'other' | sha256sum | cut -d' ' -f1)" \
+    > "$inst_rel/download/v1.2.4/cuno-1.2.4-x86_64-unknown-linux-musl.tar.gz.sha256"
+rm -rf "$inst_stage"
+# A scratch directory: a home with a ~/.profile, and a ~/.bashrc whose last
+# line has no newline; no ~/.zshenv.
+inst_case() {
+    local d
+    d="$(mktemp -d)"
+    mkdir "$d/home" "$d/tmp"
+    printf 'export X=1\n' > "$d/home/.profile"
+    printf 'alias x=y' > "$d/home/.bashrc"
+    echo "$d"
+}
+# Runs install.sh in a scratch directory with the options given, its
+# stdout and stderr kept there.
+inst_run() {
+    local d="$1"; shift
+    HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" sh "$install_sh_path" "$@" > "$d/out" 2> "$d/err"
+    echo "exit $?"
+}
+# What a scratch directory holds once a run has failed: no cuno, no env,
+# the profiles as inst_case wrote them, and no temporary directory left.
+inst_untouched() {
+    local d="$1"
+    [ ! -e "$d/cuno/bin/cuno" ] && [ ! -e "$d/cuno/env" ] &&
+        [ "$(cat "$d/home/.profile")" = "export X=1" ] &&
+        [ "$(cat "$d/home/.bashrc")" = "alias x=y" ] && [ ! -e "$d/home/.zshenv" ] &&
+        [ -z "$(ls -A "$d/tmp")" ] && echo untouched || echo changed
+}
+
+d="$(inst_case)"
+got="$(HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" \
+    sh -s -- --version 1.2.3 --releases "file://$inst_rel/" < "$install_sh_path" > "$d/out" 2> "$d/err"; echo "exit $?")"
+expect "install.sh piped to sh -s installs the version asked for" "exit 0" "$got"
+expect "cuno is placed in <home>/bin" "fake cuno 1.2.3" "$("$d/cuno/bin/cuno" 2>&1)"
+expect "env puts <home>/bin on PATH, once however often it is read" "$d/cuno/bin/cuno|$d/cuno/bin:/usr/bin:/bin" \
+    "$(env -i PATH=/usr/bin:/bin sh -c '. "$1/env"; . "$1/env"; echo "$(command -v cuno)|$PATH"' sh "$d/cuno")"
+expect "~/.profile reads env" "$(printf 'export X=1\n. "%s/env"' "$d/cuno")" "$(cat "$d/home/.profile")"
+expect "a ~/.bashrc with no last newline reads env on a line of its own" \
+    "$(printf 'alias x=y\n. "%s/env"' "$d/cuno")" "$(cat "$d/home/.bashrc")"
+expect "a ~/.zshenv that does not exist is not made" "absent" "$([ -e "$d/home/.zshenv" ] && echo present || echo absent)"
+expect "install.sh says what it did" \
+    "$(printf 'Added . "%s/env" to %s/home/.profile\nAdded . "%s/env" to %s/home/.bashrc\nInstalled cuno 1.2.3 to %s/cuno/bin/cuno\nOpen a new terminal to use cuno.' \
+        "$d/cuno" "$d" "$d/cuno" "$d" "$d")" "$(cat "$d/out")"
+expect "the temporary directory is removed" "" "$(ls -A "$d/tmp")"
+# Guards appending the profile line on every run: with that mutation each
+# profile holds the line twice.
+expect "install.sh run again succeeds" "exit 0" "$(inst_run "$d" --version 1.2.3 --releases "file://$inst_rel")"
+expect "install.sh run again adds the line to no profile a second time" "1 1" \
+    "$(grep -cxF ". \"$d/cuno/env\"" "$d/home/.profile") $(grep -cxF ". \"$d/cuno/env\"" "$d/home/.bashrc")"
+# Guards skipping the checksum: with that mutation 1.2.4 is installed over
+# 1.2.3. Then a fresh home, where it must place nothing at all.
+expect "a tar.gz that does not match its checksum fails" "exit 1" \
+    "$(inst_run "$d" --version 1.2.4 --releases "file://$inst_rel")"
+expect "a checksum mismatch leaves the installed cuno as it was" "fake cuno 1.2.3" "$("$d/cuno/bin/cuno" 2>&1)"
+expect "a checksum mismatch is named" \
+    "error: cuno-1.2.4-x86_64-unknown-linux-musl.tar.gz does not match its checksum" "$(cat "$d/err")"
+rm -rf "$d"
+d="$(inst_case)"
+expect "a checksum mismatch in a fresh home fails" "exit 1" "$(inst_run "$d" --version 1.2.4 --releases "file://$inst_rel")"
+expect "a checksum mismatch places nothing and changes no profile" "untouched" "$(inst_untouched "$d")"
+rm -rf "$d"
+# Guards accepting any URL scheme: with that mutation curl is asked for an
+# http:// URL and its own refusal is the error.
+d="$(inst_case)"
+expect "an http:// releases URL is refused" "exit 1" "$(inst_run "$d" --version 1.2.3 --releases "http://127.0.0.1:9/r")"
+expect "an http:// releases URL is named" \
+    "error: --releases must be an https:// or file:// URL: http://127.0.0.1:9/r" "$(cat "$d/err")"
+expect "a refused releases URL places nothing" "untouched" "$(inst_untouched "$d")"
+rm -rf "$d"
+d="$(inst_case)"
+expect "a relative CUNO_HOME is refused" "exit 1" \
+    "$(HOME="$d/home" CUNO_HOME=rel TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")"
+expect "a relative CUNO_HOME is named" "error: CUNO_HOME must be an absolute path: rel" "$(cat "$d/err")"
+rm -rf "$d"
+# The profile line names the cuno home as cuno spells it, which is the only
+# line `cuno self uninstall` removes: CUNO_HOME as written, trailing and
+# doubled slashes kept; ~/.cuno joined with no second slash when HOME ends
+# in one (as Rust's Path::join does). Guards normalising the home in
+# install.sh: with trailing slashes stripped, or "$HOME/.cuno" written
+# whatever HOME ends in, these lines differ.
+d="$(inst_case)"
+expect "a CUNO_HOME ending in / installs" "exit 0" \
+    "$(HOME="$d/home" CUNO_HOME="$d//cuno/" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")"
+expect "a CUNO_HOME ending in / is named in the profile line as written" \
+    "$(printf 'export X=1\n. "%s//cuno//env"' "$d")" "$(cat "$d/home/.profile")"
+rm -rf "$d"
+d="$(inst_case)"
+expect "a HOME ending in / installs to its .cuno" "exit 0" \
+    "$(env -u CUNO_HOME HOME="$d/home/" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")"
+expect "a HOME ending in / gives ~/.cuno with one slash in the profile line" \
+    "$(printf 'export X=1\n. "%s/home/.cuno/env"' "$d")" "$(cat "$d/home/.profile")"
+rm -rf "$d"
+# Guards dropping the tool check: with no sha256sum or shasum on PATH, the
+# missing tool is named before anything is downloaded.
+d="$(inst_case)"
+mkdir "$d/tools"
+for t in curl tar gzip mktemp rm mkdir cp mv chmod grep sed tr tail cat cut; do
+    ln -s "$(command -v "$t")" "$d/tools/$t"
+done
+expect "no sha256sum or shasum fails" "exit 1" \
+    "$(PATH="$d/tools" HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" /bin/sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")"
+expect "no sha256sum or shasum is named" \
+    "error: neither sha256sum nor shasum is on PATH: install one with your distribution's packages" "$(cat "$d/err")"
+expect "no sha256sum or shasum places nothing" "untouched" "$(inst_untouched "$d")"
+rm -rf "$d" "$inst_rel"
+
 exit "$failed"
