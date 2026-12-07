@@ -34,10 +34,11 @@ pub struct Cache<'a> {
     /// (`docs/en/specs/distribution.md`, "cuno home directory").
     tools: PathBuf,
     network: Network,
-    /// The environment `git` and `tar` run with.
+    /// The environment `git`, `tar` and `unzip` run with.
     env: &'a Env,
     runner: &'a dyn Runner,
-    /// Where the `tar` that extracts an archive comes from.
+    /// The host, which decides what extracts an archive and which pinned
+    /// tools are fetched.
     fetch_host: cuno_core::HostOs,
     /// What downloads an archive, or why nothing can (no curl).
     downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
@@ -89,6 +90,38 @@ impl ArchiveKind {
             ArchiveKind::TarGz => ".tar.gz",
         }
     }
+
+    /// What extracts this kind on `host` (`dependencies.md`, "Fetching and
+    /// the cache"): Windows' own `tar` reads both; elsewhere GNU `tar` reads
+    /// no zip, so a zip is `unzip`'s.
+    fn extractor(self, host: cuno_core::HostOs) -> Extractor {
+        match (self, host) {
+            (ArchiveKind::TarGz, _) | (ArchiveKind::Zip, cuno_core::HostOs::Windows) => {
+                Extractor::Tar
+            }
+            (ArchiveKind::Zip, cuno_core::HostOs::Linux | cuno_core::HostOs::Other(_)) => {
+                Extractor::Unzip
+            }
+        }
+    }
+}
+
+/// A program that extracts an archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Extractor {
+    /// The host's `tar` ([`cuno_fetch::system_tar`]).
+    Tar,
+    /// The `unzip` on `PATH` ([`cuno_fetch::system_unzip`]).
+    Unzip,
+}
+
+/// Whether `name`, a member of an archive as listed, would be written
+/// outside the directory it is extracted into: an absolute path, one with a
+/// drive, or one with a `..` part, with either separator.
+fn outside(name: &str) -> bool {
+    name.starts_with(['/', '\\'])
+        || name.as_bytes().get(1) == Some(&b':')
+        || name.split(['/', '\\']).any(|part| part == "..")
 }
 
 /// One dependency fetched from a URL, as the errors and the status lines
@@ -280,28 +313,40 @@ impl<'a> Cache<'a> {
         let _only_us = exclusive(&dir)?;
         if !holds(&dir, CacheId::Archive(&sha256))? {
             place(&dir, CacheId::Archive(&sha256), |tmp| {
-                self.extract(wanted, &file.path(), tmp)
+                self.extract(wanted, kind, &file.path(), tmp)
             })?;
         }
         Ok(archived(&sha256))
     }
 
-    /// Runs `tar` with `args`, without the variables that change what it
-    /// does, and returns its standard output.
-    fn run_tar(
+    /// Runs `extractor` with `args`, without the variables that change
+    /// what it does, and returns its standard output.
+    fn run_extractor(
         &self,
         wanted: &Wanted<'_>,
+        extractor: Extractor,
         args: &[&std::ffi::OsStr],
         cwd: &Path,
     ) -> Result<Vec<u8>, ConfigError> {
-        let tar = cuno_fetch::system_tar(self.env, self.fetch_host).map_err(|e| ConfigError {
+        let missing = |e: &dyn std::fmt::Display, help: &str| ConfigError {
             message: format!("cannot extract {}: {e}", wanted.what()),
             location: None,
-            help: Some(cuno_fetch::TAR_HELP.to_owned()),
+            help: Some(help.to_owned()),
             quoted: Vec::new(),
-        })?;
-        let env = self.env.without(&cuno_fetch::TAR_VARIABLES);
-        match self.runner.run_in(&tar, args, &env, cwd) {
+        };
+        let (program, env) = match extractor {
+            Extractor::Tar => (
+                cuno_fetch::system_tar(self.env, self.fetch_host)
+                    .map_err(|e| missing(&e, cuno_fetch::TAR_HELP))?,
+                self.env.without(&cuno_fetch::TAR_VARIABLES),
+            ),
+            Extractor::Unzip => (
+                cuno_fetch::system_unzip(self.env, self.fetch_host)
+                    .map_err(|e| missing(&e, cuno_fetch::UNZIP_HELP))?,
+                self.env.without(&cuno_fetch::UNZIP_VARIABLES),
+            ),
+        };
+        match self.runner.run_in(&program, args, &env, cwd) {
             Ok(out) if out.success => Ok(out.stdout),
             Ok(out) => Err(ConfigError {
                 message: format!(
@@ -314,7 +359,7 @@ impl<'a> Cache<'a> {
                 quoted: Vec::new(),
             }),
             Err(e) => Err(ConfigError {
-                message: format!("cannot run {}: {e}", tar.display()),
+                message: format!("cannot run {}: {e}", program.display()),
                 location: None,
                 help: None,
                 quoted: Vec::new(),
@@ -322,16 +367,42 @@ impl<'a> Cache<'a> {
         }
     }
 
-    /// Extracts `file` into the new directory `into` (`dependencies.md`,
-    /// "Fetching and the cache"). Names that differ only in case are
-    /// refused first, since Windows would keep one of them in place of the
-    /// other; times are not restored (`-m`), so that a file dated in the
-    /// future is not built again on every build.
-    fn extract(&self, wanted: &Wanted<'_>, file: &Path, into: &Path) -> Result<(), ConfigError> {
+    /// Extracts `file`, a `kind` archive, into the new directory `into`
+    /// (`dependencies.md`, "Fetching and the cache"). Names that differ only
+    /// in case are refused first, since Windows would keep one of them in
+    /// place of the other; so is, for `unzip`, a name outside `into`, which
+    /// `tar` refuses itself; times are not restored (`tar -m`, `unzip -DD`),
+    /// so that a file dated in the future is not built again on every
+    /// build.
+    fn extract(
+        &self,
+        wanted: &Wanted<'_>,
+        kind: ArchiveKind,
+        file: &Path,
+        into: &Path,
+    ) -> Result<(), ConfigError> {
         std::fs::create_dir_all(into).map_err(|e| unwritable(into, &e))?;
-        let listed = self.run_tar(wanted, &["-tf".as_ref(), file.as_os_str()], into)?;
+        let extractor = kind.extractor(self.fetch_host);
+        let file = file.as_os_str();
+        let list: [&std::ffi::OsStr; 2] = match extractor {
+            Extractor::Tar => ["-tf".as_ref(), file],
+            // `zipinfo`'s names alone, one a line.
+            Extractor::Unzip => ["-Z1".as_ref(), file],
+        };
+        let listed = self.run_extractor(wanted, extractor, &list, into)?;
         let mut seen = std::collections::BTreeMap::new();
         for name in String::from_utf8_lossy(&listed).lines() {
+            if extractor == Extractor::Unzip && outside(name) {
+                return Err(ConfigError {
+                    message: format!(
+                        "{} holds {name}, which would be extracted outside its directory",
+                        wanted.url
+                    ),
+                    location: None,
+                    help: Some("cuno cannot use this archive".to_owned()),
+                    quoted: Vec::new(),
+                });
+            }
             let name = name.trim_end_matches(['/', '\\']);
             let folded = name.replace('\\', "/").to_lowercase();
             if let Some(other) = seen.insert(folded, name.to_owned())
@@ -348,17 +419,20 @@ impl<'a> Cache<'a> {
                 });
             }
         }
-        self.run_tar(
-            wanted,
-            &[
-                "-xmf".as_ref(),
-                file.as_os_str(),
-                "-C".as_ref(),
-                into.as_os_str(),
+        let into_dir = into.as_os_str();
+        let extract: &[&std::ffi::OsStr] = match extractor {
+            Extractor::Tar => &["-xmf".as_ref(), file, "-C".as_ref(), into_dir],
+            Extractor::Unzip => &[
+                "-q".as_ref(),
+                "-o".as_ref(),
+                "-DD".as_ref(),
+                file,
+                "-d".as_ref(),
+                into_dir,
             ],
-            into,
-        )
-        .map(drop)
+        };
+        self.run_extractor(wanted, extractor, extract, into)
+            .map(drop)
     }
 
     /// `sources/git/<kind>/<first 16 digits of the SHA-256 of the URL>`.
@@ -669,25 +743,72 @@ pub struct Pinned {
     pub exe: &'static str,
 }
 
-/// CMake, whose archive's SHA-256 Kitware publishes beside it.
-pub const CMAKE: Pinned = Pinned {
-    name: "CMake",
-    version: "4.5.1",
-    url: "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
-    sha256: "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
-    exe: "cmake-4.5.1-windows-x86_64/bin/cmake.exe",
+/// The CMake and Ninja a recipe builds with on one host.
+pub struct PinnedTools {
+    /// CMake, whose archive's SHA-256 Kitware publishes beside it
+    /// (`cmake-<version>-SHA-256.txt`).
+    pub cmake: &'static Pinned,
+    /// Ninja, CMake's generator here, whose archive's SHA-256 is the
+    /// GitHub release asset's digest.
+    pub ninja: &'static Pinned,
+}
+
+const WINDOWS_TOOLS: PinnedTools = PinnedTools {
+    cmake: &Pinned {
+        name: "CMake",
+        version: "4.5.1",
+        url: "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
+        sha256: "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
+        exe: "cmake-4.5.1-windows-x86_64/bin/cmake.exe",
+    },
+    ninja: &Pinned {
+        name: "Ninja",
+        version: "1.13.2",
+        url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+        sha256: "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+        exe: "ninja.exe",
+    },
 };
 
-/// Ninja, CMake's generator here.
-pub const NINJA: Pinned = Pinned {
-    name: "Ninja",
-    version: "1.13.2",
-    url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
-    sha256: "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
-    exe: "ninja.exe",
+const LINUX_TOOLS: PinnedTools = PinnedTools {
+    cmake: &Pinned {
+        name: "CMake",
+        version: "4.5.1",
+        url: "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz",
+        sha256: "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d",
+        exe: "cmake-4.5.1-linux-x86_64/bin/cmake",
+    },
+    ninja: &Pinned {
+        name: "Ninja",
+        version: "1.13.2",
+        url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
+        sha256: "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6",
+        exe: "ninja",
+    },
 };
+
+/// The CMake and Ninja a recipe builds with on `host`: each system's own
+/// official archives (`docs/en/specs/dependencies.md`, "Building"). A host
+/// with none is an error naming it.
+fn pinned_tools(host: cuno_core::HostOs) -> Result<&'static PinnedTools, ConfigError> {
+    match host {
+        cuno_core::HostOs::Windows => Ok(&WINDOWS_TOOLS),
+        cuno_core::HostOs::Linux => Ok(&LINUX_TOOLS),
+        cuno_core::HostOs::Other(os) => Err(ConfigError {
+            message: format!("cuno has no CMake and Ninja to build a recipe with on {os}"),
+            location: None,
+            help: Some("recipes build on Windows and Linux".to_owned()),
+            quoted: Vec::new(),
+        }),
+    }
+}
 
 impl Cache<'_> {
+    /// The CMake and Ninja a recipe builds with on this host.
+    pub fn pinned_tools(&self) -> Result<&'static PinnedTools, ConfigError> {
+        pinned_tools(self.fetch_host)
+    }
+
     /// Where `pinned` is kept, whether it is there yet or not.
     fn tool_dir(&self, pinned: &Pinned) -> PathBuf {
         (self.tools).join(format!(
@@ -748,8 +869,9 @@ impl Cache<'_> {
                 name: pinned.name,
                 url: pinned.url,
             };
+            let kind = ArchiveKind::of(pinned.url).expect("a pinned archive is one cuno extracts");
             place(&dir, CacheId::Archive(&sha256), |tmp| {
-                self.extract(&wanted, &file.path(), tmp)
+                self.extract(&wanted, kind, &file.path(), tmp)
             })?;
         }
         Ok(exe)
@@ -926,7 +1048,9 @@ mod tests {
             name: "x",
             url: "https://x/x.tar.gz",
         };
-        let error = cache.run_tar(&wanted, &[], dir.path()).unwrap_err();
+        let error = cache
+            .run_extractor(&wanted, Extractor::Tar, &[], dir.path())
+            .unwrap_err();
         assert_eq!(
             error.message,
             "cannot extract `x` from https://x/x.tar.gz: cannot run tar: no tar on PATH"
@@ -935,6 +1059,347 @@ mod tests {
             error.help.as_deref(),
             Some("install tar with your distribution's packages")
         );
+    }
+
+    /// A runner that records each program and command line, and whether
+    /// any variable `unzip` reads reached it, answering every command with
+    /// `listing` on its standard output.
+    struct Listing {
+        listing: &'static str,
+        ran: std::cell::RefCell<Vec<(PathBuf, Vec<std::ffi::OsString>, bool)>>,
+    }
+
+    impl Listing {
+        fn new(listing: &'static str) -> Listing {
+            Listing {
+                listing,
+                ran: Default::default(),
+            }
+        }
+    }
+
+    impl Runner for Listing {
+        fn run(
+            &self,
+            program: &Path,
+            args: &[&std::ffi::OsStr],
+            env: &Env,
+        ) -> std::io::Result<cuno_toolchain::Output> {
+            let unzip_reads =
+                (cuno_fetch::UNZIP_VARIABLES.iter()).any(|v| env.set_value(v).is_some());
+            self.ran.borrow_mut().push((
+                program.to_owned(),
+                args.iter().map(|a| a.to_os_string()).collect(),
+                unzip_reads,
+            ));
+            Ok(cuno_toolchain::Output {
+                success: true,
+                stdout: self.listing.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    /// An environment whose `PATH` is `bin`, holding a runnable `tar` and
+    /// `unzip`, with every variable `unzip` reads set.
+    fn with_tar_and_unzip(bin: &Path) -> Env {
+        std::fs::create_dir_all(bin).unwrap();
+        for name in ["tar", "unzip"] {
+            let file = bin.join(name);
+            std::fs::write(&file, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let mut pairs = vec![
+            ("PATH".into(), bin.as_os_str().to_owned()),
+            ("SystemRoot".into(), bin.join("windows").into_os_string()),
+        ];
+        for name in cuno_fetch::UNZIP_VARIABLES {
+            pairs.push((name.into(), "-o -d /elsewhere".into()));
+        }
+        Env::from_pairs(pairs, cuno_core::NameCase::Sensitive)
+    }
+
+    const ZIP: Wanted<'static> = Wanted {
+        name: "x",
+        url: "https://x/x.zip",
+    };
+
+    /// Off Windows a zip is listed with `unzip -Z1`, then extracted with
+    /// `unzip` into the directory, times not restored, with none of the
+    /// variables it reads; a .tar.gz is still `tar`'s, and on Windows a
+    /// zip is too.
+    ///
+    /// Mutation: extract zips with `tar` on Linux, leave the variables in,
+    /// or drop `-DD`; this test fails.
+    #[test]
+    fn a_zip_off_windows_is_extracted_by_unzip() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let env = with_tar_and_unzip(&bin);
+        let (file, into) = (dir.path().join("x.zip"), dir.path().join("into"));
+        let ran = |host, kind| {
+            let runner = Listing::new("pkg/\npkg/a.c\n");
+            let cache = Cache::new(
+                dir.path(),
+                Network::Online,
+                &env,
+                &runner,
+                host,
+                Err(String::new()),
+            );
+            cache.extract(&ZIP, kind, &file, &into).unwrap();
+            runner.ran.into_inner()
+        };
+        let args = |args: &[&dyn AsRef<std::ffi::OsStr>]| -> Vec<std::ffi::OsString> {
+            args.iter().map(|a| a.as_ref().to_os_string()).collect()
+        };
+        assert_eq!(
+            ran(cuno_core::HostOs::Linux, ArchiveKind::Zip),
+            [
+                (bin.join("unzip"), args(&[&"-Z1", &file]), false),
+                (
+                    bin.join("unzip"),
+                    args(&[&"-q", &"-o", &"-DD", &file, &"-d", &into]),
+                    false
+                ),
+            ]
+        );
+        let tar_of = |host| cuno_fetch::system_tar(&env, host).unwrap();
+        for (host, kind) in [
+            (cuno_core::HostOs::Linux, ArchiveKind::TarGz),
+            (cuno_core::HostOs::Windows, ArchiveKind::Zip),
+        ] {
+            let ran = ran(host, kind);
+            let programs: Vec<&PathBuf> = ran.iter().map(|(p, _, _)| p).collect();
+            assert_eq!(
+                programs,
+                [&tar_of(host), &tar_of(host)],
+                "{host:?} {kind:?}"
+            );
+        }
+    }
+
+    /// A zip member that `unzip` would write outside the directory, by an
+    /// absolute path, a drive or a `..` part, is refused once listed, and
+    /// nothing is extracted; one whose name merely holds two dots is not.
+    ///
+    /// Mutation: skip the member check; this test fails.
+    #[test]
+    fn a_zip_member_outside_its_directory_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = with_tar_and_unzip(&dir.path().join("bin"));
+        let into = dir.path().join("into");
+        for listing in [
+            "pkg/\npkg/../../evil\n",
+            "../evil\n",
+            "/etc/evil\n",
+            "C:/evil\n",
+            "pkg\\..\\..\\evil\n",
+        ] {
+            let runner = Listing::new(listing);
+            let cache = Cache::new(
+                dir.path(),
+                Network::Online,
+                &env,
+                &runner,
+                cuno_core::HostOs::Linux,
+                Err(String::new()),
+            );
+            let error =
+                (cache.extract(&ZIP, ArchiveKind::Zip, Path::new("x.zip"), &into)).unwrap_err();
+            assert!(
+                error.message.starts_with("https://x/x.zip holds ")
+                    && error
+                        .message
+                        .ends_with(", which would be extracted outside its directory"),
+                "{listing}: {}",
+                error.message
+            );
+            assert_eq!(runner.ran.borrow().len(), 1, "{listing}");
+        }
+        assert!(!outside("pkg/a..b/c..d"));
+    }
+
+    /// Off Windows, with no `unzip` on `PATH`, a zip is an error naming
+    /// what was being extracted, saying to install it.
+    ///
+    /// Mutation: drop the help, or look for `tar` instead; this test fails.
+    #[test]
+    fn no_unzip_on_path_is_an_error_saying_to_install_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs(
+            [("PATH".into(), dir.path().as_os_str().to_owned())],
+            cuno_core::NameCase::Sensitive,
+        );
+        let runner = Listing::new("");
+        let cache = Cache::new(
+            dir.path(),
+            Network::Online,
+            &env,
+            &runner,
+            cuno_core::HostOs::Linux,
+            Err(String::new()),
+        );
+        let error =
+            (cache.extract(&ZIP, ArchiveKind::Zip, Path::new("x.zip"), dir.path())).unwrap_err();
+        assert_eq!(
+            error.message,
+            "cannot extract `x` from https://x/x.zip: cannot run unzip: no unzip on PATH"
+        );
+        assert_eq!(
+            error.help.as_deref(),
+            Some("install unzip with your distribution's packages")
+        );
+        assert!(runner.ran.borrow().is_empty());
+    }
+
+    /// Each host fetches its own official CMake and Ninja; a host with none
+    /// is an error naming it.
+    ///
+    /// Mutation: give Linux the Windows archives, or another system
+    /// Linux's; this test fails.
+    #[test]
+    fn each_host_pins_its_own_cmake_and_ninja() {
+        let linux = pinned_tools(cuno_core::HostOs::Linux).unwrap();
+        assert_eq!(
+            (linux.cmake.url, linux.cmake.sha256, linux.cmake.exe),
+            (
+                "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz",
+                "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d",
+                "cmake-4.5.1-linux-x86_64/bin/cmake"
+            )
+        );
+        assert_eq!(
+            (linux.ninja.url, linux.ninja.sha256, linux.ninja.exe),
+            (
+                "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
+                "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6",
+                "ninja"
+            )
+        );
+        let windows = pinned_tools(cuno_core::HostOs::Windows).unwrap();
+        assert!(
+            windows
+                .cmake
+                .url
+                .ends_with("cmake-4.5.1-windows-x86_64.zip")
+        );
+        assert!(windows.ninja.url.ends_with("ninja-win.zip"));
+        assert_eq!(windows.ninja.exe, "ninja.exe");
+        for tools in [linux, windows] {
+            for pinned in [tools.cmake, tools.ninja] {
+                assert!(
+                    Sha256Digest::parse(pinned.sha256).is_some(),
+                    "{}",
+                    pinned.url
+                );
+                assert!(ArchiveKind::of(pinned.url).is_some(), "{}", pinned.url);
+            }
+        }
+        let other = pinned_tools(cuno_core::HostOs::Other("macos"))
+            .err()
+            .unwrap();
+        assert_eq!(
+            other.message,
+            "cuno has no CMake and Ninja to build a recipe with on macos"
+        );
+    }
+
+    /// A zip of empty files named `names`, stored: enough for `unzip` to
+    /// list and extract.
+    #[cfg(unix)]
+    fn zip_of_empty(names: &[&str]) -> Vec<u8> {
+        // 2020-01-01, 00:00.
+        let date: u16 = (40 << 9) | (1 << 5) | 1;
+        let fields = |name: &[u8]| {
+            let mut f = Vec::new();
+            f.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            f.extend_from_slice(&0u16.to_le_bytes()); // flags
+            f.extend_from_slice(&0u16.to_le_bytes()); // stored
+            f.extend_from_slice(&0u16.to_le_bytes()); // time
+            f.extend_from_slice(&date.to_le_bytes());
+            f.extend_from_slice(&[0; 12]); // crc and sizes of nothing
+            f.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            f.extend_from_slice(&0u16.to_le_bytes()); // extra
+            f
+        };
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for name in names {
+            let name = name.as_bytes();
+            let offset = out.len() as u32;
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend(fields(name));
+            out.extend_from_slice(name);
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes()); // made by
+            central.extend(fields(name));
+            central.extend_from_slice(&[0; 10]); // comment, disk, attributes
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name);
+        }
+        let start = out.len() as u32;
+        let count = names.len() as u16;
+        let size = central.len() as u32;
+        out.extend(central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[0; 4]); // disks
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&start.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out
+    }
+
+    /// On Linux the real `unzip` on `PATH` extracts a zip, its files dated
+    /// when extracted, and a member outside the directory is refused before
+    /// anything is written. Needs `unzip` installed, as the spec does.
+    ///
+    /// Mutation: extract zips with `tar` on Linux (GNU tar reads no zip),
+    /// skip the member check, or drop `-DD`; this test fails.
+    #[cfg(unix)]
+    #[test]
+    fn the_unzip_on_path_extracts_a_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(crate::GIT_TIMEOUT);
+        let cache = Cache::new(
+            dir.path(),
+            Network::Online,
+            &env,
+            &runner,
+            cuno_core::HostOs::Linux,
+            Err(String::new()),
+        );
+        let file = dir.path().join("x.zip");
+        std::fs::write(&file, zip_of_empty(&["pkg/", "pkg/a.c"])).unwrap();
+        let into = dir.path().join("into");
+        cache.extract(&ZIP, ArchiveKind::Zip, &file, &into).unwrap();
+        let modified = std::fs::metadata(into.join("pkg/a.c"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        // Not 2020, as the archive records.
+        let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        assert!(modified > recent, "{modified:?}");
+
+        std::fs::write(&file, zip_of_empty(&["pkg/../../evil"])).unwrap();
+        let into = dir.path().join("deep/into");
+        let error = cache
+            .extract(&ZIP, ArchiveKind::Zip, &file, &into)
+            .unwrap_err();
+        assert!(
+            error
+                .message
+                .ends_with("which would be extracted outside its directory"),
+            "{}",
+            error.message
+        );
+        assert!(!dir.path().join("evil").exists());
     }
 
     /// A commit or a SHA-256 recorded in another case is the same id; a

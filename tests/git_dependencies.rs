@@ -2,17 +2,22 @@
 //! repositories reached as `file://`, so that no test needs the network. See
 //! docs/en/specs/dependencies.md, "Fetching and the cache", "`Cuno.lock`" and
 //! "When sources are fetched and what is used".
-// Written for Windows and its compilers; runs on Linux once #614
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
+
+/// The compiler every test that builds uses: MSVC on Windows, GCC
+/// elsewhere.
+#[cfg(windows)]
+const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(not(windows))]
+const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
+const CC: &str = COMPILER.0;
 
 /// Runs `git` with `args` in `dir`, as a fixed author, and returns what it
 /// printed.
@@ -79,7 +84,7 @@ fn repository(p: &Project, dir: &str, value: i32, sub: bool) -> String {
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "--quiet", "-m", "one"]);
     git(&root, &["tag", "v1"]);
-    format!("file:///{}", root.display().to_string().replace('\\', "/"))
+    support::file_url(&root)
 }
 
 /// Commits `value` as `fmt::value()`'s result in the repository at
@@ -120,9 +125,9 @@ fn lock(p: &Project) -> Option<String> {
     std::fs::read_to_string(p.path().join("app/Cuno.lock")).ok()
 }
 
-/// Whether MSVC is here, which every test builds with.
-fn msvc() -> bool {
-    require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_some()
+/// Whether [`COMPILER`] is here, which every test that builds uses.
+fn compiler_here() -> bool {
+    require(COMPILER.1, Language::C, "x.c", "x.exe").is_some()
 }
 
 /// A Git dependency named by its tag builds and is locked at the commit the
@@ -138,7 +143,7 @@ fn msvc() -> bool {
 /// fetching, or print no `Locking` line; this test fails.
 #[test]
 fn a_git_dependency_is_locked_and_the_lock_is_kept() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -146,7 +151,7 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
     let first_commit = git(&p.path().join("fmt"), &["rev-parse", "v1"]);
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
 
-    let run = cuno(&p, &["run", "--compiler", "msvc"]);
+    let run = cuno(&p, &["run", "--compiler", CC]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "1"),
@@ -170,8 +175,8 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
 
     move_tag(&p, "fmt", 2);
     for args in [
-        &["-q", "run", "--compiler", "msvc"][..],
-        &["-q", "run", "--offline", "--locked", "--compiler", "msvc"],
+        &["-q", "run", "--compiler", CC][..],
+        &["-q", "run", "--offline", "--locked", "--compiler", CC],
     ] {
         let run = cuno(&p, args);
         assert_eq!(
@@ -191,7 +196,7 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
         manifest.replace("0.1.0", "0.2.0"),
     )
     .unwrap();
-    let refused = cuno(&p, &["build", "--locked", "--compiler", "msvc"]);
+    let refused = cuno(&p, &["build", "--locked", "--compiler", CC]);
     assert_eq!(refused.code, Some(3), "{}", refused.stderr);
     assert_eq!(lock(&p).as_deref(), Some(locked.as_str()));
     std::fs::write(p.path().join("app/Cuno.toml"), manifest).unwrap();
@@ -199,7 +204,7 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
     // Offline and unrecorded, the tag is what the cache last saw: the
     // commit before it moved.
     std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
-    let run = cuno(&p, &["-q", "run", "--offline", "--compiler", "msvc"]);
+    let run = cuno(&p, &["-q", "run", "--offline", "--compiler", CC]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "1"),
@@ -209,7 +214,7 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
 
     std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
     std::fs::remove_dir_all(p.home().join("sources")).unwrap();
-    let refused = cuno(&p, &["build", "--locked", "--compiler", "msvc"]);
+    let refused = cuno(&p, &["build", "--locked", "--compiler", CC]);
     assert_eq!(refused.code, Some(3), "{}", refused.stderr);
     assert!(
         refused
@@ -221,7 +226,7 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
     assert!(lock(&p).is_none());
     assert!(!p.home().join("sources").exists(), "--locked fetched");
 
-    let run = cuno(&p, &["-q", "run", "--compiler", "msvc"]);
+    let run = cuno(&p, &["-q", "run", "--compiler", CC]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "2"),
@@ -240,7 +245,7 @@ fn a_git_dependency_is_locked_and_the_lock_is_kept() {
 /// the tag again when the recorded commit is missing; this test fails.
 #[test]
 fn what_cannot_be_had_is_an_error() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -248,7 +253,7 @@ fn what_cannot_be_had_is_an_error() {
     let first_commit = git(&p.path().join("fmt"), &["rev-parse", "v1"]);
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
 
-    let offline = cuno(&p, &["build", "--offline", "--compiler", "msvc"]);
+    let offline = cuno(&p, &["build", "--offline", "--compiler", CC]);
     assert_eq!(offline.code, Some(3), "{}", offline.stderr);
     assert!(
         offline.stderr.contains(&format!(
@@ -263,7 +268,7 @@ fn what_cannot_be_had_is_an_error() {
         "--offline made the cache"
     );
 
-    let built = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    let built = cuno(&p, &["-q", "build", "--compiler", CC]);
     assert_eq!(built.code, Some(0), "{}", built.stderr);
     let locked = lock(&p).unwrap();
     // The commit locked disappears from the repository, rewritten away,
@@ -279,7 +284,7 @@ fn what_cannot_be_had_is_an_error() {
     git(&repo, &["reflog", "expire", "--expire=now", "--all"]);
     git(&repo, &["gc", "--quiet", "--prune=now"]);
     std::fs::remove_dir_all(p.home().join("sources")).unwrap();
-    let gone = cuno(&p, &["build", "--compiler", "msvc"]);
+    let gone = cuno(&p, &["build", "--compiler", CC]);
     assert_eq!(gone.code, Some(3), "{}", gone.stderr);
     assert!(
         gone.stderr.contains(&format!(
@@ -303,14 +308,14 @@ fn what_cannot_be_had_is_an_error() {
 /// fetched source, or keep a removed package; this test fails.
 #[test]
 fn a_fetched_package_s_own_paths_stay_inside_it() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
     let url = repository(&p, "fmt", 1, true);
     let commit = git(&p.path().join("fmt"), &["rev-parse", "v1"]);
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
-    let run = cuno(&p, &["-q", "run", "--compiler", "msvc"]);
+    let run = cuno(&p, &["-q", "run", "--compiler", CC]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "1"),
@@ -331,7 +336,7 @@ fn a_fetched_package_s_own_paths_stay_inside_it() {
     )
     .unwrap();
     std::fs::write(p.path().join("app/src/main.cpp"), "int main() {}\n").unwrap();
-    let removed = cuno(&p, &["build", "--compiler", "msvc"]);
+    let removed = cuno(&p, &["build", "--compiler", CC]);
     assert_eq!(removed.code, Some(0), "{}", removed.stderr);
     for line in ["Removing fmt v1.0.0", "Removing sub v0.3.0"] {
         assert!(removed.stderr.contains(line), "{line}: {}", removed.stderr);
@@ -356,7 +361,7 @@ fn a_fetched_package_s_own_paths_stay_inside_it() {
     git(&repo, &["commit", "--quiet", "-am", "outside"]);
     git(&repo, &["tag", "--force", "v1"]);
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
-    let refused = cuno(&p, &["build", "--compiler", "msvc"]);
+    let refused = cuno(&p, &["build", "--compiler", CC]);
     assert_eq!(refused.code, Some(3), "{}", refused.stderr);
     assert!(
         refused.stderr.contains("`dependencies.outside` in ")
@@ -373,17 +378,27 @@ fn a_fetched_package_s_own_paths_stay_inside_it() {
 /// Mutation: report a missing git as a failed fetch; this test fails.
 #[test]
 fn a_missing_git_is_named() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
     let url = repository(&p, "fmt", 1, false);
     let p = app(p, &format!("fmt = {{ git = \"{url}\" }}\n"));
-    let system =
-        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
-            .join("System32");
+    // Windows' own directory, which has no git; elsewhere git sits with
+    // everything else, so `PATH` names an empty directory.
+    #[cfg(windows)]
+    let system = std::path::PathBuf::from(
+        std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()),
+    )
+    .join("System32");
+    #[cfg(not(windows))]
+    let system = {
+        let empty = p.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        empty
+    };
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-    cmd.args(["build", "--compiler", "msvc"])
+    cmd.args(["build", "--compiler", CC])
         .current_dir(p.path().join("app"));
     let run = p.run_command_with(cmd, &[("PATH", &system.display().to_string())]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
@@ -405,7 +420,7 @@ fn a_missing_git_is_named() {
 /// alike; this test fails.
 #[test]
 fn every_reference_resolves() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -432,7 +447,7 @@ fn every_reference_resolves() {
             Project::new(),
             &format!("fmt = {{ git = \"{url}\"{written} }}\n"),
         );
-        let run = cuno(&b, &["-q", "build", "--compiler", "msvc"]);
+        let run = cuno(&b, &["-q", "build", "--compiler", CC]);
         assert_eq!(run.code, Some(0), "{written}: {}", run.stderr);
         let locked = lock(&b).unwrap();
         assert!(
@@ -444,7 +459,7 @@ fn every_reference_resolves() {
     for url in [&url, &other] {
         let b = app(Project::new(), &format!("fmt = {{ git = \"{url}\" }}\n"));
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-        cmd.args(["-q", "build", "--compiler", "msvc"])
+        cmd.args(["-q", "build", "--compiler", CC])
             .current_dir(b.path().join("app"));
         let run = b.run_command_with(cmd, &[("CUNO_HOME", &home)]);
         assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -465,7 +480,7 @@ fn every_reference_resolves() {
 /// settings, or compare the lock as text; this test fails.
 #[test]
 fn the_user_s_git_settings_do_not_reach_the_cache() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -474,7 +489,7 @@ fn the_user_s_git_settings_do_not_reach_the_cache() {
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
     let git_dir = repo.join(".git").display().to_string();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-    cmd.args(["-q", "run", "--compiler", "msvc"])
+    cmd.args(["-q", "run", "--compiler", CC])
         .current_dir(p.path().join("app"));
     let run = p.run_command_with(
         cmd,
@@ -504,9 +519,9 @@ fn the_user_s_git_settings_do_not_reach_the_cache() {
 
     let crlf = lock(&p).unwrap().replace('\n', "\r\n");
     std::fs::write(p.path().join("app/Cuno.lock"), &crlf).unwrap();
-    let locked = cuno(&p, &["-q", "build", "--locked", "--compiler", "msvc"]);
+    let locked = cuno(&p, &["-q", "build", "--locked", "--compiler", CC]);
     assert_eq!(locked.code, Some(0), "{}", locked.stderr);
-    let plain = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    let plain = cuno(&p, &["-q", "build", "--compiler", CC]);
     assert_eq!(plain.code, Some(0), "{}", plain.stderr);
     assert_eq!(lock(&p).unwrap(), crlf, "an unchanged lock was rewritten");
 }
@@ -521,7 +536,7 @@ fn the_user_s_git_settings_do_not_reach_the_cache() {
 /// package, or use the record for a changed reference; this test fails.
 #[test]
 fn one_dependency_is_written_one_way() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -538,7 +553,7 @@ fn one_dependency_is_written_one_way() {
             .file("c/Cuno.toml", &lib("c", &format!("rev = \"{v1}\""))),
         "a = { path = \"../a\" }\nb = { path = \"../b\" }\n",
     );
-    let run = cuno(&p, &["build", "--compiler", "msvc"]);
+    let run = cuno(&p, &["build", "--compiler", CC]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(
         run.stderr.matches("Fetching fmt").count(),
@@ -553,7 +568,7 @@ fn one_dependency_is_written_one_way() {
         )
     };
     std::fs::write(p.path().join("app/Cuno.toml"), manifest("0.1.0", "c")).unwrap();
-    let refused = cuno(&p, &["build", "--compiler", "msvc"]);
+    let refused = cuno(&p, &["build", "--compiler", CC]);
     assert_eq!(refused.code, Some(3), "{}", refused.stderr);
     assert!(
         refused.stderr.contains(&format!(
@@ -566,7 +581,7 @@ fn one_dependency_is_written_one_way() {
     // The root's version changes: --locked says what, and a plain build
     // announces the root alone.
     std::fs::write(p.path().join("app/Cuno.toml"), manifest("0.2.0", "b")).unwrap();
-    let locked = cuno(&p, &["build", "--locked", "--compiler", "msvc"]);
+    let locked = cuno(&p, &["build", "--locked", "--compiler", CC]);
     assert!(
         locked
             .stderr
@@ -574,7 +589,7 @@ fn one_dependency_is_written_one_way() {
         "{}",
         locked.stderr
     );
-    let run = cuno(&p, &["build", "--compiler", "msvc"]);
+    let run = cuno(&p, &["build", "--compiler", CC]);
     assert!(run.stderr.contains("Locking app v0.2.0"), "{}", run.stderr);
     assert!(!run.stderr.contains("Locking fmt"), "{}", run.stderr);
 
@@ -591,7 +606,7 @@ fn one_dependency_is_written_one_way() {
         )
         .unwrap();
     }
-    let run = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    let run = cuno(&p, &["-q", "build", "--compiler", CC]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(lock(&p).unwrap().contains(&format!("commit = \"{v2}\"")));
 }
@@ -603,13 +618,13 @@ fn one_dependency_is_written_one_way() {
 /// processes fetch into one repository at once; this test fails.
 #[test]
 fn the_doctor_reads_and_builds_share_the_cache() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
     let url = repository(&p, "fmt", 1, false);
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
-    let doctor = cuno(&p, &["doctor", "--compiler", "msvc"]);
+    let doctor = cuno(&p, &["doctor", "--compiler", CC]);
     let said = format!("{}{}", doctor.stdout, doctor.stderr);
     assert_eq!(doctor.code, Some(1), "{said}");
     assert!(said.contains("is not in the cache"), "{said}");
@@ -617,7 +632,7 @@ fn the_doctor_reads_and_builds_share_the_cache() {
     assert!(!p.home().join("sources").exists());
 
     // Everything cached, and a lock that would change: the doctor leaves it.
-    let built = cuno(&p, &["-q", "build", "--compiler", "msvc"]);
+    let built = cuno(&p, &["-q", "build", "--compiler", CC]);
     assert_eq!(built.code, Some(0), "{}", built.stderr);
     let locked = lock(&p).unwrap();
     let manifest = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
@@ -626,7 +641,7 @@ fn the_doctor_reads_and_builds_share_the_cache() {
         manifest.replace("0.1.0", "0.2.0"),
     )
     .unwrap();
-    cuno(&p, &["doctor", "--compiler", "msvc"]);
+    cuno(&p, &["doctor", "--compiler", CC]);
     assert_eq!(lock(&p).as_deref(), Some(locked.as_str()));
 
     let builds: Vec<Project> = (0..4)
@@ -645,7 +660,7 @@ fn the_doctor_reads_and_builds_share_the_cache() {
                 let home = home.clone();
                 scope.spawn(move || {
                     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-                    cmd.args(["-q", "check", "--compiler", "msvc"])
+                    cmd.args(["-q", "check", "--compiler", CC])
                         .current_dir(b.path().join("app"));
                     b.run_command_with(cmd, &[("CUNO_HOME", home.as_str())])
                 })
@@ -666,12 +681,15 @@ fn the_doctor_reads_and_builds_share_the_cache() {
 /// repository; this test fails.
 #[test]
 fn a_fetched_package_names_nothing_on_this_machine() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
+    // The start of an absolute path on this system.
+    let root = if cfg!(windows) { "C:/" } else { "/" };
+    let local = support::file_url(Path::new(&format!("{root}mirror/local.zip")));
     for written in [
-        "local = { url = \"file:///C:/mirror/local.zip\" }",
-        "local = { git = \"C:/repos/local\" }",
+        format!("local = {{ url = \"{local}\" }}"),
+        format!("local = {{ git = \"{root}repos/local\" }}"),
     ] {
         let p = Project::new();
         let url = repository(&p, "fmt", 1, false);
@@ -686,7 +704,7 @@ fn a_fetched_package_names_nothing_on_this_machine() {
         git(&repo, &["commit", "--quiet", "-am", "local"]);
         git(&repo, &["tag", "--force", "v1"]);
         let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
-        let run = cuno(&p, &["build", "--compiler", "msvc"]);
+        let run = cuno(&p, &["build", "--compiler", CC]);
         assert_eq!(run.code, Some(3), "{written}: {}", run.stderr);
         assert!(
             run.stderr.contains("`dependencies.local` in ")
@@ -704,16 +722,13 @@ fn a_fetched_package_names_nothing_on_this_machine() {
 /// directory alone; this test fails.
 #[test]
 fn a_git_cache_directory_is_used_only_for_its_id() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
     let url = repository(&p, "fmt", 1, false);
     let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
-    assert_eq!(
-        cuno(&p, &["-q", "build", "--compiler", "msvc"]).code,
-        Some(0)
-    );
+    assert_eq!(cuno(&p, &["-q", "build", "--compiler", CC]).code, Some(0));
     for kind in ["co", "db"] {
         let ids: Vec<std::path::PathBuf> = walk(&p.home().join("sources/git").join(kind))
             .into_iter()
@@ -731,7 +746,7 @@ fn a_git_cache_directory_is_used_only_for_its_id() {
         if kind == "db" {
             std::fs::remove_dir_all(p.home().join("sources/git/co")).unwrap();
         }
-        let run = cuno(&p, &["build", "--compiler", "msvc"]);
+        let run = cuno(&p, &["build", "--compiler", CC]);
         assert_eq!(run.code, Some(3), "{kind}: {}", run.stderr);
         assert!(
             run.stderr.contains("the cache holds something other than"),

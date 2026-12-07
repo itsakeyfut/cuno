@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::compiler::CompilerKind;
 use crate::flags::Runtime;
-use crate::{Target, triple};
+use crate::{Target, TargetOs, triple};
 
 /// A compiler as CMake is to use it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,14 +21,16 @@ pub struct CMakeCompiler {
     /// for a driver that takes one, so CMake does not build for the
     /// driver's default; none where cuno names none (Linux).
     pub target: Option<&'static str>,
-    /// `CMAKE_MSVC_RUNTIME_LIBRARY` for the package's runtime; it reaches
-    /// the compilers of the MSVC ABI and is unused by GCC.
-    pub msvc_runtime: &'static str,
-    /// `CMAKE_*_LINKER_FLAGS`: GCC's own runtime linked statically whatever
-    /// `runtime` is, as cuno links it, so a DLL it builds needs no
-    /// `libstdc++-6.dll` beside the program (`docs/en/specs/build.md`,
-    /// "Settings and flags"). Driver switches, which CMake puts before the
-    /// objects, so none names a library.
+    /// `CMAKE_MSVC_RUNTIME_LIBRARY` for the package's runtime on a Windows
+    /// target; it reaches the compilers of the MSVC ABI and is unused by
+    /// GCC. None for Linux, which has no MSVC runtime.
+    pub msvc_runtime: Option<&'static str>,
+    /// `CMAKE_*_LINKER_FLAGS`: on a Windows target, GCC's own runtime
+    /// linked statically whatever `runtime` is, as cuno links it, so a DLL
+    /// it builds needs no `libstdc++-6.dll` beside the program; none on
+    /// Linux, where cuno links no runtime statically, glibc included
+    /// (`docs/en/specs/build.md`, "Settings and flags"). Driver switches,
+    /// which CMake puts before the objects, so none names a library.
     pub link_flags: &'static str,
 }
 
@@ -40,16 +42,25 @@ pub fn cmake_compiler(
     target: Target,
     runtime: Runtime,
 ) -> CMakeCompiler {
-    let msvc_runtime = match runtime {
+    // Matches, so a new target or compiler has to say what CMake is told.
+    let windows = match target.os() {
+        TargetOs::Windows => true,
+        TargetOs::Linux => false,
+    };
+    let msvc_runtime = windows.then_some(match runtime {
         Runtime::Dynamic => "MultiThreadedDLL",
         Runtime::Static => "MultiThreaded",
-    };
-    // A match, so a new compiler has to say how CMake drives it.
+    });
+    let gcc_link_flags = if windows { "-static" } else { "" };
     let (cxx, target, link_flags) = match kind {
         CompilerKind::Msvc => (program.to_owned(), None, ""),
         CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), ""),
         CompilerKind::Clang => (sibling(program, "clang++"), triple(target, kind), ""),
-        CompilerKind::Gcc => (kind.link_driver(target, program, true), None, "-static"),
+        CompilerKind::Gcc => (
+            kind.link_driver(target, program, true),
+            None,
+            gcc_link_flags,
+        ),
     };
     CMakeCompiler {
         c: program.to_owned(),
@@ -93,7 +104,7 @@ mod tests {
             (msvc.cxx, msvc.target, msvc.link_flags),
             (at("cl.exe"), None, "")
         );
-        assert_eq!(msvc.msvc_runtime, "MultiThreadedDLL");
+        assert_eq!(msvc.msvc_runtime, Some("MultiThreadedDLL"));
         let clang = cmake_compiler(
             CompilerKind::Clang,
             &at("clang.exe"),
@@ -102,7 +113,7 @@ mod tests {
         );
         assert_eq!(clang.cxx, at("clang++.exe"));
         assert_eq!(clang.target, Some("x86_64-pc-windows-msvc"));
-        assert_eq!(clang.msvc_runtime, "MultiThreaded");
+        assert_eq!(clang.msvc_runtime, Some("MultiThreaded"));
         let clang_cl = cmake_compiler(
             CompilerKind::ClangCl,
             &at("clang-cl.exe"),
@@ -138,6 +149,28 @@ mod tests {
         for kind in CompilerKind::ALL {
             let told = cmake_compiler(kind, Path::new("/usr/bin/cc"), linux, Runtime::Dynamic);
             assert_eq!(told.target, None, "{kind:?}");
+        }
+    }
+
+    /// On Linux no compiler links anything statically, GCC included, as
+    /// cuno's own Linux link does not (glibc is never linked statically),
+    /// and no MSVC runtime is named, whatever the runtime
+    /// (`docs/en/specs/dependencies.md`, "Building").
+    ///
+    /// Mutation: give Linux GCC `-static`, or name an MSVC runtime on
+    /// Linux; this test fails.
+    #[test]
+    fn nothing_is_linked_statically_on_linux() {
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        for kind in CompilerKind::ALL {
+            for runtime in [Runtime::Dynamic, Runtime::Static] {
+                let told = cmake_compiler(kind, Path::new("/usr/bin/gcc"), linux, runtime);
+                assert_eq!(
+                    (told.link_flags, told.msvc_runtime),
+                    ("", None),
+                    "{kind:?} {runtime:?}"
+                );
+            }
         }
     }
 }

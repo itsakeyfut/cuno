@@ -1287,7 +1287,6 @@ fn plan_recipe(
         define("CMAKE_C_COMPILER", &compiler.c),
         define("CMAKE_CXX_COMPILER", &compiler.cxx),
         define("CMAKE_BUILD_TYPE", &"RelWithDebInfo"),
-        define("CMAKE_MSVC_RUNTIME_LIBRARY", &compiler.msvc_runtime),
         // Honoured whatever minimum version the library asks for.
         define("CMAKE_POLICY_DEFAULT_CMP0091", &"NEW"),
         define("CMAKE_INSTALL_PREFIX", &install),
@@ -1299,6 +1298,9 @@ fn plan_recipe(
         define("CMAKE_FIND_USE_PACKAGE_REGISTRY", &"OFF"),
         define("CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY", &"OFF"),
     ];
+    if let Some(runtime) = compiler.msvc_runtime {
+        args.push(define("CMAKE_MSVC_RUNTIME_LIBRARY", &runtime));
+    }
     if let Some(target) = compiler.target {
         args.push(define("CMAKE_C_COMPILER_TARGET", &target));
         args.push(define("CMAKE_CXX_COMPILER_TARGET", &target));

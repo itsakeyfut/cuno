@@ -1,46 +1,35 @@
-//! URL dependencies through the `cuno` command: archives made with Windows'
-//! own `tar` and reached as `file://`, so that no test needs the network. See
-//! docs/en/specs/dependencies.md, "Fetching and the cache" and "`Cuno.lock`".
-// Written for Windows and its compilers; runs on Linux once #614
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
+//! URL dependencies through the `cuno` command: archives made with the
+//! system's own `tar` (see [`support::archive`]) and reached as `file://`,
+//! so that no test needs the network. See docs/en/specs/dependencies.md,
+//! "Fetching and the cache" and "`Cuno.lock`".
 
 mod support;
 
-use std::path::Path;
 use std::process::Command;
 
+use support::archive::{sha256, tar, zip, zip_of};
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
-/// Windows' own `tar`, which writes both kinds.
-fn tar(dir: &Path, args: &[&str]) {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let out = Command::new(Path::new(&root).join(r"System32\tar.exe"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("tar should run");
-    assert!(
-        out.status.success(),
-        "tar {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
+/// The compiler every test builds with: MSVC on Windows, GCC elsewhere.
+#[cfg(windows)]
+const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(not(windows))]
+const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
+const CC: &str = COMPILER.0;
 
-/// The SHA-256 of `file`, from Windows' `certutil`, in lowercase hex.
-fn sha256(file: &Path) -> String {
-    let out = Command::new("certutil")
-        .args(["-hashfile", &file.display().to_string(), "SHA256"])
-        .output()
-        .expect("certutil should run");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .nth(1)
-        .expect("certutil prints the hash on its second line")
-        .replace(' ', "")
-        .to_ascii_lowercase()
-}
+/// The variable that would break the system's `tar`, were it passed:
+/// Windows' bsdtar reads `TAR_READER_OPTIONS`, GNU tar `TAR_OPTIONS`.
+#[cfg(windows)]
+const TAR_OPTIONS: (&str, &str) = ("TAR_READER_OPTIONS", "zip:hdrcharset=NOPE");
+#[cfg(not(windows))]
+const TAR_OPTIONS: (&str, &str) = ("TAR_OPTIONS", "--no-such-option");
+
+/// The start of a `file://` URL of an absolute path on this system.
+#[cfg(windows)]
+const ELSEWHERE: &str = "file:///C:";
+#[cfg(not(windows))]
+const ELSEWHERE: &str = "file://";
 
 /// The package `fmt`, whose `value()` returns `value`, written at
 /// `p/<dir>`; with `sub`, also a header-only `sub` in its `libs/sub`, which
@@ -95,10 +84,7 @@ fn app(p: Project, url: &str) -> Project {
 
 /// `file` in `p` as a `file://` URL.
 fn url_of(p: &Project, file: &str) -> String {
-    format!(
-        "file:///{}",
-        p.path().join(file).display().to_string().replace('\\', "/")
-    )
+    support::file_url(&p.path().join(file))
 }
 
 /// cuno with `args` in `p/app`.
@@ -113,9 +99,9 @@ fn lock(p: &Project) -> String {
     std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap_or_default()
 }
 
-/// Whether MSVC is here, which every test builds with.
-fn msvc() -> bool {
-    require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_some()
+/// Whether [`COMPILER`] is here, which every test builds with.
+fn compiler_here() -> bool {
+    require(COMPILER.1, Language::C, "x.c", "x.exe").is_some()
 }
 
 /// A `.zip` holding its package in one top directory, as GitHub's are, and
@@ -128,15 +114,12 @@ fn msvc() -> bool {
 /// test fails.
 #[test]
 fn an_archive_is_locked_by_its_hash() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
     package(&p, "zip/fmt-1.0", 1, false);
-    tar(
-        &p.path().join("zip"),
-        &["-a", "-cf", "../fmt.zip", "fmt-1.0"],
-    );
+    zip(&p.path().join("zip"), "../fmt.zip", &["fmt-1.0"]);
     package(&p, "tgz", 2, false);
     tar(
         &p.path().join("tgz"),
@@ -145,7 +128,7 @@ fn an_archive_is_locked_by_its_hash() {
     for (file, value) in [("fmt.zip", "1"), ("fmt.tar.gz", "2")] {
         let url = url_of(&p, file);
         let q = app(Project::new(), &url);
-        let run = cuno(&q, &["run", "--compiler", "msvc"]);
+        let run = cuno(&q, &["run", "--compiler", CC]);
         assert_eq!(
             (run.code, run.stdout.trim()),
             (Some(0), value),
@@ -162,7 +145,7 @@ fn an_archive_is_locked_by_its_hash() {
             sha256(&p.path().join(file))
         );
         assert!(lock(&q).contains(&want), "{file}: {}", lock(&q));
-        let again = cuno(&q, &["run", "--offline", "--locked", "--compiler", "msvc"]);
+        let again = cuno(&q, &["run", "--offline", "--locked", "--compiler", CC]);
         assert_eq!(
             (again.code, again.stdout.trim()),
             (Some(0), value),
@@ -181,7 +164,7 @@ fn an_archive_is_locked_by_its_hash() {
 /// scheme or kind of archive; this test fails.
 #[test]
 fn an_archive_that_changed_is_refused() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -195,7 +178,7 @@ fn an_archive_that_changed_is_refused() {
     let first = sha256(&p.path().join("fmt.tar.gz"));
     let p = app(p, &url);
 
-    let offline = cuno(&p, &["build", "--offline", "--compiler", "msvc"]);
+    let offline = cuno(&p, &["build", "--offline", "--compiler", CC]);
     assert_eq!(offline.code, Some(3), "{}", offline.stderr);
     assert!(
         offline.stderr.contains("is not in the cache"),
@@ -203,10 +186,7 @@ fn an_archive_that_changed_is_refused() {
         offline.stderr
     );
 
-    assert_eq!(
-        cuno(&p, &["-q", "build", "--compiler", "msvc"]).code,
-        Some(0)
-    );
+    assert_eq!(cuno(&p, &["-q", "build", "--compiler", CC]).code, Some(0));
     let locked = lock(&p);
     std::fs::write(
         tgz.join("src/fmt.cpp"),
@@ -219,7 +199,7 @@ fn an_archive_that_changed_is_refused() {
     );
     let second = sha256(&p.path().join("fmt.tar.gz"));
     std::fs::remove_dir_all(p.home().join("sources")).unwrap();
-    let refused = cuno(&p, &["build", "--compiler", "msvc"]);
+    let refused = cuno(&p, &["build", "--compiler", CC]);
     assert_eq!(refused.code, Some(3), "{}", refused.stderr);
     assert!(
         refused.stderr.contains(&format!(
@@ -239,18 +219,18 @@ fn an_archive_that_changed_is_refused() {
 
     for (written, said) in [
         (
-            "http://example.com/fmt.zip",
-            "which is not an https:// or file:// URL",
+            "http://example.com/fmt.zip".to_owned(),
+            "which is not an https:// or file:// URL".to_owned(),
         ),
         (
-            "file:///C:/fmt.7z",
-            "file:///C:/fmt.7z is not a .zip or .tar.gz archive",
+            format!("{ELSEWHERE}/fmt.7z"),
+            format!("{ELSEWHERE}/fmt.7z is not a .zip or .tar.gz archive"),
         ),
     ] {
-        let q = app(Project::new(), written);
-        let run = cuno(&q, &["build", "--compiler", "msvc"]);
+        let q = app(Project::new(), &written);
+        let run = cuno(&q, &["build", "--compiler", CC]);
         assert_eq!(run.code, Some(3), "{written}: {}", run.stderr);
-        assert!(run.stderr.contains(said), "{written}: {}", run.stderr);
+        assert!(run.stderr.contains(&said), "{written}: {}", run.stderr);
     }
 }
 
@@ -261,19 +241,16 @@ fn an_archive_that_changed_is_refused() {
 /// archive out; this test fails.
 #[test]
 fn an_archives_own_paths_stay_inside_it() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
     package(&p, "zip/fmt-1.0", 1, true);
-    tar(
-        &p.path().join("zip"),
-        &["-a", "-cf", "../fmt.zip", "fmt-1.0"],
-    );
+    zip(&p.path().join("zip"), "../fmt.zip", &["fmt-1.0"]);
     let url = url_of(&p, "fmt.zip");
     let sha = sha256(&p.path().join("fmt.zip"));
     let p = app(p, &url);
-    let run = cuno(&p, &["-q", "run", "--compiler", "msvc"]);
+    let run = cuno(&p, &["-q", "run", "--compiler", CC]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "1"),
@@ -289,66 +266,6 @@ fn an_archives_own_paths_stay_inside_it() {
     );
 }
 
-/// A zip of `files`, stored without compression: written here, since two
-/// names differing only in case cannot both be files on Windows.
-fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
-    fn crc32(bytes: &[u8]) -> u32 {
-        let mut crc = 0xffff_ffffu32;
-        for &b in bytes {
-            crc ^= u32::from(b);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    (crc >> 1) ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        !crc
-    }
-    let (mut out, mut central) = (Vec::new(), Vec::new());
-    for (name, text) in files {
-        let (name, data) = (name.as_bytes(), text.as_bytes());
-        let offset = out.len() as u32;
-        let crc = crc32(data);
-        let size = data.len() as u32;
-        let header = |signature: u32| {
-            let mut h = signature.to_le_bytes().to_vec();
-            h.extend_from_slice(&20u16.to_le_bytes()); // version needed
-            h.extend_from_slice(&0u16.to_le_bytes()); // flags
-            h.extend_from_slice(&0u16.to_le_bytes()); // stored
-            h.extend_from_slice(&0u32.to_le_bytes()); // time and date
-            h.extend_from_slice(&crc.to_le_bytes());
-            h.extend_from_slice(&size.to_le_bytes());
-            h.extend_from_slice(&size.to_le_bytes());
-            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            h
-        };
-        out.extend(header(0x0403_4b50));
-        out.extend_from_slice(&0u16.to_le_bytes()); // extra
-        out.extend_from_slice(name);
-        out.extend_from_slice(data);
-        let mut c = 0x0201_4b50u32.to_le_bytes().to_vec();
-        c.extend_from_slice(&20u16.to_le_bytes()); // version made by
-        c.extend(header(0).split_off(4));
-        c.extend_from_slice(&[0; 12]); // extra, comment, disk, attributes
-        c.extend_from_slice(&offset.to_le_bytes());
-        c.extend_from_slice(name);
-        central.extend(c);
-    }
-    let start = out.len() as u32;
-    let count = files.len() as u16;
-    out.extend(central.iter());
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
-    out.extend_from_slice(&start.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
-}
-
 /// What cuno makes of an archive is decided by the archive: one whose
 /// first bytes are not the kind its URL names, one holding two names
 /// Windows cannot tell apart, and one that is not an archive at all are
@@ -360,10 +277,10 @@ fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
 /// Mutation: check no first bytes, let two names that fold alike through,
 /// restore an archive's times, name the directory by another prefix or
 /// write no full value, compare the recorded SHA-256 as written, or pass
-/// `TAR_READER_OPTIONS` to `tar`; this test fails.
+/// [`TAR_OPTIONS`] to `tar`; this test fails.
 #[test]
 fn an_archive_is_read_as_it_is() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -384,6 +301,8 @@ fn an_archive_is_read_as_it_is() {
     );
     std::fs::copy(p.path().join("fmt.tar.gz"), p.path().join("gz-as.zip")).unwrap();
     std::fs::write(p.path().join("garbage.tar.gz"), [0x1f, 0x8b, 0, 0, 1, 2, 3]).unwrap();
+    // Written here: two names differing only in case cannot both be files
+    // on Windows.
     std::fs::write(
         p.path().join("case.zip"),
         zip_of(&[
@@ -408,7 +327,7 @@ fn an_archive_is_read_as_it_is() {
         ("garbage.tar.gz", "could not extract `fmt` from"),
     ] {
         let q = app(Project::new(), &url_of(&p, file));
-        let run = cuno(&q, &["build", "--compiler", "msvc"]);
+        let run = cuno(&q, &["build", "--compiler", CC]);
         assert_eq!(run.code, Some(3), "{file}: {}", run.stderr);
         assert!(run.stderr.contains(said), "{file}: {}", run.stderr);
     }
@@ -417,9 +336,9 @@ fn an_archive_is_read_as_it_is() {
     let sha = sha256(&p.path().join("fmt.tar.gz"));
     let q = app(Project::new(), &url);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-    cmd.args(["-q", "run", "--compiler", "msvc"])
+    cmd.args(["-q", "run", "--compiler", CC])
         .current_dir(q.path().join("app"));
-    let run = q.run_command_with(cmd, &[("TAR_READER_OPTIONS", "zip:hdrcharset=NOPE")]);
+    let run = q.run_command_with(cmd, &[TAR_OPTIONS]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "2"),
@@ -441,7 +360,7 @@ fn an_archive_is_read_as_it_is() {
 
     let upper = lock(&q).replace(&sha, &sha.to_ascii_uppercase());
     std::fs::write(q.path().join("app/Cuno.lock"), upper).unwrap();
-    let run = cuno(&q, &["-q", "run", "--offline", "--compiler", "msvc"]);
+    let run = cuno(&q, &["-q", "run", "--offline", "--compiler", CC]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "2"),
@@ -459,7 +378,7 @@ fn an_archive_is_read_as_it_is() {
 /// `path` for the archive itself; this test fails.
 #[test]
 fn what_an_archive_dependency_cannot_be() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -471,7 +390,7 @@ fn what_an_archive_dependency_cannot_be() {
     let url = url_of(&p, "fmt.tar.gz");
 
     let q = app(Project::new(), &url_of(&p, "missing.zip"));
-    let run = cuno(&q, &["build", "--compiler", "msvc"]);
+    let run = cuno(&q, &["build", "--compiler", CC]);
     assert!(
         run.stderr.contains("could not fetch `fmt` from"),
         "{}",
@@ -480,7 +399,7 @@ fn what_an_archive_dependency_cannot_be() {
 
     let q = app(Project::new(), &url);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
-    cmd.args(["build", "--compiler", "msvc"])
+    cmd.args(["build", "--compiler", CC])
         .current_dir(q.path().join("app"));
     let run = q.run_command_with(cmd, &[("SystemRoot", ""), ("PATH", "")]);
     assert!(
@@ -489,7 +408,7 @@ fn what_an_archive_dependency_cannot_be() {
         run.stderr
     );
 
-    let refused = cuno(&q, &["build", "--locked", "--compiler", "msvc"]);
+    let refused = cuno(&q, &["build", "--locked", "--compiler", CC]);
     assert!(
         refused
             .stderr
@@ -497,13 +416,10 @@ fn what_an_archive_dependency_cannot_be() {
         "{}",
         refused.stderr
     );
-    assert_eq!(
-        cuno(&q, &["-q", "build", "--compiler", "msvc"]).code,
-        Some(0)
-    );
+    assert_eq!(cuno(&q, &["-q", "build", "--compiler", CC]).code, Some(0));
     let with_path = lock(&q).replacen("\nsha256 = ", "\npath = \"x\"\nsha256 = ", 1);
     std::fs::write(q.path().join("app/Cuno.lock"), &with_path).unwrap();
-    let refused = cuno(&q, &["build", "--locked", "--compiler", "msvc"]);
+    let refused = cuno(&q, &["build", "--locked", "--compiler", CC]);
     assert!(
         refused.stderr.contains("`fmt` is not recorded as written"),
         "{}",
@@ -523,7 +439,7 @@ fn what_an_archive_dependency_cannot_be() {
         &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\na = {{ path = \"../a\" }}\nfmt = {{ url = \"{url}\" }}\n"),
     )
     .file("app/src/main.cpp", "int main() {}\n");
-    let run = cuno(&r, &["build", "--compiler", "msvc"]);
+    let run = cuno(&r, &["build", "--compiler", CC]);
     assert!(
         run.stderr.contains(&format!(
             "two different `fmt` are needed: a needs url {other}, app needs url {url}"
@@ -539,15 +455,14 @@ fn what_an_archive_dependency_cannot_be() {
     package(&s, "zipped/fmt-1.0", 1, false);
     std::fs::write(
         s.path().join("zipped/fmt-1.0/Cuno.toml"),
-        "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n\n[lib]\n\n[dependencies]\nlocal = { url = \"file:///C:/mirror/local.zip\" }\n",
+        format!(
+            "[package]\nname = \"fmt\"\nversion = \"1.0.0\"\n\n[lib]\n\n[dependencies]\nlocal = {{ url = \"{ELSEWHERE}/mirror/local.zip\" }}\n"
+        ),
     )
     .unwrap();
-    tar(
-        &s.path().join("zipped"),
-        &["-a", "-cf", "../fmt.zip", "fmt-1.0"],
-    );
+    zip(&s.path().join("zipped"), "../fmt.zip", &["fmt-1.0"]);
     let s2 = app(Project::new(), &url_of(&s, "fmt.zip"));
-    let run = cuno(&s2, &["build", "--compiler", "msvc"]);
+    let run = cuno(&s2, &["build", "--compiler", CC]);
     assert!(
         run.stderr.contains("which a fetched package may not name"),
         "{}",
