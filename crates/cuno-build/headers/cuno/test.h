@@ -52,9 +52,12 @@ void cuno_test_values_failed(const char *file, int line, const char *what, const
 void cuno_test_info(const char *text);
 void cuno_test_infof(const char *format, ...);
 void cuno_test_skip(const char *reason);
-void cuno_test_format(cuno_test_value value, char *buffer, size_t size);
-void cuno_test_compare(int op, cuno_test_value a, cuno_test_value b, const char *expression,
-                       const char *file, int line, int fatal);
+/* A value travels by pointer, never by value: passing or returning a union
+ * holding a `long double` by value makes GCC note on Linux that its ABI
+ * changed in GCC 4.4 (-Wpsabi), which no pragma silences. */
+void cuno_test_format(const cuno_test_value *value, char *buffer, size_t size);
+void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *b,
+                       const char *expression, const char *file, int line, int fatal);
 void cuno_test_approx(long double a, long double b, long double epsilon, const char *expression,
                       const char *file, int line, int fatal);
 void cuno_test_truth(int value, int expected, const char *expression, const char *file,
@@ -64,14 +67,13 @@ void cuno_test_truth(int value, int expected, const char *expression, const char
 }
 #endif
 
-/* A value of any arithmetic or pointer type, for comparing and showing. */
+/* A value of any arithmetic or pointer type, for comparing and showing,
+ * written to `r`. */
 #ifdef __cplusplus
 #define CUNO_TEST_FROM(type, field, kind_)                                                     \
-    inline cuno_test_value cuno_test_value_of(type v) {                                        \
-        cuno_test_value r;                                                                     \
-        r.kind = kind_;                                                                        \
-        r.as.field = static_cast<decltype(r.as.field)>(v);                                     \
-        return r;                                                                              \
+    inline void cuno_test_value_of(cuno_test_value *r, type v) {                               \
+        r->kind = kind_;                                                                       \
+        r->as.field = static_cast<decltype(r->as.field)>(v);                                   \
     }
 CUNO_TEST_FROM(bool, u, CUNO_TEST_UNSIGNED)
 CUNO_TEST_FROM(char, i, CUNO_TEST_SIGNED)
@@ -89,17 +91,28 @@ CUNO_TEST_FROM(float, f, CUNO_TEST_FLOAT)
 CUNO_TEST_FROM(double, f, CUNO_TEST_FLOAT)
 CUNO_TEST_FROM(long double, f, CUNO_TEST_FLOAT)
 CUNO_TEST_FROM(const volatile void *, p, CUNO_TEST_POINTER)
-inline cuno_test_value cuno_test_value_of(decltype(nullptr)) {
-    return cuno_test_value_of(static_cast<const volatile void *>(nullptr));
+inline void cuno_test_value_of(cuno_test_value *r, decltype(nullptr)) {
+    cuno_test_value_of(r, static_cast<const volatile void *>(nullptr));
 }
 #undef CUNO_TEST_FROM
-#define CUNO_TEST_VALUE(x) cuno_test_value_of(x)
+/* cuno_test_compare on the values of `a` and `b`, each made in a local.
+ * Taken by reference, so a type that converts to a number but cannot be
+ * copied (std::atomic<int>) compares as it is; an array still decays and a
+ * bit-field binds to a temporary holding its value. */
+template <class A, class B>
+inline void cuno_test_compare_of(int op, const A &a, const B &b, const char *expression,
+                                 const char *file, int line, int fatal) {
+    cuno_test_value x;
+    cuno_test_value y;
+    cuno_test_value_of(&x, a);
+    cuno_test_value_of(&y, b);
+    cuno_test_compare(op, &x, &y, expression, file, line, fatal);
+}
 #else
 #define CUNO_TEST_FROM(name, type, field, kind_)                                               \
-    static inline cuno_test_value cuno_test_##name(type v) {                                   \
-        cuno_test_value r;                                                                     \
-        r.kind = kind_;                                                                        \
-        r.as.field = v;                                                                        \
+    static inline const cuno_test_value *cuno_test_##name(cuno_test_value *r, type v) {        \
+        r->kind = kind_;                                                                       \
+        r->as.field = v;                                                                       \
         return r;                                                                              \
     }
 CUNO_TEST_FROM(signed, long long, i, CUNO_TEST_SIGNED)
@@ -107,7 +120,10 @@ CUNO_TEST_FROM(unsigned, unsigned long long, u, CUNO_TEST_UNSIGNED)
 CUNO_TEST_FROM(float, long double, f, CUNO_TEST_FLOAT)
 CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 #undef CUNO_TEST_FROM
-/* Chosen by the type of `1 ? (x) : (x)` rather than of x: the conditional
+/* A pointer to the value of x, held in a compound literal, which lives to
+ * the end of the block the macro is used in.
+ *
+ * Chosen by the type of `1 ? (x) : (x)` rather than of x: the conditional
  * promotes an enum to its integer type, which MSVC's _Generic otherwise
  * matches with no integer type at all. It is not evaluated. Its two
  * branches are the same on purpose, so clang-tidy's bugprone-branch-clone
@@ -129,7 +145,7 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
         float: cuno_test_float,                                                                \
         double: cuno_test_float,                                                               \
         long double: cuno_test_float,                                                          \
-        default: cuno_test_pointer)(x)
+        default: cuno_test_pointer)(&(cuno_test_value){0, {0}}, x)
 #endif
 
 /* Registration: a function the C runtime calls before main. In C++ a static
@@ -230,9 +246,14 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 
 #define CUNO_TEST_TRUTH(e, expected, fatal)                                                    \
     cuno_test_truth((e) ? 1 : 0, expected, #e, __FILE__, __LINE__, fatal)
+#ifdef __cplusplus
+#define CUNO_TEST_COMPARE(op, a, b, fatal)                                                     \
+    cuno_test_compare_of(op, a, b, #a ", " #b, __FILE__, __LINE__, fatal)
+#else
 #define CUNO_TEST_COMPARE(op, a, b, fatal)                                                     \
     cuno_test_compare(op, CUNO_TEST_VALUE(a), CUNO_TEST_VALUE(b), #a ", " #b, __FILE__,       \
                       __LINE__, fatal)
+#endif
 #define CUNO_TEST_APPROX(a, b, epsilon, fatal)                                                 \
     cuno_test_approx((long double)(a), (long double)(b), (long double)(epsilon),               \
                      #a ", " #b ", " #epsilon, __FILE__, __LINE__, fatal)

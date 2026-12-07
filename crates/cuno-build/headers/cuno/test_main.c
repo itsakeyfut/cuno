@@ -243,17 +243,17 @@ void cuno_test_infof(const char *format, ...) {
     cuno_test_info(text);
 }
 
-void cuno_test_format(cuno_test_value value, char *buffer, size_t size) {
-    switch (value.kind) {
-    case CUNO_TEST_SIGNED: snprintf(buffer, size, "%lld", value.as.i); break;
-    case CUNO_TEST_UNSIGNED: snprintf(buffer, size, "%llu", value.as.u); break;
-    case CUNO_TEST_FLOAT: cuno_test_snprintf_ld(buffer, size, "%.17Lg", value.as.f); break;
+void cuno_test_format(const cuno_test_value *value, char *buffer, size_t size) {
+    switch (value->kind) {
+    case CUNO_TEST_SIGNED: snprintf(buffer, size, "%lld", value->as.i); break;
+    case CUNO_TEST_UNSIGNED: snprintf(buffer, size, "%llu", value->as.u); break;
+    case CUNO_TEST_FLOAT: cuno_test_snprintf_ld(buffer, size, "%.17Lg", value->as.f); break;
 
     case CUNO_TEST_POINTER:
-        if (value.as.p == NULL) {
+        if (value->as.p == NULL) {
             snprintf(buffer, size, "NULL");
         } else {
-            snprintf(buffer, size, "%p", value.as.p);
+            snprintf(buffer, size, "%p", value->as.p);
         }
         break;
     default: snprintf(buffer, size, "?"); break;
@@ -266,42 +266,44 @@ enum { CUNO_TEST_BELOW, CUNO_TEST_SAME, CUNO_TEST_ABOVE, CUNO_TEST_UNORDERED };
 /* Compares the values themselves: a negative signed value is below every
  * unsigned one, which C's own conversions would get wrong, and a NaN is
  * unordered with everything, so that only `ne` holds for it. */
-static int cuno_test_order(cuno_test_value a, cuno_test_value b) {
-    if (a.kind == CUNO_TEST_FLOAT || b.kind == CUNO_TEST_FLOAT) {
-        long double x = a.kind == CUNO_TEST_FLOAT ? a.as.f
-                        : a.kind == CUNO_TEST_SIGNED ? (long double)a.as.i
-                                                     : (long double)a.as.u;
-        long double y = b.kind == CUNO_TEST_FLOAT ? b.as.f
-                        : b.kind == CUNO_TEST_SIGNED ? (long double)b.as.i
-                                                     : (long double)b.as.u;
+static int cuno_test_order(const cuno_test_value *a, const cuno_test_value *b) {
+    if (a->kind == CUNO_TEST_FLOAT || b->kind == CUNO_TEST_FLOAT) {
+        long double x = a->kind == CUNO_TEST_FLOAT    ? a->as.f
+                        : a->kind == CUNO_TEST_SIGNED ? (long double)a->as.i
+                                                      : (long double)a->as.u;
+        long double y = b->kind == CUNO_TEST_FLOAT    ? b->as.f
+                        : b->kind == CUNO_TEST_SIGNED ? (long double)b->as.i
+                                                      : (long double)b->as.u;
         return x < y    ? CUNO_TEST_BELOW
                : x > y  ? CUNO_TEST_ABOVE
                : x == y ? CUNO_TEST_SAME
                         : CUNO_TEST_UNORDERED;
     }
-    if (a.kind == CUNO_TEST_POINTER || b.kind == CUNO_TEST_POINTER) {
+    if (a->kind == CUNO_TEST_POINTER || b->kind == CUNO_TEST_POINTER) {
         /* A pointer against an integer is a pointer against NULL written as
          * 0, which C++ allows. */
-        const char *x = a.kind == CUNO_TEST_POINTER ? (const char *)a.as.p
-                                                    : (const char *)(size_t)a.as.u;
-        const char *y = b.kind == CUNO_TEST_POINTER ? (const char *)b.as.p
-                                                    : (const char *)(size_t)b.as.u;
+        const char *x = a->kind == CUNO_TEST_POINTER ? (const char *)a->as.p
+                                                     : (const char *)(size_t)a->as.u;
+        const char *y = b->kind == CUNO_TEST_POINTER ? (const char *)b->as.p
+                                                     : (const char *)(size_t)b->as.u;
         return x < y ? CUNO_TEST_BELOW : x > y ? CUNO_TEST_ABOVE : CUNO_TEST_SAME;
     }
-    if (a.kind == CUNO_TEST_SIGNED && b.kind == CUNO_TEST_SIGNED) {
-        return a.as.i < b.as.i   ? CUNO_TEST_BELOW
-               : a.as.i > b.as.i ? CUNO_TEST_ABOVE
-                                 : CUNO_TEST_SAME;
+    if (a->kind == CUNO_TEST_SIGNED && b->kind == CUNO_TEST_SIGNED) {
+        return a->as.i < b->as.i   ? CUNO_TEST_BELOW
+               : a->as.i > b->as.i ? CUNO_TEST_ABOVE
+                                   : CUNO_TEST_SAME;
     }
-    if (a.kind == CUNO_TEST_SIGNED && a.as.i < 0) {
+    if (a->kind == CUNO_TEST_SIGNED && a->as.i < 0) {
         return CUNO_TEST_BELOW;
     }
-    if (b.kind == CUNO_TEST_SIGNED && b.as.i < 0) {
+    if (b->kind == CUNO_TEST_SIGNED && b->as.i < 0) {
         return CUNO_TEST_ABOVE;
     }
     {
-        unsigned long long x = a.kind == CUNO_TEST_SIGNED ? (unsigned long long)a.as.i : a.as.u;
-        unsigned long long y = b.kind == CUNO_TEST_SIGNED ? (unsigned long long)b.as.i : b.as.u;
+        unsigned long long x =
+            a->kind == CUNO_TEST_SIGNED ? (unsigned long long)a->as.i : a->as.u;
+        unsigned long long y =
+            b->kind == CUNO_TEST_SIGNED ? (unsigned long long)b->as.i : b->as.u;
         return x < y ? CUNO_TEST_BELOW : x > y ? CUNO_TEST_ABOVE : CUNO_TEST_SAME;
     }
 }
@@ -327,8 +329,8 @@ void cuno_test_values_failed(const char *file, int line, const char *what, const
     cuno_test_fail(file, line, message, fatal);
 }
 
-void cuno_test_compare(int op, cuno_test_value a, cuno_test_value b, const char *expression,
-                       const char *file, int line, int fatal) {
+void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *b,
+                       const char *expression, const char *file, int line, int fatal) {
     /* Room for any formatted number or pointer. */
     char left[64];
     char right[64];
