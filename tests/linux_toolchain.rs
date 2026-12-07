@@ -160,6 +160,33 @@ fn a_plain_program_builds_and_runs_with_gcc_and_clang() {
     }
 }
 
+/// A program killed by a signal is reported with the signal's number and
+/// name, and `cuno run` exits 128 + that number, as a shell would, with
+/// GCC and with Clang (`docs/en/specs/commands.md`, "Exit codes").
+///
+/// Mutation: return 1 for a signal (instead of `ended.exit_code()` in
+/// `cuno-cli`'s `build`); this test fails.
+#[test]
+fn run_reports_a_signal_and_exits_128_plus_its_number() {
+    let Some(here) = here() else { return };
+    for name in ["gcc", "clang"] {
+        let p = package("").file(
+            "src/main.cpp",
+            "#include <csignal>\nint main() { std::raise(SIGSEGV); }\n",
+        );
+        let run = cuno(&p, &here, &["-q", "run", "--compiler", name]);
+        assert_eq!(
+            (run.code, run.stdout.as_str(), run.stderr.as_str()),
+            (
+                Some(139),
+                "",
+                "error: `target/debug/app` was killed by signal 11 (SIGSEGV)\n"
+            ),
+            "{name}"
+        );
+    }
+}
+
 /// A Clang compile on Linux names no `-fms-runtime-lib`, which Clang there
 /// reports as unused, so warnings as errors pass, whichever `runtime`
 /// (`docs/en/specs/build.md`, "Compiling").

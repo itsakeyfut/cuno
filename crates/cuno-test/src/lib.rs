@@ -25,6 +25,8 @@ use crate::record::{Ending, Report};
 pub struct ProcessOutput {
     /// Its exit code, or `None` when it was ended by a signal.
     pub code: Option<i32>,
+    /// The signal that ended it, when one did (Unix only).
+    pub signal: Option<i32>,
     /// What it wrote to stdout.
     pub stdout: Vec<u8>,
     /// What it wrote to stderr.
@@ -57,8 +59,13 @@ impl Launcher for SystemLauncher {
         let output = cuno_core::program::command(exe, args, env, cwd)
             .stdin(std::process::Stdio::null())
             .output()?;
+        let (code, signal) = match cuno_core::program::Ended::of(output.status) {
+            cuno_core::program::Ended::Code(code) => (Some(code), None),
+            cuno_core::program::Ended::Signal(n) => (None, Some(n)),
+        };
         Ok(ProcessOutput {
-            code: output.status.code(),
+            code,
+            signal,
             stdout: output.stdout,
             stderr: output.stderr,
         })
@@ -232,17 +239,32 @@ fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
     Scratch::new(scratch, command).map_err(|(_, e)| e)
 }
 
-/// An exit code as a person reads it: a Windows crash code, which comes out
-/// negative, in hexadecimal (`0xC0000005`) as it is documented and searched
-/// for, then its name when cuno names it (`testing.md`, "Output").
-fn exit_code(code: Option<i32>) -> String {
-    match code {
-        None => "no exit code".to_owned(),
-        Some(c) if c < 0 => match cuno_core::program::exit_code_name(c) {
+/// How a process ended as a person reads it: a Windows crash code, which
+/// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
+/// searched for, then its name when cuno names it; a signal by its number,
+/// then its name when cuno names it (`testing.md`, "Output").
+fn exit_code(code: Option<i32>, signal: Option<i32>) -> String {
+    match (code, signal) {
+        (None, Some(n)) => match cuno_core::program::signal_name(n) {
+            Some(name) => format!("killed by signal {n}, {name}"),
+            None => format!("killed by signal {n}"),
+        },
+        (None, None) => "no exit code".to_owned(),
+        (Some(c), _) if c < 0 => match cuno_core::program::exit_code_name(c) {
             Some(name) => format!("exit code 0x{:08X}, {name}", c as u32),
             None => format!("exit code 0x{:08X}", c as u32),
         },
-        Some(c) => format!("exit code {c}"),
+        (Some(c), _) => format!("exit code {c}"),
+    }
+}
+
+/// How `output`'s process ended, as the end of a sentence about it: "ended
+/// with exit code 3", or "was killed by signal 6, SIGABRT".
+fn ended_with(output: &ProcessOutput) -> String {
+    let how = exit_code(output.code, output.signal);
+    match output.code {
+        None if output.signal.is_some() => format!("was {how}"),
+        _ => format!("ended with {how}"),
     }
 }
 
@@ -273,10 +295,7 @@ fn list(
         .map_err(|e| ListFailure::new(format!("cannot run {path}: {e}")))?;
     if output.code != Some(0) {
         return Err(ListFailure {
-            message: format!(
-                "{path} ended with {} listing its tests",
-                exit_code(output.code)
-            ),
+            message: format!("{path} {} listing its tests", ended_with(&output)),
             help: None,
             output: Some(output),
         });
@@ -444,7 +463,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         },
         Err(note) => (no_report(), Some(note)),
     };
-    let code = exit_code(output.code);
+    let code = exit_code(output.code, output.signal);
     let (verdict, note) = match (&report.ending, report.failures.is_empty(), note) {
         (_, _, Some(note)) => (Verdict::Failed, Some(note)),
         (Ending::Unfinished, _, None) => (
@@ -461,7 +480,8 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         (_, true, None) if output.code != Some(0) => (
             Verdict::Failed,
             Some(format!(
-                "the test reported no failure, yet ended with {code}"
+                "the test reported no failure, yet {}",
+                ended_with(&output)
             )),
         ),
         (Ending::Skipped(reason), true, None) => (Verdict::Skipped(reason.clone()), None),
@@ -501,6 +521,7 @@ mod tests {
     struct Script {
         records: Option<&'static str>,
         code: Option<i32>,
+        signal: Option<i32>,
         stdout: &'static str,
         stderr: &'static str,
         /// Whether `--exact` cannot start the process.
@@ -574,6 +595,7 @@ mod tests {
             }
             Ok(ProcessOutput {
                 code: script.code,
+                signal: script.signal,
                 stdout: script.stdout.as_bytes().to_vec(),
                 stderr: script.stderr.as_bytes().to_vec(),
             })
@@ -792,6 +814,7 @@ mod tests {
                     "info\tinput = \"\"\nfail\tC:/p/src/parser.cpp\t42\teq(result, 0) failed\\n  left:  -1\\n  right: 0\ndone\n",
                 ),
                 code: Some(1),
+                signal: None,
                 stdout: "parsing\n",
                 stderr: "",
                 cannot_start: false,
@@ -1114,6 +1137,7 @@ mod tests {
             Script {
                 records: Some("fail\ta.c\t1\tx failed\ndone\n"),
                 code: Some(1),
+                signal: None,
                 stdout: "said once\n",
                 stderr: "",
                 cannot_start: false,
@@ -1264,6 +1288,66 @@ mod tests {
         assert_eq!(left, [std::ffi::OsString::from("result-0-0.txt")]);
     }
 
+    /// A test killed by a signal before it reported is failed, with the
+    /// signal and, on Linux, its name; one killed after reporting success
+    /// is failed too; an executable killed while listing is named with the
+    /// signal (`testing.md`, "Output").
+    ///
+    /// Mutation: count a test with no exit code as passed, drop the
+    /// signal from the note, or say "ended with" for it; this test fails.
+    #[test]
+    fn a_test_killed_by_a_signal_fails_naming_it() {
+        let abort = if cfg!(target_os = "linux") {
+            "killed by signal 6, SIGABRT"
+        } else {
+            "killed by signal 6"
+        };
+        let mut fake = Fake::default();
+        fake.lists.insert(
+            PathBuf::from("C:/p/app.exe"),
+            Ok(listing(&["early", "late"])),
+        );
+        fake.tests.insert(
+            "early".into(),
+            Script {
+                signal: Some(6),
+                ..Script::default()
+            },
+        );
+        fake.tests.insert(
+            "late".into(),
+            Script {
+                records: Some("done\n"),
+                signal: Some(34),
+                ..Script::default()
+            },
+        );
+        let (summary, text) = run_with(&fake, &[exe("C:/p/app.exe")], 0, false, None);
+        assert_eq!(summary.failed, 2, "{text}");
+        assert!(
+            text.contains(&format!(
+                "the test ended without reporting a result ({abort})"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("the test reported no failure, yet was killed by signal 34\n"),
+            "{text}"
+        );
+        let out = ProcessOutput {
+            signal: Some(11),
+            ..ProcessOutput::default()
+        };
+        assert_eq!(
+            format!("app {} listing its tests", ended_with(&out)),
+            if cfg!(target_os = "linux") {
+                "app was killed by signal 11, SIGSEGV listing its tests"
+            } else {
+                "app was killed by signal 11 listing its tests"
+            }
+        );
+    }
+
     /// Output that does not end with a line break is ended with one, so the
     /// report's next line starts on its own; a Windows crash code is shown
     /// in hexadecimal, with its name when cuno names it; a test that cannot
@@ -1286,6 +1370,7 @@ mod tests {
             Script {
                 records: Some("fail\ta.c\t1\tx failed\ndone\n"),
                 code: Some(1),
+                signal: None,
                 stdout: "no newline",
                 stderr: "",
                 cannot_start: false,
@@ -1317,7 +1402,7 @@ mod tests {
             "{text}"
         );
         // A crash code cuno does not name is the code alone.
-        assert_eq!(exit_code(Some(-2)), "exit code 0xFFFFFFFE");
+        assert_eq!(exit_code(Some(-2), None), "exit code 0xFFFFFFFE");
         assert!(text.contains("test quiet skip ... skipped\n"), "{text}");
 
         let mut fake = Fake::default();
