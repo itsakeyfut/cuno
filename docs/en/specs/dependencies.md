@@ -199,6 +199,15 @@ error: cannot write <path> in the cuno home: <reason>
 help: make the cuno home writable, or set CUNO_HOME to a directory that is
 ```
 
+If the cuno home is on a file system that cannot lock files (an NFS mount without lock support, for example), cuno cannot keep other cuno processes out, so both fetching and recipe builds are an error (exit code 3) and nothing is done.
+
+```text
+error: cannot write <path>.lock in the cuno home: it cannot be locked here (<reason>)
+help: set CUNO_HOME to a directory on a file system that can lock files
+```
+
+- Reason: going ahead without exclusion, two cuno processes running at the same time could use a broken cache as if it had succeeded.
+
 While fetching, the following line is displayed for each dependency.
 
 ```text
