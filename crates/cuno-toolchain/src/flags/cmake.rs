@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::compiler::CompilerKind;
 use crate::flags::Runtime;
-use crate::{Target, TargetOs, triple};
+use crate::{BinaryFormat, Target, triple};
 
 /// A compiler as CMake is to use it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,29 +50,31 @@ pub fn cmake_compiler(
     runtime: Runtime,
 ) -> CMakeCompiler {
     // Matches, so a new target or compiler has to say what CMake is told.
-    let windows = match target.os() {
-        TargetOs::Windows => true,
-        TargetOs::Linux => false,
+    let format = target.format();
+    let msvc_runtime = match format {
+        BinaryFormat::Coff => Some(match runtime {
+            Runtime::Dynamic => "MultiThreadedDLL",
+            Runtime::Static => "MultiThreaded",
+        }),
+        BinaryFormat::Elf => None,
     };
-    let msvc_runtime = windows.then_some(match runtime {
-        Runtime::Dynamic => "MultiThreadedDLL",
-        Runtime::Static => "MultiThreaded",
-    });
-    let linux_link_flags = match runtime {
+    let elf_link_flags = match runtime {
         Runtime::Dynamic => "",
         Runtime::Static => "-static-libgcc -static-libstdc++",
     };
-    let (gcc_link_flags, clang_link_flags) = if windows {
-        ("-static", "")
-    } else {
-        (linux_link_flags, linux_link_flags)
+    let (gcc_link_flags, clang_link_flags) = match format {
+        BinaryFormat::Coff => ("-static", ""),
+        BinaryFormat::Elf => (elf_link_flags, elf_link_flags),
     };
     // The C++ driver cuno's own C++ link uses: on Linux `clang-18` gives
     // `clang++-18`, so the library is built by the version cuno chose.
-    let clang_cxx = if windows {
-        sibling(program, "clang++")
-    } else {
-        kind.link_driver(target, program, true)
+    let clang_cxx = match format {
+        BinaryFormat::Coff => sibling(program, "clang++"),
+        BinaryFormat::Elf => kind.link_driver(target, program, true),
+    };
+    let position_independent = match format {
+        BinaryFormat::Coff => false,
+        BinaryFormat::Elf => true,
     };
     let (cxx, target, link_flags) = match kind {
         CompilerKind::Msvc => (program.to_owned(), None, ""),
@@ -90,7 +92,7 @@ pub fn cmake_compiler(
         target,
         msvc_runtime,
         link_flags,
-        position_independent: !windows,
+        position_independent,
     }
 }
 

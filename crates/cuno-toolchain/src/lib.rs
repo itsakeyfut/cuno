@@ -22,5 +22,5 @@ mod version;
 pub use cuno_core::HostOs;
 pub use error::ToolchainError;
 pub use run::{Output, Runner, SystemRunner, TOOL_TIMEOUT};
-pub use target::{Target, TargetOs, triple};
+pub use target::{BinaryFormat, Target, TargetOs, triple};
 pub use version::Version;
