@@ -152,7 +152,7 @@ error: git is needed to fetch `<name>` from <URL>, but it was not found
   - Reason: the first fetch of a large repository takes longer than the limit other tools use (30 seconds). The limit is kept, though, so that cuno does not wait forever on a stalled connection.
 - The Git operations (fetching, resolving a tag or branch to a commit, checking out) are kept in one place in `cuno-deps`, so that they can later be replaced by a Rust git library (open question).
 
-URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). Which of the two it is is decided by the end of the URL's path (the part before `?` or `#`).
+URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted. On Windows, both `.zip` and `.tar.gz` are extracted with Windows' `tar`. On Linux, `.tar.gz` is extracted with the `tar` on `PATH`, and `.zip` with the `unzip` on `PATH`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). Which of the two it is is decided by the end of the URL's path (the part before `?` or `#`).
 
 ```text
 error: <URL> is not a .zip or .tar.gz archive
@@ -546,12 +546,12 @@ Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If 
 
 ### Building
 
-The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used.
+The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used. The archives differ by OS; on Linux, CMake's `linux-x86_64.tar.gz` and Ninja's `ninja-linux.zip` are used.
 
 - Only the commands that build (`build`, `check`, `run`, `test`, `lint`) and `cuno fetch` fetch them. A command that only reads the graph, such as `cuno tree`, does not.
 - Reason: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
 
-The library is built with the same compiler (kind and version) and the same runtime (`/MD`, `/MT` and so on) as the package. clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`). With GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do.
+The library is built with the same compiler (kind and version) and the same runtime (on Windows, `/MD`, `/MT` and so on) as the package. On Windows, clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`), and with GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do. On Linux, neither the target nor `-static` is given (as with cuno's links, glibc is not linked statically; [build.md](build.md#settings-and-flags)).
 
 - Reason: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
 
@@ -677,6 +677,9 @@ Values of `version`:
 | Value | Meaning |
 |---|---|
 | `directory` | The first three numbers of the name of the directory it is installed in are its version (`1.4.341` for `C:\VulkanSDK\1.4.341.1`) |
+| `header` | The value of a macro in a header is its version. The header and the macro are written in `version-header` (a path inside `include`) and `version-macro`. The value is either a string of the form `1.4.341`, or of Vulkan's form `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` (the three arguments after the first are the version). When an argument is the name of a macro, the number of that `#define` in the same header is read. If it cannot be read, it is the "cannot read the version" error below |
+
+- Reason: `header` exists because on Linux a distribution's package installs into `/usr`, and there is no directory with the version in its name. The header is there however it was installed, and it states the version.
 
 The libraries linked are `links` (as for a source build). No DLL is copied (the one the driver or the OS placed is loaded).
 
@@ -723,7 +726,7 @@ help: write <name> = { version = "<condition>", system = true }
 
 A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used.
 
-`links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. How the version is read on Linux will be decided in the design of Linux support (#614).
+`links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. How the version is read (`version`) can also be written in the OS's table; on Linux, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h`.
 
 `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
 

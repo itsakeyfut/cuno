@@ -51,11 +51,17 @@ Only the following eight. To add anything else, change this specification first.
 
 A scratch directory is named `cuno-<command>-<process id>-<n>`. An existing one is never used, whoever created it, and the next number is tried instead.
 
-When a scratch directory cannot be created in the temporary directory (on Windows, the one the environment variable `TMP`, or else `TEMP`, names), every command reports the following error (exit code 3). `<purpose>` is `check clang`, `format`, `analyse` and so on.
+When a scratch directory cannot be created in the temporary directory (on Windows, the one the environment variable `TMP`, or else `TEMP`, names; on Linux, `TMPDIR`, or else `/tmp`), every command reports the following error (exit code 3). `<purpose>` is `check clang`, `format`, `analyse` and so on.
 
 ```text
 error: cannot create <directory> to <purpose>: <reason>
 help: set TMP and TEMP to a directory that exists and can be written
+```
+
+On Linux, the `help:` points to `TMPDIR`.
+
+```text
+help: set TMPDIR to a directory that exists and can be written
 ```
 
 Work such as checking the standard library creates it only once that work is known to be needed.

@@ -119,8 +119,15 @@ pub enum SelfError {
         /// Why.
         reason: String,
     },
-    /// No directory of this run's own can be made in the temporary one.
-    Temp(String),
+    /// No directory of this run's own can be made in the temporary one: the
+    /// message and the help of `cuno_core::scratch::TempError`, kept whole
+    /// so the help names the host's variable as every other command's does.
+    Temp {
+        /// What could not be made, and why.
+        message: String,
+        /// How to fix it.
+        help: Option<String>,
+    },
     /// The cuno home is a drive's root, the user's home or above it.
     NotOwnHome {
         /// The cuno home.
@@ -189,7 +196,7 @@ impl fmt::Display for SelfError {
                 write!(f, "cannot replace {}: {reason}", exe.display())
             }
             SelfError::Io { path, reason } => write!(f, "cannot use {}: {reason}", path.display()),
-            SelfError::Temp(message) => f.write_str(message),
+            SelfError::Temp { message, .. } => f.write_str(message),
             SelfError::NotOwnHome { home } => write!(
                 f,
                 "refusing to remove {}: it is not a directory of cuno's own",
@@ -249,7 +256,7 @@ impl CunoError for SelfError {
             | SelfError::Unpack { .. }
             | SelfError::Replace { .. }
             | SelfError::Io { .. }
-            | SelfError::Temp(_)
+            | SelfError::Temp { .. }
             | SelfError::NotOwnHome { .. }
             | SelfError::Remove { .. }
             | SelfError::PathEdit { .. }
@@ -267,6 +274,7 @@ impl CunoError for SelfError {
             SelfError::NoCurl { host, .. } => Some(cuno_fetch::curl_help(*host).to_owned()),
             SelfError::NoTar { .. } => Some(cuno_fetch::TAR_HELP.to_owned()),
             SelfError::NoAnswer => Some("pass -y to remove without asking".to_owned()),
+            SelfError::Temp { help, .. } => help.clone(),
             SelfError::Exe(_)
             | SelfError::Download { .. }
             | SelfError::NoRelease { .. }
@@ -276,7 +284,6 @@ impl CunoError for SelfError {
             | SelfError::Unpack { .. }
             | SelfError::Replace { .. }
             | SelfError::Io { .. }
-            | SelfError::Temp(_)
             | SelfError::NotOwnHome { .. }
             | SelfError::Remove { .. }
             | SelfError::PathEdit { .. }
@@ -483,7 +490,10 @@ mod tests {
                 r"cannot use C:\t\a.sha256: denied",
             ),
             (
-                SelfError::Temp("cannot create the work directory".into()),
+                SelfError::Temp {
+                    message: "cannot create the work directory".into(),
+                    help: None,
+                },
                 "cannot create the work directory",
             ),
             (

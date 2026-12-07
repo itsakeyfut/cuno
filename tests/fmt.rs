@@ -219,11 +219,8 @@ fn fmt_leaves_a_nested_package_and_says_so() {
 /// every command gives for it: what the directory was for, and how to fix
 /// it (`architecture.md`, "What goes in `cuno-core`"). No source is rewritten.
 ///
-/// Mutation: give fmt its own error again, without the help; this test
-/// fails.
-// Windows only: the spec settles the temporary directory and its help
-// (`TMP` and `TEMP`) for Windows alone.
-#[cfg(windows)]
+/// Mutation: give fmt its own error again, without the help, or give
+/// Linux the Windows help (`TMP` and `TEMP`); this test fails.
 #[test]
 fn a_missing_temporary_directory_stops_fmt_with_the_shared_help() {
     if require_llvm_tool("clang-format").is_none() {
@@ -232,17 +229,25 @@ fn a_missing_temporary_directory_stops_fmt_with_the_shared_help() {
     let project = package();
     let temp = project.home().join("missing").join("temp");
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
-    cmd.arg("fmt").env("TEMP", &temp).env("TMP", &temp);
+    cmd.arg("fmt")
+        .env("TEMP", &temp)
+        .env("TMP", &temp)
+        .env("TMPDIR", &temp);
     let run = project.run_command(cmd);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
-    let error = format!("error: cannot create {}\\cuno-fmt-", temp.display());
+    let error = format!(
+        "error: cannot create {}{}cuno-fmt-",
+        temp.display(),
+        std::path::MAIN_SEPARATOR
+    );
     assert!(run.stderr.contains(&error), "{}", run.stderr);
     assert!(run.stderr.contains(" to format: "), "{}", run.stderr);
     assert!(
-        run.stderr.ends_with(
-            "help: set TMP and TEMP to a directory that exists and can be written
-"
-        ),
+        run.stderr.ends_with(if cfg!(windows) {
+            "help: set TMP and TEMP to a directory that exists and can be written\n"
+        } else {
+            "help: set TMPDIR to a directory that exists and can be written\n"
+        }),
         "{}",
         run.stderr
     );

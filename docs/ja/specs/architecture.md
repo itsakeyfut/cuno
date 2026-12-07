@@ -51,11 +51,17 @@ Rust のワークスペースで、役割ごとにクレートを分ける。
 
 作業用ディレクトリの名前は `cuno-<コマンド>-<プロセス ID>-<番号>` で、すでにあるものは誰が作ったものでも使わず、次の番号に進む。
 
-一時ディレクトリ（Windows では環境変数 `TMP`、なければ `TEMP` が決める）に作業用ディレクトリを作れないときは、どのコマンドでも次のエラーにする（終了コード 3）。`<目的>` は `check clang`、`format`、`analyse` など。
+一時ディレクトリ（Windows では環境変数 `TMP`、なければ `TEMP`。Linux では `TMPDIR`、なければ `/tmp`）に作業用ディレクトリを作れないときは、どのコマンドでも次のエラーにする（終了コード 3）。`<目的>` は `check clang`、`format`、`analyse` など。
 
 ```text
 error: cannot create <ディレクトリ> to <目的>: <理由>
 help: set TMP and TEMP to a directory that exists and can be written
+```
+
+Linux では、`help:` は `TMPDIR` を案内する。
+
+```text
+help: set TMPDIR to a directory that exists and can be written
 ```
 
 標準ライブラリの確認などの作業は、その作業が必要と決まってから作る。

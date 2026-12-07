@@ -6,7 +6,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::{CunoError, ExitClass};
+use crate::{CunoError, ExitClass, HostOs};
 
 /// How many names are tried before giving up: far more than a run that
 /// does not leak directories ever meets.
@@ -70,19 +70,28 @@ impl Drop for Scratch {
 }
 
 /// A scratch directory of `command`'s, for `purpose` (`check clang`,
-/// `format`), in `temp`, the temporary directory.
-pub fn in_temp(temp: &Path, command: &str, purpose: &str) -> Result<Scratch, TempError> {
+/// `format`), in `temp`, the temporary directory of `host`.
+pub fn in_temp(
+    temp: &Path,
+    host: HostOs,
+    command: &str,
+    purpose: &str,
+) -> Result<Scratch, TempError> {
     Scratch::new(temp, command).map_err(|(dir, e)| TempError {
+        host,
         dir,
         purpose: purpose.to_owned(),
         reason: e.to_string(),
     })
 }
 
-/// The temporary directory cannot hold a scratch directory: `TEMP` names one
+/// The temporary directory cannot hold a scratch directory: the variable
+/// that names it (`TMP` and `TEMP` on Windows, `TMPDIR` elsewhere) names one
 /// that does not exist or cannot be written. Every command says it alike.
 #[derive(Debug)]
 pub struct TempError {
+    /// The host, whose variable the help names.
+    pub host: HostOs,
     /// The directory that could not be made.
     pub dir: PathBuf,
     /// What it was for (`check clang`, `format`).
@@ -110,8 +119,16 @@ impl CunoError for TempError {
         ExitClass::Setup
     }
 
+    /// The variable that decides the temporary directory on this host
+    /// (`docs/en/specs/architecture.md`, "What goes in `cuno-core`").
     fn help(&self) -> Option<String> {
-        Some("set TMP and TEMP to a directory that exists and can be written".to_owned())
+        let variable = match self.host {
+            HostOs::Windows => "TMP and TEMP",
+            HostOs::Linux | HostOs::Other(_) => "TMPDIR",
+        };
+        Some(format!(
+            "set {variable} to a directory that exists and can be written"
+        ))
     }
 }
 
@@ -165,7 +182,7 @@ mod tests {
     fn a_missing_temporary_directory_is_a_setup_problem() {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("missing");
-        let err = in_temp(&missing, "fmt", "format").unwrap_err();
+        let err = in_temp(&missing, HostOs::Windows, "fmt", "format").unwrap_err();
         assert_eq!(err.exit_class(), ExitClass::Setup);
         let shown = err.to_string();
         let start = format!(
@@ -180,6 +197,29 @@ mod tests {
             Some("set TMP and TEMP to a directory that exists and can be written")
         );
         assert!(!missing.exists());
+    }
+
+    /// The help names the variable that decides the temporary directory on
+    /// the host: `TMP` and `TEMP` on Windows, `TMPDIR` on Linux and others.
+    ///
+    /// Mutation: give every host the Windows help, or Linux the Windows
+    /// one; this test fails.
+    #[test]
+    fn the_help_names_the_hosts_variable() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("missing");
+        let help = |host| in_temp(&missing, host, "fmt", "format").unwrap_err().help();
+        assert_eq!(
+            help(HostOs::Windows).as_deref(),
+            Some("set TMP and TEMP to a directory that exists and can be written")
+        );
+        for host in [HostOs::Linux, HostOs::Other("macos")] {
+            assert_eq!(
+                help(host).as_deref(),
+                Some("set TMPDIR to a directory that exists and can be written"),
+                "{host:?}"
+            );
+        }
     }
 
     /// When every name is taken, nothing is taken over: an error, and the

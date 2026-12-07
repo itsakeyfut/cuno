@@ -152,7 +152,7 @@ error: git is needed to fetch `<名前>` from <URL>, but it was not found
   - 理由: 大きなリポジトリの最初の取得はほかのツールの上限（30 秒）より長くかかる。一方、通信が止まったまま待ち続けないよう、上限は残す。
 - Git の操作（取得、tag・ブランチからコミットへの解決、取り出し）は `cuno-deps` の 1 か所にまとめ、後で Rust の git ライブラリに替えられるようにする（未決）。
 
-URL は cuno の `curl`（[distribution.md](distribution.md)）で取得し、Windows の `tar` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。どちらかは URL のパス（`?` や `#` より前）の末尾で決める。
+URL は cuno の `curl`（[distribution.md](distribution.md)）で取得して展開する。Windows では `.zip` も `.tar.gz` も Windows の `tar` で展開する。Linux では `.tar.gz` を `PATH` の `tar` で、`.zip` を `PATH` の `unzip` で展開する。`.zip` と `.tar.gz` を扱い、それ以外はエラー（終了コード 3）。どちらかは URL のパス（`?` や `#` より前）の末尾で決める。
 
 ```text
 error: <URL> is not a .zip or .tar.gz archive
@@ -546,12 +546,12 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
 
 ### ビルド
 
-ビルドシステムは CMake。CMake と Ninja は、cuno が版を固定し、初めて要るときに公式の配布物を取得して（SHA-256 を照らし合わせる）cuno home に置く。インストール済みのものは使わない。
+ビルドシステムは CMake。CMake と Ninja は、cuno が版を固定し、初めて要るときに公式の配布物を取得して（SHA-256 を照らし合わせる）cuno home に置く。インストール済みのものは使わない。配布物は OS ごとに違い、Linux では CMake の `linux-x86_64.tar.gz` と Ninja の `ninja-linux.zip` を使う。
 
 - 取得するのは、ビルドするコマンド（`build`・`check`・`run`・`test`・`lint`）と `cuno fetch` だけ。`cuno tree` などグラフを読むだけのコマンドは取得しない。
 - 理由: マシンごとに CMake の版が違うと、同じレシピでも結果が変わる。利用者が CMake を入れる必要もない（[concept.md](../concept.md)）。
 
-パッケージと同じコンパイラ（種類と版）と同じランタイム（`/MD`・`/MT` など）でビルドする。clang と clang-cl には cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡す。GCC は、cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。
+パッケージと同じコンパイラ（種類と版）と同じランタイム（Windows では `/MD`・`/MT` など）でビルドする。Windows では、clang と clang-cl に cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡し、GCC は cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[build.md](build.md#設定とフラグの対応)）。
 
 - 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別の版を読んで壊れるか起動しない（[build.md](build.md#設定とフラグの対応)）。
 
@@ -677,6 +677,9 @@ version = "directory"  # 版の読み方
 | 値 | 意味 |
 |---|---|
 | `directory` | インストール先のディレクトリの名前の、先頭の 3 つの数を版とする（`C:\VulkanSDK\1.4.341.1` なら `1.4.341`） |
+| `header` | ヘッダの中のマクロの値を版とする。ヘッダとマクロは `version-header`（`include` の中のパス）と `version-macro` に書く。値は `1.4.341` の形の文字列か、Vulkan の `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` の形（最初の引数を除く 3 つを版とする）。引数がマクロの名前なら、同じヘッダのその `#define` の数を読む。読めなければ、下の「版を読めない」エラー |
+
+- 理由: `header` を設けるのは、Linux ではディストリビューションのパッケージが `/usr` に入れ、版を名前に持つディレクトリがないため。ヘッダはどの入れ方でもあり、版を書いている。
 
 リンクするライブラリは `links`（ソースビルドと同じ）。DLL は写さない（ドライバや OS が置いたものを読む）。
 
@@ -723,7 +726,7 @@ help: write <名前> = { version = "<条件>", system = true }
 
 レシピは、OS ごとに見つけ方を変えられる。`[system.linux]` のように OS の名前（`windows` / `linux`）の表を書けば、その OS ではそれを使う。OS の表がなければ `[system]` を使う。
 
-`links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。Linux での版の読み方は、Linux 対応の設計（#614）で決める。
+`links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。版の読み方（`version`）も OS の表に書け、Vulkan は Linux では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む。
 
 `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
 

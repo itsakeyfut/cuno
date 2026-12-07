@@ -415,3 +415,36 @@ fn doctor_reports_msvc_as_not_available() {
         run.stderr
     );
 }
+
+/// A build whose temporary directory cannot hold its work directory stops
+/// before compiling, with the help naming `TMPDIR`, the variable that
+/// decides it on Linux (`docs/en/specs/architecture.md`, "What goes in
+/// `cuno-core`"), with GCC and with Clang.
+///
+/// Mutation: give the build's check before compiling another host, or the
+/// Windows help; this test fails.
+#[test]
+fn a_missing_temporary_directory_stops_the_build_naming_tmpdir() {
+    let Some(here) = here() else { return };
+    for name in ["gcc", "clang"] {
+        let p = package("");
+        let temp = p.home().join("missing").join("temp");
+        let temp = temp.to_str().unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["-q", "build", "--compiler", name]);
+        let run = p.run_command_with(cmd, &[("PATH", here.path.as_str()), ("TMPDIR", temp)]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains(&format!("error: cannot create {temp}/cuno-build-")),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr
+                .ends_with("help: set TMPDIR to a directory that exists and can be written\n"),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+}
