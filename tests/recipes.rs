@@ -271,7 +271,7 @@ fn tools_in(home: &Path) -> Option<String> {
     std::fs::write(tools.join(format!("{CMAKE_DIR}.id")), CMAKE_SHA).unwrap();
     std::fs::create_dir_all(tools.join(NINJA_DIR)).unwrap();
     let ninja_exe = format!("ninja{}", std::env::consts::EXE_SUFFIX);
-    std::fs::copy(real_exe(&ninja), tools.join(NINJA_DIR).join(ninja_exe)).unwrap();
+    support::copy_executable(&real_exe(&ninja), &tools.join(NINJA_DIR).join(ninja_exe));
     std::fs::write(tools.join(format!("{NINJA_DIR}.id")), NINJA_SHA).unwrap();
     Some(path_without(home, [&cmake, &ninja]))
 }
@@ -302,17 +302,14 @@ fn path_without(_home: &Path, tools: [&PathBuf; 2]) -> String {
 /// [`path_without`] elsewhere than Windows.
 #[cfg(not(windows))]
 fn path_without(home: &Path, _tools: [&PathBuf; 2]) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let shadow = home.join("shadowed");
     std::fs::create_dir_all(&shadow).unwrap();
     for tool in ["cmake", "ninja"] {
         let file = shadow.join(tool);
-        std::fs::write(
+        support::put_executable(
             &file,
-            format!("#!/bin/sh\necho \"the {tool} on PATH was run\" >&2\nexit 1\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            format!("#!/bin/sh\necho \"the {tool} on PATH was run\" >&2\nexit 1\n").as_bytes(),
+        );
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = std::iter::once(shadow).chain(std::env::split_paths(&path));

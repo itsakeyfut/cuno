@@ -15,7 +15,7 @@ use support::Project;
 fn copy_into(dir: &Path) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let exe = dir.join(format!("cuno{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(env!("CARGO_BIN_EXE_cuno"), &exe).unwrap();
+    support::copy_executable(Path::new(env!("CARGO_BIN_EXE_cuno")), &exe);
     exe
 }
 
