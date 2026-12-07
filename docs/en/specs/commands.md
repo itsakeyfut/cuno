@@ -140,7 +140,7 @@ The format of the first line of `--version` is fixed. Any additional information
 
 - Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
   - Reason: a package name becomes a directory name and an executable name. On Windows, files or directories with these names cannot be created, or are hard to remove once created.
-- The names of the directories cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 3), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
+- The names of the directories cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 2), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
   - Reason: the package name becomes the default executable's name, and the build commands refuse an executable of that name (exit code 3; [project-layout.md](project-layout.md#entry-files-and-package-body)). That a package just made would not build is shown before it is made. The exit code is also the build's.
 
 **If the target directory already exists**, it is an error (exit code 2). Turning an existing directory into a project is handled by [`cuno init`](#cuno-init-path).
