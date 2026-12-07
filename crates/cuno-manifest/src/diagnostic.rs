@@ -114,6 +114,26 @@ impl fmt::Display for ConfigError {
     }
 }
 
+impl ConfigError {
+    /// The error for `file` that `e` kept cuno from rewriting
+    /// (`docs/en/specs/commands.md`, "`cuno add`").
+    pub fn unrewritten(file: &std::path::Path, e: cuno_core::rewrite::RewriteError) -> Self {
+        let (reason, help) = match e {
+            cuno_core::rewrite::RewriteError::ReadOnly => (
+                "it is read-only".to_owned(),
+                Some("make it writable to let cuno change it".to_owned()),
+            ),
+            cuno_core::rewrite::RewriteError::Io(e) => (e.to_string(), None),
+        };
+        ConfigError {
+            message: format!("cannot write {}: {reason}", file.display()),
+            location: None,
+            help,
+            quoted: Vec::new(),
+        }
+    }
+}
+
 impl std::error::Error for ConfigError {}
 
 impl CunoError for ConfigError {

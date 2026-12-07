@@ -448,15 +448,17 @@ fn the_commands_refuse_what_the_spec_refuses() {
 /// What `cuno add` writes for each source and option: an archive by its
 /// URL, recorded by its SHA-256 and found offline once cached; `--rev` and
 /// `--branch` under their keys; `--version`, kept on a later add without
-/// one and replaced by one with it. A failed resolution, or a `Cuno.toml`
-/// that cannot be written, leaves both files as they were; a source is
+/// one and replaced by one with it. A failed resolution, or a read-only
+/// `Cuno.toml`, leaves both files as they were, and the read-only one is
+/// refused with a help and stays read-only on every host; a source is
 /// fetched once; no temporary file is left.
 ///
 /// Mutation: write `--url` under another key or record another hash,
 /// ignore `--offline`, map `--rev` or `--branch` to another key, drop or
 /// keep `--version` wrongly, write either file before resolving, write
-/// `Cuno.lock` when `Cuno.toml` cannot be written, fetch twice, or leave
-/// the temporary file; this test fails.
+/// `Cuno.lock` when `Cuno.toml` cannot be written, drop the read-only
+/// check (on Linux the file is replaced), fetch twice, or leave the
+/// temporary file; this test fails.
 #[test]
 fn add_writes_what_it_is_given() {
     let p = Project::new();
@@ -535,17 +537,10 @@ fn add_writes_what_it_is_given() {
     );
 
     let file = p.path().join("app/Cuno.toml");
-    // Read-only on Windows; elsewhere a read-only file is replaced by a
-    // rename all the same, so its directory is made read-only.
-    let locked_down = if cfg!(windows) {
-        file.clone()
-    } else {
-        p.path().join("app")
-    };
-    let original = std::fs::metadata(&locked_down).unwrap().permissions();
+    let original = std::fs::metadata(&file).unwrap().permissions();
     let mut read_only = original.clone();
     read_only.set_readonly(true);
-    std::fs::set_permissions(&locked_down, read_only).unwrap();
+    std::fs::set_permissions(&file, read_only).unwrap();
     library(
         &p,
         "other",
@@ -555,9 +550,19 @@ fn add_writes_what_it_is_given() {
         false,
     );
     let unwritable = cuno_in(&p, "app", &["add", "--path", "../other"]);
-    std::fs::set_permissions(&locked_down, original).unwrap();
+    let still_read_only = std::fs::metadata(&file).unwrap().permissions().readonly();
+    std::fs::set_permissions(&file, original).unwrap();
     assert_eq!(unwritable.code, Some(3), "{}", unwritable.stderr);
-    assert_eq!(read(&p, "app/Cuno.lock"), lock);
+    assert!(
+        unwritable.stderr.contains("it is read-only")
+            && unwritable
+                .stderr
+                .contains("help: make it writable to let cuno change it"),
+        "{}",
+        unwritable.stderr
+    );
+    assert!(still_read_only);
+    assert_eq!((toml(), read(&p, "app/Cuno.lock")), (before, lock));
 
     let leftovers: Vec<String> = std::fs::read_dir(p.path().join("app"))
         .unwrap()

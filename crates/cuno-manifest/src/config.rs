@@ -221,18 +221,12 @@ pub fn write_user_compiler(path: &Path, name: &str) -> Result<(), ConfigError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(written)?;
     }
-    let mut beside = path.as_os_str().to_owned();
-    beside.push(".tmp");
-    let beside = PathBuf::from(beside);
     let mut out = doc.to_string().replace("\r\n", "\n");
     if crlf {
         out = out.replace('\n', "\r\n");
     }
-    std::fs::write(&beside, format!("{bom}{out}")).map_err(written)?;
-    std::fs::rename(&beside, path).map_err(|e| {
-        let _ = std::fs::remove_file(&beside);
-        written(e)
-    })
+    cuno_core::rewrite::rewrite(path, format!("{bom}{out}").as_bytes())
+        .map_err(|e| ConfigError::unrewritten(path, e))
 }
 
 /// Reads `text` as a `config.toml`; `file` is how messages name it, and
