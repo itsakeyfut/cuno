@@ -1032,8 +1032,9 @@ mod tests {
     /// under its language's key, and nothing else; C++17 gets the macro API's sample and
     /// C++20 the modern one.
     ///
-    /// Mutation: write anything else into `Cuno.toml`, or give C++17 the
-    /// sample that needs C++20; this test fails.
+    /// Mutation: write anything else into `Cuno.toml`, give C++17 the
+    /// sample that needs C++20, or drop either branch of the C++23 sample;
+    /// this test fails.
     #[test]
     fn the_files_fit_the_standard() {
         let cxx = files("app", Standard::Cxx20, false, None);
@@ -1066,9 +1067,17 @@ mod tests {
                 "{main}"
             );
         }
+        // C++23 shows `std::println`, and falls back to `std::format` with
+        // `std::cout` where the standard library has none (`commands.md`,
+        // "`cuno new <path>`").
         let main = &files("app", Standard::Cxx23, false, None)[1].1;
         assert!(
-            main.contains("#include <print>") && main.contains("std::println("),
+            main.contains("#include <version>")
+                && main.contains("#ifdef __cpp_lib_print")
+                && main.contains("#include <print>")
+                && main.contains("std::println(")
+                && main.contains("#include <format>")
+                && main.contains("std::cout << std::format("),
             "{main}"
         );
         let c = files("app", Standard::C17, false, None);

@@ -8,16 +8,17 @@ mod support;
 use std::path::Path;
 use std::process::Command;
 
-#[cfg(windows)]
 use support::assert_compiled_with;
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
-#[cfg(windows)]
-const COMPILERS: [(&str, Compiler); 3] = [
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    ("gcc", Compiler::Gcc),
 ];
 
 /// Runs cuno with `args` in `dir`, with the project's hermetic environment
@@ -184,10 +185,6 @@ fn a_drive_relative_path_is_refused_by_new_and_init() {
     assert!(!p.path().join("np").exists(), "a refusal made nothing");
 }
 
-// Built with the Windows compilers. On Linux the C++23 sample does not
-// compile with Ubuntu 24.04's libstdc++ 13, which has no `<print>`; it
-// runs there with GCC and Clang once that is settled, with #613.
-#[cfg(windows)]
 support::per_compiler! {
     /// Every standard `cuno new` takes gives a package that builds, passes its
     /// tests and runs on every compiler, and with no warning even at the
@@ -197,17 +194,19 @@ support::per_compiler! {
     /// (`testing.md`, "Recommended split and the `cuno new` sample").
     ///
     /// Mutation: give C++17 or C++23 the other entry, put a warning in a
-    /// sample, put the tests in the entry file, map a standard to another, or
-    /// have `main` print anything else; a test here fails.
+    /// sample, put the tests in the entry file, map a standard to another,
+    /// have `main` print anything else, or drop the C++23 sample's
+    /// `std::format` fallback (GCC 13's libstdc++ has no `<print>`); a test
+    /// here fails.
     every_generated_package_builds_tests_and_runs = generated_package,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
 }
 
-#[cfg(windows)]
 /// [`every_generated_package_builds_tests_and_runs`] on one compiler, when
 /// it is here.
 fn generated_package(name: &str, compiler: Compiler) {
-    if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+    let exe = format!("x{}", std::env::consts::EXE_SUFFIX);
+    if require(compiler, Language::C, "x.c", &exe).is_none() {
         return;
     }
     for (standard, test_line) in [
