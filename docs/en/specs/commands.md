@@ -725,6 +725,8 @@ Only `[toolchain] compiler` is changed. The file's other keys, its comments and 
 
 A configuration file that cannot be read, or a `[toolchain]` that is not a table, is an error (exit code 3), and nothing is written.
 
+If the configuration file to be rewritten is read-only, nothing is written and it is an error (exit code 3), as with `Cuno.toml` in `cuno add`. When it is rewritten, it keeps the original file's permissions.
+
 Once written, an `Updated` status line names the key written and the file (on standard error).
 
 ```text
@@ -961,6 +963,15 @@ To learn the name, the source is fetched first. Since there is no name yet, the 
 If a dependency with the same name already exists, only its source keys (`git`, `tag`, `rev`, `branch`, `url`, `path`) are replaced, keeping the way it is written (an inline table, a `[dependencies.<name>]` table, and so on), and the other keys (such as `version`) are kept. `version` is replaced only when `--version` is given.
 
 When adding by name (`cuno add <name>`), however, `version` is replaced too, since setting its version or condition is the point; an entry written as a string (`<name> = "1.0"`) has only its value replaced, keeping its comments and spacing.
+
+If `Cuno.toml` is read-only, nothing is written and it is an error (exit code 3). This is the same on every OS. When the file is rewritten, it keeps the original file's permissions.
+
+```text
+error: cannot write <file>: it is read-only
+help: make it writable to let cuno change it
+```
+
+- Reason: a file is made read-only by a user who does not want it changed. Replacing it by writing a new file and renaming it succeeds on Linux even when the file is read-only, and drops the attribute as well.
 
 If a dependency with the same name exists, the following line is displayed.
 

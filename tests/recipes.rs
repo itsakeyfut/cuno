@@ -863,7 +863,6 @@ fn a_recipe_build_is_shared_by_its_key() {
     std::fs::write(PathBuf::from(id), "another key\n").unwrap();
     let marker = dir.join("the-other-cuno-s-work");
     std::fs::write(&marker, "").unwrap();
-    #[cfg(windows)]
     let waited = {
         let mut lock = dir.as_os_str().to_owned();
         lock.push(".lock");
@@ -876,14 +875,9 @@ fn a_recipe_build_is_shared_by_its_key() {
             build.join().unwrap()
         })
     };
-    // Elsewhere no cuno holds a directory yet (`cuno_core::held`), so
-    // there is no other to wait for.
-    #[cfg(not(windows))]
-    let waited = in_dir("app", &build);
     assert_eq!(waited.code, Some(0), "{}", waited.stderr);
     assert!(configured(&waited), "{}", waited.stderr);
     assert!(!marker.exists());
-    #[cfg(windows)]
     assert!(
         waited
             .stderr
@@ -900,9 +894,6 @@ fn a_recipe_build_is_shared_by_its_key() {
 /// (`docs/en/specs/dependencies.md`, "Building").
 ///
 /// Mutation: take them in build order; this test fails.
-// Elsewhere no cuno holds a directory yet (`cuno_core::held`), so this
-// would pass having held nothing.
-#[cfg(windows)]
 #[test]
 fn recipe_builds_are_held_in_one_order() {
     let Some((name, _)) = COMPILERS

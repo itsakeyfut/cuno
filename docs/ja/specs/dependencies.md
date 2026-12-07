@@ -199,6 +199,15 @@ error: cannot write <パス> in the cuno home: <理由>
 help: make the cuno home writable, or set CUNO_HOME to a directory that is
 ```
 
+cuno home がファイルのロックを取れないファイルシステム（ロックに対応しない NFS など）にあれば、排他を取れないので、取得もレシピのビルドもエラー（終了コード 3）で、何もしない。
+
+```text
+error: cannot write <パス>.lock in the cuno home: it cannot be locked here (<理由>)
+help: set CUNO_HOME to a directory on a file system that can lock files
+```
+
+- 理由: 排他なしで進めると、同時に動いた 2 つの cuno が、壊れたキャッシュを成功として使うおそれがある。
+
 取得するとき、依存ごとに次の行を表示する。
 
 ```text
