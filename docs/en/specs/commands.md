@@ -887,7 +887,7 @@ Continue? [y/N] y
 
 Anything it cannot remove (other than `cuno.exe`) is an error (exit code 3), naming the place and the reason.
 
-On Linux, instead of `PATH`, it removes the line `install.sh` added. From whichever of `~/.profile`, `~/.bashrc` and `~/.zshenv` exist, it removes every line that is exactly `. "<cuno home>/env"`, and touches no other line. The running `cuno` can be deleted, so the cuno home is removed directly, and no process is started to wait for cuno to exit.
+On Linux, instead of `PATH`, it removes the line `install.sh` added. Whatever the install method, this line is removed whenever the cuno home is removed (including when run from a cuno installed with `cargo install`). From whichever of `~/.profile`, `~/.bashrc` and `~/.zshenv` exist, it removes every line that is exactly `. "<cuno home>/env"`, and touches no other line. The running `cuno` can be deleted, so the cuno home is removed directly, and no process is started to wait for cuno to exit.
 
 ```text
 This removes:
@@ -899,6 +899,7 @@ Continue? [y/N] y
 ```
 
 - Reason: only the line exactly as the installer wrote it is removed, so that a line the user added, or a similar but different line, is not.
+- Reason: the line only reads `env` in the cuno home, and means nothing once the cuno home is gone. Left in place, it makes dash and other shells stop with an error every time a shell is opened.
 
 ### `cuno add`
 

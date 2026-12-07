@@ -41,6 +41,10 @@ cuno 自体をどう配布し、どう運営するかを決める。ライセン
 
 - 理由: 場所が 1 か所で説明しやすく、消すのも簡単。cargo / rustup と同じ形。OS 流の場所（Windows の `%LOCALAPPDATA%`、Linux の XDG）は作法に沿うが、OS ごとに場所が変わり分散するため採用しない。
 
+Linux の `~` は環境変数 `HOME` で、`USERPROFILE` は読まない。
+
+- 理由: WSL などで Windows の `USERPROFILE` が Linux に引き継がれていると、`install.sh` が入れた場所と cuno が消す場所が食い違う。
+
 環境変数 `CUNO_HOME` で変更できる（cargo の `CARGO_HOME` と同じ）。絶対パスで書く。相対パスや、Windows でドライブに依存するパス（`/x`、`C:x`）はエラー（終了コード 3）。
 
 - 理由: 相対パスを許すと、cuno を実行するディレクトリによって管理ディレクトリ（とユーザー単位の設定）が変わってしまう。
