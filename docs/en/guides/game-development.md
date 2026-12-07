@@ -56,7 +56,11 @@ runtime = "static"
 
 - **What changes**: with MSVC, clang-cl and clang, the C runtime (MSVC's CRT) is built into the executable. Shipping it then needs no runtime DLLs or redistributable package beside it.
 - **No change with GCC**: MinGW's GCC always builds its own runtime (libgcc, libstdc++) into the executable whatever this setting says, and uses Windows' C runtime (UCRT). `static` and `dynamic` are the same ([build.md](../specs/build.md#settings-and-flags)).
-- **What to watch**: the executable is larger. Code that relies on sharing one runtime, such as allocating memory in one DLL and freeing it in another, has to take care, since each DLL then has a runtime of its own. How it differs from the default `dynamic` is in [manifest.md](../specs/manifest.md#build).
+- **What to watch**:
+  - The executable is larger.
+  - Code that relies on sharing one runtime, such as allocating memory in one DLL and freeing it in another, has to take care, since each DLL then has a runtime of its own.
+
+How it differs from the default `dynamic` is in [manifest.md](../specs/manifest.md#build).
 
 ## Link-time optimisation for release (`lto = true`)
 

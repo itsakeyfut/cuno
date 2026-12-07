@@ -1,7 +1,6 @@
 # cuno Roadmap
 
-> The specification of each feature in [specs/](specs/README.md) is the source of truth; this document describes "in what order, and with what completion criteria".
-> Timeline labels (MVP / Right after MVP / Dependency management stage / Later / Future) follow the definitions in [specs/README.md](specs/README.md).
+The specification of each feature in [specs/](specs/README.md) is the source of truth; this document describes "in what order, and with what completion criteria". Timeline labels (MVP / Right after MVP / Dependency management stage / Later / Future) follow the definitions in [specs/README.md](specs/README.md).
 
 ## How we proceed
 
@@ -27,11 +26,16 @@
 | M11 | OS and embedded development (freestanding) | v0.8.0 | Later |
 | — | Future considerations | — | Future |
 
-- M1–M4 make up the MVP. Because the MVP is large, it is split into four parts so that working pieces can be built up one at a time.
+- M1–M4 make up the MVP. The MVP is split into four parts.
+  - Reason: the MVP is large, so this lets working pieces be built up one at a time.
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
-- Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8). This is to establish practical usefulness for game development first.
-- OS and embedded development (M11) comes after custom rules (M7), which make its images, and cross-compilation (M8), which brings bare-metal targets. IDE integration (M9) and expanded testing (M10), which serve game development, come first.
-- GCC support (M5) is not urgent, but is placed before dependency management (M6). Adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
+- Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
+  - Reason: to establish practical usefulness for game development first.
+- OS and embedded development (M11) comes after custom rules (M7) and cross-compilation (M8).
+  - Reason: custom rules (M7) are used for the steps that make images, and cross-compilation (M8) for bare-metal targets.
+- IDE integration (M9) and expanded testing (M10), which serve game development, come before OS and embedded development (M11).
+- GCC support (M5) is not urgent, but is placed before dependency management (M6).
+  - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
 ## M0: Development foundation
 
@@ -121,7 +125,8 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 - `cuno vendor`
 - features, system libraries (`system = true`), license display and warnings
 - Custom rules (`[[build.rule]]`), designed according to [design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (allow complex configuration, and never be silently wrong)
-  - Lua build scripts were placed here in the expectation that recipes would need them too, but the SDL3 and Vulkan SDK recipes needed only declarations (`[options]`, `[features]`, `[system]`), and generating files during a build was written as custom rules. They move to "Future considerations" until a need is shown
+  - Lua build scripts move to "Future considerations" until a need is shown
+    - Reason: they were placed here in the expectation that recipes would need them too, but the SDL3 and Vulkan SDK recipes needed only declarations (`[options]`, `[features]`, `[system]`), and generating files during a build was written as custom rules
 
 **Completion criteria**: a project using SDL3 can be run with `cuno add sdl3` → `cuno run`.
 
@@ -169,7 +174,9 @@ Enable building what runs with no standard library and no OS (an OS kernel, a bo
 
 ## Recipe candidates
 
-Candidate libraries to add to the recipe index after M8, in the order they are to be added. The parentheses say what making that library a recipe needs or should watch for. What the current recipe format lacks (definitions handed to the user's compile, a dependency on another recipe) is built in the milestone that adds that library. The order is reviewed in each milestone's tracking issue.
+Candidate libraries to add to the recipe index after M8, in the order they are to be added. The parentheses say what making that library a recipe needs or should watch for.
+
+What the current recipe format lacks (definitions handed to the dependent, a dependency on another recipe) is built in the milestone that adds that library. The order is reviewed in each milestone's tracking issue.
 
 1. glm (header-only)
 2. tinyxml2
@@ -194,8 +201,11 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 - `cuno doc`
 - Ninja backend
 - safec support
-- Lua build scripts (the way out for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one. When they are, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
-- Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on). Many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured, so no milestone is set. When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
+- Lua build scripts (the escape hatch for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one
+  - When they are designed, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
+- Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on). No milestone is set
+  - Reason: many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured
+  - When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 
 ## About v1.0
 
