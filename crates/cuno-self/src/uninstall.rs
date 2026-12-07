@@ -1,5 +1,6 @@
 //! `cuno self uninstall`: removing the cuno home and, for a cuno its
-//! installer placed, its `PATH` entry and the running executable
+//! installer placed, what put it on `PATH` (the registry's entry on
+//! Windows, `install.sh`'s line on Linux) and the running executable
 //! (`docs/en/specs/commands.md`, "`cuno self uninstall`").
 
 use std::path::{Path, PathBuf};
@@ -7,15 +8,21 @@ use std::process::{Command, Stdio};
 
 use cuno_core::{Env, NameCase, paths};
 
-use crate::SelfError;
 use crate::install::Method;
+use crate::{Platform, SelfError};
 
-/// The user's `PATH`, as far as uninstalling needs it. The binary uses
-/// [`RegistryPath`]; tests never touch the registry.
+/// What cuno's installer did to put `<home>/bin` on the user's `PATH`, as
+/// far as uninstalling undoes it. The binary uses [`RegistryPath`] on
+/// Windows and [`ProfileLines`] on Linux; tests touch neither the registry
+/// nor the user's own files.
 pub trait UserPath {
-    /// Takes every entry naming `dir` out of the user's `PATH`; whether one
-    /// was there.
-    fn remove(&self, dir: &Path) -> Result<bool, SelfError>;
+    /// What [`UserPath::remove`] would take out for the cuno `home`, one
+    /// line each, for the question asked before anything is removed.
+    fn planned(&self, home: &Path) -> Vec<String>;
+
+    /// Takes out what put the cuno `home`'s `bin` on `PATH`; what was
+    /// taken out, one line each, in the words of [`UserPath::planned`].
+    fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError>;
 }
 
 /// How PowerShell compares `PATH` entries, as `install.ps1` does:
@@ -93,12 +100,126 @@ pub struct RegistryPath {
     pub env: Env,
 }
 
+/// `<home>\bin from PATH`, as the question and the report say it.
+fn path_entry(home: &Path) -> String {
+    format!("{} from PATH", home.join("bin").display())
+}
+
 impl UserPath for RegistryPath {
-    fn remove(&self, dir: &Path) -> Result<bool, SelfError> {
+    /// The entry, whether or not the registry holds it: it is not read
+    /// before the answer.
+    fn planned(&self, home: &Path) -> Vec<String> {
+        vec![path_entry(home)]
+    }
+
+    fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
         let script = format!("{PATH_FUNCTIONS}{PATH_MAIN}");
-        let answer = run_powershell(&self.env, &script, &[("CUNO_UNINSTALL_DIR", dir)])
+        let bin = home.join("bin");
+        let answer = run_powershell(&self.env, &script, &[("CUNO_UNINSTALL_DIR", &bin)])
             .map_err(|reason| SelfError::PathEdit { reason })?;
-        Ok(answer.lines().last() == Some("removed"))
+        Ok(if answer.lines().last() == Some("removed") {
+            vec![path_entry(home)]
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+/// The shell start-up files in the user's home that `install.sh` adds its
+/// line to (`docs/en/specs/distribution.md`, "The shell one-liner
+/// (Linux)").
+pub const PROFILES: [&str; 3] = [".profile", ".bashrc", ".zshenv"];
+
+/// The lines `install.sh` added to the user's shell start-up files, each
+/// reading `<home>/env`.
+pub struct ProfileLines {
+    /// The user's home directory, `~`: `None` when `HOME` is not an
+    /// absolute path, and then no file is looked at.
+    pub user_home: Option<PathBuf>,
+}
+
+impl ProfileLines {
+    /// The start-up files in the home `HOME` names in `env`.
+    pub fn from_env(env: &Env) -> ProfileLines {
+        let user_home = env
+            .set_value("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute());
+        ProfileLines { user_home }
+    }
+
+    /// Each start-up file that exists.
+    fn files(&self) -> Vec<PathBuf> {
+        let Some(user) = &self.user_home else {
+            return Vec::new();
+        };
+        PROFILES
+            .iter()
+            .map(|name| user.join(name))
+            .filter(|file| file.is_file())
+            .collect()
+    }
+}
+
+/// The line `install.sh` adds: `. "<home>/env"`, exactly.
+fn env_line(home: &Path) -> String {
+    format!(". \"{}/env\"", home.display())
+}
+
+/// The line out of `file`, as the question and the report say it.
+fn line_from(home: &Path, file: &Path) -> String {
+    format!(
+        "the line that reads {}/env from {}",
+        home.display(),
+        file.display()
+    )
+}
+
+/// `content` without each line exactly equal to `line`, every other byte
+/// kept; `None` when no line is.
+fn without_line(content: &[u8], line: &[u8]) -> Option<Vec<u8>> {
+    let mut kept = Vec::with_capacity(content.len());
+    let mut found = false;
+    for piece in content.split_inclusive(|&b| b == b'\n') {
+        if piece.strip_suffix(b"\n").unwrap_or(piece) == line {
+            found = true;
+        } else {
+            kept.extend_from_slice(piece);
+        }
+    }
+    found.then_some(kept)
+}
+
+impl UserPath for ProfileLines {
+    /// The files holding the line; one that cannot be read is left to
+    /// [`UserPath::remove`] to report.
+    fn planned(&self, home: &Path) -> Vec<String> {
+        let line = env_line(home);
+        self.files()
+            .into_iter()
+            .filter(|file| {
+                std::fs::read(file)
+                    .is_ok_and(|content| without_line(&content, line.as_bytes()).is_some())
+            })
+            .map(|file| line_from(home, &file))
+            .collect()
+    }
+
+    fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
+        let line = env_line(home);
+        let mut removed = Vec::new();
+        for file in self.files() {
+            let io = |e: std::io::Error| SelfError::Io {
+                path: file.clone(),
+                reason: e.to_string(),
+            };
+            let content = std::fs::read(&file).map_err(io)?;
+            if let Some(kept) = without_line(&content, line.as_bytes()) {
+                std::fs::write(&file, kept).map_err(io)?;
+                removed.push(line_from(home, &file));
+            }
+        }
+        Ok(removed)
     }
 }
 
@@ -174,34 +295,42 @@ pub fn refuse_links(home: &Path) -> Result<(), SelfError> {
 /// What uninstalling did.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
-    /// Whether an entry came out of the user's `PATH`.
-    pub path_removed: bool,
+    /// What came out of what put cuno on `PATH`, one line each
+    /// ([`UserPath::remove`]).
+    pub removed: Vec<String>,
     /// Whether the running executable is still to be removed, once cuno has
     /// exited, by [`remove_after_exit`].
     pub exe_left: bool,
 }
 
-/// Removes the cuno `home`. For a cuno its installer placed, at `exe`, its
-/// `PATH` entry goes first and everything but `exe` itself is removed: a
-/// running executable cannot be deleted. Anything else that cannot be
-/// removed is an error naming it.
+/// Removes the cuno `home`. For a cuno its installer placed, at `exe`,
+/// what put it on `PATH` goes first; then on Windows everything but `exe`
+/// itself is removed, since a running executable cannot be deleted there,
+/// and on Linux the whole home, `exe` included. Anything else that cannot
+/// be removed is an error naming it.
 pub fn uninstall(
     home: &Path,
     exe: &Path,
     method: Method,
+    platform: Platform,
     path: &dyn UserPath,
     case: NameCase,
 ) -> Result<Report, SelfError> {
     refuse_links(home)?;
     match method {
         Method::Installer => {
-            let bin = home.join("bin");
-            let path_removed = path.remove(&bin)?;
-            remove_all_but(home, exe, case)?;
-            Ok(Report {
-                path_removed,
-                exe_left: true,
-            })
+            let removed = path.remove(home)?;
+            let exe_left = match platform {
+                Platform::Windows => {
+                    remove_all_but(home, exe, case)?;
+                    true
+                }
+                Platform::Linux => {
+                    remove(home)?;
+                    false
+                }
+            };
+            Ok(Report { removed, exe_left })
         }
         Method::Cargo | Method::Other => {
             if paths::within(exe, home, case) {
@@ -211,7 +340,7 @@ pub fn uninstall(
             }
             remove(home)?;
             Ok(Report {
-                path_removed: false,
+                removed: Vec::new(),
                 exe_left: false,
             })
         }
@@ -307,7 +436,8 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// A `PATH` that records what was taken out of it.
+    /// What put cuno on `PATH`, recording each home it was asked to undo
+    /// for; `present` says it held something.
     #[derive(Default)]
     struct FakePath {
         removed: RefCell<Vec<PathBuf>>,
@@ -315,9 +445,16 @@ mod tests {
     }
 
     impl UserPath for FakePath {
-        fn remove(&self, dir: &Path) -> Result<bool, SelfError> {
-            self.removed.borrow_mut().push(dir.to_owned());
-            Ok(self.present)
+        fn planned(&self, _: &Path) -> Vec<String> {
+            vec!["the entry".to_owned()]
+        }
+        fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
+            self.removed.borrow_mut().push(home.to_owned());
+            Ok(if self.present {
+                vec!["the entry".to_owned()]
+            } else {
+                Vec::new()
+            })
         }
     }
 
@@ -326,14 +463,15 @@ mod tests {
     fn home() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let parent = tempfile::tempdir().unwrap();
         let home = parent.path().join(".cuno");
-        std::fs::create_dir_all(home.join(r"include\0.2.0\cuno")).unwrap();
+        let headers = home.join("include").join("0.2.0").join("cuno");
+        std::fs::create_dir_all(&headers).unwrap();
         std::fs::create_dir_all(home.join("bin")).unwrap();
         std::fs::write(home.join("config.toml"), "").unwrap();
-        std::fs::write(home.join(r"include\0.2.0\cuno\test.h"), "").unwrap();
-        std::fs::write(home.join(r"bin\cuno.exe"), "").unwrap();
-        std::fs::write(home.join(r"bin\cuno.exe.old"), "").unwrap();
+        std::fs::write(headers.join("test.h"), "").unwrap();
+        let exe = home.join("bin").join("cuno.exe");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::write(home.join("bin").join("cuno.exe.old"), "").unwrap();
         std::fs::create_dir(parent.path().join("sibling")).unwrap();
-        let exe = home.join(r"bin\cuno.exe");
         (parent, home, exe)
     }
 
@@ -346,15 +484,12 @@ mod tests {
         names
     }
 
-    /// For the installer's cuno: the `PATH` entry for `<home>\bin` goes, and
-    /// everything but the running `cuno.exe`, the copy left aside included;
-    /// nothing beside the home is touched.
+    /// For the installer's cuno on Windows: what put `<home>\bin` on `PATH`
+    /// goes, and everything but the running `cuno.exe`, the copy left aside
+    /// included; nothing beside the home is touched.
     ///
     /// Mutation: keep `cuno.exe.old`, remove the running exe, skip `PATH`,
     /// or remove the home's parent's entries; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn the_installers_cuno_leaves_only_itself() {
         let (parent, home, exe) = home();
@@ -362,19 +497,62 @@ mod tests {
             present: true,
             ..FakePath::default()
         };
-        let report =
-            uninstall(&home, &exe, Method::Installer, &path, NameCase::Insensitive).unwrap();
+        let report = uninstall(
+            &home,
+            &exe,
+            Method::Installer,
+            Platform::Windows,
+            &path,
+            NameCase::Insensitive,
+        )
+        .unwrap();
         assert_eq!(
             report,
             Report {
-                path_removed: true,
+                removed: vec!["the entry".to_owned()],
                 exe_left: true
             }
         );
-        assert_eq!(*path.removed.borrow(), [home.join("bin")]);
+        assert_eq!(*path.removed.borrow(), std::slice::from_ref(&home));
         assert_eq!(names(&home), ["bin"]);
         assert_eq!(names(&home.join("bin")), ["cuno.exe"]);
         assert_eq!(names(parent.path()), [".cuno", "sibling"]);
+    }
+
+    /// For the installer's cuno on Linux: what put it on `PATH` goes first,
+    /// then the whole home, the running `cuno` included, which Linux can
+    /// unlink; nothing is left for a process to remove later, and nothing
+    /// beside the home is touched.
+    ///
+    /// Mutation: keep the running executable on Linux as on Windows, report
+    /// it left, or skip what put it on `PATH`; this test fails.
+    #[test]
+    fn the_installers_cuno_on_linux_goes_with_its_home() {
+        let (parent, home, _) = home();
+        let exe = home.join("bin").join("cuno");
+        std::fs::write(&exe, "").unwrap();
+        let path = FakePath {
+            present: true,
+            ..FakePath::default()
+        };
+        let report = uninstall(
+            &home,
+            &exe,
+            Method::Installer,
+            Platform::Linux,
+            &path,
+            NameCase::Sensitive,
+        )
+        .unwrap();
+        assert_eq!(
+            report,
+            Report {
+                removed: vec!["the entry".to_owned()],
+                exe_left: false
+            }
+        );
+        assert_eq!(*path.removed.borrow(), std::slice::from_ref(&home));
+        assert_eq!(names(parent.path()), ["sibling"]);
     }
 
     /// For cargo's cuno, or one elsewhere: the whole home goes, and `PATH`
@@ -385,21 +563,31 @@ mod tests {
     #[test]
     fn another_cuno_removes_the_home_alone() {
         for method in [Method::Cargo, Method::Other] {
-            let (parent, home, _) = home();
-            let path = FakePath::default();
-            let elsewhere = parent.path().join(r"sibling\cuno.exe");
-            let report =
-                uninstall(&home, &elsewhere, method, &path, NameCase::Insensitive).unwrap();
-            assert!(!report.path_removed && !report.exe_left);
-            assert!(path.removed.borrow().is_empty());
-            assert_eq!(names(parent.path()), ["sibling"]);
+            for platform in [Platform::Windows, Platform::Linux] {
+                let (parent, home, _) = home();
+                let path = FakePath::default();
+                let elsewhere = parent.path().join("sibling").join("cuno.exe");
+                let report = uninstall(
+                    &home,
+                    &elsewhere,
+                    method,
+                    platform,
+                    &path,
+                    NameCase::Insensitive,
+                )
+                .unwrap();
+                assert!(report.removed.is_empty() && !report.exe_left);
+                assert!(path.removed.borrow().is_empty());
+                assert_eq!(names(parent.path()), ["sibling"]);
+            }
         }
         let (_parent, home, _) = home();
-        let inside = home.join(r"tools\cuno.exe");
+        let inside = home.join("tools").join("cuno.exe");
         let result = uninstall(
             &home,
             &inside,
             Method::Other,
+            Platform::Windows,
             &FakePath::default(),
             NameCase::Insensitive,
         );
@@ -410,12 +598,186 @@ mod tests {
         assert!(home.join("config.toml").exists());
     }
 
+    /// A user's home with start-up files, and the line `install.sh` adds
+    /// for a cuno home at `<user>/.cuno`.
+    fn user_with_profiles(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, String) {
+        let user = tempfile::tempdir().unwrap();
+        let home = user.path().join(".cuno");
+        let line = format!(". \"{}/env\"", home.display());
+        for (name, content) in files {
+            let content = content
+                .replace("HOME", &home.display().to_string())
+                .replace("LINE", &line);
+            std::fs::write(user.path().join(name), content).unwrap();
+        }
+        (user, home, line)
+    }
+
+    /// Exactly the installer's line goes, from each start-up file that has
+    /// it; a line that only resembles it (commented, indented, another
+    /// home, the path alone, trailing words) and every other byte stay, and
+    /// a file without it, or that does not exist, is left as it was. The
+    /// question and the report name each file in the spec's words.
+    ///
+    /// Mutation: leave the installer's line in place; remove any line that
+    /// contains `<home>/env` rather than one equal to the whole line; drop
+    /// the bytes after a last line with no line break; or create a missing
+    /// start-up file; this test fails.
+    #[test]
+    fn only_the_installers_line_goes_from_the_start_up_files() {
+        let similar =
+            "# . \"HOME/env\"\n  LINE\nLINE # cuno\n. \"/elsewhere/.cuno/env\"\nHOME/env\n";
+        let profile = format!("export A=1\nLINE\n{similar}LINE\nlast line, no break");
+        let (user, home, line) = user_with_profiles(&[
+            (".profile", &profile),
+            (".bashrc", "alias x=y\nLINE"),
+            (".zshenv-not", "LINE\n"),
+        ]);
+        let home_text = home.display().to_string();
+        let untouched = |text: &str| text.replace("HOME", &home_text).replace("LINE", &line);
+        let lines = ProfileLines {
+            user_home: Some(user.path().to_owned()),
+        };
+        let said = |file: &str| {
+            format!(
+                "the line that reads {}/env from {}",
+                home.display(),
+                user.path().join(file).display()
+            )
+        };
+        let both = vec![said(".profile"), said(".bashrc")];
+        assert_eq!(lines.planned(&home), both);
+        assert_eq!(lines.remove(&home).unwrap(), both);
+        let read = |name: &str| std::fs::read_to_string(user.path().join(name)).unwrap();
+        assert_eq!(
+            read(".profile"),
+            untouched(&format!("export A=1\n{similar}last line, no break"))
+        );
+        assert_eq!(read(".bashrc"), "alias x=y\n");
+        assert_eq!(read(".zshenv-not"), untouched("LINE\n"));
+        assert!(!user.path().join(".zshenv").exists());
+        // Undone already: nothing is planned or removed again.
+        assert!(lines.planned(&home).is_empty());
+        assert!(lines.remove(&home).unwrap().is_empty());
+    }
+
+    /// With no `HOME`, or a relative one, no start-up file is looked at.
+    ///
+    /// Mutation: take a relative `HOME`, which would name files under the
+    /// directory cuno runs in; this test fails.
+    #[test]
+    fn a_relative_home_names_no_start_up_file() {
+        let env = |pairs: &[(&str, &str)]| {
+            Env::from_pairs(
+                pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())),
+                NameCase::Sensitive,
+            )
+        };
+        assert_eq!(ProfileLines::from_env(&env(&[])).user_home, None);
+        assert_eq!(
+            ProfileLines::from_env(&env(&[("HOME", "me")])).user_home,
+            None
+        );
+        let user = tempfile::tempdir().unwrap();
+        let absolute = user.path().to_str().unwrap();
+        assert_eq!(
+            ProfileLines::from_env(&env(&[("HOME", absolute)])).user_home,
+            Some(user.path().to_owned())
+        );
+    }
+
+    /// The registry's entry is asked about and reported as `<home>\bin
+    /// from PATH`, without reading the registry before the answer.
+    ///
+    /// Mutation: name the home rather than its `bin`, or reword the line;
+    /// this test fails.
+    #[test]
+    fn the_registry_entry_is_named_as_the_spec_names_it() {
+        let home = Path::new("h").join(".cuno");
+        let registry = RegistryPath {
+            env: Env::from_pairs([], NameCase::Insensitive),
+        };
+        assert_eq!(
+            registry.planned(&home),
+            [format!("{} from PATH", home.join("bin").display())]
+        );
+    }
+
+    /// On Linux: `/`, the user's `HOME` however spelled, and what holds it
+    /// are refused; a home inside it is not.
+    ///
+    /// Mutation: drop the root check or the `HOME` check; this test fails.
+    // Absolute paths here are `/`-rooted, which Windows reads as relative
+    // to a drive.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_home_that_is_not_cunos_own_is_refused_on_linux() {
+        let env = Env::from_pairs([("HOME".into(), "/home/me".into())], NameCase::Sensitive);
+        for home in ["/", "/home/me", "/home", "/home/me/x/..", "/home/me/"] {
+            assert!(
+                matches!(
+                    guard(Path::new(home), &env),
+                    Err(SelfError::NotOwnHome { .. })
+                ),
+                "{home}"
+            );
+        }
+        assert_eq!(guard(Path::new("/home/me/.cuno"), &env), Ok(()));
+        assert_eq!(guard(Path::new("/opt/cuno"), &env), Ok(()));
+    }
+
+    /// A home, or its `bin`, that is a symbolic link is refused, and a
+    /// link inside the home is removed itself, what it leads to left as it
+    /// was.
+    ///
+    /// Mutation: drop `refuse_links`, or remove a link's contents as a
+    /// directory's; this test fails.
+    // Symbolic links need no privilege only off Windows.
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_is_refused_or_removed_but_not_followed() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("elsewhere");
+        std::fs::create_dir_all(target.join("bin")).unwrap();
+        std::fs::write(target.join("precious.txt"), "").unwrap();
+        let home = t.path().join(".cuno");
+        symlink(&target, &home).unwrap();
+        let exe = home.join("bin").join("cuno");
+        let result = uninstall(
+            &home,
+            &exe,
+            Method::Installer,
+            Platform::Linux,
+            &FakePath::default(),
+            NameCase::Sensitive,
+        );
+        assert_eq!(result, Err(SelfError::Link { path: home.clone() }));
+        assert!(target.join("precious.txt").exists());
+
+        let (parent, home, _) = super::tests::home();
+        let kept = parent.path().join("sibling").join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("precious.txt"), "").unwrap();
+        symlink(&kept, home.join("toolchains")).unwrap();
+        uninstall(
+            &home,
+            &home.join("bin").join("cuno"),
+            Method::Installer,
+            Platform::Linux,
+            &FakePath::default(),
+            NameCase::Sensitive,
+        )
+        .unwrap();
+        assert!(!home.exists());
+        assert!(kept.join("precious.txt").exists());
+    }
+
     /// A home that is a drive's root, the user's home, or above it is
     /// refused; one inside the user's home is not.
     ///
     /// Mutation: drop any of the three checks; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Drive roots exist only on Windows.
     #[cfg(windows)]
     #[test]
     fn a_home_that_is_not_cunos_own_is_refused() {
@@ -453,8 +815,7 @@ mod tests {
     ///
     /// Mutation: compare entries as written, or drop every entry; this
     /// test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Runs Windows PowerShell, which edits the registry's `PATH`.
     #[cfg(windows)]
     #[test]
     fn path_entries_are_matched_as_the_installer_matches_them() {
@@ -487,8 +848,7 @@ mod tests {
     ///
     /// Mutation: remove before the process exits, or not at all; this
     /// test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Runs Windows PowerShell; Linux starts no remover.
     #[cfg(windows)]
     #[test]
     fn what_is_left_goes_once_cuno_has_exited() {
@@ -530,8 +890,7 @@ mod tests {
     ///
     /// Mutation: drop `refuse_links`, or check only the home; this test
     /// fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Makes junctions, which exist only on Windows.
     #[cfg(windows)]
     #[test]
     fn a_linked_home_or_bin_is_refused() {
@@ -547,6 +906,7 @@ mod tests {
                 &home,
                 &exe,
                 method,
+                Platform::Windows,
                 &FakePath::default(),
                 NameCase::Insensitive,
             );
@@ -565,6 +925,7 @@ mod tests {
             &home,
             &exe,
             Method::Installer,
+            Platform::Windows,
             &FakePath::default(),
             NameCase::Insensitive,
         );
@@ -582,8 +943,7 @@ mod tests {
     ///
     /// Mutation: remove a link's contents as a directory's; this test
     /// fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Makes junctions, which exist only on Windows.
     #[cfg(windows)]
     #[test]
     fn a_link_inside_the_home_is_removed_but_not_followed() {
@@ -603,6 +963,7 @@ mod tests {
                 &home,
                 &exe,
                 method,
+                Platform::Windows,
                 &FakePath::default(),
                 NameCase::Insensitive,
             )
@@ -612,10 +973,10 @@ mod tests {
         }
     }
 
-    /// The `PATH` entry goes before any file, so a file that cannot be
-    /// removed never leaves an entry pointing at a half-removed home; a
-    /// `PATH` that cannot be edited stops it with nothing removed; and with
-    /// no entry, none is reported.
+    /// What put cuno on `PATH` (the registry's entry, `install.sh`'s line)
+    /// goes before any file, so a file that cannot be removed never leaves
+    /// it pointing at a half-removed home; one that cannot be edited stops
+    /// it with nothing removed; and with none, none is reported.
     ///
     /// Mutation: remove the files first, swallow the `PATH` error, or
     /// report an entry regardless; this test fails.
@@ -629,45 +990,58 @@ mod tests {
             saw_settings: RefCell<Option<bool>>,
         }
         impl UserPath for Watching<'_> {
-            fn remove(&self, _: &Path) -> Result<bool, SelfError> {
+            fn planned(&self, _: &Path) -> Vec<String> {
+                Vec::new()
+            }
+            fn remove(&self, _: &Path) -> Result<Vec<String>, SelfError> {
                 *self.saw_settings.borrow_mut() = Some(self.home.join("config.toml").exists());
                 if self.fail {
                     return Err(SelfError::PathEdit {
                         reason: "denied".into(),
                     });
                 }
-                Ok(false)
+                Ok(Vec::new())
             }
         }
-        let (_parent, home, exe) = home();
-        let path = Watching {
-            home: &home,
-            fail: false,
-            saw_settings: RefCell::new(None),
-        };
-        let report =
-            uninstall(&home, &exe, Method::Installer, &path, NameCase::Insensitive).unwrap();
-        assert_eq!(*path.saw_settings.borrow(), Some(true));
-        assert!(!report.path_removed);
+        for platform in [Platform::Windows, Platform::Linux] {
+            let (_parent, home, exe) = home();
+            let path = Watching {
+                home: &home,
+                fail: false,
+                saw_settings: RefCell::new(None),
+            };
+            let report = uninstall(
+                &home,
+                &exe,
+                Method::Installer,
+                platform,
+                &path,
+                NameCase::Insensitive,
+            )
+            .unwrap();
+            assert_eq!(*path.saw_settings.borrow(), Some(true), "{platform:?}");
+            assert!(report.removed.is_empty());
 
-        let (_parent, home, exe) = super::tests::home();
-        let failing = Watching {
-            home: &home,
-            fail: true,
-            saw_settings: RefCell::new(None),
-        };
-        let result = uninstall(
-            &home,
-            &exe,
-            Method::Installer,
-            &failing,
-            NameCase::Insensitive,
-        );
-        assert!(
-            matches!(result, Err(SelfError::PathEdit { .. })),
-            "{result:?}"
-        );
-        assert!(home.join("config.toml").exists());
+            let (_parent, home, exe) = super::tests::home();
+            let failing = Watching {
+                home: &home,
+                fail: true,
+                saw_settings: RefCell::new(None),
+            };
+            let result = uninstall(
+                &home,
+                &exe,
+                Method::Installer,
+                platform,
+                &failing,
+                NameCase::Insensitive,
+            );
+            assert!(
+                matches!(result, Err(SelfError::PathEdit { .. })),
+                "{result:?}"
+            );
+            assert!(home.join("config.toml").exists(), "{platform:?}");
+        }
     }
 
     /// The root of a share, and the user's home spelled with `\\?\`, are
@@ -676,8 +1050,7 @@ mod tests {
     ///
     /// Mutation: test only for a drive's root, compare the `\\?\` spelling
     /// as written, or ignore `env.case()`; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Shares and `\\?\` paths exist only on Windows.
     #[cfg(windows)]
     #[test]
     fn every_spelling_of_a_root_or_the_users_home_is_refused() {
@@ -718,8 +1091,7 @@ mod tests {
     /// With no `SystemRoot`, Windows' usual place.
     ///
     /// Mutation: change the default; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Windows PowerShell's place is a Windows path.
     #[cfg(windows)]
     #[test]
     fn powershell_defaults_to_the_usual_windows() {
@@ -736,8 +1108,7 @@ mod tests {
     ///
     /// Mutation: leave the helper in cuno's directory, drop `-Force`, or try
     /// once; this test fails.
-    // PowerShell and a file held without sharing: Windows only, until the
-    // Linux uninstall (#615).
+    // Runs Windows PowerShell; Linux starts no remover.
     #[cfg(windows)]
     #[test]
     fn what_is_left_goes_even_when_held_for_a_while() {

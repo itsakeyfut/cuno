@@ -1,13 +1,14 @@
 //! Downloading with `curl` (`docs/en/specs/distribution.md`, "Downloads"):
 //! Windows' own verifies TLS against the Windows certificate store and
-//! follows the proxy variables, so nothing has to be configured.
+//! follows the proxy variables, so nothing has to be configured; elsewhere,
+//! the `curl` on `PATH`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cuno_core::Env;
 
-use crate::FetchError;
+use crate::{FetchError, Host};
 
 /// What cuno asks of the network, for its self-update and, later, its
 /// dependencies. The binary always uses [`Curl`]; tests answer from files.
@@ -23,6 +24,9 @@ pub trait Fetch {
 pub struct Curl {
     /// The program, by its location.
     pub(crate) program: PathBuf,
+    /// The system it was found on, which decides the help when it cannot
+    /// start.
+    pub(crate) host: Host,
     /// The environment it runs with, `PATH` and the proxy variables among
     /// it.
     pub(crate) env: Env,
@@ -62,25 +66,32 @@ impl Curl {
 const STALL_SECONDS: u32 = 30;
 
 impl Curl {
-    /// Windows' own `curl.exe` under `SystemRoot`, else the first `curl.exe`
-    /// in an absolute directory of `PATH`.
-    pub fn find(env: &Env) -> Result<Curl, FetchError> {
-        let system = env
-            .set_value("SystemRoot")
-            .map(|root| Path::new(root).join(r"System32\curl.exe"));
-        let on_path = env
-            .search_dirs()
-            .into_iter()
-            .map(|dir| dir.join("curl.exe"));
+    /// The curl to run on `host`: on Windows, Windows' own `curl.exe` under
+    /// `SystemRoot`, else the first `curl.exe` in an absolute directory of
+    /// `PATH`; elsewhere, the first `curl` in an absolute directory of
+    /// `PATH`.
+    pub fn find(env: &Env, host: Host) -> Result<Curl, FetchError> {
+        let (name, system, missing) = match host {
+            Host::Windows => (
+                "curl.exe",
+                env.set_value("SystemRoot")
+                    .map(|root| Path::new(root).join(r"System32\curl.exe")),
+                "no curl.exe in System32 or on PATH",
+            ),
+            Host::Unix => ("curl", None, "no curl on PATH"),
+        };
+        let on_path = env.search_dirs().into_iter().map(|dir| dir.join(name));
         let program = system
             .into_iter()
             .chain(on_path)
             .find(|candidate| candidate.is_file())
             .ok_or(FetchError::NoCurl {
-                reason: "no curl.exe in System32 or on PATH".to_owned(),
+                reason: missing.to_owned(),
+                host,
             })?;
         Ok(Curl {
             program,
+            host,
             env: env.clone(),
             protocols: "=https".to_owned(),
             redirect_protocols: "=https".to_owned(),
@@ -114,6 +125,7 @@ impl Curl {
             .output()
             .map_err(|e| FetchError::NoCurl {
                 reason: format!("{}: {e}", self.program.display()),
+                host: self.host,
             })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -172,12 +184,16 @@ fn location(headers: &str) -> Option<String> {
 mod tests {
     use super::*;
     use cuno_core::NameCase;
-    #[cfg(windows)]
     use std::io::{BufRead, BufReader, Write};
-    #[cfg(windows)]
     use std::net::TcpListener;
-    #[cfg(windows)]
     use std::sync::{Arc, Mutex};
+
+    /// The system the tests run on, whose curl they run.
+    const HOST: Host = if cfg!(windows) {
+        Host::Windows
+    } else {
+        Host::Unix
+    };
 
     /// The `Location` header, in any case, the last of several when curl
     /// printed more than one response.
@@ -195,9 +211,6 @@ mod tests {
     }
 
     /// This machine's curl, allowed the local server's `http://` and files.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     fn local_curl() -> Curl {
         // The test's own environment, for the curl on this machine; no
         // proxy is asked for the local server.
@@ -206,14 +219,13 @@ mod tests {
             protocols: "=https,http,file".to_owned(),
             redirect_protocols: "=https,http".to_owned(),
             stall_seconds: 1,
-            ..Curl::find(&env).unwrap()
+            ..Curl::find(&env, HOST).unwrap()
         }
     }
 
     /// A local HTTP server answering each request by its path: `respond`
     /// returns the whole response. It records `"<METHOD> <path>"` of every
     /// request, and serves until the test ends.
-    #[cfg(windows)]
     fn serve(respond: fn(&str) -> String) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -240,7 +252,6 @@ mod tests {
         (base, seen)
     }
 
-    #[cfg(windows)]
     fn response(status: &str, headers: &str, body: &str) -> String {
         format!(
             "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -252,9 +263,6 @@ mod tests {
     /// without following it.
     ///
     /// Mutation: drop `-I`, or follow the redirect; this test fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn the_redirect_is_asked_with_head_and_not_followed() {
         let (base, seen) = serve(|path| match path {
@@ -271,9 +279,6 @@ mod tests {
     ///
     /// Mutation: drop `-L`, which saves the redirect's empty body; this test
     /// fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn a_download_follows_redirects() {
         let (base, _) = serve(|path| match path {
@@ -293,9 +298,6 @@ mod tests {
     /// `-f`, curl writes the 404 page and exits 0.
     ///
     /// Mutation: drop `-f`; this test fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn an_http_error_is_not_a_download() {
         let (base, _) = serve(|_| response("404 Not Found", "", "not found"));
@@ -314,9 +316,6 @@ mod tests {
     /// curl cuno runs.
     ///
     /// Mutation: drop `--proto`; this test fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn only_https_is_used() {
         let (base, seen) = serve(|_| response("200 OK", "", "plain"));
@@ -339,9 +338,6 @@ mod tests {
     ///
     /// Mutation: drop `--speed-limit` / `--speed-time`; this test fails
     /// (after its own limit).
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn a_silent_server_is_given_up_on() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -370,9 +366,6 @@ mod tests {
     ///
     /// Mutation: give `--proto-redir` the protocols `allowing_files`
     /// widens; this test fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn a_redirect_never_leads_to_a_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -404,7 +397,6 @@ mod tests {
 
     /// Where `a_redirect_never_leads_to_a_file` tells its server the place
     /// to redirect to: named for this test alone.
-    #[cfg(windows)]
     const REDIRECT_PLACE: &str = "cuno-fetch-test-a_redirect_never_leads_to_a_file";
 
     /// cuno's curl for a dependency starts with `https` or a file, and is
@@ -414,7 +406,7 @@ mod tests {
     /// `allowing_files` add anything but `file`; this test fails.
     #[test]
     fn a_dependencys_curl_starts_at_a_file_and_is_redirected_to_https() {
-        let Ok(curl) = Curl::find(&Env::from_process()) else {
+        let Ok(curl) = Curl::find(&Env::from_process(), HOST) else {
             return;
         };
         let curl = curl.allowing_files();
@@ -424,20 +416,21 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    /// `path` as a `file://` URL: `file:///C:/...` on Windows,
+    /// `file:///tmp/...` elsewhere.
     fn file_url(path: &Path) -> String {
-        format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
+        let path = path.to_string_lossy().replace('\\', "/");
+        format!("file:///{}", path.trim_start_matches('/'))
     }
 
     /// A URL that serves nothing is a download error naming that URL and
     /// curl's `curl: (N)` line; a curl that cannot start is told apart from
-    /// one that fails.
+    /// one that fails, and carries the system it was found on, for the
+    /// help.
     ///
-    /// Mutation: report another URL, take a line other than curl's, or map
-    /// a failed start to a download error; this test fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
+    /// Mutation: report another URL, take a line other than curl's, map a
+    /// failed start to a download error, or give it another system; this
+    /// test fails.
     #[test]
     fn a_failed_download_says_why() {
         let dir = tempfile::tempdir().unwrap();
@@ -455,7 +448,7 @@ mod tests {
         };
         assert!(matches!(
             absent.download(&missing, &dir.path().join("x")),
-            Err(FetchError::NoCurl { .. })
+            Err(FetchError::NoCurl { host: HOST, .. })
         ));
     }
 
@@ -464,9 +457,6 @@ mod tests {
     ///
     /// Mutation: drop `-q`, or give it after another argument (curl reads
     /// it only first); this test fails.
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn no_curlrc_is_read() {
         let (base, seen) = serve(|_| response("200 OK", "", "x"));
@@ -487,12 +477,9 @@ mod tests {
     ///
     /// Mutation: change `STALL_SECONDS`, or leave `stall_seconds` out of
     /// `Curl::find`; this test fails (the second does not compile).
-    // Finds curl as cuno does on Windows (`curl.exe`); runs elsewhere once
-    // #614 makes cuno take the `curl` on `PATH` there.
-    #[cfg(windows)]
     #[test]
     fn cunos_curl_gives_up_after_30_seconds() {
-        let curl = Curl::find(&Env::from_process()).unwrap();
+        let curl = Curl::find(&Env::from_process(), HOST).unwrap();
         assert_eq!(curl.stall_seconds, 30);
     }
 
@@ -516,7 +503,7 @@ mod tests {
             )
         };
         let path = std::env::join_paths([Path::new("."), &user]).unwrap();
-        let found = |e: &Env| Curl::find(e).map(|c| c.program);
+        let found = |e: &Env| Curl::find(e, Host::Windows).map(|c| c.program);
         let both = env(vec![
             ("SystemRoot", root.clone().into()),
             ("PATH", path.clone()),
@@ -528,6 +515,63 @@ mod tests {
             ("SystemRoot", dir.path().join("nowhere").into()),
             ("PATH", ".".into()),
         ]);
-        assert!(matches!(found(&none), Err(FetchError::NoCurl { .. })));
+        assert!(matches!(
+            found(&none),
+            Err(FetchError::NoCurl {
+                host: Host::Windows,
+                ..
+            })
+        ));
+    }
+
+    /// Off Windows, the first `curl` on `PATH`: neither Windows' place nor
+    /// a `curl.exe` is taken. With none, the error says so and carries the
+    /// system, whose help it gets.
+    ///
+    /// Mutation: look for `curl.exe` or under `SystemRoot` for
+    /// `Host::Unix`, take the last `curl` on `PATH`, or mark the error
+    /// `Host::Windows`; this test fails.
+    #[test]
+    fn off_windows_curl_is_the_one_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("win");
+        let exe_only = dir.path().join("exe");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        for d in [&root.join("System32"), &exe_only, &first, &second] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // Where only a search for Windows' names would look.
+        std::fs::write(root.join("System32").join("curl.exe"), "").unwrap();
+        std::fs::write(root.join("System32").join("curl"), "").unwrap();
+        std::fs::write(exe_only.join("curl.exe"), "").unwrap();
+        std::fs::write(first.join("curl"), "").unwrap();
+        std::fs::write(second.join("curl"), "").unwrap();
+        let env = |dirs: &[&PathBuf]| {
+            Env::from_pairs(
+                [
+                    ("SystemRoot".into(), root.clone().into_os_string()),
+                    ("PATH".into(), std::env::join_paths(dirs).unwrap()),
+                ],
+                NameCase::Sensitive,
+            )
+        };
+        let found = |e: &Env| Curl::find(e, Host::Unix).map(|c| c.program);
+        assert_eq!(
+            found(&env(&[&exe_only, &first, &second])),
+            Ok(first.join("curl"))
+        );
+        let none = found(&env(&[&exe_only]));
+        assert_eq!(
+            none,
+            Err(FetchError::NoCurl {
+                reason: "no curl on PATH".to_owned(),
+                host: Host::Unix,
+            })
+        );
+        assert_eq!(
+            none.unwrap_err().to_string(),
+            "cannot run curl: no curl on PATH"
+        );
     }
 }

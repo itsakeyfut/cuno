@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::SelfError;
+use crate::{Platform, SelfError};
 use cuno_fetch::Fetch;
 
 /// Where cuno's releases are published.
@@ -87,10 +87,15 @@ impl fmt::Display for Version {
     }
 }
 
-/// The zip a release of `version` carries. `.github/workflows/release.yml`
-/// packs it under the same name.
-pub fn zip_name(version: &str) -> String {
-    format!("cuno-{version}-x86_64-pc-windows-msvc.zip")
+/// The archive a release of `version` carries for `platform`: a zip for
+/// Windows, a tar.gz for Linux, each with the executable at its top
+/// (`docs/en/specs/distribution.md`, "Installation").
+/// `.github/workflows/release.yml` packs them under the same names.
+pub fn archive_name(version: &str, platform: Platform) -> String {
+    match platform {
+        Platform::Windows => format!("cuno-{version}-x86_64-pc-windows-msvc.zip"),
+        Platform::Linux => format!("cuno-{version}-x86_64-unknown-linux-musl.tar.gz"),
+    }
 }
 
 /// Where the files of the release of `version` are downloaded from.
@@ -124,22 +129,39 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// The name the release workflow packs is the one cuno downloads: a
-    /// rename in one place alone is found here, not after a release ships.
-    ///
-    /// Mutation: change the target triple or the order of the parts in
-    /// `zip_name`; this test fails.
-    #[test]
-    fn the_zip_name_is_the_one_release_yml_packs() {
+    /// Whether the release workflow sets `variable` to the archive cuno
+    /// downloads for `platform`, and the line looked for.
+    fn packed(variable: &str, platform: Platform) -> (bool, String) {
         let workflow =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
         let yml = std::fs::read_to_string(&workflow).unwrap();
-        let packed = zip_name("${{ needs.check-version.outputs.version }}");
-        assert!(
-            yml.contains(&format!("ZIP: {packed}\n")),
-            "{packed} not in {}",
-            workflow.display()
-        );
+        let name = archive_name("${{ needs.check-version.outputs.version }}", platform);
+        let line = format!("{variable}: {name}\n");
+        (yml.contains(&line), line)
+    }
+
+    /// The zip the release workflow packs is the one cuno downloads on
+    /// Windows: a rename in one place alone is found here, not after a
+    /// release ships.
+    ///
+    /// Mutation: change the target triple or the order of the parts of the
+    /// Windows name in `archive_name`; this test fails.
+    #[test]
+    fn the_zip_name_is_the_one_release_yml_packs() {
+        let (found, line) = packed("ZIP", Platform::Windows);
+        assert!(found, "{line} not in release.yml");
+    }
+
+    /// The tar.gz the release workflow packs is the one cuno downloads on
+    /// Linux.
+    ///
+    /// Mutation: change the target triple or the extension of the Linux
+    /// name in `archive_name`, or give Linux the zip's name; this test
+    /// fails.
+    #[test]
+    fn the_tarball_name_is_the_one_release_yml_packs() {
+        let (found, line) = packed("TARBALL", Platform::Linux);
+        assert!(found, "{line} not in release.yml");
     }
 
     /// `x.y.z` and `x.y.z-rc.n`, ordered by number, a release candidate

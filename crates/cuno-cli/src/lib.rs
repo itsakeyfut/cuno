@@ -1160,9 +1160,11 @@ fn dispatch(
             )
             .map_err(build::boxed)?;
             return match command {
-                SelfCommand::Update => self_cmd::update(given.exe, env, given.temp, shell),
+                SelfCommand::Update => {
+                    self_cmd::update(given.exe, env, given.host, given.temp, shell)
+                }
                 SelfCommand::Uninstall { yes } => {
-                    self_cmd::uninstall(given.exe, env, yes, input, shell)
+                    self_cmd::uninstall(given.exe, env, given.host, yes, input, shell)
                 }
             };
         }

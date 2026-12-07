@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::{CunoError, Env, Shell};
 use cuno_fetch::{Curl, Fetch};
-use cuno_self::SelfError;
 use cuno_self::install::{self, Method};
 use cuno_self::release::{self, Version};
-use cuno_self::uninstall::{self, RegistryPath, UserPath};
+use cuno_self::uninstall::{self, ProfileLines, RegistryPath, UserPath};
 use cuno_self::update::{self, Check};
+use cuno_self::{Platform, SelfError};
+use cuno_toolchain::{HostOs, ToolchainError};
 
 use crate::Input;
 
@@ -28,26 +29,45 @@ fn method_of(exe: &Path, env: &Env) -> Result<Method, Box<dyn CunoError>> {
     Ok(install::method(exe, &home, cargo.as_deref(), env.case()))
 }
 
+/// The platform whose release `cuno self update` installs on `host`; a
+/// host cuno publishes no release for is refused (exit code 3) rather than
+/// given another system's executable.
+fn release_platform(host: HostOs) -> Result<Platform, Box<dyn CunoError>> {
+    match host {
+        HostOs::Windows => Ok(Platform::Windows),
+        HostOs::Linux => Ok(Platform::Linux),
+        HostOs::Other(os) => Err(Box::new(ToolchainError::UnsupportedHost { os })),
+    }
+}
+
+/// The platform whose installer `cuno self uninstall` undoes on `host`.
+/// Off Windows that is `install.sh`'s way, a line in the shell's start-up
+/// files and a running executable that can be removed, which holds on any
+/// Unix.
+fn uninstall_platform(host: HostOs) -> Platform {
+    match host {
+        HostOs::Windows => Platform::Windows,
+        HostOs::Linux | HostOs::Other(_) => Platform::Linux,
+    }
+}
+
 /// `cuno self update`. How cuno was installed is decided first, so that a
 /// cuno cargo installed is pointed to cargo even with no curl at hand.
 pub fn update(
     exe: &Result<PathBuf, String>,
     env: &Env,
+    host: HostOs,
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let exe = exe.clone().map_err(|e| boxed(SelfError::Exe(e)))?;
     let method = method_of(&exe, env)?;
-    update::refuse(method, &exe).map_err(boxed)?;
-    let curl = Curl::find(env).map_err(|e| boxed(SelfError::from(e)))?;
-    updated(
-        &exe,
-        &curl,
-        current(),
-        temp,
-        &cuno_fetch::system_tar(env),
-        shell,
-    )
+    let platform = release_platform(host)?;
+    update::refuse(method, &exe, platform).map_err(boxed)?;
+    let fetch_host = crate::deps::fetch_host(host);
+    let curl = Curl::find(env, fetch_host).map_err(|e| boxed(SelfError::from(e)))?;
+    let tar = cuno_fetch::system_tar(env, fetch_host).map_err(|e| boxed(SelfError::from(e)))?;
+    updated(&exe, platform, &curl, current(), temp, &tar, shell)
 }
 
 fn boxed(e: SelfError) -> Box<dyn CunoError> {
@@ -59,6 +79,7 @@ fn boxed(e: SelfError) -> Box<dyn CunoError> {
 /// latest release is installed if it is newer, and the outcome printed.
 fn updated(
     exe: &Path,
+    platform: Platform,
     fetch: &dyn Fetch,
     current: Version,
     temp: &Path,
@@ -66,7 +87,16 @@ fn updated(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     update::remove_renamed(exe);
-    match update::check(Method::Installer, exe, current, fetch, release::RELEASES).map_err(boxed)? {
+    match update::check(
+        Method::Installer,
+        exe,
+        platform,
+        current,
+        fetch,
+        release::RELEASES,
+    )
+    .map_err(boxed)?
+    {
         Check::Unchanged { latest } if latest == current => {
             shell.status("Unchanged", format!("cuno {current} is the latest release"));
         }
@@ -78,7 +108,8 @@ fn updated(
         }
         Check::Newer { latest } => {
             shell.status("Downloading", format!("cuno {latest}"));
-            update::install(exe, latest, fetch, release::RELEASES, temp, tar).map_err(boxed)?;
+            update::install(exe, latest, platform, fetch, release::RELEASES, temp, tar)
+                .map_err(boxed)?;
             shell.status("Updated", format!("cuno {current} -> {latest}"));
         }
     }
@@ -91,28 +122,43 @@ fn updated(
 pub fn uninstall(
     exe: &Result<PathBuf, String>,
     env: &Env,
+    host: HostOs,
     yes: bool,
     input: Input<'_>,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
+    let platform = uninstall_platform(host);
     let remove_rest = |home: &Path| uninstall::remove_after_exit(home, std::process::id(), env);
+    let path = user_path(platform, env);
     uninstall_with(
         exe,
         env,
+        platform,
         yes,
         input,
-        &RegistryPath { env: env.clone() },
+        path.as_ref(),
         &remove_rest,
         shell,
     )
 }
 
-/// [`uninstall()`] with the user's `PATH`, and what removes the rest of the
-/// home once cuno has exited, given: tests touch neither the registry nor
-/// a real process.
+/// What put cuno on `PATH` on `platform`: the registry's entry on Windows,
+/// `install.sh`'s line in the start-up files under `HOME` on Linux.
+fn user_path(platform: Platform, env: &Env) -> Box<dyn UserPath> {
+    match platform {
+        Platform::Windows => Box::new(RegistryPath { env: env.clone() }),
+        Platform::Linux => Box::new(ProfileLines::from_env(env)),
+    }
+}
+
+/// [`uninstall()`] with what put cuno on `PATH`, and what removes the rest
+/// of the home once cuno has exited, given: tests touch neither the
+/// registry, the user's start-up files nor a real process.
+#[allow(clippy::too_many_arguments)]
 fn uninstall_with(
     exe: &Result<PathBuf, String>,
     env: &Env,
+    platform: Platform,
     yes: bool,
     input: Input<'_>,
     path: &dyn UserPath,
@@ -130,7 +176,6 @@ fn uninstall_with(
         return Ok(0);
     }
     uninstall::guard(&home, env).map_err(boxed)?;
-    let bin = home.join("bin");
     if !yes {
         if !input.is_terminal {
             return Err(boxed(SelfError::NoAnswer));
@@ -140,7 +185,7 @@ fn uninstall_with(
         // the question cannot read otherwise than it is.
         let mut lines = vec!["This removes:".to_owned(), format!("  {}", home.display())];
         if method == Method::Installer {
-            lines.push(format!("  {} from PATH", bin.display()));
+            lines.extend(path.planned(&home).iter().map(|item| format!("  {item}")));
         }
         for line in lines {
             shell.text(&line);
@@ -155,9 +200,10 @@ fn uninstall_with(
             return Ok(0);
         }
     }
-    let report = uninstall::uninstall(&home, &exe, method, path, env.case()).map_err(boxed)?;
-    if report.path_removed {
-        shell.status("Removed", format!("{} from PATH", bin.display()));
+    let report =
+        uninstall::uninstall(&home, &exe, method, platform, path, env.case()).map_err(boxed)?;
+    for item in &report.removed {
+        shell.status("Removed", item);
     }
     if report.exe_left {
         remove_rest(&home).map_err(boxed)?;
@@ -192,8 +238,7 @@ mod tests {
     /// given, `CUNO_HOME` and `CARGO_HOME` included.
     ///
     /// Mutation: ignore `CUNO_HOME` or `CARGO_HOME`; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Drive letters and `\` separators are plain names off Windows.
     #[cfg(windows)]
     #[test]
     fn the_homes_come_from_the_environment() {
@@ -228,15 +273,20 @@ mod tests {
         }
     }
 
-    /// A release server whose latest is `latest`, serving a zip of a
-    /// `cuno.exe` holding `b"new"` and its SHA-256.
+    /// The platform the tests run on: its release archive is the one this
+    /// machine's tar makes and reads.
     #[cfg(windows)]
+    const HOST: Platform = Platform::Windows;
+    #[cfg(not(windows))]
+    const HOST: Platform = Platform::Linux;
+
+    /// A release server whose latest is `latest`, serving the host's
+    /// archive of an executable holding `b"new"`, and its SHA-256.
     struct Release {
         latest: &'static str,
         zip: Vec<u8>,
     }
 
-    #[cfg(windows)]
     impl Fetch for Release {
         fn redirect(&self, _: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
             Ok(Some(format!("{}/tag/v{}", release::RELEASES, self.latest)))
@@ -259,20 +309,27 @@ mod tests {
 
     #[cfg(windows)]
     fn tar() -> PathBuf {
-        cuno_fetch::system_tar(&Env::from_process())
+        cuno_fetch::system_tar(&Env::from_process(), cuno_fetch::Host::Windows).unwrap()
+    }
+    #[cfg(not(windows))]
+    fn tar() -> PathBuf {
+        PathBuf::from("tar")
     }
 
-    #[cfg(windows)]
     fn release(latest: &'static str) -> Release {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("cuno.exe"), b"new").unwrap();
-        let zip = dir.path().join("out.zip");
+        std::fs::write(dir.path().join(HOST.executable()), b"new").unwrap();
+        // `-a` picks the format from the name, in Windows' tar and GNU tar.
+        let zip = dir.path().join(match HOST {
+            Platform::Windows => "out.zip",
+            Platform::Linux => "out.tar.gz",
+        });
         let status = std::process::Command::new(tar())
             .args(["-a", "-cf"])
             .arg(&zip)
             .arg("-C")
             .arg(dir.path())
-            .arg("cuno.exe")
+            .arg(HOST.executable())
             .status()
             .unwrap();
         assert!(status.success());
@@ -282,21 +339,22 @@ mod tests {
         }
     }
 
-    /// Runs the update of an installed `cuno.exe` holding `b"old"`, with a
-    /// stale `cuno.exe.old` beside it, running `current`: the result, what
-    /// was printed, the executable's bytes, and whether the stale copy is
-    /// gone.
-    #[cfg(windows)]
+    /// Runs the update of an installed `cuno.exe` (`cuno` on Linux)
+    /// holding `b"old"`, with a stale copy left aside beside it, running
+    /// `current`: the result, what was printed, the executable's bytes, and
+    /// whether the stale copy is gone.
     fn run(latest: &'static str, current: &str) -> (i32, String, Vec<u8>) {
         let home = tempfile::tempdir().unwrap();
-        let exe = home.path().join("cuno.exe");
+        let exe = home.path().join(HOST.executable());
+        let aside = update::renamed_aside(&exe);
         std::fs::write(&exe, b"old").unwrap();
-        std::fs::write(home.path().join("cuno.exe.old"), b"stale").unwrap();
+        std::fs::write(&aside, b"stale").unwrap();
         let temp = tempfile::tempdir().unwrap();
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), None, &env(&[]), false);
         let code = updated(
             &exe,
+            HOST,
             &release(latest),
             Version::parse(current).unwrap(),
             temp.path(),
@@ -304,7 +362,7 @@ mod tests {
             &mut shell,
         )
         .unwrap();
-        let aside = std::fs::read(home.path().join("cuno.exe.old")).unwrap_or_default();
+        let aside = std::fs::read(&aside).unwrap_or_default();
         assert_ne!(aside, b"stale", "the stale copy was not removed");
         (code, out.text(), std::fs::read(&exe).unwrap())
     }
@@ -315,9 +373,6 @@ mod tests {
     ///
     /// Mutation: reword a status line, invert the comparison, or skip
     /// removing the copy left aside; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn each_outcome_is_said_as_the_spec_says() {
         assert_eq!(
@@ -383,6 +438,7 @@ mod tests {
         let error = update(
             &Err("denied".to_owned()),
             &env(&[]),
+            HostOs::Windows,
             temp.path(),
             &mut shell,
         )
@@ -397,8 +453,7 @@ mod tests {
     /// compared with.
     ///
     /// Mutation: pass another `NameCase`; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Windows compares names without case; Linux does not.
     #[cfg(windows)]
     #[test]
     fn paths_are_compared_as_the_host_compares_names() {
@@ -414,9 +469,12 @@ mod tests {
     struct FakePath(std::cell::RefCell<Vec<PathBuf>>);
 
     impl UserPath for FakePath {
-        fn remove(&self, dir: &Path) -> Result<bool, SelfError> {
-            self.0.borrow_mut().push(dir.to_owned());
-            Ok(true)
+        fn planned(&self, _: &Path) -> Vec<String> {
+            vec!["the entry".to_owned()]
+        }
+        fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
+            self.0.borrow_mut().push(home.to_owned());
+            Ok(vec!["the entry".to_owned()])
         }
     }
 
@@ -467,6 +525,7 @@ mod tests {
             let code = match uninstall_with(
                 &Ok(self.exe.clone()),
                 &self.env,
+                HOST,
                 yes,
                 input,
                 &FakePath::default(),
@@ -627,16 +686,24 @@ mod tests {
         );
     }
 
-    /// A `PATH` answering `present`, recording what it was asked.
+    /// A `PATH` in the registry's words, answering `present`, recording
+    /// the homes it was asked to undo for.
     struct AnsweringPath {
         present: bool,
         asked: std::cell::RefCell<Vec<PathBuf>>,
     }
 
     impl UserPath for AnsweringPath {
-        fn remove(&self, dir: &Path) -> Result<bool, SelfError> {
-            self.asked.borrow_mut().push(dir.to_owned());
-            Ok(self.present)
+        fn planned(&self, home: &Path) -> Vec<String> {
+            vec![format!("{} from PATH", home.join("bin").display())]
+        }
+        fn remove(&self, home: &Path) -> Result<Vec<String>, SelfError> {
+            self.asked.borrow_mut().push(home.to_owned());
+            Ok(if self.present {
+                self.planned(home)
+            } else {
+                Vec::new()
+            })
         }
     }
 
@@ -681,6 +748,7 @@ mod tests {
         let code = match uninstall_with(
             &Ok(installed.exe.clone()),
             &installed.env,
+            Platform::Windows,
             false,
             input,
             &path,
@@ -693,7 +761,7 @@ mod tests {
                 e.exit_class().code()
             }
         };
-        assert_eq!(*path.asked.borrow(), [bin]);
+        assert_eq!(*path.asked.borrow(), [installed.home()]);
         (code, out.text(), given.into_inner(), installed)
     }
 
@@ -742,6 +810,126 @@ mod tests {
         assert!(
             out.contains("error: cannot start the process that removes cuno.exe: gone"),
             "{out}"
+        );
+    }
+
+    /// The installer's cuno on Linux: the question and the report name each
+    /// start-up file the installer's line comes out of, in the spec's
+    /// words; the whole home goes, the running `cuno` with it; and no
+    /// remover is started.
+    ///
+    /// Mutation: leave the files out of the question or the report, or
+    /// start the remover on Linux; this test fails.
+    #[test]
+    fn the_installers_cuno_on_linux_names_the_line_it_removes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let user = dir.path().join("user");
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        let exe = home.join("bin").join("cuno");
+        std::fs::write(&exe, "").unwrap();
+        let line = format!(". \"{}/env\"", home.display());
+        let bashrc = user.join(".bashrc");
+        std::fs::write(&bashrc, format!("alias x=y\n{line}\n")).unwrap();
+        let env = Env::from_pairs(
+            [
+                ("CUNO_HOME".into(), home.clone().into_os_string()),
+                ("HOME".into(), user.clone().into_os_string()),
+                (
+                    "CARGO_HOME".into(),
+                    dir.path().join("cargo").into_os_string(),
+                ),
+            ],
+            NameCase::Sensitive,
+        );
+        let out = Captured::default();
+        let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);
+        let mut stdin = std::io::Cursor::new(b"y\n".to_vec());
+        let input = Input {
+            stdin: &mut stdin,
+            is_terminal: true,
+        };
+        let code = uninstall_with(
+            &Ok(exe),
+            &env,
+            Platform::Linux,
+            false,
+            input,
+            &ProfileLines::from_env(&env),
+            &|_: &Path| -> Result<(), SelfError> { panic!("Linux starts no remover") },
+            &mut shell,
+        )
+        .unwrap();
+        let said = format!(
+            "the line that reads {}/env from {}",
+            home.display(),
+            bashrc.display()
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            out.text(),
+            format!(
+                "This removes:\n  {}\n  {said}\nContinue? [y/N]      Removed {said}\n     Removed {}\n",
+                home.display(),
+                home.display()
+            )
+        );
+        assert!(!home.exists());
+        assert_eq!(
+            std::fs::read_to_string(&bashrc).unwrap(),
+            "alias x=y
+"
+        );
+    }
+
+    /// Windows and Linux each take their own release and installer; a host
+    /// with no release of cuno's is refused an update, and uninstalls as
+    /// Linux does, `install.sh`'s way being any Unix's.
+    ///
+    /// Mutation: swap the two platforms, or give another host Linux's
+    /// release; this test fails.
+    #[test]
+    fn each_host_has_its_platform() {
+        assert_eq!(
+            release_platform(HostOs::Windows).ok(),
+            Some(Platform::Windows)
+        );
+        assert_eq!(release_platform(HostOs::Linux).ok(), Some(Platform::Linux));
+        let refused = release_platform(HostOs::Other("macos")).unwrap_err();
+        assert_eq!(refused.to_string(), "cuno cannot build on macos yet");
+        assert_eq!(uninstall_platform(HostOs::Windows), Platform::Windows);
+        assert_eq!(uninstall_platform(HostOs::Linux), Platform::Linux);
+        assert_eq!(uninstall_platform(HostOs::Other("macos")), Platform::Linux);
+    }
+
+    /// Linux undoes `install.sh`'s line in the start-up files under `HOME`,
+    /// and Windows the registry's `PATH` entry.
+    ///
+    /// Mutation: swap the two, or read the start-up files from elsewhere
+    /// than `HOME`; this test fails.
+    #[test]
+    fn each_platform_undoes_its_own_installer() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let profile = dir.path().join(".profile");
+        let line = format!(". \"{}/env\"", home.display());
+        std::fs::write(&profile, format!("{line}\n")).unwrap();
+        let env = Env::from_pairs(
+            [("HOME".into(), dir.path().as_os_str().to_owned())],
+            NameCase::Sensitive,
+        );
+        assert_eq!(
+            user_path(Platform::Linux, &env).planned(&home),
+            [format!(
+                "the line that reads {}/env from {}",
+                home.display(),
+                profile.display()
+            )]
+        );
+        assert_eq!(
+            user_path(Platform::Windows, &env).planned(&home),
+            [format!("{} from PATH", home.join("bin").display())]
         );
     }
 }

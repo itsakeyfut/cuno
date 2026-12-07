@@ -47,6 +47,7 @@ pub fn vendor(
         options.network,
         options.env,
         options.runner,
+        options.fetch_host,
         options.downloader.clone(),
     );
     let mut copies = Vec::new();

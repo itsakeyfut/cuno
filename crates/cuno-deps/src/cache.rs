@@ -37,6 +37,8 @@ pub struct Cache<'a> {
     /// The environment `git` and `tar` run with.
     env: &'a Env,
     runner: &'a dyn Runner,
+    /// Where the `tar` that extracts an archive comes from.
+    fetch_host: cuno_fetch::Host,
     /// What downloads an archive, or why nothing can (no curl).
     downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
 }
@@ -150,6 +152,7 @@ impl<'a> Cache<'a> {
         network: Network,
         env: &'a Env,
         runner: &'a dyn Runner,
+        fetch_host: cuno_fetch::Host,
         downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
     ) -> Cache<'a> {
         Cache {
@@ -158,6 +161,7 @@ impl<'a> Cache<'a> {
             network,
             env,
             runner,
+            fetch_host,
             downloader,
         }
     }
@@ -290,7 +294,12 @@ impl<'a> Cache<'a> {
         args: &[&std::ffi::OsStr],
         cwd: &Path,
     ) -> Result<Vec<u8>, ConfigError> {
-        let tar = cuno_fetch::system_tar(self.env);
+        let tar = cuno_fetch::system_tar(self.env, self.fetch_host).map_err(|e| ConfigError {
+            message: format!("cannot extract {}: {e}", wanted.what()),
+            location: None,
+            help: Some(cuno_fetch::TAR_HELP.to_owned()),
+            quoted: Vec::new(),
+        })?;
         let env = self
             .env
             .without(&["TAR_READER_OPTIONS", "TAR_WRITER_OPTIONS", "TAR_OPTIONS"]);
@@ -890,6 +899,43 @@ mod tests {
         assert_eq!(
             cuno_core::CunoError::detail(&error),
             ["fatal: not a repository", "fatal: could not read"]
+        );
+    }
+
+    /// Off Windows, an archive is extracted with the `tar` on `PATH`; with
+    /// none there, the error names what was being extracted and says to
+    /// install it.
+    ///
+    /// Mutation: look for `tar` as on Windows whatever the host, or drop
+    /// the help; this test fails.
+    #[test]
+    fn no_tar_on_path_is_an_error_saying_to_install_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs(
+            [("PATH".into(), dir.path().as_os_str().to_owned())],
+            cuno_core::NameCase::Sensitive,
+        );
+        let runner = cuno_toolchain::SystemRunner::with_limit(crate::GIT_TIMEOUT);
+        let cache = Cache::new(
+            dir.path(),
+            Network::Online,
+            &env,
+            &runner,
+            cuno_fetch::Host::Unix,
+            Err("no download in this test".to_owned()),
+        );
+        let wanted = Wanted {
+            name: "x",
+            url: "https://x/x.tar.gz",
+        };
+        let error = cache.run_tar(&wanted, &[], dir.path()).unwrap_err();
+        assert_eq!(
+            error.message,
+            "cannot extract `x` from https://x/x.tar.gz: cannot run tar: no tar on PATH"
+        );
+        assert_eq!(
+            error.help.as_deref(),
+            Some("install tar with your distribution's packages")
         );
     }
 

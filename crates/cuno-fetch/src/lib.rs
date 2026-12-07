@@ -14,13 +14,47 @@ use sha2::{Digest, Sha256};
 
 pub use fetch::{Curl, Fetch};
 
+/// Where cuno takes the `curl` and `tar` it runs from
+/// (`docs/en/specs/distribution.md`, "Downloads"). The binary gives it
+/// (`docs/en/specs/architecture.md`), so each system's way is tested on any
+/// machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// Windows: its own `curl.exe` and `tar.exe` under `SystemRoot`.
+    Windows,
+    /// Linux, and any system but Windows: the `curl` and `tar` on `PATH`.
+    Unix,
+}
+
+impl Host {
+    /// The `help:` line for a `curl` that cannot be found or started.
+    pub fn curl_help(self) -> &'static str {
+        match self {
+            Host::Windows => {
+                "curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL"
+            }
+            Host::Unix => "install curl with your distribution's packages",
+        }
+    }
+}
+
+/// The `help:` line for a missing `tar`, which only happens off Windows.
+pub const TAR_HELP: &str = "install tar with your distribution's packages";
+
 /// Why a download or a hash failed. The caller turns it into its own error,
 /// so each command keeps its own words around it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FetchError {
-    /// `curl` cannot be started.
+    /// `curl` cannot be found or started.
     NoCurl {
         /// Why it could not be started.
+        reason: String,
+        /// Where it was looked for, which decides the help.
+        host: Host,
+    },
+    /// No `tar` is on `PATH` (off Windows: Windows' own is always named).
+    NoTar {
+        /// Why there is none.
         reason: String,
     },
     /// `curl` ran and failed: `reason` is its own message.
@@ -42,7 +76,8 @@ pub enum FetchError {
 impl fmt::Display for FetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FetchError::NoCurl { reason } => write!(f, "cannot run curl: {reason}"),
+            FetchError::NoCurl { reason, .. } => write!(f, "cannot run curl: {reason}"),
+            FetchError::NoTar { reason } => write!(f, "cannot run tar: {reason}"),
             FetchError::Download { url, reason } => write!(f, "cannot download {url}: {reason}"),
             FetchError::Io { path, reason } => {
                 write!(f, "cannot use {}: {reason}", path.display())
@@ -98,16 +133,36 @@ impl fmt::Display for Sha256Digest {
     }
 }
 
-/// Windows' own `tar.exe`, by its place under `SystemRoot` in `env`, which
-/// extracts what cuno downloads (`cuno self update`'s zip, a dependency's
-/// .zip or .tar.gz): never a `tar` on `PATH`, since Git for Windows' GNU
-/// `tar` reads no zip and takes `C:` for a host. On other systems the
-/// choice is M8's (`docs/en/roadmap.md`).
-pub fn system_tar(env: &cuno_core::Env) -> PathBuf {
-    let root = env
-        .set_value("SystemRoot")
-        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    root.join(r"System32\tar.exe")
+/// The `tar` that extracts what cuno downloads (`cuno self update`'s
+/// archive, a dependency's .zip or .tar.gz), on `host`.
+///
+/// On Windows, Windows' own `tar.exe`, by its place under `SystemRoot` in
+/// `env`: never a `tar` on `PATH`, since Git for Windows' GNU `tar` reads
+/// no zip and takes `C:` for a host. It is named whether or not it is
+/// there, so this is never an error.
+///
+/// Elsewhere, the first `tar` in an absolute directory of `PATH`, or
+/// [`FetchError::NoTar`].
+pub fn system_tar(env: &cuno_core::Env, host: Host) -> Result<PathBuf, FetchError> {
+    match host {
+        Host::Windows => {
+            let root = env
+                .set_value("SystemRoot")
+                .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+            Ok(root.join(r"System32\tar.exe"))
+        }
+        Host::Unix => on_path(env, "tar").ok_or(FetchError::NoTar {
+            reason: "no tar on PATH".to_owned(),
+        }),
+    }
+}
+
+/// The first file named `name` in an absolute directory of `PATH` in `env`.
+fn on_path(env: &cuno_core::Env, name: &str) -> Option<PathBuf> {
+    env.search_dirs()
+        .into_iter()
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
 }
 
 /// The SHA-256 of `bytes`: for naming what is cached by where it comes
@@ -154,18 +209,79 @@ mod tests {
     ///
     /// Mutation: run `tar` from `PATH`, or change the default; this test
     /// fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #614 rewrites it.
+    // Windows' own paths, which only Windows joins as written; Linux's way
+    // is `off_windows_tar_is_the_one_on_path`.
     #[cfg(windows)]
     #[test]
     fn tar_is_windows_own() {
         assert_eq!(
-            system_tar(&env(&[("SystemRoot", r"C:\WINDOWS")])),
-            PathBuf::from(r"C:\WINDOWS\System32\tar.exe")
+            system_tar(&env(&[("SystemRoot", r"C:\WINDOWS")]), Host::Windows),
+            Ok(PathBuf::from(r"C:\WINDOWS\System32\tar.exe"))
         );
         assert_eq!(
-            system_tar(&env(&[])),
-            PathBuf::from(r"C:\Windows\System32\tar.exe")
+            system_tar(&env(&[]), Host::Windows),
+            Ok(PathBuf::from(r"C:\Windows\System32\tar.exe"))
+        );
+    }
+
+    /// Off Windows, the first `tar` in an absolute directory of `PATH`,
+    /// whatever `SystemRoot` says; with none, an error whose help says to
+    /// install it.
+    ///
+    /// Mutation: take Windows' place for `Host::Unix`, take the last `tar`
+    /// on `PATH`, or report a `tar` that is not there; this test fails.
+    #[test]
+    fn off_windows_tar_is_the_one_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        for d in [&empty, &first, &second] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::write(first.join("tar"), "").unwrap();
+        std::fs::write(second.join("tar"), "").unwrap();
+        let with_path = |dirs: &[&PathBuf]| {
+            cuno_core::Env::from_pairs(
+                [
+                    ("PATH".into(), std::env::join_paths(dirs).unwrap()),
+                    ("SystemRoot".into(), dir.path().as_os_str().to_owned()),
+                ],
+                cuno_core::NameCase::Sensitive,
+            )
+        };
+        assert_eq!(
+            system_tar(&with_path(&[&empty, &first, &second]), Host::Unix),
+            Ok(first.join("tar"))
+        );
+        let none = system_tar(&with_path(&[&empty]), Host::Unix);
+        assert_eq!(
+            none,
+            Err(FetchError::NoTar {
+                reason: "no tar on PATH".to_owned()
+            })
+        );
+        assert_eq!(
+            none.unwrap_err().to_string(),
+            "cannot run tar: no tar on PATH"
+        );
+        assert_eq!(TAR_HELP, "install tar with your distribution's packages");
+    }
+
+    /// The help for a missing curl is the spec's for each system: Windows'
+    /// names its own curl and winget, elsewhere the distribution's
+    /// packages.
+    ///
+    /// Mutation: give either system the other's help; this test fails.
+    #[test]
+    fn a_missing_curls_help_is_the_systems() {
+        assert_eq!(
+            Host::Windows.curl_help(),
+            "curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL"
+        );
+        assert_eq!(
+            Host::Unix.curl_help(),
+            "install curl with your distribution's packages"
         );
     }
 

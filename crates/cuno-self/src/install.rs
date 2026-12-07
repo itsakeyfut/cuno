@@ -73,8 +73,7 @@ mod tests {
     ///
     /// Mutation: compare the directories as strings, swap the two checks, or
     /// accept anywhere under the cuno home; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Drive letters and `\` separators are plain names off Windows.
     #[cfg(windows)]
     #[test]
     fn the_place_tells_how_cuno_was_installed() {
@@ -103,8 +102,7 @@ mod tests {
     ///
     /// Mutation: ignore `CARGO_HOME`, accept a relative one, or read `HOME`
     /// before `USERPROFILE`; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // `D:\cargo` is absolute only on Windows.
     #[cfg(windows)]
     #[test]
     fn the_cargo_home_is_cargos() {
@@ -157,8 +155,7 @@ mod tests {
     ///
     /// Mutation: fold case whatever `case` says, or check cargo's place
     /// first; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #615 rewrites it.
+    // Drive letters and `\` separators are plain names off Windows.
     #[cfg(windows)]
     #[test]
     fn case_follows_the_host_and_a_shared_home_is_the_installers() {
@@ -176,5 +173,32 @@ mod tests {
             NameCase::Insensitive,
         );
         assert_eq!(shared, Method::Installer);
+    }
+
+    /// On Linux the installer's `cuno` is `<cuno home>/bin/cuno` and
+    /// cargo's is `~/.cargo/bin/cuno`, compared with case; anywhere else is
+    /// neither.
+    ///
+    /// Mutation: compare the directories as strings, fold case, or accept
+    /// anywhere under the cuno home; this test fails.
+    // Absolute paths here are `/`-rooted, which Windows reads as relative
+    // to a drive.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_place_tells_how_cuno_was_installed_on_linux() {
+        let of = |exe: &str| {
+            method(
+                Path::new(exe),
+                Path::new("/home/me/.cuno"),
+                Some(Path::new("/home/me/.cargo")),
+                NameCase::Sensitive,
+            )
+        };
+        assert_eq!(of("/home/me/.cuno/bin/cuno"), Method::Installer);
+        assert_eq!(of("/home/me/.cuno/x/../bin/cuno"), Method::Installer);
+        assert_eq!(of("/home/me/.cargo/bin/cuno"), Method::Cargo);
+        assert_eq!(of("/home/me/.CUNO/bin/cuno"), Method::Other);
+        assert_eq!(of("/home/me/.cuno/cuno"), Method::Other);
+        assert_eq!(of("/usr/local/bin/cuno"), Method::Other);
     }
 }
