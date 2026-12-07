@@ -1,10 +1,12 @@
 # cuno concept
 
+This page describes what cuno is built for, what it aims at, and the principles behind its design.
+
 ## A better C/C++ development experience
 
 cuno is a tool that brings together package management, building, toolchain management, testing, formatting and static analysis for C/C++ development under one command and one configuration file.
 
-```
+```text
 cuno new mygame
 cd mygame
 cuno run
@@ -37,8 +39,7 @@ The result is the following pain points.
 4. You have to remember compiler-specific arguments such as `-Werror` / `/WX`
 5. Every time you add a library, you have to look up its hash and write the configuration
 
-This is not just a personal impression. In the ISO C++ developer survey, managing dependencies has ranked among the "biggest pain points" for years, and many developers also cite managing CMake projects as a pain point.
-More than a third of C++ developers do not write unit tests, and behind this lies "the effort of setting them up".
+This is not just a personal impression. In the ISO C++ developer survey, managing dependencies has ranked among the "biggest pain points" for years, and many developers also cite managing CMake projects as a pain point. More than a third of C++ developers do not write unit tests, and behind this lies "the effort of setting them up".
 
 cuno solves these as **the experience of a single tool**.
 
@@ -50,8 +51,7 @@ cuno solves these as **the experience of a single tool**.
 
 ### Long-term picture
 
-At first, cuno invokes existing tools such as clang-format and clang-tidy from within cuno.
-Later, it gradually replaces them with versions rebuilt for cuno, freeing C/C++ developers from a scattered collection of tools.
+At first, cuno invokes existing tools such as clang-format and clang-tidy from within cuno. Later, it gradually replaces them with versions rebuilt for cuno, freeing C/C++ developers from a scattered collection of tools.
 
 ### Users three years from now
 
@@ -60,14 +60,14 @@ Later, it gradually replaces them with versions rebuilt for cuno, freeing C/C++ 
 3. Bugs found in real-world use are filed as **issues**, and improvements arrive as **PRs**
 
 The aim is a flow from individuals finding cuno "pleasant to use", to adoption in professional work, and then to contributions.
+
 The target is professional C/C++ development, starting with game development, with an emphasis on being adoptable even in workplaces centered on Windows and Visual Studio.
 
 ## Design principles
 
 ### 1. Base it on cargo
 
-cargo is the benchmark for features and usability. From the command structure and the approach to configuration files to the output format, the aim is an experience in which anyone who has used cargo never feels lost.
-Only where cargo's approach does not fit C/C++ is it adapted to the circumstances of C/C++.
+cargo is the benchmark for features and usability. From the command structure and the approach to configuration files to the output format, the aim is an experience in which anyone who has used cargo never feels lost. Only where cargo's approach does not fit C/C++ is it adapted to the circumstances of C/C++.
 
 ### 2. Keep configuration in one place
 
@@ -75,8 +75,7 @@ Project configuration goes in `Cuno.toml`. Instead of a dedicated language like 
 
 ### 3. Work without configuration by default, and allow changes when needed
 
-Right after `cuno new`, everything works without writing a single line of configuration. At the same time, cuno never enforces a directory layout or coding rules.
-Whether you keep `include/` separate, put headers alongside sources in `src/`, or split them into `Public/` / `Private/` in the Unreal Engine style, `Cuno.toml` can accommodate any convention.
+Right after `cuno new`, everything works without writing a single line of configuration. At the same time, cuno never enforces a directory layout or coding rules. Whether you keep `include/` separate, put headers alongside sources in `src/`, or split them into `Public/` / `Private/` in the Unreal Engine style, `Cuno.toml` can accommodate any convention.
 
 cuno helps a new project and an existing one in different directions.
 
@@ -93,8 +92,7 @@ All three families, GCC, Clang and MSVC, are targeted. Windows and MSVC are not 
 
 ### 6. Assume modern C/C++
 
-The target is C++17 / C11 and later; the default is C++20 / C17. With C++20, tests can be written without macros.
-The experience of newcomers is not sacrificed for the sake of old conventions.
+The target is C++17 / C11 and later; the default is C++20 / C17. With C++20, tests can be written without macros. The experience of newcomers is not sacrificed for the sake of old conventions.
 
 ### 7. Self-contained in a single binary
 
@@ -123,7 +121,9 @@ Reporting success and doing something different damages users' trust far more th
 
 The exception to stopping with an error is unknown keys in `Cuno.toml` / `config.toml`. So that an older cuno can still read items added by a newer one, they are not an error: cuno warns, showing the file and line ([manifest.md "Unknown keys"](specs/manifest.md#unknown-keys)).
 
-Keep the amount to learn small. New concepts are not required until they are needed. The order in which settings are read, and which layer wins, are explained on one page. Today, [manifest.md "Settings layering"](specs/manifest.md#settings-layering) explains the layering inside `Cuno.toml`. When custom rules and build scripts arrive (M7), the same page will also say when they are evaluated.
+Keep the amount to learn small. New concepts are not required until they are needed.
+
+The order in which settings are read, and which layer wins, are explained on one page. Today, [manifest.md "Settings layering"](specs/manifest.md#settings-layering) explains the layering inside `Cuno.toml`. When custom rules and build scripts arrive (M7), the same page will also say when they are evaluated.
 
 ## What cuno does not do
 
@@ -156,8 +156,7 @@ cuno is a project meant to be grown over the long term.
 
 ### About safec
 
-As an experiment in making memory-safe C/C++, cuno's developer is also developing a compiler, **[safec](https://github.com/itsakeyfut/safec)**.
-It is a project that explores how much of Rust's safety (memory safety, thread safety, lifetimes, ownership) can be brought to C/C++.
+As an experiment in making memory-safe C/C++, cuno's developer is also developing a compiler, **[safec](https://github.com/itsakeyfut/safec)**. It is a project that explores how much of Rust's safety (memory safety, thread safety, lifetimes, ownership) can be brought to C/C++.
 
 Once cuno is established on the major compilers, it plans to treat safec as one of the compiler choices alongside Clang / MSVC / GCC.
 

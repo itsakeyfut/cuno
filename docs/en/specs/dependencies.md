@@ -1,5 +1,8 @@
 # Dependency Management
 
+This page defines how dependencies are written, fetched and used in a build. It also defines the scope of each stage, the format of `Cuno.lock`, the linking method and license warnings, recipes, features, system libraries and vendoring.
+
+> [!NOTE]
 > Outside MVP scope. Implemented starting from "Dependency management stage 1" (see [README.md](README.md) for timeline labels).
 
 ## Policy: hybrid
@@ -23,7 +26,8 @@
 
 ## Versions
 
-- **One version per library**: in C/C++, having multiple versions of the same library coexist causes symbol conflicts, so the entire dependency graph is resolved to one version per library. If this cannot be satisfied, it is an error showing which dependencies conflict with each other.
+- **One version per library**: the entire dependency graph is resolved to one version per library. If this cannot be satisfied, it is an error showing which dependencies conflict with each other.
+  - Reason: in C/C++, having multiple versions of the same library coexist causes symbol conflicts.
 - **Version requirements**: same syntax as Cargo (e.g. `"3.2"` means 3.2 or later and below 4.0).
 - For libraries that do not follow Semantic Versioning, the recipe declares the compatible range.
 - Git dependencies are pinned by tag / commit.
@@ -42,349 +46,767 @@ local = { path = "../local" }                                            # Local
 geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # version is a condition the fetched package's version is checked against
 ```
 
-- The source is exactly one of `git`, `url` and `path`. Two or more, or none, is an error (exit code 3).
-- `git` can take one of `tag`, `rev` (a commit) and `branch`. Two or more is an error. With none, the remote's default branch is used.
-- `url` takes only values that start with `https://` or `file://`. Anything else (`http://` and so on) is an error (exit code 3).
-  ``error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL``
-  - Rationale: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
-  - When an `https://` download redirects, it may redirect only to `https://` (never to `file://`).
-- A value of `git` or `url` cannot hold credentials. The value is split into a scheme (such as `https:`: a letter, then letters, digits, `+`, `-` or `.`, ending in `:`; it may be absent), the `/` and `\` that follow (any number of them; git and curl send `https:///user:token@host` as credentials too), and what comes after up to the first `/`, `?` or `#`; one with an `@` there (`https://user:token@host/...`, `https://token@host/...`) is an error (exit code 3). Where ssh takes a user name (a scheme containing `ssh`, such as `ssh://` and `git+ssh://`, or the `<user>@<host>:<path>` form with no scheme), a user name alone may be written (with no `:`, `%3A` or `@`: `ssh://git@host/...`, `git@host:repo.git`), since it has no place for a password. The error does not show the value. A repository holding credentials written where `cuno add` takes the name is not shown either. This check comes before the other checks on a value (their errors show it).
-  ``error: `dependencies.<dependency>.<key>` in <file> holds credentials, which cuno would show in its output and record in Cuno.lock``
-  - For `git`, `help: let git supply them with a credential helper, or use an ssh:// URL and a key`; for `url`, `help: download the archive and name it with file://, or use a git dependency`.
-  - Rationale: a source is shown by `cuno tree`, by the `Compiling` line and by the error of a failed fetch, and is recorded in the committed `Cuno.lock`. A secret would stay in CI logs and in the repository.
-  - A URL's query (after `?`) is not checked, and is shown and recorded as written. A query is not necessarily a secret (it can name a version or a format), and refusing or masking it would break correct URLs. A signed URL with an expiry cannot be fetched again later, so it does not suit a dependency.
-- A fetched package's `Cuno.toml` cannot name a `file://` `url`, and its `git` must be in a remote form (`https://`, `ssh://`, `<user>@<host>:<path>`). Anything else (`file://`, `C:/repo`, `\\server\share`, `repo` and the like, which git reads as a path on this machine, and `http://` and `git://`, which do not verify the other end) is an error (exit code 3). Loosening this later keeps compatibility; tightening it would not.
-  ``error: `dependencies.<dependency>` in <file> is <source>, which a fetched package may not name``
-  - Rationale: the dependencies of a fetched package are written by somebody else. Pointed at a shared folder, Windows would connect to it with the user's credentials. Only the root and its own path dependencies may name a source at hand or on a share.
-- A value of `git`, `tag`, `rev`, `branch` or `url` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
-  - Rationale: the dependencies of a fetched package are written by somebody else. No value git would read as an option, or as a reference pattern or mapping, is passed to it.
-- `version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3). A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
-- The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
-  - Rationale: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
-- Keys not available yet, such as `link` and `default-features`, are an error (exit code 3). `features` and `system` may be written only on a dependency from the recipe index ("features (conditional features)" and "System libraries (Vulkan SDK, etc.)" below). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
-  - Rationale: using a shared package as static would need its package body compiled again with `<NAME>_API` empty, making a library with another name (on MSVC-style toolchains, a static library and an import library have the same file name). Stage 1 keeps to one form.
-- A dependency package must have a `[lib]`. If it does not, it is an error (exit code 3). A dependency's executables and tests are not built.
-- A relative path in `path` is resolved from the directory of the `Cuno.toml` it is written in. A `path` inside a Git or URL dependency can be used only when it points inside that fetched source; pointing outside it is an error (exit code 3).
-- `version` is checked for `path` dependencies too.
-- How a dependency's `Cuno.toml` is read:
-  - Errors are displayed and stop the command (as for the root). Warnings (unknown keys and so on) are not displayed, because the user cannot fix that file.
-  - The dependency's `Cuno.lock` is not used. The only record of the whole graph is the root's `Cuno.lock`.
-  - `[[bin]]` and `[test]` are not used (neither executables nor tests are built).
-  - `[toolchain.version]` is checked against the compiler the root selected; if it is not satisfied, it is an error (exit code 3). It is not used to select the compiler (the root selects it).
-    ``error: `<dependency>` needs <compiler> <condition> ([toolchain.version] in <dependency's Cuno.toml>), but <compiler> <version> is selected``
+The source is exactly one of `git`, `url` and `path`. Two or more, or none, is an error (exit code 3).
+
+`git` can take one of `tag`, `rev` (a commit) and `branch`. Two or more is an error. With none, the remote's default branch is used.
+
+`url` takes only values that start with `https://` or `file://`. Anything else (`http://` and so on) is an error (exit code 3).
+
+```text
+error: `dependencies.<dependency>.url` in <file> is "<URL>", which is not an https:// or file:// URL
+```
+
+- Reason: the contents of an `http://` download can be swapped on the way. `file://` is for archives at hand or distributed within an organization, and is accepted as it is for Git dependencies.
+- When an `https://` download redirects, it may redirect only to `https://` (never to `file://`).
+
+A value of `git` or `url` cannot hold credentials. The value is split into the following three parts, and one with an `@` in the third (`https://user:token@host/...`, `https://token@host/...`) is an error (exit code 3).
+
+1. The scheme (such as `https:`: a letter, then letters, digits, `+`, `-` or `.`, ending in `:`; it may be absent)
+2. The `/` and `\` that follow (any number of them; git and curl send `https:///user:token@host` as credentials too)
+3. What comes after, up to the first `/`, `?` or `#`
+
+But where ssh takes a user name (a scheme containing `ssh`, such as `ssh://` and `git+ssh://`, or the `<user>@<host>:<path>` form with no scheme), a user name alone may be written (with no `:`, `%3A` or `@`: `ssh://git@host/...`, `git@host:repo.git`), since it has no place for a password.
+
+The error does not show the value. A repository holding credentials written where `cuno add` takes the name is not shown either. This check comes before the other checks on a value (their errors show it).
+
+```text
+error: `dependencies.<dependency>.<key>` in <file> holds credentials, which cuno would show in its output and record in Cuno.lock
+```
+
+- For `git`, `help: let git supply them with a credential helper, or use an ssh:// URL and a key`; for `url`, `help: download the archive and name it with file://, or use a git dependency`.
+- Reason: a source is shown by `cuno tree`, by the `Compiling` line and by the error of a failed fetch, and is recorded in the committed `Cuno.lock`. A secret would stay in CI logs and in the repository.
+- A URL's query (after `?`) is not checked, and is shown and recorded as written.
+  - Reason: a query is not necessarily a secret (it can name a version or a format), and refusing or masking it would break correct URLs. A signed URL with an expiry cannot be fetched again later, so it does not suit a dependency.
+
+A fetched package's `Cuno.toml` cannot name a `file://` `url`, and its `git` must be in a remote form (`https://`, `ssh://`, `<user>@<host>:<path>`). Anything else (`file://`, `C:/repo`, `\\server\share`, `repo` and the like, which git reads as a path on this machine, and `http://` and `git://`, which do not verify the other end) is an error (exit code 3). Loosening this later keeps compatibility; tightening it would not.
+
+```text
+error: `dependencies.<dependency>` in <file> is <source>, which a fetched package may not name
+```
+
+- Reason: the dependencies of a fetched package are written by somebody else. Pointed at a shared folder, Windows would connect to it with the user's credentials. Only the root and its own path dependencies may name a source at hand or on a share.
+
+A value of `git`, `tag`, `rev`, `branch` or `url` that is empty or starts with `-`, and a `tag`, `rev` or `branch` containing whitespace, `:`, `*`, `?`, `[`, `\`, `^`, `~` or `..`, is an error (exit code 3).
+
+- Reason: the dependencies of a fetched package are written by somebody else. No value git would read as an option, or as a reference pattern or mapping, is passed to it.
+
+`version` is a condition the fetched package's `[package] version` must satisfy (syntax as in "Versions" above). If it does not, it is an error (exit code 3).
+
+A dependency with only `version` (no source) is for the stage 2 recipe index, and is an error in stage 1 (not available yet, exit code 3).
+
+The key's name must be the same as the fetched package's `[package] name`. If it differs, it is an error (exit code 3).
+
+- Reason: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
+
+Keys not available yet, such as `link` and `default-features`, are an error (exit code 3). `features` and `system` may be written only on a dependency from the recipe index ("features (conditional features)" and "System libraries (Vulkan SDK, etc.)" below). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
+
+- Reason: using a shared package as static would need its package body compiled again with `<NAME>_API` empty, making a library with another name (on MSVC-style toolchains, a static library and an import library have the same file name). Stage 1 keeps to one form.
+
+A dependency package must have a `[lib]`. If it does not, it is an error (exit code 3). A dependency's executables and tests are not built.
+
+A relative path in `path` is resolved from the directory of the `Cuno.toml` it is written in. A `path` inside a Git or URL dependency can be used only when it points inside that fetched source; pointing outside it is an error (exit code 3).
+
+`version` is checked for `path` dependencies too.
+
+A dependency's `Cuno.toml` is read as follows.
+
+- Errors are displayed and stop the command (as for the root). Warnings (unknown keys and so on) are not displayed, because the user cannot fix that file.
+- The dependency's `Cuno.lock` is not used. The only record of the whole graph is the root's `Cuno.lock`.
+- `[[bin]]` and `[test]` are not used (neither executables nor tests are built).
+- `[toolchain.version]` is checked against the compiler the root selected; if it is not satisfied, it is an error (exit code 3). It is not used to select the compiler (the root selects it).
+
+  ```text
+  error: `<dependency>` needs <compiler> <condition> ([toolchain.version] in <dependency's Cuno.toml>), but <compiler> <version> is selected
+  ```
 
 ### Fetching and the cache
 
-- Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
-  - Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`. The URL hash is the first 16 digits of the SHA-256 of the URL as written.
-  - URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`. The SHA-256 is that of the downloaded archive (not of the extracted contents).
-  - A directory is named by the first digits only, so beside each, `<directory>.id` holds the full value it was made for (the URL, the commit, the SHA-256). It is compared before the directory is used; one that differs (or has no `.id`) is never used and is an error (exit code 3). ``error: the cache holds something other than <value> at <directory>`` (with no `.id`, ``error: the cache holds something with no record of what it is at <directory>``) and `help: remove <directory> and build again`
-    - Rationale: values sharing their first digits can be made. Something else is never silently used as what was recorded.
-  - Rationale (short paths): large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
-- Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
-  ``error: git is needed to fetch `<name>` from <URL>, but it was not found``
-  - git is never allowed to prompt for input (`GIT_TERMINAL_PROMPT=0`). When authentication would need input, the fetch fails instead of waiting.
-  - Environment variables that point git at another repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and so on) are not passed to git.
-    - Rationale: git sets these inside hooks and aliases. When cuno is run from one of them, fetching must not modify the user's own repository.
-  - Each git command is stopped after one hour, and the fetch fails.
-    - Rationale: the first fetch of a large repository takes longer than the limit other tools use (30 seconds). The limit is kept, though, so that cuno does not wait forever on a stalled connection.
-  - The Git operations (fetching, resolving a tag or branch to a commit, checking out) are kept in one place in `cuno-deps`, so that they can later be replaced by a Rust git library (open question).
-- URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). Which of the two it is is decided by the end of the URL's path (the part before `?` or `#`). If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
-  ``error: <URL> is not a .zip or .tar.gz archive`` and `help: cuno reads .zip and .tar.gz archives`
-  - `tar` is passed none of the environment variables that change its behaviour (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behaviour).
-  - If the first bytes of what was fetched are not those of the kind the URL names (`PK` for zip, `1f 8b` for gzip), it is an error (exit code 3). This holds even for something `tar` could read (so that what is accepted does not differ from host to host). ``error: <URL> is not a <kind> archive: what it serves does not start as one``
-  - An archive holding two names that differ only in case is an error (exit code 3), because on Windows one would silently overwrite the other and the program would be a different one. ``error: <URL> holds both <name 1> and <name 2>, which Windows cannot tell apart``
-  - Extracted files get the time of extraction as their modification time, not the time recorded in the archive (GitHub's archives carry the commit's time, and a time in the future would mean rebuilding every time; this is the same as for Git dependencies).
-  - A `sha256` in `Cuno.lock` is 64 hexadecimal digits. Anything else is an error, as an unreadable `Cuno.lock`. Upper case is read as lower case (as is `commit`).
-- Fetched sources are never modified. Checked-out files are the bytes as committed, whatever the user's line-ending setting (`core.autocrlf`) (the repository's `.gitattributes` is still followed).
-  - Rationale: this keeps the same commit from becoming different bytes depending on the machine, or on the settings of whoever created the cache first (which would change the data read with `#embed`).
-- Fetching and extraction happen in a temporary directory in the same place, which is renamed into place once done. Anything left half-done is not used. If two cuno processes fetch the same thing at the same time, the one placed first is used. Only one cuno at a time fetches into one repository (the others wait). A cuno that has stopped does not keep the others waiting.
-- If the cache cannot be written, it is an error (exit code 3). ``error: cannot write <path> in the cuno home: <reason>`` and `help: make the cuno home writable, or set CUNO_HOME to a directory that is`
-- While fetching, `    Fetching <name> (<source>)` is displayed for each dependency.
+Fetched sources are put in `sources/` of the cuno home and shared by every project ([distribution.md](distribution.md#cuno-home-directory)).
+
+- Git: the repository (bare) in `sources/git/db/<URL hash>/`, and the contents of a commit in `sources/git/co/<URL hash>/<first 12 digits of the commit>/`. The URL hash is the first 16 digits of the SHA-256 of the URL as written.
+- URL: the extracted contents in `sources/url/<first 16 digits of the SHA-256>/`. The SHA-256 is that of the downloaded archive (not of the extracted contents).
+
+Reason: the directory names are kept short because large libraries have deep directories, and under a long path extraction fails on Windows' 260-character limit (OpenCV failed in #419).
+
+A directory is named by the first digits only, so beside each, `<directory>.id` holds the full value it was made for (the URL, the commit, the SHA-256). It is compared before the directory is used; one that differs (or has no `.id`) is never used and is an error (exit code 3).
+
+```text
+error: the cache holds something other than <value> at <directory>
+help: remove <directory> and build again
+```
+
+With no `.id`, the `error:` line is ``error: the cache holds something with no record of what it is at <directory>``.
+
+- Reason: values sharing their first digits can be made. Something else is never silently used as what was recorded.
+
+Git sources are fetched with the user's `git` command. Authentication, proxies and certificates follow git's configuration. If `git` is not found, it is an error (exit code 3) telling the user to install git.
+
+```text
+error: git is needed to fetch `<name>` from <URL>, but it was not found
+```
+
+- git is never allowed to prompt for input (`GIT_TERMINAL_PROMPT=0`). When authentication would need input, the fetch fails instead of waiting.
+- Environment variables that point git at another repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and so on) are not passed to git.
+  - Reason: git sets these inside hooks and aliases. When cuno is run from one of them, fetching must not modify the user's own repository.
+- Each git command is stopped after one hour, and the fetch fails.
+  - Reason: the first fetch of a large repository takes longer than the limit other tools use (30 seconds). The limit is kept, though, so that cuno does not wait forever on a stalled connection.
+- The Git operations (fetching, resolving a tag or branch to a commit, checking out) are kept in one place in `cuno-deps`, so that they can later be replaced by a Rust git library (open question).
+
+URL sources are fetched with cuno's `curl` ([distribution.md](distribution.md)) and extracted with Windows' `tar`. `.zip` and `.tar.gz` are handled; anything else is an error (exit code 3). Which of the two it is is decided by the end of the URL's path (the part before `?` or `#`).
+
+```text
+error: <URL> is not a .zip or .tar.gz archive
+help: cuno reads .zip and .tar.gz archives
+```
+
+If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
+
+- `tar` is passed none of the environment variables that change its behavior (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behavior).
+- If the first bytes of what was fetched are not those of the kind the URL names (`PK` for zip, `1f 8b` for gzip), it is an error (exit code 3). This holds even for something `tar` could read (so that what is accepted does not differ from host to host).
+
+  ```text
+  error: <URL> is not a <kind> archive: what it serves does not start as one
+  ```
+
+- An archive holding two names that differ only in case is an error (exit code 3), because on Windows one would silently overwrite the other and the program would be a different one.
+
+  ```text
+  error: <URL> holds both <name 1> and <name 2>, which Windows cannot tell apart
+  ```
+
+- Extracted files get the time of extraction as their modification time, not the time recorded in the archive (GitHub's archives carry the commit's time, and a time in the future would mean rebuilding every time; this is the same as for Git dependencies).
+- A `sha256` in `Cuno.lock` is 64 hexadecimal digits. Anything else is an error, as an unreadable `Cuno.lock`. Upper case is read as lower case (as is `commit`).
+
+Fetched sources are never modified. Checked-out files are the bytes as committed, whatever the user's line-ending setting (`core.autocrlf`) (the repository's `.gitattributes` is still followed).
+
+- Reason: this keeps the same commit from becoming different bytes depending on the machine, or on the settings of whoever created the cache first (which would change the data read with `#embed`).
+
+Fetching and extraction happen in a temporary directory in the same place, which is renamed into place once done. Anything left half-done is not used.
+
+If two cuno processes fetch the same thing at the same time, the one placed first is used. Only one cuno at a time fetches into one repository (the others wait). A cuno that has stopped does not keep the others waiting.
+
+If the cache cannot be written, it is an error (exit code 3).
+
+```text
+error: cannot write <path> in the cuno home: <reason>
+help: make the cuno home writable, or set CUNO_HOME to a directory that is
+```
+
+While fetching, the following line is displayed for each dependency.
+
+```text
+    Fetching <name> (<source>)
+```
 
 ### `Cuno.lock`
 
-- Placed at the package root (next to `Cuno.toml`) and committed to Git. cuno writes it; the user does not.
-- Format:
-  ```toml
-  # This file is generated by cuno. Do not edit it by hand.
-  version = 1
+Placed at the package root (next to `Cuno.toml`) and committed to Git. cuno writes it; the user does not.
 
-  [[package]]
-  name = "app"
-  version = "0.1.0"
-  dependencies = ["fmt", "mylib"]
+The format is as follows.
 
-  [[package]]
-  name = "fmt"
-  version = "1.2.0"
-  git = "https://github.com/example/fmt.git"
-  tag = "v1.2.0"
-  commit = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+```toml
+# This file is generated by cuno. Do not edit it by hand.
+version = 1
 
-  [[package]]
-  name = "mylib"
-  version = "1.0.0"
-  dependencies = ["fmt"]
-  url = "https://example.com/mylib-1.0.zip"
-  sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  ```
-  - Every package, the root included, is listed in name order. `dependencies` holds the names of the dependencies that package uses directly (in name order), and is left out when there are none.
-  - Git: `git`, `tag`, `rev` or `branch` if written, and the resolved `commit`. URL: `url` and the `sha256` of the fetched archive. Path: `path` alone (a path relative to the root, separated by `/`), with no hash or commit recorded (the build follows the path's contents as sources).
-  - A path dependency that points inside a fetched source records that source's `git`, `tag`, `rev`, `branch` and `commit` (for a URL, `url` and `sha256`), and `path`, its path relative to that source. For a URL, `path` is relative to the top of what was extracted, and includes the top-level directory GitHub's archives have.
-    - Rationale: fetched sources are in the cuno home, and a path relative to the root differs from machine to machine. The committed `Cuno.lock` should not differ from person to person.
-  - Not recorded: the compiler, the runtime, the profile, the build settings.
-    - Rationale: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
-- A stage 2 recipe dependency records `version`, the fetched source's `sha256`, and `index`, the index its recipe came from. Its value is `"cuno"`, naming cuno's recipe index, and is the same when a local index set by `[index] path` is used.
-  - Rationale: which index a recipe came from is a machine's setting; recorded, it would rewrite `Cuno.lock` on each machine and fail `--locked`. The source is fixed by `sha256`. The index's version is cuno's and is not recorded ("The index and recipes" below).
-- A dependency on an installed library (`system = true`) records `version`, the version found, and `system = true` ("System libraries (Vulkan SDK, etc.)" below). Features are not recorded ("features (conditional features)" below).
-- A `Cuno.lock` holding a system library is written as `version = 3`, one holding a recipe dependency as `version = 2`, and one holding neither stays `version = 1`.
-  - Rationale: a project that uses no recipe can still be read by an older cuno.
-- Adding a key raises `version`. An unknown key is an error, not discarded.
-  - If `version` is newer than the ones cuno knows, ``error: Cuno.lock was written by a newer cuno (version <version> of the format)`` and `help: update cuno with cuno self update` (exit code 3). The user is not told to delete it.
-  - Rationale: if an older cuno silently dropped new keys and wrote the file again, it would report success with the record lost.
-- A package with no dependencies gets no `Cuno.lock` (if one exists, it is rewritten to hold only the root).
-  - Rationale: existing projects that use no dependencies should not gain a file.
-- An unreadable `Cuno.lock` (not readable as TOML, an unknown `version`, or a `commit` that is not 40 hexadecimal digits) is an error (exit code 3). `help: remove Cuno.lock to have it written again`.
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["fmt", "mylib"]
+
+[[package]]
+name = "fmt"
+version = "1.2.0"
+git = "https://github.com/example/fmt.git"
+tag = "v1.2.0"
+commit = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+[[package]]
+name = "mylib"
+version = "1.0.0"
+dependencies = ["fmt"]
+url = "https://example.com/mylib-1.0.zip"
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+```
+
+- Every package, the root included, is listed in name order. `dependencies` holds the names of the dependencies that package uses directly (in name order), and is left out when there are none.
+- Git: `git`, `tag`, `rev` or `branch` if written, and the resolved `commit`. URL: `url` and the `sha256` of the fetched archive. Path: `path` alone (a path relative to the root, separated by `/`), with no hash or commit recorded (the build follows the path's contents as sources).
+- A path dependency that points inside a fetched source records that source's `git`, `tag`, `rev`, `branch` and `commit` (for a URL, `url` and `sha256`), and `path`, its path relative to that source. For a URL, `path` is relative to the top of what was extracted, and includes the top-level directory GitHub's archives have.
+  - Reason: fetched sources are in the cuno home, and a path relative to the root differs from machine to machine. The committed `Cuno.lock` should not differ from person to person.
+- Not recorded: the compiler, the runtime, the profile, the build settings.
+  - Reason: a lock pins sources. Keeping a separate lock per build configuration makes both merging and updating hard (Conan 1 dropped it for the same reason).
+
+A stage 2 recipe dependency records `version`, the fetched source's `sha256`, and `index`, the index its recipe came from. Its value is `"cuno"`, naming cuno's recipe index, and is the same when a local index set by `[index] path` is used.
+
+- Reason: which index a recipe came from is a machine's setting; recorded, it would rewrite `Cuno.lock` on each machine and fail `--locked`. The source is fixed by `sha256`. The index's version is cuno's and is not recorded ("The index and recipes" below).
+
+A dependency on an installed library (`system = true`) records `version`, the version found, and `system = true` ("System libraries (Vulkan SDK, etc.)" below). Features are not recorded ("features (conditional features)" below).
+
+A `Cuno.lock` holding a system library is written as `version = 3`, one holding a recipe dependency as `version = 2`, and one holding neither stays `version = 1`.
+
+- Reason: a project that uses no recipe can still be read by an older cuno.
+
+Adding a key raises `version`. An unknown key is an error, not discarded.
+
+If `version` is newer than the ones cuno knows, it is an error (exit code 3). The user is not told to delete it.
+
+```text
+error: Cuno.lock was written by a newer cuno (version <version> of the format)
+help: update cuno with cuno self update
+```
+
+- Reason: if an older cuno silently dropped new keys and wrote the file again, it would report success with the record lost.
+
+A package with no dependencies gets no `Cuno.lock` (if one exists, it is rewritten to hold only the root).
+
+- Reason: existing projects that use no dependencies should not gain a file.
+
+An unreadable `Cuno.lock` (not readable as TOML, an unknown `version`, or a `commit` that is not 40 hexadecimal digits) is an error (exit code 3). `help: remove Cuno.lock to have it written again`.
 
 ### When sources are fetched and what is used
 
-- The build commands (`build`, `run`, `check`, `test`), `lint`, `fetch` and `tree` decide dependencies as follows.
-  - If a dependency as written in `Cuno.toml` (`git`, `url` and `path`, and `tag`, `rev` and `branch`, compared as the strings written; `version` is not compared, and is checked every time) is the same as recorded in `Cuno.lock`, what is recorded (`commit`, `sha256`) is used. A tag or branch that has moved is not followed.
-  - A dependency with no record, or written differently, is fetched, resolved and written to `Cuno.lock`. A dependency removed from `Cuno.toml` is removed from `Cuno.lock`.
-  - It is also rewritten when the `[package] version` of the root or of a `path` dependency changes.
-  - When it is rewritten, `     Locking <name> v<version>` (for a removed one, `    Removing <name> v<version>`) is displayed for each package that changed, before the build's output (`Compiling`).
-  - All of these are status lines, and are not shown with `-q`.
-- `--locked` (build commands, `lint`, `fetch`, `tree`): if `Cuno.lock` would need rewriting, it is an error (exit code 3). For CI. A dependency with no record is an error before it is fetched.
-  ``error: Cuno.lock needs to be updated (<reason>), but --locked was given`` and `help: run the command without --locked to update it`. `<reason>` names the packages added, changed or removed (`` `fmt` changed `` and so on).
-- `Cuno.lock` is compared by its contents (the packages and their records), not by its text. When the contents are the same, as with different line endings, it is not rewritten, and `--locked` does not fail.
-- `--offline` (the same commands): the network is not used. If something not in the cache is needed, it is an error (exit code 3). A tag or branch with no record is resolved to its value when the repository in the cache was last fetched.
-  ``error: `<name>` (<source>) is not in the cache, and the network may not be used`` and `help: build without --offline to fetch it`
-- Dependencies are resolved and fetched after the command's own arguments are checked. A mistake in the arguments is reported before anything is fetched.
-- `cuno doctor` does not fetch. It uses only what is in the cache and in `Cuno.lock`, and says so if something is missing.
-- A fetch failure (network, an error from `git`) is an error (exit code 3) naming the dependency and its source. `git`'s output is shown as it is, like the output of other tools.
-  ``error: could not fetch `<name>` from <URL>: `<git command>` failed`` (git's output on the lines that follow). If a tag, rev or branch written for the repository does not exist, ``error: <URL> has no tag `<tag>` for `<name>` `` (`rev` and `branch` take the same form, naming their key).
-- A path dependency of a fetched package that points outside the fetched source is an error (exit code 3). ``error: `dependencies.<dependency>` in <file> points at <path>, outside what was fetched from <URL>``
-- Errors in how a dependency is written or in the graph (no source or two or more, a name mismatch, an unsatisfied `version`, no `[lib]`, no `Cuno.toml` in the fetched source, an unsupported archive) all have exit code 3, and name the dependency and the `Cuno.toml` it is written in, with the line. The wording for a `path` dependency is as follows (`<dependency>` is the key in `[dependencies]`, `<file>` the `Cuno.toml` it is written in).
-  - ``error: `dependencies.<dependency>` in <file> points at <path>, which has no Cuno.toml``
-  - ``error: `dependencies.<dependency>` in <file> points at <path>, whose package is `<name>` `` with ``help: name it `<name>` in [dependencies]``
-  - ``error: `dependencies.<dependency>` in <file> points at <path>, which has no [lib]``
-  - ``error: `dependencies.<dependency>` in <file> needs <condition>, but `<dependency>` is <version>``
-- Anything that does not match the record is an error (exit code 3), and `Cuno.lock` is not rewritten.
-  - URL: the SHA-256 of the fetched archive differs from `sha256`. ``error: <url> no longer matches Cuno.lock (sha256 <recorded> expected, <fetched> found)`` and `help: run cuno update <name> if the change is expected`.
-  - Git: the recorded `commit` cannot be fetched (it is gone from the remote). ``error: commit <commit> of <url> is not in the repository any more`` with the same help.
-  - Rationale: silently using something other than what is recorded would report success with code different from the recorded version.
+The build commands (`build`, `run`, `check`, `test`), `lint`, `fetch` and `tree` decide dependencies as follows.
+
+- If a dependency as written in `Cuno.toml` (`git`, `url` and `path`, and `tag`, `rev` and `branch`, compared as the strings written; `version` is not compared, and is checked every time) is the same as recorded in `Cuno.lock`, what is recorded (`commit`, `sha256`) is used. A tag or branch that has moved is not followed.
+- A dependency with no record, or written differently, is fetched, resolved and written to `Cuno.lock`. A dependency removed from `Cuno.toml` is removed from `Cuno.lock`.
+- It is also rewritten when the `[package] version` of the root or of a `path` dependency changes.
+- When it is rewritten, the first line below (for a removed one, the second) is displayed for each package that changed, before the build's output (`Compiling`).
+
+  ```text
+       Locking <name> v<version>
+      Removing <name> v<version>
+  ```
+
+- All of these are status lines, and are not shown with `-q`.
+
+`--locked` (build commands, `lint`, `fetch`, `tree`): if `Cuno.lock` would need rewriting, it is an error (exit code 3). For CI. A dependency with no record is an error before it is fetched.
+
+```text
+error: Cuno.lock needs to be updated (<reason>), but --locked was given
+help: run the command without --locked to update it
+```
+
+`<reason>` names the packages added, changed or removed (`` `fmt` changed `` and so on).
+
+`Cuno.lock` is compared by its contents (the packages and their records), not by its text. When the contents are the same, as with different line endings, it is not rewritten, and `--locked` does not fail.
+
+`--offline` (the same commands): the network is not used. If something not in the cache is needed, it is an error (exit code 3). A tag or branch with no record is resolved to its value when the repository in the cache was last fetched.
+
+```text
+error: `<name>` (<source>) is not in the cache, and the network may not be used
+help: build without --offline to fetch it
+```
+
+Dependencies are resolved and fetched after the command's own arguments are checked. A mistake in the arguments is reported before anything is fetched.
+
+`cuno doctor` does not fetch. It uses only what is in the cache and in `Cuno.lock`, and says so if something is missing.
+
+A fetch failure (network, an error from `git`) is an error (exit code 3) naming the dependency and its source. `git`'s output is shown as it is, like the output of other tools.
+
+```text
+error: could not fetch `<name>` from <URL>: `<git command>` failed
+```
+
+git's output is shown on the lines that follow. If a tag, rev or branch written for the repository does not exist, the error is as follows (`rev` and `branch` take the same form, naming their key).
+
+```text
+error: <URL> has no tag `<tag>` for `<name>`
+```
+
+A path dependency of a fetched package that points outside the fetched source is an error (exit code 3).
+
+```text
+error: `dependencies.<dependency>` in <file> points at <path>, outside what was fetched from <URL>
+```
+
+Errors in how a dependency is written or in the graph (no source or two or more, a name mismatch, an unsatisfied `version`, no `[lib]`, no `Cuno.toml` in the fetched source, an unsupported archive) all have exit code 3, and name the dependency and the `Cuno.toml` it is written in, with the line. The wording for a `path` dependency is as follows (`<dependency>` is the key in `[dependencies]`, `<file>` the `Cuno.toml` it is written in).
+
+```text
+error: `dependencies.<dependency>` in <file> points at <path>, which has no Cuno.toml
+```
+
+```text
+error: `dependencies.<dependency>` in <file> points at <path>, whose package is `<name>`
+help: name it `<name>` in [dependencies]
+```
+
+```text
+error: `dependencies.<dependency>` in <file> points at <path>, which has no [lib]
+```
+
+```text
+error: `dependencies.<dependency>` in <file> needs <condition>, but `<dependency>` is <version>
+```
+
+Anything that does not match the record is an error (exit code 3), and `Cuno.lock` is not rewritten.
+
+- URL: the SHA-256 of the fetched archive differs from `sha256`.
+
+  ```text
+  error: <url> no longer matches Cuno.lock (sha256 <recorded> expected, <fetched> found)
+  help: run cuno update <name> if the change is expected
+  ```
+
+- Git: the recorded `commit` cannot be fetched (it is gone from the remote). The `help:` is the same as for a URL.
+
+  ```text
+  error: commit <commit> of <url> is not in the repository any more
+  ```
+
+Reason: silently using something other than what is recorded would report success with code different from the recorded version.
 
 ### Resolution
 
-- The dependencies of dependencies are also read, each from its own `Cuno.toml`, to build the whole dependency graph.
-- One version per library ("Versions" above): dependencies with the same name in the graph must have the same source (for a URL, the string as written; for a path, what the file system treats as the same place) and the same resolution (`commit`, `sha256`). If they differ, it is an error (exit code 3) showing both, each with the package that requires it. For Git, besides the URL, `tag`, `rev` and `branch` must also be the same as written (writing `tag` in one place and `rev` in another is an error, even if both point at the same commit). This is compared before fetching, and each dependency is fetched once.
-  ``error: two different `fmt` are needed: app needs <source 1>, mylib needs <source 2>``
-  - Rationale: `Cuno.lock` records one way of writing per name. If different ways were allowed, the side that does not match the record would be fetched again every time, and `--locked` would always fail.
-- A dependency with the same name as the root is an error (exit code 3), whatever its source. So is a `path` that points at the root's directory.
-  ``error: `dependencies.<dependency>` in <file> names the package being built``, ``error: `dependencies.<dependency>` in <file> points at <path>, the package being built``
-- Two packages whose names become the same when lowercased with `-` replaced by `_` (`my-lib` and `my_lib`) cannot be in the graph together, also when one is a dependency of the other. It is an error (exit code 3).
-  ``error: `dependencies.<dependency>` in <file> cannot be in one build with `<name>`: their names differ only in case or in `-` and `_` ``
-  - Rationale: their `<NAME>_API`, namespaces and Windows directory names would collide.
-- A cycle is an error (exit code 3) showing the cycle.
+The dependencies of dependencies are also read, each from its own `Cuno.toml`, to build the whole dependency graph.
+
+One version per library ("Versions" above): dependencies with the same name in the graph must have the same source (for a URL, the string as written; for a path, what the file system treats as the same place) and the same resolution (`commit`, `sha256`). If they differ, it is an error (exit code 3) showing both, each with the package that requires it.
+
+```text
+error: two different `fmt` are needed: app needs <source 1>, mylib needs <source 2>
+```
+
+For Git, besides the URL, `tag`, `rev` and `branch` must also be the same as written (writing `tag` in one place and `rev` in another is an error, even if both point at the same commit). This is compared before fetching, and each dependency is fetched once.
+
+- Reason: `Cuno.lock` records one way of writing per name. If different ways were allowed, the side that does not match the record would be fetched again every time, and `--locked` would always fail.
+
+A dependency with the same name as the root is an error (exit code 3), whatever its source.
+
+```text
+error: `dependencies.<dependency>` in <file> names the package being built
+```
+
+A `path` that points at the root's directory is likewise an error (exit code 3).
+
+```text
+error: `dependencies.<dependency>` in <file> points at <path>, the package being built
+```
+
+Two packages whose names become the same when lowercased with `-` replaced by `_` (`my-lib` and `my_lib`) cannot be in the graph together, also when one is a dependency of the other. It is an error (exit code 3).
+
+```text
+error: `dependencies.<dependency>` in <file> cannot be in one build with `<name>`: their names differ only in case or in `-` and `_`
+```
+
+- Reason: their `<NAME>_API`, namespaces and Windows directory names would collide.
+
+A cycle is an error (exit code 3) showing the cycle.
 
 ### Building together with dependencies
 
-- Dependency packages are built in the same build as the root, inside the root's output directory (objects in `obj/<dependency name>/`, libraries as in [project-layout.md](project-layout.md#libraries)), dependencies of dependencies first.
-- Settings used to compile a dependency:
-  - From the dependency's own `Cuno.toml`: `c-std` and `cxx-std` of `[package]`; `defines`, `include-dirs`, `warnings`, `warnings-as-errors`, `flags`, `links`, `lib-dirs` and `link-flags` of `[build]`, `[platform.<OS>.build]` (the OS being the root's target) and `[build.<compiler>]` (the compiler the root selected); `[lib]`.
-  - From the root: the compiler, the profile (`opt-level`, `debug-info`, `debug-assertions`, `lto`), `runtime`, `exceptions` and `rtti`.
-    - Rationale: these decide binary compatibility. If they differed between dependencies, the result would either fail to link or silently misbehave (#419).
-  - The root's `defines`, `include-dirs`, `flags` and so on are not passed to dependencies.
-  - If a dependency sets `runtime`, `exceptions` or `rtti`, in any of the layers used, to a value different from the root's, a warning says it was ignored. What is compared is, for the dependency and for the root each, the value decided by the layers outside the profile (`[build]`, and `[platform.<OS>.build]` for the root's target), or the default where the root does not set one. A value the root changes in `[profile.<name>.build]` is not compared against. ``warning: <dependency> sets `<key> = <dependency's value>`, which the build of <root> overrides with <root's value>``
-  - A dependency's `[profile.*]` (including `[profile.<name>.build]`) is not used; if it has one, ``warning: <dependency> has [profile.<name>], which a dependency's build does not use`` is shown.
-- Compiling a dependent:
-  - The public header directories of its dependencies (dependencies of dependencies included) are added to the include path, after `src/` and its own public headers, and before the bundled headers. A dependency's `src/` is not added.
-    - The public header directories of a library from the recipe index (built from its recipe or installed) are added as system headers ([build.md](build.md#settings-and-flags)). The user's warning settings, `warnings-as-errors` and clang-tidy's findings do not reach the headers in them. A cuno-format dependency (`path`, `git`, `url`) stays on the ordinary include path.
-    - Rationale: they are the headers of an author not writing for cuno, and the user cannot fix them. This matches how the Windows SDK's and the standard library's headers are treated as system headers.
-    - In a package whose `exceptions` or `rtti` is `false`, however, they are added to the ordinary include path.
-      - Rationale: inside system headers, MSVC, clang and clang-cl do not stop code using exceptions or RTTI (clang by its own rule, which no flag restores). The build would pass and the program fail when run, breaking the guarantee that `exceptions = false` and `rtti = false` stop the build ([build.md](build.md#settings-and-flags)).
-    - Warnings from a macro of those headers expanded in the user's code, and those a header's own `#pragma` asks for, are treated differently by each compiler.
-  - `<NAME>_API` is defined for each dependency (dependencies of dependencies included): `__declspec(dllimport)` for a shared dependency, empty for a static or header-only one. It is not defined for a library from the recipe index.
-    - Rationale: its headers do not use cuno's `<NAME>_API` convention, and defining it would clash with the same name in the user's program.
-- Linking a dependent:
-  - A static dependency's library file, and a shared dependency's import library, are passed by path (not through `links`). The dependent comes first and the dependencies it uses after it (GCC's `ld` looks for unresolved symbols in what comes later).
-  - A dependency's `links` and `lib-dirs` are passed too (the system libraries a static library uses).
-  - When a static dependency that holds C++ objects (dependencies of dependencies included) is linked, the link includes the C++ runtime, even for a C-only package. On GCC the driver becomes `g++`, and the `runtime` row is the C++ one too ([build.md](build.md#linking)). On the other compilers, the objects themselves name the runtime they need. A shared dependency's DLL already took in the C++ runtime in its own link.
-  - When the same static dependency is used both by a shared dependency and by what depends on that shared dependency, the library is taken into both the DLL and the executable, and its state, such as global variables, exists twice. To have one, make that library shared.
-  - These files are made by steps of the same build, so when they change the dependent is linked again (not through a path that goes untracked, as in #430).
-- When compiling or linking a dependency fails, the error names the dependency, as in ``could not compile `<dependency>` ``.
-- A shared dependency's DLL is placed in the same profile directory of the output directory as the root's, so it sits next to the executable. When `cuno test` runs a test executable, on Windows it adds this directory to the front of `PATH` (test executables are in another directory). On Linux it adds nothing: the `.so` is in the same directory, and test executables look there through their rpath ([build.md](build.md#linking)).
-- `compile_commands.json`, `cuno lint` and `cuno doctor` use the same dependency include paths and definitions as the build. Dependency sources are not acted on by `cuno fmt` / `cuno lint` (they are not the package's code).
+Dependency packages are built in the same build as the root, inside the root's output directory (objects in `obj/<dependency name>/`, libraries as in [project-layout.md](project-layout.md#libraries)), dependencies of dependencies first.
+
+The following settings are used to compile a dependency.
+
+- From the dependency's own `Cuno.toml`: `c-std` and `cxx-std` of `[package]`; `defines`, `include-dirs`, `warnings`, `warnings-as-errors`, `flags`, `links`, `lib-dirs` and `link-flags` of `[build]`, `[platform.<OS>.build]` (the OS being the root's target) and `[build.<compiler>]` (the compiler the root selected); `[lib]`.
+- From the root: the compiler, the profile (`opt-level`, `debug-info`, `debug-assertions`, `lto`), `runtime`, `exceptions` and `rtti`.
+  - Reason: these decide binary compatibility. If they differed between dependencies, the result would either fail to link or silently misbehave (#419).
+- The root's `defines`, `include-dirs`, `flags` and so on are not passed to dependencies.
+- If a dependency sets `runtime`, `exceptions` or `rtti`, in any of the layers used, to a value different from the root's, a warning says it was ignored. What is compared is, for the dependency and for the root each, the value decided by the layers outside the profile (`[build]`, and `[platform.<OS>.build]` for the root's target), or the default where the root does not set one. A value the root changes in `[profile.<name>.build]` is not compared against.
+
+  ```text
+  warning: <dependency> sets `<key> = <dependency's value>`, which the build of <root> overrides with <root's value>
+  ```
+
+- A dependency's `[profile.*]` (including `[profile.<name>.build]`) is not used; if it has one, the following warning is shown.
+
+  ```text
+  warning: <dependency> has [profile.<name>], which a dependency's build does not use
+  ```
+
+A dependent is compiled as follows.
+
+- The public header directories of its dependencies (dependencies of dependencies included) are added to the include path, after `src/` and its own public headers, and before the bundled headers. A dependency's `src/` is not added.
+  - The public header directories of a library from the recipe index (built from its recipe or installed) are added as system headers ([build.md](build.md#settings-and-flags)). The user's warning settings, `warnings-as-errors` and clang-tidy's findings do not reach the headers in them. A cuno-format dependency (`path`, `git`, `url`) stays on the ordinary include path.
+  - Reason: they are the headers of an author not writing for cuno, and the user cannot fix them. This matches how the Windows SDK's and the standard library's headers are treated as system headers.
+  - In a package whose `exceptions` or `rtti` is `false`, however, they are added to the ordinary include path.
+    - Reason: inside system headers, MSVC, clang and clang-cl do not stop code using exceptions or RTTI (clang by its own rule, which no flag restores). The build would pass and the program fail when run, breaking the guarantee that `exceptions = false` and `rtti = false` stop the build ([build.md](build.md#settings-and-flags)).
+  - Warnings from a macro of those headers expanded in the user's code, and those a header's own `#pragma` asks for, are treated differently by each compiler.
+- `<NAME>_API` is defined for each dependency (dependencies of dependencies included): `__declspec(dllimport)` for a shared dependency, empty for a static or header-only one. It is not defined for a library from the recipe index.
+  - Reason: its headers do not use cuno's `<NAME>_API` convention, and defining it would clash with the same name in the user's program.
+
+A dependent is linked as follows.
+
+- A static dependency's library file, and a shared dependency's import library, are passed by path (not through `links`). The dependent comes first and the dependencies it uses after it (GCC's `ld` looks for unresolved symbols in what comes later).
+- A dependency's `links` and `lib-dirs` are passed too (the system libraries a static library uses).
+- When a static dependency that holds C++ objects (dependencies of dependencies included) is linked, the link includes the C++ runtime, even for a C-only package. On GCC the driver becomes `g++`, and the `runtime` row is the C++ one too ([build.md](build.md#linking)).
+  - On the other compilers, the objects themselves name the runtime they need. A shared dependency's DLL already took in the C++ runtime in its own link.
+- When the same static dependency is used both by a shared dependency and by what depends on that shared dependency, the library is taken into both the DLL and the executable, and its state, such as global variables, exists twice. To have one, make that library shared.
+- These files are made by steps of the same build, so when they change the dependent is linked again (not through a path that goes untracked, as in #430).
+
+When compiling or linking a dependency fails, the error names the dependency, as in ``could not compile `<dependency>` ``.
+
+A shared dependency's DLL is placed in the same profile directory of the output directory as the root's, so it sits next to the executable. When `cuno test` runs a test executable, on Windows it adds this directory to the front of `PATH` (test executables are in another directory). On Linux it adds nothing: the `.so` is in the same directory, and test executables look there through their rpath ([build.md](build.md#linking)).
+
+`compile_commands.json`, `cuno lint` and `cuno doctor` use the same dependency include paths and definitions as the build. Dependency sources are not acted on by `cuno fmt` / `cuno lint` (they are not the package's code).
 
 ## Linking
 
-- The default is **static linking**. It can be changed per dependency with `link`.
-  ```toml
-  [dependencies]
-  ffmpeg = { version = "7.1", link = "dynamic" }   # Linking method (static / dynamic)
+The default is **static linking**. It can be changed per dependency with `link`.
+
+```toml
+[dependencies]
+ffmpeg = { version = "7.1", link = "dynamic" }   # Linking method (static / dynamic)
+```
+
+| Value | Meaning |
+|---|---|
+| `static` | Static linking. Embeds the dependency in the executable. Default |
+| `dynamic` | Dynamic linking. Loads the dependency at run time as a DLL / shared library |
+
+**Licenses**: cuno displays dependency licenses. When distributing with static linking could be a problem, as with LGPL (FFmpeg, etc.), cuno warns.
+
+- A license is an SPDX expression, written as `[package] license` for a cuno-format package and as `license` in a recipe. When none is written, nothing is shown or warned about.
+- It is shown at the end of each line of `cuno tree` ([commands.md](commands.md#cuno-tree)).
+
+The build commands (`build`, `run`, `check`, `test`, `lint`) warn, for each dependency they build, in these cases. The build is not stopped.
+
+- An LGPL dependency (an identifier starting with `LGPL-`) linked statically (a static recipe, or a cuno-format package with `kind = "static"`).
+
+  ```text
+  warning: `<name>` is under <license> and is linked statically; distributing the program carries obligations under that license
+  help: check what <license> asks of a program that links it statically
   ```
-  - `static`: Static linking. Embeds the dependency in the executable. Default.
-  - `dynamic`: Dynamic linking. Loads the dependency at run time as a DLL / shared library.
-- **Licenses**: cuno displays dependency licenses. When distributing with static linking could be a problem, as with LGPL (FFmpeg, etc.), cuno warns.
-  - A license is an SPDX expression, written as `[package] license` for a cuno-format package and as `license` in a recipe. When none is written, nothing is shown or warned about.
-  - It is shown at the end of each line of `cuno tree` ([commands.md](commands.md#cuno-tree)).
-  - The build commands (`build`, `run`, `check`, `test`, `lint`) warn, for each dependency they build, in these cases. The build is not stopped.
-    - An LGPL dependency (an identifier starting with `LGPL-`) linked statically (a static recipe, or a cuno-format package with `kind = "static"`). ``warning: `<name>` is under <license> and is linked statically; distributing the program carries obligations under that license`` and `help: check what <license> asks of a program that links it statically`.
-    - A GPL or AGPL dependency (an identifier starting with `GPL-` or `AGPL-`), however it is linked. ``warning: `<name>` is under <license>, which extends to a program distributed with it`` and `help: check what <license> asks of a program that links it`.
-    - No warning when the expression offers another license through `OR` (when one of its choices meets neither case). When every choice meets one, an `OR` warns too (`LGPL-2.1-only OR GPL-3.0-only` linked statically, say): the GPL warning only when every choice is GPL, the LGPL one otherwise. An identifier with an exception through `WITH` (`GPL-2.0-or-later WITH GCC-exception-3.1` and the like), and a deprecated SPDX identifier naming its exception (`GPL-2.0-with-autoconf-exception`, `GPL-2.0-with-bison-exception`, `GPL-2.0-with-classpath-exception`, `GPL-2.0-with-font-exception`, `GPL-2.0-with-GCC-exception`, `GPL-3.0-with-autoconf-exception`, `GPL-3.0-with-GCC-exception`), meets neither. Identifiers and operators are compared without regard to case.
-    - What cannot be read as an SPDX expression (a character no identifier may hold, unbalanced parentheses, nesting deeper than 64) is warned about as such. ``warning: cannot read the license of `<name>` (<license>) as an SPDX expression`` and `help: check what it asks of a program yourself`.
-      - Rationale: a GPL miswritten is not passed over in silence.
-    - Rationale: an LGPL library linked statically has to be distributed so that the user can replace it, and the GPL extends to the whole program. Either way the build succeeds, and the problem first shows when the program is distributed. Warning about dependencies with no license written would warn about every package of one's own.
+
+- A GPL or AGPL dependency (an identifier starting with `GPL-` or `AGPL-`), however it is linked.
+
+  ```text
+  warning: `<name>` is under <license>, which extends to a program distributed with it
+  help: check what <license> asks of a program that links it
+  ```
+
+- No warning when the expression offers another license through `OR` (when one of its choices meets neither case above). When every choice meets one, an `OR` warns too (`LGPL-2.1-only OR GPL-3.0-only` linked statically, say): the GPL warning only when every choice is GPL, the LGPL one otherwise.
+- An identifier with an exception through `WITH` (`GPL-2.0-or-later WITH GCC-exception-3.1` and the like), and a deprecated SPDX identifier naming its exception (`GPL-2.0-with-autoconf-exception`, `GPL-2.0-with-bison-exception`, `GPL-2.0-with-classpath-exception`, `GPL-2.0-with-font-exception`, `GPL-2.0-with-GCC-exception`, `GPL-3.0-with-autoconf-exception`, `GPL-3.0-with-GCC-exception`), meets neither.
+- Identifiers and operators are compared without regard to case.
+- What cannot be read as an SPDX expression (a character no identifier may hold, unbalanced parentheses, nesting deeper than 64) is warned about as such.
+
+  ```text
+  warning: cannot read the license of `<name>` (<license>) as an SPDX expression
+  help: check what it asks of a program yourself
+  ```
+
+  - Reason: a GPL miswritten is not passed over in silence.
+
+Reason: an LGPL library linked statically has to be distributed so that the user can replace it, and the GPL extends to the whole program. Either way the build succeeds, and the problem first shows when the program is distributed. Warning about dependencies with no license written would warn about every package of one's own.
 
 ## Stage 2: using existing libraries through recipes
 
 ### Writing dependencies
 
-- `Cuno.toml` holds only the name and the version requirement (and features). The source's URL and how to build it are not written there.
-  ```toml
-  [dependencies]
-  sdl3 = "3.4"
-  ```
-- The source and how to build it come from the index's recipe, and the version chosen and the source's checksum are recorded in `Cuno.lock` (the same experience as Cargo's dependencies from crates.io).
+`Cuno.toml` holds only the name and the version requirement (and features). The source's URL and how to build it are not written there.
+
+```toml
+[dependencies]
+sdl3 = "3.4"
+```
+
+The source and how to build it come from the index's recipe, and the version chosen and the source's checksum are recorded in `Cuno.lock` (the same experience as Cargo's dependencies from crates.io).
 
 ### The index and recipes
 
-- For now the index lives in cuno's own repository under `crates/cuno-deps/index/` (inside the crate that embeds it, since every crate is published to crates.io), and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded. cuno bundles the index in its executable (embedded when cuno is built) and fetches nothing. The index's version is cuno's, and is not written to `Cuno.lock`. New libraries and versions arrive with a cuno update.
-  - Rationale: resolving needs no network, and the content passes the same release verification as cuno itself. The source is fixed by `sha256`, and when how a recipe builds changes with cuno's version, the build's key ("Building" below) changes, so an old build is not reused.
-  - `[index] path` makes cuno read a local directory in place of the bundled index.
-- One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
-- The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
-- `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
-- The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
-  ``error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all`` and `help: change one of these requirements`
-- A recipe may write its library's license as an SPDX expression in `license` ("Linking" above).
-- A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
-  - On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`.
-    - Rationale: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, it shows up as a readable error on the user's machine.
-  - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
-- A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
-  - Rationale: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
-- Errors (all exit code 3):
-  - No recipe: ``error: the recipe index has no recipe for `<name>` ``
-  - No version meeting the requirement: ``error: the recipe index has no version of `<name>` matching <condition>``
-  - The source's SHA-256 differs: ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256``
-- Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
+For now the index lives in cuno's own repository under `crates/cuno-deps/index/` (inside the crate that embeds it, since every crate is published to crates.io), and is split into a Git repository of its own once there are more users. Users do not touch it. `Cuno.lock` does not record where the index is, so splitting it does not change what is recorded.
+
+cuno bundles the index in its executable (embedded when cuno is built) and fetches nothing. The index's version is cuno's, and is not written to `Cuno.lock`. New libraries and versions arrive with a cuno update.
+
+- Reason: resolving needs no network, and the content passes the same release verification as cuno itself. The source is fixed by `sha256`, and when how a recipe builds changes with cuno's version, the build's key ("Building" below) changes, so an old build is not reused.
+- `[index] path` makes cuno read a local directory in place of the bundled index.
+
+One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
+
+The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
+
+`[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
+
+The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
+
+```text
+error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all
+help: change one of these requirements
+```
+
+A recipe may write its library's license as an SPDX expression in `license` ("Linking" above).
+
+A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
+
+- On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`.
+  - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, it shows up as a readable error on the user's machine.
+- Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
+
+A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
+
+- Reason: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
+
+The errors are as follows (all exit code 3).
+
+| Case | Message |
+|---|---|
+| No recipe | ``error: the recipe index has no recipe for `<name>` `` |
+| No version meeting the requirement | ``error: the recipe index has no version of `<name>` matching <condition>`` |
+| The source's SHA-256 differs | ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256`` |
+
+Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
 
 ### Building
 
-- The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used.
-  - Only the commands that build (`build`, `check`, `run`, `test`, `lint`) and `cuno fetch` fetch them. A command that only reads the graph, such as `cuno tree`, does not.
-  - Rationale: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
-- The library is built with the same compiler (kind and version) and the same runtime (`/MD`, `/MT` and so on) as the package. clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`). With GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do.
-  - Rationale: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
-- CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
-  - Those starting with `CMAKE_`, those ending in `_ROOT` or `_DIR` (`<package>_ROOT` and `<package>_DIR`, which `find_package` searches), and those starting with `PKG_CONFIG`.
-  - Those starting with `ASM` (the assembler and its flags, including those of each dialect, such as `ASM_MASM`, `ASM_MASMFLAGS` and `ASM_NASM`).
-  - Compilers and flags: `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `RC`, `RCFLAGS`, and for other languages `OBJC`, `OBJCFLAGS`, `OBJCXX`, `OBJCXXFLAGS`, `CUDACXX`, `CUDAFLAGS`, `CUDAHOSTCXX`, `CUDAARCHS`, `HIPCXX`, `HIPFLAGS`, `HIPHOSTCXX`, `HIPARCHS`, `ISPC`, `ISPCFLAGS`, `SYCLCXX`, `SYCLFLAGS`, `ACPP_TARGETS`, `HIPSYCL_TARGETS`, `SWIFTC`, `CSFLAGS`, `FC` and `FFLAGS`. `ML`, the options ml64 reads itself.
-  - `DESTDIR`, `VERBOSE` and `MAKEFLAGS`.
-  - CMake's package registries (the user's and the system's) are not used either (`CMAKE_FIND_USE_PACKAGE_REGISTRY` and `CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY` set to `OFF`).
-  - Rationale: a library built against what is on the machine, or with its flags, rather than what the recipe means would go unnoticed. `PATH` is given (CMake finds the resource compiler and other tools on `PATH`), so `find_package` finding a library near a directory on `PATH` is not prevented.
-- When the configure runs again because something changed, it starts with the previous build and install emptied.
-  - Rationale: a header or DLL an earlier version or compiler left would let a build succeed against a header the current version does not have.
-- `cuno check` and `cuno lint` build a recipe dependency too (its headers are made by its install).
-- The configuration is always optimized with debug information (CMake's `RelWithDebInfo`), whatever the profile.
-  - Rationale: one build serves both `dev` and `release`, and the debugger can follow into the library. The cost is that the library's own asserts do not fire even in `dev`.
-- The header directories, the libraries to link and the DLLs the recipe names are used as the dependency. A DLL is placed as a cuno-format shared dependency's is ("Building together with dependencies" above).
-- Output is as for a cuno-format dependency, with the source shown as `index` (`Compiling <name> v<version> (index)`, and the same in `cuno tree`). The first fetch of CMake prints a `Fetching CMake <version>` line.
-- If CMake's configure, build or install fails, its output is shown, followed by ``error: could not compile `<name>` `` as for a failed build (exit code 1). If CMake or Ninja cannot be fetched, it is an error (exit code 3).
-- The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content (`kind`, `links`, that version's `options`), the version, the source's SHA-256, the compiler's kind, location and version and its environment (`INCLUDE`, `LIB`, `LIBPATH` and so on, what the build's records compare), the runtime, the features, and the versions of CMake and Ninja.
-  - Rationale: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
-  - It is kept at `builds/<name>-<version>-<first 16 digits of the key>/` (holding `build/` and `install/`). The whole key is written to the `.id` beside it; if that differs, it is not used and the library is built again (nothing else whose first digits are the same is used).
-  - When the building machine is Windows and the absolute path of the build directory (`builds/<name>-<version>-<first 16 digits of the key>/build`) is longer than 150 characters, it is an error (exit code 3) before anything is compiled. The length is counted in UTF-16 units. ``error: the build of `<name>` would be in <directory>, which is <n> characters, longer than a CMake build can use`` and `help: set CUNO_HOME to a shorter directory`.
-    - Rationale: CMake makes paths under the build directory as deep as the library's sources are laid out, and fails when an object's path is longer than 250 characters (with SDL3 the deepest is 91 characters below the directory). It fails partway, in a form that does not say why, so the build is stopped first, leaving 100 characters for the library. With the default cuno home the directory is about 70 characters. A library that makes deeper paths than that fails with CMake's error.
-  - A project uses a copy of the install in cuno home, in `recipes/<name>/` of its output directory (headers, libraries, DLLs). That directory is emptied before the copy.
-  - When two cunos would build the same one at once, the later waits until the earlier is done, printing `Waiting for <name> v<version>, which another cuno is building` while it waits.
+The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used.
+
+- Only the commands that build (`build`, `check`, `run`, `test`, `lint`) and `cuno fetch` fetch them. A command that only reads the graph, such as `cuno tree`, does not.
+- Reason: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
+
+The library is built with the same compiler (kind and version) and the same runtime (`/MD`, `/MT` and so on) as the package. clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`). With GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do.
+
+- Reason: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
+
+CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
+
+- Those starting with `CMAKE_`, those ending in `_ROOT` or `_DIR` (`<package>_ROOT` and `<package>_DIR`, which `find_package` searches), and those starting with `PKG_CONFIG`.
+- Those starting with `ASM` (the assembler and its flags, including those of each dialect, such as `ASM_MASM`, `ASM_MASMFLAGS` and `ASM_NASM`).
+- Compilers and flags: `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `RC`, `RCFLAGS`, and for other languages `OBJC`, `OBJCFLAGS`, `OBJCXX`, `OBJCXXFLAGS`, `CUDACXX`, `CUDAFLAGS`, `CUDAHOSTCXX`, `CUDAARCHS`, `HIPCXX`, `HIPFLAGS`, `HIPHOSTCXX`, `HIPARCHS`, `ISPC`, `ISPCFLAGS`, `SYCLCXX`, `SYCLFLAGS`, `ACPP_TARGETS`, `HIPSYCL_TARGETS`, `SWIFTC`, `CSFLAGS`, `FC` and `FFLAGS`. `ML`, the options ml64 reads itself.
+- `DESTDIR`, `VERBOSE` and `MAKEFLAGS`.
+- CMake's package registries (the user's and the system's) are not used either (`CMAKE_FIND_USE_PACKAGE_REGISTRY` and `CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY` set to `OFF`).
+
+Reason: a library built against what is on the machine, or with its flags, rather than what the recipe means would go unnoticed. `PATH` is given (CMake finds the resource compiler and other tools on `PATH`), so `find_package` finding a library near a directory on `PATH` is not prevented.
+
+When the configure runs again because something changed, it starts with the previous build and install emptied.
+
+- Reason: a header or DLL an earlier version or compiler left would let a build succeed against a header the current version does not have.
+
+`cuno check` and `cuno lint` build a recipe dependency too (its headers are made by its install).
+
+The configuration is always optimized with debug information (CMake's `RelWithDebInfo`), whatever the profile.
+
+- Reason: one build serves both `dev` and `release`, and the debugger can follow into the library. The cost is that the library's own asserts do not fire even in `dev`.
+
+The header directories, the libraries to link and the DLLs the recipe names are used as the dependency. A DLL is placed as a cuno-format shared dependency's is ("Building together with dependencies" above).
+
+Output is as for a cuno-format dependency, with the source shown as `index` (`Compiling <name> v<version> (index)`, and the same in `cuno tree`). The first fetch of CMake prints a `Fetching CMake <version>` line.
+
+If CMake's configure, build or install fails, its output is shown, and it is the same error as a failed build (exit code 1).
+
+```text
+error: could not compile `<name>`
+```
+
+If CMake or Ninja cannot be fetched, it is an error (exit code 3).
+
+The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content (`kind`, `links`, that version's `options`), the version, the source's SHA-256, the compiler's kind, location and version and its environment (`INCLUDE`, `LIB`, `LIBPATH` and so on, what the build's records compare), the runtime, the features, and the versions of CMake and Ninja.
+
+- Reason: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
+- It is kept at `builds/<name>-<version>-<first 16 digits of the key>/` (holding `build/` and `install/`). The whole key is written to the `.id` beside it; if that differs, it is not used and the library is built again (nothing else whose first digits are the same is used).
+- When the host is Windows and the absolute path of the build directory (`builds/<name>-<version>-<first 16 digits of the key>/build`) is longer than 150 characters, it is an error (exit code 3) before anything is compiled. The length is counted in UTF-16 units.
+
+  ```text
+  error: the build of `<name>` would be in <directory>, which is <n> characters, longer than a CMake build can use
+  help: set CUNO_HOME to a shorter directory
+  ```
+
+  - Reason: CMake makes paths under the build directory as deep as the library's sources are laid out, and fails when an object's path is longer than 250 characters (with SDL3 the deepest is 91 characters below the directory). It fails partway, in a form that does not say why, so the build is stopped first, leaving 100 characters for the library. With the default cuno home the directory is about 70 characters. A library that makes deeper paths than that fails with CMake's error.
+- A project uses a copy of the install in cuno home, in `recipes/<name>/` of its output directory (headers, libraries, DLLs). That directory is emptied before the copy.
+- When two cunos would build the same one at once, the later waits until the earlier is done. While it waits, it prints the following line.
+
+  ```text
+  Waiting for <name> v<version>, which another cuno is building
+  ```
 
 ## features (conditional features)
 
-- Same mechanism as Cargo.
-  ```toml
-  [dependencies]
-  sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
-  ```
-- A recipe writes, under `[features.<name>]`, the build settings (CMake settings) that feature adds.
-  ```toml
-  [features.vulkan]
-  SDL_VULKAN = "ON"
-  ```
-  - The settings that may be written are those of `[options]` (none starting with `CMAKE_` or `CUNO_`). The settings of the features turned on are laid over `[options]` and the version's own `options`.
-  - A recipe in which two features write different values for one setting is an error when it is read (exit code 3), since the value with both turned on would not be decided.
-- `features` may be written only on a dependency from the recipe index (one written with `version` alone). On a `path`, `git` or `url` dependency it is an error (exit code 3).
-- Asking for a feature the recipe does not have is an error (exit code 3). ``error: the recipe of `<name>` has no feature `<feature>` `` and `help: its features: <list>` (`help: it has none` for a recipe with no features).
-- When several packages in the graph ask one library for features, all of them (their union) are turned on and the library is built once.
-  - Rationale: a library is built once, at one version ("Versions" above). A feature adds to the library, so a package works with a feature it did not ask for turned on.
-- No feature is on by default (Cargo's `default`). A dependency's `default-features` is an error, as not available yet.
-  - Rationale: the recipe's `[options]` is the base, and features only add to it. Adding defaults later changes no `Cuno.toml` written now.
-- The features turned on are part of the build's key ("Building" above). They are not recorded in `Cuno.lock` (`Cuno.toml` decides them). `cuno tree` shows them, as in `sdl3 v3.4.22 (index) [audio, vulkan]`.
+Same mechanism as Cargo.
+
+```toml
+[dependencies]
+sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
+```
+
+A recipe writes, under `[features.<name>]`, the build settings (CMake settings) that feature adds.
+
+```toml
+[features.vulkan]
+SDL_VULKAN = "ON"
+```
+
+- The settings that may be written are those of `[options]` (none starting with `CMAKE_` or `CUNO_`). The settings of the features turned on are laid over `[options]` and the version's own `options`.
+- A recipe in which two features write different values for one setting is an error when it is read (exit code 3), since the value with both turned on would not be decided.
+
+`features` may be written only on a dependency from the recipe index (one written with `version` alone). On a `path`, `git` or `url` dependency it is an error (exit code 3).
+
+Asking for a feature the recipe does not have is an error (exit code 3).
+
+```text
+error: the recipe of `<name>` has no feature `<feature>`
+help: its features: <list>
+```
+
+For a recipe with no features, the `help:` line is `help: it has none`.
+
+When several packages in the graph ask one library for features, all of them (their union) are turned on and the library is built once.
+
+- Reason: a library is built once, at one version ("Versions" above). A feature adds to the library, so a package works with a feature it did not ask for turned on.
+
+No feature is on by default (Cargo's `default`). A dependency's `default-features` is an error, as not available yet.
+
+- Reason: the recipe's `[options]` is the base, and features only add to it. Adding defaults later changes no `Cuno.toml` written now.
+
+The features turned on are part of the build's key ("Building" above). They are not recorded in `Cuno.lock` (`Cuno.toml` decides them). `cuno tree` shows them, as in `sdl3 v3.4.22 (index) [audio, vulkan]`.
 
 ## System libraries (Vulkan SDK, etc.)
 
-- By default, they are built from source via a recipe, for reproducibility.
-- `system` specifies whether to use the installed one.
-  ```toml
-  [dependencies]
-  vulkan = { version = "1.4", system = true }   # Whether to use the installed one (true / false)
+By default, they are built from source via a recipe, for reproducibility.
+
+`system` specifies whether to use the installed one.
+
+```toml
+[dependencies]
+vulkan = { version = "1.4", system = true }   # Whether to use the installed one (true / false)
+```
+
+| Value | Meaning |
+|---|---|
+| `true` | Uses the installed one (detected from environment variables such as `VULKAN_SDK`) |
+| `false` | Builds from source via the recipe. Default |
+
+A recipe writes, under `[system]`, how the installed one is found.
+
+```toml
+[system]
+env = "VULKAN_SDK"     # The environment variable naming where it is installed
+include = "Include"    # The header directory (relative to where it is installed)
+lib = "Lib"            # The library directory (likewise)
+version = "directory"  # How its version is read
+```
+
+Values of `version`:
+
+| Value | Meaning |
+|---|---|
+| `directory` | The first three numbers of the name of the directory it is installed in are its version (`1.4.341` for `C:\VulkanSDK\1.4.341.1`) |
+
+The libraries linked are `links` (as for a source build). No DLL is copied (the one the driver or the OS placed is loaded).
+
+When it is used with `system = true`:
+
+- If the environment variable is not set, or the directory it names does not exist, it is an error (exit code 3).
+
+  ```text
+  error: `<name>` is to be the installed one, but <variable> is not set
+  help: install <name>, or set <variable> to where it is
   ```
-  - `true`: Uses the installed one (detected from environment variables such as `VULKAN_SDK`).
-  - `false`: Builds from source via the recipe. Default.
-- A recipe writes, under `[system]`, how the installed one is found.
-  ```toml
-  [system]
-  env = "VULKAN_SDK"     # The environment variable naming where it is installed
-  include = "Include"    # The header directory (relative to where it is installed)
-  lib = "Lib"            # The library directory (likewise)
-  version = "directory"  # How its version is read
+
+  When the directory does not exist, the `error:` line is ``..., but <variable> names <path>, which does not exist``.
+
+- If the version cannot be read, or does not meet the `version` requirement, it is an error (exit code 3).
+
+  ```text
+  error: the installed `<name>` at <path> is <version>, which does not meet <condition>
   ```
-  - Values of `version`:
-    - `directory`: the first three numbers of the name of the directory it is installed in are its version (`1.4.341` for `C:\VulkanSDK\1.4.341.1`).
-  - The libraries linked are `links` (as for a source build). No DLL is copied (the one the driver or the OS placed is loaded).
-- When it is used with `system = true`:
-  - If the environment variable is not set, or the directory it names does not exist, it is an error (exit code 3). ``error: `<name>` is to be the installed one, but <variable> is not set`` (when the directory does not exist, ``..., but <variable> names <path>, which does not exist``) and `help: install <name>, or set <variable> to where it is`.
-  - If the version cannot be read, or does not meet the `version` requirement, it is an error (exit code 3). ``error: the installed `<name>` at <path> is <version>, which does not meet <condition>`` (when it cannot be read, ``error: cannot read the version of the installed `<name>` from <path>``).
-  - `Cuno.lock` records that the installed one is used, and the version found. When the version changes, so does `Cuno.lock` (an error with `--locked`).
-  - Where it is installed appears on the compile and link command lines, and the build records compare its headers and libraries, so switching to another installation builds again.
-    - Rationale: if where it is installed were not part of deciding the build, switching SDKs would keep the previous build and report success.
-  - `cuno tree` shows `vulkan v1.4.341 (system)`.
-- `system = true` on a recipe without `[system]` is an error (exit code 3). ``error: the recipe of `<name>` does not say how to find an installed one`` and `help: remove system = true to build it from source`.
-- A recipe without `[[version]]` (one that cannot be built from source, as Vulkan cannot) can be used only with `system = true`. Without it, it is an error (exit code 3). ``error: `<name>` cannot be built from source`` and `help: write <name> = { version = "<condition>", system = true }`.
-  - Rationale: so that reading `Cuno.toml` shows it relies on what is installed on the machine.
-  - For such a recipe, `cuno add <name>` writes `<name> = { version = "<version>", system = true }` with the installed version. If it is not installed, the error is the one for `system = true` above.
-- A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used. `links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. How the version is read on Linux will be decided in the design of Linux support (#614).
-- `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
-- When the variable's value is a relative path, it is read from the directory cuno was run in.
-- If the installation has no `include` or `lib` directory, it is an error (exit code 3). ``error: the installed `<name>` at <path> has no <directory>`` and `help: set <variable> to where <name> is installed`.
-- The version is read from three or more parts (separated by `.`) of digits only. It cannot be read from `v1.4.341`, `1.4`, `1.2.3-rc1` and the like.
-- `features` may not be written on a `system = true` dependency (an error, exit code 3), since the build settings of an installed library cannot be chosen.
-- When the graph has a dependency using a library as installed and another building it from its recipe, it is an error (exit code 3). ``error: two different `<name>` are needed: <dependency> needs the installed one, <dependency> needs it built from its recipe`` (in the order they were found) and `help: write system = true in both, or in neither`.
-  - Rationale: there is one library ("Versions" above). Quietly making either match would let the result depend on which dependency was found first.
-- The installed library has to meet the `version` requirement of every dependency using it. For one it does not meet, the error is the one above, ``error: the installed `<name>` at <path> is <version>, which does not meet <condition>``, at that dependency.
+
+  When it cannot be read, ``error: cannot read the version of the installed `<name>` from <path>``.
+
+- `Cuno.lock` records that the installed one is used, and the version found. When the version changes, so does `Cuno.lock` (an error with `--locked`).
+- Where it is installed appears on the compile and link command lines, and the build records compare its headers and libraries, so switching to another installation builds again.
+  - Reason: if where it is installed were not part of deciding the build, switching SDKs would keep the previous build and report success.
+- `cuno tree` shows `vulkan v1.4.341 (system)`.
+
+`system = true` on a recipe without `[system]` is an error (exit code 3).
+
+```text
+error: the recipe of `<name>` does not say how to find an installed one
+help: remove system = true to build it from source
+```
+
+A recipe without `[[version]]` (one that cannot be built from source, as Vulkan cannot) can be used only with `system = true`. Without it, it is an error (exit code 3).
+
+```text
+error: `<name>` cannot be built from source
+help: write <name> = { version = "<condition>", system = true }
+```
+
+- Reason: so that reading `Cuno.toml` shows it relies on what is installed on the machine.
+- For such a recipe, `cuno add <name>` writes `<name> = { version = "<version>", system = true }` with the installed version. If it is not installed, the error is the one for `system = true` above.
+
+A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used.
+
+`links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. How the version is read on Linux will be decided in the design of Linux support (#614).
+
+`[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
+
+When the variable's value is a relative path, it is read from the directory cuno was run in.
+
+If the installation has no `include` or `lib` directory, it is an error (exit code 3).
+
+```text
+error: the installed `<name>` at <path> has no <directory>
+help: set <variable> to where <name> is installed
+```
+
+The version is read from three or more parts (separated by `.`) of digits only. It cannot be read from `v1.4.341`, `1.4`, `1.2.3-rc1` and the like.
+
+`features` may not be written on a `system = true` dependency (an error, exit code 3), since the build settings of an installed library cannot be chosen.
+
+When the graph has a dependency using a library as installed and another building it from its recipe, it is an error (exit code 3). They are named in the order they were found.
+
+```text
+error: two different `<name>` are needed: <dependency> needs the installed one, <dependency> needs it built from its recipe
+help: write system = true in both, or in neither
+```
+
+- Reason: there is one library ("Versions" above). Quietly making either match would let the result depend on which dependency was found first.
+
+The installed library has to meet the `version` requirement of every dependency using it. For one it does not meet, the error is the one above, ``error: the installed `<name>` at <path> is <version>, which does not meet <condition>``, at that dependency.
 
 ## vendor (dependencies kept in the repository)
 
-- `cuno vendor` copies the sources of the dependencies that are fetched into the project's `vendor/`, and writes `[vendor] dir = "vendor"` in the project's `.cuno/config.toml` ([commands.md](commands.md#cuno-vendor)). With `vendor/`, `.cuno/config.toml` and `Cuno.lock` committed, another machine builds without fetching any dependency.
-  - When Git ignores `.cuno/config.toml` (the `.gitignore` of `cuno new` ignores `.cuno/`), it warns. ``warning: .cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/`` and `help: commit it with git add -f .cuno/config.toml`. Without Git, this is not checked.
-- What is copied: the cuno-format packages from `git` and `url`, and the sources of the libraries built from recipes, each to `vendor/<name>-<version>/`. `path` dependencies and installed libraries (`system = true`) are not copied. CMake and Ninja are not copied (they are in each machine's cuno home; `cuno fetch` fetches them).
-  - Rationale: the repository stays small and independent of the OS; the tools need fetching once per machine.
-  - A source's `.git`, `.gitignore` and `.gitattributes` are not copied. `vendor/.gitattributes` gets `* -text`, so that Git converts no line endings.
-    - Rationale: the copied source's Git settings would take effect in the user's repository, leaving files uncommitted or changing line endings so that a copy looks edited. The build does not use them.
-  - A source holding a symbolic link or a junction is not copied, and it is an error (exit code 3). ``error: cannot vendor <path>, which is a link``.
-- When `[vendor] dir` is set, the build commands fetch no dependency: the versions `Cuno.lock` records are used from `vendor/<name>-<version>/`. `Cuno.lock` is used as it is (not checked against what `vendor/` holds).
-  - A dependency not there is an error (exit code 3). ``error: `<name>` v<version> is not in vendor/`` and `help: run cuno vendor to copy it` (with no record in `Cuno.lock` as written, ``error: `<name>` is not in vendor/ as Cuno.toml writes it``).
-  - `cuno add`, `cuno remove` and `cuno update` fetch whatever `[vendor]` says, and write `Cuno.toml` and `Cuno.lock`. A build after them is the error above until `cuno vendor` is run again.
-- The sources in `vendor/` may be edited, and the build uses them as edited (the build follows changes). A library from a recipe built from `vendor/` has that place in its build's key (the build in cuno home of the fetched source is not used).
-  - Rationale: changing vendored code is common, and refusing it would force a switch to a `path` dependency.
-- Running `cuno vendor` again copies anew as `Cuno.lock` records, also when the version is the same but the source (a commit, a SHA-256) has changed.
-  - If a copy has been edited, nothing is fetched or overwritten, and it is an error (exit code 3). ``error: vendor/<name>-<version> has changes cuno vendor would overwrite`` and `help: move the changes elsewhere, or remove vendor/<name>-<version>`.
-  - A directory in `vendor/` that cuno vendor did not make (one without the record) is left alone, with an error (exit code 3). ``error: vendor/<name> was not made by cuno vendor`` and `help: move it out of vendor/`.
-  - A copy is made under a temporary name and only then put in place, and copies no longer used are removed once every copy is made. A failure partway leaves no half-made copy.
-  - Edits are found by comparing with the source and each file's path and SHA-256, recorded in `vendor/<name>-<version>/.cuno-vendor` when it was copied (a file added or removed is an edit too).
-    - Rationale: a dependency no longer used may have no source left on the machine, so it cannot be fetched again to compare with.
+`cuno vendor` copies the sources of the dependencies that are fetched into the project's `vendor/`, and writes `[vendor] dir = "vendor"` in the project's `.cuno/config.toml` ([commands.md](commands.md#cuno-vendor)). With `vendor/`, `.cuno/config.toml` and `Cuno.lock` committed, another machine builds without fetching any dependency.
+
+- When Git ignores `.cuno/config.toml` (the `.gitignore` of `cuno new` ignores `.cuno/`), it warns. Without Git, this is not checked.
+
+  ```text
+  warning: .cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/
+  help: commit it with git add -f .cuno/config.toml
+  ```
+
+What is copied: the cuno-format packages from `git` and `url`, and the sources of the libraries built from recipes, each to `vendor/<name>-<version>/`. `path` dependencies and installed libraries (`system = true`) are not copied. CMake and Ninja are not copied (they are in each machine's cuno home; `cuno fetch` fetches them).
+
+- Reason: the repository stays small and independent of the OS. The tools need fetching once per machine.
+- A source's `.git`, `.gitignore` and `.gitattributes` are not copied. `vendor/.gitattributes` gets `* -text`, so that Git converts no line endings.
+  - Reason: the copied source's Git settings would take effect in the user's repository, leaving files uncommitted or changing line endings so that a copy looks edited. The build does not use them.
+- A source holding a symbolic link or a junction is not copied, and it is an error (exit code 3).
+
+  ```text
+  error: cannot vendor <path>, which is a link
+  ```
+
+When `[vendor] dir` is set, the build commands fetch no dependency: the versions `Cuno.lock` records are used from `vendor/<name>-<version>/`. `Cuno.lock` is used as it is (not checked against what `vendor/` holds).
+
+- A dependency not there is an error (exit code 3). With no record in `Cuno.lock` as written, the `error:` line is ``error: `<name>` is not in vendor/ as Cuno.toml writes it``.
+
+  ```text
+  error: `<name>` v<version> is not in vendor/
+  help: run cuno vendor to copy it
+  ```
+
+- `cuno add`, `cuno remove` and `cuno update` fetch whatever `[vendor]` says, and write `Cuno.toml` and `Cuno.lock`. A build after them is the error above until `cuno vendor` is run again.
+
+The sources in `vendor/` may be edited, and the build uses them as edited (the build follows changes). A library from a recipe built from `vendor/` has that place in its build's key (the build in cuno home of the fetched source is not used).
+
+- Reason: changing vendored code is common, and refusing it would force a switch to a `path` dependency.
+
+Running `cuno vendor` again copies anew as `Cuno.lock` records. It copies anew also when the version is the same but the source (a commit, a SHA-256) has changed.
+
+- If a copy has been edited, nothing is fetched or overwritten, and it is an error (exit code 3).
+
+  ```text
+  error: vendor/<name>-<version> has changes cuno vendor would overwrite
+  help: move the changes elsewhere, or remove vendor/<name>-<version>
+  ```
+
+- A directory in `vendor/` that cuno vendor did not make (one without the record) is left alone, with an error (exit code 3).
+
+  ```text
+  error: vendor/<name> was not made by cuno vendor
+  help: move it out of vendor/
+  ```
+
+- A copy is made under a temporary name and only then put in place, and copies no longer used are removed once every copy is made. A failure partway leaves no half-made copy.
+- Edits are found by comparing with the source and each file's path and SHA-256, recorded in `vendor/<name>-<version>/.cuno-vendor` when it was copied (a file added or removed is an edit too).
+  - Reason: a dependency no longer used may have no source left on the machine, so it cannot be fetched again to compare with.
 
 ## Binary cache
 

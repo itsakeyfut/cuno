@@ -6,9 +6,11 @@ When you move to cuno from CMake, Visual Studio, ctest, clang-format and the lik
 
 The right-hand column of each table is one of the following three kinds.
 
-- **Available now**: gives the cuno command, option or `Cuno.toml` entry as is.
-- **Not yet supported (Mn)**: something cuno does not have yet. Says what to do in the meantime and the milestone in which it is planned ([roadmap](../roadmap.md)).
-- **No equivalent**: a concept cuno does not have. Says what to do in cuno instead.
+| Kind | What it gives |
+|---|---|
+| Available now | The cuno command, option or `Cuno.toml` entry as is. |
+| Not yet supported (Mn) | Something cuno does not have yet. Says what to do in the meantime and the milestone in which it is planned ([roadmap](../roadmap.md)). |
+| No equivalent | A concept cuno does not have. Says what to do in cuno instead. |
 
 cuno's configuration goes into a single `Cuno.toml`. See [manifest.md](../specs/manifest.md) for details of the entries and [commands.md](../specs/commands.md) for details of the commands.
 
@@ -157,7 +159,7 @@ cuno takes Cargo as its model, so many things work the same way.
 | `cargo add` / `cargo remove` | `cuno add --git <URL>` (`--url`, `--path`) / `cuno remove` |
 | `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
 | `build.rs` | Not yet supported (M7, `[[build.rule]]` and Lua build scripts) |
-| `rustup` | Not yet supported (M5, `cuno toolchain list`). Installing compilers comes later. For now, `cuno doctor` shows the compilers it found |
+| `rustup` | Not yet supported (M5, `cuno toolchain list`). Installing compilers is a future consideration. For now, `cuno doctor` shows the compilers it found |
 | `rustup update` (updating the tool itself) | Not yet supported (M5, `cuno self update`) |
 | `cargo install --path .` | Not yet supported (M10, `cuno install`) |
 | Workspaces | Not yet supported (M9) |

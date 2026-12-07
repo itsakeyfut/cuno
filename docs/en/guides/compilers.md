@@ -23,7 +23,7 @@ compiler = "clang-cl"   # msvc / clang / clang-cl / gcc
 
 - `cuno toolchain list` lists the compilers found, and marks the one a build where it is run would select ([commands.md](../specs/commands.md#cuno-toolchain-list)).
 
-  ```
+  ```text
   msvc          19.52.37029  C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\cl.exe  (selected: automatic selection)
   clang         22.1.8       C:\Program Files\LLVM\bin\clang.exe
   clang-cl      22.1.8       C:\Program Files\LLVM\bin\clang-cl.exe
@@ -39,7 +39,9 @@ compiler = "clang-cl"   # msvc / clang / clang-cl / gcc
 
 ### Location (`[toolchain.paths]`)
 
-cuno looks for compilers in fixed locations, so usually you need to write nothing. To use one installed elsewhere, write its location in a per-machine settings file (the project's `.cuno/config.toml` or the user-level `config.toml`) ([manifest.md](../specs/manifest.md#toolchainpaths)). Do not write it in `Cuno.toml`, because locations differ from machine to machine.
+cuno looks for compilers in fixed locations, so usually you need to write nothing. To use one installed elsewhere, write its location in a per-machine settings file (the project's `.cuno/config.toml` or the user-level `config.toml`) ([manifest.md](../specs/manifest.md#toolchainpaths)). Do not write it in `Cuno.toml`.
+
+- Reason: locations differ from machine to machine.
 
 ```toml
 # .cuno/config.toml
@@ -50,8 +52,10 @@ clang-cl = "C:/LLVM/bin/clang-cl.exe"
 gcc = "C:/msys64/ucrt64/bin/gcc.exe"
 ```
 
-- For `msvc`, write the installation directory of Visual Studio (or Build Tools), not cl.exe, because cuno assembles the environment from there.
-- Only what you write is used, even when a newer one exists elsewhere. If what you wrote cannot be used (the file does not exist, the version is too old, clang-cl is written for `clang`, and so on), it is an error that names that setting ([toolchain.md](../specs/toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)).
+- For `msvc`, write the installation directory of Visual Studio (or Build Tools), not cl.exe.
+  - Reason: cuno assembles the environment from there.
+- Only what you write is used, even when a newer one exists elsewhere.
+- If what you wrote cannot be used (the file does not exist, the version is too old, clang-cl is written for `clang`, and so on), it is an error that names that setting ([toolchain.md](../specs/toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)).
 
 ### Version (`[toolchain.version]`)
 
@@ -80,7 +84,22 @@ If the version is too old, it is an error before the build, showing the version 
 
 ## What is the same for every compiler
 
-- **Environment variables that the compiler or linker reads by itself are not used.** `CL` / `_CL_` (cl and clang-cl), `LINK` / `_LINK_` (link.exe and lld-link), `CCC_OVERRIDE_OPTIONS` (clang and clang-cl), `CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH` (Clang and GCC), `LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH` (GCC), and `DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` / `GCC_COMPARE_DEBUG` (GCC) are removed from the environment of builds, the standard library check, `cuno doctor`, and GCC and LLVM detection. Build commands warn about each one that was set. This keeps flags that never appear on a command line from producing a build that differs from `Cuno.toml`. Write flags in `Cuno.toml` ([toolchain.md](../specs/toolchain.md#how-it-is-resolved)).
+**Environment variables that the compiler or linker reads by itself are not used.** The following environment variables are removed from the environment of builds, the standard library check, `cuno doctor`, and GCC and LLVM detection.
+
+| Environment variable | Read by |
+|---|---|
+| `CL` / `_CL_` | cl and clang-cl |
+| `LINK` / `_LINK_` | link.exe and lld-link |
+| `CCC_OVERRIDE_OPTIONS` | clang and clang-cl |
+| `CPATH` / `C_INCLUDE_PATH` / `CPLUS_INCLUDE_PATH` | Clang and GCC |
+| `LIBRARY_PATH` / `GCC_EXEC_PREFIX` / `COMPILER_PATH` | GCC |
+| `DEPENDENCIES_OUTPUT` / `SUNPRO_DEPENDENCIES` / `GCC_COMPARE_DEBUG` | GCC |
+
+Build commands warn about each one that was set.
+
+- Reason: so that flags that never appear on a command line do not produce a build that differs from `Cuno.toml`.
+
+Write flags in `Cuno.toml` ([toolchain.md](../specs/toolchain.md#how-it-is-resolved)).
 
 ## MSVC (cl)
 
@@ -94,9 +113,11 @@ The compiler used on Windows when nothing is selected.
 
 ### How it differs from the other compilers
 
-- **`cuno check` compiles the same way as a build** (it only skips linking). cl's syntax check (`/Zs`) does not produce diagnostics that come from the code generation stage, such as a function that returns no value, so `check` would report success and the build would then fail. This makes `check` slower than with clang and clang-cl, but the objects it produces are used as they are by the build that follows ([build.md](../specs/build.md#always-on-flags)).
+- **`cuno check` compiles the same way as a build** (it only skips linking). This makes `check` slower than with clang and clang-cl, but the objects it produces are used as they are by the build that follows ([build.md](../specs/build.md#always-on-flags)).
+  - Reason: cl's syntax check (`/Zs`) does not produce diagnostics that come from the code generation stage, such as a function that returns no value, so `check` would report success and the build would then fail.
 - **Even with `exceptions = false`, cl cannot detect a `throw` with no `try`.** cuno raises cl's warnings for exceptions being turned off to errors to stop `try` / `catch`, but a `throw` with no `try` is something no flag makes cl detect ([build.md](../specs/build.md#rationale)).
-- **The difference between `warnings = "pedantic"` and `"all"` is small**, because with cl, the standard selection for C++20 and later and for C already includes `/permissive-`.
+- **The difference between `warnings = "pedantic"` and `"all"` is small.**
+  - Reason: with cl, the standard selection for C++20 and later and for C already includes `/permissive-`.
 - **The linker is `link.exe`.** With `debug-info = true`, incremental linking is turned off (`/INCREMENTAL:NO`) so that, as with lld, no `.ilk` is made.
 
 ### What it cannot do
@@ -114,25 +135,31 @@ Clang on Windows builds with the same ABI as MSVC (target `x86_64-pc-windows-msv
 
 ### Installing
 
-- Install the **LLVM release for Windows** with the official installer (https://github.com/llvm/llvm-project/releases ). In the default location (`%ProgramFiles%\LLVM\bin`), it is found without adding it to `PATH`. The Clang bundled with Visual Studio (`VC\Tools\Llvm\x64\bin`) is found too ([toolchain.md](../specs/toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)).
-- **Visual Studio (or Build Tools) is needed too**, because Clang on Windows uses MSVC's headers and libraries and the Windows SDK. Install the same thing as for MSVC above.
+- Install the **LLVM release for Windows** with the official installer (https://github.com/llvm/llvm-project/releases ). In the default location (`%ProgramFiles%\LLVM\bin`), it is found without adding it to `PATH`.
+- The Clang bundled with Visual Studio (`VC\Tools\Llvm\x64\bin`) is found too ([toolchain.md](../specs/toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)).
+- **Visual Studio (or Build Tools) is needed too.** Install the same thing as for MSVC above.
+  - Reason: Clang on Windows uses MSVC's headers and libraries and the Windows SDK.
 - To check: `cuno doctor --compiler clang`, or `--compiler clang-cl`. If Clang can be used, the line `Accepted by the MSVC standard library` is shown for a C++ project and outside any project.
-- A Clang whose default target is not MSVC (`*-windows-msvc`), such as a Clang for MinGW, is not used, because it cannot be linked together with MSVC.
+- A Clang whose default target is not MSVC (`*-windows-msvc`), such as a Clang for MinGW, is not used.
+  - Reason: it cannot be linked together with MSVC.
 
 ### How it differs from the other compilers
 
 - **Which Clang can be used is decided by the Visual Studio version.** The MSVC standard library rejects a Clang older than the version it requires with an error (STL1000), and that lower bound rises as Visual Studio is updated (for example, MSVC 14.52 requires Clang 22). cuno asks the standard library itself before the build, and stops if the Clang is not accepted ([toolchain.md](../specs/toolchain.md#minimum-compiler-versions)).
 
-  ```
+  ```text
   error: clang 20.1.8 is not accepted by the MSVC standard library in use (STL1000)
   help: install Clang 22 or newer, or select another compiler
   ```
 
   After updating Visual Studio, you may have to update LLVM as well. For a C-only project, this check is not made.
-- **Clang uses one MSVC toolset as well.** It is the one with the newest cl among the complete, non-preview Visual Studio toolsets. `[toolchain.version] msvc` is checked only when MSVC is selected, so it does not constrain the toolset Clang uses. Writing `[toolchain.paths] msvc` limits the Visual Studio that Clang uses to that one as well ([toolchain.md](../specs/toolchain.md#selection), [manifest.md](../specs/manifest.md#toolchainpaths)).
+- **Clang uses one MSVC toolset as well.** It is the one with the newest cl among the complete, non-preview Visual Studio toolsets.
+  - `[toolchain.version] msvc` is checked only when MSVC is selected, so it does not constrain the toolset Clang uses.
+  - Writing `[toolchain.paths] msvc` limits the Visual Studio that Clang uses to that one as well ([toolchain.md](../specs/toolchain.md#selection), [manifest.md](../specs/manifest.md#toolchainpaths)).
 - **The linker is `lld-link`** (bundled with LLVM).
 - **`warnings = "pedantic"` can flag Windows SDK headers.** It warns about `__uuidof`, used by `IID_PPV_ARGS` and others, as an extension, so combined with `warnings-as-errors` it becomes an error. cl does not flag it ([build.md](../specs/build.md#rationale)).
-- **Mixing up `clang` and `clang-cl` in `[toolchain.paths]` is an error.** Even though they are the same executable, its behaviour changes with its name, so it would be given flags in the other style ([toolchain.md](../specs/toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)).
+- **Mixing up `clang` and `clang-cl` in `[toolchain.paths]` is an error.**
+  - Reason: even though they are the same executable, its behaviour changes with its name, so it would be given flags in the other style ([toolchain.md](../specs/toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)).
 
 ## GCC (MinGW-w64)
 
@@ -152,27 +179,41 @@ cuno uses MSYS2's UCRT64 GCC (target `x86_64-w64-mingw32`). It does not use the 
 
 ### How it differs from the other compilers
 
-- **GCC's runtime is always built into the executable.** GCC's runtime (`libgcc`, `libstdc++`) and the threading library (`winpthread`) are linked statically, and the C runtime (UCRT) is the one in Windows. Windows does not ship these DLLs, so without building them in, the executable would not start outside cuno. `runtime = "static"` and `"dynamic"` behave the same, because MinGW cannot link UCRT statically ([build.md](../specs/build.md#rationale)).
+- **GCC's runtime is always built into the executable.** GCC's runtime (`libgcc`, `libstdc++`) and the threading library (`winpthread`) are linked statically, and the C runtime (UCRT) is the one in Windows.
+  - Reason: Windows does not ship these DLLs, so without building them in, the executable would not start outside cuno.
+- **`runtime = "static"` and `"dynamic"` behave the same.**
+  - Reason: MinGW cannot link UCRT statically ([build.md](../specs/build.md#rationale)).
 - **Libraries written in `links` are not made static.** cuno links whatever `ld` finds, so, for example, `links = ["pthread"]` links `libpthread.dll.a`, and the executable built needs `libwinpthread-1.dll`.
-- **For C++ with GCC 14 or later, `libstdc++exp` is linked too.** MinGW's libstdc++ keeps the part of C++23's `std::print` / `std::println` that writes to the terminal in this library. It also makes `std::stacktrace` and others linkable.
-- **`cuno check` compiles the same way as a build** (as with MSVC), because diagnostics such as out-of-bounds array accesses (`-Warray-bounds`) only come from the optimisation stage.
-- **`lto = true` makes compiling slower**, because cuno adds `-ffat-lto-objects` so that diagnostics from the optimisation stage still appear with LTO.
+- **For C++ with GCC 14 or later, `libstdc++exp` is linked too.**
+  - Reason: MinGW's libstdc++ keeps the part of C++23's `std::print` / `std::println` that writes to the terminal in this library.
+  - It also makes `std::stacktrace` and others linkable.
+- **`cuno check` compiles the same way as a build** (as with MSVC).
+  - Reason: diagnostics such as out-of-bounds array accesses (`-Warray-bounds`) only come from the optimisation stage.
+- **`lto = true` makes compiling slower.**
+  - Reason: cuno adds `-ffat-lto-objects` so that diagnostics from the optimisation stage still appear with LTO.
 - **`subsystem = "windows"` is `-mwindows`**, and no entry point needs to be specified.
 - **`exceptions = false` is only `-fno-exceptions`.** With that alone, GCC's standard library uses its non-throwing implementation (the MSVC standard library's macro `_HAS_EXCEPTIONS` is not defined).
 - **`g++` is taken from the same directory as the `gcc` in use.** There is no setting to give the location of `g++` separately ([toolchain.md](../specs/toolchain.md#mingw-gcc)).
-- **GCC's DLLs are not added to the environment of the executables you build.** cuno adds GCC's directory to `PATH` only when it starts GCC, so that an executable that needs those DLLs does not work only inside cuno.
+- **GCC's DLLs are not added to the environment of the executables you build.** cuno adds GCC's directory to `PATH` only when it starts GCC.
+  - Reason: so that an executable that needs those DLLs does not work only inside cuno.
 
 ### Non-ASCII paths
 
 MinGW's assembler (`as`) and linker (`ld`) run in the ANSI code page, so they cannot open files whose paths are not ASCII. cuno makes building possible even in a directory with a Japanese name, for example by passing paths inside the project as relative paths. When a non-ASCII path would still have to be passed, it is an error before compiling, showing that path ([toolchain.md](../specs/toolchain.md#mingw-gcc)).
 
-- The output directory (`target-dir`) path is not ASCII, even after cuno makes it relative to the root when it is inside the project (outside the project, as it is): build into an ASCII directory (`--target-dir`, `CUNO_TARGET_DIR`, `[build] target-dir`).
-- The path of a `lib-dirs` directory is not ASCII even after cuno makes it relative to the project root: put the library in an ASCII directory. Only when linking (anything other than `cuno check`).
-- The executable name taken from a file name in `src/bin/` is not ASCII: rename it to an ASCII name, or write it in `[[bin]]` with an ASCII name. Only when linking a program (`cuno build`, `cuno run`).
-- The temporary directory (`TMP`, or `TEMP` if that is not set) is not ASCII, has no short 8.3 name, and either LTO is used or the path cannot be represented in the ANSI code page: set `TMP` and `TEMP` to an ASCII directory. Only when linking.
+| Case | What to do |
+|---|---|
+| The output directory (`target-dir`) path is not ASCII, even after cuno makes it relative to the root when it is inside the project (outside the project, as it is) | Build into an ASCII directory (`--target-dir`, `CUNO_TARGET_DIR`, `[build] target-dir`). |
+| The path of a `lib-dirs` directory is not ASCII even after cuno makes it relative to the project root | Put the library in an ASCII directory. Only when linking (anything other than `cuno check`). |
+| The executable name taken from a file name in `src/bin/` is not ASCII | Rename it to an ASCII name, or write it in `[[bin]]` with an ASCII name. Only when linking a program (`cuno build`, `cuno run`). |
+| The temporary directory (`TMP`, or `TEMP` if that is not set) is not ASCII, has no short 8.3 name, and either LTO is used or the path cannot be represented in the ANSI code page | Set `TMP` and `TEMP` to an ASCII directory. Only when linking. |
 
-Even when the temporary directory is not ASCII, cuno uses its short name if it has one. If it has no short name and the path can be represented in the ANSI code page (such as a Japanese user name on a Japanese edition of Windows), ordinary linking succeeds, so cuno does not stop. However, if the link command line is very long (around 30,000 characters), linking fails with an `ld` error about a garbled path. There is no reliable way to check for that in advance, so cuno does not stop in this case either.
+Even when the temporary directory is not ASCII, cuno uses its short name if it has one. If it has no short name and the path can be represented in the ANSI code page (such as a Japanese user name on a Japanese edition of Windows), ordinary linking succeeds, so cuno does not stop.
+
+However, if the link command line is very long (around 30,000 characters), linking fails with an `ld` error about a garbled path. There is no reliable way to check for that in advance, so cuno does not stop in this case either.
 
 ## fmt and lint
 
-`cuno fmt` and `cuno lint` use LLVM's clang-format and clang-tidy whichever compiler is selected ([dev-tools.md](../specs/dev-tools.md)). Even for a project built only with MSVC or GCC, install LLVM to use fmt and lint. The minimum version of clang-format and clang-tidy is 17 ([dev-tools.md](../specs/dev-tools.md#tool-versions)). In a C++ project with MSVC or Clang selected, the standard library check above applies to clang-tidy too ([toolchain.md](../specs/toolchain.md#minimum-compiler-versions)).
+`cuno fmt` and `cuno lint` use LLVM's clang-format and clang-tidy whichever compiler is selected ([dev-tools.md](../specs/dev-tools.md)). Even for a project built only with MSVC or GCC, install LLVM to use fmt and lint.
+
+The minimum version of clang-format and clang-tidy is 17 ([dev-tools.md](../specs/dev-tools.md#tool-versions)). In a C++ project with MSVC or Clang selected, the standard library check above applies to clang-tidy too ([toolchain.md](../specs/toolchain.md#minimum-compiler-versions)).
