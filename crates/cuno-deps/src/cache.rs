@@ -1061,6 +1061,12 @@ mod tests {
         );
     }
 
+    /// The variables Info-ZIP's `unzip` and `zipinfo` read their options
+    /// from, written out rather than read from
+    /// [`cuno_fetch::UNZIP_VARIABLES`], so that a name dropped there is
+    /// one this test still sets and sees reach `unzip`.
+    const UNZIP_READS: [&str; 4] = ["UNZIP", "UNZIPOPT", "ZIPINFO", "ZIPINFOOPT"];
+
     /// A runner that records each program and command line, and whether
     /// any variable `unzip` reads reached it, answering every command with
     /// `listing` on its standard output.
@@ -1085,8 +1091,7 @@ mod tests {
             args: &[&std::ffi::OsStr],
             env: &Env,
         ) -> std::io::Result<cuno_toolchain::Output> {
-            let unzip_reads =
-                (cuno_fetch::UNZIP_VARIABLES.iter()).any(|v| env.set_value(v).is_some());
+            let unzip_reads = UNZIP_READS.iter().any(|v| env.set_value(v).is_some());
             self.ran.borrow_mut().push((
                 program.to_owned(),
                 args.iter().map(|a| a.to_os_string()).collect(),
@@ -1117,7 +1122,7 @@ mod tests {
             ("PATH".into(), bin.as_os_str().to_owned()),
             ("SystemRoot".into(), bin.join("windows").into_os_string()),
         ];
-        for name in cuno_fetch::UNZIP_VARIABLES {
+        for name in UNZIP_READS {
             pairs.push((name.into(), "-o -d /elsewhere".into()));
         }
         Env::from_pairs(pairs, cuno_core::NameCase::Sensitive)
@@ -1133,8 +1138,9 @@ mod tests {
     /// variables it reads; a .tar.gz is still `tar`'s, and on Windows a
     /// zip is too.
     ///
-    /// Mutation: extract zips with `tar` on Linux, leave the variables in,
-    /// or drop `-DD`; this test fails.
+    /// Mutation: extract zips with `tar` on Linux or on a host cuno does
+    /// not name, leave the variables in (any one of the four dropped from
+    /// `UNZIP_VARIABLES`), or drop `-DD`; this test fails.
     #[test]
     fn a_zip_off_windows_is_extracted_by_unzip() {
         let dir = tempfile::tempdir().unwrap();
@@ -1168,6 +1174,10 @@ mod tests {
                 ),
             ]
         );
+        assert_eq!(
+            ArchiveKind::Zip.extractor(cuno_core::HostOs::Other("freebsd")),
+            Extractor::Unzip
+        );
         let tar_of = |host| cuno_fetch::system_tar(&env, host).unwrap();
         for (host, kind) in [
             (cuno_core::HostOs::Linux, ArchiveKind::TarGz),
@@ -1184,10 +1194,12 @@ mod tests {
     }
 
     /// A zip member that `unzip` would write outside the directory, by an
-    /// absolute path, a drive or a `..` part, is refused once listed, and
-    /// nothing is extracted; one whose name merely holds two dots is not.
+    /// absolute path (with either separator), a drive or a `..` part, is
+    /// refused once listed, and nothing is extracted; one whose name
+    /// merely holds two dots is not.
     ///
-    /// Mutation: skip the member check; this test fails.
+    /// Mutation: skip the member check, or take only `/` for a root;
+    /// this test fails.
     #[test]
     fn a_zip_member_outside_its_directory_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -1199,6 +1211,7 @@ mod tests {
             "/etc/evil\n",
             "C:/evil\n",
             "pkg\\..\\..\\evil\n",
+            "\\evil\n",
         ] {
             let runner = Listing::new(listing);
             let cache = Cache::new(
@@ -1261,7 +1274,7 @@ mod tests {
     /// is an error naming it.
     ///
     /// Mutation: give Linux the Windows archives, or another system
-    /// Linux's; this test fails.
+    /// Linux's, or change any URL, SHA-256 or executable; this test fails.
     #[test]
     fn each_host_pins_its_own_cmake_and_ninja() {
         let linux = pinned_tools(cuno_core::HostOs::Linux).unwrap();
@@ -1282,14 +1295,22 @@ mod tests {
             )
         );
         let windows = pinned_tools(cuno_core::HostOs::Windows).unwrap();
-        assert!(
-            windows
-                .cmake
-                .url
-                .ends_with("cmake-4.5.1-windows-x86_64.zip")
+        assert_eq!(
+            (windows.cmake.url, windows.cmake.sha256, windows.cmake.exe),
+            (
+                "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
+                "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
+                "cmake-4.5.1-windows-x86_64/bin/cmake.exe"
+            )
         );
-        assert!(windows.ninja.url.ends_with("ninja-win.zip"));
-        assert_eq!(windows.ninja.exe, "ninja.exe");
+        assert_eq!(
+            (windows.ninja.url, windows.ninja.sha256, windows.ninja.exe),
+            (
+                "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+                "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+                "ninja.exe"
+            )
+        );
         for tools in [linux, windows] {
             for pinned in [tools.cmake, tools.ninja] {
                 assert!(

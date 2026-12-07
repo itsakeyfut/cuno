@@ -27,11 +27,18 @@ pub struct CMakeCompiler {
     pub msvc_runtime: Option<&'static str>,
     /// `CMAKE_*_LINKER_FLAGS`: on a Windows target, GCC's own runtime
     /// linked statically whatever `runtime` is, as cuno links it, so a DLL
-    /// it builds needs no `libstdc++-6.dll` beside the program; none on
-    /// Linux, where cuno links no runtime statically, glibc included
-    /// (`docs/en/specs/build.md`, "Settings and flags"). Driver switches,
-    /// which CMake puts before the objects, so none names a library.
+    /// it builds needs no `libstdc++-6.dll` beside the program; on Linux,
+    /// with `runtime = "static"`, GCC's runtime and the C++ standard
+    /// library linked in, as cuno's own Linux links are, glibc staying
+    /// shared (`docs/en/specs/build.md`, "Settings and flags", "Linking").
+    /// Driver switches, which CMake puts before the objects, so none names
+    /// a library.
     pub link_flags: &'static str,
+    /// `CMAKE_POSITION_INDEPENDENT_CODE=ON`: on Linux a static library is
+    /// built position-independent, as cuno builds its own, so a shared
+    /// library can link it (`docs/en/specs/build.md`, "Settings and
+    /// flags"); Windows has no such thing to ask for.
+    pub position_independent: bool,
 }
 
 /// What CMake is told for `kind` at `program` building for `target` with
@@ -51,11 +58,26 @@ pub fn cmake_compiler(
         Runtime::Dynamic => "MultiThreadedDLL",
         Runtime::Static => "MultiThreaded",
     });
-    let gcc_link_flags = if windows { "-static" } else { "" };
+    let linux_link_flags = match runtime {
+        Runtime::Dynamic => "",
+        Runtime::Static => "-static-libgcc -static-libstdc++",
+    };
+    let (gcc_link_flags, clang_link_flags) = if windows {
+        ("-static", "")
+    } else {
+        (linux_link_flags, linux_link_flags)
+    };
+    // The C++ driver cuno's own C++ link uses: on Linux `clang-18` gives
+    // `clang++-18`, so the library is built by the version cuno chose.
+    let clang_cxx = if windows {
+        sibling(program, "clang++")
+    } else {
+        kind.link_driver(target, program, true)
+    };
     let (cxx, target, link_flags) = match kind {
         CompilerKind::Msvc => (program.to_owned(), None, ""),
         CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), ""),
-        CompilerKind::Clang => (sibling(program, "clang++"), triple(target, kind), ""),
+        CompilerKind::Clang => (clang_cxx, triple(target, kind), clang_link_flags),
         CompilerKind::Gcc => (
             kind.link_driver(target, program, true),
             None,
@@ -68,6 +90,7 @@ pub fn cmake_compiler(
         target,
         msvc_runtime,
         link_flags,
+        position_independent: !windows,
     }
 }
 
@@ -152,25 +175,61 @@ mod tests {
         }
     }
 
-    /// On Linux no compiler links anything statically, GCC included, as
-    /// cuno's own Linux link does not (glibc is never linked statically),
-    /// and no MSVC runtime is named, whatever the runtime
-    /// (`docs/en/specs/dependencies.md`, "Building").
+    /// On Linux GCC and Clang link GCC's runtime and the C++ standard
+    /// library into what they build with `runtime = "static"` and nothing
+    /// with `dynamic`, as cuno's own Linux links do (glibc is never linked
+    /// statically); every static library is position-independent; no MSVC
+    /// runtime is named (`docs/en/specs/dependencies.md`, "Building").
     ///
-    /// Mutation: give Linux GCC `-static`, or name an MSVC runtime on
+    /// Mutation: give Linux GCC `-static`, leave the static runtime off
+    /// either compiler, link it for `dynamic`, drop the position-independent
+    /// code on Linux or ask for it on Windows, or name an MSVC runtime on
     /// Linux; this test fails.
     #[test]
-    fn nothing_is_linked_statically_on_linux() {
+    fn linux_links_the_runtime_as_cuno_does() {
         let linux = Target::native(crate::HostOs::Linux).unwrap();
-        for kind in CompilerKind::ALL {
-            for runtime in [Runtime::Dynamic, Runtime::Static] {
+        for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
+            for (runtime, flags) in [
+                (Runtime::Dynamic, ""),
+                (Runtime::Static, "-static-libgcc -static-libstdc++"),
+            ] {
                 let told = cmake_compiler(kind, Path::new("/usr/bin/gcc"), linux, runtime);
                 assert_eq!(
-                    (told.link_flags, told.msvc_runtime),
-                    ("", None),
+                    (
+                        told.link_flags,
+                        told.msvc_runtime,
+                        told.position_independent
+                    ),
+                    (flags, None, true),
                     "{kind:?} {runtime:?}"
                 );
             }
         }
+        for kind in CompilerKind::ALL {
+            let told = cmake_compiler(kind, Path::new("C:/T/cl.exe"), windows(), Runtime::Static);
+            assert!(!told.position_independent, "{kind:?}");
+        }
+    }
+
+    /// On Linux CMake's C++ compiler for Clang is the `clang++` of the
+    /// version cuno chose, as cuno's own C++ link uses.
+    ///
+    /// Mutation: name the unversioned `clang++` beside it; this test fails.
+    #[test]
+    fn a_linux_clang_builds_cxx_with_its_own_version() {
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let told = cmake_compiler(
+            CompilerKind::Clang,
+            Path::new("/usr/bin/clang-22"),
+            linux,
+            Runtime::Dynamic,
+        );
+        assert_eq!(
+            (told.c, told.cxx),
+            (
+                PathBuf::from("/usr/bin/clang-22"),
+                PathBuf::from("/usr/bin/clang++-22")
+            )
+        );
     }
 }

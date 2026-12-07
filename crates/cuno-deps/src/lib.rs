@@ -509,6 +509,12 @@ struct Installed {
     root: PathBuf,
     /// Its version.
     version: semver::Version,
+    /// The header directory its dependents compile with: none for a
+    /// distribution's `include`, which the compiler searches already and
+    /// where `-isystem` would put the C library's headers before the C++
+    /// library's own, breaking its `#include_next` (`dependencies.md`,
+    /// "System libraries (Vulkan SDK, etc.)").
+    headers: Option<PathBuf>,
     /// Where its libraries are looked for: the recipe's `lib`, and under a
     /// distribution's root also the directories distributions put them
     /// in, those that exist, so that the build record compares the
@@ -580,11 +586,23 @@ fn installed_in(
             name: macro_name,
         } => {
             let file = root.join(&system.include).join(header);
-            let text = std::fs::read(&file).ok();
-            (
-                text.and_then(|t| header_version(&String::from_utf8_lossy(&t), macro_name)),
-                file,
-            )
+            match std::fs::read(&file) {
+                Ok(text) => (
+                    header_version(&String::from_utf8_lossy(&text), macro_name),
+                    file,
+                ),
+                // Not installed, or not where the variable says.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err((
+                        format!(
+                            "cannot read the version of the installed `{name}` from {}",
+                            file.display()
+                        ),
+                        help(),
+                    ));
+                }
+                Err(_) => (None, file),
+            }
         }
     };
     let version = read.ok_or_else(|| {
@@ -596,6 +614,9 @@ fn installed_in(
             String::new(),
         )
     })?;
+    let headers = root.join(&system.include);
+    let headers =
+        (cuno_core::paths::lexical(&headers) != distribution.join("include")).then_some(headers);
     let mut lib_dirs = vec![root.join(&system.lib)];
     if named.is_none() {
         for dir in DISTRIBUTION_LIB_DIRS.map(|dir| root.join(dir)) {
@@ -608,6 +629,7 @@ fn installed_in(
     Ok(Installed {
         root,
         version,
+        headers,
         lib_dirs,
     })
 }
@@ -632,11 +654,15 @@ fn version_in(text: &str) -> Option<semver::Version> {
 /// like `"1.4.341"`, or a call like `VK_MAKE_API_VERSION(0, 1, 4, X)`
 /// whose last three arguments are the version, an argument that is a
 /// macro being the number that header defines it as
-/// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
+/// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)"). A
+/// `#define` in a comment is not read, and a macro defined more than once
+/// (under `#if` and `#else`, or again after `#undef`) is not one value:
+/// none of them is taken for it.
 fn header_version(text: &str, name: &str) -> Option<semver::Version> {
-    // Each object-like `#define`, the first of a name, its value without
-    // a trailing comment.
-    let mut defines: BTreeMap<&str, &str> = BTreeMap::new();
+    let text = without_comments(text);
+    // Each object-like `#define`, its value; `None` for a name defined
+    // more than once.
+    let mut defines: BTreeMap<&str, Option<&str>> = BTreeMap::new();
     for line in text.lines() {
         let Some(rest) = line.trim_start().strip_prefix('#') else {
             continue;
@@ -656,11 +682,13 @@ fn header_version(text: &str, name: &str) -> Option<semver::Version> {
         if macro_name.is_empty() || value.starts_with('(') {
             continue;
         }
-        let value = value.split("//").next().unwrap_or_default();
-        let value = value.split("/*").next().unwrap_or_default().trim();
-        defines.entry(macro_name).or_insert(value);
+        defines
+            .entry(macro_name)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(value.trim()));
     }
-    let value = *defines.get(name)?;
+    let defined = |name: &str| defines.get(name).copied().flatten();
+    let value = defined(name)?;
     if let Some(quoted) = value.strip_prefix('"') {
         return version_in(quoted.strip_suffix('"')?);
     }
@@ -674,20 +702,80 @@ fn header_version(text: &str, name: &str) -> Option<semver::Version> {
         .split(',')
         .map(|a| {
             let a = a.trim();
-            let a = if recipe::is_identifier(a) {
-                *defines.get(a)?
+            number(if recipe::is_identifier(a) {
+                defined(a)?
             } else {
                 a
-            };
-            (!a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| a.parse().ok())
-                .flatten()
+            })
         })
         .collect::<Option<_>>()?;
     let [_, major, minor, patch] = numbers[..] else {
         return None;
     };
     Some(semver::Version::new(major, minor, patch))
+}
+
+/// The decimal number `text` writes, as C does: digits, with a `U`, `L`,
+/// `UL` or `ULL` suffix in either case, in at most one pair of
+/// parentheses.
+fn number(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let text = match text.strip_prefix('(') {
+        Some(inner) => inner.strip_suffix(')')?.trim(),
+        None => text,
+    };
+    let upper = text.to_ascii_uppercase();
+    let suffix = ["ULL", "UL", "U", "L"]
+        .into_iter()
+        .find(|s| upper.ends_with(s))
+        .map_or(0, str::len);
+    let digits = &text[..text.len() - suffix];
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
+/// `text` with its continued lines joined and its comments gone, each
+/// replaced by one space as the preprocessor does, so that a `#define` in
+/// a comment is not read and one split over lines is; a `//` or `/*` in
+/// a string or a character is kept.
+fn without_comments(text: &str) -> String {
+    let joined = text.replace("\\\r\n", "").replace("\\\n", "");
+    let mut out = String::with_capacity(joined.len());
+    let mut chars = joined.chars().peekable();
+    // The quote of the string or character being read.
+    let mut quoted: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if let Some(quote) = quoted {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next());
+            } else if c == quote || c == '\n' {
+                quoted = None;
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for c in chars.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+                out.push(' ');
+            }
+            ('/', Some('/')) => while chars.next_if(|&c| c != '\n').is_some() {},
+            ('"' | '\'', _) => {
+                quoted = Some(c);
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// The error for the first of `features`, as `at` writes them, that
@@ -1735,6 +1823,7 @@ impl Resolver<'_> {
         let Installed {
             root,
             version,
+            headers,
             lib_dirs,
         } = installed(
             name,
@@ -1772,7 +1861,7 @@ impl Resolver<'_> {
         );
         let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
         if let Some(lib) = &mut manifest.lib {
-            lib.public_headers = vec![root.join(&system.include)];
+            lib.public_headers = headers.into_iter().collect();
         }
         manifest.package.license = recipe.license.clone();
         // Linked from where it is installed; no DLL is copied, the one the
@@ -2537,8 +2626,10 @@ mod tests {
     /// (Vulkan SDK, etc.)").
     ///
     /// Mutation: read the wrong argument (the first three), skip the macro
-    /// lookup (take the name as it is), or take a commented-out or
-    /// function-like define; this test fails.
+    /// lookup (take the name as it is), take a commented-out or
+    /// function-like define, keep a trailing `//` comment, read a `/*` in
+    /// a string as a comment, refuse a `U`/`L`/`UL`/`ULL` suffix or the
+    /// parentheses, or leave a continued line unjoined; this test fails.
     #[test]
     fn a_header_version_is_the_macro_s_value() {
         let dir = tempfile::tempdir().unwrap();
@@ -2557,6 +2648,27 @@ mod tests {
             ("#define V_VERSION \"1.4.341\"\n", "1.4.341"),
             ("  #  define V_VERSION \"2.0.1.7\" /* full */\n", "2.0.1"),
             ("#define V_VERSION V_MAKE(5, 6, 7, 8)\n", "6.7.8"),
+            // A trailing `//` comment.
+            ("#define V_VERSION \"1.2.3\" // the release\n", "1.2.3"),
+            // A define in a comment over lines is not a second definition.
+            (
+                "/*\n#define V_VERSION \"9.9.9\"\n*/\n#define V_VERSION \"1.2.4\"\n",
+                "1.2.4",
+            ),
+            // A comment's opening in a string is not one.
+            (
+                "#define V_GLOB \"x/*.h\"\n#define V_VERSION \"1.2.5\"\n",
+                "1.2.5",
+            ),
+            // Suffixes, and one pair of parentheses.
+            (
+                "#define V_PATCH (370ULL)\n#define V_VERSION V_MAKE(0U, 1L, 4UL, V_PATCH)\n",
+                "1.4.370",
+            ),
+            ("#define V_VERSION V_MAKE(0, (2), 3u, 4ul)\n", "2.3.4"),
+            // A definition continued on the next line.
+            ("#define V_VERSION \\\n    V_MAKE(0, 1, 5, 6)\n", "1.5.6"),
+            ("#define V_VERSION \\\r\n    \"1.5.7\"\r\n", "1.5.7"),
         ] {
             let root = dir.path().join(version);
             install_header(&root, header);
@@ -2576,12 +2688,17 @@ mod tests {
         }
     }
 
-    /// A header that is missing, lacks the macro, or gives a value that is
-    /// not a version is the error that names the header
-    /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
+    /// A header that is missing, lacks the macro, gives a value that is
+    /// not a version, or defines the macro (or a macro it reads) more than
+    /// once, is the error that names the header; a missing one says to
+    /// install the library or set its variable (`dependencies.md`, "System
+    /// libraries (Vulkan SDK, etc.)").
     ///
-    /// Mutation: read a version from any of them, or name the installation
-    /// rather than the header; this test fails.
+    /// Mutation: read a version from any of them, take the first (or the
+    /// last) of two definitions, read a `#define` in a comment over lines,
+    /// accept two pairs of parentheses, name the installation rather than
+    /// the header, or give a missing header an empty help; this test
+    /// fails.
     #[test]
     fn an_unreadable_header_is_the_version_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -2594,6 +2711,12 @@ mod tests {
             Some("#define V_VERSION V_MAKE(0, 1, 4, UNDEFINED)\n"),
             Some("#define V_VERSION V_MAKE(0, 1, 4, -2)\n"),
             Some("#define V_VERSION(x) \"1.2.3\"\n"),
+            Some("#if V_NEW\n#define V_VERSION \"1.2.3\"\n#else\n#define V_VERSION \"1.2.4\"\n#endif\n"),
+            Some("#define V_VERSION \"1.2.3\"\n#undef V_VERSION\n#define V_VERSION \"1.2.4\"\n"),
+            Some("#define P 1\n#define P 2\n#define V_VERSION V_MAKE(0, 1, 4, P)\n"),
+            Some("/*\n#define V_VERSION \"1.2.3\"\n*/\n"),
+            Some("#define V_VERSION V_MAKE(0, 1, 4, ((5)))\n"),
+            Some("#define V_VERSION V_MAKE(0, 1, 4, 5UU)\n"),
         ]
         .into_iter()
         .enumerate()
@@ -2603,7 +2726,12 @@ mod tests {
             if header.is_none() {
                 std::fs::remove_file(root.join("include/v/v.h")).unwrap();
             }
-            let (message, help) = installed(
+            let help = if header.is_none() {
+                "install v, or set SDK to where it is"
+            } else {
+                ""
+            };
+            let (message, help_given) = installed(
                 "v",
                 &header_system(),
                 &sdk_at(&root),
@@ -2612,13 +2740,13 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(
-                (message, help),
+                (message, help_given),
                 (
                     format!(
                         "cannot read the version of the installed `v` from {}",
                         root.join("include").join("v/v.h").display()
                     ),
-                    String::new()
+                    help.to_owned()
                 ),
                 "{header:?}"
             );
@@ -2634,8 +2762,9 @@ mod tests {
     /// installation the variable names searches `lib` alone
     /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
     ///
-    /// Mutation: search `lib` alone under the distribution's root, add a
-    /// directory that does not exist, or add them for a named
+    /// Mutation: search `lib` alone under the distribution's root, leave
+    /// out `lib64`, add a directory that does not exist, list a recipe's
+    /// `lib` twice when it is one of them, or add them for a named
     /// installation; this test fails.
     #[test]
     fn a_distribution_s_library_directories_are_searched() {
@@ -2676,6 +2805,145 @@ mod tests {
         )
         .unwrap();
         assert_eq!(named.lib_dirs, [usr.join("lib")]);
+        // Fedora's `lib64`, after Debian's; and a recipe whose `lib` is one
+        // of them has it once.
+        let lib64 = usr.join("lib64");
+        std::fs::create_dir_all(&lib64).unwrap();
+        let on = |lib: &str| {
+            let system = recipe::System {
+                lib: lib.to_owned(),
+                ..header_system()
+            };
+            let found = installed_in(
+                "v",
+                &system,
+                &empty,
+                dir.path(),
+                cuno_core::HostOs::Linux,
+                &usr,
+            );
+            found.unwrap().lib_dirs
+        };
+        assert_eq!(
+            on("lib"),
+            [usr.join("lib"), multiarch.clone(), lib64.clone()]
+        );
+        assert_eq!(on("lib64"), [lib64.clone(), multiarch.clone()]);
+        assert_eq!(on("lib/x86_64-linux-gnu"), [multiarch, lib64]);
+    }
+
+    /// A distribution's `include` (`/usr/include`, the variable unset or
+    /// naming it) is no header directory of the package: the compiler
+    /// searches it already, and `-isystem /usr/include` breaks the C++
+    /// library's `#include_next <stdlib.h>`; a directory under it, or
+    /// another installation's, is (`dependencies.md`, "System libraries
+    /// (Vulkan SDK, etc.)"). The build of a C++ program against the real
+    /// `/usr` is guarded by `tests/recipes.rs`'
+    /// `a_library_under_usr_leaves_the_cxx_headers_working`.
+    ///
+    /// Mutation: give the package `<distribution>/include` as its headers;
+    /// this test fails.
+    #[test]
+    fn the_distribution_s_include_is_not_a_header_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let usr = dir.path().join("usr");
+        install_header(&usr, "#define V_VERSION \"1.4.341\"\n");
+        let empty = Env::from_pairs([], cuno_core::NameCase::Sensitive);
+        let headers = |system: &recipe::System, env: &Env| {
+            installed_in("v", system, env, dir.path(), cuno_core::HostOs::Linux, &usr)
+                .unwrap()
+                .headers
+        };
+        assert_eq!(headers(&header_system(), &empty), None);
+        assert_eq!(headers(&header_system(), &sdk_at(&usr)), None);
+        let below = recipe::System {
+            include: "include/v".to_owned(),
+            version: recipe::VersionFrom::Header {
+                header: "v.h".to_owned(),
+                name: "V_VERSION".to_owned(),
+            },
+            ..header_system()
+        };
+        assert_eq!(headers(&below, &empty), Some(usr.join("include/v")));
+        let other = dir.path().join("sdk");
+        install_header(&other, "#define V_VERSION \"1.4.341\"\n");
+        assert_eq!(
+            headers(&header_system(), &sdk_at(&other)),
+            Some(other.join("include"))
+        );
+    }
+
+    /// An installed library's package carries what its recipe's
+    /// `[system.<OS>]` says for the host: its `links`, its headers, and
+    /// the library directories found (`dependencies.md`, "System
+    /// libraries (Vulkan SDK, etc.)").
+    ///
+    /// Mutation: in `system_package`, link the recipe's `links` in place
+    /// of the OS table's, leave the found `lib_dirs` off its manifest, or
+    /// leave its headers out; this test fails.
+    #[test]
+    fn an_installed_library_s_package_links_what_its_os_table_says() {
+        let dir = packages(&[(
+            "app",
+            &app("[dependencies]\nfake = { version = \"1\", system = true }\n"),
+        )]);
+        let idx = dir.path().join("idx");
+        std::fs::create_dir_all(idx.join("fa")).unwrap();
+        std::fs::write(
+            idx.join("fa/fake.toml"),
+            "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"fake-1\"]\n\n\
+             [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n\n\
+             [system.linux]\nlinks = [\"fake\"]\ninclude = \"include\"\nlib = \"lib\"\nversion = \"header\"\n\
+             version-header = \"fake.h\"\nversion-macro = \"FAKE_VERSION\"\n",
+        )
+        .unwrap();
+        let sdk = dir.path().join("sdk");
+        std::fs::create_dir_all(sdk.join("include")).unwrap();
+        std::fs::create_dir_all(sdk.join("lib")).unwrap();
+        std::fs::write(
+            sdk.join("include/fake.h"),
+            "#define FAKE_VERSION \"1.2.3\"\n",
+        )
+        .unwrap();
+        let root = dir.path().join("app");
+        let manifest = load_manifest(&Project { root: root.clone() }, dir.path())
+            .unwrap()
+            .value;
+        let env = Env::from_pairs(
+            [("FAKE_SDK".into(), sdk.as_os_str().to_owned())],
+            NameCase::Sensitive,
+        );
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let home = dir.path().join("home");
+        let options = ResolveOptions {
+            case: NameCase::Sensitive,
+            fetch_host: cuno_core::HostOs::Linux,
+            os: Os::Linux,
+            cwd: dir.path(),
+            home: &home,
+            env: &env,
+            runner: &runner,
+            downloader: Err("no download in these tests".to_owned()),
+            network: Network::Offline,
+            lock: LockMode::Write,
+            forget: Forget::Nothing,
+            prefetched: &[],
+            index: Some(&idx),
+            recipes_dir: &dir.path().join("recipes"),
+            vendor: None,
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        let resolved = resolve(ResolvedPackage::new(root, manifest), &options, &mut shell).unwrap();
+        let order = resolved.root.dependencies_in_build_order();
+        let [fake] = order[..] else {
+            panic!("{} packages", order.len());
+        };
+        assert_eq!(fake.manifest.build.links, Some(vec!["fake".to_owned()]));
+        assert_eq!(fake.manifest.build.lib_dirs, Some(vec![sdk.join("lib")]));
+        assert_eq!(
+            fake.manifest.lib.as_ref().map(|l| l.public_headers.clone()),
+            Some(vec![sdk.join("include")])
+        );
     }
 
     /// With the variable unset, Linux looks in `/usr`, where a

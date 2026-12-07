@@ -2223,3 +2223,186 @@ fn a_vendored_project_builds_from_its_copies() {
         missing.stderr
     );
 }
+
+/// A library the distribution installed under `/usr`, found with its
+/// variable unset, leaves a C++ program's standard headers working on every
+/// compiler here: `/usr/include` is not handed to the compile, where
+/// `-isystem` would put the C library's `stdlib.h` before the one
+/// libstdc++'s `<cstdlib>` reaches with `#include_next`
+/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)"). The library is libxcrypt's, which glibc's development package
+/// brings, read as a recipe of a local index; skipped, saying so, where
+/// its header is not installed.
+///
+/// Mutation: in `system_package` or `installed_in`, give the package
+/// `/usr/include` as its header directory; this test fails (GCC 13,
+/// Clang 18).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_under_usr_leaves_the_cxx_headers_working() {
+    if !Path::new("/usr/include/crypt.h").is_file() {
+        eprintln!("skipped: no /usr/include/crypt.h (libcrypt-dev) to find under /usr");
+        return;
+    }
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::Cxx, "x.cpp", "x").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++17\"\n\n\
+                 [dependencies]\nxcrypt = { version = \"4\", system = true }\n",
+            )
+            .file(
+                "app/src/main.cpp",
+                "#include <cstdlib>\n#include <cstdio>\n#include <crypt.h>\n\n\
+                 int main() {\n    if (std::getenv(\"CUNO_TEST_NEVER_SET\")) {\n        \
+                 std::puts(crypt(\"x\", \"$6$ab\"));\n    }\n    std::printf(\"%d\\n\", std::abs(-3));\n    \
+                 return EXIT_SUCCESS;\n}\n",
+            )
+            .file(
+                "idx/xc/xcrypt.toml",
+                "name = \"xcrypt\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"crypt\"]\n\n\
+                 [system]\nenv = \"CUNO_TEST_XCRYPT\"\ninclude = \"include\"\nlib = \"lib\"\n\
+                 version = \"header\"\nversion-header = \"crypt.h\"\nversion-macro = \"XCRYPT_VERSION_STR\"\n",
+            );
+        set_index(&p);
+        let run = cuno(&p, &["run", "--compiler", name], None);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "3", "{name}");
+        let commands = std::fs::read_to_string(p.path().join("app/compile_commands.json")).unwrap();
+        assert!(!commands.contains("/usr/include"), "{name}: {commands}");
+    }
+}
+
+/// A shared library package links a static library from a recipe whose
+/// code reads a global variable of its own, on every compiler here: the recipe's objects
+/// are position-independent, as cuno's own static libraries are
+/// (`docs/en/specs/dependencies.md`, "Building").
+///
+/// Mutation: in `plan_recipe`, leave `CMAKE_POSITION_INDEPENDENT_CODE`
+/// off (or set `position_independent` false for Linux in
+/// `cmake_compiler`); this test fails (`relocation R_X86_64_PC32 ...
+/// recompile with -fPIC`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_package_links_a_static_recipe() {
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [dependencies]\nwrap = { path = \"../wrap\" }\n",
+            )
+            .file(
+                "app/src/main.c",
+                "#include <stdio.h>\n#include <wrap/wrap.h>\n\n\
+                 int main(void) {\n    printf(\"%d\\n\", wrap_answer());\n    return 0;\n}\n",
+            )
+            .file(
+                "wrap/Cuno.toml",
+                "[package]\nname = \"wrap\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [lib]\nkind = \"shared\"\n\n[dependencies]\nglob = \"1\"\n",
+            )
+            .file(
+                "wrap/include/wrap/wrap.h",
+                "#pragma once\nWRAP_API int wrap_answer(void);\n",
+            )
+            .file(
+                "wrap/src/wrap.c",
+                "#include <glob_value.h>\n#include <wrap/wrap.h>\n\
+                 int wrap_answer(void) { return glob_next(); }\n",
+            );
+        let source = Source {
+            name: "glob",
+            version: "1.0.0",
+            files: vec![
+                (
+                    "CMakeLists.txt",
+                    "cmake_minimum_required(VERSION 3.15)\nproject(glob C)\n\
+                     add_library(glob STATIC glob.c)\n\
+                     install(TARGETS glob ARCHIVE DESTINATION lib)\n\
+                     install(FILES glob_value.h DESTINATION include)\n"
+                        .to_owned(),
+                ),
+                (
+                    "glob_value.h",
+                    "#pragma once\nint glob_next(void);\n".to_owned(),
+                ),
+                (
+                    "glob.c",
+                    "int glob_counter = 41;\nint glob_next(void) { return ++glob_counter; }\n"
+                        .to_owned(),
+                ),
+            ],
+        };
+        let version = pack(&p, &source, None);
+        recipe(&p, "glob", "static", "", &version);
+        set_index(&p);
+        let Some(path) = tools(&p) else {
+            return;
+        };
+        let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42", "{name}");
+        // After the link, which is what this test is for.
+        assert_eq!(
+            cached(&p, "glob", "CMAKE_POSITION_INDEPENDENT_CODE"),
+            "ON",
+            "{name}"
+        );
+    }
+}
+
+/// With `runtime = "static"`, a shared C++ library from a recipe links
+/// GCC's runtime and the C++ standard library in, on every compiler here,
+/// as cuno's own Linux links do: neither `libstdc++.so.6` nor
+/// `libgcc_s.so.1` is among what it needs (`docs/en/specs/dependencies.md`,
+/// "Building"; `build.md`, "Linking").
+///
+/// Mutation: in `cmake_compiler`, give Linux no link flags for the static
+/// runtime; this test fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_static_runtime_reaches_a_recipe_s_link() {
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::Cxx, "x.cpp", "x").is_none() {
+            continue;
+        }
+        let p = project("1", None, true);
+        let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+        let p = p.file(
+            "app/Cuno.toml",
+            &toml.replace(
+                "[dependencies]",
+                "[build]\nruntime = \"static\"\n\n[dependencies]",
+            ),
+        );
+        let Some(path) = tools(&p) else {
+            return;
+        };
+        let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42", "{name}");
+        let library = latest_build(&p, "mini").join(INSTALLED_MINI);
+        let dynamic = Command::new("readelf")
+            .arg("-d")
+            .arg(&library)
+            .output()
+            .expect("readelf, which binutils brings with GCC");
+        assert!(dynamic.status.success(), "{name}: {dynamic:?}");
+        let dynamic = String::from_utf8_lossy(&dynamic.stdout);
+        let needed: Vec<&str> = dynamic.lines().filter(|l| l.contains("(NEEDED)")).collect();
+        assert!(!needed.is_empty(), "{name}: {dynamic}");
+        for runtime in ["libstdc++.so", "libgcc_s.so"] {
+            assert!(
+                !needed.iter().any(|l| l.contains(runtime)),
+                "{name}: {runtime} in {needed:?}"
+            );
+        }
+    }
+}

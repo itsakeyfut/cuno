@@ -1305,6 +1305,9 @@ fn plan_recipe(
         args.push(define("CMAKE_C_COMPILER_TARGET", &target));
         args.push(define("CMAKE_CXX_COMPILER_TARGET", &target));
     }
+    if compiler.position_independent {
+        args.push(define("CMAKE_POSITION_INDEPENDENT_CODE", &"ON"));
+    }
     if !compiler.link_flags.is_empty() {
         for what in ["EXE", "SHARED", "MODULE"] {
             args.push(define(

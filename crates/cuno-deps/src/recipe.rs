@@ -816,4 +816,90 @@ mod tests {
             "has [system] version \"header\" and no version-macro"
         );
     }
+
+    /// An OS table that overrides only `include` keeps `[system]`'s way of
+    /// reading the version, `version-header` and `version-macro` included.
+    ///
+    /// Mutation: lay `version-header` or `version-macro` over from the OS
+    /// table alone; this test fails.
+    #[test]
+    fn an_os_table_keeps_system_s_version_header_and_macro() {
+        let text = SYSTEM_BASE.replace(
+            "\"directory\"",
+            "\"header\"
+version-header = \"v/v.h\"
+version-macro = \"V_VERSION\"",
+        ) + "
+[system.linux]
+include = \"include\"
+";
+        let system = super::parse(&text, HostOs::Linux).unwrap().system.unwrap();
+        assert_eq!(
+            (system.include.as_str(), system.version),
+            (
+                "include",
+                VersionFrom::Header {
+                    header: "v/v.h".to_owned(),
+                    name: "V_VERSION".to_owned(),
+                }
+            )
+        );
+    }
+
+    /// A wrong `[system.windows]` is refused whichever host reads it, so
+    /// the index's maintainer sees it on Linux too.
+    ///
+    /// Mutation: check only the host's table; this test fails.
+    #[test]
+    fn a_wrong_windows_table_is_refused_on_every_host() {
+        let text = format!(
+            "{SYSTEM_BASE}
+[system.windows]
+lib = \"../Lib\"
+"
+        );
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Other("macos")] {
+            assert_eq!(
+                super::parse(&text, host).unwrap_err(),
+                "has [system.windows] lib \"../Lib\", which is not a directory inside the installation",
+                "{host:?}"
+            );
+        }
+    }
+
+    /// The bundled Vulkan recipe is the SDK's on Windows and the
+    /// distribution's on Linux: its loader's name on each, and on Linux
+    /// the version from `vulkan_core.h`'s `VK_HEADER_VERSION_COMPLETE`
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    ///
+    /// Mutation: drop or change a key of `index/vu/vulkan.toml`'s
+    /// `[system.linux]`, or of its `[system]`; this test fails.
+    #[test]
+    fn the_bundled_vulkan_is_found_on_each_host() {
+        let on = |host| read(None, "vulkan", host).unwrap().unwrap().system.unwrap();
+        assert_eq!(
+            on(HostOs::Linux),
+            System {
+                env: "VULKAN_SDK".to_owned(),
+                include: "include".to_owned(),
+                lib: "lib".to_owned(),
+                version: VersionFrom::Header {
+                    header: "vulkan/vulkan_core.h".to_owned(),
+                    name: "VK_HEADER_VERSION_COMPLETE".to_owned(),
+                },
+                links: vec!["vulkan".to_owned()],
+            }
+        );
+        assert_eq!(
+            on(HostOs::Windows),
+            System {
+                env: "VULKAN_SDK".to_owned(),
+                include: "Include".to_owned(),
+                lib: "Lib".to_owned(),
+                version: VersionFrom::Directory,
+                links: vec!["vulkan-1".to_owned()],
+            }
+        );
+    }
 }
