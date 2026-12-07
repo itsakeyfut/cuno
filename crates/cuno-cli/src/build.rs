@@ -260,9 +260,9 @@ pub fn build(
     // An exit code cuno names, a crash or a DLL that failed to load, and a
     // signal are said; the code is returned all the same, a signal's as a
     // shell gives it (commands.md, "Exit codes").
-    let ended = cuno_core::program::Ended::of(status);
-    match ended {
-        cuno_core::program::Ended::Code(code) => {
+    let terminated = cuno_core::program::Termination::of(status);
+    match terminated {
+        cuno_core::program::Termination::Exited(code) => {
             if let Some(name) = cuno_core::program::exit_code_name(code) {
                 shell.error(format!(
                     "`{}` ended with exit code 0x{:08X}, {name}",
@@ -271,7 +271,7 @@ pub fn build(
                 ));
             }
         }
-        cuno_core::program::Ended::Signal(n) => {
+        cuno_core::program::Termination::Signaled(n) => {
             let name = cuno_core::program::signal_name(n)
                 .map(|name| format!(" ({name})"))
                 .unwrap_or_default();
@@ -281,7 +281,7 @@ pub fn build(
             ));
         }
     }
-    Ok(ended.exit_code())
+    Ok(terminated.exit_code())
 }
 
 /// The profile `--release` or `--profile` names, `dev` by default; only the

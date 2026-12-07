@@ -160,30 +160,33 @@ fn a_plain_program_builds_and_runs_with_gcc_and_clang() {
     }
 }
 
-/// A program killed by a signal is reported with the signal's number and
-/// name, and `cuno run` exits 128 + that number, as a shell would, with
-/// GCC and with Clang (`docs/en/specs/commands.md`, "Exit codes").
+/// A program killed by a signal is reported with the signal's number, and
+/// its name when cuno names it, and `cuno run` exits 128 + that number, as
+/// a shell would, with GCC and with Clang (`docs/en/specs/commands.md`,
+/// "Exit codes").
 ///
-/// Mutation: return 1 for a signal (instead of `ended.exit_code()` in
-/// `cuno-cli`'s `build`); this test fails.
+/// Mutation: return 1 for a signal, drop the error line or the name, or
+/// give an unnamed signal a name; this test fails.
 #[test]
 fn run_reports_a_signal_and_exits_128_plus_its_number() {
     let Some(here) = here() else { return };
     for name in ["gcc", "clang"] {
-        let p = package("").file(
-            "src/main.cpp",
-            "#include <csignal>\nint main() { std::raise(SIGSEGV); }\n",
-        );
-        let run = cuno(&p, &here, &["-q", "run", "--compiler", name]);
-        assert_eq!(
-            (run.code, run.stdout.as_str(), run.stderr.as_str()),
-            (
-                Some(139),
-                "",
-                "error: `target/debug/app` was killed by signal 11 (SIGSEGV)\n"
-            ),
-            "{name}"
-        );
+        for (signal, code, said) in [
+            ("SIGSEGV", 139, "signal 11 (SIGSEGV)"),
+            ("SIGUSR1", 138, "signal 10"),
+        ] {
+            let p = package("").file(
+                "src/main.cpp",
+                &format!("#include <csignal>\nint main() {{ std::raise({signal}); }}\n"),
+            );
+            let run = cuno(&p, &here, &["-q", "run", "--compiler", name]);
+            let expected = format!("error: `target/debug/app` was killed by {said}\n");
+            assert_eq!(
+                (run.code, run.stdout.as_str(), run.stderr.as_str()),
+                (Some(code), "", expected.as_str()),
+                "{name} {signal}"
+            );
+        }
     }
 }
 

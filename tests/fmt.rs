@@ -131,15 +131,16 @@ exclude = [\"SRC/Third_Party/**\"]
     project.cuno(&["fmt", "--check"]).assert(0, "", "");
 }
 
-/// Off Windows an `exclude` pattern matches case and all, as the file
-/// system does: `SRC/Third_Party/**` does not leave `src/third_party/`
-/// alone (`dev-tools.md`, "`[fmt]` / `[lint]` keys").
+/// Off Windows an `exclude` pattern matches with regard to case, since the
+/// spec makes matching case-insensitive on Windows alone:
+/// `SRC/Third_Party/**` does not leave `src/third_party/` alone
+/// (`dev-tools.md`, "`[fmt]` / `[lint]` keys").
 ///
 /// Mutation: hand `targets::select` a case-insensitive comparison off
 /// Windows; this test fails.
 #[cfg(not(windows))]
 #[test]
-fn exclude_matches_case_and_all_off_windows() {
+fn exclude_is_case_sensitive_off_windows() {
     if require_llvm_tool("clang-format").is_none() {
         return;
     }
@@ -405,7 +406,8 @@ fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
     std::os::windows::fs::symlink_file(to, link).is_ok()
 }
 
-/// Makes `link` a symbolic link to the file `to`.
+/// Makes `link` a symbolic link to the file `to`; any account may, so it
+/// always does (and panics if it cannot).
 #[cfg(unix)]
 fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
     std::os::unix::fs::symlink(to, link).unwrap();

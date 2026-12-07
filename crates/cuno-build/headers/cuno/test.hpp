@@ -292,7 +292,8 @@ inline check approx_long_double(long double a, long double b, long double epsilo
 /// Whether `a` and `b` differ by at most `epsilon`, compared as `long double`
 /// as the C macro compares them. The conversion is written out, as the C
 /// macro writes its casts, so a `double` raises no `-Wdouble-promotion`
-/// where `long double` is wider than `double` (Clang on Linux).
+/// where `long double` is wider than `double` (Clang on Linux; the test
+/// headers build is compiled with that warning, which is the guard).
 template <class A, class B, class E>
 check approx(A a, B b, E epsilon) {
     return detail::approx_long_double(static_cast<long double>(a), static_cast<long double>(b),

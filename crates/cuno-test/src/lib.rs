@@ -25,7 +25,8 @@ use crate::record::{Ending, Report};
 pub struct ProcessOutput {
     /// Its exit code, or `None` when it was ended by a signal.
     pub code: Option<i32>,
-    /// The signal that ended it, when one did (Unix only).
+    /// The signal that killed it, when one did (Unix only); `Some` only
+    /// when `code` is `None`.
     pub signal: Option<i32>,
     /// What it wrote to stdout.
     pub stdout: Vec<u8>,
@@ -59,9 +60,9 @@ impl Launcher for SystemLauncher {
         let output = cuno_core::program::command(exe, args, env, cwd)
             .stdin(std::process::Stdio::null())
             .output()?;
-        let (code, signal) = match cuno_core::program::Ended::of(output.status) {
-            cuno_core::program::Ended::Code(code) => (Some(code), None),
-            cuno_core::program::Ended::Signal(n) => (None, Some(n)),
+        let (code, signal) = match cuno_core::program::Termination::of(output.status) {
+            cuno_core::program::Termination::Exited(code) => (Some(code), None),
+            cuno_core::program::Termination::Signaled(n) => (None, Some(n)),
         };
         Ok(ProcessOutput {
             code,
@@ -243,7 +244,7 @@ fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
 /// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
 /// searched for, then its name when cuno names it; a signal by its number,
 /// then its name when cuno names it (`testing.md`, "Output").
-fn exit_code(code: Option<i32>, signal: Option<i32>) -> String {
+fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
     match (code, signal) {
         (None, Some(n)) => match cuno_core::program::signal_name(n) {
             Some(name) => format!("killed by signal {n}, {name}"),
@@ -259,9 +260,10 @@ fn exit_code(code: Option<i32>, signal: Option<i32>) -> String {
 }
 
 /// How `output`'s process ended, as the end of a sentence about it: "ended
-/// with exit code 3", or "was killed by signal 6, SIGABRT".
+/// with exit code 3", or "was killed by signal 6, SIGABRT", the verb chosen
+/// for the wording [`how_ended`] gives each case.
 fn ended_with(output: &ProcessOutput) -> String {
-    let how = exit_code(output.code, output.signal);
+    let how = how_ended(output.code, output.signal);
     match output.code {
         None if output.signal.is_some() => format!("was {how}"),
         _ => format!("ended with {how}"),
@@ -463,13 +465,13 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         },
         Err(note) => (no_report(), Some(note)),
     };
-    let code = exit_code(output.code, output.signal);
+    let ending = how_ended(output.code, output.signal);
     let (verdict, note) = match (&report.ending, report.failures.is_empty(), note) {
         (_, _, Some(note)) => (Verdict::Failed, Some(note)),
         (Ending::Unfinished, _, None) => (
             Verdict::Failed,
             Some(format!(
-                "the test ended without reporting a result ({code})"
+                "the test ended without reporting a result ({ending})"
             )),
         ),
         // A skip after a failed check fails (testing.md, "Contract between
@@ -1402,7 +1404,7 @@ mod tests {
             "{text}"
         );
         // A crash code cuno does not name is the code alone.
-        assert_eq!(exit_code(Some(-2), None), "exit code 0xFFFFFFFE");
+        assert_eq!(how_ended(Some(-2), None), "exit code 0xFFFFFFFE");
         assert!(text.contains("test quiet skip ... skipped\n"), "{text}");
 
         let mut fake = Fake::default();

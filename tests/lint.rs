@@ -518,7 +518,8 @@ fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
     std::os::windows::fs::symlink_file(to, link).is_ok()
 }
 
-/// Makes `link` a symbolic link to the file `to`.
+/// Makes `link` a symbolic link to the file `to`; any account may, so it
+/// always does (and panics if it cannot).
 #[cfg(unix)]
 fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
     std::os::unix::fs::symlink(to, link).unwrap();
