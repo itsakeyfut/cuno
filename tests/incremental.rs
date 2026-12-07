@@ -139,8 +139,9 @@ fn only_what_a_change_reaches_is_rebuilt() {
 
 /// Changing `[build] defines` changes every compile's command line, so
 /// every source is recompiled. Whether it then relinks depends on whether
-/// the objects changed, which they need not (`build.md`, "Deciding what
-/// changed": inputs are compared by content).
+/// the objects changed (`build.md`, "Deciding what changed": inputs are
+/// compared by content): on Windows they do, and the link runs again;
+/// GCC and Clang on Linux make the same objects, and it need not.
 ///
 /// Mutation: ignore the command line; this test fails.
 #[test]
@@ -156,11 +157,11 @@ fn a_changed_setting_recompiles_what_it_affects() {
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[build]\ndefines = [\"X=1\"]\n",
         )
         .unwrap();
-        assert_eq!(
-            ran(&build(&project, name)).0,
-            ["main", "one", "two"],
-            "{name}"
-        );
+        let (compiled, linked) = ran(&build(&project, name));
+        assert_eq!(compiled, ["main", "one", "two"], "{name}");
+        if cfg!(windows) {
+            assert!(linked, "{name}");
+        }
     }
 }
 

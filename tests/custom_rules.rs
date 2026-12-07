@@ -115,13 +115,13 @@ fn tool() -> &'static [u8] {
     })
 }
 
-/// The tool written to `path`, which may be run: on every host it keeps
-/// the name the rules give it, `.exe` included.
 /// `path`, written with `/`, as the host writes it.
 fn native(path: &str) -> String {
     path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
+/// The tool written to `path`, which may be run: on every host it keeps
+/// the name the rules give it, `.exe` included.
 fn put_tool(path: &Path) {
     std::fs::write(path, tool()).unwrap();
     #[cfg(not(windows))]
