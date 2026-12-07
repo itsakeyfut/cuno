@@ -1,5 +1,7 @@
 # Overview
 
+This page defines what cuno is for, who uses it, and what the MVP aims for and does not aim for.
+
 ## Purpose
 
 cuno is an integrated tool for C/C++. It combines package management, build management, toolchain management, and development tools into a single command, so that C/C++ development can be started and continued with **the same feel as cargo**.
@@ -24,7 +26,7 @@ What it replaces: CMake, Ninja, ctest, separate management of `.clang-format` / 
 
 The following workflow works on Windows 11:
 
-```
+```sh
 cuno new mygame   # generate a project + sample code (with tests)
 cd mygame
 cuno fmt          # format
@@ -52,7 +54,7 @@ cuno run          # build and run
 ## Anti-goals (considered failures even if they work)
 
 - Users have to write CMake or another build DSL
-- Configuration is scattered across many files beyond `Cuno.toml` + `.cuno/config.toml` (the per-user `<cuno home>/config.toml` and the build script as an escape hatch are exceptions; see [manifest.md](manifest.md))
+- Configuration is scattered across many files beyond `Cuno.toml` + `.cuno/config.toml` (the user-level `<cuno home>/config.toml` and the build script as an escape hatch are exceptions; see [manifest.md](manifest.md))
 - An IDE is required to get started
 - Users have to look up dependency hash values by hand
 - Users have to memorize compiler-specific flags (`/WX`, `-Werror`, etc.)

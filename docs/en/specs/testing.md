@@ -1,5 +1,7 @@
 # Testing
 
+This page defines how tests are written in cuno, and how `cuno test` finds and runs them and shows their results. It also defines the API of the test headers cuno bundles and the contract between cuno and test executables.
+
 ## Policy: A + B
 
 | | Description | Intended for |
@@ -122,18 +124,22 @@ cuno_test("add works") {
 
 - **Enabling define**: In test builds, cuno defines `CUNO_TEST`. When compiling a C file with MSVC, it also defines a value unique to that file as `CUNO_TEST_UNIT` (see MSVC's C under "Registration" below).
 - **Warnings in normal builds**: No warnings caused by tests (unused functions, etc.) are emitted.
-- **Normal builds and the runtime**: Normal builds do not link the bundled runtime. In normal builds, the C++20-and-later entry point carries its own do-nothing versions of the runtime's functions (because GCC, when not optimizing, also compiles the tests inside a suite that is never called, and they refer to the runtime). So linking objects compiled without `CUNO_TEST` and the runtime into one program makes the definitions of the same names collide under GCC, which is a link error. cuno's builds never produce this combination (a test build compiles every source with `CUNO_TEST`).
+- **Normal builds and the runtime**: Normal builds do not link the bundled runtime.
+  - In normal builds, the C++20-and-later entry point carries its own do-nothing versions of the runtime's functions (because GCC, when not optimizing, also compiles the tests inside a suite that is never called, and they refer to the runtime).
+  - So linking objects compiled without `CUNO_TEST` and the runtime into one program makes the definitions of the same names collide under GCC, which is a link error. cuno's builds never produce this combination (a test build compiles every source with `CUNO_TEST`).
 - **Builds with exceptions disabled**: Game development often builds with exceptions disabled. Aborting a test via `require` / `cuno_require_*` must work even with exceptions disabled.
   - How: each test runs in its own process (see "Execution model" below), so when `require` fails, the test writes its result and ends that process. Neither exceptions nor `longjmp` are used.
-- **Registration**: Tests are registered by static initialization at program startup (the modern API through a static `suite` variable, the macro API through a function called at program startup: for MSVC's C, it is placed in the area that lists those functions, `.CRT$XCU`; for Clang and GCC, it is given the `constructor` attribute). cuno does not read sources to find tests.
-  - Registered tests are kept in order of file, then line (those at the same place in the order they were registered). The order a file's initializers run in differs between compilers (GCC runs the last first), so the order is made the same on every compiler.
+- **Registration**: Tests are registered by static initialization at program startup. cuno does not read sources to find tests.
+  - The modern API registers through a static `suite` variable, the macro API through a function called at program startup. For MSVC's C, that function is placed in the area that lists those functions, `.CRT$XCU`; for Clang and GCC, it is given the `constructor` attribute.
   - Reason: reading sources can miss tests that go through macros or `#if`. A missed test would never run, and the run would still be reported as a success.
+  - Registered tests are kept in order of file, then line (those at the same place in the order they were registered). The order a file's initializers run in differs between compilers (GCC runs the last first), so the order is made the same on every compiler.
 - **Bundled runtime**: The registry and `main` live in a C source bundled with the headers (`cuno/test_main.c`), which is linked into every executable of a test build. Both entry points register through this C interface.
 - **Mixed languages**: Each file uses the entry point for its own language. A `.c` file in a C++ package uses `cuno/test.h`; a `.cpp` file in a C package uses the entry point that fits its standard (`cuno/test.hpp` for C++20 and later). Tests written either way register with the same runtime and run in the same test executable.
 - **Test identity**: Determined by the pair of "name" and "source location (file + line)". cuno makes this decision, using the location of each registration that the test executable reports in its list.
   - Multiple registrations from the same location (when a header is included by multiple translation units) are merged into one.
-  - Except that registering the same name from the same location more than once within one translation unit, such as a `test` inside a loop or a function containing `test` called twice, inside a suite or outside one, is an error as a duplicate. A header's tests are registered once from each translation unit, which tells the two cases apart. The modern API tells the test executable which translation unit called `test`.
-    - Rationale: merged, every registration after the first would never run, and the tests would be reported as passing. Giving each registration its own name runs each.
+  - Except that registering the same name from the same location more than once within one translation unit, such as a `test` inside a loop or a function containing `test` called twice, inside a suite or outside one, is an error as a duplicate.
+    - A header's tests are registered once from each translation unit, which tells the two cases apart. The modern API tells the test executable which translation unit called `test`.
+    - Reason: merged, every registration after the first would never run, and the tests would be reported as passing. Giving each registration its own name runs each.
   - Whether two locations are in the same file is decided by the file system, not by how the path is spelled (same as [project-layout.md](project-layout.md)). The same header included under different spellings, such as `"util.h"` and `"../src/util.h"`, is the same location.
   - If a test with the same name exists at a different location, it is an error as a duplicate.
 - **Tests in headers**: The modern API registers them only once via the identity rule above. The macro API does not support tests in headers; when multiple registrations from the same location are detected, it reports an error with guidance.
@@ -183,7 +189,7 @@ cuno_test("add works") {
 
 Follows cargo.
 
-```
+```text
 running 3 tests
 test add works ... ok
 test parse rejects empty ... FAILED
@@ -204,10 +210,35 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - When cuno colors its output (`--color` and its precedence in [commands.md](commands.md#available-for-all-commands)), the verdict word of each test's line is colored: `ok` green, `FAILED` red, `skipped` yellow (the reason uncolored). The verdict word of the `test result:` line gets the same color. A test's name and what the test executable printed are not colored.
   - Reason: so a failure can be found by eye among many tests. The colors are the same bold colors as cuno's other output (`error` red, `warning` yellow, `Compiling` and the like green).
 - Each test's line is printed in the order the tests finish (tests run in parallel, so this is not necessarily name order). A skipped test with a reason is shown as `test slow path ... skipped (reason)`.
-- The failure details go under `failures:`, per test: `---- name ----`, then the failed checks (`file:line: message`, with the file as a path relative to the project root), then the `info` notes, then the captured standard output and standard error. A test that ended without writing the result file shows its exit code, as in `the test ended without reporting a result (exit code 3)`. On Windows, exit codes that mean a crash (such as `0xC0000005`, the ones that come out negative) are shown in hexadecimal. Those in the table in [commands.md](commands.md#cuno-run) are followed by their name (`the test ended without reporting a result (exit code 0xC0000005, access violation)`). Any other is shown as the code alone. On Linux, a test ended by a signal is shown as in `the test ended without reporting a result (killed by signal 11, SIGSEGV)` (the signals given a name are the same as in commands.md). The same holds for the exit code of a `--list` that ended with one other than 0.
+- The failure details go under `failures:`, per test: `---- name ----`, then the failed checks (`file:line: message`, with the file as a path relative to the project root), then the `info` notes, then the captured standard output and standard error.
+- A test that ended without writing the result file shows its exit code as follows.
+
+  ```text
+  the test ended without reporting a result (exit code 3)
+  ```
+
+  - On Windows, exit codes that mean a crash (such as `0xC0000005`, the ones that come out negative) are shown in hexadecimal. Those in the table in [commands.md](commands.md#cuno-run) are followed by their name. Any other is shown as the code alone.
+
+    ```text
+    the test ended without reporting a result (exit code 0xC0000005, access violation)
+    ```
+
+  - On Linux, a test ended by a signal is shown as follows (the signals given a name are the same as in commands.md).
+
+    ```text
+    the test ended without reporting a result (killed by signal 11, SIGSEGV)
+    ```
+
+  - The exit code of a `--list` that ended with one other than 0 is shown in the same form.
 - With `--nocapture`, each test's output is printed all together right after that test's line. Even when tests run in parallel, the output of two tests is never mixed.
 - A test executable whose list cannot be taken (it cannot be started, `--list` exits with a non-zero code, a test with the same name exists at a different location, one translation unit registers the same name from the same location more than once, a macro-API test is in a header, or a file under `tests/` registers no test with cuno) is reported with `error:`, and none of that test executable's tests are run.
-  - For a file under `tests/` with no test, the output is `` error: `tests/calc_test.cpp` registers no test with cuno `` and `help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet`. The count is of the file's own tests, taken before the name filter (a filter that leaves none is not an error, and tests registered by helper files in subdirectories of `tests/` do not count).
+  - For a file under `tests/` with no test, the following error is printed. The count is of the file's own tests, taken before the name filter (a filter that leaves none is not an error, and tests registered by helper files in subdirectories of `tests/` do not count).
+
+    ```text
+    error: `tests/calc_test.cpp` registers no test with cuno
+    help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet
+    ```
+
     - Reason: tests written for another framework (GoogleTest's `TEST` and the like) do not register with cuno, and would otherwise make `running 0 tests` a success, reporting a pass while not one test ran. A file under `tests/` is the place for tests, so none is treated as a mistake. The test executable of the sources (sources without tests included) may have none.
 
 ## Later (outside the MVP)

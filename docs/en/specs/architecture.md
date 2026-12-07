@@ -1,5 +1,7 @@
 # Internal Structure of cuno Itself
 
+This page decides how cuno itself (its Rust code) is split into crates, which crate may depend on which, and where rules used by several commands live. It also decides the repository layout, the main external libraries, the tests of cuno itself, and the Rust version.
+
 ## Crate layout
 
 A Rust workspace, with crates split by role.
@@ -19,11 +21,16 @@ A Rust workspace, with crates split by role.
 | `cuno-script` | Embedding Lua build scripts | Later |
 | `cuno-deps` | Dependency resolution, fetching, and the lock file ([dependencies.md](dependencies.md)) | Dependency management stage 1 |
 
-- Within `cuno-build`, "building the build graph" and "executing the graph" are separated into modules (leaving room for a future Ninja backend).
-  - A node of the graph (one step, such as a compilation) is data holding the program to run, its arguments, inputs and outputs, plus the kind of step (a compilation with its source, a link, a custom step) and how its header dependencies are discovered (none, a depfile, MSVC's JSON, `/showIncludes`). The kind and the discovery method are held as values decided by `cuno-toolchain`, not guessed by reading the arguments again.
-    - Environment variables and the working directory are not held per step, because they are the same for almost every step (the compiler's environment and the project root). Two differ, each decided by the kind of step: a custom rule's step runs in its package's root (the step holds that directory), and a recipe's CMake step runs in an environment without the variables that change CMake's settings ([dependencies.md](dependencies.md#building)). When something needs an arbitrary environment per step, the step will hold it then.
-    - Every place that behaves differently by kind of step is written as a `match` covering every kind, so that adding a new kind (archives in M6, custom steps in M7) makes every place that does not answer for it a compile error.
-    - Rationale: so that compile_commands.json and a future Ninja backend can be produced from the graph without executing it. Both need to know which step compiles which source, and how header dependencies are discovered.
+Within `cuno-build`, "building the build graph" and "executing the graph" are separated into modules (leaving room for a future Ninja backend).
+
+- A node of the graph (one step, such as a compilation) is data holding the program to run, its arguments, inputs and outputs, plus the kind of step (a compilation with its source, a link, a custom step) and how its header dependencies are discovered (none, a depfile, MSVC's JSON, `/showIncludes`). The kind and the discovery method are held as values decided by `cuno-toolchain`, not guessed by reading the arguments again.
+  - Environment variables and the working directory are not held per step, because they are the same for almost every step (the compiler's environment and the project root). Two differ, each decided by the kind of step.
+    - A custom rule's step runs in its package's root (the step holds that directory).
+    - A recipe's CMake step runs in an environment without the variables that change CMake's settings ([dependencies.md](dependencies.md#building)).
+  - When something needs an arbitrary environment per step, the step will hold it then.
+  - Every place that behaves differently by kind of step is written as a `match` covering every kind.
+    - Reason: so that adding a new kind (archives in M6, custom steps in M7) makes every place that does not answer for it a compile error.
+  - Reason: so that compile_commands.json and a future Ninja backend can be produced from the graph without executing it. Both need to know which step compiles which source, and how header dependencies are discovered.
 
 ### What goes in `cuno-core`
 
@@ -34,13 +41,27 @@ Only the following seven. To add anything else, change this specification first.
 | Error classification | The classification of exit codes (1: a problem with the user's code or build artifacts, 2: incorrect usage, 3: a configuration or environment problem, 101: an internal cuno error; [commands.md](commands.md#exit-codes)), and a common trait that every crate's error type implements (returning the classification and an optional `help:`). Displaying the error is done in one place, in `cuno-cli`, and exiting the process in one place, in the cuno binary |
 | Output | Cargo-style progress lines (`Compiling` / `Finished` / `Running`), warnings and errors, color and verbosity (`[term]`, `NO_COLOR`). Crates do not print directly; they write through this |
 | cuno home | Deciding where the cuno home is (as in [distribution.md](distribution.md#cuno-home-directory)) |
-| List of environment variables | The type through which the environment variables the cuno binary collected are passed to libraries as a value. On Windows, names are looked up without distinguishing upper and lower case |
-| Path identity | The one way of judging whether two paths are the same place, or whether one is inside the other ([project-layout.md](project-layout.md#source-collection-and-linking)). Classifying sources, checking the output directory, and matching Visual Studio locations use it. Rationale: the same question had several answers that compared spellings in different ways, and each new place that used it had the same kind of mistake fixed separately |
-| Starting a built program | How cuno decides, when it starts an executable it built, the environment variables (only those cuno received; the compiler environment is not passed on), the working directory (the project root), the path it displays (relative to the current directory) and the names of exit codes (crashes and the like) ([commands.md](commands.md#cuno-run), [testing.md](testing.md#execution)). `cuno run` and test execution use it. How standard input and output are handled (`cuno run` leaves them connected, tests capture them) is decided by the caller. Rationale: it was written in two places, and the display of one was later brought back in line with the other |
-| Scratch directory | How to create a directory used by a single run only and shared with nothing else, and remove it when done. Its name is `cuno-<command>-<process id>-<n>`; an existing one is never used, whoever created it, and the next number is tried instead. When it cannot be created in the temporary directory (on Windows, the one the environment variable `TMP`, or else `TEMP`, names), every command reports ``error: cannot create <directory> to <purpose>: <reason>`` (`<purpose>` is `check clang`, `format`, `analyse` and so on) with `help: set TMP and TEMP to a directory that exists and can be written` (exit code 3). Work such as checking the standard library creates it only once that work is known to be needed. A build also checks that one can be created before compiling, even with a compiler that has no standard library check (MSVC), with `<purpose>` `compile`: the compiler itself uses the temporary directory (cl stops with D8050 when it cannot), and its message makes the cause hard to read. The build, `cuno fmt`, `cuno lint`, `cuno doctor` and test execution use it. Rationale: it was written in four places, the same bug (reusing a name) was fixed twice separately, and the error and `help:` when `TEMP` was unusable also differed from command to command |
+| List of environment variables | The type through which the environment variables the cuno binary collected are passed to libraries as a value. On Windows, names are looked up without distinguishing upper and lower case. Reason: compiler detection, cuno home resolution and reading the configuration all need environment variables, and libraries receive them as values ([Dependencies between crates](#dependencies-between-crates)). It keeps the case-insensitive lookup on Windows from being written again in each crate |
+| Path identity | The one way of judging whether two paths are the same place, or whether one is inside the other ([project-layout.md](project-layout.md#source-collection-and-linking)). Classifying sources, checking the output directory, and matching Visual Studio locations use it. Reason: the same question had several answers that compared spellings in different ways, and each new place that used it had the same kind of mistake fixed separately |
+| Starting a built program | How cuno decides, when it starts an executable it built, the environment variables (only those cuno received; the compiler environment is not passed on), the working directory (the project root), the path it displays (relative to the current directory) and the names of exit codes (crashes and the like) ([commands.md](commands.md#cuno-run), [testing.md](testing.md#execution)). `cuno run` and test execution use it. How standard input and output are handled (`cuno run` leaves them connected, tests capture them) is decided by the caller. Reason: it was written in two places, and the display of one was later brought back in line with the other |
+| Scratch directory | How to create a directory used by a single run only and shared with nothing else, and remove it when done (its name, and the error when it cannot be created, are below the table). The build, `cuno fmt`, `cuno lint`, `cuno doctor` and test execution use it. Reason: it was written in four places, the same bug (reusing a name) was fixed twice separately, and the error and `help:` when `TEMP` was unusable also differed from command to command |
 
-- Reason for the list of environment variables: compiler detection, cuno home resolution and reading the configuration all need environment variables, and libraries receive them as values ([Dependencies between crates](#dependencies-between-crates)). It keeps the case-insensitive lookup on Windows from being written again in each crate.
-- Rationale: library crates cannot depend on the cuno binary. Without a shared place, either each crate decides exit codes and display on its own, or `cuno-cli` must know every crate's errors and map them to exit codes. In the latter case, an error whose mapping was forgotten silently becomes exit code 1.
+- Reason: library crates cannot depend on the cuno binary. Without a shared place, either each crate decides exit codes and display on its own, or `cuno-cli` must know every crate's errors and map them to exit codes. In the latter case, an error whose mapping was forgotten silently becomes exit code 1.
+
+A scratch directory is named `cuno-<command>-<process id>-<n>`. An existing one is never used, whoever created it, and the next number is tried instead.
+
+When a scratch directory cannot be created in the temporary directory (on Windows, the one the environment variable `TMP`, or else `TEMP`, names), every command reports the following error (exit code 3). `<purpose>` is `check clang`, `format`, `analyse` and so on.
+
+```text
+error: cannot create <directory> to <purpose>: <reason>
+help: set TMP and TEMP to a directory that exists and can be written
+```
+
+Work such as checking the standard library creates it only once that work is known to be needed.
+
+A build checks that one can be created before compiling, even with a compiler that has no standard library check (MSVC) (`<purpose>` is `compile`).
+
+- Reason: the compiler itself uses the temporary directory (cl stops with D8050 when it cannot), and its message makes the cause hard to read.
 
 ### What goes in `src/` and `cuno-cli`
 
@@ -70,13 +91,15 @@ The command modules are limited to those in the following table. `tests/architec
 | `self_cmd` | `self update`, `self uninstall` |
 
 - `build` holds four commands because they share one build flow, as in [commands.md](commands.md#available-for-build-commands-build--run--check--test).
-- Rationale: when there is a place to put processing that several commands share, processing accumulates there without anyone asking which crate should answer, and rules get duplicated (the toolchain preparation shared by the build and doctor, and doctor holding a copy of the compiler selection order). Removing the shared place forces the decision of where something belongs at the time it is written. Also, because only `main.rs` reads the process, commands can be called with values alone.
+- Reason: when there is a place to put processing that several commands share, processing accumulates there without anyone asking which crate should answer, and rules get duplicated (the toolchain preparation shared by the build and doctor, and doctor holding a copy of the compiler selection order). Removing the shared place forces the decision of where something belongs at the time it is written. Also, because only `main.rs` reads the process, commands can be called with values alone.
 
 ## Dependencies between crates
 
-The allowed directions of dependency are limited to the following. `tests/architecture.rs` reads this table, compares it with each crate's dependencies as Cargo resolves them (normal dependencies and build-script dependencies, including target-specific ones), and fails on a dependency not in the table, or on a crate not in the table. Test-only dependencies (`[dev-dependencies]`) are out of scope, since they do not shape what is built.
+The allowed directions of dependency are limited to the following.
 
-- The "(later)" rows are provisional, to be revisited when the milestone that creates the crate designs it.
+`tests/architecture.rs` reads this table, compares it with each crate's dependencies as Cargo resolves them (normal dependencies and build-script dependencies, including target-specific ones), and fails on a dependency not in the table, or on a crate not in the table. Test-only dependencies (`[dev-dependencies]`) are out of scope, since they do not shape what is built.
+
+The "(later)" rows are provisional, to be revisited when the milestone that creates the crate designs it.
 
 | Crate | May depend on |
 |---|---|
@@ -94,19 +117,19 @@ The allowed directions of dependency are limited to the following. `tests/archit
 | `cuno` (the binary) | `cuno-cli`, `cuno-core` |
 
 - **`cuno-manifest` depends on `cuno-toolchain`, not the reverse.** `cuno-toolchain` defines the kinds of compiler and the types of the settings that flag translation receives, and `cuno-manifest` reads TOML into those types (`[build.<compiler>]` is also looked up by the kind of compiler).
-  - Every decision that branches on the kind of compiler (how its command line is written, whether it is of the MSVC or the LLVM family, which LLVM tool it is) is answered in one place in `cuno-toolchain`, covering every kind. Other code does not compare kinds but uses those answers, so a new compiler does not compile while any decision is unanswered for it.
+  - Every decision that branches on the kind of compiler (how its command line is written, whether it is of the MSVC or the LLVM family, which LLVM tool it is) is answered in one place in `cuno-toolchain`, covering every kind. Other code does not compare kinds but uses those answers. A new compiler does not compile while any decision is unanswered for it.
   - The names `Cuno.toml` can be written with (the keys of `[build.<compiler>]` and `[toolchain.version]`) belong to `cuno-manifest`, since they include compilers cuno recognises but cannot build with (`gcc` / `safec`). The mapping from a kind of compiler to its name is made in one place in `cuno-manifest`.
-  - Rationale: to keep the structure of TOML out of the compiler abstraction. Adding a compiler then takes a change to `cuno-toolchain` alone (design principle 5 in [concept.md](../concept.md)).
+  - Reason: to keep the structure of TOML out of the compiler abstraction. Adding a compiler then takes a change to `cuno-toolchain` alone (design principle 5 in [concept.md](../concept.md)).
 - `cuno-test` holds only running tests and displaying their results. Building tests is one mode of `cuno-build`.
-  - Rationale: it only runs the executables it is given and collects the results, so it needs no knowledge of settings or compilers.
+  - Reason: it only runs the executables it is given and collects the results, so it needs no knowledge of settings or compilers.
 - `cuno-cli` gives `cuno-tools` the list of target files in "the places where the package's code lives" ([project-layout.md](project-layout.md#where-the-packages-code-lives)), and the path of compile_commands.json. `cuno-build` builds the list with the same walk as classifying sources (the output directory, links to directories, how upper and lower case are treated). What lint acts on is decided by the list; compile_commands.json only supplies each source's command. `cuno-tools` does not depend on `cuno-build`.
-  - Rationale: with two walks, the handling of the output directory and of other spellings of the same name would diverge (the same kind of mistake has been fixed several times in classifying sources). The command module (`cuno-cli`) holds no rules, so the walk is placed where classifying sources is.
+  - Reason: with two walks, the handling of the output directory and of other spellings of the same name would diverge (the same kind of mistake has been fixed several times in classifying sources). The command module (`cuno-cli`) holds no rules, so the walk is placed where classifying sources is.
 - `cuno-build` does not depend on `cuno-deps` / `cuno-script`. Resolved dependencies and script results are passed by `cuno-cli` as data.
 - Downloading and computing the SHA-256 live in one place, `cuno-fetch` (the caller compares the computed value with the one it expects), which returns a failure as a `cuno-fetch` error carrying the URL and curl's explanation, used by cuno's self-update (`cuno-self`) and by fetching dependencies (`cuno-deps`).
-  - Rationale: with the limits for stalls and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only seven things several crates use in common", so the network and `sha2` do not go into it.
+  - Reason: with the limits for stalls and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only seven things several crates use in common", so the network and `sha2` do not go into it.
 - **Library crates do not read the process's environment variables, command-line arguments, current directory, the location of the temporary directory or the number of CPU cores directly.** The cuno binary (`main.rs`) collects them and passes them as values (for example, passing the list of environment variables to cuno home resolution and to compiler detection).
   - Likewise, the OS cuno runs on (the host) is received as a value rather than decided directly with `cfg!` and the like. The OS being built for (the target) is distinguished from the host, as in [manifest.md](manifest.md). In the MVP, the binary passes target = host.
-  - Rationale: so that tests can construct any environment, and the behavior of a library does not depend on the environment of whatever process it happens to run in. Making the host a value lets branches for other OSes be tested on Windows CI as well.
+  - Reason: so that tests can construct any environment, and the behavior of a library does not depend on the environment of whatever process it happens to run in. Making the host a value lets branches for other OSes be tested on Windows CI as well.
 
 ## Owners of shared rules
 
@@ -125,11 +148,11 @@ A rule used by several commands is held in one place, by the crate below. Each c
 
 - Settings are decided in this order: `cuno-manifest` reads each layer and decides the precedence of each value, `cuno-toolchain` selects the compiler from the result, and `cuno-manifest` layers `[platform.*]` / `[build.<compiler>]` / `[profile.*]` for the selected compiler, target and profile.
 - Paths have two owners. Where a path the user wrote (in configuration files or command-line arguments) is resolved from belongs to `cuno-manifest`; where cuno puts its outputs (the layout inside `target/`) belongs to `cuno-build`.
-  - Rationale: the former is a question of what the configuration means and the latter a question of how the build works, and they change for different reasons.
+  - Reason: the former is a question of what the configuration means and the latter a question of how the build works, and they change for different reasons.
 
 ## Repository layout
 
-```
+```text
 cuno/
 ├── Cargo.toml        # the workspace, and also the cuno package (binary)
 ├── src/main.rs       # the cuno binary (the only file in src/)

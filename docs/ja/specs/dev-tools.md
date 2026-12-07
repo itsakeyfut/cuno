@@ -1,5 +1,7 @@
 # 開発ツール
 
+`cuno fmt` と `cuno lint` が何を包み、どのファイルを対象にし、`Cuno.toml` の `[fmt]` / `[lint]` で何を設定できるかを決める。ツールのバージョン、ドキュメント生成、IDE / エディタ連携の方針もここで扱う。
+
 ## コマンド
 
 | コマンド | 中身 | cargo での対応 |
@@ -9,20 +11,34 @@
 
 ## 設定
 
-- フォーマッタ / リンタの設定は `Cuno.toml` の `[fmt]` / `[lint]` に書く。利用者は `.clang-format` / `.clang-tidy` を書かない。cuno が設定を各ツールに渡す。
-- **エディタ用の生成物**: cuno は `Cuno.toml` の `[fmt]` / `[lint]` から `.clang-format` / `.clang-tidy` を生成し、プロジェクト直下に置く（`cuno new` が `.gitignore` に追加する）。
-  - 理由: エディタが clangd 等で整形・解析すると、これらのファイルがない場合は LLVM の既定（インデント 2 等）で動き、`cuno fmt` / `cuno lint` と結果が食い違うため。
-  - 正は常に `Cuno.toml`。生成物を利用者が編集しても、次の生成で上書きされる。生成物には、cuno が生成したことを示す 1 行目を付ける。
-  - 1 行目がその印でないファイル（利用者が書いた `.clang-format` など）や、ファイルではないもの（リンク、ディレクトリ）は書き換えない。そのまま残し、生成するたびに ``warning: kept the hand-written `.clang-format`; remove it to have cuno write it from Cuno.toml`` を出す（リンクやディレクトリのときは「書き込めなかった」警告）。どちらもコマンドは続ける。
-    - 理由: git で管理している既存のリポジトリでは、黙って上書きすると利用者のファイルが失われる。リンクをたどって書くと、プロジェクトの外のファイルを書き換えてしまう。
-  - 中身が変わらないときは書き直さない（エディタが設定を読み直さずに済む）。
-  - 利用者が書く設定ファイルではないため、「設定ファイルを増やさない」方針には触れない（compile_commands.json と同じ扱い。[build.md](build.md)）。
-  - `build` / `run` / `check` / `test` / `lint` / `fmt` の実行時に生成する（`fmt --check` は何も書き込まないので生成しない）。compile_commands.json を生成するコマンドは [build.md](build.md#出力) が決め、`fmt` は含まない。
+フォーマッタ / リンタの設定は `Cuno.toml` の `[fmt]` / `[lint]` に書く。利用者は `.clang-format` / `.clang-tidy` を書かない。cuno が設定を各ツールに渡す。
+
+**エディタ用の生成物**: cuno は `Cuno.toml` の `[fmt]` / `[lint]` から `.clang-format` / `.clang-tidy` を生成し、プロジェクト直下に置く（`cuno new` が `.gitignore` に追加する）。
+
+- 理由: エディタが clangd 等で整形・解析すると、これらのファイルがない場合は LLVM の既定（インデント 2 等）で動き、`cuno fmt` / `cuno lint` と結果が食い違うため。
+
+正は常に `Cuno.toml`。生成物を利用者が編集しても、次の生成で上書きされる。生成物には、cuno が生成したことを示す 1 行目を付ける。
+
+1 行目がその印でないファイル（利用者が書いた `.clang-format` など）や、ファイルではないもの（リンク、ディレクトリ）は書き換えない。そのまま残し、生成するたびに次の警告を出す（リンクやディレクトリのときは「書き込めなかった」警告）。どちらもコマンドは続ける。
+
+```text
+warning: kept the hand-written `.clang-format`; remove it to have cuno write it from Cuno.toml
+```
+
+- 理由: git で管理している既存のリポジトリでは、黙って上書きすると利用者のファイルが失われる。リンクをたどって書くと、プロジェクトの外のファイルを書き換えてしまう。
+
+中身が変わらないときは書き直さない（エディタが設定を読み直さずに済む）。
+
+生成物は利用者が書く設定ファイルではないため、「設定ファイルを増やさない」方針には触れない（compile_commands.json と同じ扱い。[build.md](build.md)）。
+
+`build` / `run` / `check` / `test` / `lint` / `fmt` の実行時に生成する（`fmt --check` は何も書き込まないので生成しない）。compile_commands.json を生成するコマンドは [build.md](build.md#出力) が決め、`fmt` は含まない。
 
 ## 実装方針
 
-- **フォーマッタ**: 当初は clang-format を包む。将来、自作の実装に差し替えられる設計にする（字句解析 + 整形ルールで実現でき、C++ の完全な意味解析は不要なため、長期的には自作が現実的）。
-- **リンタ**: clang-tidy を包み続ける（多くのチェックが C++ の完全な意味解析を必要とし、自作は非現実的なため）。cuno 独自の軽量チェックを追加できるようにする。
+- **フォーマッタ**: 当初は clang-format を包む。将来、自作の実装に差し替えられる設計にする。
+  - 理由: 字句解析 + 整形ルールで実現でき、C++ の完全な意味解析は不要なため、長期的には自作が現実的。
+- **リンタ**: clang-tidy を包み続ける。cuno 独自の軽量チェックを追加できるようにする。
+  - 理由: 多くのチェックが C++ の完全な意味解析を必要とし、自作は非現実的なため。
 
 ## 対象ファイル
 
@@ -31,27 +47,64 @@
 | `cuno fmt` | パッケージのコードの置き場（[project-layout.md](project-layout.md#パッケージのコードの置き場)）にある C/C++ ファイル（`[fmt] exclude` を除く） |
 | `cuno lint` | パッケージのコードの置き場にある C/C++ ファイル（`[lint] exclude` を除く）。ソースは compile_commands.json のコマンドで、ヘッダはそれを含むソースを通して解析する。テストコード（`CUNO_TEST` を有効にした状態）も解析する |
 
-- 対象の拡張子: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`。
-- `.h` はパッケージの言語（[manifest.md](manifest.md#package)）として扱う（cuno 既定スタイルのポインタ位置が C と C++ で異なるため）。
-- 整形のスタイルは、`.c` や `.cpp` も含めて、すべてのファイルにパッケージの言語のものを使う。C++ のパッケージに同梱した `.c` も `int* p` になる。
-  - 理由: `.clang-format` で言語ごとにスタイルを分ける `Language: C` は新しい clang-format で加わったもので、最低バージョン 17 で読めることを確かめられない。分けられない形に揃えれば、エディタの整形と `cuno fmt` の結果が必ず一致する。
-- `exclude` のパターン（`[fmt]` / `[lint]` 共通）は、プロジェクトのルートからのパスに当てる glob。`*` はディレクトリの区切りをまたがない 0 文字以上、`**` は 0 段以上のディレクトリ、`?` は区切り以外の 1 文字。区切りは `/` で書く。Windows では大文字と小文字を区別しない。例: `third_party/**`、`src/generated/*.cpp`。
-  - パターンとして読めない値（`***` など）はエラー（終了コード 3）で、設定ファイルのどの行に書いたかを示す。
-  - 理由: .gitignore の書き方（深さを問わない一致や `!` での打ち消し）は規則が込み入っていて、意図しないファイルを黙って除いてしまうことがある。
-- `cuno fmt` と `cuno lint` は、同じ「パッケージのコードの置き場」から対象を決める。`[[bin]] path` で `src/` の外に置いたファイルとその隣のヘッダも対象になる。対象の一覧は `cuno-build` がソースの分類と同じ走査で作り、`cuno-cli` が受け取って fmt / lint の実装に渡す（[architecture.md](architecture.md#クレート間の依存)）。
-  - 理由: fmt と lint で対象の決め方が違うと、同じファイルが一方では解析され他方では整形されない。固定のディレクトリだけを見ると、`src/` の外に置いたファイルが `build` と `lint` では使われるのに、未整形のまま `fmt --check` を通る。配置を強制しない方針（[concept.md](../concept.md) の設計原則 3）とも合わない。
-- `cuno fmt` は、ファイルへのリンク（シンボリックリンク）を書き換えない。対象から外し、``warning: `src/x.cpp` is a link; cuno fmt leaves it`` を出す。ハードリンクはパスからは見分けられない。`cuno fmt` はファイルを書き直すのではなく置き換えるので、リンクは切れ、もう一方の名前のファイルは元のまま残る。
-  - 理由: リンクの先はプロジェクトの外にあることがあり、たどって書くと利用者のものではないファイルを黙って書き換える。ビルドはリンクをソースとして使う（[project-layout.md](project-layout.md#ソースの集め方とリンク)）が、読むだけで書かない。
-- `cuno fmt` はコンパイラなしで動く。対象を決めるのにコンパイラの検出も選択も使わない。
-  - 理由: `fmt` は clang-format だけで動き、コンパイラが入っていない環境（整形だけを確かめる CI など）でも使えるべきため。compile_commands.json を `fmt` で生成しないのも同じ理由。
-- `cuno lint` は `--release` / `--profile` を受け付けない。指定すると不明なオプションとして終了コード 2。`--compiler` は受け付け、そのコンパイラ向けのコマンドで解析する。
-  - 理由: compile_commands.json の内容は常に dev 固定なので（[build.md](build.md#出力)）、受け付けても効かない。受け付けて何もしないと、利用者は release の設定で解析したと思い込む。拒否すればすぐ気づく。
-- `cuno lint` は、ビルド系コマンドと同じく `--target`（予約。指定するとエラー、終了コード 3）、`--target-dir`、`-j` も受け付ける（[commands.md](commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
-  - 理由: `lint` は出力先（compile_commands.json に書くコマンドの出力パスと、ソースの走査から外す場所）と並列数（clang-tidy を並べて動かす数）をビルドと同じく使う。設定ファイルと環境変数でしか変えられないと、`cuno build --target-dir <パス>` の後の `cuno lint` が、compile_commands.json のコマンドを、ビルドの出力先ではなく既定の出力先を指すものに書き直してしまう。`-j` も、ビルドと同じく 1 回の実行だけ並列数を変えられるようにする。`--target` を不明なオプション（終了コード 2）にせず予約として拒む（終了コード 3）のは、ビルド系コマンドと同じ指定が lint でも同じ意味になるようにするため。
+対象の拡張子: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`。
+
+`.h` はパッケージの言語（[manifest.md](manifest.md#package)）として扱う。
+
+- 理由: cuno 既定スタイルのポインタ位置が C と C++ で異なるため。
+
+整形のスタイルは、`.c` や `.cpp` も含めて、すべてのファイルにパッケージの言語のものを使う。C++ のパッケージに同梱した `.c` も `int* p` になる。
+
+- 理由: `.clang-format` で言語ごとにスタイルを分ける `Language: C` は新しい clang-format で加わったもので、最低バージョン 17 で読めることを確かめられない。分けられない形に揃えれば、エディタの整形と `cuno fmt` の結果が必ず一致する。
+
+`exclude` のパターン（`[fmt]` / `[lint]` 共通）は、プロジェクトのルートからのパスに当てる glob。
+
+| 書き方 | 意味 |
+|---|---|
+| `*` | ディレクトリの区切りをまたがない 0 文字以上 |
+| `**` | 0 段以上のディレクトリ |
+| `?` | 区切り以外の 1 文字 |
+
+区切りは `/` で書く。Windows では大文字と小文字を区別しない。例: `third_party/**`、`src/generated/*.cpp`。
+
+- 理由: .gitignore の書き方（深さを問わない一致や `!` での打ち消し）は規則が込み入っていて、意図しないファイルを黙って除いてしまうことがある。
+
+パターンとして読めない値（`***` など）はエラー（終了コード 3）で、設定ファイルのどの行に書いたかを示す。
+
+`cuno fmt` と `cuno lint` は、同じ「パッケージのコードの置き場」から対象を決める。`[[bin]] path` で `src/` の外に置いたファイルとその隣のヘッダも対象になる。対象の一覧は `cuno-build` がソースの分類と同じ走査で作り、`cuno-cli` が受け取って fmt / lint の実装に渡す（[architecture.md](architecture.md#クレート間の依存)）。
+
+- 理由: fmt と lint で対象の決め方が違うと、同じファイルが一方では解析され他方では整形されない。固定のディレクトリだけを見ると、`src/` の外に置いたファイルが `build` と `lint` では使われるのに、未整形のまま `fmt --check` を通る。配置を強制しない方針（[concept.md](../concept.md) の設計原則 3）とも合わない。
+
+`cuno fmt` は、ファイルへのリンク（シンボリックリンク）を書き換えない。対象から外し、次の警告を出す。
+
+```text
+warning: `src/x.cpp` is a link; cuno fmt leaves it
+```
+
+- 理由: リンクの先はプロジェクトの外にあることがあり、たどって書くと利用者のものではないファイルを黙って書き換える。ビルドはリンクをソースとして使う（[project-layout.md](project-layout.md#ソースの集め方とリンク)）が、読むだけで書かない。
+
+ハードリンクはパスからは見分けられない。`cuno fmt` はファイルを書き直すのではなく置き換えるので、リンクは切れ、もう一方の名前のファイルは元のまま残る。
+
+`cuno fmt` はコンパイラなしで動く。対象を決めるのにコンパイラの検出も選択も使わない。
+
+- 理由: `fmt` は clang-format だけで動き、コンパイラが入っていない環境（整形だけを確かめる CI など）でも使えるべきため。compile_commands.json を `fmt` で生成しないのも同じ理由。
+
+`cuno lint` は `--release` / `--profile` を受け付けない。指定すると不明なオプションとして終了コード 2。
+
+- 理由: compile_commands.json の内容は常に dev 固定なので（[build.md](build.md#出力)）、受け付けても効かない。受け付けて何もしないと、利用者は release の設定で解析したと思い込む。拒否すればすぐ気づく。
+
+`--compiler` は受け付け、そのコンパイラ向けのコマンドで解析する。
+
+`cuno lint` は、ビルド系コマンドと同じく `--target`（予約。指定するとエラー、終了コード 3）、`--target-dir`、`-j` も受け付ける（[commands.md](commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
+
+- 理由: `lint` は出力先（compile_commands.json に書くコマンドの出力パスと、ソースの走査から外す場所）と並列数（clang-tidy を並べて動かす数）をビルドと同じく使う。設定ファイルと環境変数でしか変えられないと、`cuno build --target-dir <パス>` の後の `cuno lint` が、compile_commands.json のコマンドを、ビルドの出力先ではなく既定の出力先を指すものに書き直してしまう。`-j` も、ビルドと同じく 1 回の実行だけ並列数を変えられるようにする。
+- 理由: `--target` を不明なオプション（終了コード 2）にせず予約として拒む（終了コード 3）のは、ビルド系コマンドと同じ指定が lint でも同じ意味になるようにするため。
 
 ## `[fmt]` / `[lint]` の項目
 
-方針: rustfmt に倣い、**調整項目は少なく**する。clang-format の全オプションをそのまま公開しない（将来の自作フォーマッタへの移行を楽にするため）。
+方針: rustfmt に倣い、**調整項目は少なく**する。clang-format の全オプションをそのまま公開しない。
+
+- 理由: 将来の自作フォーマッタへの移行を楽にするため。
 
 ```toml
 [fmt]
@@ -87,23 +140,35 @@ exclude = []           # 解析しないファイル
 
 `style` の値:
 
-- `cuno`: cuno の既定スタイル（下記）。既定値。
-- `llvm`: LLVM プロジェクトのスタイル（インデント 2、80 文字）。
-- `google`: Google のスタイル（インデント 2、80 文字）。
-- `microsoft`: Microsoft のスタイル（インデント 4、波括弧を次の行に置く Allman 形式）。Visual Studio / Unreal Engine に近い見た目を好む人向け。
-- `mozilla`: Mozilla のスタイル。
-- `webkit`: WebKit のスタイル。
-- `chromium`: Chromium のスタイル。
-- `gnu`: GNU のスタイル。
+| 値 | 意味 |
+|---|---|
+| `cuno` | cuno の既定スタイル（下記）。既定値 |
+| `llvm` | LLVM プロジェクトのスタイル（インデント 2、80 文字） |
+| `google` | Google のスタイル（インデント 2、80 文字） |
+| `microsoft` | Microsoft のスタイル（インデント 4、波括弧を次の行に置く Allman 形式）。Visual Studio / Unreal Engine に近い見た目を好む人向け |
+| `mozilla` | Mozilla のスタイル |
+| `webkit` | WebKit のスタイル |
+| `chromium` | Chromium のスタイル |
+| `gnu` | GNU のスタイル |
 
 `indent-width` / `column-limit` / `use-tabs` は、**書いた場合だけ**選んだ `style` の値を上書きする。書かなければ `style` の値を使う（例: `style = "llvm"` だけならインデント 2、80 文字）。上の TOML 例の 4 / 100 / false は `style = "cuno"` の値。
 
 `use-tabs`:
 
-- `true`: タブでインデントする。
-- `false`: スペースでインデントする。`cuno` スタイルの値（GitHub やレビューツールなど、どこで見ても同じ見た目になるため）。
+| 値 | 意味 |
+|---|---|
+| `true` | タブでインデントする |
+| `false` | スペースでインデントする。`cuno` スタイルの値（GitHub やレビューツールなど、どこで見ても同じ見た目になるため） |
 
-`[fmt.clang-format]` は、clang-format のオプションを直接指定する逃げ道。キー（入れ子の表のキーも）は英字で始まる英数字だけ、文字列の値は制御文字（改行を含む）を含まないこと。そうでなければエラー（終了コード 3）で、その行を示す（生成する `.clang-format` が壊れ、エディタと `cuno fmt` が黙って別の整形をするのを防ぐため）。オプション名や値そのものが正しいかは clang-format が判断する。clang-format を使っている間だけ有効で、自作フォーマッタへの移行後は無視される（または対応する設定へ変換する）。
+`[fmt.clang-format]` は、clang-format のオプションを直接指定する逃げ道。
+
+キー（入れ子の表のキーも）は英字で始まる英数字だけ、文字列の値は制御文字（改行を含む）を含まないこと。そうでなければエラー（終了コード 3）で、その行を示す。
+
+- 理由: 生成する `.clang-format` が壊れ、エディタと `cuno fmt` が黙って別の整形をするのを防ぐため。
+
+オプション名や値そのものが正しいかは clang-format が判断する。
+
+`[fmt.clang-format]` は clang-format を使っている間だけ有効で、自作フォーマッタへの移行後は無視される（または対応する設定へ変換する）。
 
 ### cuno 既定スタイル（`style = "cuno"`）
 
@@ -116,7 +181,7 @@ exclude = []           # 解析しないファイル
 | ポインタ・参照 | C++: `int* p` / C: `int *p` | 言語ごとの慣習に合わせる。C++ は Stroustrup・C++ Core Guidelines の流儀（`int*` を型として読む）、C は K&R・Linux カーネル等の伝統的な流儀 |
 | include | 自動で並べ替える | 順序が機械的に決まり、マージ時の衝突が減る。順序が意味を持つヘッダ（`windows.h` 等）は空行で区切れば、区切りをまたいで並べ替えない |
 
-- `int* a, b;`（`b` はポインタにならない）の紛らわしさは、「1 行に 1 宣言」を lint で指摘して防ぐ。
+`int* a, b;`（`b` はポインタにならない）の紛らわしさは、「1 行に 1 宣言」を lint で指摘して防ぐ。
 
 ### `[lint]`
 
@@ -131,9 +196,11 @@ exclude = []           # 解析しないファイル
 
 `preset` の値:
 
-- `none`: チェックなし。`warn` / `deny` で指定したものだけをチェックする。
-- `recommended`: バグの可能性（bugprone）、性能（performance）、モダン化（modernize の一部）など、誤検知が少ないもの。既定値。
-- `strict`: `recommended` に加え、可読性（readability）や C++ Core Guidelines 系など厳しめのもの。
+| 値 | 意味 |
+|---|---|
+| `none` | チェックなし。`warn` / `deny` で指定したものだけをチェックする |
+| `recommended` | バグの可能性（bugprone）、性能（performance）、モダン化（modernize の一部）など、誤検知が少ないもの。既定値 |
+| `strict` | `recommended` に加え、可読性（readability）や C++ Core Guidelines 系など厳しめのもの |
 
 #### preset の中身
 
@@ -149,10 +216,14 @@ exclude = []           # 解析しないファイル
 | `modernize-*` の一部 | `use-nullptr`、`use-override`、`make-unique`、`use-emplace` など、意見が分かれないもの |
 | `readability-isolate-declaration` | 1 行に 1 宣言（`int* a, b;` 対策。cuno 既定スタイルの前提） |
 
-- 除外:
-  - `bugprone-easily-swappable-parameters`（誤検知が非常に多い）。
-  - `bugprone-throwing-static-initialization`（cuno のテスト `static cuno::test::suite tests = [] { ... };` は、初期化式のラムダを辿られて必ずこの指摘を受ける。静的初期化が実際に例外を投げれば起動時に必ず止まるので、気づかないまま誤ることはない）。
-  - `bugprone-exception-escape`（例外を使う設定、つまり既定の `exceptions = true` では、`std::cout` や `std::println` で出力するだけの `main` が、出力が例外を投げうるとして必ずこの指摘を受ける。`main` やデストラクタから漏れた例外は `std::terminate` でプログラムを止めるので、気づかないまま誤ることはない。必要なら `warn` で有効に戻せる）。
+除外:
+
+- `bugprone-easily-swappable-parameters`
+  - 理由: 誤検知が非常に多い。
+- `bugprone-throwing-static-initialization`
+  - 理由: cuno のテスト `static cuno::test::suite tests = [] { ... };` は、初期化式のラムダを辿られて必ずこの指摘を受ける。静的初期化が実際に例外を投げれば起動時に必ず止まるので、気づかないまま誤ることはない。
+- `bugprone-exception-escape`。必要なら `warn` で有効に戻せる。
+  - 理由: 例外を使う設定、つまり既定の `exceptions = true` では、`std::cout` や `std::println` で出力するだけの `main` が、出力が例外を投げうるとして必ずこの指摘を受ける。`main` やデストラクタから漏れた例外は `std::terminate` でプログラムを止めるので、気づかないまま誤ることはない。
 
 **strict**: recommended に加えて次のもの。
 
@@ -162,20 +233,30 @@ exclude = []           # 解析しないファイル
 | `cppcoreguidelines-*` | C++ Core Guidelines |
 | `modernize-*` の残り | |
 
-- 除外（好みの問題で、厳しさとは関係ないもの）:
-  - `modernize-use-trailing-return-type`: `auto f() -> int` の書き方を強制する。
-  - `readability-identifier-length`: 短い変数名を禁止する。
+除外:
 
-- C のプロジェクトでは、C++ 専用のチェックは自動的に対象外になる。clang-tidy 自身が C のファイルには働かせないので、cuno はグループごと外すことはしない（`cppcoreguidelines-init-variables` のように C にも当てはまるチェックは、`strict` で有効）。
-- 除外リストの細かな調整は実装時に行い、本仕様書に書き戻す。
+- `modernize-use-trailing-return-type`: `auto f() -> int` の書き方を強制する。
+- `readability-identifier-length`: 短い変数名を禁止する。
+
+理由: 好みの問題で、厳しさとは関係ないもの。
+
+C のプロジェクトでは、C++ 専用のチェックは自動的に対象外になる。clang-tidy 自身が C のファイルには働かせないので、cuno はグループごと外すことはしない（`cppcoreguidelines-init-variables` のように C にも当てはまるチェックは、`strict` で有効）。
+
+除外リストの細かな調整は実装時に行い、本仕様書に書き戻す。
 
 #### allow / warn / deny
 
-`allow` / `warn` / `deny` は clippy と同じ考え方。チェック名は clang-tidy の名前（例: `bugprone-use-after-move`）。ワイルドカード（例: `modernize-*`）も使える。名前は英字か `*` で始まり、使えるのは英数字と `-` `_` `.` `*` だけで、それ以外を含む値はエラー（終了コード 3）で、その行を示す（生成する `.clang-tidy` が壊れるのを防ぐため）。
+`allow` / `warn` / `deny` は clippy と同じ考え方。チェック名は clang-tidy の名前（例: `bugprone-use-after-move`）。ワイルドカード（例: `modernize-*`）も使える。
 
-- `allow`: そのチェックを無効にする。
-- `warn`: 指摘を警告として表示する。終了コードには影響しない。
-- `deny`: 指摘をエラーとして表示し、終了コードを `1` にする。
+名前は英字か `*` で始まり、使えるのは英数字と `-` `_` `.` `*` だけで、それ以外を含む値はエラー（終了コード 3）で、その行を示す。
+
+- 理由: 生成する `.clang-tidy` が壊れるのを防ぐため。
+
+| 項目 | 意味 |
+|---|---|
+| `allow` | そのチェックを無効にする |
+| `warn` | 指摘を警告として表示する。終了コードには影響しない |
+| `deny` | 指摘をエラーとして表示し、終了コードを `1` にする |
 
 **優先規則**（同じチェックが複数のリストに該当する場合）:
 
@@ -199,10 +280,13 @@ FunctionCase = "lower_case"
 LineThreshold = 80
 ```
 
-- 書けるのはチェックのオプションだけで、`.clang-tidy` の他のキー（`Checks`、`HeaderFilterRegex`、`ExtraArgs` など）は書けない。どのチェックを動かすかは `preset` / `allow` / `warn` / `deny` が、解析の条件は `Cuno.toml` のビルド設定が決める。
-  - 理由: それらを `.clang-tidy` で変えられると、`Cuno.toml` と違う条件で解析されても気づけない。
-- チェック名は `allow` / `warn` / `deny` と同じ規則で、`*` は使えない（オプションは 1 つのチェックのもの）。`.` を含むチェック名は引用符で囲む（`[lint.check-options."clang-analyzer-core.NullDereference"]`。囲まないと TOML は `.` で表を分ける）。オプション名は英字で始まる英数字だけ。値は文字列・整数・真偽値で、文字列は制御文字（改行を含む）と U+FEFF・U+FFFE・U+FFFF（clang-tidy が設定ファイルを読めなくなる）を含まないこと。複数の値を取るオプションは、clang-tidy の書き方どおり `;` で区切った文字列で書く（例: `"strcpy;sprintf"`）。そうでなければエラー（終了コード 3）で、その行を示す。
-- オプション名や値が正しいか、そのチェックにあるオプションかは clang-tidy が判断する。動いていないチェックのオプションは効果がない。
+書けるのはチェックのオプションだけで、`.clang-tidy` の他のキー（`Checks`、`HeaderFilterRegex`、`ExtraArgs` など）は書けない。どのチェックを動かすかは `preset` / `allow` / `warn` / `deny` が、解析の条件は `Cuno.toml` のビルド設定が決める。
+
+- 理由: それらを `.clang-tidy` で変えられると、`Cuno.toml` と違う条件で解析されても気づけない。
+
+チェック名は `allow` / `warn` / `deny` と同じ規則で、`*` は使えない（オプションは 1 つのチェックのもの）。`.` を含むチェック名は引用符で囲む（`[lint.check-options."clang-analyzer-core.NullDereference"]`。囲まないと TOML は `.` で表を分ける）。オプション名は英字で始まる英数字だけ。値は文字列・整数・真偽値で、文字列は制御文字（改行を含む）と U+FEFF・U+FFFE・U+FFFF（clang-tidy が設定ファイルを読めなくなる）を含まないこと。複数の値を取るオプションは、clang-tidy の書き方どおり `;` で区切った文字列で書く（例: `"strcpy;sprintf"`）。そうでなければエラー（終了コード 3）で、その行を示す。
+
+オプション名や値が正しいか、そのチェックにあるオプションかは clang-tidy が判断する。動いていないチェックのオプションは効果がない。
 
 #### 終了コード
 
@@ -212,21 +296,27 @@ LineThreshold = 80
 | `deny` のチェックに該当する指摘がある | `1` |
 | clang-tidy 自身のコンパイルエラー（`clang-diagnostic-error`。標準ライブラリとの不一致（STL1000）は解析の前の確認で終了コード 3 になるので、ここには来ない） | `1` |
 
-- preset に含まれるチェックは、`deny` に書かない限り**警告**扱い。
+preset に含まれるチェックは、`deny` に書かない限り**警告**扱い。
 
 ## ツールのバージョン
 
-- clang-format / clang-tidy の最低バージョンは **17**。clang-tidy は MSVC の標準ヘッダを読むので、Windows ではさらに Clang と同じく、使用する MSVC 標準ライブラリが受け付けることを条件とする（[toolchain.md](toolchain.md#コンパイラの最低バージョン)）。clang-format は標準ライブラリを読まないので、固定の 17 だけを条件とする。バージョンによって整形結果が変わり、手元と CI で `fmt --check` の結果が食い違うのを防ぐため。
-- `cuno doctor` で確認する。
+clang-format / clang-tidy の最低バージョンは **17**。clang-tidy は MSVC の標準ヘッダを読むので、Windows ではさらに Clang と同じく、使用する MSVC 標準ライブラリが受け付けることを条件とする（[toolchain.md](toolchain.md#コンパイラの最低バージョン)）。clang-format は標準ライブラリを読まないので、固定の 17 だけを条件とする。
+
+- 理由: バージョンによって整形結果が変わり、手元と CI で `fmt --check` の結果が食い違うのを防ぐため。
+
+`cuno doctor` で確認する。
 
 ## ツールが見つからない場合
 
-- clang-format / clang-tidy が見つからない、または最低バージョン未満の場合は、インストール方法を案内するエラーメッセージを出し、終了コード `3`（設定・環境の問題）で終わる。
+clang-format / clang-tidy が見つからない、または最低バージョン未満の場合は、インストール方法を案内するエラーメッセージを出し、終了コード `3`（設定・環境の問題）で終わる。
 
 ## ドキュメント生成（`cuno doc`、将来）
 
-- 当初は Doxygen を包む。設定は `Cuno.toml` の `[doc]` に書き、Doxyfile は利用者に書かせない。
-- 自作は C++ の構文解析が必要になるため、当面しない。
+当初は Doxygen を包む。設定は `Cuno.toml` の `[doc]` に書き、Doxyfile は利用者に書かせない。
+
+自作は当面しない。
+
+- 理由: C++ の構文解析が必要になるため。
 
 ## IDE / エディタ連携
 
@@ -237,8 +327,13 @@ LineThreshold = 80
 | VS Code | `cuno ide vscode` で launch.json / tasks.json を生成 | 後 |
 | IDE プラグイン等 | `cuno metadata` の JSON でプロジェクト情報を提供 | 後 |
 
-- ビルド設定の正は常に `Cuno.toml`。IDE 用ファイルは生成物にすぎない。
-- IDE 用の生成物は `target/` 内に置き、リポジトリを汚さない。例外として compile_commands.json・`.clang-format`・`.clang-tidy` はプロジェクト直下に置く（clangd 等のエディタが自動で見つけられるようにするため。いずれも `.gitignore` に追加する）。
+ビルド設定の正は常に `Cuno.toml`。IDE 用ファイルは生成物にすぎない。
+
+IDE 用の生成物は `target/` 内に置き、リポジトリを汚さない。例外として compile_commands.json・`.clang-format`・`.clang-tidy` はプロジェクト直下に置く。
+
+- 理由: clangd 等のエディタが自動で見つけられるようにするため。
+
+いずれも `.gitignore` に追加する。
 
 ## 未決
 
