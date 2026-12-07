@@ -1,5 +1,7 @@
 # Configuration Files
 
+This page defines the configuration files users write and each of their items. It also defines each item's default and possible values, the order in which settings are layered, and how far settings kept in a project are trusted.
+
 ## File layout
 
 | File | Role | Cargo equivalent |
@@ -15,10 +17,23 @@ Users write only these two configuration files (see the anti-goals in [overview.
 
 The project's configuration file is named `Cuno.toml` (capital C).
 
-- On a case-sensitive file system, a directory holding no `Cuno.toml` but a file whose name differs from it only in case (`cuno.toml`, `CUNO.TOML` and the like) stops the search for the project, with an error (exit code 3): `error: found <file> in <directory>; the manifest is named Cuno.toml` and `help: rename it to Cuno.toml`. `cuno init` gives the same error in such a directory. Telling another package's boundary while gathering sources uses the same judgement, and its messages name the file as it is.
-  - When the directory cannot be listed, whether `Cuno.toml` can be opened decides.
-  - Rationale: skipping it would silently use another project further up and build the wrong package.
-  - On Windows the file system opens `cuno.toml` as `Cuno.toml`, so a lowercase one is read as it is.
+On a case-sensitive file system, when cuno meets a directory that has no `Cuno.toml` but holds a file whose name differs from it only in case (`cuno.toml`, `CUNO.TOML` and the like), it stops searching for the project there with an error (exit code 3). The message names the file as it is.
+
+```text
+error: found <file> in <directory>; the manifest is named Cuno.toml
+help: rename it to Cuno.toml
+```
+
+- When the directory cannot be listed, whether `Cuno.toml` can be opened decides.
+- Reason: ignoring it would silently use another project further up and build the wrong package.
+
+The same judgement is used elsewhere too.
+
+- `cuno init` gives the same error in such a directory.
+- Telling another package's boundary while gathering sources also uses the same judgement.
+
+> [!NOTE]
+> On Windows the file system opens `cuno.toml` as `Cuno.toml`, so a lowercase one is still read.
 
 ## Cuno.toml (MVP scope)
 
@@ -93,39 +108,56 @@ For the `[fmt]` / `[lint]` items, see [dev-tools.md](dev-tools.md).
 
 ### Implemented in MVP
 
-Items and values outside MVP fall into two categories by their behavior when specified.
+Items and values outside MVP fall into two categories by how they are handled when specified. Everything not listed here (including `[platform.<OS>.build]` and the `msvc` / `clang` / `clang-cl` / `gcc` keys of `[toolchain.version]`) is implemented.
 
-**Warn and ignore** (ignoring them does not change the meaning of the build output):
+**Warn and ignore**: ignoring them does not change the meaning of the build output.
 
-- `[build] unity`, `[build] precompiled-header` (left at their defaults `false` / `""`, nothing is ignored, so there is no warning)
-- `[alias]` and `[build] cache` in `.cuno/config.toml` (MVP does not use a build cache. The default value `auto` also has no effect in MVP)
+- `[build] unity`, `[build] precompiled-header`
+  - Left at their defaults `false` / `""`, nothing is ignored, so there is no warning.
+- `[alias]` in `.cuno/config.toml`
+- `[build] cache` in `.cuno/config.toml`
+  - MVP does not use a build cache. The default value `auto` also has no effect in MVP.
 
-**Error** (exit code 3. Ignoring them would silently build something different from what the user intended):
+**Error** (exit code 3): ignoring them would silently build something different from what the user intended.
 
-- `compiler = "safec"` (including when specified via `--compiler`, `CUNO_COMPILER`, or config.toml). It is an error only when it is the compiler selected; if a higher layer overrides it with another compiler, it is not an error (just as `[toolchain.version]` checks only the constraint of the compiler used).
+- `compiler = "safec"` (including when specified via `--compiler`, `CUNO_COMPILER`, or config.toml)
+  - It is an error only when it is the compiler selected. If a higher layer overrides it with another compiler, it is not an error (just as `[toolchain.version]` checks only the constraint of the compiler used).
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link` and `default-features` in `[dependencies]`
 
-Everything else (including `[platform.<OS>.build]` and the `msvc` / `clang` / `clang-cl` / `gcc` keys of `[toolchain.version]`) is implemented. The `safec` keys of `[toolchain.version]` / `[build.<compiler>]` are harmless unless that compiler is used, so they do not cause an error if present.
+The `safec` keys of `[toolchain.version]` / `[build.<compiler>]` do not cause an error if present. They are harmless unless that compiler is used.
 
 ### Unknown keys
 
-- If `Cuno.toml` / `config.toml` contains a key cuno does not know, it emits a **warning** and continues (not an error).
+If `Cuno.toml` / `config.toml` contains a key cuno does not know, it emits a **warning** and continues (not an error).
+
 - Reason: so that an older cuno does not stop when reading items added in a newer cuno (same as Cargo).
-- Warnings and errors about a configuration file show the file, line and column (e.g. `--> Cuno.toml:12:1`), so that a misspelling and the like can be fixed at once.
+
+Warnings and errors about a configuration file show the file, line and column (e.g. `--> Cuno.toml:12:1`).
+
+- Reason: so that a misspelling and the like can be fixed at once.
 
 ### Locating the project and resolving paths
 
-- cuno searches for `Cuno.toml` from the current directory upward through parent directories, and treats the first location found as the project root (same as Cargo). `cuno build` etc. can be run from subdirectories.
-- Relative paths written in a configuration file are resolved relative to **the location of that file**.
-  - `include-dirs` / `lib-dirs` etc. in `Cuno.toml`: relative to the project root.
-  - `target-dir` etc. in `.cuno/config.toml`: relative to the parent of `.cuno/` (the project root).
-  - User-level config.toml: relative to `<cuno home>`.
-- On Windows, a path that starts with `\` or `/` without a drive (e.g. `/inc`), or that has a drive with no separator after it (e.g. `C:inc`), is an error (exit code 3). Write an absolute path or a relative one.
-  - Rationale: where either points depends on the current drive or directory at the time, not on where the file is. Resolving it silently could let a build succeed while looking in a place the user did not mean.
+cuno searches for `Cuno.toml` from the current directory upward through parent directories, and treats the first location found as the project root (same as Cargo). So `cuno build` etc. can be run from subdirectories.
+
+Relative paths written in a configuration file are resolved relative to **the location of that file**.
+
+| File | Example | Base |
+|---|---|---|
+| `Cuno.toml` | `include-dirs` / `lib-dirs` etc. | The project root |
+| `.cuno/config.toml` | `target-dir` etc. | The parent of `.cuno/` (the project root) |
+| User-level config.toml | | `<cuno home>` |
+
+On Windows, the following two forms are an error (exit code 3). Write an absolute path or a relative one.
+
+- A path that starts with `\` or `/` without a drive (e.g. `/inc`)
+- A path with a drive and no separator after it (e.g. `C:inc`)
+
+Reason: where either points depends on the current drive or directory at the time, not on where the file is. Resolving it silently could let a build succeed while looking in a place the user did not mean.
 
 ## Item reference
 
@@ -142,23 +174,37 @@ Everything else (including `[platform.<OS>.build]` and the `msvc` / `clang` / `c
 
 Values of `c-std`:
 
-- `c11`: C11. Minimum supported C standard.
-- `c17`: C17. Default for C.
-- `c23`: C23. Only if the compiler supports it.
+| Value | Meaning |
+|---|---|
+| `c11` | C11. Minimum supported C standard |
+| `c17` | C17. Default for C |
+| `c23` | C23. Only if the compiler supports it |
 
 Values of `cxx-std`:
 
-- `c++17`: C++17. Minimum supported C++ standard.
-- `c++20`: C++20. Default for C++.
-- `c++23`: C++23. Only if the compiler supports it.
+| Value | Meaning |
+|---|---|
+| `c++17` | C++17. Minimum supported C++ standard |
+| `c++20` | C++20. Default for C++ |
+| `c++23` | C++23. Only if the compiler supports it |
 
-The rules of the standard keys:
+Each key decides the standard its language's sources (`.c`, or `.cpp` / `.cc` / `.cxx`; [project-layout.md](project-layout.md#target-files)) are compiled with. Sources in a language with no key written are compiled with that language's default standard.
 
-- Each is the standard its language's sources (`.c`, or `.cpp` / `.cc` / `.cxx`; [project-layout.md](project-layout.md#target-files)) are compiled with. Sources in a language with no key written are compiled with that language's default standard.
-- A value of the other language (`c-std = "c++20"` and the like) is an error (exit code 3) that names the right key: `` error: `c-std` is the standard of C, and "c++20" is one of C++ `` and `` help: write `cxx-std = "c++20"` ``.
-- **The package's language**: C if only `c-std` is written; C++ otherwise (only `cxx-std`, both, or neither). The package's language decides the default entry file (`src/main.c` or `src/main.cpp`), which language `.h` files are treated as ([dev-tools.md](dev-tools.md)), and what `cuno new` creates.
-  - Even a package meant to be C becomes a C++ package when it writes both (its default entry file is `src/main.cpp`, and `.h` is C++). To keep it a C package, do not write `cxx-std`.
-  - Rationale: the language need not be written in a separate key. Most C packages have only C sources and write only `c-std`.
+A value of the other language (`c-std = "c++20"` and the like) is an error (exit code 3) that names the right key.
+
+```text
+error: `c-std` is the standard of C, and "c++20" is one of C++
+help: write `cxx-std = "c++20"`
+```
+
+**The package's language** follows from the standard keys: C if only `c-std` is written; C++ otherwise (only `cxx-std`, both, or neither).
+
+- Reason: the language need not be written in a separate key. Most C packages have only C sources and write only `c-std`.
+
+The package's language decides the default entry file (`src/main.c` or `src/main.cpp`), which language `.h` files are treated as ([dev-tools.md](dev-tools.md)), and what `cuno new` creates.
+
+> [!NOTE]
+> Even a package meant to be C becomes a C++ package when it writes both (its default entry file is `src/main.cpp`, and `.h` is C++). To make it a C package, do not write `cxx-std`.
 
 ### `[toolchain]`
 
@@ -169,7 +215,7 @@ The rules of the standard keys:
 
 #### `[toolchain.version]`
 
-Write a version constraint per compiler name. **Only the constraint for the compiler actually used** is checked (switching to another compiler via `--compiler` etc. does not fail on unrelated constraints).
+Write a version constraint per compiler name. **Only the constraint for the compiler actually used** is checked. Switching to another compiler via `--compiler` etc. does not fail on unrelated constraints.
 
 ```toml
 [toolchain.version]
@@ -179,16 +225,18 @@ clang = ">=17"
 
 - Keys: `msvc` / `clang` / `clang-cl` / `gcc` / `safec`.
 - Values: a pair of a comparison operator `>=` / `>` / `<=` / `<` / `=` and a version. Multiple conditions can be combined, separated by commas (e.g. `">=17, <19"`).
-- Matching compares **only up to the components written** (e.g. `"=19.40"` matches `19.40.33811`; `">=17"` matches `17.0.6`).
-- Compilers not listed have no constraint (minimum versions follow [toolchain.md](toolchain.md)).
+- Matching compares **only up to the components written**. `"=19.40"` matches `19.40.33811`, and `">=17"` matches `17.0.6`.
+- Compilers not listed have no constraint. Minimum versions follow [toolchain.md](toolchain.md).
 
 Values of `compiler`:
 
-- `msvc`: Microsoft Visual C++ (cl.exe). Default for automatic selection on Windows.
-- `clang`: Clang (`clang` / `clang++`, using GCC-style flags).
-- `clang-cl`: Clang in MSVC-compatible mode (using MSVC-style flags).
-- `gcc`: GCC. On Windows, MinGW-w64 GCC ([toolchain.md](toolchain.md#mingw-gcc)).
-- `safec`: An experimental compiler developed separately by the cuno developer ([toolchain.md](toolchain.md)). Supported after cuno is established on the major compilers.
+| Value | Meaning |
+|---|---|
+| `msvc` | Microsoft Visual C++ (cl.exe). Default for automatic selection on Windows |
+| `clang` | Clang (`clang` / `clang++`, using GCC-style flags) |
+| `clang-cl` | Clang in MSVC-compatible mode (using MSVC-style flags) |
+| `gcc` | GCC. On Windows, MinGW-w64 GCC ([toolchain.md](toolchain.md#mingw-gcc)) |
+| `safec` | An experimental compiler developed separately by the cuno developer ([toolchain.md](toolchain.md)). Supported after cuno is established on the major compilers |
 
 ### `[build]`
 
@@ -198,7 +246,7 @@ Values of `compiler`:
 | `warnings-as-errors` | `false` | Whether to treat warnings as errors |
 | `defines` | `[]` | Preprocessor definitions (e.g. `["GAME_DEBUG", "VERSION=3"]`) |
 | `include-dirs` | `[]` | Additional include paths |
-| `links` | `[]` | System libraries to link. Write just the name, and cuno converts it to each compiler's form ([build.md](build.md#settings-and-flags)). Writing a path (anything holding `/` or `\`) or a name with `.lib` is an error (exit code 3: GCC cannot link a path, and on the other compilers a change to that file would not be followed). The library's directory goes in `lib-dirs` |
+| `links` | `[]` | System libraries to link (below) |
 | `lib-dirs` | `[]` | Library search paths |
 | `link-flags` | `[]` | Flags passed to the linker as-is (escape hatch) |
 | `runtime` | `"dynamic"` | How the C runtime is linked |
@@ -206,33 +254,50 @@ Values of `compiler`:
 | `rtti` | `true` | Whether to use C++ RTTI (ignored for C) |
 | `precompiled-header` | none | Path of the header to treat as the precompiled header |
 | `unity` | `false` | Whether to use a unity build |
-| `target-dir` | `target/` | Output directory ([build.md](build.md)). Only in `[build]` (not in `[platform.<OS>.build]` / `[profile.<name>.build]`) |
+| `target-dir` | `target/` | Output directory ([build.md](build.md), below) |
 
-Values of `warnings` (For the flags, see [build.md](build.md#settings-and-flags)):
+Write just the name in `links`; cuno converts it to each compiler's form ([build.md](build.md#settings-and-flags)). The library's directory goes in `lib-dirs`.
 
-- `default`: Only the compiler's default warnings.
-- `all`: Enables the generally recommended warnings. Default. Starting new projects on the strict side makes life easier later.
-- `pedantic`: In addition to `all`, requires strict standard conformance.
+- A path (anything holding `/` or `\`) or a name with `.lib` is an error (exit code 3).
+  - Reason: GCC cannot link a path, and on the other compilers a change to that file would not be followed.
+
+`target-dir` can be written only in `[build]`, not in `[platform.<OS>.build]` / `[profile.<name>.build]`.
+
+Values of `warnings` (for the flags, see [build.md](build.md#settings-and-flags)):
+
+| Value | Meaning |
+|---|---|
+| `default` | Only the compiler's default warnings |
+| `all` | Enables the generally recommended warnings. Default. Starting new projects on the strict side makes life easier later |
+| `pedantic` | In addition to `all`, requires strict standard conformance |
 
 `warnings-as-errors`:
 
-- `true`: Turns warnings into errors. Intended for CI.
-- `false`: Warnings stay warnings. Default. So that the build does not stop on work-in-progress code.
+| Value | Meaning |
+|---|---|
+| `true` | Turns warnings into errors. Intended for CI |
+| `false` | Warnings stay warnings. Default. So that the build does not stop on work-in-progress code |
 
 Values of `runtime`:
 
-- `dynamic`: Links the C runtime as a DLL. Default. All profiles use the release C runtime (the debug one is not the default; the reason is in [build.md](build.md#settings-and-flags)).
-- `static`: Embeds the C runtime in the executable. No need to ship the runtime when distributing.
+| Value | Meaning |
+|---|---|
+| `dynamic` | Links the C runtime as a DLL. Default. All profiles use the release C runtime (the debug one is not the default; the reason is in [build.md](build.md#settings-and-flags)) |
+| `static` | Embeds the C runtime in the executable. No need to ship the runtime when distributing |
 
 `exceptions`:
 
-- `true`: Uses C++ exceptions. Default.
-- `false`: Disables exceptions. A common setting in game development.
+| Value | Meaning |
+|---|---|
+| `true` | Uses C++ exceptions. Default |
+| `false` | Disables exceptions. A common setting in game development |
 
 `rtti`:
 
-- `true`: Uses RTTI (`dynamic_cast` / `typeid`). Default.
-- `false`: Disables RTTI.
+| Value | Meaning |
+|---|---|
+| `true` | Uses RTTI (`dynamic_cast` / `typeid`). Default |
+| `false` | Disables RTTI |
 
 ### `[build.<compiler>]`
 
@@ -244,11 +309,13 @@ An escape hatch for when the abstracted settings are not enough. Write raw flags
 
 Values of `<compiler>`:
 
-- `msvc`: Passed only when using MSVC.
-- `clang`: Passed only when using Clang.
-- `clang-cl`: Passed only when using clang-cl. It accepts MSVC-style flags but also has its own flags, so it is kept separate from `msvc`.
-- `gcc`: Passed only when using GCC.
-- `safec`: Passed only when using safec.
+| Value | Meaning |
+|---|---|
+| `msvc` | Passed only when using MSVC |
+| `clang` | Passed only when using Clang |
+| `clang-cl` | Passed only when using clang-cl. It accepts MSVC-style flags but also has its own flags, so it is kept separate from `msvc` |
+| `gcc` | Passed only when using GCC |
+| `safec` | Passed only when using safec |
 
 ### `[platform.<OS>.build]`
 
@@ -262,14 +329,17 @@ links = ["d3d12", "dxgi"]
 
 Values of `<OS>`:
 
-- `windows`: When building for Windows.
-- `linux`: When building for Linux.
-- `macos`: When building for macOS.
-- `android`: When building for Android.
-- `wasm`: When building for WebAssembly.
+| Value | Meaning |
+|---|---|
+| `windows` | When building for Windows |
+| `linux` | When building for Linux |
+| `macos` | When building for macOS |
+| `android` | When building for Android |
+| `wasm` | When building for WebAssembly |
 
 - Which OS a build is "for" is determined by the target (not the OS of the host).
-- No conditional expressions like Rust's `cfg(...)` (they hurt readability). Only named tables.
+- No conditional expressions like Rust's `cfg(...)`. Only named tables.
+  - Reason: conditional expressions hurt readability.
 
 ### `[profile.<name>.build]`
 
@@ -289,9 +359,18 @@ Layered in this order:
 3. `[build.<compiler>]`
 4. `[profile.<name>.build]`
 
-- List items (`defines`, `include-dirs`, `links`, `lib-dirs`, `link-flags`, `flags`): later settings are **appended**.
-- Single-value items (`warnings`, `warnings-as-errors`, `runtime`, `exceptions`, `rtti`, `precompiled-header`, `unity`): later settings **override**.
-- `flags` can only be written in `[build.<compiler>]`. `[build.<compiler>]` cannot be nested under `[platform.<OS>.build]` / `[profile.<name>.build]` (to avoid complexity).
+What a later setting does depends on the kind of item.
+
+| Kind | Items | A later setting |
+|---|---|---|
+| List | `defines`, `include-dirs`, `links`, `lib-dirs`, `link-flags`, `flags` | Its contents are **appended** |
+| Single value | `warnings`, `warnings-as-errors`, `runtime`, `exceptions`, `rtti`, `precompiled-header`, `unity` | It **overrides** |
+
+`flags` is an item that can only be written in `[build.<compiler>]`.
+
+`[build.<compiler>]` cannot be nested under `[platform.<OS>.build]` / `[profile.<name>.build]`.
+
+- Reason: to avoid complexity.
 
 ### `[[bin]]`
 
@@ -303,12 +382,21 @@ Layered in this order:
 
 Values of `subsystem`:
 
-- `console`: Launches as a console app. Default.
-- `windows`: Launches without a console window. Essential for games. cuno also sets the entry point, so that you can keep writing an ordinary `main` instead of `WinMain` ([build.md](build.md#settings-and-flags)).
+| Value | Meaning |
+|---|---|
+| `console` | Launches as a console app. Default |
+| `windows` | Launches without a console window. Essential for games. cuno also sets the entry point, so that you can keep writing an ordinary `main` instead of `WinMain` ([build.md](build.md#settings-and-flags)) |
 
-- If no `[[bin]]` is written: cuno auto-detects the default executable (`src/main.cpp` / `src/main.c`) and C/C++ sources directly under `src/bin/` (`*.c` / `*.cpp` / `*.cc` / `*.cxx`; one file = one executable, with the file name as the executable name).
-- If at least one `[[bin]]` is written: **no auto-detection**. Only the ones written become executables (this prevents the default `src/main.cpp` from unintentionally being treated as an entry file and `main` from being duplicated).
-- When there are multiple executables, `cuno run` without `--bin` is an error (exit code 2) and lists the names to choose from.
+If no `[[bin]]` is written, cuno auto-detects the following:
+
+- The default executable (`src/main.cpp` / `src/main.c`)
+- C/C++ sources directly under `src/bin/` (`*.c` / `*.cpp` / `*.cc` / `*.cxx`). One file becomes one executable, named after the file.
+
+If at least one `[[bin]]` is written, **there is no auto-detection**. Only the ones written become executables.
+
+- Reason: to prevent the default `src/main.cpp` from unintentionally being treated as an entry file and `main` from being duplicated.
+
+When there are multiple executables, `cuno run` without `--bin` is an error (exit code 2) and lists the names to choose from.
 
 ### `[lib]`
 
@@ -322,13 +410,20 @@ When written, the package builds one library (what is built and how it is linked
 
 Values of `kind`:
 
-- `static`: Static library (`.lib` / `.a`). Embedded into the consuming executable. Default.
-- `shared`: Dynamic library (on Windows, a `.dll` and the import library used for linking). Loaded at run time.
-- `header-only`: Header-only library. Has no compiled artifacts.
+| Value | Meaning |
+|---|---|
+| `static` | Static library (`.lib` / `.a`). Embedded into the consuming executable. Default |
+| `shared` | Dynamic library (on Windows, a `.dll` and the import library used for linking). Loaded at run time |
+| `header-only` | Header-only library. Has no compiled artifacts |
 
 ### `[dependencies]`
 
 Dependency packages. The key is the package's name and the value is an inline table. Fetching, `Cuno.lock` and how they are built are in [dependencies.md](dependencies.md#stage-1-using-cuno-format-packages-from-git--url--path).
+
+```toml
+[dependencies]
+fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
+```
 
 | Item | Description |
 |---|---|
@@ -337,14 +432,10 @@ Dependency packages. The key is the package's name and the value is an inline ta
 | `url` | URL of an archive (.zip / .tar.gz) |
 | `path` | A local package. A path relative to the directory of this `Cuno.toml`, or an absolute path |
 | `version` | A condition the fetched package's version must satisfy |
-| `allow-build` | Whether the dependency's custom rules ([build.md](build.md#custom-rules)) may run (`true` / `false`). `false` by default. Only what is written in the user's project's `Cuno.toml` takes effect; what is written in a dependency's `Cuno.toml` does not permit that dependency's own dependencies |
+| `allow-build` | Whether the dependency's custom rules ([build.md](build.md#custom-rules)) may run (`true` / `false`). `false` by default (below) |
 
-- Exactly one of `git`, `url` and `path` is required.
-
-```toml
-[dependencies]
-fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
-```
+- One of `git`, `url` and `path` is required.
+- `allow-build` takes effect only when written in the user's project's `Cuno.toml`. What is written in a dependency's `Cuno.toml` does not permit that dependency's own dependencies.
 
 ### `[test]`
 
@@ -354,10 +445,12 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 
 Values of `framework`:
 
-- `cuno`: cuno's own testing (`cuno/test.hpp` for C++20, `cuno/test.h` for C / C++17). Works with no setup and supports in-source tests. Default. See [testing.md](testing.md) for details.
-- `gtest`: GoogleTest. For users with existing test assets. Later.
-- `catch2`: Catch2. Later.
-- `doctest`: doctest. Later.
+| Value | Meaning |
+|---|---|
+| `cuno` | cuno's own testing (`cuno/test.hpp` for C++20, `cuno/test.h` for C / C++17). Works with no setup and supports in-source tests. Default. See [testing.md](testing.md) for details |
+| `gtest` | GoogleTest. For users with existing test assets. Later |
+| `catch2` | Catch2. Later |
+| `doctest` | doctest. Later |
 
 ### `[profile.<name>]`
 
@@ -371,28 +464,36 @@ Values of `framework`:
 | `lto` | `false` | `false` | Whether to use link-time optimization |
 | `inherits` | — | — | Profile to inherit from (custom profiles only) |
 
-Values of `opt-level` (For the flags, see [build.md](build.md#settings-and-flags)):
+Values of `opt-level` (for the flags, see [build.md](build.md#settings-and-flags)):
 
-- `0`: No optimization.
-- `1`: Light optimization.
-- `2`: Standard optimization.
-- `3`: Maximum optimization.
-- `"s"`: Optimize for size.
+| Value | Meaning |
+|---|---|
+| `0` | No optimization |
+| `1` | Light optimization |
+| `2` | Standard optimization |
+| `3` | Maximum optimization |
+| `"s"` | Optimize for size |
 
 `debug-info`:
 
-- `true`: Emits debug info.
-- `false`: Does not emit it.
+| Value | Meaning |
+|---|---|
+| `true` | Emits debug info |
+| `false` | Does not emit it |
 
 `debug-assertions` (same name as Cargo):
 
-- `true`: Enables `assert` (does not define `NDEBUG`).
-- `false`: Disables `assert` (defines `NDEBUG`).
+| Value | Meaning |
+|---|---|
+| `true` | Enables `assert` (does not define `NDEBUG`) |
+| `false` | Disables `assert` (defines `NDEBUG`) |
 
 `lto`:
 
-- `true`: Uses link-time optimization. Opt-in because it lengthens link time.
-- `false`: Not used. Default (same as Cargo).
+| Value | Meaning |
+|---|---|
+| `true` | Uses link-time optimization. Opt-in because it lengthens link time |
+| `false` | Not used. Default (same as Cargo) |
 
 ## .cuno/config.toml
 
@@ -403,31 +504,53 @@ Values of `opt-level` (For the flags, see [build.md](build.md#settings-and-flags
 | Project-level | `<project>/.cuno/config.toml` | That project | Not committed (`cuno new` adds it to `.gitignore`) |
 | User-level | `<cuno home>/config.toml` | All projects on that machine | — |
 
-- Both hold machine-specific settings. Settings shared with the team go in `Cuno.toml`.
-- `[toolchain] compiler` of the per-user config can also be written with `cuno toolchain default` ([commands.md](commands.md#cuno-toolchain-default-compiler)).
-- Precedence (higher wins):
-  1. Command-line arguments
-  2. Environment variables
-  3. Project-level `.cuno/config.toml`
-  4. `Cuno.toml` (for items that can also be set in `Cuno.toml`, e.g. `compiler`)
-  5. User-level `<cuno home>/config.toml`
-  6. Default values
-- Settings decided by the project (`Cuno.toml`) take precedence over personal global settings (user-level config).
-- Exception: for coloring, `[term] color` in a configuration file takes precedence over the `NO_COLOR` environment variable ([commands.md](commands.md#available-for-all-commands)).
-- cuno's environment variables (`CUNO_HOME`, `CUNO_COMPILER`, `CUNO_TARGET_DIR`) count as unset when their value is empty. `NO_COLOR` is the exception: it takes effect when set, even to an empty value ([commands.md](commands.md#available-for-all-commands)).
-  - Rationale: in a POSIX shell, writing `CUNO_TARGET_DIR= cuno build` is how a variable is removed for that one run. For `NO_COLOR`, the convention shared across tools is that it takes effect even when empty.
-- For the cuno home directory, see [distribution.md](distribution.md).
+Both hold machine-specific settings. Settings shared with the team go in `Cuno.toml`. For the cuno home directory, see [distribution.md](distribution.md).
+
+`[toolchain] compiler` of the user-level config can also be written with `cuno toolchain default` ([commands.md](commands.md#cuno-toolchain-default-compiler)).
+
+When the same item is set in more than one place, the higher one in this list wins:
+
+1. Command-line arguments
+2. Environment variables
+3. Project-level `.cuno/config.toml`
+4. `Cuno.toml` (for items that can also be set in `Cuno.toml`, e.g. `compiler`)
+5. User-level `<cuno home>/config.toml`
+6. Default values
+
+Settings decided by the project (`Cuno.toml`) take precedence over personal global settings (user-level config).
+
+As an exception, for coloring, `[term] color` in a configuration file takes precedence over the `NO_COLOR` environment variable ([commands.md](commands.md#available-for-all-commands)).
+
+cuno's environment variables (`CUNO_HOME`, `CUNO_COMPILER`, `CUNO_TARGET_DIR`) count as unset when their value is empty. `NO_COLOR` is the exception: it takes effect when set, even to an empty value ([commands.md](commands.md#available-for-all-commands)).
+
+- Reason: in a POSIX shell, writing `CUNO_TARGET_DIR= cuno build` is how a variable is removed for that one run. For `NO_COLOR`, the convention shared across tools is that it takes effect even when empty.
 
 ### A project's settings and trust
 
-- The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor` and `cuno toolchain`, trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
-  - Rationale: the raw flags of `[build.<compiler>]` alone can make a compiler run arbitrary code, by loading a plugin for example. By the time it is built, a project is already trusted. Restricting tool paths alone would not make it safe, and would break projects that ship LLVM in their repository.
-  - Checking `Cuno.toml` and `.cuno/config.toml` before building someone else's project is the user's responsibility.
-  - `cuno doctor` and `cuno toolchain` also run the tools these settings name, to read their versions, so that they show what a build in that place would select. Leaving the project's layers out would make what they show differ from the real build. Check the settings before running them inside someone else's project too.
-  - `cuno lint` analyzes with the same compiler as the build and the flags in `Cuno.toml` ([dev-tools.md](dev-tools.md)). Changing only the tool locations from the build's would show results analyzed with a compiler other than the build's, and passing the flags already means trusting the project either way.
-- `cuno fmt` (including `--check`) does not use `[toolchain.paths]` from the layers kept in the project. It chooses the tool from the user-level settings and auto-detection alone. If `[toolchain.paths]` in `.cuno/config.toml` names `clang-format` with a value other than the user-level setting's, it prints the warning `` warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there `` and leaves the exit code unchanged.
-  - Rationale: `fmt` uses neither the compiler nor the project's flags, so leaving out the tool locations means nothing at all is run from the project's settings. A format check is often run before reading someone else's changes. A user who wants the clang-format shipped in a repository writes its path in their own user-level settings as an absolute path (a relative path in the user-level settings is resolved from the cuno home directory).
-- The build commands' trust has an exception too: `target-dir` in a layer kept in the project is limited to the project ([build.md](build.md#output-directory)). `cuno clean` deletes the output directory without running anything, so it is treated apart from building.
+The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor` and `cuno toolchain`, trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
+
+- Reason: the raw flags of `[build.<compiler>]` alone can make a compiler run arbitrary code, by loading a plugin for example. By the time it is built, a project is already trusted.
+- Reason: restricting tool paths alone would not make it safe, and would break projects that ship LLVM in their repository.
+- `cuno doctor` and `cuno toolchain` also run the tools with the same settings to read their versions, so that they show what a build in that place would select.
+  - Reason: leaving the project's layers out would make what they show differ from the real build.
+- `cuno lint` analyzes with the same compiler as the build and the flags in `Cuno.toml` ([dev-tools.md](dev-tools.md)).
+  - Reason: changing only the tool locations from the build's would show results analyzed with a compiler other than the build's. Passing the flags already means trusting the project either way.
+
+> [!WARNING]
+> Checking `Cuno.toml` and `.cuno/config.toml` before building someone else's project is the user's responsibility. Check the settings before running `cuno doctor` and `cuno toolchain` inside someone else's project too.
+
+`cuno fmt` (including `--check`) does not use `[toolchain.paths]` from the layers kept in the project. It chooses the tool from the user-level settings and auto-detection alone.
+
+If `[toolchain.paths]` in `.cuno/config.toml` names `clang-format` with a value other than the user-level setting's, cuno prints the following warning. The exit code is unchanged.
+
+```text
+warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there
+```
+
+- Reason: `fmt` uses neither the compiler nor the project's flags, so leaving out the tool locations means nothing at all is run from the project's settings. A format check is often run before reading someone else's changes.
+- A user who wants the clang-format shipped in a repository writes its path in their own user-level settings as an absolute path (a relative path in the user-level settings is resolved from the cuno home directory).
+
+The build commands' trust has an exception too: `target-dir` in a layer kept in the project is limited to the project ([build.md](build.md#output-directory)). `cuno clean` deletes the output directory without running anything, so it is treated apart from building.
 
 ### Items
 
@@ -473,24 +596,32 @@ rr = "run --release"
 
 Values of `cache`:
 
-- `auto`: Looks for sccache, then ccache, and uses whichever is found. If neither is found, no cache is used. Default.
-- `sccache`: Uses sccache. Error if not found.
-- `ccache`: Uses ccache. Error if not found.
-- `none`: Does not use a build cache.
+| Value | Meaning |
+|---|---|
+| `auto` | Looks for sccache, then ccache, and uses whichever is found. If neither is found, no cache is used. Default |
+| `sccache` | Uses sccache. Error if not found |
+| `ccache` | Uses ccache. Error if not found |
+| `none` | Does not use a build cache |
 
 #### `[toolchain]`
 
 | Item | Default | Description |
 |---|---|---|
-| `compiler` | none | Compiler to use on this machine. Same values as `compiler` in `Cuno.toml`. At project level it takes precedence over `Cuno.toml`; at user level it is overridden by `Cuno.toml` ([toolchain.md](toolchain.md)) |
+| `compiler` | none | Compiler to use on this machine. Same values as `compiler` in `Cuno.toml` |
+
+A project-level `compiler` takes precedence over `Cuno.toml`, and a user-level `compiler` ranks below `Cuno.toml` ([toolchain.md](toolchain.md)).
 
 #### `[toolchain.paths]`
 
 Write a location per tool name. Locations written here take precedence over auto-detection.
 
-- `msvc`: Write the **installation directory** of Visual Studio (or Build Tools) (e.g. `"C:/Program Files/Microsoft Visual Studio/2022/Community"`). MSVC does not work with cl.exe alone, and cuno resolves the environment from that installation ([toolchain.md](toolchain.md)).
-  - When it is written, only the Visual Studio in this directory is used (including the MSVC toolset that clang / clang-cl use). If no Visual Studio with the C++ x64 tools is found there, it is an error (exit code 3).
-- `clang` / `clang-cl` / `gcc` / `safec` / `clang-format` / `clang-tidy` / `sccache` / `ccache`: Write the executable path.
+For `msvc`, write the **installation directory** of Visual Studio (or Build Tools) (e.g. `"C:/Program Files/Microsoft Visual Studio/2022/Community"`).
+
+- Reason: MSVC does not work with cl.exe alone, and cuno resolves the environment from that installation ([toolchain.md](toolchain.md)).
+- When it is written, only the Visual Studio in this directory is used (including the MSVC toolset that clang / clang-cl use).
+- If no Visual Studio with the C++ x64 tools is found there, it is an error (exit code 3).
+
+For `clang` / `clang-cl` / `gcc` / `safec` / `clang-format` / `clang-tidy` / `sccache` / `ccache`, write the executable path.
 
 #### `[target.<target>]`
 
@@ -505,8 +636,10 @@ For cross-compilation. Per target, write the locations of required tools, etc. (
 
 `verbose`:
 
-- `true`: Always shows the same output as with `-v`. When `-q` is given, however, `-q` wins ([commands.md](commands.md#available-for-all-commands)).
-- `false`: Normal output. Default.
+| Value | Meaning |
+|---|---|
+| `true` | Always shows the same output as with `-v`. When `-q` is given, however, `-q` wins ([commands.md](commands.md#available-for-all-commands)) |
+| `false` | Normal output. Default |
 
 #### `[index]`
 
@@ -514,9 +647,11 @@ For cross-compilation. Per target, write the locations of required tools, etc. (
 |---|---|---|
 | `path` | none | Use a local directory as the recipe index ([dependencies.md](dependencies.md#stage-2-using-existing-libraries-through-recipes)) |
 
-- It can be written only in the user config. Written in a project's `.cuno/config.toml`, it is warned about and ignored like an unknown key.
-  - Rationale: it is for whoever writes recipes to check them on their machine; placed in a project, the recipes used would differ for each person building it.
-- A relative path is resolved from the cuno home (as other user-level settings are).
+It can be written only in the user-level config. Written in a project's `.cuno/config.toml`, it is warned about and ignored like an unknown key.
+
+- Reason: it is for whoever writes recipes to check them on their machine. Placed in a project, the recipes used would differ for each person building it.
+
+A relative path is resolved from the cuno home directory (as other user-level settings are).
 
 #### `[vendor]`
 
@@ -524,9 +659,11 @@ For cross-compilation. Per target, write the locations of required tools, etc. (
 |---|---|---|
 | `dir` | none | The directory `cuno vendor` copied the dependencies' sources to. When set, no dependency is fetched and they are used from it ([dependencies.md](dependencies.md#vendor-dependencies-kept-in-the-repository)) |
 
-- It can be written only in a project's `.cuno/config.toml`. Written in the user config, it is warned about and ignored like an unknown key.
-  - Rationale: which dependencies are kept where belongs to the project, not to a machine.
-- A relative path is resolved from the project root. Pointing outside the project is an error (exit code 3).
+It can be written only in a project's `.cuno/config.toml`. Written in the user-level config, it is warned about and ignored like an unknown key.
+
+- Reason: which dependencies are kept where belongs to the project, not to a machine.
+
+A relative path is resolved from the project root. Pointing outside the project is an error (exit code 3).
 
 #### `[alias]`
 
