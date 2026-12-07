@@ -979,14 +979,19 @@ fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
     }
 }
 
-/// The error for a place in the cache that cannot be written.
+/// The error for a place in the cache that cannot be written, or whose
+/// lock the file system cannot take (`dependencies.md`, "Fetching and the
+/// cache").
 fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
+    let help = if cuno_core::held::is_unlockable(e) {
+        "set CUNO_HOME to a directory on a file system that can lock files"
+    } else {
+        "make the cuno home writable, or set CUNO_HOME to a directory that is"
+    };
     ConfigError {
         message: format!("cannot write {} in the cuno home: {e}", path.display()),
         location: None,
-        help: Some(
-            "make the cuno home writable, or set CUNO_HOME to a directory that is".to_owned(),
-        ),
+        help: Some(help.to_owned()),
         quoted: Vec::new(),
     }
 }
@@ -994,6 +999,37 @@ fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A place in the cache that cannot be written says to make it
+    /// writable; one whose lock the file system cannot take says to move
+    /// the cuno home (`dependencies.md`, "Fetching and the cache").
+    ///
+    /// Mutation: give both the same help; this test fails.
+    #[test]
+    fn a_file_system_that_cannot_lock_says_to_move_the_cuno_home() {
+        let path = Path::new("/n/.cuno/sources/x.lock");
+        let denied = unwritable(
+            path,
+            &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+        assert_eq!(
+            denied.help.as_deref(),
+            Some("make the cuno home writable, or set CUNO_HOME to a directory that is")
+        );
+        let e = cuno_core::held::unlockable(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        let unlockable = unwritable(path, &e);
+        assert!(
+            unlockable.message.starts_with(
+                "cannot write /n/.cuno/sources/x.lock in the cuno home: it cannot be locked here ("
+            ),
+            "{}",
+            unlockable.message
+        );
+        assert_eq!(
+            unlockable.help.as_deref(),
+            Some("set CUNO_HOME to a directory on a file system that can lock files")
+        );
+    }
 
     /// A failed git command is one line naming it, and git's output comes
     /// on the lines after it (`dependencies.md`), each a line of its own.

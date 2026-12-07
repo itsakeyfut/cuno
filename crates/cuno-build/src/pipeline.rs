@@ -1219,7 +1219,16 @@ fn hold_recipe_homes(
                 ),
             );
         })
-        .map_err(failed)?;
+        .map_err(|e| {
+            if cuno_core::held::is_unlockable(&e) {
+                BuildError::Unlockable {
+                    file: lock.display().to_string(),
+                    reason: e.to_string(),
+                }
+            } else {
+                failed(e)
+            }
+        })?;
         held.push(file);
         claim_recipe_home(&dir, &key)?;
     }

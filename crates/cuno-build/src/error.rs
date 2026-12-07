@@ -106,6 +106,14 @@ pub enum BuildError {
         /// Why.
         reason: String,
     },
+    /// A recipe's build directory whose lock the file system cannot take
+    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+    Unlockable {
+        /// The lock file, as shown.
+        file: String,
+        /// Why.
+        reason: String,
+    },
     /// `cuno run` without `--bin`, and more than one executable.
     SeveralBins {
         /// The executables' names, comma separated.
@@ -230,6 +238,9 @@ impl fmt::Display for BuildError {
             ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
             BuildError::NotPlaced { file, reason } => write!(f, "could not write {file}: {reason}"),
+            BuildError::Unlockable { file, reason } => {
+                write!(f, "cannot write {file} in the cuno home: {reason}")
+            }
             BuildError::SeveralBins { .. } => {
                 f.write_str("several executables can be run; choose one with --bin")
             }
@@ -294,6 +305,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
+            | BuildError::Unlockable { .. }
             | BuildError::NotAscii { .. }
             | BuildError::PathTooLong { .. }
             | BuildError::RecipeBuildTooDeep { .. } => ExitClass::Setup,
@@ -362,6 +374,9 @@ impl CunoError for BuildError {
             BuildError::RecipeBuildTooDeep { .. } => {
                 Some("set CUNO_HOME to a shorter directory".to_owned())
             }
+            BuildError::Unlockable { .. } => Some(
+                "set CUNO_HOME to a directory on a file system that can lock files".to_owned(),
+            ),
             BuildError::NotAscii { what, .. } => Some(
                 match what {
                     NotAscii::Target => "build into a directory whose path is ASCII (--target-dir, CUNO_TARGET_DIR or [build] target-dir)",
@@ -436,6 +451,28 @@ mod tests {
             default: "src/main.cpp".into(),
         };
         assert_eq!(layout.exit_class(), ExitClass::Setup);
+    }
+
+    /// A lock the file system cannot take: what a user reads, the help and
+    /// the exit code (`dependencies.md`, "Fetching and the cache").
+    ///
+    /// Mutation: change the message, the help or the exit class of
+    /// `Unlockable`; this test fails.
+    #[test]
+    fn a_file_system_that_cannot_lock_reads_as_the_spec_says() {
+        let error = BuildError::Unlockable {
+            file: "/n/.cuno/builds/x.lock".into(),
+            reason: "it cannot be locked here (no locks)".into(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "cannot write /n/.cuno/builds/x.lock in the cuno home: it cannot be locked here (no locks)"
+        );
+        assert_eq!(
+            error.help().as_deref(),
+            Some("set CUNO_HOME to a directory on a file system that can lock files")
+        );
+        assert_eq!(error.exit_class(), ExitClass::Setup);
     }
 
     /// An executable named as one of cuno's directories is the project's

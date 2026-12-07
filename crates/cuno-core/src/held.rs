@@ -38,8 +38,39 @@ pub fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
         Err(std::fs::TryLockError::WouldBlock) => {
             Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
         }
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
+        Err(std::fs::TryLockError::Error(e)) => Err(unlockable(e)),
     }
+}
+
+/// The lock a file system would not take, for a reason other than another
+/// holder: one without locks, such as an NFS mount that has none. cuno
+/// does not go on unlocked (`docs/en/specs/dependencies.md`, "Fetching and
+/// the cache").
+#[derive(Debug)]
+struct Unlockable(std::io::Error);
+
+impl std::fmt::Display for Unlockable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "it cannot be locked here ({})", self.0)
+    }
+}
+
+impl std::error::Error for Unlockable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+/// `e`, the reason a lock was refused, as the error that says the file
+/// system cannot lock.
+pub fn unlockable(e: std::io::Error) -> std::io::Error {
+    std::io::Error::other(Unlockable(e))
+}
+
+/// Whether `e` says the file system cannot lock the file
+/// ([`unlockable`]), so the place, not the moment, has to change.
+pub fn is_unlockable(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<Unlockable>())
 }
 
 /// Whether `e` says another process holds the file: Windows' sharing
@@ -102,5 +133,24 @@ mod tests {
         release.join().unwrap();
         assert!(second.is_ok());
         assert_eq!(said, 1);
+    }
+
+    /// A file system that cannot lock is told apart from another holder:
+    /// it is not waited for, and says why.
+    ///
+    /// Mutation: make `is_unlockable` always false, or `is_held` true for
+    /// it; this test fails.
+    #[test]
+    fn a_file_system_that_cannot_lock_is_not_a_holder() {
+        let e = unlockable(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        assert!(is_unlockable(&e));
+        assert!(!is_held(&e));
+        assert!(
+            e.to_string().starts_with("it cannot be locked here ("),
+            "{e}"
+        );
+        assert!(!is_unlockable(&std::io::Error::from(
+            std::io::ErrorKind::WouldBlock
+        )));
     }
 }
