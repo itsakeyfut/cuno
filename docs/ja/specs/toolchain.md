@@ -108,9 +108,30 @@ error: cannot find the macOS SDK: `xcrun --show-sdk-path` named none
 help: install Xcode's Command Line Tools: xcode-select --install
 ```
 
-- 理由: LLVM の Clang は SDK を自分では見つけない。`SDKROOT` と、ドライバが示すヘッダのディレクトリ（SDK の中）を、コマンドの同一性に入れるので、SDK を変えると作り直される（[build.md](build.md#変更の判定)）。
+- 理由: LLVM の Clang は SDK を自分では見つけない。
 
-コンパイラが見つからないときの `help:` は、`apple-clang` では Xcode の Command Line Tools（`xcode-select --install`）、`clang` と clang-format・clang-tidy では Homebrew の LLVM（`brew install llvm`）を入れるよう案内する。
+`compile_commands.json` のコマンドには、同じ SDK を `-isysroot <SDK>` として書く。
+
+- 理由: エディタの clangd や手で起動した clang-tidy は cuno の環境を持たないので、`SDKROOT` を渡さなければ別の SDK を読むか、SDK を見つけられない。
+
+動く最低の macOS の版（deployment target）は指定せず、コンパイラの既定（`MACOSX_DEPLOYMENT_TARGET` があればそれ、なければ SDK とビルドするマシンの版から決まる）に任せる。
+
+コマンドの同一性には、次のものを入れる（[build.md](build.md#変更の判定)）。
+
+- コンパイラの `--version` の 1 行目
+  - 理由: Apple Clang は、版の番号を変えずに中身を更新する（Apple clang 16.0.0 のまま `clang-1600.0.26.3` から `.6` まで）。1 行目にはビルド番号が入る。
+- `SDKROOT`、`xcrun --show-sdk-version` が示す SDK の版、ドライバが示すヘッダのディレクトリ
+  - 理由: `xcrun --show-sdk-path` は版の付かないパス（`MacOSX.sdk`）を返すので、パスだけでは SDK の更新が分からない。
+- `MACOSX_DEPLOYMENT_TARGET`
+  - 理由: 変えると、プログラムが動く最低の macOS の版と、使えるライブラリの機能が変わる。
+
+コンパイラが見つからないときの `help:` は、`apple-clang` では Xcode の Command Line Tools（`xcode-select --install`）、`clang` と clang-format・clang-tidy では Homebrew の LLVM（`brew install llvm`）を入れて、その `bin`（`$(brew --prefix llvm)/bin`）を `PATH` に足すよう案内する。
+
+- 理由: Homebrew の LLVM は `PATH` に入らない（keg-only）。cuno は `PATH` だけを探すので、入れただけでは見つからない。
+
+macOS では GCC を探さない（`cuno toolchain list` でも）。
+
+- 理由: Xcode の道具がないマシンで `/usr/bin/gcc` を起動すると、道具を入れるダイアログが開く。
 
 macOS では、ファイルやディレクトリの名前を、Windows と同じく大文字と小文字を区別せずに比べる。この仕様で Windows について「大文字と小文字を区別しない」とある比べ方は、macOS でも同じ。
 
@@ -163,9 +184,11 @@ C++20 の指定を受け付けるものとする。
 | MSVC | VS 2019 16.11 以降（cl.exe 19.29 以降） |
 | Clang | 17 以降、かつ Windows では使用する MSVC 標準ライブラリが受け付けるもの |
 | GCC | 10 以降 |
-| Apple Clang | 15 以降（Xcode 15 以降） |
+| Apple Clang | 16 以降（Xcode 16 以降） |
 
 理由: Clang を 17 以降とするのは、cuno が対応する Clang の最も古い版として、すべての OS で共通の下限を置くため。17 は VS 2022 17.10〜17.12 の標準ライブラリ（MSVC STL）が要求する版で、それ以前の Clang を対象に含めない。また、GNU 形式の `clang` で C ランタイムの種類を指定する `-fms-runtime-lib` は Clang 16 以降でしか使えない（指定しないと既定が静的ランタイムになり、`runtime = "dynamic"` の既定と食い違う）。17 は下限であり、Windows では下の確認でさらに上がりうる。
+
+Apple Clang を 16 以降とするのは、LLVM の Clang の下限（17）にそろえるため。Apple Clang 15 は LLVM 16 相当で、C++23 を指定しても `__cplusplus` が `202101L` になり、LLVM の Clang の `202302L` と食い違う。
 
 **Windows では、MSVC 標準ライブラリ（MSVC STL）が受け付ける Clang であることも条件とする。** MSVC STL は自分の下限より古い Clang をエラー（STL1000）にし、その下限は Visual Studio の更新とともに上がる。固定の数値では表せないため、cuno は標準ライブラリ自身に確かめる。
 

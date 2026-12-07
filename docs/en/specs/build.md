@@ -298,7 +298,9 @@ help: set runtime = "dynamic" for macOS, in [platform.macos.build] to keep "stat
 
 - Reason: a setting that cannot be carried out as written is not silently turned into a shared link.
 
-With Clang's LTO on macOS too, `<n>` is passed to the linking driver as `-O<n>`, as on Linux.
+With Clang's LTO on macOS, `<n>` is passed as `-Wl,-mllvm,-O<n>`.
+
+- Reason: the macOS driver passes `-O<n>` as is to Apple's `ld`, but `ld` does not pass it on to LTO (libLTO), and the link-time optimization level is `2`. `ld` passes the arguments of `-mllvm` to libLTO.
 
 With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimization level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).
 

@@ -136,7 +136,7 @@ When cuno fetches from the network (`cuno self update`, fetching for dependency 
 
 On Linux, it runs the `curl` on `PATH`. The same goes for the `tar` used for unpacking.
 
-If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it. On Linux, the `help:` says to install it with the distribution's package. The same goes for a missing `tar`, and on Linux for a missing `unzip`, which extracts `.zip` archives.
+If there is neither, it is an error (exit code 3), with a `help:` saying that Windows 10 1803 and later include it, and that otherwise `winget install cURL.cURL` installs it. On Linux, the `help:` says to install it with the distribution's package. On macOS, curl and tar are part of the OS, so it says to put them on `PATH`. The same goes for a missing `tar`, and on Linux for a missing `unzip`, which extracts `.zip` archives.
 
 `curl` is started with `-q` as its first argument, so it reads no user configuration file (`.curlrc`).
 

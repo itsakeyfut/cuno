@@ -136,7 +136,7 @@ cuno がネットワークから取得するとき（`cuno self update`、依存
 
 Linux では `PATH` の `curl` を使う。展開に使う `tar` も同じ。
 
-どちらにもなければエラー（終了コード 3）で、`help:` に、Windows 10 1803 以降に入っていること、なければ `winget install cURL.cURL` で入れられることを書く。Linux では、`help:` にディストリビューションのパッケージで入れるよう書く。`tar` がないとき、Linux で `.zip` を展開する `unzip` がないときも同じ。
+どちらにもなければエラー（終了コード 3）で、`help:` に、Windows 10 1803 以降に入っていること、なければ `winget install cURL.cURL` で入れられることを書く。Linux では、`help:` にディストリビューションのパッケージで入れるよう書く。macOS では、curl と tar は OS に含まれるので、`PATH` に置くよう書く。`tar` がないとき、Linux で `.zip` を展開する `unzip` がないときも同じ。
 
 `curl` は最初の引数に `-q` を付けて起動し、利用者の設定ファイル（`.curlrc`）を読ませない。
 

@@ -108,9 +108,30 @@ error: cannot find the macOS SDK: `xcrun --show-sdk-path` named none
 help: install Xcode's Command Line Tools: xcode-select --install
 ```
 
-- Reason: LLVM Clang does not find the SDK by itself. `SDKROOT` and the header directories the driver reports (inside the SDK) are part of the command's identity, so changing the SDK causes a rebuild ([build.md](build.md#deciding-what-changed)).
+- Reason: LLVM Clang does not find the SDK by itself.
 
-When no compiler is found, the `help:` says to install Xcode's Command Line Tools (`xcode-select --install`) for `apple-clang`, and Homebrew's LLVM (`brew install llvm`) for `clang`, clang-format and clang-tidy.
+The commands in `compile_commands.json` name the same SDK as `-isysroot <SDK>`.
+
+- Reason: clangd in an editor, or clang-tidy started by hand, does not have cuno's environment, so without `SDKROOT` it reads a different SDK or cannot find one.
+
+The oldest macOS version the program runs on (the deployment target) is not specified; it is left to the compiler's default (`MACOSX_DEPLOYMENT_TARGET` if set, otherwise decided from the SDK and the version of the host).
+
+The command's identity includes the following ([build.md](build.md#deciding-what-changed)).
+
+- The first line of the compiler's `--version`
+  - Reason: Apple Clang updates its contents without changing its version number (from `clang-1600.0.26.3` to `.6` while staying Apple clang 16.0.0). The first line contains the build number.
+- `SDKROOT`, the SDK version that `xcrun --show-sdk-version` reports, and the header directories the driver reports
+  - Reason: `xcrun --show-sdk-path` returns a path without a version (`MacOSX.sdk`), so the path alone does not show that the SDK was updated.
+- `MACOSX_DEPLOYMENT_TARGET`
+  - Reason: changing it changes the oldest macOS version the program runs on and the library features available.
+
+When no compiler is found, the `help:` says to install Xcode's Command Line Tools (`xcode-select --install`) for `apple-clang`, and Homebrew's LLVM (`brew install llvm`) for `clang`, clang-format and clang-tidy, and to add its `bin` (`$(brew --prefix llvm)/bin`) to `PATH`.
+
+- Reason: Homebrew's LLVM is not put on `PATH` (it is keg-only). cuno searches `PATH` only, so installing it is not enough for cuno to find it.
+
+GCC is not searched for on macOS (not even by `cuno toolchain list`).
+
+- Reason: starting `/usr/bin/gcc` on a machine without Xcode's tools opens a dialog to install them.
 
 On macOS, file and directory names are compared without regard to case, as on Windows. Wherever this specification says a comparison on Windows is case-insensitive, the same holds on macOS.
 
@@ -163,9 +184,11 @@ A compiler must accept a C++20 specification.
 | MSVC | VS 2019 16.11 or later (cl.exe 19.29 or later) |
 | Clang | 17 or later, and on Windows accepted by the MSVC standard library in use |
 | GCC | 10 or later |
-| Apple Clang | 15 or later (Xcode 15 or later) |
+| Apple Clang | 16 or later (Xcode 16 or later) |
 
 Reason: Clang must be 17 or later to give a floor common to every OS, as the oldest Clang cuno supports. 17 is the version the VS 2022 17.10 to 17.12 standard library (MSVC STL) requires, and older Clang is not covered. Also, `-fms-runtime-lib`, which specifies the C runtime kind for GNU-style `clang`, is only available in Clang 16 and later (without it, the default is the static runtime, which conflicts with the `runtime = "dynamic"` default). 17 is a floor, and on Windows the check below can raise it.
+
+Apple Clang must be 16 or later to match the floor of LLVM Clang (17). Apple Clang 15 corresponds to LLVM 16: with C++23 specified, its `__cplusplus` is `202101L`, which differs from LLVM Clang's `202302L`.
 
 **On Windows, the Clang must also be accepted by the MSVC standard library (MSVC STL).** The MSVC STL errors out (STL1000) on a Clang older than its own floor, and that floor rises as Visual Studio is updated. It cannot be expressed as a fixed number, so cuno asks the standard library itself.
 
