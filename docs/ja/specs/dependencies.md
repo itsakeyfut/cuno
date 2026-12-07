@@ -162,6 +162,13 @@ help: cuno reads .zip and .tar.gz archives
 展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
 
 - `tar` には、その動きを変える環境変数（`TAR_READER_OPTIONS` など）を渡さない。`tar` は、`..` や絶対パスで展開先の外に書くものを拒む（既定の動き）。
+- Linux の `unzip` にも、その動きを変える環境変数（`UNZIP`・`UNZIPOPT`・`ZIPINFO`・`ZIPINFOOPT`）を渡さない。展開する前に中身の名前を一覧し、`..` や絶対パス、ドライブで展開先の外を指す名前があれば、何も展開せずにエラー（終了コード 3）。
+
+  ```text
+  error: <URL> holds <名前>, which would be extracted outside its directory
+  help: cuno cannot use this archive
+  ```
+
 - 取得したものの先頭のバイトが、URL の示す種類（zip は `PK`、gzip は `1f 8b`）でなければエラー（終了コード 3）。`tar` が読めるものでも拒む（ホストによって読めるものが違わないように）。
 
   ```text
@@ -551,9 +558,13 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
 - 取得するのは、ビルドするコマンド（`build`・`check`・`run`・`test`・`lint`）と `cuno fetch` だけ。`cuno tree` などグラフを読むだけのコマンドは取得しない。
 - 理由: マシンごとに CMake の版が違うと、同じレシピでも結果が変わる。利用者が CMake を入れる必要もない（[concept.md](../concept.md)）。
 
-パッケージと同じコンパイラ（種類と版）と同じランタイム（Windows では `/MD`・`/MT` など）でビルドする。Windows では、clang と clang-cl に cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡し、GCC は cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[build.md](build.md#設定とフラグの対応)）。
+パッケージと同じコンパイラ（種類と版）と同じランタイム（Windows では `/MD`・`/MT` など）でビルドする。Windows では、clang と clang-cl に cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡し、GCC は cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。
 
 - 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別の版を読んで壊れるか起動しない（[build.md](build.md#設定とフラグの対応)）。
+
+Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[build.md](build.md#設定とフラグの対応)）。Linux でも、cuno のビルドと同じく、静的ライブラリは位置独立なコードにし（`-fPIC`）、`runtime = "static"` なら C++ と GCC のランタイムを取り込む（`-static-libgcc -static-libstdc++`）。コンパイラは、cuno が選んだものと同じ版の C++ ドライバを使う（`clang-18` なら `clang++-18`）。
+
+- 理由: どれかが違うと、レシピのライブラリを共有ライブラリのパッケージにリンクできないか、cuno が選んだものと違うランタイムやコンパイラでビルドしたものを、成功と報告して使う。
 
 CMake（configure・ビルド・インストール）には、利用者の環境変数のうち、ビルドするものを変えうるものを渡さない（名前の大文字・小文字は区別しない）。
 
@@ -677,7 +688,7 @@ version = "directory"  # 版の読み方
 | 値 | 意味 |
 |---|---|
 | `directory` | インストール先のディレクトリの名前の、先頭の 3 つの数を版とする（`C:\VulkanSDK\1.4.341.1` なら `1.4.341`） |
-| `header` | ヘッダの中のマクロの値を版とする。ヘッダとマクロは `version-header`（`include` の中のパス）と `version-macro` に書く。値は `1.4.341` の形の文字列か、Vulkan の `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` の形（最初の引数を除く 3 つを版とする）。引数がマクロの名前なら、同じヘッダのその `#define` の数を読む。読めなければ、下の「版を読めない」エラー |
+| `header` | ヘッダの中のマクロの値を版とする。ヘッダとマクロは `version-header`（`include` の中のパス）と `version-macro` に書く。値は `1.4.341` の形の文字列か、Vulkan の `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` の形（最初の引数を除く 3 つを版とする）。引数がマクロの名前なら、同じヘッダのその `#define` の数を読む。コメントの中の `#define` は読まず、同じマクロが 2 回以上定義されていれば（`#if` の枝ごとの定義など）どれとも決めずに読めないものとする。読めなければ、下の「版を読めない」エラー |
 
 - 理由: `header` を設けるのは、Linux ではディストリビューションのパッケージが `/usr` に入れ、版を名前に持つディレクトリがないため。ヘッダはどの入れ方でもあり、版を書いている。
 
@@ -729,6 +740,8 @@ help: write <名前> = { version = "<条件>", system = true }
 `links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。このとき、ライブラリは `lib` に加えて、ディストリビューションが使う `lib/x86_64-linux-gnu`（Debian・Ubuntu）と `lib64`（Fedora など）からも探し、見つけたものをビルドの記録が比べる。
 
 - 理由: ライブラリがどこにあってもリンクはできるが、記録が比べなければ、入れ替えても前のビルドを使い、成功と報告する。
+
+`/usr/include` はコンパイラが最初から探す場所なので、ヘッダのディレクトリとしてコンパイルのコマンドに渡さない（渡すと、C++ の標準ライブラリのヘッダが壊れる）。
 
 版の読み方（`version`）も OS の表に書け、Vulkan は Linux では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む。
 

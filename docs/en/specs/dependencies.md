@@ -162,6 +162,13 @@ help: cuno reads .zip and .tar.gz archives
 If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
 
 - `tar` is passed none of the environment variables that change its behavior (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behavior).
+- Linux's `unzip` is likewise passed none of the environment variables that change its behavior (`UNZIP`, `UNZIPOPT`, `ZIPINFO`, `ZIPINFOOPT`). Before extracting, cuno lists the names inside; if any name points outside the target through `..`, an absolute path or a drive, nothing is extracted and it is an error (exit code 3).
+
+  ```text
+  error: <URL> holds <name>, which would be extracted outside its directory
+  help: cuno cannot use this archive
+  ```
+
 - If the first bytes of what was fetched are not those of the kind the URL names (`PK` for zip, `1f 8b` for gzip), it is an error (exit code 3). This holds even for something `tar` could read (so that what is accepted does not differ from host to host).
 
   ```text
@@ -551,9 +558,13 @@ The build system is CMake. cuno pins the versions of CMake and Ninja, and fetche
 - Only the commands that build (`build`, `check`, `run`, `test`, `lint`) and `cuno fetch` fetch them. A command that only reads the graph, such as `cuno tree`, does not.
 - Reason: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
 
-The library is built with the same compiler (kind and version) and the same runtime (on Windows, `/MD`, `/MT` and so on) as the package. On Windows, clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`), and with GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do. On Linux, neither the target nor `-static` is given (as with cuno's links, glibc is not linked statically; [build.md](build.md#settings-and-flags)).
+The library is built with the same compiler (kind and version) and the same runtime (on Windows, `/MD`, `/MT` and so on) as the package. On Windows, clang and clang-cl are given the same target as cuno's compiles (`x86_64-pc-windows-msvc`), and with GCC, GCC's own runtime is linked statically (`-static`), as cuno's links do.
 
 - Reason: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
+
+On Linux, neither the target nor `-static` is given (as with cuno's links, glibc is not linked statically; [build.md](build.md#settings-and-flags)). On Linux too, as in cuno's builds, static libraries are made of position-independent code (`-fPIC`), and with `runtime = "static"` the C++ and GCC runtimes are taken in (`-static-libgcc -static-libstdc++`). The compiler used is the C++ driver of the same version as the one cuno selected (`clang++-18` for `clang-18`).
+
+- Reason: if any of these differed, the recipe's library could not be linked into a shared-library package, or something built with a runtime or compiler other than the one cuno selected would be used and reported as a success.
 
 CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
 
@@ -677,7 +688,7 @@ Values of `version`:
 | Value | Meaning |
 |---|---|
 | `directory` | The first three numbers of the name of the directory it is installed in are its version (`1.4.341` for `C:\VulkanSDK\1.4.341.1`) |
-| `header` | The value of a macro in a header is its version. The header and the macro are written in `version-header` (a path inside `include`) and `version-macro`. The value is either a string of the form `1.4.341`, or of Vulkan's form `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` (the three arguments after the first are the version). When an argument is the name of a macro, the number of that `#define` in the same header is read. If it cannot be read, it is the "cannot read the version" error below |
+| `header` | The value of a macro in a header is its version. The header and the macro are written in `version-header` (a path inside `include`) and `version-macro`. The value is either a string of the form `1.4.341`, or of Vulkan's form `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` (the three arguments after the first are the version). When an argument is the name of a macro, the number of that `#define` in the same header is read. A `#define` inside a comment is not read, and a macro defined more than once (one definition per `#if` branch, say) is taken as unreadable rather than settled on any one of them. If it cannot be read, it is the "cannot read the version" error below |
 
 - Reason: `header` exists because on Linux a distribution's package installs into `/usr`, and there is no directory with the version in its name. The header is there however it was installed, and it states the version.
 
@@ -729,6 +740,8 @@ A recipe can find the library differently per OS. A table named after an OS (`wi
 `links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. In that case libraries are looked for not only in `lib` but also in `lib/x86_64-linux-gnu` (Debian, Ubuntu) and `lib64` (Fedora and others), which distributions use, and the build records compare the ones found.
 
 - Reason: a library links wherever it is, but if the records did not compare it, replacing it would reuse the previous build and report success.
+
+`/usr/include` is a place the compiler searches from the start, so it is not passed to the compile command as a header directory (passing it breaks the C++ standard library's headers).
 
 How the version is read (`version`) can also be written in the OS's table; on Linux, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h`.
 
