@@ -6,9 +6,6 @@
 //!
 //! Every compile here turns warnings into errors at a high level (`/W4`,
 //! `-Wall -Wextra`), since the spec promises the headers raise none.
-// Written for Windows and its compilers; runs on Linux once #613
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
@@ -18,9 +15,12 @@ use std::process::Command;
 use support::compilers::{Compiler, Language, require_driver};
 use support::{Project, Run};
 
-const COMPILERS: [Compiler; 4] = [
+/// The compilers of this system: MSVC and clang-cl are Windows'.
+const COMPILERS: &[Compiler] = &[
+    #[cfg(windows)]
     Compiler::Msvc,
     Compiler::Clang,
+    #[cfg(windows)]
     Compiler::ClangCl,
     Compiler::Gcc,
 ];
@@ -177,37 +177,40 @@ fn compile_and_link(
         objects.push(object);
     }
     let mut link = require_driver(compiler, Language::Cxx)?;
+    let exe = format!("{exe}{}", std::env::consts::EXE_SUFFIX);
     match compiler {
         Compiler::Msvc => {
-            link.arg("/nologo")
-                .args(&objects)
-                .arg(format!("/Fe:{exe}.exe"));
+            link.arg("/nologo").args(&objects).arg(format!("/Fe:{exe}"));
             if lto {
                 link.args(["/link", "/LTCG"]);
             }
         }
         Compiler::ClangCl => {
-            link.arg("/nologo")
-                .args(&objects)
-                .arg(format!("/Fe:{exe}.exe"));
+            link.arg("/nologo").args(&objects).arg(format!("/Fe:{exe}"));
             if lto {
                 link.arg("-fuse-ld=lld");
             }
         }
         Compiler::Clang => {
-            link.args(&objects).arg("-o").arg(format!("{exe}.exe"));
+            link.args(&objects).arg("-o").arg(&exe);
             if lto {
-                link.args(["-flto", "-fuse-ld=lld"]);
+                link.arg("-flto");
+                // As cuno links (build.md, "Linking"): lld on Windows, the
+                // system's `ld` and Clang's LTO plugin on Linux.
+                if cfg!(windows) {
+                    link.arg("-fuse-ld=lld");
+                }
             }
         }
         Compiler::Gcc => {
-            link.args(&objects).arg("-o").arg(format!("{exe}.exe"));
+            link.args(&objects).arg("-o").arg(&exe);
             if lto {
                 link.arg("-flto");
             }
         }
     }
-    Some((p.run_command(link), p.path().join(format!("{exe}.exe"))))
+    let path = p.path().join(&exe);
+    Some((p.run_command(link), path))
 }
 
 /// [`compile_and_link`], panicking unless the link succeeds.
@@ -385,7 +388,7 @@ static cuno::test::suite tests = [] {
 /// - compare a negative signed value as unsigned (`-1 < 1u` fails).
 #[test]
 fn tests_register_run_and_report_on_every_compiler() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file("c_tests.c", C_TESTS)
             .file("cxx17_tests.cpp", CXX17_TESTS)
@@ -481,7 +484,7 @@ fn tests_register_run_and_report_on_every_compiler() {
 /// without exceptions, or the check after `require` reports.
 #[test]
 fn require_ends_a_test_without_exceptions() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new().file("t.cpp", CXX20_TESTS);
         let flags = Flags {
             std: Std::Cxx20,
@@ -526,7 +529,7 @@ static cuno::test::suite shared_tests = [] {
 fn every_registration_is_listed_with_its_place() {
     let same = "#include <cuno/test.hpp>\n\
                 static cuno::test::suite s = [] { cuno::test::test(\"same\", [] {}); };\n";
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file("shared.hpp", SHARED_HPP)
             .file("a.cpp", &format!("#include \"shared.hpp\"\n{same}"))
@@ -579,7 +582,7 @@ fn every_registration_is_listed_with_its_place() {
 /// `CUNO_TEST_UNIT` from the MSVC registration's name; this test fails.
 #[test]
 fn a_string_name_registers_on_every_compiler() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file(
                 "a.c",
@@ -629,6 +632,7 @@ fn a_string_name_registers_on_every_compiler() {
 /// test that silently does not register (testing.md, "Common rules").
 ///
 /// Mutation: remove the header's `#error`; this test fails.
+#[cfg(windows)] // MSVC is Windows' alone.
 #[test]
 fn an_msvc_c_test_build_needs_its_unit() {
     let p = Project::new().file(
@@ -663,7 +667,7 @@ fn an_msvc_c_test_build_needs_its_unit() {
 /// `selectany` (one registration silently gone); this test fails.
 #[test]
 fn a_macro_test_in_a_header_is_listed_or_refused() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file(
                 "shared.h",
@@ -695,7 +699,7 @@ fn a_macro_test_in_a_header_is_listed_or_refused() {
 /// `/include`); MSVC then lists no C test and this test fails.
 #[test]
 fn registration_survives_link_time_optimisation() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file(
                 "c.c",
@@ -736,7 +740,7 @@ fn registration_survives_link_time_optimisation() {
 #[test]
 fn a_normal_build_compiles_no_test() {
     let program = "int main(void) { return add(1, 2) == 3 ? 0 : 1; }\n";
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file("c.c", &format!("{C_TESTS}{program}"))
             .file("cxx17.cpp", &CXX17_TESTS.replace("cxx17_", "normal17_"))
@@ -824,7 +828,7 @@ cuno_test("c_floats") {
 /// - report an exception of another type in `throws` as anything else.
 #[test]
 fn failures_show_their_values_and_fields_are_escaped() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file("edge.cpp", EDGE_CPP)
             .file("edge.c", EDGE_C);
@@ -893,7 +897,7 @@ fn failures_show_their_values_and_fields_are_escaped() {
 /// fails.
 #[test]
 fn a_test_name_must_be_one_nonempty_line() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new().file(
             "names.cpp",
             "#include <cuno/test.hpp>\n\
@@ -937,7 +941,7 @@ fn a_test_name_must_be_one_nonempty_line() {
 /// nothing); accept no arguments.
 #[test]
 fn a_test_executable_run_by_hand() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new().file("edge.cpp", EDGE_CPP);
         let cxx20 = Flags {
             std: Std::Cxx20,
@@ -989,9 +993,11 @@ fn a_test_executable_run_by_hand() {
 /// directory from the include path; this test fails.
 #[test]
 fn a_build_finds_the_bundled_headers() {
-    for (name, compiler) in [
+    for &(name, compiler) in &[
+        #[cfg(windows)]
         ("msvc", Compiler::Msvc),
         ("clang", Compiler::Clang),
+        #[cfg(windows)]
         ("clang-cl", Compiler::ClangCl),
     ] {
         if require_driver(compiler, Language::C).is_none() {
@@ -1103,7 +1109,7 @@ static cuno::test::suite tests = [] {
 ///   failure.
 #[test]
 fn comparisons_report_exactly() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new().file("ops.c", OPS_C).file("ops.cpp", OPS_CPP);
         let Some(exe) = build(
             &p,
@@ -1214,7 +1220,7 @@ fn comparisons_report_exactly() {
 /// line, or the path through `getenv`/`fopen`; this test fails.
 #[test]
 fn names_and_paths_need_not_fit_the_code_page() {
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new().file(
             "u.cpp",
             "#include <cuno/test.hpp>\n\
@@ -1247,7 +1253,7 @@ fn tests_made_by_a_macro_or_an_include_each_register() {
              #define ROUNDTRIP(T) cuno_test(\"roundtrip \" #T) { cuno_check(sizeof(T) > 0); }\n\
              #define TYPES(X) X(int) X(long)\n\
              TYPES(ROUNDTRIP)\n";
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new()
             .file("x.c", x)
             .file("x17.cpp", x)
@@ -1355,7 +1361,7 @@ static cuno::test::suite tests = [] {
     for (const char *name : {"first", "second", "third"}) cuno::test::test(name, [] {});
 };
 "#;
-    for compiler in COMPILERS {
+    for &compiler in COMPILERS {
         let p = Project::new().file("loop.cpp", source);
         let cxx20 = Flags {
             std: Std::Cxx20,

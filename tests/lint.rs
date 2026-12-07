@@ -2,9 +2,6 @@
 //! what it analyses, shows, fixes and exits with
 //! (`docs/en/specs/commands.md`, "`cuno lint`";
 //! `docs/en/specs/dev-tools.md`, "`[lint]`").
-// Written for Windows and its compilers, with clang-tidy found as cuno
-// does there. Runs on Linux once #613 rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
@@ -16,12 +13,20 @@ const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
 /// Code with a `modernize-use-nullptr` finding.
 const ZERO: &str = "int main() {\n    int* p = 0;\n    return p == 0 ? 0 : 1;\n}\n";
 
-const COMPILERS: [(&str, Compiler); 4] = [
+/// The compilers of this system: MSVC and clang-cl are Windows'.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
     ("gcc", Compiler::Gcc),
 ];
+
+/// `path` (written with `/`) as cuno shows it on this system.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
 
 /// The compilers here, when clang-tidy is too.
 fn compilers() -> Vec<&'static str> {
@@ -204,7 +209,7 @@ support::per_compiler! {
     /// `bugprone-exception-escape` back in the preset, or drop the NOLINT on
     /// `CUNO_TEST_VALUE`'s conditional; the test of each compiler here fails.
     a_fresh_package_lints_clean = fresh_package_lints_clean,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
 }
 
 /// [`a_fresh_package_lints_clean`] on one compiler, when it and clang-tidy
@@ -301,9 +306,10 @@ fn lint_writes_compile_commands_for_the_target_dir_it_is_given() {
     let run = project.cuno(&["lint", "--compiler", name, "--target-dir", "out", "-j", "1"]);
     assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
     let compdb = std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
-    // A Windows path, its separators escaped in the JSON.
-    assert!(compdb.contains(r"out\\debug"), "{name}: {compdb}");
-    assert!(!compdb.contains(r"target\\debug"), "{name}: {compdb}");
+    // A Windows path has its separators escaped in the JSON.
+    let json = |path: &str| native(path).replace('\\', r"\\");
+    assert!(compdb.contains(&json("out/debug")), "{name}: {compdb}");
+    assert!(!compdb.contains(&json("target/debug")), "{name}: {compdb}");
     let parallel = project.cuno(&["lint", "--compiler", name, "--target-dir", "out", "-j", "2"]);
     assert_eq!(
         (parallel.code, parallel.stderr.as_str()),
@@ -363,6 +369,9 @@ fn lint_refuses_target_as_the_build_commands_do() {
 ///
 /// Mutation: name lint's directories `cuno-build-`, run the build's
 /// check before compiling for lint, or drop the help; this test fails.
+// Windows only: the spec settles the temporary directory and its help
+// (`TMP` and `TEMP`) for Windows alone.
+#[cfg(windows)]
 #[test]
 fn a_missing_temporary_directory_stops_lint_with_the_shared_help() {
     for compiler in compilers() {
@@ -429,8 +438,10 @@ path = \"src/main.cpp\"
         .file("tests/t.cpp", "void t() { int* r = 0; (void)r; }\n");
     let run = project.cuno(&["lint", "--compiler", compiler]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let order: Vec<&str> = [r"src\main.cpp:", r"src\z.cpp:", r"tests\t.cpp:"]
-        .into_iter()
+    let files = ["src/main.cpp:", "src/z.cpp:", "tests/t.cpp:"].map(native);
+    let order: Vec<&str> = files
+        .iter()
+        .map(String::as_str)
         .filter(|file| run.stderr.contains(file))
         .collect();
     assert_eq!(order.len(), 3, "{}", run.stderr);
@@ -451,7 +462,6 @@ path = \"src/main.cpp\"
 ///
 /// Mutation: decide "is a link" by where a path leads, leave links out of
 /// what is analysed, or fix through links; this test fails.
-#[cfg(windows)]
 #[test]
 fn a_link_is_analysed_and_left_by_fix_and_its_target_is_fixed() {
     let Some(compiler) = compilers().into_iter().next() else {
@@ -470,7 +480,7 @@ fn a_link_is_analysed_and_left_by_fix_and_its_target_is_fixed() {
 ",
         );
     let real = project.path().join("tests/a.cpp");
-    if std::os::windows::fs::symlink_file(&real, project.path().join("tests/b.cpp")).is_err() {
+    if !make_file_link(&project.path().join("tests/b.cpp"), &real) {
         eprintln!("skipped: this account cannot make file links");
         return;
     }
@@ -499,4 +509,18 @@ fn a_link_is_analysed_and_left_by_fix_and_its_target_is_fixed() {
         std::fs::read_to_string(&real).unwrap().contains("nullptr"),
         "the file the link names was not fixed"
     );
+}
+
+/// Makes `link` a symbolic link to the file `to`; `false` where this
+/// account may not make one (Windows without the right to).
+#[cfg(windows)]
+fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
+    std::os::windows::fs::symlink_file(to, link).is_ok()
+}
+
+/// Makes `link` a symbolic link to the file `to`.
+#[cfg(unix)]
+fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
+    std::os::unix::fs::symlink(to, link).unwrap();
+    true
 }

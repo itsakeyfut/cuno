@@ -2,9 +2,6 @@
 //! with (`docs/en/specs/commands.md`, "`cuno fmt`";
 //! `docs/en/specs/dev-tools.md`, "Target files"). It needs clang-format
 //! and no compiler.
-// Written for Windows: it finds clang-format as cuno does there. Runs on
-// Linux once #613 settles how cuno finds clang-format on Linux.
-#![cfg(windows)]
 
 mod support;
 
@@ -110,6 +107,7 @@ fn fmt_styles_in_the_package_s_language_from_cuno_toml() {
 ///
 /// Mutation: hand `targets::select` a case-sensitive comparison; this test
 /// fails.
+#[cfg(windows)]
 #[test]
 fn exclude_matches_without_regard_to_case_on_windows() {
     if require_llvm_tool("clang-format").is_none() {
@@ -133,12 +131,38 @@ exclude = [\"SRC/Third_Party/**\"]
     project.cuno(&["fmt", "--check"]).assert(0, "", "");
 }
 
+/// Off Windows an `exclude` pattern matches case and all, as the file
+/// system does: `SRC/Third_Party/**` does not leave `src/third_party/`
+/// alone (`dev-tools.md`, "`[fmt]` / `[lint]` keys").
+///
+/// Mutation: hand `targets::select` a case-insensitive comparison off
+/// Windows; this test fails.
+#[cfg(not(windows))]
+#[test]
+fn exclude_matches_case_and_all_off_windows() {
+    if require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!("{MANIFEST}[fmt]\nexclude = [\"SRC/Third_Party/**\"]\n"),
+        )
+        .file("src/main.cpp", "int main() { return 0; }\n")
+        .file("src/third_party/x.cpp", UGLY);
+    project.cuno(&["fmt", "--check"]).assert(
+        1,
+        "",
+        "error: `src/third_party/x.cpp` is not formatted\n\
+         help: run cuno fmt to format them\n",
+    );
+}
+
 /// A source that is a link to a file is left as it is and warned about,
 /// since its target may be outside the project (`dev-tools.md`, "Target
 /// files"). Skipped where this account may not make file links.
 ///
 /// Mutation: format through links; this test fails.
-#[cfg(windows)]
 #[test]
 fn fmt_leaves_a_link_and_says_so() {
     if require_llvm_tool("clang-format").is_none() {
@@ -150,7 +174,7 @@ fn fmt_leaves_a_link_and_says_so() {
     let project = Project::new()
         .file("Cuno.toml", MANIFEST)
         .file("src/main.cpp", "int main() { return 0; }\n");
-    if std::os::windows::fs::symlink_file(&target, project.path().join("src/shared.cpp")).is_err() {
+    if !make_file_link(&project.path().join("src/shared.cpp"), &target) {
         eprintln!("skipped: this account cannot make file links");
         return;
     }
@@ -196,6 +220,9 @@ fn fmt_leaves_a_nested_package_and_says_so() {
 ///
 /// Mutation: give fmt its own error again, without the help; this test
 /// fails.
+// Windows only: the spec settles the temporary directory and its help
+// (`TMP` and `TEMP`) for Windows alone.
+#[cfg(windows)]
 #[test]
 fn a_missing_temporary_directory_stops_fmt_with_the_shared_help() {
     if require_llvm_tool("clang-format").is_none() {
@@ -273,7 +300,11 @@ fn fmt_without_clang_format_is_exit_3() {
     let project = package();
     std::fs::write(
         project.home().join("config.toml"),
-        "[toolchain.paths]\nclang-format = \"C:/nope/clang-format.exe\"\n",
+        if cfg!(windows) {
+            "[toolchain.paths]\nclang-format = \"C:/nope/clang-format.exe\"\n"
+        } else {
+            "[toolchain.paths]\nclang-format = \"/nope/clang-format\"\n"
+        },
     )
     .unwrap();
     let run = project.cuno(&["fmt"]);
@@ -314,8 +345,9 @@ fn fmt_runs_no_clang_format_the_project_names() {
     assert_eq!(run.stderr.matches("warning:").count(), 1, "{}", run.stderr);
 }
 
-/// The project naming the user's own clang-format, spelled in another
-/// case, is not another clang-format: no warning, and that one runs.
+/// The project naming the user's own clang-format, spelled otherwise (in
+/// another case on Windows; through `..` elsewhere, where case tells files
+/// apart), is not another clang-format: no warning, and that one runs.
 ///
 /// Mutation: compare the two paths as written; this test fails.
 #[test]
@@ -325,7 +357,17 @@ fn the_user_s_clang_format_spelled_otherwise_earns_no_warning() {
     };
     let toml = |path: &str| format!("[toolchain.paths]\nclang-format = '{path}'\n");
     let written = tool.to_string_lossy().into_owned();
-    let project = package().file(".cuno/config.toml", &toml(&written.to_uppercase()));
+    let otherwise = if cfg!(windows) {
+        written.to_uppercase()
+    } else {
+        let dir = tool.parent().unwrap();
+        dir.join("..")
+            .join(dir.file_name().unwrap())
+            .join(tool.file_name().unwrap())
+            .to_string_lossy()
+            .into_owned()
+    };
+    let project = package().file(".cuno/config.toml", &toml(&otherwise));
     std::fs::write(project.home().join("config.toml"), toml(&written)).unwrap();
     let run = project.cuno(&["fmt", "--check"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
@@ -354,4 +396,18 @@ fn fmt_runs_no_llvm_tool_the_project_names_and_warns_only_for_clang_format() {
         "{}",
         run.stderr
     );
+}
+
+/// Makes `link` a symbolic link to the file `to`; `false` where this
+/// account may not make one (Windows without the right to).
+#[cfg(windows)]
+fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
+    std::os::windows::fs::symlink_file(to, link).is_ok()
+}
+
+/// Makes `link` a symbolic link to the file `to`.
+#[cfg(unix)]
+fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
+    std::os::unix::fs::symlink(to, link).unwrap();
+    true
 }

@@ -4,9 +4,6 @@
 //! program alone. `cuno test` will run the same build from the command
 //! line; until it exists the pipeline is driven here as cuno-cli drives it.
 //! See docs/en/specs/testing.md and docs/en/specs/build.md.
-// Written for Windows and its compilers; runs on Linux once #613
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
@@ -21,16 +18,22 @@ use cuno_build::pipeline::{self, BuiltTest, Goal, Request, Toolchain};
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{CliSettings, Inputs, Profile};
 use cuno_toolchain::msvc::SystemRegistry;
-use cuno_toolchain::select::{self, Found};
+use cuno_toolchain::select;
 use cuno_toolchain::{HostOs, SystemRunner, Target, prepare};
 
 use support::Project;
 use support::compilers::{Compiler, Language, require};
 
-const COMPILERS: [(&str, Compiler); 3] = [
+/// The compilers of this system: MSVC and clang-cl are Windows', and GCC
+/// is run here on Linux.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(target_os = "linux")]
+    ("gcc", Compiler::Gcc),
 ];
 
 /// The environment cuno would see: this process's, without any `CUNO_*`
@@ -61,7 +64,7 @@ fn build_tests(p: &Project, compiler: &str) -> Vec<BuiltTest> {
 /// [`build_tests`], returning a failure with what the build printed.
 fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (BuildError, String)> {
     let env = environment(p);
-    let host = HostOs::Windows;
+    let host = HostOs::current();
     let cli = CliSettings {
         compiler: Some(compiler.to_owned()),
         ..CliSettings::default()
@@ -76,15 +79,9 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
     .value;
     let package = settings.project.as_ref().expect("a project");
     let runner = SystemRunner::new();
-    let detected = prepare::detect(&env, host, &settings.llvm_paths(), &runner);
-    let installs = detected.installs.expect("Visual Studio");
-    let llvm = detected.llvm.expect("LLVM");
-    let found = Found {
-        installs: &installs,
-        llvm: &llvm,
-        gcc: &[],
-        explicit_msvc: settings.msvc_path(),
-    };
+    let detected =
+        cuno_build::toolchain::detect(Some(&settings), &env, host, &runner, compiler == "gcc");
+    let found = detected.found(settings.msvc_path());
     let selected =
         select::select(&settings.compiler, found, &settings.constraints, host).expect("a compiler");
     let target = Target::native(host).expect("a host cuno builds on");
@@ -210,7 +207,7 @@ cuno_test("sub_from_c") { cuno_check_eq(sub(2, 2), 0); }
 /// (no in-source test); build the program instead.
 #[test]
 fn each_test_executable_holds_its_own_tests() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -252,7 +249,11 @@ fn each_test_executable_holds_its_own_tests() {
                 );
             }
         }
-        let program: PathBuf = p.path().join("target").join("debug").join("calc.exe");
+        let program: PathBuf = p
+            .path()
+            .join("target")
+            .join("debug")
+            .join(format!("calc{}", std::env::consts::EXE_SUFFIX));
         assert!(!program.exists(), "{name}: the program was built");
     }
 }
@@ -270,7 +271,7 @@ fn each_test_executable_holds_its_own_tests() {
 /// make it from the file name alone.
 #[test]
 fn a_macro_test_is_named_by_a_string_in_every_file() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -330,7 +331,7 @@ fn a_macro_test_is_named_by_a_string_in_every_file() {
 /// test fails.
 #[test]
 fn a_test_and_the_body_see_one_definition() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -372,7 +373,7 @@ fn a_test_and_the_body_see_one_definition() {
 /// test fails.
 #[test]
 fn a_main_under_tests_does_not_replace_the_runner() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -398,7 +399,7 @@ fn a_main_under_tests_does_not_replace_the_runner() {
 /// exit code over the result file (the crash passes).
 #[test]
 fn the_runner_judges_what_the_build_made() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -462,12 +463,13 @@ fn the_runner_judges_what_the_build_made() {
             text.contains("---- sub_is_wrong ----\ntests/fails.c:5: eq(sub(3, 1), 1) failed\n  left:  2\n  right: 1\nsaid by the test\n"),
             "{name}:\n{text}"
         );
-        assert!(
-            text.contains(
-                "---- crashes ----\nthe test ended without reporting a result (exit code "
-            ),
-            "{name}:\n{text}"
-        );
+        // `abort` exits 3 on Windows and is killed by `SIGABRT` on Linux.
+        let crash = if cfg!(windows) {
+            "---- crashes ----\nthe test ended without reporting a result (exit code "
+        } else {
+            "---- crashes ----\nthe test ended without reporting a result (killed by signal 6, SIGABRT)\n"
+        };
+        assert!(text.contains(crash), "{name}:\n{text}");
         assert_eq!(
             text.matches("test add in source ... ok").count(),
             1,
@@ -478,8 +480,10 @@ fn the_runner_judges_what_the_build_made() {
 
 /// The registry a caller hands `cuno_build::toolchain::ready`, counting
 /// what it is asked and answering as the machine's does.
+#[cfg(windows)] // The registry is Windows'; nothing asks it on Linux.
 struct Counting(std::cell::Cell<usize>);
 
+#[cfg(windows)]
 impl cuno_toolchain::msvc::Registry for Counting {
     fn local_machine_string(&self, key: &str, value: &str) -> Option<OsString> {
         self.0.set(self.0.get() + 1);
@@ -493,9 +497,10 @@ impl cuno_toolchain::msvc::Registry for Counting {
 ///
 /// Mutation: resolve with `SystemRegistry` inside `ready` instead of the
 /// `registry` given; this test fails.
+#[cfg(windows)] // The registry is Windows'; nothing asks it on Linux.
 #[test]
 fn ready_asks_the_registry_it_is_given() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
