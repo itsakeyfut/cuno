@@ -125,12 +125,12 @@ pub fn compile_settings(
     // none. After the user's own defines, which may not name it (the
     // manifest refuses that).
     let lib = manifest.lib.as_ref().filter(|_| root.is_some());
-    // On Linux a shared library's mark is the same for itself and its
-    // dependents: what it marks is visible, its sources compiling with the
-    // rest hidden (`project-layout.md`, "Libraries").
+    // On Linux and macOS a shared library's mark is the same for itself and
+    // its dependents: what it marks is visible, its sources compiling with
+    // the rest hidden (`project-layout.md`, "Libraries").
     let (export, import) = match target.os() {
         TargetOs::Windows => ("__declspec(dllexport)", "__declspec(dllimport)"),
-        TargetOs::Linux => (VISIBLE, VISIBLE),
+        TargetOs::Linux | TargetOs::Macos => (VISIBLE, VISIBLE),
     };
     if let Some(lib) = lib {
         let value = match lib.kind {

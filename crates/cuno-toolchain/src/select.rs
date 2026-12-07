@@ -84,7 +84,7 @@ impl Choices {
             None => match host {
                 HostOs::Windows => Ok((CompilerKind::Msvc, Source::Automatic)),
                 HostOs::Linux => Ok((CompilerKind::Gcc, Source::Automatic)),
-                // Apple Clang on macOS comes later.
+                HostOs::Macos => Ok((CompilerKind::AppleClang, Source::Automatic)),
                 HostOs::Other(_) => Err(ToolchainError::UnsupportedCompiler {
                     name: "gcc".to_owned(),
                     source: Source::Automatic.to_string(),
@@ -203,6 +203,8 @@ pub struct Constraints {
     pub clang_cl: Option<VersionReq>,
     /// `gcc`.
     pub gcc: Option<VersionReq>,
+    /// `apple-clang`, in Apple's numbers.
+    pub apple_clang: Option<VersionReq>,
 }
 
 impl Constraints {
@@ -214,6 +216,7 @@ impl Constraints {
             CompilerKind::Clang => &mut self.clang,
             CompilerKind::ClangCl => &mut self.clang_cl,
             CompilerKind::Gcc => &mut self.gcc,
+            CompilerKind::AppleClang => &mut self.apple_clang,
         }
     }
 
@@ -224,6 +227,7 @@ impl Constraints {
             CompilerKind::Clang => self.clang.as_ref(),
             CompilerKind::ClangCl => self.clang_cl.as_ref(),
             CompilerKind::Gcc => self.gcc.as_ref(),
+            CompilerKind::AppleClang => self.apple_clang.as_ref(),
         }
     }
 }
@@ -335,7 +339,7 @@ pub fn copy_of(
                     .map(|t| (t.cl(), t.cl_version, Some(t))),
             );
         }
-        CompilerKind::Clang | CompilerKind::ClangCl => {
+        CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
             let tool = kind
                 .llvm_tool()
                 .expect("the LLVM family is found as an LLVM tool");
@@ -503,6 +507,17 @@ fn release(tool: &LlvmTool) -> Result<Version, String> {
 /// no target to hold it to; what is found there is still listed.
 fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
     let version = release(tool)?;
+    // Apple Clang and LLVM's Clang are both `clang` on macOS, and are two
+    // compilers (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    let apple = matches!(tool.probe, Probe::Ran { apple: true, .. });
+    match (tool.tool, apple) {
+        (Tool::Clang, true) => {
+            return Err("it is Apple Clang, which is apple-clang".to_owned());
+        }
+        (Tool::AppleClang, false) => return Err("it is not Apple Clang".to_owned()),
+        (Tool::Clang | Tool::AppleClang, _)
+        | (Tool::ClangCl | Tool::ClangFormat | Tool::ClangTidy, _) => {}
+    }
     let Ok(target) = Target::native(host) else {
         return Ok(version);
     };
@@ -520,7 +535,10 @@ fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
         TargetOs::Linux if !is_x86_64_linux_gnu(t) => {
             Err(format!("it targets {t}, not x86_64-linux-gnu"))
         }
-        TargetOs::Windows | TargetOs::Linux => Ok(version),
+        TargetOs::Macos if !is_arm64_macos(t) => {
+            Err(format!("it targets {t}, not arm64-apple-darwin"))
+        }
+        TargetOs::Windows | TargetOs::Linux | TargetOs::Macos => Ok(version),
     }
 }
 
@@ -531,6 +549,13 @@ fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
 /// (M8)").
 fn is_x86_64_linux_gnu(target: &str) -> bool {
     target.starts_with("x86_64-") && (target.ends_with("-linux-gnu") || target.ends_with("-linux"))
+}
+
+/// Whether a Clang's default target is arm64 macOS, as Apple's and
+/// Homebrew's spell it: `arm64-apple-darwin24.1.0`, `arm64-apple-macosx15.0.0`
+/// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+fn is_arm64_macos(target: &str) -> bool {
+    target.starts_with("arm64-apple-darwin") || target.starts_with("arm64-apple-macosx")
 }
 
 /// The version of a GCC that ran, is a release and builds for `target`, or
@@ -572,6 +597,13 @@ fn gcc_release(gcc: &Gcc, target: Target) -> Result<Version, String> {
                         return Err(format!("it targets {machine}, not x86_64-linux-gnu"));
                     }
                 }
+                // GCC is not available on macOS: refused before it is
+                // looked at (`CompilerKind::builds_for`).
+                TargetOs::Macos => {
+                    return Err(format!(
+                        "it targets {machine}; gcc is not available on macOS"
+                    ));
+                }
             }
             Ok(*version)
         }
@@ -610,7 +642,7 @@ pub fn select_tool(
     host: HostOs,
 ) -> Result<LlvmChoice, ToolchainError> {
     let eligible = |t: &LlvmTool| match tool {
-        Tool::Clang | Tool::ClangCl => release_for(t, host),
+        Tool::Clang | Tool::ClangCl | Tool::AppleClang => release_for(t, host),
         // 17 at least, so formatting and analysis do not change from one
         // machine to another (`dev-tools.md`, "Tool versions").
         Tool::ClangFormat | Tool::ClangTidy => release(t).and_then(|version| {
@@ -771,6 +803,7 @@ mod tests {
             version,
             prerelease,
             target: target.map(Into::into),
+            apple: false,
         }
     }
 
@@ -2062,7 +2095,14 @@ mod tests {
                 other => format!("{} {other:?}", k.name()),
             })
             .collect();
-        assert_eq!(lines, ["msvc not found", "clang 20.1.0"]);
+        assert_eq!(
+            lines,
+            [
+                "msvc not found",
+                "clang 20.1.0",
+                "apple-clang Unusable(NotAvailable { compiler: \"apple-clang\", os: Windows })"
+            ]
+        );
     }
 
     /// On a host cuno cannot build on, which `cuno toolchain list` still
@@ -2080,7 +2120,7 @@ mod tests {
             detected.found(None),
             None,
             false,
-            HostOs::Other("macos"),
+            HostOs::Other("freebsd"),
         )
         .iter()
         .map(|(k, o)| match o {
@@ -2090,7 +2130,93 @@ mod tests {
         .collect();
         assert_eq!(
             lines,
-            ["msvc not found", "clang not found", "clang-cl not found"]
+            [
+                "msvc not found",
+                "clang not found",
+                "clang-cl not found",
+                "apple-clang not found"
+            ]
+        );
+    }
+
+    /// On macOS one `clang` is Apple Clang and another LLVM's: `apple-clang`
+    /// takes only Apple's, `clang` only LLVM's, and a copy defaulting to
+    /// another target is neither; with nothing named, macOS selects
+    /// `apple-clang` (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    ///
+    /// Mutation: let `clang` take Apple's copy or `apple-clang` LLVM's,
+    /// accept an x86_64 macOS default target, or give macOS another default;
+    /// this test fails.
+    #[test]
+    fn apple_clang_and_llvm_clang_are_two_compilers_on_macos() {
+        let copy = |path: &str, apple: bool, target: &str| {
+            let which = if apple { Tool::AppleClang } else { Tool::Clang };
+            tool(
+                which,
+                path,
+                Probe::Ran {
+                    version: v(17, 0, 0),
+                    prerelease: false,
+                    target: Some(target.into()),
+                    apple,
+                },
+            )
+        };
+        let arm = "arm64-apple-darwin24.1.0";
+        let llvm = [
+            // Detection lists each `clang` as both tools on macOS.
+            copy("/usr/bin/clang", true, arm),
+            tool(
+                Tool::Clang,
+                "/usr/bin/clang",
+                Probe::Ran {
+                    version: v(17, 0, 0),
+                    prerelease: false,
+                    target: Some(arm.into()),
+                    apple: true,
+                },
+            ),
+            copy(
+                "/opt/homebrew/opt/llvm/bin/clang",
+                false,
+                "arm64-apple-macosx15.0.0",
+            ),
+            copy("/usr/local/bin/clang", false, "x86_64-apple-darwin24.1.0"),
+        ];
+        let pick = |kind| {
+            copy_of(
+                kind,
+                found(&[], &llvm),
+                &Constraints::default(),
+                HostOs::Macos,
+            )
+        };
+        assert_eq!(
+            pick(CompilerKind::AppleClang).unwrap().0,
+            PathBuf::from("/usr/bin/clang")
+        );
+        assert_eq!(
+            pick(CompilerKind::Clang).unwrap().0,
+            PathBuf::from("/opt/homebrew/opt/llvm/bin/clang")
+        );
+        let only_wrong = [llvm[1].clone(), llvm[3].clone()];
+        let err = copy_of(
+            CompilerKind::Clang,
+            found(&[], &only_wrong),
+            &Constraints::default(),
+            HostOs::Macos,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("it is Apple Clang, which is apple-clang"),
+            "{err}"
+        );
+        assert!(err.contains("not arm64-apple-darwin"), "{err}");
+        let choices = Choices::default();
+        assert_eq!(
+            choices.kind(HostOs::Macos).unwrap().0,
+            CompilerKind::AppleClang
         );
     }
 }

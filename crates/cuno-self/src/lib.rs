@@ -21,7 +21,7 @@ pub fn executable(host: HostOs) -> &'static str {
         HostOs::Windows => "cuno.exe",
         // Any other system names it as Linux does, though no release is
         // published for one ([`release::archive_name`]).
-        HostOs::Linux | HostOs::Other(_) => "cuno",
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => "cuno",
     }
 }
 
@@ -36,7 +36,8 @@ pub fn install_command(host: HostOs) -> Option<&'static str> {
         HostOs::Linux => Some(
             "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh",
         ),
-        HostOs::Other(_) => None,
+        // macOS's comes with its release (#618).
+        HostOs::Macos | HostOs::Other(_) => None,
     }
 }
 

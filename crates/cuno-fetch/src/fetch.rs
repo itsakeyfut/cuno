@@ -79,7 +79,7 @@ impl Curl {
                 "no curl.exe in System32 or on PATH",
             ),
             // Any other system runs the `curl` on `PATH`, as Linux does.
-            HostOs::Linux | HostOs::Other(_) => ("curl", None, "no curl on PATH"),
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("curl", None, "no curl on PATH"),
         };
         let on_path = env.search_dirs().into_iter().map(|dir| dir.join(name));
         let program = system

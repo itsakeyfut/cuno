@@ -138,6 +138,7 @@ fn info(kind: select::CompilerKind) -> String {
                 .unwrap()
                 .version
         }
+        select::CompilerKind::AppleClang => unreachable!("Apple Clang has no line on Windows"),
     };
     format!("        Info {} {version} (not selected)\n", kind.name())
 }
@@ -147,6 +148,8 @@ fn others(selected: Option<select::CompilerKind>) -> String {
     select::CompilerKind::ALL
         .into_iter()
         .filter(|k| Some(*k) != selected)
+        // As doctor: only the compilers that build for Windows.
+        .filter(|k| k.builds_for(cuno_toolchain::Target::native(HostOs::Windows).unwrap()))
         .map(info)
         .collect()
 }
@@ -230,7 +233,7 @@ fn an_unsupported_compiler_is_a_problem() {
             "",
             &format!(
                 "error: safec is not supported yet (chosen by --compiler)\n\
-                 help: choose msvc, clang, clang-cl or gcc\n{}{}    \
+                 help: choose msvc, clang, clang-cl, gcc or apple-clang\n{}{}    \
                  Finished 1 problem found\n",
                 found_tools(),
                 others(None)

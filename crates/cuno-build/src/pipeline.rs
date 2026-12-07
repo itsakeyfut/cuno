@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{Lang, LibKind, OptLevel, Profile, RecipeBuild, ResolvedPackage};
-use cuno_toolchain::flags::{Mode, ToolContext};
+use cuno_toolchain::flags::{Mode, Runtime, ToolContext};
 use cuno_toolchain::flags::{cmake_compiler, shared_library_files, static_library_file};
 use cuno_toolchain::prepare::Prepared;
 use cuno_toolchain::select::Selected;
@@ -643,6 +643,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Test => Some(linking(&[][..])),
     };
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
+    static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or
     // two test executables of one name cost nothing.
     let (mode, exe) = match goal {
@@ -1235,6 +1236,16 @@ fn hold_recipe_homes(
     Ok(held)
 }
 
+/// `runtime` refused for `target` where it cannot be had: `static` on
+/// macOS, whose C runtime and libc++ are the system's shared libraries
+/// (`docs/en/specs/build.md`, "Linking").
+fn static_runtime_available(target: Target, runtime: Runtime) -> Result<(), BuildError> {
+    match (target.os(), runtime) {
+        (TargetOs::Macos, Runtime::Static) => Err(BuildError::StaticRuntimeOnMacos),
+        (TargetOs::Macos, Runtime::Dynamic) | (TargetOs::Windows | TargetOs::Linux, _) => Ok(()),
+    }
+}
+
 /// The longest a recipe's build directory may be: CMake fails at an
 /// object path over 250 characters, and this leaves 100 for the library's
 /// own paths under it.
@@ -1490,6 +1501,8 @@ fn place_recipe_shared_libraries(
                 .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
         }),
         TargetOs::Linux => ("lib", |name| name.ends_with(".so") || name.contains(".so.")),
+        // A recipe's `.dylib` (recipes on macOS are #669's).
+        TargetOs::Macos => ("lib", |name| name.ends_with(".dylib")),
     };
     for dependency in package.dependencies_in_build_order() {
         let Some(recipe) = &dependency.recipe else {
@@ -3372,6 +3385,32 @@ defines = [\"X=1\"]
         ];
         for (what, changed) in changes {
             assert_ne!(changed, home, "{what} is not in the key");
+        }
+    }
+
+    /// `runtime = "static"` is refused on macOS, in the spec's words
+    /// (`build.md`, "Linking"), and taken on Windows and Linux.
+    ///
+    /// Mutation: let it through on macOS, or refuse it elsewhere; this
+    /// test fails.
+    #[test]
+    fn a_static_runtime_is_refused_on_macos_only() {
+        use cuno_core::CunoError;
+        let target = |host| Target::native(host).unwrap();
+        let refused = static_runtime_available(target(HostOs::Macos), Runtime::Static).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`runtime = \"static\"` is not available on macOS"
+        );
+        assert_eq!(
+            refused.help().as_deref(),
+            Some(
+                "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
+            )
+        );
+        assert!(static_runtime_available(target(HostOs::Macos), Runtime::Dynamic).is_ok());
+        for host in [HostOs::Windows, HostOs::Linux] {
+            assert!(static_runtime_available(target(host), Runtime::Static).is_ok());
         }
     }
 }

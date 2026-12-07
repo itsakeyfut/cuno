@@ -56,7 +56,7 @@ pub fn cmake_compiler(
             Runtime::Dynamic => "MultiThreadedDLL",
             Runtime::Static => "MultiThreaded",
         }),
-        BinaryFormat::Elf => None,
+        BinaryFormat::Elf | BinaryFormat::MachO => None,
     };
     let elf_link_flags = match runtime {
         Runtime::Dynamic => "",
@@ -65,21 +65,26 @@ pub fn cmake_compiler(
     let (gcc_link_flags, clang_link_flags) = match format {
         BinaryFormat::Coff => ("-static", ""),
         BinaryFormat::Elf => (elf_link_flags, elf_link_flags),
+        // `runtime = "static"` is refused on macOS before any recipe is
+        // built; recipes on macOS are #669's.
+        BinaryFormat::MachO => ("", ""),
     };
     // The C++ driver cuno's own C++ link uses: on Linux `clang-18` gives
     // `clang++-18`, so the library is built by the version cuno chose.
     let clang_cxx = match format {
         BinaryFormat::Coff => sibling(program, "clang++"),
-        BinaryFormat::Elf => kind.link_driver(target, program, true),
+        BinaryFormat::Elf | BinaryFormat::MachO => kind.link_driver(target, program, true),
     };
     let position_independent = match format {
         BinaryFormat::Coff => false,
-        BinaryFormat::Elf => true,
+        BinaryFormat::Elf | BinaryFormat::MachO => true,
     };
     let (cxx, target, link_flags) = match kind {
         CompilerKind::Msvc => (program.to_owned(), None, ""),
         CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), ""),
-        CompilerKind::Clang => (clang_cxx, triple(target, kind), clang_link_flags),
+        CompilerKind::Clang | CompilerKind::AppleClang => {
+            (clang_cxx, triple(target, kind), clang_link_flags)
+        }
         CompilerKind::Gcc => (
             kind.link_driver(target, program, true),
             None,

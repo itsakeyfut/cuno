@@ -38,7 +38,7 @@ pub fn user_home(env: &Env, host: HostOs) -> Option<PathBuf> {
         // from elsewhere (WSL can carry Windows' own), and taking it would
         // put the cuno home, and what `cuno self uninstall` removes, in a
         // place `HOME` does not name.
-        HostOs::Linux | HostOs::Other(_) => set("HOME"),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => set("HOME"),
     }
     .map(PathBuf::from)
 }
@@ -67,7 +67,7 @@ impl fmt::Display for HomeError {
                 HostOs::Windows => {
                     "cannot tell where the cuno home is: none of CUNO_HOME, USERPROFILE and HOME is set"
                 }
-                HostOs::Linux | HostOs::Other(_) => {
+                HostOs::Linux | HostOs::Macos | HostOs::Other(_) => {
                     "cannot tell where the cuno home is: neither CUNO_HOME nor HOME is set"
                 }
             }),
@@ -94,7 +94,9 @@ impl CunoError for HomeError {
             }
             HomeError::NotAbsolute { host, .. } => match host {
                 HostOs::Windows => "set CUNO_HOME to an absolute path, including the drive",
-                HostOs::Linux | HostOs::Other(_) => "set CUNO_HOME to an absolute path",
+                HostOs::Linux | HostOs::Macos | HostOs::Other(_) => {
+                    "set CUNO_HOME to an absolute path"
+                }
             }
             .to_owned(),
         })

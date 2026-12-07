@@ -316,8 +316,9 @@ fn system_on(system: RawSystem, links: &[String], host: HostOs) -> Result<System
     let own = match host {
         HostOs::Windows => windows,
         HostOs::Linux => linux,
-        // No table names it: cuno is not released there.
-        HostOs::Other(_) => None,
+        // No table names it yet: `[system.macos]` comes with #669; cuno is
+        // not released on any other.
+        HostOs::Macos | HostOs::Other(_) => None,
     };
     Ok(own.unwrap_or(common))
 }

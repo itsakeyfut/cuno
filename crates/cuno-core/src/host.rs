@@ -13,6 +13,8 @@ pub enum HostOs {
     Windows,
     /// Linux.
     Linux,
+    /// macOS (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    Macos,
     /// Any other system, by the name Rust gives it (`macos`), so that what
     /// cuno cannot do there yet can say where it is.
     Other(&'static str),
@@ -25,16 +27,19 @@ impl HostOs {
             HostOs::Windows
         } else if cfg!(target_os = "linux") {
             HostOs::Linux
+        } else if cfg!(target_os = "macos") {
+            HostOs::Macos
         } else {
             HostOs::Other(std::env::consts::OS)
         }
     }
 
-    /// How this system's file systems compare names: on Windows, without
-    /// regard to case.
+    /// How this system's file systems compare names: on Windows and macOS,
+    /// whose default file system (APFS) does too, without regard to case
+    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
     pub fn name_case(self) -> NameCase {
         match self {
-            HostOs::Windows => NameCase::Insensitive,
+            HostOs::Windows | HostOs::Macos => NameCase::Insensitive,
             HostOs::Linux | HostOs::Other(_) => NameCase::Sensitive,
         }
     }
@@ -43,7 +48,7 @@ impl HostOs {
     pub fn executable(self, name: &str) -> String {
         match self {
             HostOs::Windows => format!("{name}.exe"),
-            HostOs::Linux | HostOs::Other(_) => name.to_owned(),
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => name.to_owned(),
         }
     }
 }
@@ -57,18 +62,20 @@ mod tests {
     fn executables_are_named_for_the_host() {
         assert_eq!(HostOs::Windows.executable("clang"), "clang.exe");
         assert_eq!(HostOs::Linux.executable("clang"), "clang");
-        assert_eq!(HostOs::Other("macos").executable("clang"), "clang");
+        assert_eq!(HostOs::Macos.executable("clang"), "clang");
+        assert_eq!(HostOs::Other("freebsd").executable("clang"), "clang");
     }
 
-    /// Windows compares names without regard to case; Linux and any other
-    /// host with it.
+    /// Windows and macOS compare names without regard to case; Linux and
+    /// any other host with it.
     ///
     /// Mutation: make `HostOs::Other(_)` or Linux case-insensitive, or
-    /// Windows case-sensitive; this test fails.
+    /// Windows or macOS case-sensitive; this test fails.
     #[test]
-    fn only_windows_compares_names_without_case() {
+    fn windows_and_macos_compare_names_without_case() {
         assert_eq!(HostOs::Windows.name_case(), NameCase::Insensitive);
+        assert_eq!(HostOs::Macos.name_case(), NameCase::Insensitive);
         assert_eq!(HostOs::Linux.name_case(), NameCase::Sensitive);
-        assert_eq!(HostOs::Other("macos").name_case(), NameCase::Sensitive);
+        assert_eq!(HostOs::Other("freebsd").name_case(), NameCase::Sensitive);
     }
 }

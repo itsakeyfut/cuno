@@ -26,9 +26,13 @@ pub fn archiver(
     let name = match (target.os(), kind) {
         (TargetOs::Windows, CompilerKind::Msvc) => "lib",
         (TargetOs::Windows, CompilerKind::Clang | CompilerKind::ClangCl) => "llvm-lib",
-        (TargetOs::Windows | TargetOs::Linux, CompilerKind::Gcc)
-        | (TargetOs::Linux, CompilerKind::Msvc | CompilerKind::ClangCl) => "ar",
-        (TargetOs::Linux, CompilerKind::Clang) => {
+        // Apple Clang's own `ar`, beside it in Xcode's tools (build.md,
+        // "Building a library"); the others are not available on macOS,
+        // nor Apple Clang elsewhere.
+        (_, CompilerKind::AppleClang)
+        | (_, CompilerKind::Gcc)
+        | (TargetOs::Linux | TargetOs::Macos, CompilerKind::Msvc | CompilerKind::ClangCl) => "ar",
+        (TargetOs::Linux | TargetOs::Macos, CompilerKind::Clang) => {
             // binutils' `ar` indexes LTO objects with whichever LLVM
             // plugin the system installed, which need not read this
             // Clang's (build.md, "Building a library").
@@ -53,17 +57,18 @@ pub fn archiver(
 
 /// The file name of the static library `name` built with `kind` for
 /// `target`: on Windows `<name>.lib` for the compilers that build for the
-/// MSVC ABI and `lib<name>.a` for GCC; on Linux `lib<name>.a`
+/// MSVC ABI and `lib<name>.a` for GCC; on Linux and macOS `lib<name>.a`
 /// (`docs/en/specs/build.md`, "Building a library" and "Output").
 pub fn static_library_file(target: Target, kind: CompilerKind, name: &str) -> String {
     match target.os() {
         TargetOs::Windows => match kind {
-            CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
-                format!("{name}.lib")
-            }
+            CompilerKind::Msvc
+            | CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::AppleClang => format!("{name}.lib"),
             CompilerKind::Gcc => format!("lib{name}.a"),
         },
-        TargetOs::Linux => format!("lib{name}.a"),
+        TargetOs::Linux | TargetOs::Macos => format!("lib{name}.a"),
     }
 }
 
@@ -88,9 +93,10 @@ pub fn shared_library_files(target: Target, kind: CompilerKind, name: &str) -> S
     match target.os() {
         TargetOs::Windows => {
             let import = match kind {
-                CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
-                    format!("{name}.lib")
-                }
+                CompilerKind::Msvc
+                | CompilerKind::Clang
+                | CompilerKind::ClangCl
+                | CompilerKind::AppleClang => format!("{name}.lib"),
                 CompilerKind::Gcc => format!("lib{name}.dll.a"),
             };
             SharedLibraryFiles {
@@ -101,6 +107,11 @@ pub fn shared_library_files(target: Target, kind: CompilerKind, name: &str) -> S
         }
         TargetOs::Linux => SharedLibraryFiles {
             shared: format!("lib{name}.so"),
+            import: None,
+            pdb: None,
+        },
+        TargetOs::Macos => SharedLibraryFiles {
+            shared: format!("lib{name}.dylib"),
             import: None,
             pdb: None,
         },
@@ -121,8 +132,11 @@ pub fn archive_args(
     let mut args: Vec<OsString> = match (target.os(), kind) {
         // lib.exe prints its banner unless told not to; llvm-lib prints none.
         (TargetOs::Windows, CompilerKind::Msvc) => vec!["/NOLOGO".into(), out],
-        (TargetOs::Windows, CompilerKind::Clang | CompilerKind::ClangCl) => vec![out],
-        (TargetOs::Windows, CompilerKind::Gcc) | (TargetOs::Linux, _) => {
+        (
+            TargetOs::Windows,
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang,
+        ) => vec![out],
+        (TargetOs::Windows, CompilerKind::Gcc) | (TargetOs::Linux | TargetOs::Macos, _) => {
             vec!["rcs".into(), library.into()]
         }
     };
@@ -333,5 +347,27 @@ mod tests {
             with("/usr/lib/llvm-22/bin/clang", &["/usr/bin/ar"]),
             Path::new("ar")
         );
+    }
+
+    /// macOS names a static library `lib<name>.a` and a shared one
+    /// `lib<name>.dylib`, with no import library or PDB
+    /// (`docs/en/specs/build.md`, "Building a library").
+    ///
+    /// Mutation: give macOS Linux's `.so` or Windows's names; this test
+    /// fails.
+    #[test]
+    fn macos_libraries_are_a_and_dylib() {
+        let macos = Target::native(HostOs::Macos).unwrap();
+        for kind in [CompilerKind::AppleClang, CompilerKind::Clang] {
+            assert_eq!(static_library_file(macos, kind, "m"), "libm.a");
+            assert_eq!(
+                shared_library_files(macos, kind, "m"),
+                SharedLibraryFiles {
+                    shared: "libm.dylib".into(),
+                    import: None,
+                    pdb: None,
+                }
+            );
+        }
     }
 }

@@ -210,7 +210,7 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     // "Linux (M8)").
     let (empty_input, mingw): (&str, &[&str]) = match host {
         HostOs::Windows => ("NUL", &["-include", "_mingw.h"]),
-        HostOs::Linux | HostOs::Other(_) => ("/dev/null", &[]),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("/dev/null", &[]),
     };
     let args: Vec<&str> = ["-dM", "-E", "-x", "c"]
         .into_iter()
@@ -277,7 +277,7 @@ pub fn install(
     let cwd = path.parent().unwrap_or(Path::new("."));
     let empty_input = match host {
         HostOs::Windows => "NUL",
-        HostOs::Linux | HostOs::Other(_) => "/dev/null",
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => "/dev/null",
     };
     let ask = |asked: &'static str, args: &[&str], stderr: bool| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();

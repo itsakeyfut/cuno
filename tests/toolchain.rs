@@ -59,6 +59,7 @@ fn list_names_every_kind_and_marks_the_selected() {
             "clang",
             "clang-cl",
             "gcc",
+            "apple-clang",
             "clang-format",
             "clang-tidy"
         ],
@@ -259,7 +260,7 @@ fn list_warns_about_a_name_it_cannot_select_and_still_lists() {
         "{}",
         run.stderr
     );
-    assert_eq!(run.stdout.lines().count(), 6, "{}", run.stdout);
+    assert_eq!(run.stdout.lines().count(), 7, "{}", run.stdout);
 }
 
 /// A layer above the default that names no compiler cuno knows is what

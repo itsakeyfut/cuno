@@ -3,7 +3,7 @@
 //! environment it runs in. `cuno doctor` and the build commands both call
 //! these, so they diagnose and build with the same answers.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use cuno_core::Env;
@@ -36,7 +36,9 @@ impl Detected {
     pub fn search_error(&self, kind: CompilerKind) -> Option<&ToolchainError> {
         match kind {
             CompilerKind::Msvc => self.installs.as_ref().err(),
-            CompilerKind::Clang | CompilerKind::ClangCl => self.llvm.as_ref().err(),
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
+                self.llvm.as_ref().err()
+            }
             CompilerKind::Gcc => self.gcc.as_ref().and_then(|g| g.as_ref().err()),
         }
     }
@@ -62,7 +64,9 @@ impl Detected {
     pub fn looked_for(&self, kind: CompilerKind) -> bool {
         match kind {
             CompilerKind::Msvc => true,
-            CompilerKind::Clang | CompilerKind::ClangCl => self.llvm.is_ok(),
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
+                self.llvm.is_ok()
+            }
             CompilerKind::Gcc => matches!(self.gcc, Some(Ok(_))),
         }
     }
@@ -74,7 +78,7 @@ impl Detected {
 pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runner) -> Detected {
     let installs = match host {
         HostOs::Windows => msvc::find_installations(env, run),
-        HostOs::Linux | HostOs::Other(_) => Ok(Vec::new()),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Ok(Vec::new()),
     };
     let found = installs.as_deref().unwrap_or(&[]);
     // Without what clang reads options from, which would change what its
@@ -168,6 +172,7 @@ impl Prepared {
             var("INCLUDE"),
             var("LIB"),
             var("LIBPATH"),
+            var("SDKROOT"),
         ];
         if let Some(gcc) = &self.gcc {
             out.extend(gcc.runtime.iter().map(OsString::from));
@@ -175,6 +180,26 @@ impl Prepared {
         out.extend(self.driver_include.iter().map(OsString::from));
         out
     }
+}
+
+/// `env` with `SDKROOT` set to the macOS SDK `xcrun --show-sdk-path`
+/// names, which honours an `SDKROOT` already set (`docs/en/specs/toolchain.md`,
+/// "macOS (M8)"). No SDK is [`ToolchainError::NoMacosSdk`].
+fn macos_sdk(env: Env, host: HostOs, run: &dyn Runner) -> Result<Env, ToolchainError> {
+    let xcrun = host.executable("xcrun");
+    let output = run
+        .run(Path::new(&xcrun), &[OsStr::new("--show-sdk-path")], &env)
+        .map_err(|e| ToolchainError::NoMacosSdk {
+            output: e.to_string(),
+        })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let sdk = text.trim();
+    if !output.success || sdk.is_empty() || !Path::new(sdk).is_absolute() {
+        return Err(ToolchainError::NoMacosSdk {
+            output: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    Ok(env.with("SDKROOT", sdk.into()))
 }
 
 /// `env` with its temporary directory, as Windows finds it (`TMP`, else
@@ -225,11 +250,22 @@ pub fn prepare(
                 (env, Some(install))
             }
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => (clean, None),
+            // The SDK xcrun names, as `SDKROOT`, which the Clangs read when
+            // no `-isysroot` is given (`docs/en/specs/toolchain.md`, "macOS
+            // (M8)").
+            CompilerKind::AppleClang => (macos_sdk(clean, host, run)?, None),
+        };
+        // LLVM's Clang on macOS reads the SDK the same way.
+        let env = match (target.os(), selected.kind) {
+            (TargetOs::Macos, CompilerKind::Clang) => macos_sdk(env, host, run)?,
+            (_, _) => env,
         };
         // On Windows a Clang's system headers are its toolset's `INCLUDE`;
-        // on Linux they are the driver's own, which only it can list.
+        // on Linux and macOS they are the driver's own (on macOS the SDK's),
+        // which only it can list.
         let driver_include = match (target.os(), selected.kind) {
-            (TargetOs::Linux, CompilerKind::Clang) => {
+            (TargetOs::Linux, CompilerKind::Clang)
+            | (TargetOs::Macos, CompilerKind::Clang | CompilerKind::AppleClang) => {
                 driver_include(&selected.executable, selected.kind, host, &env, run)?
             }
             (
@@ -237,9 +273,17 @@ pub fn prepare(
                 CompilerKind::Msvc
                 | CompilerKind::Clang
                 | CompilerKind::ClangCl
-                | CompilerKind::Gcc,
+                | CompilerKind::Gcc
+                | CompilerKind::AppleClang,
             )
-            | (TargetOs::Linux, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc) => {
+            | (
+                TargetOs::Linux,
+                CompilerKind::Msvc
+                | CompilerKind::ClangCl
+                | CompilerKind::Gcc
+                | CompilerKind::AppleClang,
+            )
+            | (TargetOs::Macos, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc) => {
                 Vec::new()
             }
         };
@@ -341,8 +385,8 @@ mod tests {
     }
 
     /// A step's command is identified by the compiler's version and the
-    /// `INCLUDE`, `LIB` and `LIBPATH` it runs with, so an updated compiler
-    /// or SDK rebuilds.
+    /// `INCLUDE`, `LIB`, `LIBPATH` and, on macOS, `SDKROOT` it runs with, so
+    /// an updated compiler or SDK rebuilds.
     ///
     /// Mutation: leave out the version or any of the variables; this test
     /// fails.
@@ -360,17 +404,18 @@ mod tests {
                 ("include".into(), "C:/inc".into()),
                 ("LIB".into(), "C:/lib".into()),
                 ("LIBPATH".into(), "C:/libpath".into()),
+                ("SDKROOT".into(), "/sdk".into()),
                 ("PATH".into(), "C:/bin".into()),
             ],
             NameCase::Insensitive,
         );
         assert_eq!(
             prepared(env).identity("19.52.1"),
-            ["19.52.1", "C:/inc", "C:/lib", "C:/libpath"].map(OsStr::new)
+            ["19.52.1", "C:/inc", "C:/lib", "C:/libpath", "/sdk"].map(OsStr::new)
         );
         assert_eq!(
             prepared(Env::default()).identity("1"),
-            ["1", "", "", ""].map(OsStr::new)
+            ["1", "", "", "", ""].map(OsStr::new)
         );
     }
 
@@ -847,7 +892,7 @@ End of search list.
             ]
         );
         let identity = prepared.identity("16.2.0");
-        let runtime: Vec<&OsString> = identity[4..].iter().collect();
+        let runtime: Vec<&OsString> = identity[5..].iter().collect();
         assert_eq!(runtime.len(), 2, "{identity:?}");
         for (stamp, file) in runtime.iter().zip(["libstdc++.a", "libstdc++exp.a"]) {
             let stamp = stamp.to_string_lossy();
@@ -1053,12 +1098,15 @@ End of search list.
         };
         assert_eq!(
             looked(&detected(true, Some(true))),
-            [true, true, true, true]
+            [true, true, true, true, true]
         );
-        assert_eq!(looked(&detected(true, None)), [true, true, true, false]);
+        assert_eq!(
+            looked(&detected(true, None)),
+            [true, true, true, false, true]
+        );
         assert_eq!(
             looked(&detected(false, Some(false))),
-            [true, false, false, false]
+            [true, false, false, false, false]
         );
     }
 }

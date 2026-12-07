@@ -121,6 +121,12 @@ pub enum ToolchainError {
         /// Where it runs, whose way of reinstalling it the help names.
         host: HostOs,
     },
+    /// `xcrun --show-sdk-path` named no macOS SDK
+    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    NoMacosSdk {
+        /// What it printed, or why it could not run.
+        output: String,
+    },
     /// The standard library probe failed for another reason, so no verdict.
     ProbeFailed {
         /// The compiler.
@@ -251,6 +257,10 @@ impl fmt::Display for ToolchainError {
                 format!("could not tell whether {compiler} works with the MSVC standard library"),
                 output,
             )),
+            ToolchainError::NoMacosSdk { output } => f.write_str(&with_output(
+                "cannot find the macOS SDK: `xcrun --show-sdk-path` named none".to_owned(),
+                output,
+            )),
             ToolchainError::DriverUnreadable {
                 path,
                 asked,
@@ -284,6 +294,7 @@ impl fmt::Display for ToolchainError {
                 let os = match os {
                     TargetOs::Windows => "Windows",
                     TargetOs::Linux => "Linux",
+                    TargetOs::Macos => "macOS",
                 };
                 write!(f, "`{compiler}` is not available on {os}")
             }
@@ -298,6 +309,9 @@ impl std::error::Error for ToolchainError {}
 
 /// GCC's name, as the errors carry it.
 const GCC: &str = crate::compiler::CompilerKind::Gcc.name();
+
+/// Apple Clang's name, as the errors carry it.
+const APPLE_CLANG: &str = crate::compiler::CompilerKind::AppleClang.name();
 
 /// How to install the GCC cuno uses: MSYS2's UCRT64 environment.
 const MSYS2_GCC: &str = "https://www.msys2.org/, then `pacman -S mingw-w64-ucrt-x86_64-gcc`";
@@ -338,6 +352,12 @@ fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
             format!("{verb} LLVM (https://github.com/llvm/llvm-project/releases)")
         }
         (HostOs::Linux, _) => format!("{verb} {compiler} with your distribution's package manager"),
+        // Apple Clang comes with Xcode's tools; LLVM's Clang and its tools
+        // from Homebrew (`docs/en/specs/toolchain.md`, "macOS (M8)").
+        (HostOs::Macos, _) if compiler == APPLE_CLANG => {
+            format!("{verb} Xcode's Command Line Tools (xcode-select --install)")
+        }
+        (HostOs::Macos, _) => format!("{verb} LLVM with Homebrew (brew install llvm)"),
         (HostOs::Other(_), _) => format!("{verb} {compiler}"),
     }
 }
@@ -383,7 +403,8 @@ impl CunoError for ToolchainError {
         match self {
             ToolchainError::VswhereFailed { detail } => quoted(detail),
             ToolchainError::ProbeFailed { output, .. }
-            | ToolchainError::DriverUnreadable { output, .. } => quoted(output),
+            | ToolchainError::DriverUnreadable { output, .. }
+            | ToolchainError::NoMacosSdk { output } => quoted(output),
             _ => Vec::new(),
         }
     }
@@ -392,6 +413,9 @@ impl CunoError for ToolchainError {
         match self {
             ToolchainError::UnknownCompiler { .. } | ToolchainError::UnsupportedCompiler { .. } => {
                 Some(format!("choose {}", crate::compiler::CompilerKind::names()))
+            }
+            ToolchainError::NoMacosSdk { .. } => {
+                Some("install Xcode's Command Line Tools: xcode-select --install".to_owned())
             }
             ToolchainError::CompilerNotFound {
                 compiler,
@@ -463,12 +487,10 @@ impl CunoError for ToolchainError {
             ),
             ToolchainError::NotAvailable { os, .. } => Some(match os {
                 TargetOs::Linux => "use gcc or clang".to_owned(),
-                // Nothing reaches this today: every compiler builds for
-                // Windows (`CompilerKind::builds_for`). The arm, and
-                // Display's, are kept rather than the type narrowed to
-                // Linux, so that a new `TargetOs` must answer here (a
-                // compile error) instead of inheriting Linux's words.
-                TargetOs::Windows => format!("choose {}", crate::compiler::CompilerKind::names()),
+                TargetOs::Macos => "use apple-clang or clang".to_owned(),
+                // Apple Clang is the one compiler not available on Windows
+                // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+                TargetOs::Windows => "use msvc, clang, clang-cl or gcc".to_owned(),
             }),
             ToolchainError::UnsupportedHost { .. } => {
                 Some("cuno builds on Windows and Linux".to_owned())
@@ -653,7 +675,7 @@ mod tests {
                     source: "CUNO_COMPILER".into(),
                 },
                 "safec is not supported yet (chosen by CUNO_COMPILER)",
-                "msvc, clang, clang-cl or gcc",
+                "msvc, clang, clang-cl, gcc or apple-clang",
             ),
             (
                 ToolchainError::NotAvailable {
@@ -663,15 +685,28 @@ mod tests {
                 "`clang-cl` is not available on Linux",
                 "use gcc or clang",
             ),
-            // Unreached today (every compiler builds for Windows), and
-            // still worded for Windows rather than Linux.
+            (
+                ToolchainError::NotAvailable {
+                    compiler: "apple-clang",
+                    os: TargetOs::Windows,
+                },
+                "`apple-clang` is not available on Windows",
+                "use msvc, clang, clang-cl or gcc",
+            ),
             (
                 ToolchainError::NotAvailable {
                     compiler: "gcc",
-                    os: TargetOs::Windows,
+                    os: TargetOs::Macos,
                 },
-                "`gcc` is not available on Windows",
-                "choose msvc, clang, clang-cl or gcc",
+                "`gcc` is not available on macOS",
+                "use apple-clang or clang",
+            ),
+            (
+                ToolchainError::NoMacosSdk {
+                    output: "xcrun: error: invalid active developer path".into(),
+                },
+                "cannot find the macOS SDK: `xcrun --show-sdk-path` named none",
+                "xcode-select --install",
             ),
             (
                 ToolchainError::NoMatchingVersion {
@@ -720,7 +755,7 @@ mod tests {
                     source: "--compiler".into(),
                 },
                 "--compiler names `nope`, which is not a compiler cuno knows",
-                "msvc, clang, clang-cl or gcc",
+                "msvc, clang, clang-cl, gcc or apple-clang",
             ),
             (
                 ToolchainError::CompilerNotFound {

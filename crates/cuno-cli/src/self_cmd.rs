@@ -35,7 +35,9 @@ fn method_of(exe: &Path, env: &Env, host: HostOs) -> Result<Method, Box<dyn Cuno
 /// it another system's executable.
 fn refuse_unreleased(host: HostOs) -> Result<(), Box<dyn CunoError>> {
     match host {
-        HostOs::Windows | HostOs::Linux => Ok(()),
+        // macOS's release comes with #618: until then its archive name says
+        // there is none (`cuno_self::release::archive_name`).
+        HostOs::Windows | HostOs::Linux | HostOs::Macos => Ok(()),
         HostOs::Other(os) => Err(Box::new(ToolchainError::UnsupportedHost { os })),
     }
 }
@@ -135,7 +137,7 @@ pub fn uninstall(
 fn path_setup(host: HostOs, env: &Env) -> Box<dyn PathSetup> {
     match host {
         HostOs::Windows => Box::new(RegistryPath { env: env.clone() }),
-        HostOs::Linux | HostOs::Other(_) => Box::new(ProfileLines::from_env(env)),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Box::new(ProfileLines::from_env(env)),
     }
 }
 
@@ -310,7 +312,7 @@ mod tests {
         // `-a` picks the format from the name, in Windows' tar and GNU tar.
         let zip = dir.path().join(match HOST {
             HostOs::Windows => "out.zip",
-            HostOs::Linux | HostOs::Other(_) => "out.tar.gz",
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => "out.tar.gz",
         });
         let status = std::process::Command::new(tar())
             .args(["-a", "-cf"])
