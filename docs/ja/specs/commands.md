@@ -749,6 +749,8 @@ cuno を最新のリリースに更新する。
 
 プロジェクトの外でも実行できる。確認はしない（同じ手順で入れ直せば戻せるため）。
 
+Linux では、この節の `cuno.exe` を `cuno`、zip を `cuno-<版>-x86_64-unknown-linux-musl.tar.gz` と読む（[distribution.md](distribution.md#配布形態)）。
+
 入れ方（[distribution.md](distribution.md#自己更新)）ごとに次のようにする。
 
 - cuno 自身のインストーラで入れたもの: 最新の版を調べ、実行中の cuno より新しければ、zip と `.sha256` をダウンロードして照合し、`cuno.exe` を置き換える。
@@ -764,6 +766,12 @@ cuno を最新のリリースに更新する。
   ```text
   error: <exe> was not installed by cuno's installer, so cuno cannot update it
   help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
+  ```
+
+  Linux では、`help:` にシェルのワンライナー（[distribution.md](distribution.md#シェルのワンライナーlinux)）を示す。
+
+  ```text
+  help: install cuno with: curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
   ```
 
 理由: 終了コード 0 にすると、更新を任せたスクリプトが、更新されたと受け取る。
@@ -878,6 +886,19 @@ Continue? [y/N] y
 ```
 
 消せないもの（`cuno.exe` 以外）があれば、エラー（終了コード 3）で、その場所と理由を示す。
+
+Linux では、`PATH` の代わりに、`install.sh` が足した行を消す。`~/.profile`・`~/.bashrc`・`~/.zshenv` のうちあるものから、`. "<管理ディレクトリ>/env"` と完全に一致する行をすべて消し、ほかの行には触れない。実行中の `cuno` は消せるので、管理ディレクトリはそのまま消し、終了を待つプロセスは起動しない。
+
+```text
+This removes:
+  /home/me/.cuno
+  the line that reads /home/me/.cuno/env from /home/me/.bashrc
+Continue? [y/N] y
+     Removed the line that reads /home/me/.cuno/env from /home/me/.bashrc
+     Removed /home/me/.cuno
+```
+
+- 理由: 利用者が書き足した行や、似た別の行を消さないよう、インストーラが書いたとおりの行だけを消す。
 
 ### `cuno add`
 

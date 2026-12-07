@@ -16,7 +16,7 @@ A Rust workspace, with crates split by role.
 | `cuno-build` | Building and executing the build graph, change detection, outputting compile_commands.json ([build.md](build.md)) | MVP |
 | `cuno-test` | Test discovery, execution, and result output ([testing.md](testing.md)) | MVP |
 | `cuno-tools` | fmt / lint (invoking clang-format / clang-tidy) ([dev-tools.md](dev-tools.md)) | MVP |
-| `cuno-fetch` | Fetching from the network and computing the SHA-256: downloading with `curl` (with limits for stalls), computing the SHA-256, and where the `tar` that extracts what is fetched is (Windows' `tar.exe`) ([distribution.md](distribution.md#downloads)) | M6 |
+| `cuno-fetch` | Fetching from the network and computing the SHA-256: downloading with `curl` (with limits for stalls), computing the SHA-256, and where the `tar` that extracts what is fetched is (Windows' `tar.exe`, or the `tar` on `PATH` on Linux) ([distribution.md](distribution.md#downloads)) | M6 |
 | `cuno-self` | Updating and uninstalling cuno itself: telling how it was installed, the release's version and names, replacing the executable. Downloading and computing the SHA-256 use `cuno-fetch` ([distribution.md](distribution.md#self-update)) | M5 |
 | `cuno-script` | Embedding Lua build scripts | Later |
 | `cuno-deps` | Dependency resolution, fetching, and the lock file ([dependencies.md](dependencies.md)) | Dependency management stage 1 |

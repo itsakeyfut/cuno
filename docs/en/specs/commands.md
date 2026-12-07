@@ -749,6 +749,8 @@ Updates cuno to the latest release.
 
 Runs outside a project too. It does not ask first (installing again the same way undoes it).
 
+On Linux, read `cuno.exe` in this section as `cuno`, and the zip as `cuno-<version>-x86_64-unknown-linux-musl.tar.gz` ([distribution.md](distribution.md#distribution-format)).
+
 By how cuno was installed ([distribution.md](distribution.md#self-update)):
 
 - By cuno's own installer: it finds the latest version, and when that is newer than the running cuno, downloads the zip and its `.sha256`, checks them, and replaces `cuno.exe`.
@@ -764,6 +766,12 @@ By how cuno was installed ([distribution.md](distribution.md#self-update)):
   ```text
   error: <exe> was not installed by cuno's installer, so cuno cannot update it
   help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
+  ```
+
+  On Linux, `help:` gives the shell one-liner ([distribution.md](distribution.md#the-shell-one-liner-linux)).
+
+  ```text
+  help: install cuno with: curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
   ```
 
 Reason: with exit code 0, a script left to update cuno would take it as updated.
@@ -878,6 +886,19 @@ Continue? [y/N] y
 ```
 
 Anything it cannot remove (other than `cuno.exe`) is an error (exit code 3), naming the place and the reason.
+
+On Linux, instead of `PATH`, it removes the line `install.sh` added. From whichever of `~/.profile`, `~/.bashrc` and `~/.zshenv` exist, it removes every line that is exactly `. "<cuno home>/env"`, and touches no other line. The running `cuno` can be deleted, so the cuno home is removed directly, and no process is started to wait for cuno to exit.
+
+```text
+This removes:
+  /home/me/.cuno
+  the line that reads /home/me/.cuno/env from /home/me/.bashrc
+Continue? [y/N] y
+     Removed the line that reads /home/me/.cuno/env from /home/me/.bashrc
+     Removed /home/me/.cuno
+```
+
+- Reason: only the line exactly as the installer wrote it is removed, so that a line the user added, or a similar but different line, is not.
 
 ### `cuno add`
 
