@@ -108,7 +108,7 @@ pub fn lint(
     if let Some(tidy_compile) =
         toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, target, &bundled)
     {
-        toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, "lint", &runner)?;
+        toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, host, "lint", &runner)?;
     }
     if let Ok(known) = tidy::known_checks(&clang_tidy.path, &prepared.env, &runner) {
         for (list, name) in tidy::unknown_names(&manifest.lint, &known) {
@@ -161,7 +161,7 @@ pub fn lint(
         analysed.push(path);
     }
 
-    let scratch = cuno_core::scratch::in_temp(temp, "lint", "analyse").map_err(boxed)?;
+    let scratch = cuno_core::scratch::in_temp(temp, host, "lint", "analyse").map_err(boxed)?;
     let config = scratch.path().join(tidy::FILE);
     let written = std::fs::write(&config, tidy::clang_tidy_file(&manifest.lint));
     let linted = written.map_err(|e| boxed(ScratchError(config.clone(), e.to_string())));

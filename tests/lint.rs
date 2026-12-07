@@ -368,10 +368,8 @@ fn lint_refuses_target_as_the_build_commands_do() {
 /// temporary directory never reaches it.
 ///
 /// Mutation: name lint's directories `cuno-build-`, run the build's
-/// check before compiling for lint, or drop the help; this test fails.
-// Windows only: the spec settles the temporary directory and its help
-// (`TMP` and `TEMP`) for Windows alone.
-#[cfg(windows)]
+/// check before compiling for lint, drop the help, or give Linux the
+/// Windows help (`TMP` and `TEMP`); this test fails.
 #[test]
 fn a_missing_temporary_directory_stops_lint_with_the_shared_help() {
     for compiler in compilers() {
@@ -380,13 +378,15 @@ fn a_missing_temporary_directory_stops_lint_with_the_shared_help() {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
         cmd.args(["lint", "--compiler", compiler])
             .env("TEMP", &temp)
-            .env("TMP", &temp);
+            .env("TMP", &temp)
+            .env("TMPDIR", &temp);
         let run = project.run_command(cmd);
         assert_eq!(run.code, Some(3), "{compiler}: {}", run.stderr);
         assert!(
             run.stderr.contains(&format!(
-                "error: cannot create {}\\cuno-lint-",
-                temp.display()
+                "error: cannot create {}{}cuno-lint-",
+                temp.display(),
+                std::path::MAIN_SEPARATOR
             )),
             "{compiler}: {}",
             run.stderr
@@ -396,14 +396,12 @@ fn a_missing_temporary_directory_stops_lint_with_the_shared_help() {
             "{compiler}: {}",
             run.stderr
         );
-        assert!(
-            run.stderr.ends_with(
-                "help: set TMP and TEMP to a directory that exists and can be written
-"
-            ),
-            "{compiler}: {}",
-            run.stderr
-        );
+        let help = if cfg!(windows) {
+            "help: set TMP and TEMP to a directory that exists and can be written\n"
+        } else {
+            "help: set TMPDIR to a directory that exists and can be written\n"
+        };
+        assert!(run.stderr.ends_with(help), "{compiler}: {}", run.stderr);
     }
 }
 

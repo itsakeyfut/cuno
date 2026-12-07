@@ -229,10 +229,11 @@ pub fn tidy_ready(
     chosen: &LlvmChoice,
     tidy: &TidyCompile,
     temp: &Path,
+    host: HostOs,
     command: &str,
     runner: &dyn Runner,
 ) -> Result<(), Box<dyn CunoError>> {
-    in_scratch(temp, command, "clang-tidy", |scratch| {
+    in_scratch(temp, host, command, "clang-tidy", |scratch| {
         stl::check_tidy(
             chosen,
             &tidy.env,
@@ -256,6 +257,7 @@ pub fn probe(
     selected: &Selected,
     compile: &ProbeCompile,
     temp: &Path,
+    host: HostOs,
     command: &str,
     runner: &dyn Runner,
 ) -> Result<(), Box<dyn CunoError>> {
@@ -264,7 +266,7 @@ pub fn probe(
     if !stl::applies(selected, compile.settings.target) {
         return Ok(());
     }
-    in_scratch(temp, command, selected.kind.name(), |dir| {
+    in_scratch(temp, host, command, selected.kind.name(), |dir| {
         stl::check(
             selected,
             &compile.env,
@@ -579,7 +581,7 @@ pub fn steps(
         );
         let mut accepted = !compiles.is_empty();
         for compile in &compiles {
-            if let Err(error) = probe(&selected, compile, temp, ready_for.command(), runner) {
+            if let Err(error) = probe(&selected, compile, temp, host, ready_for.command(), runner) {
                 accepted = false;
                 let error = match &compile.dependency {
                     Some((name, manifest)) => boxed(InDependency {
@@ -602,7 +604,7 @@ pub fn steps(
     // compiler's (`architecture.md`, "What goes in `cuno-core`").
     if ready_for.runs_the_compiler()
         && !stl::applies(&selected, target)
-        && let Err(error) = scratch::in_temp(temp, ready_for.command(), "compile")
+        && let Err(error) = scratch::in_temp(temp, host, ready_for.command(), "compile")
     {
         report(sink, boxed(error))?;
     }
@@ -777,16 +779,17 @@ pub fn ready(
 }
 
 /// Runs the check of `what` with a scratch directory of this process's own
-/// under `temp`, the temporary directory, removed afterwards. `command`
+/// under `temp`, the temporary directory of `host`, removed afterwards. `command`
 /// names the directory, so a reader of the temporary directory can tell
 /// which cuno command left one behind.
 pub fn in_scratch(
     temp: &Path,
+    host: HostOs,
     command: &str,
     what: &'static str,
     check: impl FnOnce(&Path) -> Result<(), ToolchainError>,
 ) -> Result<(), Box<dyn CunoError>> {
-    let scratch = scratch::in_temp(temp, command, &format!("check {what}")).map_err(boxed)?;
+    let scratch = scratch::in_temp(temp, host, command, &format!("check {what}")).map_err(boxed)?;
     check(scratch.path()).map_err(boxed)
 }
 
@@ -1110,7 +1113,7 @@ mod tests {
     fn the_scratch_directory_is_made_under_the_given_temporary_directory() {
         let temp = tempfile::tempdir().unwrap();
         let mut seen = None;
-        in_scratch(temp.path(), "build", "clang", |dir| {
+        in_scratch(temp.path(), HostOs::Windows, "build", "clang", |dir| {
             assert!(dir.is_dir(), "{}", dir.display());
             seen = Some(dir.to_owned());
             Ok(())
@@ -1138,10 +1141,16 @@ mod tests {
         std::fs::create_dir(&left).unwrap();
         std::fs::write(left.join("theirs"), "").unwrap();
         let mut seen = None;
-        in_scratch(temp.path(), "doctor", "clang-tidy", |dir| {
-            seen = Some(dir.to_owned());
-            Ok(())
-        })
+        in_scratch(
+            temp.path(),
+            HostOs::Windows,
+            "doctor",
+            "clang-tidy",
+            |dir| {
+                seen = Some(dir.to_owned());
+                Ok(())
+            },
+        )
         .unwrap();
         assert_ne!(seen.as_deref(), Some(left.as_path()));
         assert!(left.join("theirs").is_file());
@@ -1156,7 +1165,7 @@ mod tests {
     fn a_missing_temporary_directory_is_a_setup_problem() {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("missing");
-        let err = in_scratch(&missing, "doctor", "clang-tidy", |_| {
+        let err = in_scratch(&missing, HostOs::Windows, "doctor", "clang-tidy", |_| {
             panic!("the check ran without a scratch directory")
         })
         .unwrap_err();
@@ -1194,7 +1203,14 @@ mod tests {
         let run = Gcc10 {
             asked_headers: false.into(),
         };
-        if let Err(error) = probe(&selected, &compiles[0], &missing, "build", &run) {
+        if let Err(error) = probe(
+            &selected,
+            &compiles[0],
+            &missing,
+            HostOs::Windows,
+            "build",
+            &run,
+        ) {
             panic!("{error}");
         }
     }

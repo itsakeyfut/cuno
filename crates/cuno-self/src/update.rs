@@ -89,7 +89,7 @@ pub fn install(
     tar: &Path,
 ) -> Result<(), SelfError> {
     let archive = release::archive_name(&version.to_string(), host)?;
-    let work = scratch::in_temp(temp, "self-update", "download cuno")
+    let work = scratch::in_temp(temp, host, "self-update", "download cuno")
         .map_err(|e| SelfError::Temp(e.to_string()))?;
     let base = release::download_base(releases, version);
     let archive_path = work.path().join(&archive);

@@ -72,7 +72,7 @@ pub fn fmt(
     // Formatted with Cuno.toml's configuration whatever `.clang-format` the
     // root holds (a hand-written one is kept, not used), from a scratch
     // directory, since `--check` writes nothing in the project.
-    let scratch = cuno_core::scratch::in_temp(temp, "fmt", "format").map_err(boxed)?;
+    let scratch = cuno_core::scratch::in_temp(temp, host, "fmt", "format").map_err(boxed)?;
     let style = scratch.path().join(format::FILE);
     let written = std::fs::write(
         &style,

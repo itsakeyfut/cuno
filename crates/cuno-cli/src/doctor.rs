@@ -208,7 +208,7 @@ fn tools(
         problems.status("Found", format!("{} {}", tool.name(), chosen.version));
         if tool == Tool::ClangTidy
             && let Some(tidy) = tidy
-            && let Err(error) = toolchain::tidy_ready(&chosen, tidy, temp, "doctor", runner)
+            && let Err(error) = toolchain::tidy_ready(&chosen, tidy, temp, host, "doctor", runner)
         {
             problems.report(&*error);
         }
