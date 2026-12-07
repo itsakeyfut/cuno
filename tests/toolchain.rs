@@ -122,6 +122,44 @@ fn default_refuses_an_unknown_name_and_writes_nothing() {
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "# mine\n");
 }
 
+/// A read-only config is refused as `cuno add` refuses a read-only
+/// `Cuno.toml` (exit 3, with a help), and is left as it was
+/// (`docs/en/specs/commands.md`, "`cuno toolchain default <compiler>`").
+///
+/// Mutation: write the config without `cuno_core::rewrite`, or drop its
+/// read-only check; this test fails.
+#[test]
+fn default_refuses_a_read_only_config() {
+    let project = Project::new();
+    let config = project.home().join("config.toml");
+    std::fs::create_dir_all(project.home()).unwrap();
+    std::fs::write(&config, "# mine\n").unwrap();
+    let writable = std::fs::metadata(&config).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&config, read_only).unwrap();
+    let run = toolchain(&project, &["toolchain", "default", "clang"], &[]);
+    let still_read_only = std::fs::metadata(&config).unwrap().permissions().readonly();
+    std::fs::set_permissions(&config, writable).unwrap();
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(&format!(
+            "error: cannot write {}: it is read-only",
+            config.display()
+        )),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .contains("help: make it writable to let cuno change it"),
+        "{}",
+        run.stderr
+    );
+    assert!(still_read_only);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "# mine\n");
+}
+
 /// Where a project chooses another compiler, the default is written and a
 /// warning says what selects instead, and from where.
 ///

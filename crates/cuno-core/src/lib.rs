@@ -12,6 +12,7 @@ mod home;
 mod host;
 pub mod paths;
 pub mod program;
+pub mod rewrite;
 pub mod scratch;
 mod shell;
 

@@ -154,23 +154,12 @@ fn read(file: &Path) -> Result<String, ConfigError> {
     })
 }
 
-/// Writes `text` as the `Cuno.toml` at `file`, beside it first and renamed
-/// into place, so that a failed write leaves the old one.
+/// Writes `text` as the `Cuno.toml` at `file`, as cuno rewrites a file
+/// (`cuno_core::rewrite`): a failed write leaves the old one, and a
+/// read-only one is refused.
 fn write(file: &Path, text: &str) -> Result<(), ConfigError> {
-    let failed = |e: std::io::Error| ConfigError {
-        message: format!("cannot write {}: {e}", file.display()),
-        location: None,
-        help: None,
-        quoted: Vec::new(),
-    };
-    let mut beside = file.as_os_str().to_owned();
-    beside.push(".tmp");
-    let beside = PathBuf::from(beside);
-    std::fs::write(&beside, text).map_err(failed)?;
-    std::fs::rename(&beside, file).map_err(|e| {
-        let _ = std::fs::remove_file(&beside);
-        failed(e)
-    })
+    cuno_core::rewrite::rewrite(file, text.as_bytes())
+        .map_err(|e| ConfigError::unrewritten(file, e))
 }
 
 /// `Cuno.lock` as `resolved` decided it, once `Cuno.toml` is written: only
