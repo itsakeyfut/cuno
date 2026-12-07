@@ -1,8 +1,15 @@
 //! Selection and the standard library check on a real machine: the Clang the
-//! test support uses, with the real Visual Studio and its standard library.
-#![cfg(windows)]
+//! test support uses, with the real Visual Studio and its standard library;
+//! on Linux, `cuno check`'s choice between GCC and Clang.
+
+// The helpers and imports of the Windows tests go unused elsewhere; on
+// Windows, where every test here compiles, clippy still finds dead code.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 mod support;
+
+#[cfg(target_os = "linux")]
+use support::here;
 
 use std::path::PathBuf;
 
@@ -120,6 +127,7 @@ fn probe(
 /// Mutation: treat the probe's failure as passing, or drop the build's flags
 /// from the probe; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_standard_library_decides_which_clang_it_accepts() {
     for kind in [CompilerKind::Clang, CompilerKind::ClangCl] {
         let Some((selected, env)) = selected(kind) else {
@@ -151,4 +159,74 @@ fn the_standard_library_decides_which_clang_it_accepts() {
         )
         .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
     }
+}
+
+/// `cuno check` with no compiler named checks with GCC, by automatic
+/// selection, and `--compiler clang` with Clang, each the version the
+/// compiler itself reports; neither needs Visual Studio.
+///
+/// Mutation: give Linux another default than GCC, or ask a Linux GCC for
+/// `_mingw.h` (it is then judged not to run); this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn check_selects_gcc_by_default_and_clang_when_asked() {
+    let Some(here) = here::here() else { return };
+    let p = here::package("");
+    let run = here::cuno(&p, &here, &["check"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let line = format!("    Checking app v0.1.0 (gcc {})\n", here.gcc_version);
+    assert!(run.stderr.starts_with(&line), "{}", run.stderr);
+    support::assert_compiled_with(p.path(), Compiler::Gcc, "no compiler named");
+
+    let run = here::cuno(&p, &here, &["check", "--compiler", "clang"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let line = format!("    Checking app v0.1.0 (clang {})\n", here.clang_version);
+    assert!(run.stderr.starts_with(&line), "{}", run.stderr);
+    support::assert_compiled_with(p.path(), Compiler::Clang, "--compiler clang");
+}
+
+/// `msvc` and `clang-cl` asked for on Linux are an error naming the
+/// compiler (exit code 3), from `--compiler` and from `Cuno.toml` alike,
+/// with GCC and Clang there to fall back to.
+///
+/// Mutation: fall back to GCC for `msvc` or `clang-cl`, or reword the
+/// error or its help; this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn msvc_and_clang_cl_are_not_available() {
+    let Some(here) = here::here() else { return };
+    for name in ["msvc", "clang-cl"] {
+        let expected =
+            format!("error: `{name}` is not available on Linux\nhelp: use gcc or clang\n");
+        here::cuno(&here::package(""), &here, &["check", "--compiler", name])
+            .assert(3, "", &expected);
+        let p = here::package(&format!("\n[toolchain]\ncompiler = \"{name}\"\n"));
+        here::cuno(&p, &here, &["check"]).assert(3, "", &expected);
+    }
+}
+
+/// `[toolchain.version] gcc` that the GCC found does not satisfy is an
+/// error naming both (exit code 3); one it satisfies checks with it.
+///
+/// Mutation: skip `[toolchain.version]` for GCC; this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_gcc_version_requirement_is_held_to() {
+    let Some(here) = here::here() else { return };
+    let p = here::package("\n[toolchain.version]\ngcc = \">99\"\n");
+    here::cuno(&p, &here, &["check"]).assert(
+        3,
+        "",
+        &format!(
+            "error: no gcc found satisfies >=10.0.0 (cuno's minimum) and >99 ([toolchain.version] gcc); found {}\n\
+             help: install a gcc that satisfies it, or change [toolchain.version] gcc\n",
+            here.gcc_version
+        ),
+    );
+    let p = here::package(&format!(
+        "\n[toolchain.version]\ngcc = \"={}\"\n",
+        here.gcc_version
+    ));
+    let run = here::cuno(&p, &here, &["check"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
 }

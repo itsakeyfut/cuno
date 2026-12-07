@@ -1,9 +1,15 @@
 //! `cuno build` run as a process on the real compilers: what it builds, what
 //! it prints and how it exits (`docs/en/specs/commands.md`, "`cuno build` /
 //! `cuno check`").
-#![cfg(windows)]
+
+// The helpers and imports of the Windows tests go unused elsewhere; on
+// Windows, where every test here compiles, clippy still finds dead code.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 mod support;
+
+#[cfg(target_os = "linux")]
+use support::here;
 
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
@@ -73,6 +79,7 @@ fn assert_built(run: &Run, compiler: &str, profile: &str, optimization: &str) {
 /// show cl's file-name line, or print any line the spec does not; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn each_compiler_builds_and_links_every_executable() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -100,6 +107,7 @@ fn each_compiler_builds_and_links_every_executable() {
 /// Mutation: build release into `debug`, describe it as unoptimized, or
 /// print status lines under `-q`; this test fails.
 #[test]
+#[cfg(windows)]
 fn release_and_quiet() {
     if !here(Compiler::Msvc) {
         return;
@@ -119,6 +127,7 @@ fn release_and_quiet() {
 /// Mutation: hide the compiler's output, report a link failure as a
 /// compile failure, or exit with another code; this test fails.
 #[test]
+#[cfg(windows)]
 fn failures_show_the_compiler_and_exit_1() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -157,6 +166,7 @@ fn failures_show_the_compiler_and_exit_1() {
 /// Mutation: accept another profile or `--target`, or build outside a
 /// project; this test fails.
 #[test]
+#[cfg(windows)]
 fn what_cannot_be_built_exits_3() {
     let project = package("");
     project.cuno(&["build", "--profile", "bench"]).assert(
@@ -183,6 +193,7 @@ fn what_cannot_be_built_exits_3() {
 ///
 /// Mutation: show nothing, or only the links; this test fails.
 #[test]
+#[cfg(windows)]
 fn verbose_shows_each_command() {
     if !here(Compiler::Clang) {
         return;
@@ -205,6 +216,7 @@ fn verbose_shows_each_command() {
 /// Mutation: build doctor's check or the build's compiles from other
 /// settings; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_setting_reaches_doctor_and_the_build_alike() {
     if !here(Compiler::ClangCl) {
         return;
@@ -258,6 +270,7 @@ fn printed(run: &Run) -> String {
 /// Mutation: pass them through, or leave them out without a warning; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn compiler_option_variables_are_left_out_with_a_warning() {
     for (name, compiler) in [("msvc", Compiler::Msvc), ("clang-cl", Compiler::ClangCl)] {
         if !here(compiler) {
@@ -295,6 +308,7 @@ fn compiler_option_variables_are_left_out_with_a_warning() {
 /// Mutation: drop either from `TOOL_OPTION_VARIABLES`, or detect LLVM in
 /// the environment as given; this test fails.
 #[test]
+#[cfg(windows)]
 fn clang_s_override_options_are_left_out_with_a_warning() {
     for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
         if !here(compiler) {
@@ -345,6 +359,7 @@ fn clang_s_override_options_are_left_out_with_a_warning() {
 /// Mutation: run the check, or the compiles, in the directory cuno was
 /// started in; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_build_started_below_the_root_runs_in_the_root() {
     for (name, compiler, flags) in [
         ("clang", Compiler::Clang, r#"["-include", "src/cfg.h"]"#),
@@ -375,6 +390,7 @@ fn a_build_started_below_the_root_runs_in_the_root() {
 ///
 /// Mutation: ignore `--target-dir`, or `[term] verbose`; this test fails.
 #[test]
+#[cfg(windows)]
 fn target_dir_and_configured_verbosity_apply() {
     if !here(Compiler::Msvc) {
         return;
@@ -392,6 +408,7 @@ fn target_dir_and_configured_verbosity_apply() {
 ///
 /// Mutation: show another command, or none; this test fails.
 #[test]
+#[cfg(windows)]
 fn verbose_shows_the_command_run() {
     if !here(Compiler::Clang) {
         return;
@@ -414,6 +431,7 @@ fn verbose_shows_the_command_run() {
 ///
 /// Mutation: link or check a C package as C++; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_c_package_builds_on_every_compiler() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -443,6 +461,7 @@ fn a_c_package_builds_on_every_compiler() {
 /// Mutation: compile the other language at its default whatever its key
 /// says, or give one language the other's key; this test fails.
 #[test]
+#[cfg(windows)]
 fn each_language_is_compiled_with_its_own_standard() {
     // GCC too: each compiler spells the standards its own way.
     let every = COMPILERS.into_iter().chain([("gcc", Compiler::Gcc)]);
@@ -474,6 +493,7 @@ fn each_language_is_compiled_with_its_own_standard() {
 ///
 /// Mutation: hide the compiler's output under `-q`; this test fails.
 #[test]
+#[cfg(windows)]
 fn quiet_still_shows_a_failure() {
     if !here(Compiler::Clang) {
         return;
@@ -496,6 +516,7 @@ fn quiet_still_shows_a_failure() {
 ///
 /// Mutation: drop either kind of warning; this test fails.
 #[test]
+#[cfg(windows)]
 fn warnings_are_shown_and_the_build_goes_on() {
     if !here(Compiler::Msvc) {
         return;
@@ -525,6 +546,7 @@ fn warnings_are_shown_and_the_build_goes_on() {
 ///
 /// Mutation: build `--profile release` as dev; this test fails.
 #[test]
+#[cfg(windows)]
 fn profile_release_is_release() {
     if !here(Compiler::Msvc) {
         return;
@@ -540,6 +562,7 @@ fn profile_release_is_release() {
 /// Mutation: build without checking the standard; this test fails on a cl
 /// older than 19.52.
 #[test]
+#[cfg(windows)]
 fn a_standard_the_compiler_lacks_is_refused_before_building() {
     if !here(Compiler::Msvc) {
         return;
@@ -558,6 +581,7 @@ fn a_standard_the_compiler_lacks_is_refused_before_building() {
 ///
 /// Mutation: compare cl's first line as UTF-8; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_non_ascii_source_name_shows_no_echo() {
     if !here(Compiler::Msvc) {
         return;
@@ -572,6 +596,7 @@ fn a_non_ascii_source_name_shows_no_echo() {
 ///
 /// Mutation: report it as the compiler failing to run; this test fails.
 #[test]
+#[cfg(windows)]
 fn an_output_directory_that_cannot_be_made_is_named() {
     if !here(Compiler::Msvc) {
         return;
@@ -601,6 +626,7 @@ int main(int argc, char** argv) {
 /// Mutation: drop the arguments, run in the target directory or where cuno
 /// was started, or return 0; this test fails.
 #[test]
+#[cfg(windows)]
 fn run_passes_the_arguments_root_and_exit_code() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -641,6 +667,7 @@ fn run_passes_the_arguments_root_and_exit_code() {
 /// Mutation: always show the full path, or show it under `-q`; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn run_shows_the_executable_relative_and_nothing_when_quiet() {
     if !here(Compiler::Clang) {
         return;
@@ -668,6 +695,7 @@ fn run_shows_the_executable_relative_and_nothing_when_quiet() {
 /// Mutation: say it for every code that is not 0, or for none; or return
 /// another code after a crash; this test fails.
 #[test]
+#[cfg(windows)]
 fn run_names_a_crash_and_passes_its_code_on() {
     let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
         return;
@@ -696,6 +724,7 @@ fn run_names_a_crash_and_passes_its_code_on() {
 /// Mutation: run the first executable, exit with another code, or build
 /// before choosing; this test fails.
 #[test]
+#[cfg(windows)]
 fn run_chooses_with_bin() {
     let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
         return;
@@ -733,6 +762,7 @@ fn run_chooses_with_bin() {
 /// Mutation: link in check mode, write objects on clang or clang-cl, report
 /// success on an error, or check everything again; this test fails.
 #[test]
+#[cfg(windows)]
 fn check_writes_no_object_and_checks_only_what_changed() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -797,6 +827,7 @@ fn check_writes_no_object_and_checks_only_what_changed() {
 /// Mutation: carry on to the run when the build of `cuno run` fails; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn run_runs_nothing_when_the_build_fails() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -825,6 +856,7 @@ fn run_runs_nothing_when_the_build_fails() {
 ///
 /// Mutation: record a check without its headers; this test fails.
 #[test]
+#[cfg(windows)]
 fn check_sees_a_changed_header() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -852,6 +884,7 @@ fn check_sees_a_changed_header() {
 /// Mutation: run it with no environment, or with the compiler's; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn run_gives_the_program_cunos_environment() {
     if !here(Compiler::Msvc) {
         return;
@@ -880,6 +913,7 @@ int main() {
 ///
 /// Mutation: build without marking the output directory; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_build_marks_its_output_directory_for_clean() {
     let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
         return;
@@ -921,6 +955,7 @@ fn compile_commands(project: &Project) -> Vec<(String, Vec<String>)> {
 /// Mutation: stop writing it, or write a list clang-tidy refuses; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn a_build_writes_the_clang_tidy_editors_read() {
     let Some(clang_tidy) = support::compilers::require_llvm_tool("clang-tidy") else {
         return;
@@ -960,6 +995,7 @@ fn a_build_writes_the_clang_tidy_editors_read() {
 /// clang-format refuses, or fail the build on a write error; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn a_build_writes_the_clang_format_editors_read() {
     let Some(clang_format) = support::compilers::require_llvm_tool("clang-format") else {
         return;
@@ -1024,6 +1060,7 @@ fn a_build_writes_the_clang_format_editors_read() {
 /// define, with the program's objects as the outputs, leave a source out,
 /// or only after the build succeeds; this test fails.
 #[test]
+#[cfg(windows)]
 fn compile_commands_hold_the_dev_commands_whatever_is_built() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -1107,6 +1144,7 @@ int main(void) {
 /// `INCLUDE` with `-isystem`, leave cl's `/std:c++23`, or write `/c`; this
 /// test fails.
 #[test]
+#[cfg(windows)]
 fn compile_commands_analyse_the_program_that_was_built() {
     let Some(tidy) = support::compilers::require_llvm_tool("clang-tidy") else {
         return;
@@ -1167,6 +1205,7 @@ fn compile_commands_analyse_the_program_that_was_built() {
 /// Mutation: write it only for `cuno build`, lay the entries out for the
 /// built profile, or drop the warning; this test fails.
 #[test]
+#[cfg(windows)]
 fn compile_commands_are_written_by_every_build_command() {
     let Some((name, _)) = COMPILERS.into_iter().find(|&(_, c)| here(c)) else {
         return;
@@ -1213,6 +1252,7 @@ const PROBE_FLAGS: &str = "#ifdef NDEBUG\n#error probed with release flags\n#end
 /// Mutation: probe with the dev profile whatever is built, or with
 /// `CUNO_TEST` defined; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_probe_uses_the_built_profiles_flags() {
     if !here(Compiler::ClangCl) {
         return;
@@ -1238,6 +1278,7 @@ fn the_probe_uses_the_built_profiles_flags() {
 /// Mutation: detect without the settings' paths, or select without the
 /// configured Visual Studio; this test fails.
 #[test]
+#[cfg(windows)]
 fn the_build_uses_the_configured_toolchain_paths() {
     if !here(Compiler::Clang) {
         return;
@@ -1274,6 +1315,7 @@ fn the_build_uses_the_configured_toolchain_paths() {
 /// which writes no escape codes through a pipe on Windows, put them after
 /// the arguments, or leave them out of what `-v` shows; this test fails.
 #[test]
+#[cfg(windows)]
 fn clangs_diagnostics_are_colored_when_cunos_output_is() {
     for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
         if !here(compiler) {
@@ -1329,6 +1371,7 @@ fn clangs_diagnostics_are_colored_when_cunos_output_is() {
 /// Mutation: make the probe's scratch directory before asking whether the
 /// check applies, or drop the check before compiling; this test fails.
 #[test]
+#[cfg(windows)]
 fn msvc_with_a_missing_temporary_directory_stops_before_compiling() {
     if !here(Compiler::Msvc) {
         return;
@@ -1368,6 +1411,7 @@ fn msvc_with_a_missing_temporary_directory_stops_before_compiling() {
 /// in `src/main.rs`, or create the missing one with its parents; this test
 /// fails.
 #[test]
+#[cfg(windows)]
 fn a_missing_temporary_directory_stops_the_build() {
     if !here(Compiler::Clang) {
         return;
@@ -1404,6 +1448,7 @@ fn a_missing_temporary_directory_stops_the_build() {
 ///
 /// Mutation: leave `-nostdlibinc` out of clang's form; this test fails.
 #[test]
+#[cfg(windows)]
 fn compile_commands_for_clang_ignore_the_environments_headers() {
     if !here(Compiler::Clang) {
         return;
@@ -1452,6 +1497,7 @@ fn compile_commands_for_clang_ignore_the_environments_headers() {
 ///
 /// Mutation: let `[term] verbose` override `-q`; this test fails.
 #[test]
+#[cfg(windows)]
 fn quiet_wins_over_configured_verbose() {
     if !here(Compiler::Msvc) {
         return;
@@ -1481,6 +1527,7 @@ fn warnings(run: &Run) -> Vec<String> {
 /// in what is shown again, or keep the old output when a rebuild prints
 /// nothing; this test fails.
 #[test]
+#[cfg(windows)]
 fn an_up_to_date_step_shows_its_last_warnings_again() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -1536,6 +1583,7 @@ fn an_up_to_date_step_shows_its_last_warnings_again() {
 /// Mutation: replay the saved bytes as they are, or show them as soon as
 /// the step is found up to date; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_replayed_warning_follows_the_color_and_the_status_line() {
     if !here(Compiler::Clang) {
         return;
@@ -1584,6 +1632,7 @@ fn a_replayed_warning_follows_the_color_and_the_status_line() {
 ///
 /// Mutation: let MSVC check with `/Zs`; this test fails.
 #[test]
+#[cfg(windows)]
 fn an_msvc_check_fails_where_the_build_does() {
     if !here(Compiler::Msvc) {
         return;
@@ -1616,6 +1665,7 @@ fn an_msvc_check_fails_where_the_build_does() {
 /// Mutation: let the check compile with another command or object path
 /// than the build; this test fails.
 #[test]
+#[cfg(windows)]
 fn an_msvc_build_after_a_check_only_links() {
     if !here(Compiler::Msvc) {
         return;
@@ -1671,6 +1721,7 @@ fn check_targets_package(broken: &str) -> Project {
 /// default, check the program under `--tests`, or check the test build
 /// without `CUNO_TEST`; this test fails.
 #[test]
+#[cfg(windows)]
 fn check_chooses_its_targets_as_cargo_check_does() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -1706,6 +1757,7 @@ fn check_chooses_its_targets_as_cargo_check_does() {
 /// Mutation: let the test check compile with another command or object
 /// than `cuno test`; this test fails.
 #[test]
+#[cfg(windows)]
 fn an_msvc_test_run_after_a_test_check_compiles_nothing() {
     if !here(Compiler::Msvc) {
         return;
@@ -1756,6 +1808,7 @@ fn an_msvc_test_run_after_a_test_check_compiles_nothing() {
 /// Mutation: pass the target directory on as written (skip
 /// `paths::plain`); this test fails on MSVC with LNK1104.
 #[test]
+#[cfg(windows)]
 fn a_verbatim_output_directory_builds_and_runs() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -1791,6 +1844,7 @@ fn a_verbatim_output_directory_builds_and_runs() {
 /// Mutation: skip the length check in the pipeline; this test fails (MSVC
 /// fails to compile, clang builds an executable it cannot start).
 #[test]
+#[cfg(windows)]
 fn a_build_too_long_for_windows_is_refused_before_it_starts() {
     for (name, compiler) in COMPILERS {
         if !here(compiler) {
@@ -1826,6 +1880,7 @@ fn a_build_too_long_for_windows_is_refused_before_it_starts() {
 ///
 /// Mutation: leave the partial file out of the check; this test fails.
 #[test]
+#[cfg(windows)]
 fn a_build_too_long_for_its_partial_files_is_refused() {
     let Some((name, _)) = COMPILERS.iter().find(|(_, compiler)| here(*compiler)) else {
         return;
@@ -1863,6 +1918,7 @@ fn a_build_too_long_for_its_partial_files_is_refused() {
 /// color out of the replay of a step whose compiler takes none; this test
 /// fails with MSVC.
 #[test]
+#[cfg(windows)]
 fn a_diagnostic_cannot_rewrite_the_terminal() {
     let planted = ["\x1b]0;pwned\x07", "\x1b[8m", "\x1b[2J", "\x1b[31m"];
     for (name, compiler) in COMPILERS {
@@ -1892,5 +1948,114 @@ fn a_diagnostic_cannot_rewrite_the_terminal() {
                 }
             }
         }
+    }
+}
+
+/// `cuno build` and `cuno run` of a plain program work with GCC and with
+/// Clang, in both profiles: the link line is Linux's, with no Windows
+/// subsystem, lld or lld-link syntax (`docs/en/specs/build.md`,
+/// "Linking"). The program built is run directly too.
+///
+/// Mutation: add `-mconsole` back to a Linux GCC link, or `-fuse-ld=lld`
+/// to a Linux Clang link (Ubuntu's Clang has no lld); this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_plain_program_builds_and_runs_with_gcc_and_clang() {
+    let Some(here) = here::here() else { return };
+    for name in ["gcc", "clang"] {
+        for profile in [&[][..], &["--release"][..]] {
+            let p = here::package("");
+            let build = here::cuno(
+                &p,
+                &here,
+                &[&["-q", "build", "--compiler", name][..], profile].concat(),
+            );
+            assert_eq!(build.code, Some(0), "{name} {profile:?}: {}", build.stderr);
+            let run = here::cuno(
+                &p,
+                &here,
+                &[&["-q", "run", "--compiler", name][..], profile].concat(),
+            );
+            assert_eq!(
+                (run.code, run.stdout.as_str()),
+                (Some(0), "hi\n"),
+                "{name} {profile:?}: {}",
+                run.stderr
+            );
+            let dir = if profile.is_empty() {
+                "debug"
+            } else {
+                "release"
+            };
+            let direct = std::process::Command::new(p.path().join("target").join(dir).join("app"))
+                .output()
+                .unwrap();
+            assert_eq!(direct.stdout, b"hi\n", "{name} {profile:?}: {direct:?}");
+        }
+    }
+}
+
+/// A program killed by a signal is reported with the signal's number, and
+/// its name when cuno names it, and `cuno run` exits 128 + that number, as
+/// a shell would, with GCC and with Clang (`docs/en/specs/commands.md`,
+/// "Exit codes").
+///
+/// Mutation: return 1 for a signal, drop the error line or the name, or
+/// give an unnamed signal a name; this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn run_reports_a_signal_and_exits_128_plus_its_number() {
+    let Some(here) = here::here() else { return };
+    for name in ["gcc", "clang"] {
+        for (signal, code, said) in [
+            ("SIGSEGV", 139, "signal 11 (SIGSEGV)"),
+            ("SIGUSR1", 138, "signal 10"),
+        ] {
+            let p = here::package("").file(
+                "src/main.cpp",
+                &format!("#include <csignal>\nint main() {{ std::raise({signal}); }}\n"),
+            );
+            let run = here::cuno(&p, &here, &["-q", "run", "--compiler", name]);
+            let expected = format!("error: `target/debug/app` was killed by {said}\n");
+            assert_eq!(
+                (run.code, run.stdout.as_str(), run.stderr.as_str()),
+                (Some(code), "", expected.as_str()),
+                "{name} {signal}"
+            );
+        }
+    }
+}
+
+/// A build whose temporary directory cannot hold its work directory stops
+/// before compiling, with the help naming `TMPDIR`, the variable that
+/// decides it on Linux (`docs/en/specs/architecture.md`, "What goes in
+/// `cuno-core`"), with GCC and with Clang.
+///
+/// Mutation: give the build's check before compiling another host, or the
+/// Windows help; this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_missing_temporary_directory_stops_the_build_naming_tmpdir() {
+    let Some(here) = here::here() else { return };
+    for name in ["gcc", "clang"] {
+        let p = here::package("");
+        let temp = p.home().join("missing").join("temp");
+        let temp = temp.to_str().unwrap();
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["-q", "build", "--compiler", name]);
+        let run = p.run_command_with(cmd, &[("PATH", here.path.as_str()), ("TMPDIR", temp)]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains(&format!("error: cannot create {temp}/cuno-build-")),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr
+                .ends_with("help: set TMPDIR to a directory that exists and can be written\n"),
+            "{name}: {}",
+            run.stderr
+        );
     }
 }

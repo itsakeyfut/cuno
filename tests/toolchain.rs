@@ -1,9 +1,11 @@
 //! `cuno toolchain list` and `cuno toolchain default` run as a process,
 //! against the compilers installed here (`docs/en/specs/commands.md`,
 //! "`cuno toolchain list`" and "`cuno toolchain default <compiler>`").
-#![cfg(windows)]
 
 mod support;
+
+#[cfg(target_os = "linux")]
+use support::here;
 
 use std::process::Command;
 
@@ -32,6 +34,8 @@ fn line<'a>(run: &'a Run, name: &str) -> &'a str {
 /// Mutation: print the list to stderr or as status lines, leave a kind
 /// out, reorder them, or mark another kind; this test fails.
 #[test]
+// It selects MSVC, which only Windows has.
+#[cfg(windows)]
 fn list_names_every_kind_and_marks_the_selected() {
     if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
@@ -277,5 +281,77 @@ fn default_warns_when_a_layer_above_names_no_compiler() {
             .contains("warning: msvc is the default, but here CUNO_COMPILER names `cc`"),
         "{}",
         run.stderr
+    );
+}
+
+/// `cuno toolchain list` on Linux lists msvc and clang-cl as not usable
+/// there, with why, rather than not found or left out, and GCC as the
+/// compiler automatic selection takes.
+///
+/// Mutation: in `survey`, map `NotAvailable` to dropping the row; this
+/// test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn toolchain_list_says_msvc_and_clang_cl_are_not_available() {
+    let Some(here) = here::here() else { return };
+    let run = here::cuno(&here::package(""), &here, &["toolchain", "list"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let row = |name: &str| {
+        run.stdout
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} row:\n{}", run.stdout))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for name in ["msvc", "clang-cl"] {
+        assert_eq!(
+            row(name),
+            format!("{name} not usable: `{name}` is not available on Linux")
+        );
+    }
+    assert_eq!(
+        row("gcc"),
+        format!(
+            "gcc {} {} (selected: automatic selection)",
+            here.gcc_version,
+            here.gcc.display()
+        )
+    );
+}
+
+/// Naming msvc is not selecting it: `cuno toolchain default msvc` on
+/// Linux writes it and warns that it is not available here (exit code 0),
+/// and `cuno new --compiler msvc` writes it into the new `Cuno.toml`, so
+/// that a configuration shared with Windows can be written on Linux.
+///
+/// Mutation: make `cuno toolchain default` refuse a compiler not
+/// available here (`return Err(...)` instead of the warning); this test
+/// fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn msvc_can_be_named_on_linux() {
+    let Some(here) = here::here() else { return };
+    let p = here::package("");
+    here::cuno(&p, &here, &["toolchain", "default", "msvc"]).assert(
+        0,
+        "",
+        &format!(
+            "     Updated [toolchain] compiler = \"msvc\" in {}\n\
+             warning: `msvc` is not available on Linux\n\
+             help: use gcc or clang\n",
+            p.home().join("config.toml").display()
+        ),
+    );
+    let config = std::fs::read_to_string(p.home().join("config.toml")).unwrap();
+    assert!(config.contains("compiler = \"msvc\""), "{config}");
+
+    let run = here::cuno(&p, &here, &["new", "x", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let manifest = std::fs::read_to_string(p.path().join("x").join("Cuno.toml")).unwrap();
+    assert!(
+        manifest.contains("[toolchain]\ncompiler = \"msvc\"\n"),
+        "{manifest}"
     );
 }

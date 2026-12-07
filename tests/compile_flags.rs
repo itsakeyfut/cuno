@@ -2,10 +2,16 @@
 //! clang and MinGW GCC: each must compile what `docs/en/specs/build.md`,
 //! "Settings and flags", says, and the program must see the settings (the
 //! standard, the C runtime, RTTI, `NDEBUG`). A flag a driver ignores shows
-//! up here.
-#![cfg(windows)]
+//! up here. On Linux, a Clang compile is built and run through `cuno`.
+
+// The helpers and imports of the Windows tests go unused elsewhere; on
+// Windows, where every test here compiles, clippy still finds dead code.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 mod support;
+
+#[cfg(target_os = "linux")]
+use support::here;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -210,6 +216,7 @@ fn build_and_run(
 /// clang-cl), use `/std:c++latest` (C++26 on current cl), or drop
 /// `/Zc:__cplusplus`; this test fails.
 #[test]
+#[cfg(windows)]
 fn every_standard_reaches_the_program() {
     let (build, profile) = settings();
     for (kind, program, env, version) in drivers() {
@@ -263,6 +270,7 @@ fn every_standard_reaches_the_program() {
 /// Mutation: drop `-fms-runtime-lib` for clang, `/MT`, `/GR-`, `-fno-rtti`,
 /// or `NDEBUG`; this test fails.
 #[test]
+#[cfg(windows)]
 fn runtime_rtti_and_assertions_reach_the_program() {
     let (mut build, mut profile) = settings();
     for (kind, program, env, _) in drivers() {
@@ -325,6 +333,7 @@ fn runtime_rtti_and_assertions_reach_the_program() {
 ///
 /// Mutation: drop `/we4530`, `/we4541` or `-Werror=rtti`; this test fails.
 #[test]
+#[cfg(windows)]
 fn disabled_exceptions_and_rtti_are_refused_by_every_driver() {
     let (mut build, profile) = settings();
     build.warnings = Warnings::Default;
@@ -390,6 +399,7 @@ fn disabled_exceptions_and_rtti_are_refused_by_every_driver() {
 /// `-mwindows`, `/DEBUG` or `-g` at link time, or `-fuse-ld=lld` for
 /// clang-cl with LTO; this test fails.
 #[test]
+#[cfg(windows)]
 fn programs_link_and_run_with_every_setting() {
     let text = "#include <windows.h>
 int main() { return GetSystemMetrics(SM_CXSCREEN) >= 0 ? 0 : 1; }
@@ -436,6 +446,7 @@ int main() { return GetSystemMetrics(SM_CXSCREEN) >= 0 ? 0 : 1; }
 /// Mutation: drop `lib-dirs`, or pass `link-flags` to clang or GCC as
 /// `-Wl,` (which splits `/OPT:REF,ICF`); this test fails.
 #[test]
+#[cfg(windows)]
 fn lib_dirs_and_link_flags_reach_the_linker() {
     let (settings_build, profile) = settings();
     for (kind, program, env, _) in drivers() {
@@ -527,6 +538,7 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
 /// runtime for `runtime = "static"`, or leave GCC's runtime or
 /// `winpthread` dynamic; this test fails.
 #[test]
+#[cfg(windows)]
 fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
     let (settings_build, profile) = settings();
     let win_main = "#include <windows.h>\nint WINAPI WinMain(HINSTANCE a, HINSTANCE b, LPSTR c, int d) { return 0; }\n";
@@ -616,5 +628,26 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             };
             pe::check(&exe, test_compiler(kind), expected, &format!("{kind:?}"));
         }
+    }
+}
+
+/// A Clang compile on Linux names no `-fms-runtime-lib`, which Clang there
+/// reports as unused, so warnings as errors pass, whichever `runtime`
+/// (`docs/en/specs/build.md`, "Compiling").
+///
+/// Mutation: give a Linux Clang compile `-fms-runtime-lib=dll` (or
+/// `=static`) again; this test fails.
+#[test]
+#[cfg(target_os = "linux")]
+fn clang_builds_with_warnings_as_errors() {
+    let Some(here) = here::here() else { return };
+    for runtime in ["dynamic", "static"] {
+        let p = here::package(&format!(
+            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nruntime = \"{runtime}\"\n"
+        ));
+        let run = here::cuno(&p, &here, &["-q", "run", "--compiler", "clang"]);
+        assert_eq!(run.code, Some(0), "{runtime}: {}", run.stderr);
+        let commands = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+        assert!(!commands.contains("-fms-runtime-lib"), "{commands}");
     }
 }
