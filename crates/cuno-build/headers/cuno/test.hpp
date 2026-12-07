@@ -274,8 +274,9 @@ check ge(const A &a, const B &b) {
         [](const auto &x, const auto &y) { return x >= y; });
 }
 
-/// Whether `a` and `b` differ by at most `epsilon`.
-inline check approx(long double a, long double b, long double epsilon) {
+namespace detail {
+/// `approx` on values already converted to `long double`.
+inline check approx_long_double(long double a, long double b, long double epsilon) {
     check result;
     result.what = "approx";
     long double difference = a > b ? a - b : b - a;
@@ -285,6 +286,17 @@ inline check approx(long double a, long double b, long double epsilon) {
         detail::show(b, result.right, sizeof result.right);
     }
     return result;
+}
+} // namespace detail
+
+/// Whether `a` and `b` differ by at most `epsilon`, compared as `long double`
+/// as the C macro compares them. The conversion is written out, as the C
+/// macro writes its casts, so a `double` raises no `-Wdouble-promotion`
+/// where `long double` is wider than `double` (Clang on Linux).
+template <class A, class B, class E>
+check approx(A a, B b, E epsilon) {
+    return detail::approx_long_double(static_cast<long double>(a), static_cast<long double>(b),
+                                      static_cast<long double>(epsilon));
 }
 
 #if defined(__cpp_exceptions) || defined(_CPPUNWIND)
