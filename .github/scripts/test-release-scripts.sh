@@ -550,7 +550,7 @@ inst_log() {
 inst_tools() {
     local d="$1" t; shift
     mkdir "$d/tools"
-    for t in curl tar gzip mktemp rm mkdir cp mv chmod grep sed tr tail cat cut sha256sum; do
+    for t in curl tar gzip mktemp rm mkdir cp mv chmod grep sed tr tail cat cut uname sha256sum; do
         case " $* " in
             *" $t "*) continue ;;
         esac
