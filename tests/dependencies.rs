@@ -48,12 +48,15 @@ const SYSTEM_LIB: (&str, &str, &str) = (
     "#include <windows.h>\n#include <shlwapi.h>\n",
     "PathIsRelativeA(\"a\")",
 );
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const SYSTEM_LIB: (&str, &str, &str) = (
     "crypt",
     "#include <crypt.h>\n",
     "crypt(\"a\", \"ab\") != nullptr",
 );
+/// macOS's zlib, in the SDK, which the driver does not link unasked.
+#[cfg(target_os = "macos")]
+const SYSTEM_LIB: (&str, &str, &str) = ("z", "#include <zlib.h>\n", "zlibVersion() != nullptr");
 
 /// `base` (shared) has an executable no build may make. `geo` (static, C++,
 /// linking `shlwapi`) uses it and has a C function; `hdr` is header-only.

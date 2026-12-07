@@ -229,6 +229,8 @@ help: correct [toolchain.paths] clang"
 /// Mutation: warn even when the user's layer is what selects, or leave
 /// GCC unsearched for its own default or for the list; this test fails.
 #[test]
+// GCC is not available on macOS.
+#[cfg(not(target_os = "macos"))]
 fn a_default_that_selects_and_works_here_is_written_quietly() {
     if require(Compiler::Gcc, Language::C, "x.c", "x.exe").is_none() {
         return;

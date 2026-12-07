@@ -337,7 +337,8 @@ mod tests {
 
     /// Names the file system holds are compared as it spells them: `σ` and
     /// `ς` are two files on NTFS, though simple upper-casing makes both
-    /// `Σ`. Only a part not there yet is folded.
+    /// `Σ` (APFS, macOS's, takes them for one name, so that half is not
+    /// asked there). Only a part not there yet is folded.
     ///
     /// Mutation: fold the existing part too, or fold nothing; this test
     /// fails.
@@ -345,14 +346,16 @@ mod tests {
     fn existing_names_are_compared_as_the_file_system_spells_them() {
         let dir = scratch("spelled");
         let case = NameCase::Insensitive;
-        for name in ["tool_σ.cpp", "tool_ς.cpp"] {
-            std::fs::write(dir.join(name), "").unwrap();
+        if !cfg!(target_os = "macos") {
+            for name in ["tool_σ.cpp", "tool_ς.cpp"] {
+                std::fs::write(dir.join(name), "").unwrap();
+            }
+            assert!(!same(
+                &dir.join("tool_σ.cpp"),
+                &dir.join("tool_ς.cpp"),
+                case
+            ));
         }
-        assert!(!same(
-            &dir.join("tool_σ.cpp"),
-            &dir.join("tool_ς.cpp"),
-            case
-        ));
         assert!(same(&dir.join("New/Out"), &dir.join("new/out"), case));
         std::fs::remove_dir_all(&dir).unwrap();
     }

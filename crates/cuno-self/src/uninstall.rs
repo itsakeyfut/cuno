@@ -128,7 +128,7 @@ impl PathSetup for RegistryPath {
 
 /// The shell start-up files in the user's home that `install.sh` adds its
 /// line to (`docs/en/specs/distribution.md`, "The shell one-liner
-/// (Linux)").
+/// (Linux and macOS)").
 pub const START_UP_FILES: [&str; 3] = [".profile", ".bashrc", ".zshenv"];
 
 /// The lines `install.sh` added to the user's shell start-up files, each

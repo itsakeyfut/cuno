@@ -13,6 +13,9 @@ defines = ["FROM_WINDOWS"]          # added on Windows
 [platform.linux.build]
 defines = ["FROM_LINUX"]            # not on Windows: a layer that does not apply
 
+[platform.macos.build]
+runtime = "dynamic"                 # macOS's C runtime is the system's alone
+
 [profile.dev.build]
 defines = ["FROM_DEV"]
 

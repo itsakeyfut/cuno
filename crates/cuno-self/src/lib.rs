@@ -27,7 +27,7 @@ pub fn executable(host: HostOs) -> &'static str {
 
 /// The one-liner that installs cuno on `host`, which an error points to
 /// (`docs/en/specs/distribution.md`, "The PowerShell one-liner" and "The
-/// shell one-liner (Linux)"); `None` where no installer of cuno's runs.
+/// shell one-liner (Linux and macOS)"); `None` where no installer of cuno's runs.
 pub fn install_command(host: HostOs) -> Option<&'static str> {
     match host {
         HostOs::Windows => Some(
