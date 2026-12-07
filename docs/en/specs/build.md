@@ -218,6 +218,10 @@ On Linux, `clang` makes GCC's format (`lib<name>.a`) and uses the `llvm-ar` in t
 
 - Reason: binutils' `ar` indexes LTO objects with the LLVM plugin the system has in `/usr/lib/bfd-plugins`. When that plugin is from an older version than the selected Clang, symbols drop out of the index and the link fails with `undefined reference` (checked on Ubuntu 24.04, archiving Clang 22 LTO objects with an `ar` using the Clang 18 plugin). `llvm-ar` reads them with that Clang's own LLVM. Linux's LLVM may install `llvm-ar` only under a versioned name (`llvm-ar-18`), and `/usr/lib/llvm-22/bin` has no `ar`, so the name is made from clang's, falling back to `ar` when it is not there.
 
+On macOS, `static` makes `lib<name>.a` with `rcs <file>`. Apple Clang uses the `ar` in the same directory as clang; LLVM Clang uses the same order as on Linux (the `llvm-ar` in the same directory as clang, then the `ar` in that directory, then `ar` on `PATH`; macOS does not look for versioned names, so the name stays `llvm-ar`). `shared` is `lib<name>.dylib`, linked with `-shared`, `-o <dylib>`, `-Wl,-install_name,@rpath/lib<name>.dylib` and `-Wl,-rpath,@loader_path` (where the `subsystem` row of "Linking" below would go). `<NAME>_API` is as on Linux.
+
+- Reason: with an install name under `@rpath/`, a dependent looks for the library with its own rpath. The library can be made without deciding where the dependents are (it can be loaded by dependents placed elsewhere, such as test executables).
+
 Linking `shared` uses the same settings as linking an executable (`links`, `lib-dirs`, `debug-info`, `lto`, and so on). Neither `subsystem` nor the import-library row of "Linking" below is used.
 
 The step that makes a library is recorded like every other step, and is not run again while its input objects and command line are unchanged ([Incremental and parallel builds](#incremental-and-parallel-builds)). When it runs again, the previous `static` file, and a `shared` library's import library, are removed first. A `shared` library is made again when either the DLL or the import library is missing.
@@ -234,7 +238,7 @@ link.exe reports, on every DLL it links, that it made the import library and the
 
 - Reason: it records cuno's own bookkeeping, not anything about the user's code.
 
-The tool used is the one in the same directory as the selected compiler's driver (only when Linux clang's `llvm-ar` is not there is it looked for in the order above). When it is not there, the step fails and names the program it could not run (as any other step does).
+The tool used is the one in the same directory as the selected compiler's driver (only when the `llvm-ar` of LLVM clang on Linux or macOS is not there is it looked for in the order above). When it is not there, the step fails and names the program it could not run (as any other step does).
 
 With `lto = true` the library is made with the same tool and arguments (checked with MSVC, clang-cl, clang and GCC: a library made from LTO objects, and an executable linked with it that runs).
 
@@ -282,6 +286,19 @@ On Linux, the arguments of the Windows-only rows (`subsystem`, the import librar
 Instead, an executable gets `-Wl,-rpath,$ORIGIN` and a test executable `-Wl,-rpath,$ORIGIN/../../..`, as one argument, where the `subsystem` row would go (no shell is involved, so `$ORIGIN` reaches `ld` as written). Both name the profile's directory (where a `shared` `.so` is placed; [Output](#output)).
 
 - Reason: test executables are in `test/<package name>/bin/`, not beside the `.so`. Naming the same directory relative to `$ORIGIN` lets `cuno test` start the tests without adding an environment variable, and a test started outside cuno loads the same `.so`.
+
+On macOS, as on Linux, the arguments of the Windows-only rows are not given. The linker is the driver's default (Apple's `ld`); `-fuse-ld` is not specified. An executable gets `-Wl,-rpath,@executable_path` and a test executable `-Wl,-rpath,@executable_path/../../..`, as one argument, where the `subsystem` row would go. As `$ORIGIN` does on Linux, both name the profile's directory.
+
+On macOS, `runtime = "static"` is an error (exit code 3). Both the C runtime and the C++ standard library (libc++) are the OS's shared libraries, and there is no way to link them in. To choose per OS, write it in `[platform.<OS>.build]`.
+
+```text
+error: `runtime = "static"` is not available on macOS
+help: set runtime = "dynamic" for macOS, in [platform.macos.build] to keep "static" elsewhere
+```
+
+- Reason: a setting that cannot be carried out as written is not silently turned into a shared link.
+
+How the LTO level is passed on macOS will be decided at implementation time, after checking it with Apple's `ld`, and written here.
 
 With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimization level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).
 

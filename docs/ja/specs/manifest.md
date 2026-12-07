@@ -49,9 +49,9 @@ description = ""           # 説明（任意）
 license = ""               # ライセンス（任意、SPDX 表記）
 
 [toolchain]
-compiler = "msvc"          # 使用するコンパイラ（msvc / clang / clang-cl / gcc / safec）
+compiler = "msvc"          # 使用するコンパイラ（msvc / clang / clang-cl / gcc / apple-clang / safec）
 
-[toolchain.version]        # コンパイラごとのバージョン制約（msvc / clang / clang-cl / gcc / safec）。任意
+[toolchain.version]        # コンパイラごとのバージョン制約（msvc / clang / clang-cl / gcc / apple-clang / safec）。任意
 msvc = ">=19.29"
 clang = ">=17"
 
@@ -223,7 +223,7 @@ msvc = ">=19.29"     # cl.exe のバージョン（VS の製品バージョン�
 clang = ">=17"
 ```
 
-- キー: `msvc` / `clang` / `clang-cl` / `gcc` / `safec`。
+- キー: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang` / `safec`。`apple-clang` の版は Apple の番号（Xcode に合わせたもの）で、`clang` の LLVM の番号とは別（[toolchain.md](toolchain.md#macosm8)）。
 - 値: 比較演算子 `>=` / `>` / `<=` / `<` / `=` とバージョンの組。カンマ区切りで複数の条件を組み合わせられる（例: `">=17, <19"`）。
 - 照合は**書かれた桁まで**比較する。`"=19.40"` は `19.40.33811` に一致し、`">=17"` は `17.0.6` に一致する。
 - 書かれていないコンパイラには制約をかけない。最低バージョンは [toolchain.md](toolchain.md) に従う。
@@ -236,6 +236,7 @@ clang = ">=17"
 | `clang` | Clang（GCC 形式のフラグを使う `clang` / `clang++`） |
 | `clang-cl` | MSVC 互換モードの Clang（MSVC 形式のフラグを使う） |
 | `gcc` | GCC。Windows では MinGW-w64 の GCC（[toolchain.md](toolchain.md#mingwgcc)） |
+| `apple-clang` | Apple Clang（macOS の `clang` のうち Apple のもの）。macOS の自動選択の既定（[toolchain.md](toolchain.md#macosm8)） |
 | `safec` | cuno の開発者が別途開発している実験的コンパイラ（[toolchain.md](toolchain.md)）。主要コンパイラでの成立後に対応 |
 
 ### `[build]`
@@ -312,7 +313,7 @@ clang = ">=17"
 | 値 | 意味 |
 |---|---|
 | `msvc` | MSVC 使用時のみ渡す |
-| `clang` | Clang 使用時のみ渡す |
+| `clang` | Clang 使用時のみ渡す。Apple Clang（`apple-clang`）にも渡す（フラグの形式が同じため） |
 | `clang-cl` | clang-cl 使用時のみ渡す。MSVC 形式のフラグを受け付けるが、独自のフラグもあるため `msvc` とは分ける |
 | `gcc` | GCC 使用時のみ渡す |
 | `safec` | safec 使用時のみ渡す |

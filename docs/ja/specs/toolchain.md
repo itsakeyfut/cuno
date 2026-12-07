@@ -66,11 +66,11 @@ Clang も同じく、既定のターゲット（`--version` の `Target:` の行
 
 自動選択の既定は GCC（下の「選択」）。
 
-cuno が対応していない OS（今は Windows と Linux 以外）で、ビルドに関わるコマンド（`build`・`check`・`run`・`test`・`clean`・`lint`・`doctor`・依存のコマンド）を実行するとエラー（終了コード 3）。`<OS>` は Rust の名前（`macos` など）。
+cuno が対応していない OS（今は Windows、Linux、macOS 以外）で、ビルドに関わるコマンド（`build`・`check`・`run`・`test`・`clean`・`lint`・`doctor`・依存のコマンド）を実行するとエラー（終了コード 3）。`<OS>` は Rust の名前（`macos` など）。
 
 ```text
 error: cuno cannot build on <OS> yet
-help: cuno builds on Windows and Linux
+help: cuno builds on Windows, Linux and macOS
 ```
 
 `new`・`init`・`fmt`・`toolchain`・`self` は OS に関係しないので、そのまま動く。
@@ -89,6 +89,35 @@ help: use gcc or clang
 GCC を見つけるときに読むもの（「MinGW（GCC）」）のうち、C ランタイムが UCRT か（`_mingw.h`）は Windows でだけ調べる。Linux では、空の入力を前処理できること（`-dM -E -x c /dev/null`）だけを確かめ、できない GCC は動かないものとして扱う。
 
 - 理由: Linux の GCC には `_mingw.h` がなく、`-include _mingw.h` を付けると前処理が失敗して、どの GCC も動かないと判定される。UCRT かどうかは Windows の C ランタイムの問いで、Linux の選択は `-dumpmachine` とバージョンだけで決まる。
+
+### macOS（M8）
+
+OS は macOS arm64（Apple シリコン）。コンパイラは **Apple Clang**（`apple-clang`）と **LLVM の Clang**（`clang`）。自動選択の既定は `apple-clang`。
+
+Apple Clang は、LLVM の Clang を元に Apple が Xcode とともに出している別のコンパイラとして扱う。版の番号は Xcode に合わせた Apple のもので（Apple clang 16 は LLVM 17 におおよそ当たる）、使える機能も LLVM の版と 1 対 1 に対応しない。
+
+- 理由: `[toolchain.version]` や `--compiler` で同じ `clang` の名前を使うと、LLVM の番号のつもりで書いた制約が Apple の番号で満たされ、意図と違う版で黙ってビルドしうる。名前を分ければ、書いた番号がどちらのものかが名前から読める。
+
+`PATH` から `clang` / `clang++` の名前で探し、`--version` の 1 行目が `Apple clang version` で始まるものを `apple-clang`、それ以外を `clang` とする。版付きの名前は Linux と同じく探さない。別の場所のものは `[toolchain.paths] apple-clang` / `clang` で指定する。macOS の `/usr/bin/clang` は Xcode か Command Line Tools の Apple Clang を指す。
+
+- 既定のターゲット（`--version` の `Target:` の行）が arm64 の macOS（`arm64-apple-darwin` か `arm64-apple-macosx` で始まるもの）でないものは、Linux と同じく理由を添えて候補から外す。cuno は `--target` を渡さない。
+- コンパイルとリンクには、`xcrun --show-sdk-path` が示す SDK を `-isysroot <SDK>` として、どちらの Clang にも渡す。`xcrun` は `SDKROOT` があればそれに従う。SDK が見つからないときはエラー（終了コード 3）で、`xcode-select --install` で Command Line Tools を入れるよう案内する。
+- 理由: SDK をコマンドラインに書けば、SDK を変えたときに、コマンドの比較で作り直される（[build.md](build.md#変更の判定)）。LLVM の Clang は SDK を自分では見つけない。
+
+C++ の標準ライブラリはコンパイラの既定（libc++）。`apple-clang` のフラグは `clang` と同じ形式で、`[build.clang]` の `flags` は `apple-clang` にも渡す（[manifest.md](manifest.md)）。
+
+macOS で `msvc`・`clang-cl`・`gcc` が選ばれたらエラー（終了コード 3）。Linux の `msvc` と同じく、選ぶときだけで、名前を書くだけなら受け付ける。
+
+```text
+error: `<名前>` is not available on macOS
+help: use apple-clang or clang
+```
+
+- 理由: macOS の `gcc` は多くの場合 Apple Clang の別名で、GCC として扱うと別のコンパイラで黙ってビルドする。本物の GCC（Homebrew の `gcc-14` など）は、後で必要になったときに加える。
+
+Linux と Windows で `apple-clang` が選ばれたら、同じ形のエラー（終了コード 3）。`help:` は、Linux では `use gcc or clang`、Windows では `use msvc, clang, clang-cl or gcc`。
+
+clang-format と clang-tidy は Apple Clang に含まれないので、macOS の fmt・lint は LLVM を別に入れて使う（[dev-tools.md](dev-tools.md)。macOS での探し方は M8 の後続で決める）。
 
 ## 言語規格
 
@@ -122,6 +151,7 @@ C++20 の指定を受け付けるものとする。
 | MSVC | VS 2019 16.11 以降（cl.exe 19.29 以降） |
 | Clang | 17 以降、かつ Windows では使用する MSVC 標準ライブラリが受け付けるもの |
 | GCC | 10 以降 |
+| Apple Clang | 15 以降（Xcode 15 以降） |
 
 理由: Clang を 17 以降とするのは、cuno が対応する Clang の最も古い版として、すべての OS で共通の下限を置くため。17 は VS 2022 17.10〜17.12 の標準ライブラリ（MSVC STL）が要求する版で、それ以前の Clang を対象に含めない。また、GNU 形式の `clang` で C ランタイムの種類を指定する `-fms-runtime-lib` は Clang 16 以降でしか使えない（指定しないと既定が静的ランタイムになり、`runtime = "dynamic"` の既定と食い違う）。17 は下限であり、Windows では下の確認でさらに上がりうる。
 
@@ -525,7 +555,7 @@ GCC は MSVC のツールセットを使わないため、GCC を選んでも Vi
 
 - 理由: 黙って別のコンパイラでビルドされるのを防ぐため。
 
-自動選択の既定: Windows は MSVC、Linux は GCC、macOS は Apple Clang。
+自動選択の既定: Windows は MSVC、Linux は GCC、macOS は Apple Clang（`apple-clang`）。
 
 Windows で Visual Studio / Build Tools が見つからない場合はエラーにする（Clang も Visual Studio を必要とするため、Clang への切り替えでは解決しない）。
 

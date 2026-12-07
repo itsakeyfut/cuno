@@ -30,8 +30,8 @@ cuno 自体をどう配布し、どう運営するかを決める。ライセン
     - `install.ps1` はこれを確かめない（`gh` を必須にしないため）。
   - 正式版のリリースでは、全クレートを crates.io にも公開する（`cargo install --locked cuno` で入る）。候補版は crates.io に出さない（[リリースの流れ](#リリースの流れ)）。
 - Windows: PowerShell のワンライナー（[下記](#powershell-のワンライナー)）。winget / Scoop は後で対応する。
-- Linux: シェルのワンライナー（[下記](#シェルのワンライナーlinux)）。
-  - リリースには `cuno-<バージョン>-x86_64-unknown-linux-musl.tar.gz`（`cuno`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、その `.sha256`、`install.sh` も添付し、Windows のものと同じく証明を付ける。
+- Linux・macOS: シェルのワンライナー（[下記](#シェルのワンライナーlinuxmacos)）。
+  - リリースには `cuno-<バージョン>-x86_64-unknown-linux-musl.tar.gz` と `cuno-<バージョン>-aarch64-apple-darwin.tar.gz`（どちらも `cuno`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、それぞれの `.sha256`、`install.sh` も添付し、Windows のものと同じく証明を付ける。
 - Rust 利用者向け: `cargo install --locked cuno`。
   - 理由: `--locked` を付けるのは、cuno がテストした依存の版（公開するパッケージに含まれる `Cargo.lock`）で入れるため。付けなければ、cargo は入れる時点で最新の互換版を選び、試していない版や、悪意のある更新を含む版が入りうる。
 
@@ -96,7 +96,7 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 
 - 理由: PowerShell 5.1 の `curl` は `Invoke-WebRequest` の別名で、`PATH` の先に Git for Windows のツールがあると、zip を読めない GNU tar が見つかる。
 
-### シェルのワンライナー（Linux）
+### シェルのワンライナー（Linux・macOS）
 
 ```text
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
@@ -119,6 +119,13 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 Linux の cuno は musl で静的にリンクする（`x86_64-unknown-linux-musl`）。
 
 - 理由: どのディストリビューションでも、glibc の版に関係なく 1 つのファイルで動く（[concept.md](../concept.md) の設計原則 7）。cuno は計算をほとんどせずにほかのプログラムを起動するので、musl のメモリ確保の遅さは効かない。
+
+macOS の cuno は arm64（`aarch64-apple-darwin`）。`install.sh` は `uname` で macOS の arm64 を見分けて、その tar.gz を取る。ほかの macOS（Intel）は、何も置かずにエラーで止まる。
+
+macOS の cuno には、Apple の Developer ID での署名と公証（notarization）をしない。arm64 のリンカが付ける ad-hoc の署名だけで配る。
+
+- 理由: `install.sh` も `cuno self update` も `curl` で取得するので、ファイルに隔離の属性（`com.apple.quarantine`）が付かず、Gatekeeper は起動を止めない。署名と公証には Apple Developer Program への登録（年間の費用）と、証明書を CI の秘密として持つことが要る。
+- ブラウザで tar.gz を落として展開したものは、隔離の属性が付いて起動を止められる。その場合は `xattr -d com.apple.quarantine <cuno のパス>` で外すか、ワンライナーで入れるよう、インストールの説明に書く。
 
 ## ダウンロード
 
@@ -159,7 +166,7 @@ Linux では `PATH` の `curl` を使う。展開に使う `tar` も同じ。
 
 ## cuno 自体の対応環境
 
-Windows x64 → Linux x64 → macOS（arm64）の順に対応する。
+Windows x64 → Linux x64 → macOS（arm64）の順に対応する。macOS の Intel（x86_64）は対象にしない。
 
 ## バージョン方針
 
@@ -183,7 +190,7 @@ cuno 自体はセマンティックバージョニング。
   - release ブランチの `CHANGELOG.md` には、その版の節を一つだけ置き、見出しを出す候補版に合わせて `## [<x.y.z>-rc.<n>]` と書き換える。修正を取り込んだら、その節に書き足す。
   - 直すものがなくなったら、最後の候補版と同じ内容で、版の番号から `-rc.<n>` を外し、節の見出しを `## [<x.y.z>]` に変えたものを、正式版として出す。
 - 候補版は GitHub Releases にプレリリースとして出し、正式版と同じものを添付する。
-  - タグは `v<x.y.z>-rc.<n>`、zip は `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip` と、その `.sha256`、`install.ps1`。Linux 用は `cuno-<x.y.z>-rc.<n>-x86_64-unknown-linux-musl.tar.gz` と、その `.sha256`、`install.sh`。
+  - タグは `v<x.y.z>-rc.<n>`、zip は `cuno-<x.y.z>-rc.<n>-x86_64-pc-windows-msvc.zip` と、その `.sha256`、`install.ps1`。Linux 用は `cuno-<x.y.z>-rc.<n>-x86_64-unknown-linux-musl.tar.gz`、macOS 用は `cuno-<x.y.z>-rc.<n>-aarch64-apple-darwin.tar.gz` と、それぞれの `.sha256`、`install.sh`。
   - リリースノートはその時点の節。
   - crates.io には出さない。
     - 理由: crates.io の版は取り消せず、候補のたびに全クレート分の版が残る。

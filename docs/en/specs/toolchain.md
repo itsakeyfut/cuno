@@ -66,11 +66,11 @@ When no `gcc` is found, or none is usable, the `help:` says to install GCC with 
 
 The default for automatic selection is GCC ("Selection" below).
 
-On an OS cuno does not support yet (anything but Windows and Linux for now), a command that builds or depends on the build (`build`, `check`, `run`, `test`, `clean`, `lint`, `doctor`, the dependency commands) is an error (exit code 3). `<OS>` is Rust's name for it, such as `macos`.
+On an OS cuno does not support yet (anything but Windows, Linux and macOS for now), a command that builds or depends on the build (`build`, `check`, `run`, `test`, `clean`, `lint`, `doctor`, the dependency commands) is an error (exit code 3). `<OS>` is Rust's name for it, such as `macos`.
 
 ```text
 error: cuno cannot build on <OS> yet
-help: cuno builds on Windows and Linux
+help: cuno builds on Windows, Linux and macOS
 ```
 
 `new`, `init`, `fmt`, `toolchain` and `self` do not depend on the OS and work as they do elsewhere.
@@ -89,6 +89,35 @@ It is an error when the compiler is selected (the build commands, `cuno doctor`)
 Of what is read when GCC is found ("MinGW (GCC)"), whether the C runtime is UCRT (`_mingw.h`) is asked only on Windows. On Linux cuno checks only that GCC can preprocess an empty input (`-dM -E -x c /dev/null`), and a GCC that cannot is treated as one that cannot run.
 
 - Reason: a Linux GCC has no `_mingw.h`, so with `-include _mingw.h` preprocessing fails and every GCC would be judged as not running. Whether the runtime is UCRT is a question about Windows' C runtime; selection on Linux is decided by `-dumpmachine` and the version alone.
+
+### macOS (M8)
+
+The OS is macOS arm64 (Apple silicon). The compilers are **Apple Clang** (`apple-clang`) and **LLVM Clang** (`clang`). The default for automatic selection is `apple-clang`.
+
+Apple Clang is treated as a separate compiler that Apple ships with Xcode, based on LLVM Clang. Its version numbers are Apple's, aligned with Xcode (Apple clang 16 roughly corresponds to LLVM 17), and the features it supports do not map one-to-one onto LLVM versions.
+
+- Reason: if `[toolchain.version]` and `--compiler` used the same name `clang` for both, a constraint written with LLVM's numbers in mind would be satisfied by Apple's numbers, and cuno could silently build with a version other than the one intended. With separate names, the name tells whose numbers a constraint is written in.
+
+cuno looks them up on `PATH` by the names `clang` / `clang++`, and treats one whose `--version` output starts, on its first line, with `Apple clang version` as `apple-clang` and any other as `clang`. As on Linux, versioned names are not looked for. One in another location is given with `[toolchain.paths] apple-clang` / `clang`. On macOS, `/usr/bin/clang` points to the Apple Clang of Xcode or the Command Line Tools.
+
+- One whose default target (the `Target:` line of `--version`) is not arm64 macOS (one starting with `arm64-apple-darwin` or `arm64-apple-macosx`) is left out with the reason, as on Linux. cuno does not pass `--target`.
+- For compiling and linking, the SDK that `xcrun --show-sdk-path` reports is passed to either Clang as `-isysroot <SDK>`. `xcrun` follows `SDKROOT` when it is set. When no SDK is found, it is an error (exit code 3), and the help says to install the Command Line Tools with `xcode-select --install`.
+- Reason: with the SDK written on the command line, changing the SDK causes a rebuild through the command comparison ([build.md](build.md#deciding-what-changed)). LLVM Clang does not find the SDK by itself.
+
+The C++ standard library is the compiler's default (libc++). `apple-clang` takes flags in the same form as `clang`, and the `flags` of `[build.clang]` are passed to `apple-clang` too ([manifest.md](manifest.md)).
+
+When `msvc`, `clang-cl` or `gcc` is selected on macOS, it is an error (exit code 3). As with `msvc` on Linux, this happens only when the compiler is selected; writing the name alone is accepted.
+
+```text
+error: `<name>` is not available on macOS
+help: use apple-clang or clang
+```
+
+- Reason: `gcc` on macOS is in most cases another name for Apple Clang, and treating it as GCC would silently build with a different compiler. A real GCC (Homebrew's `gcc-14` and the like) will be added later, when it is needed.
+
+When `apple-clang` is selected on Linux or Windows, it is the same form of error (exit code 3). The `help:` is `use gcc or clang` on Linux and `use msvc, clang, clang-cl or gcc` on Windows.
+
+clang-format and clang-tidy are not included with Apple Clang, so fmt and lint on macOS use a separately installed LLVM ([dev-tools.md](dev-tools.md); how they are found on macOS is decided later in M8).
 
 ## Language standards
 
@@ -122,6 +151,7 @@ A compiler must accept a C++20 specification.
 | MSVC | VS 2019 16.11 or later (cl.exe 19.29 or later) |
 | Clang | 17 or later, and on Windows accepted by the MSVC standard library in use |
 | GCC | 10 or later |
+| Apple Clang | 15 or later (Xcode 15 or later) |
 
 Reason: Clang must be 17 or later to give a floor common to every OS, as the oldest Clang cuno supports. 17 is the version the VS 2022 17.10 to 17.12 standard library (MSVC STL) requires, and older Clang is not covered. Also, `-fms-runtime-lib`, which specifies the C runtime kind for GNU-style `clang`, is only available in Clang 16 and later (without it, the default is the static runtime, which conflicts with the `runtime = "dynamic"` default). 17 is a floor, and on Windows the check below can raise it.
 
@@ -525,7 +555,7 @@ If a compiler not supported yet (`safec`) is selected, it is an error (exit code
 
 - Reason: to prevent silently building with a different compiler.
 
-Automatic selection defaults: MSVC on Windows, GCC on Linux, Apple Clang on macOS.
+Automatic selection defaults: MSVC on Windows, GCC on Linux, Apple Clang (`apple-clang`) on macOS.
 
 On Windows, if Visual Studio / Build Tools is not found, it is an error (Clang also requires Visual Studio, so switching to Clang does not solve it).
 

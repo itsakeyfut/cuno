@@ -770,7 +770,7 @@ By how cuno was installed ([distribution.md](distribution.md#self-update)):
   help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
   ```
 
-  On Linux, `help:` gives the shell one-liner ([distribution.md](distribution.md#the-shell-one-liner-linux)).
+  On Linux and macOS, `help:` gives the shell one-liner ([distribution.md](distribution.md#the-shell-one-liner-linux-and-macos)).
 
   ```text
   help: install cuno with: curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh

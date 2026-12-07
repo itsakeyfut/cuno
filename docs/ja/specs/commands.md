@@ -770,7 +770,7 @@ Linux では、この節の `cuno.exe` を `cuno`、zip を `cuno-<版>-x86_64-u
   help: install cuno with: powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
   ```
 
-  Linux では、`help:` にシェルのワンライナー（[distribution.md](distribution.md#シェルのワンライナーlinux)）を示す。
+  Linux・macOS では、`help:` にシェルのワンライナー（[distribution.md](distribution.md#シェルのワンライナーlinuxmacos)）を示す。
 
   ```text
   help: install cuno with: curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
