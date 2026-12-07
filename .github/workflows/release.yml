@@ -107,8 +107,8 @@ jobs:
           if-no-files-found: error
 
   # The Linux binary, linked statically with musl so one file runs on any
-  # distribution whatever its glibc (docs/en/specs/distribution.md, "Shell
-  # one-liner (Linux)").
+  # distribution whatever its glibc (docs/en/specs/distribution.md, "The
+  # shell one-liner (Linux)").
   binary-linux:
     runs-on: ubuntu-latest
     needs: check-version

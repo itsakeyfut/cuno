@@ -5,8 +5,9 @@
 #
 # It puts cuno in <cuno home>/bin, writes <cuno home>/env, which puts that
 # directory on PATH, and has ~/.profile, ~/.bashrc and ~/.zshenv read it.
-# See docs/en/specs/distribution.md, "Shell one-liner (Linux)". Runs on any
-# POSIX sh.
+# See docs/en/specs/distribution.md, "The shell one-liner (Linux)". Runs on
+# any POSIX sh with the POSIX utilities, and needs besides them curl, tar
+# (with gzip for -z), mktemp, and sha256sum or shasum.
 #
 # Options, for a saved copy or `curl ... | sh -s -- <options>`:
 #   --version <x.y.z>   The version to install, x.y.z or a release candidate
@@ -15,17 +16,23 @@
 #   --releases <URL>    Where releases are fetched from: a company mirror, or
 #                       a test's files. https:// or file:// only.
 
-# Everything is in functions, called on the last line, so a download cut
-# short under `curl | sh` runs nothing.
+# Everything is in functions, called from a brace group at the end, so a
+# download cut short under `curl | sh` runs nothing (see the last lines).
 
+# `set -e` is left off on purpose: every step that can fail is checked
+# where it runs, so the error names what failed, and `set -e` is silently
+# ignored inside any function called from `if`, `!`, `&&` or `||`.
 set -u
 
 releases='https://github.com/itsakeyfut/cuno/releases'
 version=''
 tmp=''
 
+# Every error goes through here. Some carry text from the server or from
+# curl (a release's tag, curl's message), so control characters are
+# replaced with `?` and no escape sequence reaches the terminal.
 err() {
-    printf 'error: %s\n' "$*" >&2
+    printf 'error: %s\n' "$*" | tr '\001-\011\013-\037\177' '?' >&2
     exit 1
 }
 
@@ -55,9 +62,24 @@ parse_args() {
     done
 }
 
-# Every tool the install needs, from PATH, before anything is placed.
-# sha256sum, or shasum -a 256 where there is none: the checksum is never
-# skipped.
+# Whether $1 is a version cuno releases: x.y.z or x.y.z-rc.n, numbers with
+# no leading zero, n from 1 (docs/en/specs/distribution.md, "Versioning
+# policy"). grep matches line by line, so a value holding a newline is
+# refused before it can match on one of its lines.
+is_version() {
+    case "$1" in
+        *'
+'*) return 1 ;;
+    esac
+    printf '%s\n' "$1" |
+        grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?'
+}
+
+# The tools the install needs that a system can lack: curl and tar, which
+# minimal installs and containers often leave out, and sha256sum, or
+# shasum -a 256 where there is none, so the checksum is never skipped.
+# The rest (sed, grep, tr, cp, mv, ...) are in any POSIX system. Each is
+# looked up on PATH before anything is downloaded or placed.
 find_tools() {
     for tool in curl tar; do
         command -v "$tool" > /dev/null 2>&1 || err "$tool is not on PATH: install it with your distribution's packages"
@@ -101,11 +123,12 @@ cuno_home() {
     esac
 }
 
-# Runs curl as cuno does: `-q` first, where alone curl reads it, so the
-# user's .curlrc cannot turn off certificate checks or redirect the
-# download; https only (file:// for a test's or a mirror's files), TLS 1.2
-# at least, and the same limits on a connection that does not answer or a
-# download that stalls. A failure names the URL and curl's own message.
+# Runs curl as cuno does (docs/en/specs/distribution.md, "Downloads"): `-q`
+# first, where alone curl reads it, so the user's .curlrc cannot turn off
+# certificate checks or redirect the download; https only (file:// for a
+# test's or a mirror's files), TLS 1.2 at least, and the same limits on a
+# connection that does not answer or a download that stalls. A failure
+# names the URL and curl's own message.
 fetch() {
     url="$1"
     shift
@@ -127,14 +150,19 @@ sum256() {
 }
 
 # The latest version, from where `<releases>/latest` redirects to
-# (.../releases/tag/v<x.y.z>), read from its Location header.
+# (.../releases/tag/v<x.y.z>), read from its Location header. The tag is
+# held to the same rule as --version: it becomes part of every URL and
+# file name that follows.
 latest_version() {
     fetch "$releases/latest" -fsS -D "$tmp/headers" -o /dev/null
     location="$(tr -d '\r' < "$tmp/headers" | grep -i '^location:[[:space:]]*[^[:space:]]' | tail -n 1 |
         sed 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*$//')"
     [ -n "$location" ] || err "$releases/latest did not redirect to a release"
     tag="${location##*/}"
-    printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || err "the latest release's tag is not a version: $tag"
+    case "$tag" in
+        v*) is_version "${tag#v}" ;;
+        *) false ;;
+    esac || err "the latest release's tag is not a version: $tag"
     version="${tag#v}"
 }
 
@@ -151,8 +179,14 @@ fetch_cuno() {
         err "$tarball does not match its checksum"
     fi
     mkdir "$tmp/unpacked"
-    if ! tar -xzf "$tmp/$tarball" -C "$tmp/unpacked" cuno 2> /dev/null || [ ! -f "$tmp/unpacked/cuno" ]; then
+    if ! tar -xzf "$tmp/$tarball" -C "$tmp/unpacked" cuno 2> /dev/null; then
         err "$tarball holds no cuno"
+    fi
+    # A directory or a symbolic link named cuno is refused: -f follows a
+    # link, so a link would pass it and be copied as whatever it points at
+    # on this machine.
+    if [ -L "$tmp/unpacked/cuno" ] || [ ! -f "$tmp/unpacked/cuno" ]; then
+        err "cuno in $tarball is not a regular file"
     fi
 }
 
@@ -169,14 +203,16 @@ find_profiles() {
     done
 }
 
-# <home>/env: puts <home>/bin on PATH unless an entry already names it.
+# <home>/env: puts <home>/bin at the front of PATH unless an entry already
+# names it. An empty or unset PATH gets no empty entry after it, which
+# would mean the current directory.
 write_env() {
     printf '%s\n' \
         '#!/bin/sh' \
         "# Puts $bin on PATH unless it is already there." \
-        'case ":${PATH}:" in' \
+        'case ":${PATH-}:" in' \
         "    *:\"$bin\":*) ;;" \
-        "    *) export PATH=\"$bin:\$PATH\" ;;" \
+        "    *) export PATH=\"$bin\${PATH:+:\$PATH}\" ;;" \
         'esac' > "$tmp/env" || err "cannot write $tmp/env"
     mv -f "$tmp/env" "$home/env" || err "cannot write $home/env"
 }
@@ -202,6 +238,9 @@ add_profile_lines() {
         echo "    $line"
         return
     fi
+    # The loop is the end of a pipeline, so it runs in a subshell, where
+    # err's exit leaves only the loop: `|| exit 1` carries that failure
+    # out to the script.
     printf '%s' "$profiles" | while IFS= read -r profile; do
         if grep -qxF "$line" "$profile"; then
             echo "$profile already reads $home/env"
@@ -222,27 +261,34 @@ main() {
         https://* | file://*) ;;
         *) err "--releases must be an https:// or file:// URL: $releases" ;;
     esac
+    # Each URL is the releases URL joined with `/`, so a trailing slash
+    # would make `//` in the path, which a server or mirror need not read
+    # as `/`. The home's trailing slashes are kept: see cuno_home.
     while [ "${releases%/}" != "$releases" ]; do
         releases="${releases%/}"
     done
     find_tools
     cuno_home
     if [ -n "$version" ]; then
-        case "$version" in
-            *'
-'*) err "--version must be x.y.z or x.y.z-rc.n: $version" ;;
-        esac
-        printf '%s\n' "$version" |
-            grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?' ||
-            err "--version must be x.y.z or x.y.z-rc.n: $version"
+        is_version "$version" || err "--version must be x.y.z or x.y.z-rc.n: $version"
     fi
+    # Even with CUNO_HOME set, the profiles that read env are in HOME.
     [ -n "${HOME:-}" ] || err "HOME is not set"
     bin="$home/bin"
     if [ -e "$bin" ] && [ ! -d "$bin" ]; then
         err "$bin is not a directory"
     fi
+    # mv onto a directory moves into it and succeeds, so a directory where
+    # a file goes would be reported as installed with nothing in place.
+    for file in "$bin/cuno" "$home/env"; do
+        if [ -d "$file" ]; then
+            err "$file is a directory"
+        fi
+    done
 
     trap cleanup EXIT
+    # dash does not run the EXIT trap when a signal ends the script, so a
+    # signal is turned into an exit, which does.
     trap 'exit 1' HUP INT TERM
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/cuno-install.XXXXXX")" || err "cannot create a temporary directory"
 
@@ -259,4 +305,11 @@ main() {
     echo 'Open a new terminal to use cuno.'
 }
 
-main "$@"
+# The shell reads a brace group whole before running any of it, so a
+# download cut short anywhere in these lines is a syntax error and runs
+# nothing, where a bare last line cut to `main` would run main without
+# its options. `exit` keeps anything after the group from running.
+{
+    main "$@"
+    exit
+}
