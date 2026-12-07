@@ -65,7 +65,7 @@ Formatting uses the style for the package's language for every file, `.c` and `.
 | `**` | Zero or more directories |
 | `?` | One character other than a separator |
 
-Separators are written as `/`. On Windows, matching is case-insensitive. Examples: `third_party/**`, `src/generated/*.cpp`.
+Separators are written as `/`. On Windows and macOS, matching is case-insensitive. Examples: `third_party/**`, `src/generated/*.cpp`.
 
 - Reason: the .gitignore syntax (matching at any depth, negation with `!`) has intricate rules and can silently exclude files nobody meant to exclude.
 

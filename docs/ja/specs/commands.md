@@ -397,7 +397,7 @@ error: `target\debug\app.exe` ended with exit code 0xC0000005, access violation
 - 理由: 表にないコードに名前を付けないのは、普通の終了と区別できないため（MSVC の Debug ビルドの `abort()` は `3` で終わり、`exit(3)` と同じ）。
 - 理由: `Ctrl+C` で止めた `0xC000013A` を表に入れないのは、利用者が止めたことが分かっているため。
 
-Linux でプログラムがシグナルで終わったときは、終了コードを 128 + シグナルの番号（`SIGSEGV` なら 139）にし、標準エラーに次の 1 行を出す。名前は `SIGSEGV`・`SIGABRT`・`SIGFPE`・`SIGILL`・`SIGBUS`・`SIGTRAP`・`SIGKILL`・`SIGTERM`・`SIGINT` に付け、それ以外は番号だけを出す。
+Linux と macOS でプログラムがシグナルで終わったときは、終了コードを 128 + シグナルの番号（`SIGSEGV` なら 139）にし、標準エラーに次の 1 行を出す。名前は `SIGSEGV`・`SIGABRT`・`SIGFPE`・`SIGILL`・`SIGBUS`・`SIGTRAP`・`SIGKILL`・`SIGTERM`・`SIGINT` に付け、それ以外は番号だけを出す。番号はその OS のもの（`SIGBUS` は Linux で 7、macOS で 10）。
 
 ```text
 error: `target/debug/app` was killed by signal 11 (SIGSEGV)

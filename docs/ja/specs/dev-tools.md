@@ -65,7 +65,7 @@ warning: kept the hand-written `.clang-format`; remove it to have cuno write it 
 | `**` | 0 段以上のディレクトリ |
 | `?` | 区切り以外の 1 文字 |
 
-区切りは `/` で書く。Windows では大文字と小文字を区別しない。例: `third_party/**`、`src/generated/*.cpp`。
+区切りは `/` で書く。Windows と macOS では大文字と小文字を区別しない。例: `third_party/**`、`src/generated/*.cpp`。
 
 - 理由: .gitignore の書き方（深さを問わない一致や `!` での打ち消し）は規則が込み入っていて、意図しないファイルを黙って除いてしまうことがある。
 

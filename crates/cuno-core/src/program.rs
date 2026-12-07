@@ -108,9 +108,7 @@ fn signal_of(_: std::process::ExitStatus) -> Termination {
 }
 
 /// The signals cuno names, by their number on Linux for x86-64 and arm64,
-/// the Linux cuno supports (`commands.md`, "Exit codes"). The numbers
-/// differ on other systems (`SIGBUS` is 10 on macOS), so they are named on
-/// Linux alone.
+/// the Linux cuno supports (`commands.md`, "Exit codes").
 const LINUX_SIGNALS: [(i32, &str); 9] = [
     (2, "SIGINT"),
     (4, "SIGILL"),
@@ -123,17 +121,31 @@ const LINUX_SIGNALS: [(i32, &str); 9] = [
     (15, "SIGTERM"),
 ];
 
+/// The same nine by their number on macOS, where `SIGBUS` is 10.
+const MACOS_SIGNALS: [(i32, &str); 9] = [
+    (2, "SIGINT"),
+    (4, "SIGILL"),
+    (5, "SIGTRAP"),
+    (6, "SIGABRT"),
+    (10, "SIGBUS"),
+    (8, "SIGFPE"),
+    (9, "SIGKILL"),
+    (11, "SIGSEGV"),
+    (15, "SIGTERM"),
+];
+
 /// The name of signal `n`, if cuno names it here (`commands.md`, "Exit
-/// codes"): on Linux, nine of them; any other number, or another system,
-/// has none and is shown as a number.
+/// codes"): on Linux and macOS, nine of them, each by that system's number;
+/// any other number, or another system, has none and is shown as a number.
 pub fn signal_name(n: i32) -> Option<&'static str> {
-    if !cfg!(target_os = "linux") {
+    let signals: &[(i32, &str)] = if cfg!(target_os = "linux") {
+        &LINUX_SIGNALS
+    } else if cfg!(target_os = "macos") {
+        &MACOS_SIGNALS
+    } else {
         return None;
-    }
-    LINUX_SIGNALS
-        .iter()
-        .find(|(s, _)| *s == n)
-        .map(|(_, name)| *name)
+    };
+    signals.iter().find(|(s, _)| *s == n).map(|(_, name)| *name)
 }
 
 #[cfg(test)]
@@ -202,18 +214,21 @@ mod tests {
         }
     }
 
-    /// On Linux the nine signals of the spec are named by their numbers
-    /// there, and no other number is; elsewhere none is named.
+    /// On Linux and macOS the nine signals of the spec are named, each by
+    /// that system's number (`SIGBUS` is 7 on Linux, 10 on macOS), and no
+    /// other number is; elsewhere none is named.
     ///
     /// Mutation: drop, rename or renumber an entry, name another number,
-    /// or name signals off Linux; this test fails.
+    /// give macOS Linux's numbers, or name signals elsewhere; this test
+    /// fails.
     #[test]
-    fn linux_names_nine_signals() {
-        let names: Vec<_> = [2, 4, 5, 6, 7, 8, 9, 11, 15]
+    fn linux_and_macos_name_nine_signals() {
+        let bus = if cfg!(target_os = "macos") { 10 } else { 7 };
+        let names: Vec<_> = [2, 4, 5, 6, bus, 8, 9, 11, 15]
             .into_iter()
             .map(signal_name)
             .collect();
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
             assert_eq!(
                 names,
                 [
@@ -231,7 +246,8 @@ mod tests {
         } else {
             assert!(names.iter().all(Option::is_none), "{names:?}");
         }
-        for n in [0, 1, 3, 10, 12, 13, 14, 34] {
+        let other_bus = if cfg!(target_os = "macos") { 7 } else { 10 };
+        for n in [0, 1, 3, other_bus, 12, 13, 14, 34] {
             assert_eq!(signal_name(n), None, "{n}");
         }
     }

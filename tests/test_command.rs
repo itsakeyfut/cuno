@@ -546,6 +546,7 @@ support::per_compiler! {
         clang = Clang,
         #[cfg(windows)] clang_cl = ClangCl,
         #[cfg(target_os = "linux")] gcc = Gcc,
+        #[cfg(target_os = "macos")] apple_clang = AppleClang,
     ]
 }
 

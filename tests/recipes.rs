@@ -1632,6 +1632,7 @@ fn features_asked_by_many_packages_are_gathered_in_one_pass() {
 /// collect the installation's `src/` as the package's body; this test
 /// fails.
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn an_installed_library_is_used_where_its_recipe_says() {
     let Some((compiler, _)) = COMPILERS
         .iter()

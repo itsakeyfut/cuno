@@ -397,7 +397,7 @@ The path is the one in the `Running` line. The DLL rows are failures before the 
 - Reason: codes not in the table get no name because they cannot be told apart from an ordinary exit (`abort()` in an MSVC Debug build ends with `3`, the same as `exit(3)`).
 - Reason: `0xC000013A`, from stopping with `Ctrl+C`, is not in the table, because the user knows they stopped it.
 
-On Linux, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and the following line goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown.
+On Linux and macOS, when the program is ended by a signal, the exit code is 128 + the signal number (139 for `SIGSEGV`), and the following line goes to standard error. A name is given for `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGKILL`, `SIGTERM` and `SIGINT`; for any other signal only the number is shown. The numbers are that system's (`SIGBUS` is 7 on Linux and 10 on macOS).
 
 ```text
 error: `target/debug/app` was killed by signal 11 (SIGSEGV)
