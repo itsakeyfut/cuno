@@ -113,7 +113,7 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
             }
             cmd.arg(source).arg(format!("/Fo{object}"));
         }
-        Compiler::Clang | Compiler::Gcc => {
+        Compiler::Clang | Compiler::AppleClang | Compiler::Gcc => {
             cmd.args(["-c", "-Wall", "-Wextra", "-Werror", "-I"]);
             cmd.arg(&include);
             cmd.arg(match flags.std {
@@ -191,7 +191,7 @@ fn compile_and_link(
                 link.arg("-fuse-ld=lld");
             }
         }
-        Compiler::Clang => {
+        Compiler::Clang | Compiler::AppleClang => {
             link.args(&objects).arg("-o").arg(&exe);
             if lto {
                 link.arg("-flto");

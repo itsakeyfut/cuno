@@ -13,6 +13,9 @@
 //!   otherwise `PATH`. They run without the MSVC environment: on Windows clang
 //!   finds the MSVC libraries and the Windows SDK itself. clang-cl is Windows
 //!   only.
+//! - **Apple Clang** (macOS only): `/usr/bin/clang` and `clang++`, Xcode's.
+//!   On macOS, **clang** is LLVM's only: `CUNO_TEST_LLVM_BIN` must name it,
+//!   the `clang` on `PATH` being Apple's.
 //! - **gcc / g++** (MinGW-w64): the directory in `CUNO_TEST_GCC_BIN` if set,
 //!   otherwise MSYS2's UCRT64 (`C:\msys64\ucrt64\bin`) on Windows and `PATH`
 //!   elsewhere. They run with that directory first on `PATH`, where their
@@ -46,6 +49,8 @@ pub enum Compiler {
     ClangCl,
     /// MinGW-w64's `gcc` / `g++`.
     Gcc,
+    /// Apple Clang, macOS's `/usr/bin/clang` / `clang++`.
+    AppleClang,
 }
 
 /// The source language of a program to compile.
@@ -83,6 +88,7 @@ impl Compiler {
             Compiler::Clang => "clang",
             Compiler::ClangCl => "clang-cl",
             Compiler::Gcc => "gcc",
+            Compiler::AppleClang => "Apple Clang",
         }
     }
 
@@ -101,7 +107,7 @@ impl Compiler {
                 }
                 cmd.arg(source).arg(format!("/Fe:{exe}"));
             }
-            Compiler::Clang | Compiler::Gcc => {
+            Compiler::Clang | Compiler::Gcc | Compiler::AppleClang => {
                 cmd.arg(source).arg("-o").arg(exe);
             }
         }
@@ -124,6 +130,10 @@ impl Compiler {
             Compiler::Gcc => gcc_command(match language {
                 Language::C => "gcc",
                 Language::Cxx => "g++",
+            })?,
+            Compiler::AppleClang => apple_clang(match language {
+                Language::C => "clang",
+                Language::Cxx => "clang++",
             })?,
         })
     }
@@ -227,7 +237,16 @@ fn llvm_tool(compiler: Compiler, name: &str) -> Result<PathBuf, Missing> {
         });
     }
     let file = executable(name);
-    if let Some(dir) = std::env::var_os("CUNO_TEST_LLVM_BIN") {
+    let llvm_bin = std::env::var_os("CUNO_TEST_LLVM_BIN");
+    if cfg!(target_os = "macos") && llvm_bin.is_none() {
+        return Err(Missing {
+            compiler: compiler.name(),
+            detail:
+                "on macOS CUNO_TEST_LLVM_BIN must name LLVM's bin; the clang on PATH is Apple's"
+                    .into(),
+        });
+    }
+    if let Some(dir) = llvm_bin {
         let path = Path::new(&dir).join(&file);
         return if path.is_file() {
             Ok(path)
@@ -245,6 +264,19 @@ fn llvm_tool(compiler: Compiler, name: &str) -> Result<PathBuf, Missing> {
         compiler: compiler.name(),
         detail: format!("{file} is not on PATH"),
     })
+}
+
+/// `name` (`clang`, `clang++`) of Apple Clang, Xcode's in `/usr/bin`, on
+/// macOS only.
+fn apple_clang(name: &str) -> Result<Command, Missing> {
+    let path = Path::new("/usr/bin").join(name);
+    if !cfg!(target_os = "macos") || !path.is_file() {
+        return Err(Missing {
+            compiler: Compiler::AppleClang.name(),
+            detail: "Apple Clang is macOS's /usr/bin/clang".into(),
+        });
+    }
+    Ok(Command::new(path))
 }
 
 /// The directory the tests take GCC from: `CUNO_TEST_GCC_BIN`, else

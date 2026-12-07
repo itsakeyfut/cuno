@@ -34,6 +34,8 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang-cl", Compiler::ClangCl),
     #[cfg(target_os = "linux")]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// The environment cuno would see: this process's, without any `CUNO_*`

@@ -30,7 +30,10 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// The profiles every example is run in, with the flag that picks each and
@@ -465,7 +468,10 @@ macro_rules! examples {
                     #[cfg(windows)] msvc = Msvc,
                     clang = Clang,
                     #[cfg(windows)] clang_cl = ClangCl,
+                    #[cfg(not(target_os = "macos"))]
                     gcc = Gcc,
+                    #[cfg(target_os = "macos")]
+                    apple_clang = AppleClang,
                 ]
             }
         )+

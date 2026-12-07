@@ -22,7 +22,10 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// `my-lib`: a static library of `add` and `twice`, declared in its public
@@ -57,9 +60,9 @@ fn package() -> Project {
 /// every compiler.
 fn library(p: &Project, compiler: Compiler) -> PathBuf {
     let file = match compiler {
-        _ if cfg!(target_os = "linux") => "libmy-lib.a",
+        _ if !cfg!(windows) => "libmy-lib.a",
         Compiler::Msvc | Compiler::Clang | Compiler::ClangCl => "my-lib.lib",
-        Compiler::Gcc => "libmy-lib.a",
+        Compiler::Gcc | Compiler::AppleClang => "libmy-lib.a",
     };
     p.path().join("target").join("debug").join("lib").join(file)
 }
@@ -86,7 +89,7 @@ support::per_compiler! {
     /// off the include path, or refuse a package with `[lib]` and no
     /// executable; this test fails.
     a_static_library_builds_beside_its_program = static_library,
-    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`a_static_library_builds_beside_its_program`] on one compiler, when it
@@ -173,7 +176,7 @@ support::per_compiler! {
     /// accept a body source in it, or accept an empty static body; this
     /// test fails.
     a_header_only_library_makes_nothing = header_only,
-    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`a_header_only_library_makes_nothing`] on one compiler, when it is
@@ -250,7 +253,7 @@ support::per_compiler! {
     /// in `cuno::test` with `using namespace`; a test here fails. (What the files hold is held by the unit
     /// test `a_library_package_has_a_public_header_and_no_main`.)
     every_generated_library_builds_tests_and_lints = generated_library,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`every_generated_library_builds_tests_and_lints`] on one compiler, when
@@ -356,7 +359,7 @@ support::per_compiler! {
     /// or tell every executable to write no import library; this test
     /// fails.
     a_shared_library_builds_a_dll_and_its_import_library = shared_library,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`a_shared_library_builds_a_dll_and_its_import_library`] on one
@@ -392,6 +395,7 @@ fn shared_library(name: &str, compiler: Compiler) {
     let import = debug.join("lib").join(match compiler {
         Compiler::Msvc | Compiler::Clang | Compiler::ClangCl => "my-lib.lib",
         Compiler::Gcc => "libmy-lib.dll.a",
+        Compiler::AppleClang => unreachable!("Apple Clang does not build for Windows"),
     });
     assert!(import.is_file(), "{name}: {}", import.display());
     let exports = std::process::Command::new(&readobj)
@@ -565,7 +569,7 @@ support::per_compiler! {
     /// profile's directory on the tests' `PATH` as on Windows; this test
     /// fails.
     a_linux_shared_library_is_found_beside_its_programs = linux_shared_library,
-    [clang = Clang, gcc = Gcc]
+    [clang = Clang, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`a_linux_shared_library_is_found_beside_its_programs`] on one compiler,
@@ -681,7 +685,7 @@ support::per_compiler! {
     /// needs no `libstdc++` and the program fails to link); this test
     /// fails.
     a_cxx_shared_library_links_a_static_one_in = cxx_shared_over_static,
-    [clang = Clang, gcc = Gcc]
+    [clang = Clang, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`a_cxx_shared_library_links_a_static_one_in`] on one compiler, when it

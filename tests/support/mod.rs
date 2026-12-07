@@ -265,7 +265,7 @@ pub fn assert_compiled_with(root: &Path, compiler: compilers::Compiler, at: &str
     // has to say what it is run as.
     let expected: &[&str] = match compiler {
         Compiler::Msvc => &["cl"],
-        Compiler::Clang => &["clang", "clang++"],
+        Compiler::Clang | Compiler::AppleClang => &["clang", "clang++"],
         Compiler::ClangCl => &["clang-cl"],
         Compiler::Gcc => &["gcc", "g++"],
     };

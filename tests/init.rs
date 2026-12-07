@@ -14,11 +14,13 @@ const GITIGNORE: &str = "# What cuno makes, which is not edited by hand: the bui
                          target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n";
 
 /// The compiler a test builds with when what it tests is no compiler's:
-/// the host's own, MSVC on Windows and GCC elsewhere.
+/// the host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
 #[cfg(windows)]
 const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const HOST: (&str, Compiler) = ("gcc", Compiler::Gcc);
+#[cfg(target_os = "macos")]
+const HOST: (&str, Compiler) = ("apple-clang", Compiler::AppleClang);
 
 /// The static library `name` as the host's compilers name it.
 fn static_library(name: &str) -> String {

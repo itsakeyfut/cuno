@@ -319,7 +319,10 @@ const COMPILERS: [(&str, Compiler); 4] = [
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 support::per_compiler! {
@@ -344,5 +347,5 @@ support::per_compiler! {
             "{test} was called with {name}"
         );
     },
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }

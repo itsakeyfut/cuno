@@ -20,15 +20,20 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// The compiler the tests that build with one use: MSVC on Windows, GCC
-/// elsewhere.
+/// on Linux and Apple Clang on macOS.
 #[cfg(windows)]
 const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
+#[cfg(target_os = "macos")]
+const COMPILER: (&str, Compiler) = ("apple-clang", Compiler::AppleClang);
 
 /// Where the packages sit in the project: a directory whose name is not
 /// ASCII, which GCC's tools cannot open from an absolute path.
@@ -184,7 +189,7 @@ support::per_compiler! {
     /// leave the DLLs' directory or the user's own `PATH` off the tests';
     /// this test fails.
     dependencies_build_together = together,
-    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`dependencies_build_together`] on one compiler, when it is here.
@@ -527,7 +532,10 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
         #[cfg(windows)]
         ("msvc", Compiler::Msvc),
         ("clang", Compiler::Clang),
+        #[cfg(not(target_os = "macos"))]
         ("gcc", Compiler::Gcc),
+        #[cfg(target_os = "macos")]
+        ("apple-clang", Compiler::AppleClang),
     ]
     .into_iter()
     .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some()) else {

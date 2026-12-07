@@ -25,7 +25,10 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(target_os = "macos"))]
     ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
 ];
 
 /// The pinned versions' directories, the SHA-256 of this system's archives
@@ -445,7 +448,7 @@ support::per_compiler! {
     /// wait, leave the DLL where CMake installed it, lock it as version 1,
     /// or have the second build configure it again; this test fails.
     recipe_libraries_are_built_and_linked = built_and_linked,
-    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
 /// [`recipe_libraries_are_built_and_linked`] on one compiler, when it is
@@ -507,7 +510,7 @@ fn built_and_linked(name: &str, compiler: Compiler) {
     // What CMake was handed.
     let program = match compiler {
         Compiler::Msvc => "cl",
-        Compiler::Clang => "clang",
+        Compiler::Clang | Compiler::AppleClang => "clang",
         Compiler::ClangCl => "clang-cl",
         Compiler::Gcc => "gcc",
     };
@@ -559,9 +562,11 @@ fn built_and_linked(name: &str, compiler: Compiler) {
         Compiler::Clang | Compiler::ClangCl if cfg!(windows) => {
             assert_eq!(target, "x86_64-pc-windows-msvc", "{name}");
         }
-        Compiler::Msvc | Compiler::Clang | Compiler::ClangCl | Compiler::Gcc => {
-            assert_eq!(target, "", "{name}")
-        }
+        Compiler::Msvc
+        | Compiler::Clang
+        | Compiler::ClangCl
+        | Compiler::Gcc
+        | Compiler::AppleClang => assert_eq!(target, "", "{name}"),
     }
     let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
     assert!(lock.contains("\nversion = 2\n"), "{name}: {lock}");
