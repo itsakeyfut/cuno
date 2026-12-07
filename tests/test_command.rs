@@ -3,23 +3,32 @@
 //! docs/en/specs/commands.md, "`cuno test [filter]`", and
 //! docs/en/specs/testing.md.
 //!
-//! The expected paths (`target\debug\...\calc.exe`) and the crash code
-//! (`0xC0000005`, an access violation) are Windows', where these compilers
-//! run; another host will need its own.
-// Written for Windows and its compilers; runs on Linux once #613
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
+//! The expected paths are each host's as cuno prints them (`target\debug\
+//! ...\calc.exe` on Windows, `target/debug/.../calc` on Linux), and so is a
+//! crash: an exit code (`0xC0000005`, an access violation) on Windows, a
+//! signal (`SIGSEGV`) on Linux.
 
 mod support;
 
 use support::compilers::{Compiler, Language, require};
 use support::{Project, assert_compiled_with};
 
-const COMPILERS: [(&str, Compiler); 3] = [
+/// The compilers of this system: MSVC and clang-cl are Windows', and GCC
+/// is run here on Linux.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(target_os = "linux")]
+    ("gcc", Compiler::Gcc),
 ];
+
+/// `path`, written with `/`, as cuno prints a path on this host.
+fn shown(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
 
 fn here(compiler: Compiler) -> bool {
     require(compiler, Language::C, "x.c", "x.exe").is_some()
@@ -65,7 +74,7 @@ fn project(extra: &str) -> Project {
 /// executable, or show a passing test's output; this test fails.
 #[test]
 fn a_passing_package_exits_0() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -82,10 +91,11 @@ fn a_passing_package_exits_0() {
         }
         assert_eq!(err.matches("test add works").count(), 1, "{name}:\n{err}");
         assert!(!err.contains("from add works"), "{name}:\n{err}");
-        assert!(
-            err.contains("Running `target\\debug\\test\\calc\\bin\\calc.exe`"),
-            "{name}:\n{err}"
-        );
+        let exe = shown(&format!(
+            "target/debug/test/calc/bin/calc{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        assert!(err.contains(&format!("Running `{exe}`")), "{name}:\n{err}");
     }
 }
 
@@ -97,9 +107,9 @@ fn a_passing_package_exits_0() {
 /// than the build's, in `cuno test`; this test fails.
 #[test]
 fn a_test_writes_where_the_build_measured() {
-    if !here(Compiler::Msvc) {
+    let Some(&(name, _)) = COMPILERS.iter().find(|&&(_, c)| here(c)) else {
         return;
-    }
+    };
     // The second test of the first executable. The directory is the
     // result file's own: the test project's path holds `cuno-test-` too.
     let extra = "test(\"knows its file\", [] {\n\
@@ -116,8 +126,8 @@ fn a_test_writes_where_the_build_measured() {
         "#include <cstdio>\n#include <cstdlib>\n#include <string>\n",
     );
     let p = project("").file("src/calc.cpp", &source);
-    let run = p.cuno(&["test", "--compiler", "msvc"]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let run = p.cuno(&["test", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
     assert!(
         run.stderr.contains("test knows its file ... ok"),
         "{}",
@@ -127,15 +137,21 @@ fn a_test_writes_where_the_build_measured() {
 
 /// A failing test and a crashing one: exit code 1, each reported FAILED
 /// with its place, its values and its output, the crash with its exit
-/// code, and the other tests still run.
+/// code on Windows and its signal on Linux, and the other tests still run.
 ///
 /// Mutation: exit 0 on a failure, trust a crashed test's exit code, drop
-/// the crash code's name, or hide a failure's output; this test fails.
+/// the crash code's or the signal's name, count a test killed by a signal
+/// as passed, or hide a failure's output; this test fails.
 #[test]
 fn a_failing_test_exits_1_with_its_output() {
     let extra = "test(\"add is wrong\", [] { std::puts(\"said before failing\"); expect(eq(add(2, 2), 5)); });\n\
                  test(\"crashes\", [] { int *volatile p = nullptr; *p = 1; });\n";
-    for (name, compiler) in COMPILERS {
+    let crash = if cfg!(windows) {
+        "---- crashes ----\nthe test ended without reporting a result (exit code 0xC0000005, access violation)\n"
+    } else {
+        "---- crashes ----\nthe test ended without reporting a result (killed by signal 11, SIGSEGV)\n"
+    };
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -148,7 +164,7 @@ fn a_failing_test_exits_1_with_its_output() {
             "test add is wrong ... FAILED\n",
             "test crashes ... FAILED\n",
             "---- add is wrong ----\nsrc/calc.cpp:8: eq failed\n  left:  4\n  right: 5\nsaid before failing\n",
-            "---- crashes ----\nthe test ended without reporting a result (exit code 0xC0000005, access violation)\n",
+            crash,
             "test result: FAILED. 1 passed; 2 failed; 0 skipped; finished in ",
             "test from tests ... ok\n",
         ] {
@@ -164,7 +180,7 @@ fn a_failing_test_exits_1_with_its_output() {
 /// `--nocapture`; this test fails.
 #[test]
 fn the_filter_and_nocapture() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -189,7 +205,7 @@ fn the_filter_and_nocapture() {
 /// Mutation: drop the check; this test fails.
 #[test]
 fn a_tests_file_with_no_test_fails() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -224,7 +240,7 @@ fn a_tests_file_with_no_test_fails() {
 /// fails.
 #[test]
 fn a_failed_build_exits_1() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -249,7 +265,7 @@ fn a_failed_build_exits_1() {
 /// not be listed; this test fails.
 #[test]
 fn an_unlisted_executable_exits_1() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -310,7 +326,7 @@ static cuno::test::suite in_suite = [] { cuno::test::test("in suite", [] {}); };
 static int outside = (cuno::test::test("outside", [] {}), 0);
 #endif
 "#;
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -375,7 +391,7 @@ fn a_release_run_from_a_subdirectory() {
                  expect(f != nullptr);\n\
                  if (f) std::fclose(f);\n\
                  });\n";
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -420,7 +436,7 @@ fn a_release_run_from_a_subdirectory() {
             .join("test")
             .join("calc")
             .join("bin")
-            .join("calc.exe");
+            .join(format!("calc{}", std::env::consts::EXE_SUFFIX));
         assert!(
             shown
                 .stderr
@@ -523,7 +539,12 @@ support::per_compiler! {
     /// assert in `graph::plan` removed (every combination); run only the
     /// first test executable (the `tests/` line missing).
     no_test_is_lost_in_any_build = no_test_is_lost,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl]
+    [
+        #[cfg(windows)] msvc = Msvc,
+        clang = Clang,
+        #[cfg(windows)] clang_cl = ClangCl,
+        #[cfg(target_os = "linux")] gcc = Gcc,
+    ]
 }
 
 /// [`no_test_is_lost_in_any_build`] on one compiler, when it is here.

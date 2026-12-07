@@ -257,20 +257,31 @@ pub fn build(
                 reason: e.to_string(),
             }) as Box<dyn CunoError>
         })?;
-    // An exit code cuno names, a crash or a DLL that failed to load, is
-    // said; the code is returned all the same (commands.md, "`cuno run`").
-    if let Some(code) = status.code()
-        && let Some(name) = cuno_core::program::exit_code_name(code)
-    {
-        shell.error(format!(
-            "`{}` ended with exit code 0x{:08X}, {name}",
-            shown.display(),
-            code as u32
-        ));
+    // An exit code cuno names, a crash or a DLL that failed to load, and a
+    // signal are said; the code is returned all the same, a signal's as a
+    // shell gives it (commands.md, "Exit codes").
+    let terminated = cuno_core::program::Termination::of(status);
+    match terminated {
+        cuno_core::program::Termination::Exited(code) => {
+            if let Some(name) = cuno_core::program::exit_code_name(code) {
+                shell.error(format!(
+                    "`{}` ended with exit code 0x{:08X}, {name}",
+                    shown.display(),
+                    code as u32
+                ));
+            }
+        }
+        cuno_core::program::Termination::Signaled(n) => {
+            let name = cuno_core::program::signal_name(n)
+                .map(|name| format!(" ({name})"))
+                .unwrap_or_default();
+            shell.error(format!(
+                "`{}` was killed by signal {n}{name}",
+                shown.display()
+            ));
+        }
     }
-    // `None` only for a signal, which Windows does not have; the exit code
-    // for one is to be decided with the hosts that do (roadmap M8).
-    Ok(status.code().unwrap_or(1))
+    Ok(terminated.exit_code())
 }
 
 /// The profile `--release` or `--profile` names, `dev` by default; only the
