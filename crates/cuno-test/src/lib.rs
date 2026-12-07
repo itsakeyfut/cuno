@@ -1343,7 +1343,7 @@ mod tests {
         };
         assert_eq!(
             format!("app {} listing its tests", ended_with(&out)),
-            if cfg!(target_os = "linux") {
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
                 "app was killed by signal 11, SIGSEGV listing its tests"
             } else {
                 "app was killed by signal 11 listing its tests"
