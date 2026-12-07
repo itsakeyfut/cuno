@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::llvm::Tool;
 use crate::select::Source;
-use crate::{HostOs, Target, TargetOs, ToolchainError, Version};
+use crate::{BinaryFormat, HostOs, Target, TargetOs, ToolchainError, Version};
 
 /// A compiler cuno can build with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,9 +190,10 @@ impl CompilerKind {
     /// languages: on Windows the objects name the MSVC standard library
     /// themselves.
     pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
-        let linux = match target.os() {
-            TargetOs::Windows => false,
-            TargetOs::Linux => true,
+        // Clang's `clang` adds no C++ standard library outside the MSVC ABI.
+        let adds_no_cxx_library = match target.format() {
+            BinaryFormat::Coff => false,
+            BinaryFormat::Elf => true,
         };
         let name = program
             .file_name()
@@ -215,7 +216,7 @@ impl CompilerKind {
                     program.with_file_name(name)
                 }
             },
-            CompilerKind::Clang if cxx && linux => match name.strip_prefix("clang") {
+            CompilerKind::Clang if cxx && adds_no_cxx_library => match name.strip_prefix("clang") {
                 Some(rest) if !rest.starts_with("++") => {
                     program.with_file_name(format!("clang++{rest}"))
                 }

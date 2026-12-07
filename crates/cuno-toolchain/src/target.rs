@@ -18,6 +18,20 @@ pub enum TargetOs {
     Linux,
 }
 
+/// The kind of file a target's linker writes: how a library is named in
+/// it, how an executable finds its shared libraries when it runs, and which
+/// runtime and linker go with it. The decisions about a link follow from
+/// it rather than from the system's name, so a system that writes another
+/// kind (Mach-O on macOS) has to answer each, and one that writes a kind
+/// already here (ELF on Android) answers none again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryFormat {
+    /// PE/COFF, Windows's, with the MSVC ABI or MinGW's.
+    Coff,
+    /// ELF, Linux's.
+    Elf,
+}
+
 /// What a build makes programs for.
 ///
 /// A build takes it beside the host, as an argument of its own, though
@@ -47,6 +61,14 @@ impl Target {
     /// The operating system it makes programs for.
     pub fn os(self) -> TargetOs {
         self.os
+    }
+
+    /// The kind of file its linker writes.
+    pub fn format(self) -> BinaryFormat {
+        match self.os {
+            TargetOs::Windows => BinaryFormat::Coff,
+            TargetOs::Linux => BinaryFormat::Elf,
+        }
     }
 
     /// `name` as an executable or test executable file name
@@ -114,6 +136,17 @@ mod tests {
         assert_eq!(Target::native(HostOs::Linux).unwrap().os(), TargetOs::Linux);
         let err = Target::native(HostOs::Other("macos")).unwrap_err();
         assert!(err.to_string().contains("macos"), "{err}");
+    }
+
+    /// Windows writes PE/COFF and Linux ELF.
+    ///
+    /// Mutation: give Linux COFF or Windows ELF; this test fails (and so do
+    /// the link and CMake tests that follow from it).
+    #[test]
+    fn each_system_writes_its_format() {
+        let format = |host| Target::native(host).unwrap().format();
+        assert_eq!(format(HostOs::Windows), BinaryFormat::Coff);
+        assert_eq!(format(HostOs::Linux), BinaryFormat::Elf);
     }
 
     /// Executables end in `.exe` on Windows and have no suffix on Linux;

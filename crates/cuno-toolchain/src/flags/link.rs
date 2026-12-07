@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::compile::target_switch;
 use super::{BuildSettings, OptLevel, ProfileSettings, Runtime, Subsystem};
 use crate::compiler::{CompilerKind, Family};
-use crate::{Target, TargetOs, Version};
+use crate::{BinaryFormat, Target, TargetOs, Version};
 
 /// What one link of the build is made from.
 #[derive(Clone, Copy, Debug)]
@@ -165,10 +165,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         OptLevel::O2 | OptLevel::Size => "2",
         OptLevel::O3 => "3",
     };
-    let linux = match input.target.os() {
-        TargetOs::Windows => false,
-        TargetOs::Linux => true,
-    };
+    let format = input.target.format();
     let mut args: Vec<OsString> = Vec::new();
     let push = |args: &mut Vec<OsString>, flags: &[&str]| {
         args.extend(flags.iter().map(OsString::from));
@@ -202,8 +199,9 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             // builds for (toolchain.md, "Linux (M8)"); and no lld, which the
             // system need not have, its own `ld` linking as well.
             args.extend(target_switch(input.target, input.kind).map(OsString::from));
-            if !linux {
-                push(&mut args, &["-fuse-ld=lld"]);
+            match format {
+                BinaryFormat::Coff => push(&mut args, &["-fuse-ld=lld"]),
+                BinaryFormat::Elf => {}
             }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
@@ -211,9 +209,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             if profile.lto {
                 push(&mut args, &["-flto"]);
                 // The driver hands the level to its LTO plugin
-                // (`-plugin-opt=O<n>`), which otherwise optimises at 2.
-                if linux {
-                    args.push(format!("-O{lto_level}").into());
+                // (`-plugin-opt=O<n>`), which otherwise optimises at 2;
+                // lld for COFF is told it after the objects.
+                match format {
+                    BinaryFormat::Elf => args.push(format!("-O{lto_level}").into()),
+                    BinaryFormat::Coff => {}
                 }
             }
         }
@@ -246,16 +246,16 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 args.push(arg);
             }
             let gcc = input.kind == CompilerKind::Gcc;
-            match (input.output, gcc) {
+            match (input.output, gcc, format) {
                 // Linux has no subsystem and no import library: an
                 // executable records where its shared libraries are, and a
                 // shared library its own name and where those it loads
                 // are. Why each, and why `$ORIGIN` reaches `ld` as written:
                 // build.md, "Linking" and "Building a library".
-                (Linked::Executable { libraries_at, .. }, _) if linux => {
+                (Linked::Executable { libraries_at, .. }, _, BinaryFormat::Elf) => {
                     args.push(rpath(libraries_at).into());
                 }
-                (Linked::Shared { .. }, _) if linux => {
+                (Linked::Shared { .. }, _, BinaryFormat::Elf) => {
                     let name = exe.file_name().unwrap_or_default().to_string_lossy();
                     args.push(format!("-Wl,-soname,{name}").into());
                     args.push(rpath("").into());
@@ -267,6 +267,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                         ..
                     },
                     gcc,
+                    BinaryFormat::Coff,
                 ) => {
                     push(
                         &mut args,
@@ -286,13 +287,13 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                         push(&mut args, &["-Wl,/noimplib"]);
                     }
                 }
-                (Linked::Shared { import, .. }, true) => {
+                (Linked::Shared { import, .. }, true, BinaryFormat::Coff) => {
                     if let Some(import) = import {
                         args.extend(["-Xlinker".into(), "--out-implib".into()]);
                         args.extend(["-Xlinker".into(), import.into()]);
                     }
                 }
-                (Linked::Shared { import, pdb }, false) => {
+                (Linked::Shared { import, pdb }, false, BinaryFormat::Coff) => {
                     if let Some(import) = import {
                         let mut arg = OsString::from("/implib:");
                         arg.push(import);
@@ -305,16 +306,24 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                     }
                 }
             }
-            if linux {
-                push(&mut args, &linux_runtime_args(build.runtime, input.cxx));
+            match format {
+                BinaryFormat::Elf => {
+                    push(&mut args, &linux_runtime_args(build.runtime, input.cxx));
+                }
+                BinaryFormat::Coff => {}
             }
             if gcc {
                 push(
                     &mut args,
                     &gcc_runtime_args(input.target, input.cxx, input.version),
                 );
-            } else if profile.lto && !linux {
-                args.push(format!("-Wl,/opt:lldlto={lto_level}").into());
+            } else if profile.lto {
+                match format {
+                    BinaryFormat::Coff => {
+                        args.push(format!("-Wl,/opt:lldlto={lto_level}").into());
+                    }
+                    BinaryFormat::Elf => {}
+                }
             }
             // `-Xlinker`, not `-Wl,`, which would split a flag at its commas.
             for flag in &build.link_flags {
