@@ -4,61 +4,60 @@
 //! libraries through recipes"). Nothing reaches the network: each source is
 //! a `file://` archive, and the test's cuno home is given the CMake and
 //! Ninja on `PATH` where cuno keeps its pinned ones, with `PATH` then
-//! cleared of them, so a build can only have used what cuno keeps.
-// Written for Windows and its compilers; runs on Linux once #614
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
+//! cleared of them (on Windows) or shadowed by ones that fail (elsewhere,
+//! where they sit beside the compilers), so a build can only have used
+//! what cuno keeps. The one exception is SDL3's test, on Linux, which
+//! fetches SDL's own release.
 
 mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use support::archive::{sha256, tar};
 use support::compilers::{Compiler, Language, require, require_on_path};
 use support::{Project, Run};
 
-const COMPILERS: [(&str, Compiler); 4] = [
+/// The compilers of this system: MSVC and clang-cl are Windows'.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
     ("gcc", Compiler::Gcc),
 ];
 
-/// The pinned versions' directories and SHA-256, as cuno records them.
+/// The pinned versions' directories, the SHA-256 of this system's archives
+/// as cuno records them, and the top directory of its CMake archive.
 const CMAKE_DIR: &str = "cmake-4.5.1";
-const CMAKE_SHA: &str = "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c";
-const CMAKE_TOP: &str = "cmake-4.5.1-windows-x86_64";
 const NINJA_DIR: &str = "ninja-1.13.2";
+#[cfg(windows)]
+const CMAKE_SHA: &str = "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c";
+#[cfg(windows)]
 const NINJA_SHA: &str = "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65";
+#[cfg(windows)]
+const CMAKE_TOP: &str = "cmake-4.5.1-windows-x86_64";
+#[cfg(not(windows))]
+const CMAKE_SHA: &str = "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d";
+#[cfg(not(windows))]
+const NINJA_SHA: &str = "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6";
+#[cfg(not(windows))]
+const CMAKE_TOP: &str = "cmake-4.5.1-linux-x86_64";
 
-/// Runs Windows' `tar` with `args` in `dir`.
-fn tar(dir: &Path, args: &[&str]) {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let out = Command::new(Path::new(&root).join(r"System32\tar.exe"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("tar should run");
-    assert!(
-        out.status.success(),
-        "tar {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
+/// A library of the system the linker finds anyway, which a fake
+/// installation's recipe names in `links`.
+#[cfg(windows)]
+const SYSTEM_LINK: &str = "kernel32";
+#[cfg(not(windows))]
+const SYSTEM_LINK: &str = "m";
 
-/// The SHA-256 of `file`, from Windows' `certutil`, in lowercase hex.
-fn sha256(file: &Path) -> String {
-    let out = Command::new("certutil")
-        .args(["-hashfile", &file.display().to_string(), "SHA256"])
-        .output()
-        .expect("certutil should run");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .nth(1)
-        .expect("certutil prints the hash on its second line")
-        .replace(' ', "")
-        .to_ascii_lowercase()
-}
+/// `mini`'s shared library as CMake installs it, from the build's
+/// directory.
+#[cfg(windows)]
+const INSTALLED_MINI: &str = "install/bin/mini.dll";
+#[cfg(not(windows))]
+const INSTALLED_MINI: &str = "install/lib/libmini.so";
 
 /// A library's source as it is packed: `<name>-<version>/` holding `files`.
 struct Source<'a> {
@@ -91,7 +90,8 @@ fn mini(version: &str, extra: bool) -> Source<'_> {
         ),
         (
             "include/mini.h",
-            "#pragma once\n#ifdef MINI_BUILD\n#define MINI_EXPORT __declspec(dllexport)\n#else\n\
+            "#pragma once\n#ifndef _WIN32\n#define MINI_EXPORT __attribute__((visibility(\"default\")))\n\
+             #elif defined(MINI_BUILD)\n#define MINI_EXPORT __declspec(dllexport)\n#else\n\
              #define MINI_EXPORT __declspec(dllimport)\n#endif\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\
              MINI_EXPORT int mini_answer(void);\n#ifdef __cplusplus\n}\n#endif\n"
                 .to_owned(),
@@ -164,7 +164,7 @@ fn pack(p: &Project, source: &Source<'_>, sha: Option<&str>) -> String {
     );
     let file = p.path().join(&archive);
     let sha = sha.map_or_else(|| sha256(&file), str::to_owned);
-    let url = format!("file:///{}", file.display().to_string().replace('\\', "/"));
+    let url = support::file_url(&file);
     format!(
         "\n[[version]]\nversion = \"{}\"\nurl = \"{url}\"\nsha256 = \"{sha}\"\n",
         source.version
@@ -249,24 +249,40 @@ fn tools_in(home: &Path) -> Option<String> {
     let cmake_dir = tools.join(CMAKE_DIR);
     std::fs::create_dir_all(&cmake_dir).unwrap();
     // CMake finds its modules from where its executable is, so the whole
-    // installation is reached through a junction.
+    // installation is reached through a junction (a symbolic link outside
+    // Windows).
     let installed = cmake.parent().and_then(Path::parent).unwrap();
-    let junction = Command::new("cmd")
-        .args(["/c", "mklink", "/J"])
-        .arg(cmake_dir.join(CMAKE_TOP))
-        .arg(installed)
-        .output()
-        .unwrap();
-    assert!(
-        junction.status.success(),
-        "{}",
-        String::from_utf8_lossy(&junction.stderr)
-    );
+    #[cfg(windows)]
+    {
+        let junction = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(cmake_dir.join(CMAKE_TOP))
+            .arg(installed)
+            .output()
+            .unwrap();
+        assert!(
+            junction.status.success(),
+            "{}",
+            String::from_utf8_lossy(&junction.stderr)
+        );
+    }
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(installed, cmake_dir.join(CMAKE_TOP)).unwrap();
     std::fs::write(tools.join(format!("{CMAKE_DIR}.id")), CMAKE_SHA).unwrap();
     std::fs::create_dir_all(tools.join(NINJA_DIR)).unwrap();
-    std::fs::copy(real_exe(&ninja), tools.join(NINJA_DIR).join("ninja.exe")).unwrap();
+    let ninja_exe = format!("ninja{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(real_exe(&ninja), tools.join(NINJA_DIR).join(ninja_exe)).unwrap();
     std::fs::write(tools.join(format!("{NINJA_DIR}.id")), NINJA_SHA).unwrap();
-    let off: Vec<PathBuf> = [&cmake, &ninja]
+    Some(path_without(home, [&cmake, &ninja]))
+}
+
+/// `PATH` with no CMake or Ninja a build could run in place of cuno's:
+/// on Windows without the directories of `tools`; elsewhere, where they
+/// sit beside the compilers, with a directory of `home` first whose
+/// `cmake` and `ninja` fail, saying so.
+#[cfg(windows)]
+fn path_without(_home: &Path, tools: [&PathBuf; 2]) -> String {
+    let off: Vec<PathBuf> = tools
         .iter()
         .filter_map(|tool| tool.parent().map(Path::to_owned))
         .collect();
@@ -277,12 +293,33 @@ fn tools_in(home: &Path) -> Option<String> {
                 .any(|o| o.as_os_str().eq_ignore_ascii_case(dir.as_os_str()))
         })
         .collect();
-    Some(
-        std::env::join_paths(kept)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned(),
-    )
+    std::env::join_paths(kept)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// [`path_without`] elsewhere than Windows.
+#[cfg(not(windows))]
+fn path_without(home: &Path, _tools: [&PathBuf; 2]) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let shadow = home.join("shadowed");
+    std::fs::create_dir_all(&shadow).unwrap();
+    for tool in ["cmake", "ninja"] {
+        let file = shadow.join(tool);
+        std::fs::write(
+            &file,
+            format!("#!/bin/sh\necho \"the {tool} on PATH was run\" >&2\nexit 1\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(shadow).chain(std::env::split_paths(&path));
+    std::env::join_paths(dirs)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The executable `exe` runs: its target when it is a Chocolatey shim, which
@@ -374,14 +411,20 @@ fn latest_build(p: &Project, recipe: &str) -> PathBuf {
         .expect("a build in cuno home")
 }
 
-/// Runs `p`'s built `app` with `PATH` holding only Windows' own directory:
-/// what it needs beyond Windows has to be beside it.
+/// Runs `p`'s built `app` with `PATH` holding only Windows' own directory,
+/// or elsewhere with no `LD_LIBRARY_PATH`: what it needs beyond the system
+/// has to be beside it.
 fn run_alone(p: &Project) -> std::process::Output {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    Command::new(p.path().join("app/target/debug/app.exe"))
-        .env("PATH", Path::new(&root).join("System32"))
-        .output()
-        .unwrap()
+    let exe = format!("app/target/debug/app{}", std::env::consts::EXE_SUFFIX);
+    let mut cmd = Command::new(p.path().join(exe));
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        cmd.env("PATH", Path::new(&root).join("System32"));
+    }
+    #[cfg(not(windows))]
+    cmd.env_remove("LD_LIBRARY_PATH");
+    cmd.output().unwrap()
 }
 
 support::per_compiler! {
@@ -405,7 +448,7 @@ support::per_compiler! {
     /// wait, leave the DLL where CMake installed it, lock it as version 1,
     /// or have the second build configure it again; this test fails.
     recipe_libraries_are_built_and_linked = built_and_linked,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
 }
 
 /// [`recipe_libraries_are_built_and_linked`] on one compiler, when it is
@@ -466,21 +509,27 @@ fn built_and_linked(name: &str, compiler: Compiler) {
     );
     // What CMake was handed.
     let program = match compiler {
-        Compiler::Msvc => "cl.exe",
-        Compiler::Clang => "clang.exe",
-        Compiler::ClangCl => "clang-cl.exe",
-        Compiler::Gcc => "gcc.exe",
+        Compiler::Msvc => "cl",
+        Compiler::Clang => "clang",
+        Compiler::ClangCl => "clang-cl",
+        Compiler::Gcc => "gcc",
     };
+    let program = format!("{program}{}", std::env::consts::EXE_SUFFIX);
     let c = cached(&p, "mini", "CMAKE_C_COMPILER").to_ascii_lowercase();
-    assert!(c.ends_with(program), "{name}: {c}");
+    assert!(c.ends_with(&program), "{name}: {c}");
     assert_eq!(
         cached(&p, "mini", "CMAKE_BUILD_TYPE"),
         "RelWithDebInfo",
         "{name}"
     );
+    // The MSVC runtime is Windows' alone: none is handed to CMake elsewhere.
     assert_eq!(
         cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
-        "MultiThreadedDLL",
+        if cfg!(windows) {
+            "MultiThreadedDLL"
+        } else {
+            ""
+        },
         "{name}"
     );
     assert!(
@@ -507,12 +556,15 @@ fn built_and_linked(name: &str, compiler: Compiler) {
         "{name}: {commands}"
     );
     assert!(!commands.contains("MINI_API"), "{name}: {commands}");
+    // Clang is given Windows' target there, and no target elsewhere.
     let target = cached(&p, "mini", "CMAKE_CXX_COMPILER_TARGET");
     match compiler {
-        Compiler::Clang | Compiler::ClangCl => {
+        Compiler::Clang | Compiler::ClangCl if cfg!(windows) => {
             assert_eq!(target, "x86_64-pc-windows-msvc", "{name}");
         }
-        Compiler::Msvc | Compiler::Gcc => assert_eq!(target, "", "{name}"),
+        Compiler::Msvc | Compiler::Clang | Compiler::ClangCl | Compiler::Gcc => {
+            assert_eq!(target, "", "{name}")
+        }
     }
     let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
     assert!(lock.contains("\nversion = 2\n"), "{name}: {lock}");
@@ -560,7 +612,8 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 #[test]
 fn a_recipe_s_build_follows_its_version() {
     let Some((name, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -614,7 +667,7 @@ fn a_recipe_s_build_follows_its_version() {
     assert_eq!(built.code, Some(0), "{}", built.stderr);
     assert_eq!(
         cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
-        "MultiThreaded"
+        if cfg!(windows) { "MultiThreaded" } else { "" }
     );
     // A CMake that fails.
     let broken = mini("1.2.0", false);
@@ -738,7 +791,8 @@ fn configured(run: &Run) -> bool {
 #[test]
 fn a_recipe_build_is_shared_by_its_key() {
     let Some((name, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -809,19 +863,27 @@ fn a_recipe_build_is_shared_by_its_key() {
     std::fs::write(PathBuf::from(id), "another key\n").unwrap();
     let marker = dir.join("the-other-cuno-s-work");
     std::fs::write(&marker, "").unwrap();
-    let mut lock = dir.as_os_str().to_owned();
-    lock.push(".lock");
-    let held = cuno_core::held::open_exclusively(&PathBuf::from(lock)).unwrap();
-    let waited = std::thread::scope(|scope| {
-        let build = scope.spawn(|| in_dir("app", &build));
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        assert!(marker.is_file(), "the held directory was emptied");
-        drop(held);
-        build.join().unwrap()
-    });
+    #[cfg(windows)]
+    let waited = {
+        let mut lock = dir.as_os_str().to_owned();
+        lock.push(".lock");
+        let held = cuno_core::held::open_exclusively(&PathBuf::from(lock)).unwrap();
+        std::thread::scope(|scope| {
+            let build = scope.spawn(|| in_dir("app", &build));
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            assert!(marker.is_file(), "the held directory was emptied");
+            drop(held);
+            build.join().unwrap()
+        })
+    };
+    // Elsewhere no cuno holds a directory yet (`cuno_core::held`), so
+    // there is no other to wait for.
+    #[cfg(not(windows))]
+    let waited = in_dir("app", &build);
     assert_eq!(waited.code, Some(0), "{}", waited.stderr);
     assert!(configured(&waited), "{}", waited.stderr);
     assert!(!marker.exists());
+    #[cfg(windows)]
     assert!(
         waited
             .stderr
@@ -838,10 +900,14 @@ fn a_recipe_build_is_shared_by_its_key() {
 /// (`docs/en/specs/dependencies.md`, "Building").
 ///
 /// Mutation: take them in build order; this test fails.
+// Elsewhere no cuno holds a directory yet (`cuno_core::held`), so this
+// would pass having held nothing.
+#[cfg(windows)]
 #[test]
 fn recipe_builds_are_held_in_one_order() {
     let Some((name, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -939,6 +1005,68 @@ fn the_bundled_index_has_sdl3() {
     assert!(lock.contains(&format!("sha256 = \"{sha}\"")), "{lock}");
 }
 
+/// On Linux, `cuno add sdl3` and `cuno run` give a program that runs with
+/// SDL3, built from its recipe with the first compiler here by the CMake
+/// and Ninja in cuno's home, none of the user's flags reaching it, and
+/// found beside the program. The recipe is the bundled one, read from a
+/// local index; its source is SDL's own release, the one archive these
+/// tests fetch from the network. SDL3's configure needs the X11 and
+/// Wayland development headers. On Windows the SDL3 examples
+/// (`tests/examples.rs`) do this, by hand.
+///
+/// Mutation: hand CMake Windows' target, or leave the library where CMake
+/// installed it; this test fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn sdl3_is_added_and_runs() {
+    let Some((name, _)) = COMPILERS
+        .iter()
+        .copied()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <SDL3/SDL.h>\n\n\
+             int main(void) {\n    printf(\"%d\\n\", SDL_GetVersion());\n    return 0;\n}\n",
+        );
+    let idx = p.path().join("idx/sd");
+    std::fs::create_dir_all(&idx).unwrap();
+    std::fs::write(
+        idx.join("sdl3.toml"),
+        include_str!("../crates/cuno-deps/index/sd/sdl3.toml"),
+    )
+    .unwrap();
+    set_index(&p);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let add = cuno(&p, &["add", "sdl3"], Some(&path));
+    assert_eq!(add.code, Some(0), "{}", add.stderr);
+    assert!(
+        add.stderr.contains("Adding sdl3 v3.4.22 (index)"),
+        "{}",
+        add.stderr
+    );
+    let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    // SDL_VERSIONNUM(3, 4, 22).
+    assert_eq!(run.stdout.trim(), "3004022", "{name}");
+    let alone = run_alone(&p);
+    assert!(
+        alone.status.success(),
+        "{name}: {:?} {}",
+        alone.status,
+        String::from_utf8_lossy(&alone.stderr)
+    );
+}
+
 /// `cuno add <name>` adds the newest version the index has, written as the
 /// string it is, and locks it; `<name>@<condition>` writes the condition;
 /// an entry already there keeps its form with its source replaced; an
@@ -1003,12 +1131,8 @@ fn a_library_is_added_from_the_index_by_name() {
     // Nothing written for what cannot be added: `bad` is in the index, but
     // its source fails when resolving, after the entry is made.
     let wrong = format!(
-        "\n[[version]]\nversion = \"1.0.0\"\nurl = \"file:///{}\"\nsha256 = \"{}\"\n",
-        p.path()
-            .join("mini-1.0.0.tar.gz")
-            .display()
-            .to_string()
-            .replace('\\', "/"),
+        "\n[[version]]\nversion = \"1.0.0\"\nurl = \"{}\"\nsha256 = \"{}\"\n",
+        support::file_url(&p.path().join("mini-1.0.0.tar.gz")),
         "0".repeat(64)
     );
     recipe(&p, "bad", "shared", "", &wrong);
@@ -1224,14 +1348,7 @@ fn a_version_left_for_another_requirement_is_not_fetched() {
         &p.path().join("zpack"),
         &["-czf", "../zzz.tar.gz", "zzz-0.1.0"],
     );
-    let url = format!(
-        "file:///{}",
-        p.path()
-            .join("zzz.tar.gz")
-            .display()
-            .to_string()
-            .replace('\\', "/")
-    );
+    let url = support::file_url(&p.path().join("zzz.tar.gz"));
     let p = p.file(
         "app/Cuno.toml",
         &format!(
@@ -1254,14 +1371,16 @@ fn a_version_left_for_another_requirement_is_not_fetched() {
 /// build before anything is compiled, naming the directory and what to do
 /// (`docs/en/specs/dependencies.md`, "Building"); one character shorter
 /// builds. The directory is `<home>/builds/mini-1.0.0-<16 digits>/build`,
-/// 41 characters past the home.
+/// 41 characters past the home. The limit is Windows' (its paths'): on
+/// Linux both build.
 ///
-/// Mutation: skip the check, or allow one character more or less; this
-/// test fails.
+/// Mutation: skip the check, allow one character more or less, or check
+/// on Linux too; this test fails.
 #[test]
 fn a_recipe_build_too_deep_for_cmake_stops_first() {
     let Some((name, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -1287,7 +1406,7 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
             .current_dir(p.path().join("app"));
         let home_text = home.display().to_string();
         let run = p.run_command_with(cmd, &[("PATH", &path), ("CUNO_HOME", &home_text)]);
-        if deep {
+        if deep && cfg!(windows) {
             assert_eq!(run.code, Some(3), "{}", run.stderr);
             assert!(
                 run.stderr
@@ -1323,7 +1442,8 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
 #[test]
 fn a_feature_turns_on_the_recipe_s_settings_for_it() {
     let Some((name, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -1498,17 +1618,19 @@ fn features_asked_by_many_packages_are_gathered_in_one_pass() {
 /// `system = true`, and built again against another installation; each
 /// way it cannot be used is its own error (`docs/en/specs/dependencies.md`,
 /// "System libraries (Vulkan SDK, etc.)"). The fake installation links
-/// `kernel32`, which the linker finds anyway; the Vulkan SDK test below
-/// links from the installation.
+/// [`SYSTEM_LINK`], which the linker finds anyway; the Vulkan SDK test
+/// below links from the installation.
 ///
 /// Mutation: imply `system` for a recipe without versions, skip the
 /// version check, read the version from somewhere else, record it as a
-/// recipe's, or leave the installation's headers out of the build; this
-/// test fails.
+/// recipe's, leave the installation's headers out of the build, or
+/// collect the installation's `src/` as the package's body; this test
+/// fails.
 #[test]
 fn an_installed_library_is_used_where_its_recipe_says() {
     let Some((compiler, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -1522,8 +1644,10 @@ fn an_installed_library_is_used_where_its_recipe_says() {
     std::fs::create_dir_all(&idx).unwrap();
     std::fs::write(
         idx.join("fake.toml"),
-        "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlicense = \"MIT\"\nlinks = [\"kernel32\"]\n\n\
-         [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
+        format!(
+            "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlicense = \"MIT\"\nlinks = [\"{SYSTEM_LINK}\"]\n\n\
+             [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n"
+        ),
     )
     .unwrap();
     let install = |version: &str, value: u32| {
@@ -1535,6 +1659,10 @@ fn an_installed_library_is_used_where_its_recipe_says() {
             format!("#define FAKE_VALUE {value}\n"),
         )
         .unwrap();
+        // A `src/` beside them, as `/usr/src` holds kernel sources on a
+        // Linux system: an installation is no package of cuno's.
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/stray.c"), "int stray;\n").unwrap();
         root.display().to_string()
     };
     let first = install("1.2.3", 1);
@@ -1575,16 +1703,22 @@ fn an_installed_library_is_used_where_its_recipe_says() {
         "app/Cuno.toml",
         &app("fake = { version = \"1.2\", system = true }"),
     );
-    fails(
-        &p,
-        None,
-        "error: `fake` is to be the installed one, but FAKE_SDK is not set",
-    );
-    fails(
-        &p,
-        None,
-        "help: install fake, or set FAKE_SDK to where it is",
-    );
+    // Unset, Windows has nowhere to look; Linux looks under `/usr`, which
+    // has no `Include`.
+    let unset: [&str; 2] = if cfg!(windows) {
+        [
+            "error: `fake` is to be the installed one, but FAKE_SDK is not set",
+            "help: install fake, or set FAKE_SDK to where it is",
+        ]
+    } else {
+        [
+            "error: the installed `fake` at /usr has no Include",
+            "help: set FAKE_SDK to where fake is installed",
+        ]
+    };
+    for says in unset {
+        fails(&p, None, says);
+    }
     let missing = p.path().join("sdk").join("nowhere").display().to_string();
     fails(
         &p,
@@ -1661,17 +1795,22 @@ fn an_installed_library_is_used_where_its_recipe_says() {
 
 /// The Vulkan SDK from the bundled index, as installed, on every compiler
 /// here: the program calls the loader the driver installed, and no DLL is
-/// copied beside it. Skipped where `VULKAN_SDK` is not set.
+/// copied beside it. Skipped where `VULKAN_SDK` is not set; on Linux, where
+/// it is not set, the distribution's under `/usr` is used, and skipped
+/// where there is none.
 ///
 /// Mutation: copy the loader beside the program, or leave the SDK's
 /// library directory off the link; this test fails.
 #[test]
 fn the_vulkan_sdk_is_used_as_installed() {
-    let Some(sdk) = std::env::var_os("VULKAN_SDK") else {
+    let sdk = std::env::var_os("VULKAN_SDK").map(|s| s.to_string_lossy().into_owned());
+    let in_usr =
+        cfg!(target_os = "linux") && Path::new("/usr/include/vulkan/vulkan_core.h").is_file();
+    if sdk.is_none() && !in_usr {
         return;
-    };
-    let sdk = sdk.to_string_lossy().into_owned();
-    for (name, compiler) in COMPILERS {
+    }
+    let vars: Vec<(&str, &str)> = sdk.iter().map(|s| ("VULKAN_SDK", s.as_str())).collect();
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -1690,12 +1829,17 @@ fn the_vulkan_sdk_is_used_as_installed() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
         cmd.args(["run", "--compiler", name])
             .current_dir(p.path().join("app"));
-        let run = p.run_command_with(cmd, &[("VULKAN_SDK", &sdk)]);
+        let run = p.run_command_with(cmd, &vars);
         assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
         assert_eq!(run.stdout.trim(), "1", "{name}");
+        let copied: Vec<String> = std::fs::read_dir(p.path().join("app/target/debug"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|f| f == "vulkan-1.dll" || f.starts_with("libvulkan"))
+            .collect();
         assert!(
-            !p.path().join("app/target/debug/vulkan-1.dll").exists(),
-            "{name}: the loader was copied"
+            copied.is_empty(),
+            "{name}: the loader was copied: {copied:?}"
         );
     }
 }
@@ -1715,7 +1859,8 @@ fn the_vulkan_sdk_is_used_as_installed() {
 #[test]
 fn an_installed_library_is_one_library_for_the_graph() {
     let Some((compiler, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -1844,8 +1989,10 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
     std::fs::create_dir_all(&idx).unwrap();
     std::fs::write(
         idx.join("fake.toml"),
-        "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"kernel32\"]\n\n\
-         [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
+        format!(
+            "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"{SYSTEM_LINK}\"]\n\n\
+             [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n"
+        ),
     )
     .unwrap();
     let root = p.path().join("sdk").join("1.0.0");
@@ -1869,7 +2016,7 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
                  int main(void) {\n    printf(\"%d %s\\n\", fake_value(0), FAKE_API);\n    return 0;\n}\n";
     let own = "#include <fake.h>\n\nstatic int mine(int unused) { return 0; }\n\n\
                int main(void) {\n    return mine(0) + fake_value(0) - 4;\n}\n";
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             continue;
         }
@@ -1940,7 +2087,8 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
 #[test]
 fn a_vendored_project_builds_from_its_copies() {
     let Some((name, _)) = COMPILERS
-        .into_iter()
+        .iter()
+        .copied()
         .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
@@ -1962,14 +2110,7 @@ fn a_vendored_project_builds_from_its_copies() {
         &p.path().join("hpack"),
         &["-czf", "../hdr.tar.gz", "hdr-0.1.0"],
     );
-    let url = format!(
-        "file:///{}",
-        p.path()
-            .join("hdr.tar.gz")
-            .display()
-            .to_string()
-            .replace('\\', "/")
-    );
+    let url = support::file_url(&p.path().join("hdr.tar.gz"));
     let p = p
         .file(
             "app/Cuno.toml",
@@ -2044,7 +2185,7 @@ fn a_vendored_project_builds_from_its_copies() {
     // second, as up to date; a person does not edit and build again that
     // fast, but this test does.
     for build in std::fs::read_dir(p.home().join("builds")).unwrap() {
-        let dll = build.unwrap().path().join("install/bin/mini.dll");
+        let dll = build.unwrap().path().join(INSTALLED_MINI);
         if dll.is_file() {
             let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
             std::fs::File::options()
@@ -2086,4 +2227,187 @@ fn a_vendored_project_builds_from_its_copies() {
         "{}",
         missing.stderr
     );
+}
+
+/// A library the distribution installed under `/usr`, found with its
+/// variable unset, leaves a C++ program's standard headers working on every
+/// compiler here: `/usr/include` is not handed to the compile, where
+/// `-isystem` would put the C library's `stdlib.h` before the one
+/// libstdc++'s `<cstdlib>` reaches with `#include_next`
+/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)"). The library is libxcrypt's, which glibc's development package
+/// brings, read as a recipe of a local index; skipped, saying so, where
+/// its header is not installed.
+///
+/// Mutation: in `system_package` or `installed_in`, give the package
+/// `/usr/include` as its header directory; this test fails (GCC 13,
+/// Clang 18).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_under_usr_leaves_the_cxx_headers_working() {
+    if !Path::new("/usr/include/crypt.h").is_file() {
+        eprintln!("skipped: no /usr/include/crypt.h (libcrypt-dev) to find under /usr");
+        return;
+    }
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::Cxx, "x.cpp", "x").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++17\"\n\n\
+                 [dependencies]\nxcrypt = { version = \"4\", system = true }\n",
+            )
+            .file(
+                "app/src/main.cpp",
+                "#include <cstdlib>\n#include <cstdio>\n#include <crypt.h>\n\n\
+                 int main() {\n    if (std::getenv(\"CUNO_TEST_NEVER_SET\")) {\n        \
+                 std::puts(crypt(\"x\", \"$6$ab\"));\n    }\n    std::printf(\"%d\\n\", std::abs(-3));\n    \
+                 return EXIT_SUCCESS;\n}\n",
+            )
+            .file(
+                "idx/xc/xcrypt.toml",
+                "name = \"xcrypt\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"crypt\"]\n\n\
+                 [system]\nenv = \"CUNO_TEST_XCRYPT\"\ninclude = \"include\"\nlib = \"lib\"\n\
+                 version = \"header\"\nversion-header = \"crypt.h\"\nversion-macro = \"XCRYPT_VERSION_STR\"\n",
+            );
+        set_index(&p);
+        let run = cuno(&p, &["run", "--compiler", name], None);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "3", "{name}");
+        let commands = std::fs::read_to_string(p.path().join("app/compile_commands.json")).unwrap();
+        assert!(!commands.contains("/usr/include"), "{name}: {commands}");
+    }
+}
+
+/// A shared library package links a static library from a recipe whose
+/// code reads a global variable of its own, on every compiler here: the recipe's objects
+/// are position-independent, as cuno's own static libraries are
+/// (`docs/en/specs/dependencies.md`, "Building").
+///
+/// Mutation: in `plan_recipe`, leave `CMAKE_POSITION_INDEPENDENT_CODE`
+/// off (or set `position_independent` false for Linux in
+/// `cmake_compiler`); this test fails (`relocation R_X86_64_PC32 ...
+/// recompile with -fPIC`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_package_links_a_static_recipe() {
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [dependencies]\nwrap = { path = \"../wrap\" }\n",
+            )
+            .file(
+                "app/src/main.c",
+                "#include <stdio.h>\n#include <wrap/wrap.h>\n\n\
+                 int main(void) {\n    printf(\"%d\\n\", wrap_answer());\n    return 0;\n}\n",
+            )
+            .file(
+                "wrap/Cuno.toml",
+                "[package]\nname = \"wrap\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [lib]\nkind = \"shared\"\n\n[dependencies]\nglob = \"1\"\n",
+            )
+            .file(
+                "wrap/include/wrap/wrap.h",
+                "#pragma once\nWRAP_API int wrap_answer(void);\n",
+            )
+            .file(
+                "wrap/src/wrap.c",
+                "#include <glob_value.h>\n#include <wrap/wrap.h>\n\
+                 int wrap_answer(void) { return glob_next(); }\n",
+            );
+        let source = Source {
+            name: "glob",
+            version: "1.0.0",
+            files: vec![
+                (
+                    "CMakeLists.txt",
+                    "cmake_minimum_required(VERSION 3.15)\nproject(glob C)\n\
+                     add_library(glob STATIC glob.c)\n\
+                     install(TARGETS glob ARCHIVE DESTINATION lib)\n\
+                     install(FILES glob_value.h DESTINATION include)\n"
+                        .to_owned(),
+                ),
+                (
+                    "glob_value.h",
+                    "#pragma once\nint glob_next(void);\n".to_owned(),
+                ),
+                (
+                    "glob.c",
+                    "int glob_counter = 41;\nint glob_next(void) { return ++glob_counter; }\n"
+                        .to_owned(),
+                ),
+            ],
+        };
+        let version = pack(&p, &source, None);
+        recipe(&p, "glob", "static", "", &version);
+        set_index(&p);
+        let Some(path) = tools(&p) else {
+            return;
+        };
+        let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42", "{name}");
+        // After the link, which is what this test is for.
+        assert_eq!(
+            cached(&p, "glob", "CMAKE_POSITION_INDEPENDENT_CODE"),
+            "ON",
+            "{name}"
+        );
+    }
+}
+
+/// With `runtime = "static"`, a shared C++ library from a recipe links
+/// GCC's runtime and the C++ standard library in, on every compiler here,
+/// as cuno's own Linux links do: neither `libstdc++.so.6` nor
+/// `libgcc_s.so.1` is among what it needs (`docs/en/specs/dependencies.md`,
+/// "Building"; `build.md`, "Linking").
+///
+/// Mutation: in `cmake_compiler`, give Linux no link flags for the static
+/// runtime; this test fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_static_runtime_reaches_a_recipe_s_link() {
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::Cxx, "x.cpp", "x").is_none() {
+            continue;
+        }
+        let p = project("1", None, true);
+        let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+        let p = p.file(
+            "app/Cuno.toml",
+            &toml.replace(
+                "[dependencies]",
+                "[build]\nruntime = \"static\"\n\n[dependencies]",
+            ),
+        );
+        let Some(path) = tools(&p) else {
+            return;
+        };
+        let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42", "{name}");
+        let library = latest_build(&p, "mini").join(INSTALLED_MINI);
+        let dynamic = Command::new("readelf")
+            .arg("-d")
+            .arg(&library)
+            .output()
+            .expect("readelf, which binutils brings with GCC");
+        assert!(dynamic.status.success(), "{name}: {dynamic:?}");
+        let dynamic = String::from_utf8_lossy(&dynamic.stdout);
+        let needed: Vec<&str> = dynamic.lines().filter(|l| l.contains("(NEEDED)")).collect();
+        assert!(!needed.is_empty(), "{name}: {dynamic}");
+        for runtime in ["libstdc++.so", "libgcc_s.so"] {
+            assert!(
+                !needed.iter().any(|l| l.contains(runtime)),
+                "{name}: {runtime} in {needed:?}"
+            );
+        }
+    }
 }

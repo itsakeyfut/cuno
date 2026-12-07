@@ -1,17 +1,21 @@
 //! `cuno add`, `remove`, `update`, `tree` and `fetch` on local repositories
 //! reached as `file://`, so that no test needs the network. See
 //! docs/en/specs/commands.md, "`cuno add`" to "`cuno fetch`".
-// Written for Windows and its compilers; runs on Linux once #614
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
 use std::path::Path;
 use std::process::Command;
 
+use support::archive;
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
+
+/// The compiler the tests that build use: MSVC on Windows, GCC elsewhere.
+#[cfg(windows)]
+const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(not(windows))]
+const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
 
 /// Runs `git` with `args` in `dir`, as a fixed author, and returns what it
 /// printed.
@@ -67,7 +71,7 @@ fn library(p: &Project, name: &str, value: i32, extra: &str, tagged: bool) -> St
         git(&root, &["commit", "--quiet", "-m", "one"]);
         git(&root, &["tag", "v1"]);
     }
-    format!("file:///{}", root.display().to_string().replace('\\', "/"))
+    support::file_url(&root)
 }
 
 /// Commits `value` as `name::value()`'s result in `p/<name>` and moves its
@@ -96,9 +100,9 @@ fn read(p: &Project, path: &str) -> String {
     std::fs::read_to_string(p.path().join(path)).unwrap_or_default()
 }
 
-/// Whether MSVC is here, which the tests that build use.
-fn msvc() -> bool {
-    require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_some()
+/// Whether [`COMPILER`] is here, which the tests that build use.
+fn compiler_here() -> bool {
+    require(COMPILER.1, Language::C, "x.c", "x.exe").is_some()
 }
 
 /// The package `app`, with a comment and CRLF line endings, as a user's
@@ -181,7 +185,7 @@ fn a_source_holding_credentials_is_refused_unshown() {
 /// there, or print another line; this test fails.
 #[test]
 fn a_git_library_is_added_and_built() {
-    if !msvc() {
+    if !compiler_here() {
         return;
     }
     let p = Project::new();
@@ -211,7 +215,7 @@ fn a_git_library_is_added_and_built() {
         read(&p, "app/Cuno.toml"),
         format!("{APP}\r\n[dependencies]\r\nmylib = {{ git = \"{url}\", tag = \"v1\" }}\r\n")
     );
-    let run = cuno_in(&p, "app", &["-q", "run", "--compiler", "msvc"]);
+    let run = cuno_in(&p, "app", &["-q", "run", "--compiler", COMPILER.0]);
     assert_eq!(
         (run.code, run.stdout.trim()),
         (Some(0), "3"),
@@ -441,17 +445,6 @@ fn the_commands_refuse_what_the_spec_refuses() {
     );
 }
 
-/// Windows' own `tar`, which writes zips.
-fn tar(dir: &Path, args: &[&str]) {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let out = Command::new(Path::new(&root).join(r"System32\tar.exe"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("tar should run");
-    assert!(out.status.success(), "tar {args:?}");
-}
-
 /// What `cuno add` writes for each source and option: an archive by its
 /// URL, recorded by its SHA-256 and found offline once cached; `--rev` and
 /// `--branch` under their keys; `--version`, kept on a later add without
@@ -471,15 +464,8 @@ fn add_writes_what_it_is_given() {
     let repo = p.path().join("lib");
     git(&repo, &["branch", "dev"]);
     let commit = git(&repo, &["rev-parse", "HEAD"]);
-    tar(&repo, &["-a", "-cf", "../lib.zip", "Cuno.toml", "include"]);
-    let zip = format!(
-        "file:///{}",
-        p.path()
-            .join("lib.zip")
-            .display()
-            .to_string()
-            .replace('\\', "/")
-    );
+    archive::zip(&repo, "../lib.zip", &["Cuno.toml", "include"]);
+    let zip = support::file_url(&p.path().join("lib.zip"));
     let p = p
         .file(
             "app/Cuno.toml",
@@ -549,10 +535,17 @@ fn add_writes_what_it_is_given() {
     );
 
     let file = p.path().join("app/Cuno.toml");
-    let original = std::fs::metadata(&file).unwrap().permissions();
+    // Read-only on Windows; elsewhere a read-only file is replaced by a
+    // rename all the same, so its directory is made read-only.
+    let locked_down = if cfg!(windows) {
+        file.clone()
+    } else {
+        p.path().join("app")
+    };
+    let original = std::fs::metadata(&locked_down).unwrap().permissions();
     let mut read_only = original.clone();
     read_only.set_readonly(true);
-    std::fs::set_permissions(&file, read_only).unwrap();
+    std::fs::set_permissions(&locked_down, read_only).unwrap();
     library(
         &p,
         "other",
@@ -562,7 +555,7 @@ fn add_writes_what_it_is_given() {
         false,
     );
     let unwritable = cuno_in(&p, "app", &["add", "--path", "../other"]);
-    std::fs::set_permissions(&file, original).unwrap();
+    std::fs::set_permissions(&locked_down, original).unwrap();
     assert_eq!(unwritable.code, Some(3), "{}", unwritable.stderr);
     assert_eq!(read(&p, "app/Cuno.lock"), lock);
 
@@ -728,18 +721,12 @@ fn an_archive_is_shown_by_its_record_and_place() {
     )
     .unwrap();
     std::fs::write(inner.join("include/inner/inner.h"), "#pragma once\n").unwrap();
-    tar(
+    archive::zip(
         &p.path().join("inner"),
-        &["-a", "-cf", "../outer.zip", "Cuno.toml", "include", "libs"],
+        "../outer.zip",
+        &["Cuno.toml", "include", "libs"],
     );
-    let zip = format!(
-        "file:///{}",
-        p.path()
-            .join("outer.zip")
-            .display()
-            .to_string()
-            .replace('\\', "/")
-    );
+    let zip = support::file_url(&p.path().join("outer.zip"));
     let p = p
         .file(
             "app/Cuno.toml",
@@ -768,9 +755,10 @@ fn an_archive_is_shown_by_its_record_and_place() {
         "#pragma once\n// two\n",
     )
     .unwrap();
-    tar(
+    archive::zip(
         &p.path().join("inner"),
-        &["-a", "-cf", "../outer.zip", "Cuno.toml", "include", "libs"],
+        "../outer.zip",
+        &["Cuno.toml", "include", "libs"],
     );
     let updated = cuno_in(&p, "app", &["update"]);
     let line = updated
@@ -801,7 +789,7 @@ fn add_refuses_a_value_before_fetching() {
         )
         .file("app/src/main.cpp", "int main() {}\n");
     let before = read(&p, "app/Cuno.toml");
-    let cases: [(&[&str], &str); 12] = [
+    let cases: &[(&[&str], &str)] = &[
         (
             &["--git", &url, "--tag", "a..b"],
             "error: --tag is \"a..b\", which git cannot take as a reference name",
@@ -829,10 +817,13 @@ fn add_refuses_a_value_before_fetching() {
             &["--git", &url, "--version", "not a req"],
             "error: --version \"not a req\" is not a version requirement: ",
         ),
+        // Paths only Windows reads from the current drive.
+        #[cfg(windows)]
         (
             &["--path", "/x"],
             "error: the path is `/x`, which depends on the current drive",
         ),
+        #[cfg(windows)]
         (
             &["--path", "C:x"],
             "error: the path is `C:x`, which depends on the current drive",
@@ -842,7 +833,7 @@ fn add_refuses_a_value_before_fetching() {
             "error: --version \"\" is not a version requirement: ",
         ),
     ];
-    for (given, said) in cases {
+    for &(given, said) in cases {
         let mut args = vec!["add"];
         args.extend_from_slice(given);
         let run = cuno_in(&p, "app", &args);

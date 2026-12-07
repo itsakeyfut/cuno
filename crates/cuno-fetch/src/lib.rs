@@ -35,6 +35,28 @@ pub const TAR_VARIABLES: [&str; 3] = ["TAR_OPTIONS", "TAR_READER_OPTIONS", "TAR_
 /// The `help:` line for a missing `tar`, which only happens off Windows.
 pub const TAR_HELP: &str = "install tar with your distribution's packages";
 
+/// The variables Info-ZIP's `unzip` reads its options from, in its own
+/// mode and as `zipinfo` (`unzip -Z`), which no `unzip` cuno runs is given
+/// (`docs/en/specs/dependencies.md`, "Fetching and the cache"): they could
+/// make it extract something else, or somewhere else.
+pub const UNZIP_VARIABLES: [&str; 4] = ["UNZIP", "UNZIPOPT", "ZIPINFO", "ZIPINFOOPT"];
+
+/// The `help:` line for a missing `unzip`, which only happens off Windows
+/// (`docs/en/specs/distribution.md`, "Downloads").
+pub const UNZIP_HELP: &str = "install unzip with your distribution's packages";
+
+/// No runnable `unzip` is on `PATH` ([`system_unzip`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct NoUnzip;
+
+impl fmt::Display for NoUnzip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("cannot run unzip: no unzip on PATH")
+    }
+}
+
+impl std::error::Error for NoUnzip {}
+
 /// Why a download or a hash failed. The caller turns it into its own error,
 /// so each command keeps its own words around it.
 #[derive(Debug, PartialEq, Eq)]
@@ -151,6 +173,15 @@ pub fn system_tar(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, FetchEr
             reason: "no tar on PATH".to_owned(),
         }),
     }
+}
+
+/// The `unzip` that extracts a .zip off Windows, where GNU `tar` reads no
+/// zip (`docs/en/specs/dependencies.md`, "Fetching and the cache"): the
+/// first runnable `unzip` in an absolute directory of `PATH` in `env` (see
+/// `runnable`), or [`NoUnzip`]. Windows has no use for it: its own `tar`
+/// reads zips ([`system_tar`]).
+pub fn system_unzip(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, NoUnzip> {
+    on_path(env, "unzip", host).ok_or(NoUnzip)
 }
 
 /// The first file named `name` in an absolute directory of `PATH` in `env`
@@ -337,6 +368,55 @@ mod tests {
         assert_eq!(
             system_tar(&with_path(&[&real]), HostOs::Other("macos")),
             Ok(real.join("tar"))
+        );
+    }
+
+    /// Off Windows, the first runnable `unzip` in an absolute directory of
+    /// `PATH`, passing over one that cannot run; with none, an error naming
+    /// it, whose help says to install it.
+    ///
+    /// Mutation: take the last `unzip` on `PATH`, report one that is not
+    /// there, or drop the help; this test fails (the execute check fails it
+    /// on Linux only, as Windows has no such permission).
+    #[test]
+    fn unzip_is_the_runnable_one_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        for d in [&plain, &first, &second] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::write(plain.join("unzip"), "").unwrap();
+        runnable_file(&first.join("unzip"));
+        runnable_file(&second.join("unzip"));
+        let with_path = |dirs: &[&PathBuf]| {
+            cuno_core::Env::from_pairs(
+                [("PATH".into(), std::env::join_paths(dirs).unwrap())],
+                cuno_core::NameCase::Sensitive,
+            )
+        };
+        let found = system_unzip(&with_path(&[&first, &second]), HostOs::Linux);
+        assert_eq!(found, Ok(first.join("unzip")));
+        if cfg!(unix) {
+            assert_eq!(
+                system_unzip(&with_path(&[&plain, &second]), HostOs::Linux),
+                Ok(second.join("unzip"))
+            );
+            assert_eq!(
+                system_unzip(&with_path(&[&plain]), HostOs::Linux),
+                Err(NoUnzip)
+            );
+        }
+        let none = system_unzip(&with_path(&[]), HostOs::Linux);
+        assert_eq!(none, Err(NoUnzip));
+        assert_eq!(
+            none.unwrap_err().to_string(),
+            "cannot run unzip: no unzip on PATH"
+        );
+        assert_eq!(
+            UNZIP_HELP,
+            "install unzip with your distribution's packages"
         );
     }
 

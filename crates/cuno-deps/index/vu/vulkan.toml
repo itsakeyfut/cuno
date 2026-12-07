@@ -11,3 +11,14 @@ env = "VULKAN_SDK"
 include = "Include"
 lib = "Lib"
 version = "directory"
+
+# A distribution's packages install under /usr, with no version in any
+# directory's name; the header gives it. Under /usr, cuno also looks for
+# the library in lib/x86_64-linux-gnu (Debian, Ubuntu) and lib64.
+[system.linux]
+links = ["vulkan"]
+include = "include"
+lib = "lib"
+version = "header"
+version-header = "vulkan/vulkan_core.h"
+version-macro = "VK_HEADER_VERSION_COMPLETE"

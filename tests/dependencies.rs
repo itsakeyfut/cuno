@@ -5,9 +5,6 @@
 //! builds, and a package with a shared dependency runs its tests. The
 //! errors and warnings of a graph reach the user. See
 //! docs/en/specs/dependencies.md, "Building together with dependencies".
-// Written for Windows and its compilers; runs on Linux once #614
-// rewrites it for GCC and Clang.
-#![cfg(windows)]
 
 mod support;
 
@@ -16,16 +13,42 @@ use std::process::Command;
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run, assert_compiled_with};
 
-const COMPILERS: [(&str, Compiler); 4] = [
+/// The compilers of this system: MSVC and clang-cl are Windows'.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
     ("gcc", Compiler::Gcc),
 ];
 
+/// The compiler the tests that build with one use: MSVC on Windows, GCC
+/// elsewhere.
+#[cfg(windows)]
+const COMPILER: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(not(windows))]
+const COMPILER: (&str, Compiler) = ("gcc", Compiler::Gcc);
+
 /// Where the packages sit in the project: a directory whose name is not
 /// ASCII, which GCC's tools cannot open from an absolute path.
 const DIR: &str = "日本 語";
+
+/// A library of the system that `geo` names in its `links` and the
+/// compiler does not link unasked: its name, what includes it, and a call
+/// into it that is true.
+#[cfg(windows)]
+const SYSTEM_LIB: (&str, &str, &str) = (
+    "shlwapi",
+    "#include <windows.h>\n#include <shlwapi.h>\n",
+    "PathIsRelativeA(\"a\")",
+);
+#[cfg(not(windows))]
+const SYSTEM_LIB: (&str, &str, &str) = (
+    "crypt",
+    "#include <crypt.h>\n",
+    "crypt(\"a\", \"ab\") != nullptr",
+);
 
 /// `base` (shared) has an executable no build may make. `geo` (static, C++,
 /// linking `shlwapi`) uses it and has a C function; `hdr` is header-only.
@@ -61,7 +84,10 @@ fn graph() -> Project {
         ),
         (
             "geo/Cuno.toml",
-            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nlinks = [\"shlwapi\"]\n\n[dependencies]\nbase = { path = \"../base\" }\n",
+            &format!(
+                "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nlinks = [\"{}\"]\n\n[dependencies]\nbase = {{ path = \"../base\" }}\n",
+                SYSTEM_LIB.0
+            ),
         ),
         (
             "geo/include/geo/geo.h",
@@ -73,7 +99,10 @@ fn graph() -> Project {
         ),
         (
             "geo/src/geo.cpp",
-            "#include <string>\n\n#include <windows.h>\n#include <shlwapi.h>\n\n#include <base/base.h>\n#include <geo/c.h>\n#include <geo/geo.h>\n\nnamespace geo {\n\nint add(int a, int b) { return base::add(a, b) * (PathIsRelativeA(\"a\") ? 10 : 0); }\n\n} // namespace geo\n\nint geo_len(void) { return static_cast<int>(std::string(10, 'x').size()); }\n",
+            &format!(
+                "#include <string>\n\n{}\n#include <base/base.h>\n#include <geo/c.h>\n#include <geo/geo.h>\n\nnamespace geo {{\n\nint add(int a, int b) {{ return base::add(a, b) * ({} ? 10 : 0); }}\n\n}} // namespace geo\n\nint geo_len(void) {{ return static_cast<int>(std::string(10, 'x').size()); }}\n",
+                SYSTEM_LIB.1, SYSTEM_LIB.2
+            ),
         ),
         (
             "geo/tests/geo.cpp",
@@ -108,6 +137,14 @@ fn graph() -> Project {
         p.file(&format!("{DIR}/{path}"), text)
     })
 }
+
+/// How `base`, a shared library, is marked for `app` in
+/// compile_commands.json: imported on Windows, visible on Linux
+/// (`docs/en/specs/project-layout.md`, "Libraries").
+#[cfg(windows)]
+const SHARED_API: &str = "BASE_API=__declspec(dllimport)\"";
+#[cfg(not(windows))]
+const SHARED_API: &str = "BASE_API=__attribute__((visibility(\\\"default\\\")))\"";
 
 /// cuno with `args`, in the package `dir` of `p`, with `vars` set.
 fn cuno_in(p: &Project, dir: &str, args: &[&str], vars: &[(&str, &str)]) -> Run {
@@ -147,7 +184,7 @@ support::per_compiler! {
     /// leave the DLLs' directory or the user's own `PATH` off the tests';
     /// this test fails.
     dependencies_build_together = together,
-    [msvc = Msvc, clang = Clang, clang_cl = ClangCl, gcc = Gcc]
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, gcc = Gcc]
 }
 
 /// [`dependencies_build_together`] on one compiler, when it is here.
@@ -167,11 +204,7 @@ fn together(name: &str, compiler: Compiler) {
     assert_compiled_with(&p.path().join(DIR).join("app"), compiler, name);
     let commands =
         std::fs::read_to_string(p.path().join(DIR).join("app/compile_commands.json")).unwrap();
-    for define in [
-        "BASE_API=__declspec(dllimport)\"",
-        "GEO_API=\"",
-        "HDR_API=\"",
-    ] {
+    for define in [SHARED_API, "GEO_API=\"", "HDR_API=\""] {
         assert!(commands.contains(define), "{name}: {define} in {commands}");
     }
 
@@ -189,9 +222,10 @@ fn together(name: &str, compiler: Compiler) {
     assert_eq!(runs(&p, "capp", name), "10", "{name}");
     assert_eq!(runs(&p, "base/examples/demo", name), "5", "{name}");
 
-    // geo's tests find base.dll, and the PATH they were given.
+    // geo's tests find base's library, and the PATH they were given.
+    let separator = if cfg!(windows) { ';' } else { ':' };
     let path = format!(
-        "{};{}",
+        "{}{separator}{}",
         p.path().join("cuno-path-marker").display(),
         std::env::var("PATH").unwrap_or_default()
     );
@@ -219,9 +253,9 @@ fn together(name: &str, compiler: Compiler) {
 /// warning as soon as any package's line is out; this test fails.
 #[test]
 fn each_compiled_package_has_its_own_line() {
-    let Some((name, _)) = COMPILERS
-        .into_iter()
-        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|(_, c)| require(*c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
     };
@@ -312,7 +346,7 @@ fn each_compiled_package_has_its_own_line() {
 /// or name the root for a dependency's failed compile; this test fails.
 #[test]
 fn a_graph_s_problems_reach_the_user() {
-    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+    if require(COMPILER.1, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
     let p = Project::new()
@@ -328,8 +362,8 @@ fn a_graph_s_problems_reach_the_user() {
     };
     let missing = "`dependencies.dep` in Cuno.toml points at ";
     for args in [
-        &["build", "--compiler", "msvc"][..],
-        &["lint", "--compiler", "msvc"],
+        &["build", "--compiler", COMPILER.0][..],
+        &["lint", "--compiler", COMPILER.0],
     ] {
         let run = app(args);
         assert_eq!(run.code, Some(3), "{args:?}: {}", run.stderr);
@@ -351,7 +385,10 @@ fn a_graph_s_problems_reach_the_user() {
         .file("app/src/main.cpp", "int main() {}\n")
         .file(
             "dep/Cuno.toml",
-            "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nruntime = \"static\"\n\n[toolchain.version]\nmsvc = \">=999\"\n",
+            &format!(
+                "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nruntime = \"static\"\n\n[toolchain.version]\n{} = \">=999\"\n",
+                COMPILER.0
+            ),
         )
         .file("dep/src/dep.cpp", "int broken(\n");
     let app = |args: &[&str]| {
@@ -359,10 +396,12 @@ fn a_graph_s_problems_reach_the_user() {
         cmd.args(args).current_dir(p.path().join("app"));
         p.run_command(cmd)
     };
-    let refused = app(&["build", "--compiler", "msvc"]);
+    let refused = app(&["build", "--compiler", COMPILER.0]);
     assert_eq!(refused.code, Some(3), "{}", refused.stderr);
     assert!(
-        refused.stderr.contains("`dep` needs msvc >=999"),
+        refused
+            .stderr
+            .contains(&format!("`dep` needs {} >=999", COMPILER.0)),
         "{}",
         refused.stderr
     );
@@ -379,7 +418,7 @@ fn a_graph_s_problems_reach_the_user() {
         "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[lib]\n",
     )
     .unwrap();
-    let failed = app(&["build", "--compiler", "msvc"]);
+    let failed = app(&["build", "--compiler", COMPILER.0]);
     assert_eq!(failed.code, Some(1), "{}", failed.stderr);
     assert!(
         failed.stderr.contains("could not compile `dep`"),
@@ -394,7 +433,7 @@ fn a_graph_s_problems_reach_the_user() {
 /// package under `src/` that is not a dependency is still warned about
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
 ///
-/// Runs where MSVC and clang-format are, as the other tests here do; the
+/// Runs where [`COMPILER`] and clang-format are, as the other tests here do; the
 /// walk itself is guarded on every host by
 /// `sources::tests::a_nested_dependency_is_left_out_without_a_warning`.
 ///
@@ -404,7 +443,7 @@ fn a_graph_s_problems_reach_the_user() {
 /// assertion fails); this test fails.
 #[test]
 fn a_path_dependency_under_src_is_built_as_a_dependency() {
-    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+    if require(COMPILER.1, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
     let p = Project::new()
@@ -450,7 +489,7 @@ name = \"other\"
 version = \"1.0.0\"
 ",
         );
-    let build = p.cuno(&["build", "--compiler", "msvc"]);
+    let build = p.cuno(&["build", "--compiler", COMPILER.0]);
     assert_eq!(build.code, Some(0), "{}", build.stderr);
     assert!(
         !build.stderr.contains("src/vend is not built"),
@@ -485,6 +524,7 @@ version = \"1.0.0\"
 #[test]
 fn a_dependency_s_license_is_shown_and_warned_about() {
     let Some((compiler, _)) = [
+        #[cfg(windows)]
         ("msvc", Compiler::Msvc),
         ("clang", Compiler::Clang),
         ("gcc", Compiler::Gcc),

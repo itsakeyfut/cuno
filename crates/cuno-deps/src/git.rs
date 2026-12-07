@@ -215,7 +215,10 @@ impl<'a> Git<'a> {
                 "checkout".as_ref(),
                 "--quiet".as_ref(),
                 "--detach".as_ref(),
-                "--end-of-options".as_ref(),
+                // No `--end-of-options` here: git before 2.44 (Ubuntu 24.04
+                // has 2.43) refuses it after `checkout --detach`, and a
+                // `CommitId` is 40 hexadecimal digits, which git can never
+                // read as an option.
                 commit.as_str().as_ref(),
             ],
         )?;
@@ -264,16 +267,18 @@ mod tests {
         matches!((end, at), (Some(end), Some(at)) if end < at)
     }
 
-    /// Every value git is handed, a URL, a revision, a commit or a
-    /// directory, comes after the end of its options, so one a fetched
+    /// Every value git is handed, a URL, a revision or a directory, comes
+    /// after the end of its options, and the commit checked out is hex
+    /// digits that cannot start with `-`, so one a fetched
     /// package wrote is never read as an option such as `--upload-pack`
     /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`"). The
     /// values start with `-` to say so; `Cuno.toml`'s reader refuses such a
     /// value before it gets here, which is why this is checked here and not
     /// through it.
     ///
-    /// Mutation: remove any one `--` or `--end-of-options` in this file;
-    /// this test fails, naming the command.
+    /// Mutation: remove any one `--` or `--end-of-options` in this file, or
+    /// put `--end-of-options` back into the checkout (which git 2.43
+    /// refuses); this test fails, naming the command.
     #[test]
     fn every_value_comes_after_the_options() {
         let dir = tempfile::tempdir().unwrap();
@@ -309,7 +314,17 @@ mod tests {
         assert_eq!(commands.len(), expected.len(), "{commands:?}");
         for (args, (what, value)) in commands.iter().zip(expected) {
             assert!(args.iter().any(|a| a == what), "{what}: {args:?}");
-            assert!(after_the_options(args, value), "{what}: {args:?}");
+            if what == "checkout" {
+                // A commit, hex digits: never an option, and git 2.43
+                // takes no `--end-of-options` after `checkout --detach`.
+                assert!(
+                    !args.iter().any(|a| a == "--end-of-options" || a == "--"),
+                    "{what}: {args:?}"
+                );
+                assert_eq!(args.last().map(OsString::as_os_str), Some(value));
+            } else {
+                assert!(after_the_options(args, value), "{what}: {args:?}");
+            }
         }
     }
 }

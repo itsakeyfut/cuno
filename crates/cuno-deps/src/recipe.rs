@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use cuno_core::HostOs;
 use cuno_fetch::Sha256Digest;
 use cuno_manifest::LibKind;
 use serde::Deserialize;
@@ -35,7 +36,8 @@ pub struct Recipe {
     pub versions: Vec<RecipeVersion>,
 }
 
-/// Where a recipe's library is installed, and what of it is used.
+/// Where a recipe's library is installed, and what of it is used, on the
+/// host: its `[system]` with the host's `[system.<OS>]` laid over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct System {
     /// The environment variable naming the installation.
@@ -44,6 +46,26 @@ pub struct System {
     pub include: String,
     /// The library directory, relative to the installation.
     pub lib: String,
+    /// How the installed version is read.
+    pub version: VersionFrom,
+    /// The libraries a dependent links: the OS table's `links`, else the
+    /// recipe's.
+    pub links: Vec<String>,
+}
+
+/// How the version of an installed library is read: `[system] version`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VersionFrom {
+    /// `directory`: the first three numbers of the installation's name.
+    Directory,
+    /// `header`: the value of the macro `name` in `header`, a path in the
+    /// installation's header directory.
+    Header {
+        /// `version-header`.
+        header: String,
+        /// `version-macro`.
+        name: String,
+    },
 }
 
 /// One version of a recipe.
@@ -78,12 +100,29 @@ struct RawRecipe {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct RawSystem {
     env: String,
     include: String,
     lib: String,
     version: String,
+    version_header: Option<String>,
+    version_macro: Option<String>,
+    windows: Option<RawSystemOs>,
+    linux: Option<RawSystemOs>,
+}
+
+/// A `[system.<OS>]`: what it writes replaces `[system]`'s on that OS.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawSystemOs {
+    env: Option<String>,
+    include: Option<String>,
+    lib: Option<String>,
+    version: Option<String>,
+    version_header: Option<String>,
+    version_macro: Option<String>,
+    links: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -130,13 +169,14 @@ const BUNDLED: [(&str, &str); 2] = [
 ];
 
 /// The recipe for `name` in the index at `index`, the bundled one when
-/// `None`; `Ok(None)` when it has none, or why the recipe cannot be read.
-pub fn read(index: Option<&Path>, name: &str) -> Result<Option<Recipe>, String> {
+/// `None`, with its `[system]` as it is on `host`; `Ok(None)` when it has
+/// none, or why the recipe cannot be read.
+pub fn read(index: Option<&Path>, name: &str, host: HostOs) -> Result<Option<Recipe>, String> {
     let Some(index) = index else {
         let Some((_, text)) = BUNDLED.iter().find(|(n, _)| *n == name) else {
             return Ok(None);
         };
-        return parse(text)
+        return parse(text, host)
             .map(Some)
             .map_err(|why| format!("cuno's recipe for `{name}` {why}"));
     };
@@ -146,13 +186,14 @@ pub fn read(index: Option<&Path>, name: &str) -> Result<Option<Recipe>, String> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
     };
-    parse(&text)
+    parse(&text, host)
         .map(Some)
         .map_err(|why| format!("{} {why}", file.display()))
 }
 
-/// The recipe `text` holds, or what is wrong with it, said after its file.
-fn parse(text: &str) -> Result<Recipe, String> {
+/// The recipe `text` holds, with its `[system]` as it is on `host`, or
+/// what is wrong with it, said after its file.
+fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     let raw: RawRecipe =
         toml::from_str(text).map_err(|e| format!("is not a recipe: {}", e.message()))?;
     // Only what a recipe has needed so far: a library CMake builds.
@@ -220,37 +261,7 @@ fn parse(text: &str) -> Result<Recipe, String> {
     }
     let system = match raw.system {
         None => None,
-        Some(system) => {
-            // The one way of reading a version there is so far.
-            if system.version != "directory" {
-                return Err(format!(
-                    "has [system] version \"{}\", which is not one cuno reads (directory)",
-                    system.version
-                ));
-            }
-            if system.env.is_empty() {
-                return Err("has an empty [system] env".to_owned());
-            }
-            for (key, dir) in [("include", &system.include), ("lib", &system.lib)] {
-                let path = Path::new(dir);
-                let inside = !dir.is_empty()
-                    && path.is_relative()
-                    && !path.has_root()
-                    && path
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_)));
-                if !inside {
-                    return Err(format!(
-                        "has [system] {key} \"{dir}\", which is not a directory inside the installation"
-                    ));
-                }
-            }
-            Some(System {
-                env: system.env,
-                include: system.include,
-                lib: system.lib,
-            })
-        }
+        Some(system) => Some(system_on(system, &raw.links, host)?),
     };
     // Neither built nor found.
     if versions.is_empty() && system.is_none() {
@@ -266,6 +277,130 @@ fn parse(text: &str) -> Result<Recipe, String> {
         features: raw.features,
         versions,
     })
+}
+
+/// `system` as it is on `host`: its `[system.<OS>]` for the host laid over
+/// it, `links` being the recipe's unless that table gives its own
+/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)"). Every table is checked, not only the host's, so that the
+/// index's maintainer sees a mistake on any host.
+fn system_on(system: RawSystem, links: &[String], host: HostOs) -> Result<System, String> {
+    let base = RawSystemOs {
+        env: Some(system.env),
+        include: Some(system.include),
+        lib: Some(system.lib),
+        version: Some(system.version),
+        version_header: system.version_header,
+        version_macro: system.version_macro,
+        links: None,
+    };
+    let laid = |table: &Option<RawSystemOs>, name: &str| -> Result<Option<System>, String> {
+        let Some(table) = table else {
+            return Ok(None);
+        };
+        let over = |own: &Option<String>, under: &Option<String>| own.clone().or(under.clone());
+        let laid = RawSystemOs {
+            env: over(&table.env, &base.env),
+            include: over(&table.include, &base.include),
+            lib: over(&table.lib, &base.lib),
+            version: over(&table.version, &base.version),
+            version_header: over(&table.version_header, &base.version_header),
+            version_macro: over(&table.version_macro, &base.version_macro),
+            links: table.links.clone(),
+        };
+        checked(laid, name, links).map(Some)
+    };
+    let common = checked(base.clone(), "[system]", links)?;
+    let windows = laid(&system.windows, "[system.windows]")?;
+    let linux = laid(&system.linux, "[system.linux]")?;
+    let own = match host {
+        HostOs::Windows => windows,
+        HostOs::Linux => linux,
+        // No table names it: cuno is not released there.
+        HostOs::Other(_) => None,
+    };
+    Ok(own.unwrap_or(common))
+}
+
+/// `table`, every key of it given, as a [`System`], or what is wrong with
+/// it, the table named `name`.
+fn checked(table: RawSystemOs, name: &str, links: &[String]) -> Result<System, String> {
+    let given = |v: Option<String>| v.unwrap_or_default();
+    let (env, include, lib) = (given(table.env), given(table.include), given(table.lib));
+    if env.is_empty() {
+        return Err(format!("has an empty {name} env"));
+    }
+    // Relative, and never leaving the directory it is under.
+    let inside = |dir: &str| {
+        let path = Path::new(dir);
+        !dir.is_empty()
+            && path.is_relative()
+            && !path.has_root()
+            && path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+    };
+    for (key, dir) in [("include", &include), ("lib", &lib)] {
+        if !inside(dir) {
+            return Err(format!(
+                "has {name} {key} \"{dir}\", which is not a directory inside the installation"
+            ));
+        }
+    }
+    let version = match given(table.version).as_str() {
+        "directory" => VersionFrom::Directory,
+        "header" => {
+            let header = table
+                .version_header
+                .ok_or_else(|| format!("has {name} version \"header\" and no version-header"))?;
+            let macro_name = table
+                .version_macro
+                .ok_or_else(|| format!("has {name} version \"header\" and no version-macro"))?;
+            if !inside(&header) {
+                return Err(format!(
+                    "has {name} version-header \"{header}\", which is not a file inside the header directory"
+                ));
+            }
+            if !is_identifier(&macro_name) {
+                return Err(format!(
+                    "has {name} version-macro \"{macro_name}\", which is not a C identifier"
+                ));
+            }
+            VersionFrom::Header {
+                header,
+                name: macro_name,
+            }
+        }
+        other => {
+            return Err(format!(
+                "has {name} version \"{other}\", which is not one cuno reads (directory, header)"
+            ));
+        }
+    };
+    let links = match table.links {
+        Some(own) if own.is_empty() => {
+            return Err(format!("names no library in {name} links"));
+        }
+        Some(own) => own,
+        None => links.to_vec(),
+    };
+    Ok(System {
+        env,
+        include,
+        lib,
+        version,
+        links,
+    })
+}
+
+/// Whether `text` is a C identifier: a letter or `_`, then letters,
+/// digits and `_`.
+pub(crate) fn is_identifier(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 impl Recipe {
@@ -314,6 +449,12 @@ mod tests {
 
     const SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+    /// The recipe `text` holds, read on Windows: what does not turn on the
+    /// host.
+    fn parse(text: &str) -> Result<Recipe, String> {
+        super::parse(text, HostOs::Windows)
+    }
+
     fn recipe(versions: &[&str]) -> Recipe {
         let mut text = String::from(
             "name = \"mini\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"mini\"]\n\n[options]\nA = \"1\"\nB = \"1\"\n",
@@ -352,12 +493,14 @@ mod tests {
         for (name, text) in BUNDLED {
             let on_disk = std::fs::read_to_string(path_in(&dir, name)).unwrap();
             assert_eq!(text, on_disk, "{name}");
-            let recipe = read(None, name).unwrap().expect("found by its name");
-            assert_eq!(recipe.name, name);
-            assert!(
-                !recipe.versions.is_empty() || recipe.system.is_some(),
-                "{name} has no version and no [system]"
-            );
+            for host in [HostOs::Windows, HostOs::Linux] {
+                let recipe = read(None, name, host).unwrap().expect("found by its name");
+                assert_eq!(recipe.name, name);
+                assert!(
+                    !recipe.versions.is_empty() || recipe.system.is_some(),
+                    "{name} has no version and no [system]"
+                );
+            }
         }
     }
 
@@ -518,9 +661,6 @@ mod tests {
     ///
     /// Mutation: accept an empty `env`, an empty, absolute or `..`
     /// directory, or another way of reading the version; this test fails.
-    // Written for Windows (its paths, names or programs); runs on
-    // Linux once #614 rewrites it.
-    #[cfg(windows)]
     #[test]
     fn a_recipe_s_system_names_directories_inside_the_installation() {
         let recipe = |env: &str, include: &str, lib: &str, version: &str| {
@@ -536,6 +676,8 @@ mod tests {
                 env: "SDK".to_owned(),
                 include: "Include".to_owned(),
                 lib: "Lib/x64".to_owned(),
+                version: VersionFrom::Directory,
+                links: vec!["v".to_owned()],
             })
         );
         assert!(ok.versions.is_empty());
@@ -543,12 +685,12 @@ mod tests {
             recipe("", "Include", "Lib", "directory").unwrap_err(),
             "has an empty [system] env"
         );
-        for (include, lib) in [
-            ("", "Lib"),
-            ("Include", "C:/Lib"),
-            ("../Include", "Lib"),
-            ("Include", "/Lib"),
-        ] {
+        let mut outside = vec![("", "Lib"), ("../Include", "Lib"), ("Include", "/Lib")];
+        // A drive is a root on Windows alone.
+        if cfg!(windows) {
+            outside.push(("Include", "C:/Lib"));
+        }
+        for (include, lib) in outside {
             let why = recipe("SDK", include, lib, "directory").unwrap_err();
             assert!(
                 why.contains("which is not a directory inside the installation"),
@@ -556,9 +698,208 @@ mod tests {
             );
         }
         assert!(
-            recipe("SDK", "Include", "Lib", "header")
+            recipe("SDK", "Include", "Lib", "registry")
                 .unwrap_err()
-                .contains("not one cuno reads (directory)")
+                .contains("not one cuno reads (directory, header)")
+        );
+    }
+
+    const SYSTEM_BASE: &str = "name = \"v\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"v-1\"]\n\n\
+         [system]\nenv = \"SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n";
+
+    /// On Linux a recipe's `[system.linux]` replaces what it writes of
+    /// `[system]`, `links` included, and keeps the rest; on Windows it is
+    /// not read, and `[system.windows]` is; a host no table names takes
+    /// `[system]` (`docs/en/specs/dependencies.md`, "System libraries
+    /// (Vulkan SDK, etc.)").
+    ///
+    /// Mutation: ignore the OS table (take `[system]` on every host), or
+    /// take `[system.linux]` on Windows; this test fails.
+    #[test]
+    fn a_system_os_table_is_read_over_system_on_its_os() {
+        let text = format!(
+            "{SYSTEM_BASE}\n[system.linux]\ninclude = \"include\"\nlib = \"lib\"\nlinks = [\"v\"]\n\
+             version = \"header\"\nversion-header = \"v/v.h\"\nversion-macro = \"V_VERSION\"\n\n\
+             [system.windows]\nlib = \"Lib/x64\"\n"
+        );
+        let on = |host| super::parse(&text, host).unwrap().system.unwrap();
+        assert_eq!(
+            on(HostOs::Linux),
+            System {
+                env: "SDK".to_owned(),
+                include: "include".to_owned(),
+                lib: "lib".to_owned(),
+                version: VersionFrom::Header {
+                    header: "v/v.h".to_owned(),
+                    name: "V_VERSION".to_owned(),
+                },
+                links: vec!["v".to_owned()],
+            }
+        );
+        assert_eq!(
+            on(HostOs::Windows),
+            System {
+                env: "SDK".to_owned(),
+                include: "Include".to_owned(),
+                lib: "Lib/x64".to_owned(),
+                version: VersionFrom::Directory,
+                links: vec!["v-1".to_owned()],
+            }
+        );
+        assert_eq!(on(HostOs::Other("macos")).lib, "Lib");
+        // Without its own table, an OS takes [system].
+        let plain = super::parse(SYSTEM_BASE, HostOs::Linux)
+            .unwrap()
+            .system
+            .unwrap();
+        assert_eq!(
+            (plain.include.as_str(), plain.links),
+            ("Include", vec!["v-1".to_owned()])
+        );
+    }
+
+    /// `version = "header"` needs `version-header`, a path inside the
+    /// header directory, and `version-macro`, a C identifier; an OS table
+    /// is checked on every host, and may not empty `links`.
+    ///
+    /// Mutation: accept a `header` without `version-macro` or without
+    /// `version-header`, an absolute or `..` header, a macro that is not
+    /// an identifier, or check only the host's table; this test fails.
+    #[test]
+    fn a_header_version_names_its_header_and_macro() {
+        let with = |table: &str| super::parse(&format!("{SYSTEM_BASE}{table}"), HostOs::Windows);
+        let header = "[system.linux]\nversion = \"header\"\n";
+        assert!(
+            with(&format!(
+                "{header}version-header = \"v/v.h\"\nversion-macro = \"_V2\"\n"
+            ))
+            .is_ok()
+        );
+        for (table, says) in [
+            (
+                format!("{header}version-header = \"v/v.h\"\n"),
+                "has [system.linux] version \"header\" and no version-macro",
+            ),
+            (
+                format!("{header}version-macro = \"V\"\n"),
+                "has [system.linux] version \"header\" and no version-header",
+            ),
+            (
+                format!("{header}version-header = \"../v.h\"\nversion-macro = \"V\"\n"),
+                "has [system.linux] version-header \"../v.h\", which is not a file inside the header directory",
+            ),
+            (
+                format!("{header}version-header = \"/v.h\"\nversion-macro = \"V\"\n"),
+                "has [system.linux] version-header \"/v.h\", which is not a file inside the header directory",
+            ),
+            (
+                format!("{header}version-header = \"v.h\"\nversion-macro = \"1V\"\n"),
+                "has [system.linux] version-macro \"1V\", which is not a C identifier",
+            ),
+            (
+                format!("{header}version-header = \"v.h\"\nversion-macro = \"V-X\"\n"),
+                "has [system.linux] version-macro \"V-X\", which is not a C identifier",
+            ),
+            (
+                "[system.linux]\nlinks = []\n".to_owned(),
+                "names no library in [system.linux] links",
+            ),
+            ("[system.linux]\nflavor = 1\n".to_owned(), "is not a recipe"),
+        ] {
+            let why = with(&table).unwrap_err();
+            assert!(why.contains(says), "{table:?}: {why}");
+        }
+        // In [system] itself, the same.
+        let base = SYSTEM_BASE.replace("\"directory\"", "\"header\"\nversion-header = \"v.h\"");
+        assert_eq!(
+            super::parse(&base, HostOs::Linux).unwrap_err(),
+            "has [system] version \"header\" and no version-macro"
+        );
+    }
+
+    /// An OS table that overrides only `include` keeps `[system]`'s way of
+    /// reading the version, `version-header` and `version-macro` included.
+    ///
+    /// Mutation: lay `version-header` or `version-macro` over from the OS
+    /// table alone; this test fails.
+    #[test]
+    fn an_os_table_keeps_system_s_version_header_and_macro() {
+        let text = SYSTEM_BASE.replace(
+            "\"directory\"",
+            "\"header\"
+version-header = \"v/v.h\"
+version-macro = \"V_VERSION\"",
+        ) + "
+[system.linux]
+include = \"include\"
+";
+        let system = super::parse(&text, HostOs::Linux).unwrap().system.unwrap();
+        assert_eq!(
+            (system.include.as_str(), system.version),
+            (
+                "include",
+                VersionFrom::Header {
+                    header: "v/v.h".to_owned(),
+                    name: "V_VERSION".to_owned(),
+                }
+            )
+        );
+    }
+
+    /// A wrong `[system.windows]` is refused whichever host reads it, so
+    /// the index's maintainer sees it on Linux too.
+    ///
+    /// Mutation: check only the host's table; this test fails.
+    #[test]
+    fn a_wrong_windows_table_is_refused_on_every_host() {
+        let text = format!(
+            "{SYSTEM_BASE}
+[system.windows]
+lib = \"../Lib\"
+"
+        );
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Other("macos")] {
+            assert_eq!(
+                super::parse(&text, host).unwrap_err(),
+                "has [system.windows] lib \"../Lib\", which is not a directory inside the installation",
+                "{host:?}"
+            );
+        }
+    }
+
+    /// The bundled Vulkan recipe is the SDK's on Windows and the
+    /// distribution's on Linux: its loader's name on each, and on Linux
+    /// the version from `vulkan_core.h`'s `VK_HEADER_VERSION_COMPLETE`
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    ///
+    /// Mutation: drop or change a key of `index/vu/vulkan.toml`'s
+    /// `[system.linux]`, or of its `[system]`; this test fails.
+    #[test]
+    fn the_bundled_vulkan_is_found_on_each_host() {
+        let on = |host| read(None, "vulkan", host).unwrap().unwrap().system.unwrap();
+        assert_eq!(
+            on(HostOs::Linux),
+            System {
+                env: "VULKAN_SDK".to_owned(),
+                include: "include".to_owned(),
+                lib: "lib".to_owned(),
+                version: VersionFrom::Header {
+                    header: "vulkan/vulkan_core.h".to_owned(),
+                    name: "VK_HEADER_VERSION_COMPLETE".to_owned(),
+                },
+                links: vec!["vulkan".to_owned()],
+            }
+        );
+        assert_eq!(
+            on(HostOs::Windows),
+            System {
+                env: "VULKAN_SDK".to_owned(),
+                include: "Include".to_owned(),
+                lib: "Lib".to_owned(),
+                version: VersionFrom::Directory,
+                links: vec!["vulkan-1".to_owned()],
+            }
         );
     }
 }

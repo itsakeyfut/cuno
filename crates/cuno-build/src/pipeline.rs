@@ -942,12 +942,26 @@ fn plan_dependency(
     }
     let tool = &request.toolchain;
     let name = &dependency.manifest.package.name;
-    let mut sources = sources::classify(
-        dependency.root(),
-        &dependency.manifest,
-        request.target_dir,
-        request.host,
-    )?;
+    // An installed library (`system = true`) has no sources of cuno's: its
+    // root is where it is installed, `/usr` on Linux, whose `src/` is not
+    // its body (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
+    let installed = dependency.from_index && dependency.recipe.is_none();
+    let mut sources = if installed {
+        sources::Sources {
+            bins: Vec::new(),
+            body: Vec::new(),
+            integration_tests: Vec::new(),
+            test_helpers: Vec::new(),
+            warnings: Vec::new(),
+        }
+    } else {
+        sources::classify(
+            dependency.root(),
+            &dependency.manifest,
+            request.target_dir,
+            request.host,
+        )?
+    };
     let own = ran.own(dependency);
     if let Some((rules, _)) = &own {
         sources
@@ -1287,7 +1301,6 @@ fn plan_recipe(
         define("CMAKE_C_COMPILER", &compiler.c),
         define("CMAKE_CXX_COMPILER", &compiler.cxx),
         define("CMAKE_BUILD_TYPE", &"RelWithDebInfo"),
-        define("CMAKE_MSVC_RUNTIME_LIBRARY", &compiler.msvc_runtime),
         // Honoured whatever minimum version the library asks for.
         define("CMAKE_POLICY_DEFAULT_CMP0091", &"NEW"),
         define("CMAKE_INSTALL_PREFIX", &install),
@@ -1299,9 +1312,15 @@ fn plan_recipe(
         define("CMAKE_FIND_USE_PACKAGE_REGISTRY", &"OFF"),
         define("CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY", &"OFF"),
     ];
+    if let Some(runtime) = compiler.msvc_runtime {
+        args.push(define("CMAKE_MSVC_RUNTIME_LIBRARY", &runtime));
+    }
     if let Some(target) = compiler.target {
         args.push(define("CMAKE_C_COMPILER_TARGET", &target));
         args.push(define("CMAKE_CXX_COMPILER_TARGET", &target));
+    }
+    if compiler.position_independent {
+        args.push(define("CMAKE_POSITION_INDEPENDENT_CODE", &"ON"));
     }
     if !compiler.link_flags.is_empty() {
         for what in ["EXE", "SHARED", "MODULE"] {

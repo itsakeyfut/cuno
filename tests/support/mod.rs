@@ -18,6 +18,7 @@
 // does not call.
 #![allow(dead_code)]
 
+pub mod archive;
 pub mod compilers;
 pub mod pe;
 
@@ -160,6 +161,14 @@ pub fn hermetic(cmd: &mut Command, inherited: impl Iterator<Item = OsString>) {
             cmd.env_remove(name);
         }
     }
+}
+
+/// `path` as a `file://` URL: `file:///C:/x/y` on Windows, `file:///x/y`
+/// elsewhere.
+pub fn file_url(path: &Path) -> String {
+    let path = path.display().to_string().replace('\\', "/");
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    format!("file://{slash}{path}")
 }
 
 /// What a finished process returned and printed.
