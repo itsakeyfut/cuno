@@ -271,7 +271,7 @@ fn tools_in(home: &Path) -> Option<String> {
     std::fs::write(tools.join(format!("{CMAKE_DIR}.id")), CMAKE_SHA).unwrap();
     std::fs::create_dir_all(tools.join(NINJA_DIR)).unwrap();
     let ninja_exe = format!("ninja{}", std::env::consts::EXE_SUFFIX);
-    std::fs::copy(real_exe(&ninja), tools.join(NINJA_DIR).join(ninja_exe)).unwrap();
+    support::copy_executable(&real_exe(&ninja), &tools.join(NINJA_DIR).join(ninja_exe));
     std::fs::write(tools.join(format!("{NINJA_DIR}.id")), NINJA_SHA).unwrap();
     Some(path_without(home, [&cmake, &ninja]))
 }

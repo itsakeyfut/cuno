@@ -204,8 +204,9 @@ impl Run {
 }
 
 /// `bytes` placed at `path` as a program a test then runs, directly or
-/// through cuno. Every program a test writes is placed through this or
-/// [`copy_executable`] (#671).
+/// through cuno. Every program an integration test writes is placed
+/// through this or [`copy_executable`] (#671); a crate's unit tests, which
+/// cannot reach this module, do the same or retry on `ETXTBSY`.
 ///
 /// Off Windows a descriptor this process opens to write the file can be
 /// inherited by a program another test thread starts at that moment, and
