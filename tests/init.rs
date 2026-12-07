@@ -1,7 +1,6 @@
 //! `cuno init`: what it writes for each kind of directory, what it refuses,
 //! and the `.gitignore` it leaves. See docs/en/specs/commands.md, "`cuno
 //! init [path]`".
-#![cfg(windows)]
 
 mod support;
 
@@ -13,6 +12,22 @@ use support::{Project, Run};
 const GITIGNORE: &str = "# What cuno makes, which is not edited by hand: the build's output, its\n\
                          # local settings, and the files it writes for editors, fmt and lint.\n\
                          target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n";
+
+/// The compiler a test builds with when what it tests is no compiler's:
+/// the host's own, MSVC on Windows and GCC elsewhere.
+#[cfg(windows)]
+const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(not(windows))]
+const HOST: (&str, Compiler) = ("gcc", Compiler::Gcc);
+
+/// The static library `name` as the host's compilers name it.
+fn static_library(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.lib")
+    } else {
+        format!("lib{name}.a")
+    }
+}
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -59,7 +74,7 @@ fn init(p: &Project, args: &[&str]) -> Run {
 /// this test fails.
 #[test]
 fn c_sources_in_place_get_a_c_manifest_that_builds() {
-    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+    if require(HOST.1, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
     let p = Project::new()
@@ -73,7 +88,7 @@ fn c_sources_in_place_get_a_c_manifest_that_builds() {
     let manifest = read(&p.path().join("Cuno.toml"));
     assert!(manifest.contains("c-std = \"c17\"\n"), "{manifest}");
     assert_eq!(files(p.path()), ["Cuno.toml", "src/add.c", "src/main.c"]);
-    let run = p.cuno(&["run", "--compiler", "msvc"]);
+    let run = p.cuno(&["run", "--compiler", HOST.0]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
 }
 
@@ -112,21 +127,27 @@ fn the_language_comes_from_the_sources_unless_given() {
 }
 
 /// Programs in `src/bin/` alone are entry files too: the package is made
-/// and builds. A capitalised `Src/` is `src/` on Windows, as for the build.
+/// and builds. A capitalised `Src/` is `src/` on Windows, as for the build;
+/// elsewhere it is another directory, and only `src/bin/` is tried.
 ///
 /// Mutation: require `src/main.*`, or tell `src/` apart by its spelling;
 /// this test fails.
 #[test]
 fn programs_in_src_bin_or_a_capitalised_src_are_enough() {
-    if require(Compiler::Msvc, Language::Cxx, "x.cpp", "x.exe").is_none() {
+    if require(HOST.1, Language::Cxx, "x.cpp", "x.exe").is_none() {
         return;
     }
-    for entry in ["src/bin/tool.cpp", "Src/main.cpp"] {
+    let entries = [
+        "src/bin/tool.cpp",
+        #[cfg(windows)]
+        "Src/main.cpp",
+    ];
+    for entry in entries {
         let p = Project::new().file(entry, "int main() { return 0; }\n");
         let run = init(&p, &["--vcs", "none", "--name", "tools"]);
         assert_eq!(run.code, Some(0), "{entry}: {}", run.stderr);
         assert!(read(&p.path().join("Cuno.toml")).contains("cxx-std = \"c++20\"\n"));
-        let run = p.cuno(&["build", "--compiler", "msvc"]);
+        let run = p.cuno(&["build", "--compiler", HOST.0]);
         assert_eq!(run.code, Some(0), "{entry}: {}", run.stderr);
     }
 }
@@ -181,9 +202,17 @@ fn inside_src_init_sees_what_the_build_sees() {
     );
     assert_eq!(files(hidden.path()), ["src/.gen/helper.c"]);
 
-    // `Target/` is the output directory: what is in it is not the
-    // package's, so the directory has no sources and gets the sample.
-    let target = Project::new().file("Target/gen/old.cpp", "");
+    // `Target/` is the output directory where names compare without case
+    // (Windows), `target/` elsewhere: what is in it is not the package's,
+    // so the directory has no sources and gets the sample.
+    let target = Project::new().file(
+        if cfg!(windows) {
+            "Target/gen/old.cpp"
+        } else {
+            "target/gen/old.cpp"
+        },
+        "",
+    );
     let run = init(&target, &["--vcs", "none", "--name", "app"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(target.path().join("src/main.cpp").is_file());
@@ -201,18 +230,54 @@ fn inside_src_init_sees_what_the_build_sees() {
     // A link outside `src/` leads somewhere that is not the package's.
     let outside = Project::new().file("x.cpp", "");
     let linked = Project::new();
-    let made = std::process::Command::new("cmd")
-        .arg("/c")
-        .arg("mklink")
-        .arg("/J")
-        .arg(linked.path().join("lib"))
-        .arg(outside.path())
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(linked.path().join("lib"))
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(outside.path(), linked.path().join("lib")).unwrap();
     let run = init(&linked, &["--vcs", "none", "--name", "app"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(linked.path().join("src/main.cpp").is_file());
+}
+
+/// What makes `dir` unreadable to this account, and what undoes it: a
+/// denial by `icacls` on Windows, mode 000 elsewhere.
+fn closer(dir: &Path) -> (impl Fn() + '_, impl Fn() + '_) {
+    #[cfg(windows)]
+    {
+        let user = std::env::var("USERNAME").unwrap();
+        let icacls = move |args: &[String]| {
+            let out = std::process::Command::new("icacls")
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        let deny = format!("{user}:(RX)");
+        let icacls2 = icacls;
+        (
+            move || icacls(&["/deny".to_owned(), deny.clone()]),
+            move || icacls2(&["/remove:d".to_owned(), user.clone()]),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let set = move |mode: u32| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        (move || set(0o000), move || set(0o755))
+    }
 }
 
 /// As in the build, `src/` with its own `Cuno.toml`, or a directory in
@@ -240,26 +305,19 @@ fn src_that_the_build_would_refuse_stops_init() {
 
     let closed = Project::new().file("src/d/o.c", "");
     let dir = closed.path().join("src/d");
-    let user = std::env::var("USERNAME").unwrap();
-    let icacls = |args: &[&str]| {
-        let out = std::process::Command::new("icacls")
-            .arg(&dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    };
-    icacls(&["/deny", &format!("{user}:(RX)")]);
+    let (close, open) = closer(&dir);
+    close();
     // An account that may read past a denial (an administrator with the
-    // backup privilege, as CI runners are) cannot make it unreadable: this
-    // half then proves nothing, and says so rather than failing.
+    // backup privilege, as CI runners are, or root) cannot make it
+    // unreadable: this half then proves nothing, and says so rather than
+    // failing.
     if std::fs::read_dir(&dir).is_ok() {
-        icacls(&["/remove:d", &user]);
+        open();
         eprintln!("skipped: {} stays readable to this account", dir.display());
         return;
     }
     let run = init(&closed, &["--vcs", "none", "--name", "app"]);
-    icacls(&["/remove:d", &user]);
+    open();
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
         run.stderr.starts_with("error: cannot read src"),
@@ -501,7 +559,7 @@ fn an_existing_gitignore_gains_only_the_missing_lines() {
 /// fails.
 #[test]
 fn lib_makes_a_library_package_or_a_manifest_for_one() {
-    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+    if require(HOST.1, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
     // A repository already: the `.gitignore` is made without `git init`.
@@ -528,9 +586,15 @@ fn lib_makes_a_library_package_or_a_manifest_for_one() {
         manifest.ends_with("\n[lib]\nkind = \"static\"\n"),
         "{manifest}"
     );
-    let build = sources.cuno(&["-q", "build", "--compiler", "msvc"]);
+    let build = sources.cuno(&["-q", "build", "--compiler", HOST.0]);
     assert_eq!(build.code, Some(0), "{}", build.stderr);
-    assert!(sources.path().join("target/debug/lib/calc.lib").is_file());
+    assert!(
+        sources
+            .path()
+            .join("target/debug/lib")
+            .join(static_library("calc"))
+            .is_file()
+    );
 
     let both = Project::new()
         .file("src/add.c", "int add(int a, int b) { return a + b; }\n")
@@ -540,9 +604,14 @@ fn lib_makes_a_library_package_or_a_manifest_for_one() {
         );
     let run = init(&both, &["--lib", "--vcs", "none", "--name", "calc"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let run = both.cuno(&["-q", "run", "--compiler", "msvc"]);
+    let run = both.cuno(&["-q", "run", "--compiler", HOST.0]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert!(both.path().join("target/debug/lib/calc.lib").is_file());
+    assert!(
+        both.path()
+            .join("target/debug/lib")
+            .join(static_library("calc"))
+            .is_file()
+    );
 
     let outside = Project::new().file("lib/a.c", "int a(void) { return 0; }\n");
     let run = init(&outside, &["--lib", "--vcs", "none", "--name", "calc"]);
