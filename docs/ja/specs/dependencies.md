@@ -726,7 +726,11 @@ help: write <名前> = { version = "<条件>", system = true }
 
 レシピは、OS ごとに見つけ方を変えられる。`[system.linux]` のように OS の名前（`windows` / `linux`）の表を書けば、その OS ではそれを使う。OS の表がなければ `[system]` を使う。
 
-`links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。版の読み方（`version`）も OS の表に書け、Vulkan は Linux では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む。
+`links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。このとき、ライブラリは `lib` に加えて、ディストリビューションが使う `lib/x86_64-linux-gnu`（Debian・Ubuntu）と `lib64`（Fedora など）からも探し、見つけたものをビルドの記録が比べる。
+
+- 理由: ライブラリがどこにあってもリンクはできるが、記録が比べなければ、入れ替えても前のビルドを使い、成功と報告する。
+
+版の読み方（`version`）も OS の表に書け、Vulkan は Linux では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む。
 
 `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
 

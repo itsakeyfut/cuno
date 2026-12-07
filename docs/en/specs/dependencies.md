@@ -726,7 +726,11 @@ help: write <name> = { version = "<condition>", system = true }
 
 A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used.
 
-`links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. How the version is read (`version`) can also be written in the OS's table; on Linux, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h`.
+`links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. In that case libraries are looked for not only in `lib` but also in `lib/x86_64-linux-gnu` (Debian, Ubuntu) and `lib64` (Fedora and others), which distributions use, and the build records compare the ones found.
+
+- Reason: a library links wherever it is, but if the records did not compare it, replacing it would reuse the previous build and report success.
+
+How the version is read (`version`) can also be written in the OS's table; on Linux, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h`.
 
 `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
 
