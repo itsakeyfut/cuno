@@ -725,6 +725,8 @@ clang-tidy    22.1.8       C:\Program Files\LLVM\bin\clang-tidy.exe
 
 設定ファイルを読めないとき、`[toolchain]` が表でないときは、エラー（終了コード 3）で、何も書かない。
 
+書き換える設定ファイルが読み取り専用なら、`cuno add` の `Cuno.toml` と同じく、何も書かずにエラー（終了コード 3）。書き換えるときは、元のファイルの権限を引き継ぐ。
+
 書いたら、状態行 `Updated` で、書いたキーとファイルを示す（標準エラー）。
 
 ```text
@@ -961,6 +963,15 @@ error: the path is `<パス>`, which depends on the current drive
 すでに同じ名前の依存があれば、その書き方（インラインテーブル、`[dependencies.<名前>]` の表など）のまま、取得元のキー（`git`・`tag`・`rev`・`branch`・`url`・`path`）だけを置き換え、ほかのキー（`version` など）は残す。`version` は `--version` を付けたときだけ置き換える。
 
 ただし名前で足すとき（`cuno add <名前>`）は、その版や条件を決めるのが目的なので `version` も置き換え、文字列で書かれた項目（`<名前> = "1.0"`）は、その値だけを置き換えてコメントや空白を残す。
+
+`Cuno.toml` が読み取り専用なら、何も書かずにエラー（終了コード 3）。どの OS でも同じ。書き換えるときは、元のファイルの権限を引き継ぐ。
+
+```text
+error: cannot write <ファイル>: it is read-only
+help: make it writable to let cuno change it
+```
+
+- 理由: 読み取り専用は、利用者が変えさせないために付けたもの。新しいファイルを書いて名前を変える置き換えは、Linux では読み取り専用でも通ってしまい、属性も消える。
 
 同じ名前の依存があれば次の行を表示する。
 
