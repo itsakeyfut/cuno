@@ -154,6 +154,9 @@ fn no_curl_is_named_with_how_to_install_it() {
     let expected = if cfg!(windows) {
         "error: cannot run curl: no curl.exe in System32 or on PATH\n\
          help: curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL\n"
+    } else if cfg!(target_os = "macos") {
+        "error: cannot run curl: no curl on PATH\n\
+         help: curl is part of macOS; put it on PATH (/usr/bin/curl)\n"
     } else {
         "error: cannot run curl: no curl on PATH\n\
          help: install curl with your distribution's packages\n"
