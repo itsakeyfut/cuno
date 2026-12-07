@@ -123,12 +123,7 @@ fn native(path: &str) -> String {
 /// The tool written to `path`, which may be run: on every host it keeps
 /// the name the rules give it, `.exe` included.
 fn put_tool(path: &Path) {
-    std::fs::write(path, tool()).unwrap();
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    support::put_executable(path, tool());
 }
 
 /// A C++ package with `rules` after its `[package]`, `tools/tool.exe`, and

@@ -1694,11 +1694,24 @@ mod tests {
         }
     }
 
-    /// `path` written with `content` and made runnable.
+    /// `path` written with `content` and made runnable, through `cp`, so
+    /// that no descriptor of this process writes it: one inherited by a
+    /// program another test thread starts would make running it fail with
+    /// `ETXTBSY` (`put_executable` in `tests/support`, #671).
     #[cfg(unix)]
     fn script(path: &Path, content: &str) {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::write(path, content).unwrap();
+        let mut staged = path.as_os_str().to_owned();
+        staged.push(".staged");
+        let staged = std::path::PathBuf::from(staged);
+        std::fs::write(&staged, content).unwrap();
+        let copied = std::process::Command::new("cp")
+            .arg(&staged)
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(copied.success());
+        std::fs::remove_file(&staged).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 

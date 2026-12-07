@@ -203,6 +203,44 @@ impl Run {
     }
 }
 
+/// `bytes` placed at `path` as a program a test then runs, directly or
+/// through cuno. Every program a test writes is placed through this or
+/// [`copy_executable`] (#671).
+///
+/// Off Windows a descriptor this process opens to write the file can be
+/// inherited by a program another test thread starts at that moment, and
+/// until that program has replaced itself (`exec`), running the file fails
+/// with `ETXTBSY` ("Text file busy"). So the bytes go to a file beside it,
+/// and `cp` makes the program: the only descriptor that writes it is
+/// `cp`'s own. Windows has no such race.
+pub fn put_executable(path: &Path, bytes: &[u8]) {
+    if cfg!(windows) {
+        std::fs::write(path, bytes).unwrap();
+        return;
+    }
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".staged");
+    let staged = PathBuf::from(staged);
+    std::fs::write(&staged, bytes).unwrap();
+    copy_executable(&staged, path);
+    std::fs::remove_file(&staged).unwrap();
+}
+
+/// The program at `from` copied to `to`, to be run: by `cp` off Windows,
+/// for the reason [`put_executable`] gives.
+pub fn copy_executable(from: &Path, to: &Path) {
+    #[cfg(windows)]
+    std::fs::copy(from, to).unwrap();
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let copied = Command::new("cp").arg(from).arg(to).status().unwrap();
+        assert!(copied.success(), "cp {} {}", from.display(), to.display());
+        // By path, not by a descriptor of this process.
+        std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 /// Asserts that the last build in the project at `root` compiled with
 /// `compiler`: the program `compile_commands.json` names. A test written
 /// once and called for each compiler (see [`per_compiler`]) could otherwise
