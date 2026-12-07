@@ -190,7 +190,8 @@ impl CompilerKind {
     /// languages: on Windows the objects name the MSVC standard library
     /// themselves.
     pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
-        // Clang's `clang` adds no C++ standard library outside the MSVC ABI.
+        // Clang's `clang` adds no C++ standard library outside the MSVC ABI,
+        // the only ABI cuno's Clang builds COFF for.
         let adds_no_cxx_library = match target.format() {
             BinaryFormat::Coff => false,
             BinaryFormat::Elf => true,

@@ -18,12 +18,16 @@ pub enum TargetOs {
     Linux,
 }
 
-/// The kind of file a target's linker writes: how a library is named in
-/// it, how an executable finds its shared libraries when it runs, and which
-/// runtime and linker go with it. The decisions about a link follow from
-/// it rather than from the system's name, so a system that writes another
-/// kind (Mach-O on macOS) has to answer each, and one that writes a kind
-/// already here (ELF on Android) answers none again.
+/// The kind of file a target's linker writes. The decisions about a link
+/// that differ between today's targets (soname and `$ORIGIN` or subsystem
+/// and import library, position-independent code, the linker and its LTO
+/// level, the C++ driver, the runtime flags) are a `match` on it rather
+/// than on the system's name, so a system that writes another kind
+/// (Mach-O on macOS) is a compile error at each. Some of them follow today
+/// from the format only because each format has one ABI here: the C++
+/// driver, lld and the runtime flags are the ABI's and standard library's,
+/// and a target that shares a format but not those (Android's libc++, a
+/// MinGW Clang) needs a fact of its own for them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinaryFormat {
     /// PE/COFF, Windows's, with the MSVC ABI or MinGW's.
