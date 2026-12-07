@@ -773,8 +773,13 @@ pub(crate) fn with_dependencies(
 /// `cuno new`'s settings: the user's `[term]` alone, applied to `shell`,
 /// since the project around the new package is not its own
 /// (`docs/en/specs/commands.md`, "Available for all commands").
-fn resolve_user_settings(env: &Env, cwd: &Path, shell: &mut Shell) -> Result<(), ConfigError> {
-    let loaded = cuno_manifest::resolve_user(env, cwd)?;
+fn resolve_user_settings(
+    env: &Env,
+    host: HostOs,
+    cwd: &Path,
+    shell: &mut Shell,
+) -> Result<(), ConfigError> {
+    let loaded = cuno_manifest::resolve_user(env, host, cwd)?;
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
         shell.warning_lines(&warning.message, warning.detail());
@@ -851,6 +856,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &cli,
                 },
@@ -875,7 +881,7 @@ fn dispatch(
             lib,
         }) => {
             let cwd = given.cwd()?;
-            resolve_user_settings(env, &cwd, shell).map_err(build::boxed)?;
+            resolve_user_settings(env, given.host, &cwd, shell).map_err(build::boxed)?;
             // `--std` is read here, not by clap, so a refusal carries cuno's
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::NewArgs {
@@ -903,7 +909,7 @@ fn dispatch(
             lib,
         }) => {
             let cwd = given.cwd()?;
-            resolve_user_settings(env, &cwd, shell).map_err(build::boxed)?;
+            resolve_user_settings(env, given.host, &cwd, shell).map_err(build::boxed)?;
             // `--std` is read here, not by clap, so a refusal carries cuno's
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::InitArgs {
@@ -928,6 +934,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
@@ -957,6 +964,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &cli,
                 },
@@ -997,6 +1005,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &cli,
                 },
@@ -1047,6 +1056,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
@@ -1129,6 +1139,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
@@ -1153,6 +1164,7 @@ fn dispatch(
                 Inputs {
                     cwd: &cwd,
                     env,
+                    host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
@@ -1160,9 +1172,11 @@ fn dispatch(
             )
             .map_err(build::boxed)?;
             return match command {
-                SelfCommand::Update => self_cmd::update(given.exe, env, given.temp, shell),
+                SelfCommand::Update => {
+                    self_cmd::update(given.exe, env, given.host, given.temp, shell)
+                }
                 SelfCommand::Uninstall { yes } => {
-                    self_cmd::uninstall(given.exe, env, yes, input, shell)
+                    self_cmd::uninstall(given.exe, env, given.host, yes, input, shell)
                 }
             };
         }
@@ -1187,6 +1201,7 @@ fn dispatch(
         Inputs {
             cwd: &cwd,
             env,
+            host: given.host,
             cores: given.cores,
             cli: &cli,
         },
@@ -1677,5 +1692,123 @@ mod tests {
             assert_eq!(got, code, "{args:?}: {}", stderr.text());
             assert_eq!(!home.exists(), gone, "{args:?}");
         }
+    }
+
+    /// `path` written with `content` and made runnable.
+    #[cfg(unix)]
+    fn script(path: &Path, content: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, content).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// `cuno self update` on Linux, through the whole command line: the
+    /// host reaches the update, which downloads the Linux tar.gz (never the
+    /// zip) with the `curl` on `PATH` and unpacks it with the `tar` on
+    /// `PATH`. Both are scripts that note each run; the curl serves a
+    /// release newer than any cuno, and only the Linux archive's names.
+    ///
+    /// Mutation: pass any other host than the one given to the update at
+    /// dispatch (here or in `self_cmd::update`), or take Windows' `tar`;
+    /// this test fails.
+    // The stand-ins for curl and tar are shell scripts.
+    #[cfg(unix)]
+    #[test]
+    fn self_update_on_linux_takes_the_tarball_and_the_tar_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("tools");
+        let home = dir.path().join("user").join(".cuno");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        let exe = home.join("bin").join("cuno");
+        std::fs::write(&exe, b"old").unwrap();
+        let real_tar = ["/usr/bin/tar", "/bin/tar"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|tar| tar.is_file())
+            .expect("a tar in /usr/bin or /bin");
+        // The release: a tar.gz holding `cuno`, and its SHA-256.
+        let stage = dir.path().join("stage");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::write(stage.join("cuno"), b"new").unwrap();
+        let archive = dir.path().join("release.tar.gz");
+        let packed = std::process::Command::new(&real_tar)
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&stage)
+            .arg("cuno")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+        let digest = cuno_fetch::sha256(&archive).unwrap();
+        let sum = dir.path().join("release.sha256");
+        std::fs::write(&sum, format!("{digest}  x\n")).unwrap();
+        let log = dir.path().join("log");
+        let tarball = "cuno-99.0.0-x86_64-unknown-linux-musl.tar.gz";
+        script(
+            &tools.join("curl"),
+            &format!(
+                r#"#!/bin/sh
+for a; do url=$a; done
+out=; prev=
+for a; do [ "$prev" = -o ] && out=$a; prev=$a; done
+echo "curl $url" >> '{log}'
+case "$url" in
+  */releases/latest) printf 'HTTP/1.1 302 Found\r\nLocation: https://github.com/itsakeyfut/cuno/releases/tag/v99.0.0\r\n\r\n' ;;
+  */v99.0.0/{tarball}) cp '{archive}' "$out" ;;
+  */v99.0.0/{tarball}.sha256) cp '{sum}' "$out" ;;
+  *) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
+esac
+"#,
+                log = log.display(),
+                archive = archive.display(),
+                sum = sum.display(),
+            ),
+        );
+        script(
+            &tools.join("tar"),
+            &format!(
+                "#!/bin/sh\necho tar >> '{}'\nexec '{}' \"$@\"\n",
+                log.display(),
+                real_tar.display()
+            ),
+        );
+        let path =
+            std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+                .unwrap();
+        let env = Env::from_pairs(
+            [
+                ("CUNO_HOME".into(), home.clone().into_os_string()),
+                ("HOME".into(), dir.path().join("user").into_os_string()),
+                ("PATH".into(), path),
+            ],
+            NameCase::Sensitive,
+        );
+        let stderr = Captured::default();
+        let got = run(Process {
+            args: ["cuno", "self", "update"].map(OsString::from).to_vec(),
+            env,
+            cwd: Ok(dir.path().to_owned()),
+            host: HostOs::Linux,
+            temp: dir.path().to_owned(),
+            exe: Ok(exe.clone()),
+            cores: NonZeroU32::new(2).unwrap(),
+            stdout: Box::new(Captured::default()),
+            stdout_is_terminal: false,
+            stderr: Box::new(stderr.clone()),
+            stderr_is_terminal: false,
+            stdin: Box::new(std::io::empty()),
+            stdin_is_terminal: false,
+        });
+        assert_eq!(got, 0, "{}", stderr.text());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        let base = "https://github.com/itsakeyfut/cuno/releases";
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            format!(
+                "curl {base}/latest\ncurl {base}/download/v99.0.0/{tarball}\ncurl {base}/download/v99.0.0/{tarball}.sha256\ntar\n"
+            )
+        );
     }
 }

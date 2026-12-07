@@ -41,6 +41,10 @@ The cuno home directory is `~/.cuno` on all OSes (`%USERPROFILE%\.cuno` on Windo
 
 - Reason: a single location is easy to explain and easy to delete. Same shape as cargo / rustup. OS-specific locations (`%LOCALAPPDATA%` on Windows, XDG on Linux) follow platform conventions, but are not adopted because the location changes per OS and becomes scattered.
 
+On Linux, `~` is the environment variable `HOME`; `USERPROFILE` is not read.
+
+- Reason: when Windows' `USERPROFILE` is carried over into Linux, as under WSL, the place `install.sh` installed to and the place cuno removes would differ.
+
 It can be changed with the `CUNO_HOME` environment variable (same as cargo's `CARGO_HOME`). It must be an absolute path; a relative path, or on Windows a path that depends on the current drive (`/x`, `C:x`), is an error (exit code 3).
 
 - Reason: with a relative path, the cuno home (and the user-level config) would change with the directory cuno is run from.
@@ -102,7 +106,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 
 The steps are those of `install.ps1` (the cuno home is `CUNO_HOME` or `~/.cuno`; learn the latest version; check the tar.gz against its `.sha256`; put `cuno` at `<cuno home>/bin/cuno`). Only the way it adds to `PATH` differs.
 
-- It writes `<cuno home>/env`, a `sh` script that adds `<cuno home>/bin` to `PATH` if it is not there.
+- It writes `<cuno home>/env`, a `sh` script that adds `<cuno home>/bin` at the front of `PATH` if it is not there.
+  - Reason: so that the installed `cuno` is the one used even when another `cuno`, such as one from a distribution package, comes earlier on `PATH`. Appended at the end, a `cuno` other than the installed version would run without a word.
 - To each of `~/.profile`, `~/.bashrc` and `~/.zshenv` that exists, it adds one line that reads that script (`. "<cuno home>/env"`), unless the line is already there. `cuno self uninstall` removes this line.
 
 Reason: as with rewriting `PATH` on Windows, cuno works in a new terminal right after installing. Only one line is added, and the installer prints what it did.

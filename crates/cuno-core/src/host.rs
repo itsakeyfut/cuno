@@ -1,10 +1,11 @@
 //! The operating system cuno runs on, received as a value so that every
 //! platform's branch is tested on any machine (`docs/en/specs/architecture.md`,
-//! "Dependencies between crates").
+//! "Dependencies between crates"). One type for every crate: a match on it
+//! that does not say what a new host does fails to compile.
 
-use cuno_core::NameCase;
+use crate::NameCase;
 
-/// The host operating system, as far as finding tools cares.
+/// The host operating system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostOs {
     /// Windows: executables end in `.exe`, and LLVM and Visual Studio have

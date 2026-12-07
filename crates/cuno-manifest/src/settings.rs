@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-use cuno_core::{ColorChoice, CunoError, Env, NameCase, cuno_home, paths};
+use cuno_core::{ColorChoice, CunoError, Env, HostOs, NameCase, cuno_home, paths};
 use cuno_toolchain::flags::{BuildSettings, ProfileSettings};
 use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
@@ -27,6 +27,8 @@ pub struct Inputs<'a> {
     pub cwd: &'a Path,
     /// The environment snapshot.
     pub env: &'a Env,
+    /// The system cuno runs on, which decides where the cuno home is.
+    pub host: HostOs,
     /// The command-line options that are settings.
     pub cli: &'a CliSettings,
     /// How many processors the machine has, which the binary reads: the
@@ -267,8 +269,8 @@ pub struct Term {
 }
 
 /// The cuno home, its error as a configuration error.
-fn home_dir(env: &Env) -> Result<PathBuf, ConfigError> {
-    cuno_home(env).map_err(|e| ConfigError {
+fn home_dir(env: &Env, host: HostOs) -> Result<PathBuf, ConfigError> {
+    cuno_home(env, host).map_err(|e| ConfigError {
         message: e.to_string(),
         location: None,
         help: e.help(),
@@ -281,8 +283,8 @@ fn home_dir(env: &Env) -> Result<PathBuf, ConfigError> {
 /// not the new package's (`docs/en/specs/commands.md`, "Available for all
 /// commands"). A file that cannot be read is an error, as for every
 /// command; `cwd` only shapes how its path is shown.
-pub fn resolve_user(env: &Env, cwd: &Path) -> Result<Loaded<Term>, ConfigError> {
-    let home = home_dir(env)?;
+pub fn resolve_user(env: &Env, host: HostOs, cwd: &Path) -> Result<Loaded<Term>, ConfigError> {
+    let home = home_dir(env, host)?;
     let file = home.join("config.toml");
     let user = load_config(&file, &shown_path(&file, cwd), &home, Layer::User)?;
     Ok(Loaded {
@@ -301,11 +303,12 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let Inputs {
         cwd,
         env,
+        host,
         cli,
         cores,
     } = inputs;
     let case = env.case();
-    let home = home_dir(env)?;
+    let home = home_dir(env, host)?;
     let mut warnings: Vec<ConfigWarning> = Vec::new();
 
     let project = match find_project(cwd, case)? {
@@ -918,6 +921,7 @@ mod tests {
             resolve(Inputs {
                 cwd,
                 env,
+                host: HostOs::current(),
                 cli,
                 cores: CORES,
             })
@@ -1153,6 +1157,7 @@ mod tests {
         let err = resolve(Inputs {
             cwd: &f.root,
             env: &env,
+            host: HostOs::current(),
             cli: &CliSettings::default(),
             cores: CORES,
         })
@@ -1311,6 +1316,7 @@ mod tests {
         resolve(Inputs {
             cwd,
             env,
+            host: HostOs::current(),
             cli,
             cores: CORES,
         })

@@ -10,13 +10,13 @@ A Rust workspace, with crates split by role.
 |---|---|---|
 | `cuno` | The main body of the single binary. Collects input from the process, calls `cuno-cli`, and exits with the exit code it returns (`src/main.rs` only) | MVP |
 | `cuno-cli` | The CLI. Interprets command-line arguments, resolves settings, dispatches to each command, displays errors and decides the exit code. A module per command combines the crates ([What goes in `src/` and `cuno-cli`](#what-goes-in-src-and-cuno-cli)) | MVP |
-| `cuno-core` | Only the seven things several crates share: classifying errors and exit codes, output (cargo-style display, color, verbosity), resolving the cuno home, the list of environment variables, path identity, starting a built program, and the scratch directory | MVP |
+| `cuno-core` | Only the eight things several crates share: classifying errors and exit codes, output (cargo-style display, color, verbosity), resolving the cuno home, the list of environment variables, path identity, starting a built program, the scratch directory, and the host OS | MVP |
 | `cuno-manifest` | Loading and validating `Cuno.toml` / `config.toml` ([manifest.md](manifest.md)) | MVP |
 | `cuno-toolchain` | Compiler abstraction (interface), detection, per-compiler implementations, flag translation ([toolchain.md](toolchain.md)) | MVP |
 | `cuno-build` | Building and executing the build graph, change detection, outputting compile_commands.json ([build.md](build.md)) | MVP |
 | `cuno-test` | Test discovery, execution, and result output ([testing.md](testing.md)) | MVP |
 | `cuno-tools` | fmt / lint (invoking clang-format / clang-tidy) ([dev-tools.md](dev-tools.md)) | MVP |
-| `cuno-fetch` | Fetching from the network and computing the SHA-256: downloading with `curl` (with limits for stalls), computing the SHA-256, and where the `tar` that extracts what is fetched is (Windows' `tar.exe`) ([distribution.md](distribution.md#downloads)) | M6 |
+| `cuno-fetch` | Fetching from the network and computing the SHA-256: downloading with `curl` (with limits for stalls), computing the SHA-256, and where the `tar` that extracts what is fetched is (Windows' `tar.exe`, or the `tar` on `PATH` on Linux) ([distribution.md](distribution.md#downloads)) | M6 |
 | `cuno-self` | Updating and uninstalling cuno itself: telling how it was installed, the release's version and names, replacing the executable. Downloading and computing the SHA-256 use `cuno-fetch` ([distribution.md](distribution.md#self-update)) | M5 |
 | `cuno-script` | Embedding Lua build scripts | Later |
 | `cuno-deps` | Dependency resolution, fetching, and the lock file ([dependencies.md](dependencies.md)) | Dependency management stage 1 |
@@ -34,7 +34,7 @@ Within `cuno-build`, "building the build graph" and "executing the graph" are se
 
 ### What goes in `cuno-core`
 
-Only the following seven. To add anything else, change this specification first.
+Only the following eight. To add anything else, change this specification first.
 
 | Item | Contents |
 |---|---|
@@ -44,6 +44,7 @@ Only the following seven. To add anything else, change this specification first.
 | List of environment variables | The type through which the environment variables the cuno binary collected are passed to libraries as a value. On Windows, names are looked up without distinguishing upper and lower case. Reason: compiler detection, cuno home resolution and reading the configuration all need environment variables, and libraries receive them as values ([Dependencies between crates](#dependencies-between-crates)). It keeps the case-insensitive lookup on Windows from being written again in each crate |
 | Path identity | The one way of judging whether two paths are the same place, or whether one is inside the other ([project-layout.md](project-layout.md#source-collection-and-linking)). Classifying sources, checking the output directory, and matching Visual Studio locations use it. Reason: the same question had several answers that compared spellings in different ways, and each new place that used it had the same kind of mistake fixed separately |
 | Starting a built program | How cuno decides, when it starts an executable it built, the environment variables (only those cuno received; the compiler environment is not passed on), the working directory (the project root), the path it displays (relative to the current directory) and the names of exit codes (crashes and the like) ([commands.md](commands.md#cuno-run), [testing.md](testing.md#execution)). `cuno run` and test execution use it. How standard input and output are handled (`cuno run` leaves them connected, tests capture them) is decided by the caller. Reason: it was written in two places, and the display of one was later brought back in line with the other |
+| Host OS | The type representing the OS cuno runs on (Windows, Linux, or another). The cuno binary decides it and passes it to libraries as a value. Where the `curl` and `tar` used for downloads are, how the cuno home is decided, and the steps of self-update and uninstall differ by OS. Reason: three crates represented the OS with separate types, and their handling of an OS not yet decided on (macOS) disagreed. With one type, adding an OS makes every place that has not decided how to handle it a compile error |
 | Scratch directory | How to create a directory used by a single run only and shared with nothing else, and remove it when done (its name, and the error when it cannot be created, are below the table). The build, `cuno fmt`, `cuno lint`, `cuno doctor` and test execution use it. Reason: it was written in four places, the same bug (reusing a name) was fixed twice separately, and the error and `help:` when `TEMP` was unusable also differed from command to command |
 
 - Reason: library crates cannot depend on the cuno binary. Without a shared place, either each crate decides exit codes and display on its own, or `cuno-cli` must know every crate's errors and map them to exit codes. In the latter case, an error whose mapping was forgotten silently becomes exit code 1.
@@ -126,7 +127,7 @@ The "(later)" rows are provisional, to be revisited when the milestone that crea
   - Reason: with two walks, the handling of the output directory and of other spellings of the same name would diverge (the same kind of mistake has been fixed several times in classifying sources). The command module (`cuno-cli`) holds no rules, so the walk is placed where classifying sources is.
 - `cuno-build` does not depend on `cuno-deps` / `cuno-script`. Resolved dependencies and script results are passed by `cuno-cli` as data.
 - Downloading and computing the SHA-256 live in one place, `cuno-fetch` (the caller compares the computed value with the one it expects), which returns a failure as a `cuno-fetch` error carrying the URL and curl's explanation, used by cuno's self-update (`cuno-self`) and by fetching dependencies (`cuno-deps`).
-  - Reason: with the limits for stalls and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only seven things several crates use in common", so the network and `sha2` do not go into it.
+  - Reason: with the limits for stalls and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only eight things several crates use in common", so the network and `sha2` do not go into it.
 - **Library crates do not read the process's environment variables, command-line arguments, current directory, the location of the temporary directory or the number of CPU cores directly.** The cuno binary (`main.rs`) collects them and passes them as values (for example, passing the list of environment variables to cuno home resolution and to compiler detection).
   - Likewise, the OS cuno runs on (the host) is received as a value rather than decided directly with `cfg!` and the like. The OS being built for (the target) is distinguished from the host, as in [manifest.md](manifest.md). In the MVP, the binary passes target = host.
   - Reason: so that tests can construct any environment, and the behavior of a library does not depend on the environment of whatever process it happens to run in. Making the host a value lets branches for other OSes be tested on Windows CI as well.
@@ -139,9 +140,9 @@ A rule used by several commands is held in one place, by the crate below. Each c
 |---|---|
 | Interpreting command-line arguments, resolving settings, dispatching to each command, displaying errors and deciding the exit code | `cuno-cli` (using `cuno-core`'s classification) |
 | Collecting input from the process, and ending the process | `cuno` |
-| Error classification, output, cuno home, list of environment variables, path identity, starting a built program, scratch directory | `cuno-core` |
+| Error classification, output, cuno home, list of environment variables, path identity, starting a built program, scratch directory, host OS | `cuno-core` |
 | Finding the project, resolving paths the user wrote (in configuration files and command-line arguments), reading and validating `Cuno.toml` and the configuration files, the precedence of each value, layering the settings for the selected compiler, target and profile | `cuno-manifest` |
-| Kinds of compiler, detection, selection precedence, environment resolution on Windows, version conditions, flag translation, how the target and the host are represented | `cuno-toolchain` |
+| Kinds of compiler, detection, selection precedence, environment resolution on Windows, version conditions, flag translation, how the target is represented | `cuno-toolchain` |
 | Classifying sources (entry files, package body, tests), the output paths cuno decides, the build graph, building tests, compile_commands.json, bundled headers, preparing the compiler used for the build (connecting `cuno-toolchain`'s detection, selection and environment resolution with the check of the standard library against the build settings) | `cuno-build` |
 | Running tests and displaying results | `cuno-test` |
 | fmt / lint, generating `.clang-format` / `.clang-tidy` | `cuno-tools` |

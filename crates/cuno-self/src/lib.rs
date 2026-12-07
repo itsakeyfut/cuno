@@ -12,10 +12,33 @@ pub mod update;
 use std::fmt;
 use std::path::PathBuf;
 
-use cuno_core::{CunoError, ExitClass};
+use cuno_core::{CunoError, ExitClass, HostOs};
 
-/// The one-liner that installs cuno, which an error points to.
-pub const INSTALL_COMMAND: &str = "powershell -c \"irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex\"";
+/// The executable's name on `host`, in the release archive and in `<cuno
+/// home>/bin`.
+pub fn executable(host: HostOs) -> &'static str {
+    match host {
+        HostOs::Windows => "cuno.exe",
+        // Any other system names it as Linux does, though no release is
+        // published for one ([`release::archive_name`]).
+        HostOs::Linux | HostOs::Other(_) => "cuno",
+    }
+}
+
+/// The one-liner that installs cuno on `host`, which an error points to
+/// (`docs/en/specs/distribution.md`, "The PowerShell one-liner" and "The
+/// shell one-liner (Linux)"); `None` where no installer of cuno's runs.
+pub fn install_command(host: HostOs) -> Option<&'static str> {
+    match host {
+        HostOs::Windows => Some(
+            "powershell -c \"irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex\"",
+        ),
+        HostOs::Linux => Some(
+            "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh",
+        ),
+        HostOs::Other(_) => None,
+    }
+}
 
 /// Why cuno cannot update or uninstall itself. Every one is a setup
 /// problem (exit code 3), nothing being wrong with the user's code, but
@@ -30,10 +53,19 @@ pub enum SelfError {
     NotInstaller {
         /// Where the running cuno is.
         exe: PathBuf,
+        /// The system, whose installer the help names.
+        host: HostOs,
     },
-    /// `curl` cannot be started.
+    /// `curl` cannot be found or started.
     NoCurl {
         /// Why it could not be started.
+        reason: String,
+        /// The system it was looked for on, which decides the help.
+        host: HostOs,
+    },
+    /// No `tar` is on `PATH`, to take the executable out of the archive.
+    NoTar {
+        /// Why there is none.
         reason: String,
     },
     /// `curl` ran and failed: `reason` is its own message.
@@ -42,6 +74,12 @@ pub enum SelfError {
         url: String,
         /// curl's own message.
         reason: String,
+    },
+    /// No release of cuno is published for the system, by the name Rust
+    /// gives it (`macos`).
+    NoRelease {
+        /// The system.
+        os: &'static str,
     },
     /// The latest-release address did not redirect to a release.
     NotRedirected {
@@ -53,15 +91,17 @@ pub enum SelfError {
         /// The tag as found.
         tag: String,
     },
-    /// The zip's SHA-256 is not the one published beside it.
+    /// The archive's SHA-256 is not the one published beside it.
     Checksum {
-        /// The zip's name.
-        zip: String,
+        /// The archive's name.
+        archive: String,
     },
-    /// `cuno.exe` cannot be taken out of the zip.
+    /// The executable cannot be taken out of the archive.
     Unpack {
-        /// The zip's name.
-        zip: String,
+        /// The archive's name.
+        archive: String,
+        /// The executable's name in it (`cuno.exe`, `cuno`).
+        exe: &'static str,
         /// What `tar` said, or why it could not run.
         reason: String,
     },
@@ -122,22 +162,28 @@ impl fmt::Display for SelfError {
                 f,
                 "cuno was installed by cargo install, so cargo updates it"
             ),
-            SelfError::NotInstaller { exe } => write!(
+            SelfError::NotInstaller { exe, .. } => write!(
                 f,
                 "{} was not installed by cuno's installer, so cuno cannot update it",
                 exe.display()
             ),
-            SelfError::NoCurl { reason } => write!(f, "cannot run curl: {reason}"),
+            SelfError::NoCurl { reason, .. } => write!(f, "cannot run curl: {reason}"),
+            SelfError::NoTar { reason } => write!(f, "cannot run tar: {reason}"),
             SelfError::Download { url, reason } => write!(f, "cannot download {url}: {reason}"),
+            SelfError::NoRelease { os } => write!(f, "cuno publishes no release for {os}"),
             SelfError::NotRedirected { url } => {
                 write!(f, "{url} did not redirect to a release")
             }
             SelfError::Tag { tag } => {
                 write!(f, "the latest release's tag is not a version: {tag}")
             }
-            SelfError::Checksum { zip } => write!(f, "{zip} does not match its checksum"),
-            SelfError::Unpack { zip, reason } => {
-                write!(f, "cannot take cuno.exe out of {zip}: {reason}")
+            SelfError::Checksum { archive } => write!(f, "{archive} does not match its checksum"),
+            SelfError::Unpack {
+                archive,
+                exe,
+                reason,
+            } => {
+                write!(f, "cannot take {exe} out of {archive}: {reason}")
             }
             SelfError::Replace { exe, reason } => {
                 write!(f, "cannot replace {}: {reason}", exe.display())
@@ -176,7 +222,8 @@ impl fmt::Display for SelfError {
 impl From<cuno_fetch::FetchError> for SelfError {
     fn from(e: cuno_fetch::FetchError) -> Self {
         match e {
-            cuno_fetch::FetchError::NoCurl { reason } => SelfError::NoCurl { reason },
+            cuno_fetch::FetchError::NoCurl { reason, host } => SelfError::NoCurl { reason, host },
+            cuno_fetch::FetchError::NoTar { reason } => SelfError::NoTar { reason },
             cuno_fetch::FetchError::Download { url, reason } => SelfError::Download { url, reason },
             cuno_fetch::FetchError::Io { path, reason } => SelfError::Io { path, reason },
         }
@@ -193,7 +240,9 @@ impl CunoError for SelfError {
             | SelfError::Cargo
             | SelfError::NotInstaller { .. }
             | SelfError::NoCurl { .. }
+            | SelfError::NoTar { .. }
             | SelfError::Download { .. }
+            | SelfError::NoRelease { .. }
             | SelfError::NotRedirected { .. }
             | SelfError::Tag { .. }
             | SelfError::Checksum { .. }
@@ -212,14 +261,15 @@ impl CunoError for SelfError {
     fn help(&self) -> Option<String> {
         match self {
             SelfError::Cargo => Some("run cargo install --locked cuno".to_owned()),
-            SelfError::NotInstaller { .. } => Some(format!("install cuno with: {INSTALL_COMMAND}")),
-            SelfError::NoCurl { .. } => Some(
-                "curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL"
-                    .to_owned(),
-            ),
+            SelfError::NotInstaller { host, .. } => {
+                install_command(*host).map(|command| format!("install cuno with: {command}"))
+            }
+            SelfError::NoCurl { host, .. } => Some(cuno_fetch::curl_help(*host).to_owned()),
+            SelfError::NoTar { .. } => Some(cuno_fetch::TAR_HELP.to_owned()),
             SelfError::NoAnswer => Some("pass -y to remove without asking".to_owned()),
             SelfError::Exe(_)
             | SelfError::Download { .. }
+            | SelfError::NoRelease { .. }
             | SelfError::NotRedirected { .. }
             | SelfError::Tag { .. }
             | SelfError::Checksum { .. }
@@ -250,6 +300,10 @@ mod tests {
         let cases = [
             cuno_fetch::FetchError::NoCurl {
                 reason: "not found".into(),
+                host: HostOs::Windows,
+            },
+            cuno_fetch::FetchError::NoTar {
+                reason: "no tar on PATH".into(),
             },
             cuno_fetch::FetchError::Download {
                 url: "https://r/x.zip".into(),
@@ -281,6 +335,7 @@ mod tests {
         );
         let other = SelfError::NotInstaller {
             exe: PathBuf::from(r"C:\tools\cuno.exe"),
+            host: HostOs::Windows,
         };
         assert_eq!(
             other.to_string(),
@@ -296,11 +351,53 @@ mod tests {
         assert_eq!(other.exit_class(), ExitClass::Setup);
     }
 
-    /// Every error's message as the user reads it, each exit code 3, and
-    /// the curl help naming where curl comes from.
+    /// On Linux the help names the shell one-liner, word for word as
+    /// `commands.md`, "`cuno self update`", gives it.
     ///
-    /// Mutation: reword any message, classify any variant otherwise, or
-    /// drop the curl help; this test fails.
+    /// Mutation: give Linux the PowerShell line, or change a flag of the
+    /// curl line; this test fails.
+    #[test]
+    fn linux_is_pointed_to_the_shell_one_liner() {
+        let other = SelfError::NotInstaller {
+            exe: PathBuf::from("/opt/cuno/cuno"),
+            host: HostOs::Linux,
+        };
+        assert_eq!(
+            other.to_string(),
+            "/opt/cuno/cuno was not installed by cuno's installer, so cuno cannot update it"
+        );
+        assert_eq!(
+            other.help().as_deref(),
+            Some(
+                "install cuno with: curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh"
+            )
+        );
+        assert_eq!(other.exit_class(), ExitClass::Setup);
+    }
+
+    /// The executable is `cuno.exe` on Windows and `cuno` on Linux and any
+    /// other system; only Windows and Linux have an installer to point to.
+    ///
+    /// Mutation: give Linux `cuno.exe`, or Windows `cuno`, or point another
+    /// system to either installer; this test fails.
+    #[test]
+    fn the_executable_is_named_for_the_host() {
+        assert_eq!(executable(HostOs::Windows), "cuno.exe");
+        assert_eq!(executable(HostOs::Linux), "cuno");
+        assert_eq!(executable(HostOs::Other("macos")), "cuno");
+        let other = SelfError::NotInstaller {
+            exe: PathBuf::from("/opt/cuno"),
+            host: HostOs::Other("macos"),
+        };
+        assert_eq!(other.help(), None);
+    }
+
+    /// Every error's message as the user reads it, each exit code 3, and
+    /// the curl and tar help naming where each comes from.
+    ///
+    /// Mutation: reword any message, classify any variant otherwise, drop
+    /// the curl or tar help, or give one system's curl help to the other;
+    /// this test fails.
     #[test]
     fn every_error_reads_as_the_spec_words_it() {
         let p = PathBuf::from;
@@ -316,8 +413,15 @@ mod tests {
             (
                 SelfError::NoCurl {
                     reason: "gone".into(),
+                    host: HostOs::Windows,
                 },
                 "cannot run curl: gone",
+            ),
+            (
+                SelfError::NoTar {
+                    reason: "no tar on PATH".into(),
+                },
+                "cannot run tar: no tar on PATH",
             ),
             (
                 SelfError::Download {
@@ -325,6 +429,10 @@ mod tests {
                     reason: "curl: (22) 404".into(),
                 },
                 "cannot download https://x/a.zip: curl: (22) 404",
+            ),
+            (
+                SelfError::NoRelease { os: "macos" },
+                "cuno publishes no release for macos",
             ),
             (
                 SelfError::NotRedirected {
@@ -340,16 +448,25 @@ mod tests {
             ),
             (
                 SelfError::Checksum {
-                    zip: "a.zip".into(),
+                    archive: "a.zip".into(),
                 },
                 "a.zip does not match its checksum",
             ),
             (
                 SelfError::Unpack {
-                    zip: "a.zip".into(),
+                    archive: "a.zip".into(),
+                    exe: "cuno.exe",
                     reason: "not found".into(),
                 },
                 "cannot take cuno.exe out of a.zip: not found",
+            ),
+            (
+                SelfError::Unpack {
+                    archive: "a.tar.gz".into(),
+                    exe: "cuno",
+                    reason: "not found".into(),
+                },
+                "cannot take cuno out of a.tar.gz: not found",
             ),
             (
                 SelfError::Replace {
@@ -405,7 +522,8 @@ mod tests {
         }
         assert_eq!(
             SelfError::NoCurl {
-                reason: String::new()
+                reason: String::new(),
+                host: HostOs::Windows,
             }
             .help()
             .as_deref(),
@@ -413,7 +531,30 @@ mod tests {
                 "curl.exe is part of Windows 10 (1803) and later; without it, install curl with: winget install cURL.cURL"
             )
         );
-        assert_eq!(SelfError::Checksum { zip: String::new() }.help(), None);
+        assert_eq!(
+            SelfError::NoCurl {
+                reason: String::new(),
+                host: HostOs::Linux,
+            }
+            .help()
+            .as_deref(),
+            Some("install curl with your distribution's packages")
+        );
+        assert_eq!(
+            SelfError::NoTar {
+                reason: String::new(),
+            }
+            .help()
+            .as_deref(),
+            Some("install tar with your distribution's packages")
+        );
+        assert_eq!(
+            SelfError::Checksum {
+                archive: String::new()
+            }
+            .help(),
+            None
+        );
         // Asking with nobody to answer is a usage error.
         assert_eq!(
             SelfError::NoAnswer.to_string(),

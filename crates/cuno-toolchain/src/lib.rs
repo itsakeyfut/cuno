@@ -7,7 +7,6 @@ pub mod compiler;
 mod error;
 pub mod flags;
 pub mod gcc;
-mod host;
 pub mod llvm;
 pub mod msvc;
 pub mod prepare;
@@ -18,8 +17,10 @@ pub mod short_path;
 mod target;
 mod version;
 
+/// The host, defined in `cuno-core` so that every crate takes the same
+/// type; re-exported for the crates that know it from here.
+pub use cuno_core::HostOs;
 pub use error::ToolchainError;
-pub use host::HostOs;
 pub use run::{Output, Runner, SystemRunner, TOOL_TIMEOUT};
 pub use target::{Target, TargetOs, triple};
 pub use version::Version;

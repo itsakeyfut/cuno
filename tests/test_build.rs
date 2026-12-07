@@ -72,6 +72,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
     let settings = cuno_manifest::resolve(Inputs {
         cwd: p.path(),
         env: &env,
+        host: HostOs::current(),
         cli: &cli,
         cores: std::num::NonZeroU32::MIN,
     })
@@ -515,6 +516,7 @@ fn ready_asks_the_registry_it_is_given() {
         let settings = cuno_manifest::resolve(Inputs {
             cwd: p.path(),
             env: &env,
+            host: HostOs::current(),
             cli: &cli,
             cores: std::num::NonZeroU32::MIN,
         })

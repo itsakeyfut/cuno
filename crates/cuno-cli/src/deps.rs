@@ -107,12 +107,13 @@ pub(crate) fn with_resolve_options<T>(
     body: impl FnOnce(&ResolveOptions<'_>) -> T,
 ) -> T {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
-    let curl = cuno_fetch::Curl::find(env).map(cuno_fetch::Curl::allowing_files);
+    let curl = cuno_fetch::Curl::find(env, host).map(cuno_fetch::Curl::allowing_files);
     // Built once for every profile, so beside them (`dependencies.md`,
     // "Building").
     let recipes_dir = settings.target_dir.as_path().join("recipes");
     let options = ResolveOptions {
         case: host.name_case(),
+        fetch_host: host,
         os: cuno_manifest::Os::from(target.os()),
         cwd,
         home: &settings.home,
