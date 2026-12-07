@@ -1,6 +1,5 @@
 //! A second `cuno build` runs only what changed, on the real compilers
 //! (`docs/en/specs/build.md`, "Deciding what changed").
-#![cfg(windows)]
 
 mod support;
 
@@ -11,11 +10,22 @@ use std::time::{Duration, SystemTime};
 use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
-const COMPILERS: [(&str, Compiler); 3] = [
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(windows))]
+    ("gcc", Compiler::Gcc),
 ];
+
+/// The compiler a test runs on when what it tests is no compiler's: the
+/// host's own, MSVC on Windows and GCC elsewhere.
+#[cfg(windows)]
+const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(not(windows))]
+const HOST: (&str, Compiler) = ("gcc", Compiler::Gcc);
 
 fn here(compiler: Compiler) -> bool {
     require(compiler, Language::C, "x.c", "x.exe").is_some()
@@ -60,7 +70,7 @@ fn ran(run: &Run) -> (Vec<&'static str>, bool) {
                 let arg = arg.trim_matches('"');
                 [".cpp", ".c"]
                     .iter()
-                    .any(|ext| arg.ends_with(&format!("\\src\\{name}{ext}")))
+                    .any(|ext| arg.ends_with(&native(&format!("/src/{name}{ext}"))))
             });
             if source {
                 compiled.push(name);
@@ -71,6 +81,11 @@ fn ran(run: &Run) -> (Vec<&'static str>, bool) {
     (compiled, linked)
 }
 
+/// `path`, written with `/`, as the host writes it.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 fn build(project: &Project, compiler: &str) -> Run {
     let run = project.cuno(&["-v", "build", "--compiler", compiler]);
     assert_eq!(run.code, Some(0), "{compiler}: {}", run.stderr);
@@ -78,7 +93,8 @@ fn build(project: &Project, compiler: &str) -> Run {
 }
 
 fn output(project: &Project) -> String {
-    let run = project.run(project.path().join("target/debug/app.exe"), &[]);
+    let app = format!("target/debug/app{}", std::env::consts::EXE_SUFFIX);
+    let run = project.run(project.path().join(app), &[]);
     run.stdout.replace("\r\n", "\n")
 }
 
@@ -91,7 +107,7 @@ fn output(project: &Project) -> String {
 /// this test fails.
 #[test]
 fn only_what_a_change_reaches_is_rebuilt() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -122,12 +138,15 @@ fn only_what_a_change_reaches_is_rebuilt() {
 }
 
 /// Changing `[build] defines` changes every compile's command line, so
-/// every source is recompiled.
+/// every source is recompiled. Whether it then relinks depends on whether
+/// the objects changed (`build.md`, "Deciding what changed": inputs are
+/// compared by content): on Windows they do, and the link runs again;
+/// GCC and Clang on Linux make the same objects, and it need not.
 ///
 /// Mutation: ignore the command line; this test fails.
 #[test]
 fn a_changed_setting_recompiles_what_it_affects() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -138,11 +157,11 @@ fn a_changed_setting_recompiles_what_it_affects() {
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[build]\ndefines = [\"X=1\"]\n",
         )
         .unwrap();
-        assert_eq!(
-            ran(&build(&project, name)),
-            (vec!["main", "one", "two"], true),
-            "{name}"
-        );
+        let (compiled, linked) = ran(&build(&project, name));
+        assert_eq!(compiled, ["main", "one", "two"], "{name}");
+        if cfg!(windows) {
+            assert!(linked, "{name}");
+        }
     }
 }
 
@@ -152,15 +171,16 @@ fn a_changed_setting_recompiles_what_it_affects() {
 /// Mutation: judge by "newer than the output"; this test fails.
 #[test]
 fn a_restored_older_file_is_rebuilt() {
-    if !here(Compiler::Msvc) {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
         return;
     }
     let project = package("");
-    build(&project, "msvc");
+    build(&project, name);
     let two = project.path().join("src/two.cpp");
     std::fs::write(&two, "int two() { return 9; }\n").unwrap();
     set_time(&two, SystemTime::now() - Duration::from_secs(86_400 * 365));
-    assert_eq!(ran(&build(&project, "msvc")), (vec!["two"], true));
+    assert_eq!(ran(&build(&project, name)), (vec!["two"], true));
     assert_eq!(output(&project), "1 1 9\n");
 }
 
@@ -179,7 +199,7 @@ fn set_time(path: &Path, time: SystemTime) {
 /// fails on clang-cl and msvc, whose dependency files do not name it.
 #[test]
 fn an_edited_source_alone_is_recompiled() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -202,6 +222,9 @@ fn an_edited_source_alone_is_recompiled() {
 /// leave it unable to write the file, so the step runs every time; this
 /// test fails.
 #[test]
+// The Clang 18 of the Linux runner has no `#embed`; the LLVM tested on
+// Windows does.
+#[cfg(windows)]
 fn a_file_read_by_embed_is_an_input() {
     for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
         if !here(compiler) {
@@ -238,7 +261,8 @@ fn a_file_read_by_embed_is_an_input() {
 /// fails.
 #[test]
 fn a_rebuilt_library_is_relinked() {
-    let Some(cl) = require(Compiler::Msvc, Language::Cxx, "foo.cpp", "foo.exe") else {
+    let (name, compiler) = HOST;
+    let Some(cc) = require(compiler, Language::Cxx, "foo.cpp", "foo.exe") else {
         return;
     };
     let project = Project::new()
@@ -258,10 +282,29 @@ fn a_rebuilt_library_is_relinked() {
             format!("int foo() {{ return {value}; }}\n"),
         )
         .unwrap();
-        let mut compile = Command::new(cl.get_program());
-        let mut archive = Command::new(Path::new(cl.get_program()).with_file_name("lib.exe"));
+        // The host's own compiler and archiver: cl and lib on Windows, GCC
+        // and ar elsewhere.
+        let (archiver, compile_args, archive_args): (&Path, &[&str], &[&str]) = if cfg!(windows) {
+            (
+                Path::new("lib.exe"),
+                &["/nologo", "/c", "foo.cpp"],
+                &["/nologo", "foo.obj"],
+            )
+        } else {
+            (
+                Path::new("ar"),
+                &["-c", "foo.cpp"],
+                &["rcs", "libfoo.a", "foo.o"],
+            )
+        };
+        let mut compile = Command::new(cc.get_program());
+        let mut archive = if cfg!(windows) {
+            Command::new(Path::new(cc.get_program()).with_file_name(archiver))
+        } else {
+            Command::new(archiver)
+        };
         for cmd in [&mut compile, &mut archive] {
-            for (key, value) in cl.get_envs() {
+            for (key, value) in cc.get_envs() {
                 match value {
                     Some(value) => cmd.env(key, value),
                     None => cmd.env_remove(key),
@@ -269,16 +312,16 @@ fn a_rebuilt_library_is_relinked() {
             }
             cmd.current_dir(&lib_dir);
         }
-        let compiled = compile.args(["/nologo", "/c", "foo.cpp"]).output().unwrap();
+        let compiled = compile.args(compile_args).output().unwrap();
         assert!(compiled.status.success(), "{compiled:?}");
-        let archived = archive.args(["/nologo", "foo.obj"]).output().unwrap();
+        let archived = archive.args(archive_args).output().unwrap();
         assert!(archived.status.success(), "{archived:?}");
     };
     library(1);
-    build(&project, "msvc");
+    build(&project, name);
     assert_eq!(output(&project), "1\n");
     library(2);
-    assert_eq!(ran(&build(&project, "msvc")), (vec![], true));
+    assert_eq!(ran(&build(&project, name)), (vec![], true));
     assert_eq!(output(&project), "2\n");
 }
 
@@ -303,7 +346,7 @@ fn a_users_extra_dependency_rules_are_ignored() {
 /// started in; this test fails.
 #[test]
 fn a_build_below_the_root_is_up_to_date_with_one_at_it() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -332,7 +375,7 @@ fn a_build_below_the_root_is_up_to_date_with_one_at_it() {
 /// Windows; this test fails.
 #[test]
 fn a_header_created_ahead_in_the_search_is_compiled_in() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -356,7 +399,16 @@ fn a_header_created_ahead_in_the_search_is_compiled_in() {
             std::fs::write(&path, text).unwrap();
             set_time(&path, SystemTime::now() - Duration::from_secs(60));
         };
-        create("src/CFG.h", "#define CFG 2\n");
+        // In another case where names compare without it (Windows); as
+        // written elsewhere, where `CFG.h` is another file.
+        create(
+            if cfg!(windows) {
+                "src/CFG.h"
+            } else {
+                "src/cfg.h"
+            },
+            "#define CFG 2\n",
+        );
         assert_eq!(ran(&build(&project, name)), (vec!["main"], true), "{name}");
         assert_eq!(output(&project), "2 1\n", "{name}");
         create("src/sub/deep.h", "#define DEEP 3\n");
@@ -373,7 +425,7 @@ fn a_header_created_ahead_in_the_search_is_compiled_in() {
 /// appeared since the step was recorded; this test fails.
 #[test]
 fn a_same_named_header_later_in_the_search_changes_nothing() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -395,14 +447,14 @@ fn a_same_named_header_later_in_the_search_changes_nothing() {
 }
 
 /// A header created in `include-dirs` under the name a system header was
-/// found by (`sys/types.h`, from the compiler's `INCLUDE`) is compiled in:
-/// here it stops the build.
+/// found by (`sys/types.h`, from the compiler's `INCLUDE` on Windows and
+/// its own search elsewhere) is compiled in: here it stops the build.
 ///
 /// Mutation: give the records no `INCLUDE` directories, so a system header
 /// is looked for by its file name only; this test fails.
 #[test]
 fn a_header_created_to_shadow_a_system_one_is_compiled_in() {
-    for (name, compiler) in COMPILERS {
+    for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
@@ -431,7 +483,12 @@ fn a_header_created_to_shadow_a_system_one_is_compiled_in() {
 /// Mutation: put the color flags among a step's arguments; this test fails.
 #[test]
 fn changing_the_color_rebuilds_nothing() {
-    for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
+    let compilers = [
+        ("clang", Compiler::Clang),
+        #[cfg(windows)]
+        ("clang-cl", Compiler::ClangCl),
+    ];
+    for (name, compiler) in compilers {
         if !here(compiler) {
             continue;
         }
@@ -459,14 +516,15 @@ fn dated_ahead(run: &Run) -> Vec<&str> {
 /// build compiles nothing), or drop the warning; this test fails.
 #[test]
 fn a_source_dated_in_the_future_is_rebuilt_and_said_so() {
-    if !here(Compiler::Msvc) {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
         return;
     }
     let project = package("");
     let two = project.path().join("src/two.cpp");
     set_time(&two, SystemTime::now() + Duration::from_secs(86_400));
     for build_number in [1, 2] {
-        let run = build(&project, "msvc");
+        let run = build(&project, name);
         assert!(
             ran(&run).0.contains(&"two"),
             "build {build_number}: {}",
@@ -474,9 +532,10 @@ fn a_source_dated_in_the_future_is_rebuilt_and_said_so() {
         );
         assert_eq!(
             dated_ahead(&run),
-            [
-                r"warning: src\two.cpp is dated in the future, so what reads it is built again on every build until then"
-            ],
+            [format!(
+                "warning: {} is dated in the future, so what reads it is built again on every build until then",
+                native("src/two.cpp")
+            )],
             "build {build_number}"
         );
     }
@@ -489,24 +548,26 @@ fn a_source_dated_in_the_future_is_rebuilt_and_said_so() {
 /// fails.
 #[test]
 fn a_header_dated_in_the_future_is_warned_about_once() {
-    if !here(Compiler::Msvc) {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
         return;
     }
     let project = package("");
     let inner = project.path().join("src/inc dir/内側.h");
     set_time(&inner, SystemTime::now() + Duration::from_secs(86_400));
     for build_number in [1, 2] {
-        let run = build(&project, "msvc");
+        let run = build(&project, name);
         assert_eq!(
             dated_ahead(&run),
-            [
-                r"warning: src\inc dir\内側.h is dated in the future, so what reads it is built again on every build until then"
-            ],
+            [format!(
+                "warning: {} is dated in the future, so what reads it is built again on every build until then",
+                native("src/inc dir/内側.h")
+            )],
             "build {build_number}"
         );
     }
     // The two sources that read it, and only those, run again.
-    assert_eq!(ran(&build(&project, "msvc")).0, ["main", "one"]);
+    assert_eq!(ran(&build(&project, name)).0, ["main", "one"]);
 }
 
 /// Every file dated in the future that a step read is named, not only the
@@ -515,21 +576,28 @@ fn a_header_dated_in_the_future_is_warned_about_once() {
 /// Mutation: stop at the first file dated ahead; this test fails.
 #[test]
 fn every_file_dated_in_the_future_is_named() {
-    if !here(Compiler::Msvc) {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
         return;
     }
     let project = package("");
     let ahead = SystemTime::now() + Duration::from_secs(86_400);
     set_time(&project.path().join("src/main.cpp"), ahead);
     set_time(&project.path().join("src/outer.h"), ahead);
-    let run = build(&project, "msvc");
+    let run = build(&project, name);
     let mut named = dated_ahead(&run);
     named.sort();
     assert_eq!(
         named,
         [
-            r"warning: src\main.cpp is dated in the future, so what reads it is built again on every build until then",
-            r"warning: src\outer.h is dated in the future, so what reads it is built again on every build until then",
+            format!(
+                "warning: {} is dated in the future, so what reads it is built again on every build until then",
+                native("src/main.cpp")
+            ),
+            format!(
+                "warning: {} is dated in the future, so what reads it is built again on every build until then",
+                native("src/outer.h")
+            ),
         ],
         "{}",
         run.stderr
@@ -544,7 +612,8 @@ fn every_file_dated_in_the_future_is_named() {
 /// this test fails.
 #[test]
 fn a_same_named_file_dated_in_the_future_is_named() {
-    if !here(Compiler::Msvc) {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
         return;
     }
     let project = package("[build]\ninclude-dirs = [\"inc\"]\n")
@@ -554,15 +623,16 @@ fn a_same_named_file_dated_in_the_future_is_named() {
         SystemTime::now() + Duration::from_secs(86_400),
     );
     for build_number in [1, 2] {
-        let run = build(&project, "msvc");
+        let run = build(&project, name);
         assert_eq!(
             dated_ahead(&run),
-            [
-                r"warning: inc\outer.h is dated in the future, so what reads it is built again on every build until then"
-            ],
+            [format!(
+                "warning: {} is dated in the future, so what reads it is built again on every build until then",
+                native("inc/outer.h")
+            )],
             "build {build_number}: {}",
             run.stderr
         );
     }
-    assert_eq!(ran(&build(&project, "msvc")).0, ["main"]);
+    assert_eq!(ran(&build(&project, name)).0, ["main"]);
 }

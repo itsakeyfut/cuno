@@ -12,7 +12,6 @@
 //! - `two <in> <out> <out2>` copies `<in>` to both;
 //! - `half <in> <out> <out2>` copies it to `<out>` alone;
 //! - `skip` writes nothing; `fail` prints `boom` and exits 1.
-#![cfg(windows)]
 
 mod support;
 
@@ -24,15 +23,32 @@ use std::time::{Duration, SystemTime};
 use support::compilers::{Compiler, Language, require, require_llvm_tool};
 use support::{Project, Run};
 
-const COMPILERS: [(&str, Compiler); 3] = [
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
+    #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
+    #[cfg(not(windows))]
+    ("gcc", Compiler::Gcc),
 ];
 
-const TOOL: &str = r#"#include <stdio.h>
+const TOOL: &str = r#"#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#define make_dir(name) CreateDirectoryA(name, NULL)
+#define wait_ms(ms) Sleep(ms)
+#else
+#include <sys/stat.h>
+#include <time.h>
+#define make_dir(name) mkdir(name, 0777)
+static void wait_ms(long ms) {
+    struct timespec t = { ms / 1000, (ms % 1000) * 1000000L };
+    nanosleep(&t, NULL);
+}
+#endif
 static int copy(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
     FILE *out = fopen(to, "wb");
@@ -48,7 +64,7 @@ int main(int argc, char **argv) {
     if (argc < 4) return 2;
     /* A file of its own per run, made new: rules run at once, and appends
        from two processes to one file can lose a line on Windows. */
-    CreateDirectoryA("runs", NULL);
+    make_dir("runs");
     for (int i = 0; i < 100000; i++) {
         char name[64];
         snprintf(name, sizeof name, "runs/%d.log", i);
@@ -62,7 +78,7 @@ int main(int argc, char **argv) {
         int r = copy(argv[2], argv[3]);
         return r ? r : copy(argv[2], argv[4]);
     }
-    if (strcmp(argv[1], "slow") == 0) Sleep(1500);
+    if (strcmp(argv[1], "slow") == 0) wait_ms(1500);
     int r = copy(argv[2], argv[3]);
     if (r) return r;
     if (argc >= 6) {
@@ -94,8 +110,25 @@ fn tool() -> &'static [u8] {
             .file("src/main.c", TOOL);
         let run = p.cuno(&["build", "--compiler", compiler().unwrap()]);
         assert_eq!(run.code, Some(0), "{}", run.stderr);
-        std::fs::read(p.path().join("target/debug/tool.exe")).unwrap()
+        let built = format!("target/debug/tool{}", std::env::consts::EXE_SUFFIX);
+        std::fs::read(p.path().join(built)).unwrap()
     })
+}
+
+/// `path`, written with `/`, as the host writes it.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
+/// The tool written to `path`, which may be run: on every host it keeps
+/// the name the rules give it, `.exe` included.
+fn put_tool(path: &Path) {
+    std::fs::write(path, tool()).unwrap();
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// A C++ package with `rules` after its `[package]`, `tools/tool.exe`, and
@@ -109,7 +142,7 @@ fn project(rules: &str, main: &str) -> Project {
         .file("src/main.cpp", main);
     let tools = p.path().join("tools");
     std::fs::create_dir_all(&tools).unwrap();
-    std::fs::write(tools.join("tool.exe"), tool()).unwrap();
+    put_tool(&tools.join("tool.exe"));
     p
 }
 
@@ -274,7 +307,7 @@ fn a_rule_with_several_outputs_answers_for_each() {
 }
 
 /// A program named without a path is found in `PATH`'s directories, with
-/// `.exe` added even when the name has a dot of its own.
+/// `.exe` added on Windows even when the name has a dot of its own.
 ///
 /// Mutation: never find a program on `PATH`, or add `.exe` only to a name
 /// with no dot; this test fails.
@@ -291,12 +324,13 @@ fn a_program_is_found_on_path() {
     .file("data/x.txt", "x");
     let bin = p.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("tool3.12.exe"), tool()).unwrap();
-    let path = format!(
-        "{};{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    put_tool(&bin.join(format!("tool3.12{}", std::env::consts::EXE_SUFFIX)));
+    let process = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&process)))
+            .unwrap()
+            .into_string()
+            .unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
     cmd.args(["build", "--compiler", compiler().unwrap()]);
     let run = p.run_command_with(cmd, &[("PATH", &path)]);
@@ -448,6 +482,8 @@ fn what_planning_finds_stops_the_build_before_anything_runs() {
             rule("\"a/*.x\", \"b/*.x\"", "tools/tool.exe", "\"{stem}.y\""),
             "would both make",
         ),
+        // One file where names compare without case (Windows).
+        #[cfg(windows)]
         (
             rule("\"a/*.x\"", "tools/tool.exe", "\"{stem}.y\", \"{stem}.Y\""),
             "twice for a/x.x",
@@ -640,13 +676,14 @@ fn a_library_body_counts_what_rules_make() {
             .file("gen/answer.cin", "int answer() { return 42; }\n");
         let tools = p.path().join("tools");
         std::fs::create_dir_all(&tools).unwrap();
-        std::fs::write(tools.join("tool.exe"), tool()).unwrap();
+        put_tool(&tools.join("tool.exe"));
         p
     };
     let p = library("static");
     let run = p.cuno(&["build", "--compiler", name]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert!(p.path().join("target/debug/lib/app.lib").is_file());
+    let archive = if cfg!(windows) { "app.lib" } else { "libapp.a" };
+    assert!(p.path().join("target/debug/lib").join(archive).is_file());
 
     let p = library("header-only");
     let run = p.cuno(&["build", "--compiler", name]);
@@ -689,7 +726,9 @@ fn lint_runs_the_rules_and_leaves_what_they_make_alone() {
         .map(|e| e["file"].as_str().unwrap())
         .collect();
     assert!(
-        files.iter().any(|f| f.ends_with(r"gen\app\answer.cpp")),
+        files
+            .iter()
+            .any(|f| f.ends_with(&native("gen/app/answer.cpp"))),
         "{files:?}"
     );
     // Each entry's include directories, as `/I` (cl) or `-I` (clang) has them.
@@ -811,7 +850,7 @@ fn with_generating_lib(p: Project, dir: &str) -> Project {
         );
     let tools = p.path().join(dir).join("tools");
     std::fs::create_dir_all(&tools).unwrap();
-    std::fs::write(tools.join("tool.exe"), tool()).unwrap();
+    put_tool(&tools.join("tool.exe"));
     p
 }
 
@@ -859,7 +898,8 @@ fn check_and_lint_run_an_allowed_dependency_s_rules() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let commands = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
     // JSON doubles each `\`.
-    assert!(commands.contains(r#"\\gen\\lib""#), "{commands}");
+    let generated = native("/gen/lib\"").replace('\\', "\\\\");
+    assert!(commands.contains(&generated), "{commands}");
 
     if require_llvm_tool("clang-tidy").is_none() {
         return;
@@ -1095,5 +1135,9 @@ fn a_dependency_s_generated_files_are_searched_where_it_is() {
     let refused = dependent("");
     let run = refused.cuno(&["build", "--compiler", name]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
-    assert!(run.stderr.contains(r"lib\Cuno.toml"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(&native("lib/Cuno.toml")),
+        "{}",
+        run.stderr
+    );
 }
