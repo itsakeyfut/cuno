@@ -1,0 +1,7 @@
+[package]
+name = "glm-cpp"
+version = "0.1.0"
+cxx-std = "c++17"
+
+[dependencies]
+glm = "1.0.3"

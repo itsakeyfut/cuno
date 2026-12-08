@@ -265,9 +265,10 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 5] = [
+const BUNDLED: [(&str, &str); 6] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
+    ("glm", include_str!("../index/gl/glm.toml")),
     ("sdl3", include_str!("../index/sd/sdl3.toml")),
     ("stb", include_str!("../index/st/stb.toml")),
     ("vulkan", include_str!("../index/vu/vulkan.toml")),
@@ -762,8 +763,8 @@ mod tests {
     /// (`docs/en/specs/dependencies.md`, "The index and recipes").
     ///
     /// Mutation: drop `verified` from any of them, write one their tag
-    /// pattern cannot spell, or change its digest from the one checked by
-    /// hand; this test fails.
+    /// pattern cannot spell, change its digest from the one checked by
+    /// hand, or read four-part tags; this test fails.
     #[test]
     fn a_bundled_recipe_names_its_verified_release() {
         for (name, verified, tag, sha256) in [
@@ -778,6 +779,12 @@ mod tests {
                 "3.5.1",
                 "3.5.1",
                 "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0",
+            ),
+            (
+                "glm",
+                "1.0.3",
+                "1.0.3",
+                "6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001",
             ),
             (
                 "sdl3",
@@ -800,6 +807,9 @@ mod tests {
             );
             assert_eq!(upstream.version_of(tag), Some(version), "{name}");
         }
+        // glm's old four-part tags are not versions.
+        let glm = read(None, "glm", HostOs::Windows).unwrap().unwrap();
+        assert_eq!(glm.upstream.unwrap().version_of("0.9.9.8"), None);
     }
 
     /// The bundled stb is header-only from its archive's top, and lists one

@@ -493,6 +493,8 @@ examples! {
     c_stb = "c/stb" ignore "fetches stb; run with --ignored",
     c_testing = "c/testing",
     cpp_bin_path = "cpp/bin-path",
+    // Fetches glm: run by hand with --ignored.
+    cpp_glm = "cpp/glm" ignore "fetches glm; run with --ignored",
     cpp_c_in_cpp = "cpp/c-in-cpp",
     cpp_std_release = "cpp/std-release",
     cpp_fmt_lint = "cpp/fmt-lint",
