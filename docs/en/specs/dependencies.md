@@ -550,6 +550,8 @@ One file per library (`<first two characters of the name>/<name>.toml`). How to 
 
     - Reason: other versions record what the first fetch gives as it is, so an upstream archive that has been replaced goes unnoticed. At least the verified version finds a replacement both on its first fetch and after it has been recorded.
 - **Versions listed** (`[[version]]`): the upstream archive's URL and SHA-256 for each version. Used for libraries that do not tag releases (stb and so on). Where a version needs different settings, that version overrides them.
+  - For a library with no version numbers, the URL is the archive of the commit taken, and the version is written `0.0.<yyyymmdd>` from that commit's date (the date of its commit time, in UTC) (`0.0.20261119` for a commit of 2026-11-19).
+    - Reason: a `0.0.x` requirement means that version only (as in Cargo), so a library with no compatibility promise does not change to another commit without the user knowing. Being a date, which version is newer can be read.
 
 A recipe writes either `[upstream]` or `[[version]]`, not both (both is an error when the recipe is read, exit code 3).
 
@@ -581,9 +583,9 @@ A recipe may write its library's license as an SPDX expression in `license` ("Li
 
 A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
 
-- On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`. An `[upstream]` recipe writes the version checked in `verified`, and its archive's SHA-256 in `verified-sha256`. Newer versions can be used too, but they are not checked, and no warning is given.
+- On Windows and Linux, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC; on Linux: GCC, Clang), `cuno add <name>` → `cuno run` succeeds. It is not checked on macOS. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`. An `[upstream]` recipe writes the version checked in `verified`, and its archive's SHA-256 in `verified-sha256`. Newer versions can be used too, but they are not checked, and no warning is given.
   - The version checked is upstream's newest release (pre-releases excluded) when the recipe is added (or checked again). `cuno add <name>@=<version>` → `cuno run` is run for each combination of OS and compiler, and `verified-sha256` is the value computed from that version's archive, fetched from `url-pattern`. `verified` records the version cuno checked, whether or not users use that version. It is not rewritten when upstream releases a new version, only when the recipe is checked again.
-  - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, or a version that was not checked fails to build, it shows up as a readable error on the user's machine.
+  - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, or a version that was not checked fails to build, it shows up as a readable error on the user's machine. macOS is not checked. Keeping every platform equally supported is more than one maintainer can sustain, so support is strengthened mainly on Windows and Linux, and checks are kept to what runs locally and fast (macOS needs a run on CI). If a recipe is broken on macOS, that likewise shows up as a readable error.
 - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
 
 A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one (except for a header-only one; see below), and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
@@ -602,11 +604,11 @@ links = ["glfw"]
 links = ["glfw3dll"]
 ```
 
-- `[platform.<OS>]` may hold only `links`, which may not be empty. Another OS name, or `[platform.<OS>]` in a header-only recipe, is an error when the recipe is read (exit code 3).
+- `[platform.<OS>]` may hold only `links`, which may not be empty. Another OS name is an error when the recipe is read (exit code 3).
 - Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are those of `Cuno.toml`'s `[platform.<OS>.build]` that cuno runs on (`windows`, `linux`, `macos`).
-- `[platform.<OS>]` is for a library built from the recipe. It does not apply to an installed library (`system = true`), whose `links` for each OS are written in `[system.<OS>]` (see "System libraries" below).
+- `[platform.<OS>]` is for a library built from the recipe, and for a header-only library (the system libraries that OS needs; see header-only libraries below). It does not apply to an installed library (`system = true`), whose `links` for each OS are written in `[system.<OS>]` (see "System libraries" below).
 
-A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built and nothing is linked. The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
+A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built. The only things linked are that OS's system libraries written in `links` of `[platform.<OS>]` (the linker finds them where it always looks). The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
 
 ```toml
 name = "entt"
@@ -620,7 +622,7 @@ url = "https://github.com/skypjack/EnTT/archive/refs/tags/v3.15.0.tar.gz"
 sha256 = "..."
 ```
 
-- A header-only recipe may not write `build-system`, `links`, `options`, `features`, `[system]` or `[platform.<OS>]`. `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written), and `.` names the archive's top (for a library such as stb, whose headers are there). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
+- A header-only recipe may not write `build-system`, `links`, `options`, `features` or `[system]`. It may write `[platform.<OS>]` (stb uses `pow`, so it links `m` on Linux; a C++ project gets it through the standard library, but a C project does not). `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written), and `.` names the archive's top (for a library such as stb, whose headers are there). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
 - If the extracted archive has no directory at `include`, it is an error (exit code 3).
 - CMake and Ninja are not fetched. No build key and no build directory in cuno home are made either.
 - `cuno tree`'s display and the license warnings are the same as for a header-only cuno-format package (it does not count as linked statically, so LGPL is not warned about, while GPL and AGPL are; "Linking" above).

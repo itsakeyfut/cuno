@@ -489,6 +489,8 @@ examples! {
     c_glfw = "c/glfw" ignore "fetches and builds GLFW; run with --ignored",
     // Fetches and builds Box2D: run by hand with --ignored.
     c_box2d = "c/box2d" ignore "fetches and builds Box2D; run with --ignored",
+    // Fetches stb: run by hand with --ignored.
+    c_stb = "c/stb" ignore "fetches stb; run with --ignored",
     c_testing = "c/testing",
     cpp_bin_path = "cpp/bin-path",
     cpp_c_in_cpp = "cpp/c-in-cpp",

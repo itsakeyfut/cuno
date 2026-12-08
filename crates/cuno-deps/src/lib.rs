@@ -57,7 +57,9 @@ pub struct ResolveOptions<'a> {
     /// are one package.
     pub case: NameCase,
     /// The host: where the `tar` that extracts an archive comes from, and
-    /// which `[system.<OS>]` of a recipe is used.
+    /// which `[system.<OS>]` and `[platform.<OS>]` of a recipe are used
+    /// (the latter is the target's, the same OS until cuno builds for
+    /// another).
     pub fetch_host: cuno_core::HostOs,
     /// The OS the build targets, whose `[platform.<OS>.build]` is used.
     pub os: Os,
@@ -2003,6 +2005,12 @@ kind = \"header-only\"
             lib.public_headers = vec![headers];
         }
         manifest.package.license = recipe.license.clone();
+        // The system libraries its `[platform.<OS>]` names for this OS,
+        // which the linker finds where it always looks
+        // (`dependencies.md`, "The index and recipes").
+        if !recipe.links.is_empty() {
+            manifest.build.links = Some(recipe.links.clone());
+        }
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
         resolved.from_index = true;

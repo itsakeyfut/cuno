@@ -265,10 +265,11 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 4] = [
+const BUNDLED: [(&str, &str); 5] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
     ("sdl3", include_str!("../index/sd/sdl3.toml")),
+    ("stb", include_str!("../index/st/stb.toml")),
     ("vulkan", include_str!("../index/vu/vulkan.toml")),
 ];
 
@@ -310,19 +311,30 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             ));
         }
     };
+    // Checked for every kind: a header-only recipe may write it too.
+    for (os, table) in &raw.platform {
+        if !["windows", "linux", "macos"].contains(&os.as_str()) {
+            return Err(format!(
+                "has [platform.{os}], which is not an OS cuno builds on (windows, linux, macos)"
+            ));
+        }
+        if table.links.is_empty() {
+            return Err(format!("names no library in [platform.{os}] `links`"));
+        }
+    }
     if kind == LibKind::HeaderOnly {
-        // Nothing is built or linked, so nothing of a build may be said.
+        // Nothing is built, so nothing of a build may be said; what it
+        // links is a system library an OS needs, in `[platform.<OS>]`.
         let written = [
             ("build-system", raw.build_system.is_some()),
             ("links", !raw.links.is_empty()),
             ("options", !raw.options.is_empty()),
             ("features", !raw.features.is_empty()),
             ("[system]", raw.system.is_some()),
-            ("[platform]", !raw.platform.is_empty()),
         ];
         if let Some((field, _)) = written.iter().find(|(_, w)| *w) {
             return Err(format!(
-                "is header-only and has {field}, though a header-only recipe builds and links nothing"
+                "is header-only and has {field}, though a header-only recipe builds nothing"
             ));
         }
         let include = (raw.include.as_deref())
@@ -345,16 +357,6 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         }
         if raw.links.is_empty() {
             return Err("names no library in `links`".to_owned());
-        }
-        for (os, table) in &raw.platform {
-            if !["windows", "linux", "macos"].contains(&os.as_str()) {
-                return Err(format!(
-                    "has [platform.{os}], which is not an OS cuno builds on (windows, linux, macos)"
-                ));
-            }
-            if table.links.is_empty() {
-                return Err(format!("names no library in [platform.{os}] `links`"));
-            }
         }
         if raw.include.is_some() {
             return Err("has include, which only a header-only recipe has".to_owned());
@@ -481,7 +483,9 @@ fn upstream_of(raw: RawUpstream) -> Result<Upstream, String> {
 }
 
 /// A recipe's `[platform.<OS>]`: what it links on that system, in place
-/// of `links` (`docs/en/specs/dependencies.md`, "The index and recipes").
+/// of `links`; for a header-only recipe, which has no `links`, the system
+/// libraries that OS needs (`docs/en/specs/dependencies.md`, "The index
+/// and recipes").
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPlatform {
@@ -489,8 +493,10 @@ struct RawPlatform {
 }
 
 /// The libraries `platform` names for `host`, which replace the recipe's
-/// `links` there; `None` where it names none, and the recipe's `links`
-/// apply.
+/// `links` there (a header-only recipe has none, so they are all it
+/// links); `None` where it names none, and the recipe's `links` apply.
+/// `host` is where cuno runs, which is also the OS built for until cuno
+/// builds for another.
 fn platform_links(platform: &BTreeMap<String, RawPlatform>, host: HostOs) -> Option<Vec<String>> {
     let os = match host {
         HostOs::Windows => "windows",
@@ -796,6 +802,46 @@ mod tests {
         }
     }
 
+    /// The bundled stb is header-only from its archive's top, and lists one
+    /// commit, versioned by its date as `0.0.<yyyymmdd>`, which as a
+    /// requirement means that commit alone (`docs/en/specs/dependencies.md`,
+    /// "The index and recipes").
+    ///
+    /// It links libm on Linux, where a C program does not get it otherwise.
+    ///
+    /// Mutation: version it `2026.11.19`, change its commit, digest or
+    /// license, include another directory, drop its `[platform.linux]` or
+    /// give macOS one; this test fails.
+    #[test]
+    fn the_bundled_stb_is_one_commit_by_its_date() {
+        let recipe = read(None, "stb", HostOs::Windows).unwrap().unwrap();
+        assert_eq!(recipe.kind, LibKind::HeaderOnly);
+        assert_eq!(recipe.include.as_deref(), Some("."));
+        assert_eq!(recipe.license.as_deref(), Some("MIT OR Unlicense"));
+        assert!(recipe.links.is_empty());
+        let linux = read(None, "stb", HostOs::Linux).unwrap().unwrap();
+        assert_eq!(linux.links, ["m"]);
+        let macos = read(None, "stb", HostOs::Macos).unwrap().unwrap();
+        assert!(macos.links.is_empty());
+        let [version] = recipe.versions.as_slice() else {
+            panic!("{:?}", recipe.versions);
+        };
+        assert_eq!(version.version, semver::Version::new(0, 0, 20261119));
+        assert_eq!(
+            version.url,
+            "https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz"
+        );
+        assert_eq!(
+            version.sha256,
+            Sha256Digest::parse("87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9")
+        );
+        // `cuno add stb` writes the version, which a later commit does not
+        // meet.
+        let written = semver::VersionReq::parse(&version.version.to_string()).unwrap();
+        assert!(written.matches(&version.version));
+        assert!(!written.matches(&semver::Version::new(0, 0, 20270101)));
+    }
+
     /// The bundled GLFW links its DLL's import library `glfw3dll` on
     /// Windows and `glfw` on Linux and macOS, as GLFW's CMake names them
     /// (`index/gl/glfw.toml`).
@@ -971,7 +1017,8 @@ mod tests {
     ///
     /// Mutation: ignore the table, take one OS's for another's or on every
     /// OS, give it to `[system]`, accept another OS's name, an empty
-    /// `links` or another key, or accept it on a header-only recipe; this
+    /// `links` or another key, ignore it on a header-only recipe, or skip
+    /// the OS-name or empty-`links` check for a header-only recipe; this
     /// test fails.
     #[test]
     fn a_platform_table_links_on_its_os_and_is_checked() {
@@ -1016,14 +1063,29 @@ mod tests {
             ),
             (
                 format!(
-                    "name = \"g\"\nkind = \"header-only\"\ninclude = \".\"\n{V}\n[platform.windows]\nlinks = [\"g\"]\n"
+                    "name = \"g\"\nkind = \"header-only\"\ninclude = \".\"\n{V}\n[platform.freebsd]\nlinks = [\"m\"]\n"
                 ),
-                "is header-only and has [platform]",
+                "[platform.freebsd], which is not an OS cuno builds on",
+            ),
+            (
+                format!(
+                    "name = \"g\"\nkind = \"header-only\"\ninclude = \".\"\n{V}\n[platform.linux]\nlinks = []\n"
+                ),
+                "names no library in [platform.linux]",
             ),
         ] {
             let why = super::parse(&bad, HostOs::Windows).unwrap_err();
             assert!(why.contains(says), "{bad:?}: {why}");
         }
+        // A header-only recipe links the system libraries an OS needs,
+        // there only.
+        let header_only = format!(
+            "name = \"g\"\nkind = \"header-only\"\ninclude = \".\"\n{V}\n[platform.linux]\nlinks = [\"m\"]\n"
+        );
+        let on = |host| super::parse(&header_only, host).unwrap().links;
+        assert_eq!(on(HostOs::Linux), ["m"]);
+        assert!(on(HostOs::Windows).is_empty());
+        assert!(on(HostOs::Macos).is_empty());
     }
 
     /// An `[upstream]` recipe has no versions written; its tag pattern

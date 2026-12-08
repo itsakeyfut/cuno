@@ -2516,6 +2516,65 @@ fn an_installed_library_loads_from_where_it_is() {
     assert_eq!(ran.stdout.trim(), "7");
 }
 
+/// The OS this test runs on, as a recipe's `[platform.<OS>]` names it.
+#[cfg(windows)]
+const HOST_OS: &str = "windows";
+#[cfg(target_os = "linux")]
+const HOST_OS: &str = "linux";
+#[cfg(target_os = "macos")]
+const HOST_OS: &str = "macos";
+
+/// A header-only recipe's `[platform.<OS>]` library reaches the dependent's
+/// link on that OS, where the linker looks for it as a system library
+/// (`docs/en/specs/dependencies.md`, "The index and recipes"): of the two
+/// it names, a real one and then one that does not exist, the second stops
+/// the link, naming it.
+///
+/// Mutation: leave the header-only package's `links` unset, or keep only
+/// its first; this test fails.
+#[test]
+fn a_header_only_recipe_links_what_its_os_needs() {
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nhdr = \"1\"\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <hdr.h>\n\nint main(void) { return HDR_VALUE - 7; }\n",
+        );
+    let source = Source {
+        name: "hdr",
+        version: "1.0.0",
+        files: vec![("hdr.h", "#define HDR_VALUE 7\n".to_owned())],
+    };
+    let versions = pack(&p, &source, None);
+    let dir = p.path().join("idx/hd");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hdr.toml"),
+        format!(
+            "name = \"hdr\"\nkind = \"header-only\"\ninclude = \".\"\n\n\
+             [platform.{HOST_OS}]\nlinks = [\"{SYSTEM_LINK}\", \"cuno_no_such_library\"]\n{versions}"
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let built = cuno(&p, &["build", "--compiler", name], None);
+    assert_ne!(built.code, Some(0), "{name}: {}", built.stderr);
+    assert!(
+        built.stderr.contains("cuno_no_such_library"),
+        "{name}: {}",
+        built.stderr
+    );
+}
+
 /// A header-only recipe's headers, the directory its `include` names in
 /// the archive (`.` for its top), reach a dependent's compile, and its
 /// `compile_commands.json`, as system headers naming that directory, with
