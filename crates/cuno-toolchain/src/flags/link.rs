@@ -170,10 +170,15 @@ fn rpath_from(origin: &str, relative: &str) -> String {
     }
 }
 
+/// Asks GNU `ld` to write the rpath as RUNPATH, which some distributions'
+/// `ld` does not by default (`docs/en/specs/build.md`, "Linking").
+const NEW_DTAGS: &str = "-Wl,--enable-new-dtags";
+
 /// `dirs` as rpaths, each through `-Xlinker` as one argument. Unlike the
-/// `@executable_path` and `@loader_path` rpaths, which cuno writes, these
-/// are the user's directories, and `-Wl,-rpath,<dir>` would split one
-/// holding a comma into several linker arguments.
+/// rpaths cuno derives (`$ORIGIN`, `@executable_path`, `@loader_path`),
+/// these are where an installation is, found through an environment
+/// variable, and `-Wl,-rpath,<dir>` would split one holding a comma into
+/// several linker arguments.
 fn push_run_dirs(args: &mut Vec<OsString>, dirs: &[PathBuf]) {
     for dir in dirs {
         args.extend(["-Xlinker", "-rpath", "-Xlinker"].map(OsString::from));
@@ -297,26 +302,32 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
             let gcc = input.kind == CompilerKind::Gcc;
             match (input.output, gcc, format) {
+                // Every Linux and macOS link ends with where the installed
+                // libraries it links are, after cuno's own rpath, so a
+                // library beside the program still comes first
+                // (dependencies.md, "System libraries (Vulkan SDK, etc.)").
+                //
                 // Linux has no subsystem and no import library: an
                 // executable records where its shared libraries are, and a
                 // shared library its own name and where those it loads
-                // are. Why each, and why `$ORIGIN` reaches `ld` as written:
+                // are, as RUNPATH whatever the distribution's `ld` defaults
+                // to. Why each, and why `$ORIGIN` reaches `ld` as written:
                 // build.md, "Linking" and "Building a library".
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::Elf) => {
                     args.push(rpath(libraries_at).into());
                     push_run_dirs(&mut args, input.run_dirs);
+                    args.push(NEW_DTAGS.into());
                 }
                 (Linked::Shared { .. }, _, BinaryFormat::Elf) => {
                     let name = exe.file_name().unwrap_or_default().to_string_lossy();
                     args.push(format!("-Wl,-soname,{name}").into());
                     args.push(rpath("").into());
                     push_run_dirs(&mut args, input.run_dirs);
+                    args.push(NEW_DTAGS.into());
                 }
                 // macOS: a library is found through the user's rpath, and
                 // finds what it loads beside itself (build.md, "Building a
-                // library" and "Linking"). On both systems each also looks
-                // where the installed libraries it links are
-                // (dependencies.md, "System libraries (Vulkan SDK, etc.)").
+                // library" and "Linking").
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::MachO) => {
                     args.push(rpath_from("@executable_path", libraries_at).into());
                     push_run_dirs(&mut args, input.run_dirs);
@@ -1099,7 +1110,14 @@ mod tests {
             let gcc = link(linux(), CompilerKind::Gcc, cxx);
             assert_eq!(
                 gcc,
-                ["a.obj", "b.obj", "-o", "app.exe", "-Wl,-rpath,$ORIGIN"],
+                [
+                    "a.obj",
+                    "b.obj",
+                    "-o",
+                    "app.exe",
+                    "-Wl,-rpath,$ORIGIN",
+                    "-Wl,--enable-new-dtags",
+                ],
                 "cxx={cxx}"
             );
             assert!(link(windows(), CompilerKind::Gcc, cxx).contains(&"-lwinpthread".to_owned()));
@@ -1250,9 +1268,13 @@ mod tests {
         };
         let clang = ["-g", "-flto", "-O3"];
         let gcc = ["-g", "-flto=auto"];
-        let origin = ["-Wl,-rpath,$ORIGIN"];
-        let from_test = ["-Wl,-rpath,$ORIGIN/../../.."];
-        let so = ["-Wl,-soname,libm.so", "-Wl,-rpath,$ORIGIN"];
+        let origin = ["-Wl,-rpath,$ORIGIN", "-Wl,--enable-new-dtags"];
+        let from_test = ["-Wl,-rpath,$ORIGIN/../../..", "-Wl,--enable-new-dtags"];
+        let so = [
+            "-Wl,-soname,libm.so",
+            "-Wl,-rpath,$ORIGIN",
+            "-Wl,--enable-new-dtags",
+        ];
         assert_eq!(line(CompilerKind::Clang, exe("")), with(&clang, &origin));
         assert_eq!(
             line(CompilerKind::Clang, exe("../../..")),
@@ -1350,8 +1372,12 @@ mod tests {
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     ///
-    /// Mutation: drop the run directories from any Mach-O or ELF link,
-    /// give them with `-Wl,`, or record them for COFF; this test fails.
+    /// They come after cuno's own rpath, so a library beside the program is
+    /// still found first, and GCC records them as Clang does.
+    ///
+    /// Mutation: drop the run directories from any Mach-O or ELF link or
+    /// from GCC's, put them before cuno's rpath, give them with `-Wl,`, or
+    /// record them for COFF; this test fails.
     #[test]
     fn a_link_records_where_installed_libraries_are() {
         let run_dirs = [PathBuf::from("/Users/a,b/VulkanSDK/macOS/lib")];
@@ -1361,9 +1387,9 @@ mod tests {
             "-Xlinker",
             "/Users/a,b/VulkanSDK/macOS/lib",
         ];
-        let told = |host, output| -> bool {
+        let told_by = |kind, host, output| -> bool {
             let input = LinkInput {
-                kind: CompilerKind::Clang,
+                kind,
                 target: Target::native(host).unwrap(),
                 version: Version {
                     major: 18,
@@ -1387,8 +1413,14 @@ mod tests {
                     .any(|a| a.starts_with("-Wl,") && a.contains("a,b")),
                 "{args:?}"
             );
-            args.windows(recorded.len()).any(|w| w == recorded)
+            let Some(at) = args.windows(recorded.len()).position(|w| w == recorded) else {
+                return false;
+            };
+            let own = args.iter().position(|a| a.contains("-rpath,"));
+            assert!(own.is_some_and(|own| own < at), "{args:?}");
+            true
         };
+        let told = |host, output| told_by(CompilerKind::Clang, host, output);
         let exe = Linked::Executable {
             subsystem: Subsystem::Console,
             of_shared: false,
@@ -1405,6 +1437,8 @@ mod tests {
         }
         assert!(!told(Windows, exe));
         assert!(!told(Windows, shared));
+        assert!(told_by(CompilerKind::Gcc, Linux, exe));
+        assert!(told_by(CompilerKind::Gcc, Linux, shared));
     }
 
     /// The whole macOS link line of Apple Clang and Clang, for an

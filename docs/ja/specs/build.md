@@ -287,6 +287,10 @@ Linux では、Windows だけの行（`subsystem`、import ライブラリ、`-f
 
 - 理由: テストの実行ファイルは `test/<パッケージ名>/bin/` にあり、`.so` の隣にない。`$ORIGIN` からの相対パスで同じディレクトリを指せば、`cuno test` は環境変数を足さずにテストを起動でき、cuno の外で起動しても同じ `.so` を読む。
 
+Linux のリンク（実行ファイルと `shared` の `.so`）には、`-Wl,--enable-new-dtags` も付け、rpath を RUNPATH として書かせる。
+
+- 理由: GNU の `ld` の既定は古い形の RPATH で、ディストリビューションが変えていることがある（Ubuntu は RUNPATH）。RPATH は `LD_LIBRARY_PATH` より先に探されるので、利用者が実行時に別のライブラリへ差し替えられず、読んだライブラリがさらにほかのライブラリを読むときにも効く。ディストリビューションによらず同じ探し方にする。
+
 macOS では、Linux と同じく Windows だけの行の引数を付けない。リンカはドライバの既定（Apple の `ld`）で、`-fuse-ld` は指定しない。実行ファイルには `-Wl,-rpath,@executable_path`、テストの実行ファイルには `-Wl,-rpath,@executable_path/../../..` を、`subsystem` の行の位置に 1 つの引数として付ける。Linux の `$ORIGIN` と同じく、そのプロファイルのディレクトリを指す。
 
 macOS で `runtime = "static"` はエラー（終了コード 3）。C ランタイムも C++ の標準ライブラリ（libc++）も OS の共有ライブラリで、取り込む手段がない。OS ごとに分けるなら `[platform.<OS>.build]` に書く。

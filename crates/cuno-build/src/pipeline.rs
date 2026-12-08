@@ -2565,12 +2565,15 @@ mod tests {
     }
 
     /// Every link that takes an installed library, the program's, the
-    /// package's own shared library and a dependency's, records where
-    /// `cuno_deps` found it is loaded from, once though two libraries of
-    /// one SDK share it; a recipe's library and a package's own `lib-dirs`
-    /// are not recorded (`docs/en/specs/dependencies.md`, "System libraries
-    /// (Vulkan SDK, etc.)"). Planned for macOS; Linux's links take the same
-    /// run directories (`flags::link`).
+    /// package's own shared library and a dependency's, is given the run
+    /// directories `cuno_deps` set on it, each once though two libraries
+    /// of one SDK share one; a package's own `lib-dirs` are not
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)"). Which packages have run directories is `cuno_deps`'s
+    /// (`an_installed_library_s_package_links_what_its_os_table_says`), and
+    /// how each format's link records them is `flags::link`'s
+    /// (`a_link_records_where_installed_libraries_are`); the plan here is
+    /// for macOS, and Linux's takes the same.
     ///
     /// Mutation: in `link_inputs`, take every dependency's `lib-dirs`
     /// instead, none, or record a directory twice; give the shared
@@ -2595,20 +2598,6 @@ mod tests {
         // Two installed libraries in one SDK, as Vulkan and shaderc are.
         let (_sdk_dir, sdk) = dependency("sdk", "/opt/sdk/lib", true);
         let (_shader_dir, shader) = dependency("shader", "/opt/sdk/lib", true);
-        // A recipe's library is from the index too, and has none.
-        let (_recipe_dir, mut recipe) = dependency("built", "/opt/built/lib", false);
-        recipe.from_index = true;
-        recipe.recipe = Some(RecipeBuild {
-            source: PathBuf::from("/src"),
-            editable: false,
-            dir: PathBuf::from("/recipes/built"),
-            builds: PathBuf::from("/builds"),
-            options: Default::default(),
-            links: vec!["built".to_owned()],
-            features: Vec::new(),
-            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
-            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
-        });
         let (_own_dir, own) = dependency("own", "/opt/own/lib", false);
         let sdk = std::sync::Arc::new(sdk);
         // A shared library of a package cuno builds, linking the SDK itself.
@@ -2618,7 +2607,7 @@ mod tests {
         mid.dependencies.push(sdk.clone());
         let mut app = ResolvedPackage::new(root.path(), manifest);
         app.dependencies.push(sdk);
-        for d in [shader, recipe, own, mid] {
+        for d in [shader, own, mid] {
             app.dependencies.push(std::sync::Arc::new(d));
         }
         let planned = planned_for(&app, Target::native(HostOs::Macos).unwrap());

@@ -2899,9 +2899,13 @@ mod tests {
     /// the library directories found (`dependencies.md`, "System
     /// libraries (Vulkan SDK, etc.)").
     ///
+    /// The variable named the installation, so the package is loaded from
+    /// its `lib` at run time.
+    ///
     /// Mutation: in `system_package`, link the recipe's `links` in place
-    /// of the OS table's, leave the found `lib_dirs` off its manifest, or
-    /// leave its headers out; this test fails.
+    /// of the OS table's, leave the found `lib_dirs` off its manifest,
+    /// leave its headers out, or leave its run directories off the
+    /// package; this test fails.
     #[test]
     fn an_installed_library_s_package_links_what_its_os_table_says() {
         let dir = packages(&[(
@@ -2961,6 +2965,7 @@ mod tests {
         };
         assert_eq!(fake.manifest.build.links, Some(vec!["fake".to_owned()]));
         assert_eq!(fake.manifest.build.lib_dirs, Some(vec![sdk.join("lib")]));
+        assert_eq!(fake.run_dirs, [sdk.join("lib")]);
         assert_eq!(
             fake.manifest.lib.as_ref().map(|l| l.public_headers.clone()),
             Some(vec![sdk.join("include")])
