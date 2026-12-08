@@ -1186,9 +1186,8 @@ fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError> {
     if std::fs::read_to_string(&id).is_ok_and(|made_for| made_for == key) {
         return Ok(());
     }
-    let unwritable = |path: &Path, e: std::io::Error| BuildError::NotPlaced {
-        file: path.display().to_string(),
-        reason: e.to_string(),
+    let unwritable = |path: &Path, e: std::io::Error| {
+        BuildError::HomeUnwritable(cuno_core::held::HomeUnwritable::new(path, e))
     };
     if let Err(e) = std::fs::remove_dir_all(dir)
         && e.kind() != std::io::ErrorKind::NotFound
@@ -1236,17 +1235,7 @@ fn hold_recipe_homes(
     homes.dedup_by(|a, b| a.0 == b.0);
     let mut held = Vec::new();
     for (dir, key, package) in homes {
-        let mut lock = dir.as_os_str().to_owned();
-        lock.push(".lock");
-        let lock = PathBuf::from(lock);
-        let failed = |e: std::io::Error| BuildError::NotPlaced {
-            file: lock.display().to_string(),
-            reason: e.to_string(),
-        };
-        if let Some(parent) = lock.parent() {
-            std::fs::create_dir_all(parent).map_err(failed)?;
-        }
-        let file = cuno_core::held::hold(&lock, None, &mut || {
+        let file = cuno_core::held::hold_home_dir(&dir, None, &mut || {
             shell.status(
                 "Waiting",
                 format!(
@@ -1255,16 +1244,7 @@ fn hold_recipe_homes(
                 ),
             );
         })
-        .map_err(|e| {
-            if cuno_core::held::is_unlockable(&e) {
-                BuildError::Unlockable {
-                    file: lock.display().to_string(),
-                    reason: e.to_string(),
-                }
-            } else {
-                failed(e)
-            }
-        })?;
+        .map_err(BuildError::HomeUnwritable)?;
         held.push(file);
         claim_recipe_home(&dir, &key)?;
     }

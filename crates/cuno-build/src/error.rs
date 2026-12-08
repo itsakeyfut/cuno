@@ -106,14 +106,11 @@ pub enum BuildError {
         /// Why.
         reason: String,
     },
-    /// A recipe's build directory whose lock the file system cannot take
-    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
-    Unlockable {
-        /// The lock file, as shown.
-        file: String,
-        /// Why.
-        reason: String,
-    },
+    /// A recipe's build in the cuno home that cannot be written, or whose
+    /// lock the file system cannot take: the cuno home's one error, as the
+    /// cache shows it (`docs/en/specs/dependencies.md`, "Fetching and the
+    /// cache").
+    HomeUnwritable(cuno_core::held::HomeUnwritable),
     /// `cuno run` without `--bin`, and more than one executable.
     SeveralBins {
         /// The executables' names, comma separated.
@@ -241,9 +238,7 @@ impl fmt::Display for BuildError {
             ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
             BuildError::NotPlaced { file, reason } => write!(f, "could not write {file}: {reason}"),
-            BuildError::Unlockable { file, reason } => {
-                write!(f, "cannot write {file} in the cuno home: {reason}")
-            }
+            BuildError::HomeUnwritable(e) => e.fmt(f),
             BuildError::SeveralBins { .. } => {
                 f.write_str("several executables can be run; choose one with --bin")
             }
@@ -311,7 +306,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
-            | BuildError::Unlockable { .. }
+            | BuildError::HomeUnwritable(_)
             | BuildError::NotAscii { .. }
             | BuildError::PathTooLong { .. }
             | BuildError::RecipeBuildTooDeep { .. }
@@ -385,9 +380,7 @@ impl CunoError for BuildError {
                 "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
                     .to_owned(),
             ),
-            BuildError::Unlockable { .. } => Some(
-                "set CUNO_HOME to a directory on a file system that can lock files".to_owned(),
-            ),
+            BuildError::HomeUnwritable(e) => Some(e.help().to_owned()),
             BuildError::NotAscii { what, .. } => Some(
                 match what {
                     NotAscii::Target => "build into a directory whose path is ASCII (--target-dir, CUNO_TARGET_DIR or [build] target-dir)",
@@ -464,26 +457,40 @@ mod tests {
         assert_eq!(layout.exit_class(), ExitClass::Setup);
     }
 
-    /// A lock the file system cannot take: what a user reads, the help and
-    /// the exit code (`dependencies.md`, "Fetching and the cache").
+    /// A recipe build's place in the cuno home that cannot be written, or
+    /// whose lock cannot be taken, reads as the cache's does, with its
+    /// help, exit code 3 (`dependencies.md`, "Fetching and the cache").
     ///
-    /// Mutation: change the message, the help or the exit class of
-    /// `Unlockable`; this test fails.
+    /// Mutation: give `HomeUnwritable` a message or help of its own, or
+    /// another exit class; this test fails.
     #[test]
-    fn a_file_system_that_cannot_lock_reads_as_the_spec_says() {
-        let error = BuildError::Unlockable {
-            file: "/n/.cuno/builds/x.lock".into(),
-            reason: "it cannot be locked here (no locks)".into(),
-        };
+    fn the_cuno_home_s_write_error_reads_as_the_spec_says() {
+        let path = std::path::Path::new("/n/.cuno/builds/x");
+        let denied = BuildError::HomeUnwritable(cuno_core::held::HomeUnwritable::new(
+            path,
+            std::io::Error::other("access is denied"),
+        ));
         assert_eq!(
-            error.to_string(),
-            "cannot write /n/.cuno/builds/x.lock in the cuno home: it cannot be locked here (no locks)"
+            denied.to_string(),
+            "cannot write /n/.cuno/builds/x in the cuno home: access is denied"
         );
         assert_eq!(
-            error.help().as_deref(),
+            denied.help().as_deref(),
+            Some("make the cuno home writable, or set CUNO_HOME to a directory that is")
+        );
+        assert_eq!(denied.exit_class(), ExitClass::Setup);
+        let unlockable = BuildError::HomeUnwritable(cuno_core::held::HomeUnwritable::new(
+            path,
+            cuno_core::held::unlockable(std::io::Error::other("no locks")),
+        ));
+        assert_eq!(
+            unlockable.to_string(),
+            "cannot write /n/.cuno/builds/x in the cuno home: it cannot be locked here (no locks)"
+        );
+        assert_eq!(
+            unlockable.help().as_deref(),
             Some("set CUNO_HOME to a directory on a file system that can lock files")
         );
-        assert_eq!(error.exit_class(), ExitClass::Setup);
     }
 
     /// An executable named as one of cuno's directories is the project's

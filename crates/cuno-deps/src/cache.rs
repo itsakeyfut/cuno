@@ -250,7 +250,7 @@ impl<'a> Cache<'a> {
             help: None,
             quoted: Vec::new(),
         })?;
-        std::fs::create_dir_all(&url_dir).map_err(|e| unwritable(&url_dir, &e))?;
+        std::fs::create_dir_all(&url_dir).map_err(|e| unwritable(&url_dir, e))?;
         // A name of this download's own, so that no other download, in this
         // process or another, writes or removes it.
         let file = tempfile_in(&url_dir)?;
@@ -390,7 +390,7 @@ impl<'a> Cache<'a> {
         file: &Path,
         into: &Path,
     ) -> Result<(), ConfigError> {
-        std::fs::create_dir_all(into).map_err(|e| unwritable(into, &e))?;
+        std::fs::create_dir_all(into).map_err(|e| unwritable(into, e))?;
         let extractor = kind.extractor(self.fetch_host);
         let file = file.as_os_str();
         let list: [&std::ffi::OsStr; 2] = match extractor {
@@ -605,14 +605,7 @@ impl<'a> Cache<'a> {
 /// dropped, through `<dir>.lock`, which the operating system lets go of
 /// when a process ends however it ends.
 fn exclusive(dir: &Path) -> Result<std::fs::File, ConfigError> {
-    let mut lock = dir.as_os_str().to_owned();
-    lock.push(".lock");
-    let lock = PathBuf::from(lock);
-    if let Some(parent) = lock.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
-    }
-    cuno_core::held::hold(&lock, Some(crate::GIT_TIMEOUT), &mut || {})
-        .map_err(|e| unwritable(&lock, &e))
+    cuno_core::held::hold_home_dir(dir, Some(crate::GIT_TIMEOUT), &mut || {}).map_err(home_error)
 }
 
 /// A directory of its own in `dir` for one download, removed when dropped.
@@ -620,7 +613,7 @@ fn tempfile_in(dir: &Path) -> Result<DownloadFile, ConfigError> {
     let tmp = tempfile::Builder::new()
         .prefix("download-")
         .tempdir_in(dir)
-        .map_err(|e| unwritable(dir, &e))?;
+        .map_err(|e| unwritable(dir, e))?;
     Ok(DownloadFile(tmp))
 }
 
@@ -882,7 +875,7 @@ impl Cache<'_> {
             .downloader
             .as_ref()
             .map_err(|why| failed(why.clone()))?;
-        std::fs::create_dir_all(&self.tools).map_err(|e| unwritable(&self.tools, &e))?;
+        std::fs::create_dir_all(&self.tools).map_err(|e| unwritable(&self.tools, e))?;
         let file = tempfile_in(&self.tools)?;
         shell.status("Fetching", &what);
         downloader
@@ -932,7 +925,7 @@ fn holds(dir: &Path, id: CacheId<'_>) -> Result<bool, ConfigError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(not_this(
             "the cache holds something with no record of what it is".to_owned(),
         )),
-        Err(e) => Err(unwritable(&id_file(dir), &e)),
+        Err(e) => Err(unwritable(&id_file(dir), e)),
     }
 }
 
@@ -946,7 +939,7 @@ fn place(
     make: impl FnOnce(&Path) -> Result<(), ConfigError>,
 ) -> Result<(), ConfigError> {
     let parent = dir.parent().expect("a cache directory has a parent");
-    std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
+    std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, e))?;
     let name = dir.file_name().expect("a cache directory has a name");
     let mut tmp_name = name.to_owned();
     tmp_name.push(format!(".tmp-{}", std::process::id()));
@@ -963,13 +956,13 @@ fn place(
         && let Err(e) = std::fs::write(id_file(dir), id.as_str())
     {
         let _ = std::fs::remove_dir_all(&tmp);
-        return Err(unwritable(&id_file(dir), &e));
+        return Err(unwritable(&id_file(dir), e));
     }
     if let Err(e) = std::fs::rename(&tmp, dir) {
         let _ = std::fs::remove_dir_all(&tmp);
         // Another process placed it first.
         if !dir.is_dir() {
-            return Err(unwritable(dir, &e));
+            return Err(unwritable(dir, e));
         }
     }
     Ok(())
@@ -1012,18 +1005,18 @@ fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
 }
 
 /// The error for a place in the cache that cannot be written, or whose
-/// lock the file system cannot take (`dependencies.md`, "Fetching and the
-/// cache").
-fn unwritable(path: &Path, e: &std::io::Error) -> ConfigError {
-    let help = if cuno_core::held::is_unlockable(e) {
-        "set CUNO_HOME to a directory on a file system that can lock files"
-    } else {
-        "make the cuno home writable, or set CUNO_HOME to a directory that is"
-    };
+/// lock the file system cannot take: the cuno home's one error
+/// ([`cuno_core::held::HomeUnwritable`]).
+fn unwritable(path: &Path, e: std::io::Error) -> ConfigError {
+    home_error(cuno_core::held::HomeUnwritable::new(path, e))
+}
+
+/// `e` as the error a command shows.
+fn home_error(e: cuno_core::held::HomeUnwritable) -> ConfigError {
     ConfigError {
-        message: format!("cannot write {} in the cuno home: {e}", path.display()),
+        message: e.to_string(),
         location: None,
-        help: Some(help.to_owned()),
+        help: Some(e.help().to_owned()),
         quoted: Vec::new(),
     }
 }
@@ -1034,22 +1027,24 @@ mod tests {
 
     /// A place in the cache that cannot be written says to make it
     /// writable; one whose lock the file system cannot take says to move
-    /// the cuno home (`dependencies.md`, "Fetching and the cache").
+    /// the cuno home (`dependencies.md`, "Fetching and the cache"): the
+    /// cuno home's one error, which the recipe builds show too.
     ///
-    /// Mutation: give both the same help; this test fails.
+    /// Mutation: give the cache a message or help of its own; this test
+    /// fails.
     #[test]
     fn a_file_system_that_cannot_lock_says_to_move_the_cuno_home() {
         let path = Path::new("/n/.cuno/sources/x.lock");
         let denied = unwritable(
             path,
-            &std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         );
         assert_eq!(
             denied.help.as_deref(),
             Some("make the cuno home writable, or set CUNO_HOME to a directory that is")
         );
         let e = cuno_core::held::unlockable(std::io::Error::from(std::io::ErrorKind::Unsupported));
-        let unlockable = unwritable(path, &e);
+        let unlockable = unwritable(path, e);
         assert!(
             unlockable.message.starts_with(
                 "cannot write /n/.cuno/sources/x.lock in the cuno home: it cannot be locked here ("
@@ -1536,7 +1531,7 @@ mod tests {
         let placed = dir.path().join("abcd");
         assert!(!holds(&placed, CacheId::Repository("abcd1")).unwrap());
         place(&placed, CacheId::Repository("abcd1"), |tmp| {
-            std::fs::create_dir_all(tmp).map_err(|e| unwritable(tmp, &e))
+            std::fs::create_dir_all(tmp).map_err(|e| unwritable(tmp, e))
         })
         .unwrap();
         assert!(holds(&placed, CacheId::Repository("abcd1")).unwrap());

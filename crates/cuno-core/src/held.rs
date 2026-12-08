@@ -106,9 +106,124 @@ pub fn hold(
     }
 }
 
+/// The directory `dir` of the cuno home held for this process until the
+/// file is dropped, through `<dir>.lock`, made with its parent if need be;
+/// waiting as [`hold`] does. The error names what could not be written
+/// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+pub fn hold_home_dir(
+    dir: &Path,
+    limit: Option<Duration>,
+    waiting: &mut dyn FnMut(),
+) -> Result<std::fs::File, HomeUnwritable> {
+    let mut lock = dir.as_os_str().to_owned();
+    lock.push(".lock");
+    let lock = std::path::PathBuf::from(lock);
+    if let Some(parent) = lock.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| HomeUnwritable::new(parent, e))?;
+    }
+    hold(&lock, limit, waiting).map_err(|e| HomeUnwritable::new(&lock, e))
+}
+
+/// A place in the cuno home that cannot be written, or whose lock the file
+/// system cannot take: one error, as `dependencies.md` ("Fetching and the
+/// cache") writes it, for the cache and the recipe builds alike.
+#[derive(Debug)]
+pub struct HomeUnwritable {
+    /// The place.
+    pub path: std::path::PathBuf,
+    /// Why.
+    pub error: std::io::Error,
+}
+
+impl HomeUnwritable {
+    /// `path` could not be written, for `error`.
+    pub fn new(path: &Path, error: std::io::Error) -> Self {
+        HomeUnwritable {
+            path: path.to_owned(),
+            error,
+        }
+    }
+
+    /// What to do: move the cuno home where locks are taken, or make it
+    /// writable.
+    pub fn help(&self) -> &'static str {
+        if is_unlockable(&self.error) {
+            "set CUNO_HOME to a directory on a file system that can lock files"
+        } else {
+            "make the cuno home writable, or set CUNO_HOME to a directory that is"
+        }
+    }
+}
+
+impl std::fmt::Display for HomeUnwritable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "cannot write {} in the cuno home: {}",
+            self.path.display(),
+            self.error
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A place in the cuno home that cannot be written says to make it
+    /// writable; one whose lock the file system cannot take says to move
+    /// the cuno home; both name the place (`dependencies.md`, "Fetching and
+    /// the cache"). The cache and the recipe builds both show this error.
+    ///
+    /// Mutation: give both the same help, or word the message otherwise;
+    /// this test fails.
+    #[test]
+    fn the_cuno_home_s_write_error_reads_as_the_spec_says() {
+        let path = Path::new("/n/.cuno/builds/x.lock");
+        let denied = HomeUnwritable::new(
+            path,
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+        assert_eq!(
+            denied.help(),
+            "make the cuno home writable, or set CUNO_HOME to a directory that is"
+        );
+        assert!(
+            denied
+                .to_string()
+                .starts_with("cannot write /n/.cuno/builds/x.lock in the cuno home: "),
+            "{denied}"
+        );
+        let unlockable = HomeUnwritable::new(
+            path,
+            unlockable(std::io::Error::from(std::io::ErrorKind::Unsupported)),
+        );
+        assert!(
+            unlockable.to_string().starts_with(
+                "cannot write /n/.cuno/builds/x.lock in the cuno home: it cannot be locked here ("
+            ),
+            "{unlockable}"
+        );
+        assert_eq!(
+            unlockable.help(),
+            "set CUNO_HOME to a directory on a file system that can lock files"
+        );
+    }
+
+    /// The lock is `<dir>.lock` beside the directory, its parent made.
+    ///
+    /// Mutation: lock another name, or skip making the parent; this test
+    /// fails.
+    #[test]
+    fn a_home_directory_is_held_through_its_lock_beside_it() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("builds").join("x");
+        let held = hold_home_dir(&dir, None, &mut || {}).unwrap();
+        assert!(home.path().join("builds").join("x.lock").is_file());
+        let refused = hold_home_dir(&dir, Some(Duration::from_millis(100)), &mut || {});
+        assert!(refused.is_err_and(|e| is_held(&e.error)));
+        drop(held);
+    }
 
     /// A file another holder has is waited for, and said so once; it is
     /// had once that holder lets go; with a limit, the wait ends.
