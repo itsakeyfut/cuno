@@ -209,7 +209,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         "header-only" => LibKind::HeaderOnly,
         other => {
             return Err(format!(
-                "has kind \"{other}\", which is not one a recipe builds (static, shared, header-only)"
+                "has kind \"{other}\", which is not a recipe kind (static, shared, header-only)"
             ));
         }
     };

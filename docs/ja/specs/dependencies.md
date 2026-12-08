@@ -577,6 +577,7 @@ sha256 = "..."
 | レシピがない | ``error: the recipe index has no recipe for `<名前>` `` |
 | 条件を満たす版がない | ``error: the recipe index has no version of `<名前>` matching <条件>`` |
 | ソースの SHA-256 が違う | ``error: the source of `<名前>` v<版> from <URL> does not match the recipe's sha256`` |
+| ヘッダだけのレシピの `include` のディレクトリが、展開したアーカイブにない | ``error: the source of `<名前>` v<版> has no directory <include>, which its recipe names as include`` |
 
 レシピに Lua は要らない。SDL3 は CMake の設定だけで書けることを確かめた。レシピで書けないものが現れたら、Lua の逃げ道（#489）を設計する。
 

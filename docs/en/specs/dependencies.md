@@ -577,6 +577,7 @@ The errors are as follows (all exit code 3).
 | No recipe | ``error: the recipe index has no recipe for `<name>` `` |
 | No version meeting the requirement | ``error: the recipe index has no version of `<name>` matching <condition>`` |
 | The source's SHA-256 differs | ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256`` |
+| A header-only recipe's `include` directory is not in the extracted archive | ``error: the source of `<name>` v<version> has no directory <include>, which its recipe names as include`` |
 
 Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
 

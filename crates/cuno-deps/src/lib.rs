@@ -1652,6 +1652,17 @@ impl Resolver<'_> {
                 shell,
             )?
         };
+        // Those this package asks for, checked where they are written, and
+        // those others did in an earlier pass; a header-only recipe has
+        // none, so any it is asked for is an error too.
+        if let Some(e) = unknown_feature(
+            name,
+            &recipe,
+            &entry.dependency.features,
+            &entry.dependency.location,
+        ) {
+            return Err(e);
+        }
         if recipe.kind == LibKind::HeaderOnly {
             return self.header_only_package(name, &recipe, &version, archived);
         }
@@ -1669,16 +1680,6 @@ impl Resolver<'_> {
         );
         let root = archived.package.clone();
         let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
-        // Those this package asks for, checked where they are written, and
-        // those others did in an earlier pass.
-        if let Some(e) = unknown_feature(
-            name,
-            &recipe,
-            &entry.dependency.features,
-            &entry.dependency.location,
-        ) {
-            return Err(e);
-        }
         let mut features: BTreeSet<String> = entry.dependency.features.iter().cloned().collect();
         features.extend(self.feature_pins.get(name).into_iter().flatten().cloned());
         let build = RecipeBuild {
@@ -1728,15 +1729,19 @@ impl Resolver<'_> {
             help: None,
             quoted: Vec::new(),
         };
+        // `recipe::read` refuses a header-only recipe without one.
         let include = recipe
             .include
             .as_deref()
             .expect("a header-only recipe names its include");
+        // Lexical, so `.` names the archive's top itself.
         let headers = cuno_core::paths::lexical(&archived.package.join(include));
-        // The pass that decides fetches nothing to look in.
+        // The first pass only decides versions, fetching no archive (its
+        // `archived` names a directory that need not exist); the pass that
+        // fetches checks the directory.
         if !self.deciding && !headers.is_dir() {
             return Err(plain(format!(
-                "the source of `{name}` v{version} has no {include}"
+                "the source of `{name}` v{version} has no directory {include}, which its recipe names as include"
             )));
         }
         let root = archived.package.clone();
