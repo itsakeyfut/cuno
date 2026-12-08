@@ -51,7 +51,9 @@ const CMAKE_TOP: &str = "cmake-4.5.1-linux-x86_64";
 const CMAKE_SHA: &str = "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d";
 #[cfg(target_os = "macos")]
 const NINJA_SHA: &str = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b";
-/// On macOS where `bin/cmake` sits in the archive, inside an app bundle.
+/// On macOS `bin/cmake` sits inside an app bundle, so the directory the
+/// link replaces is two levels under the archive's top, and its parent is
+/// made first.
 #[cfg(target_os = "macos")]
 const CMAKE_TOP: &str = "cmake-4.5.1-macos-universal/CMake.app/Contents";
 
@@ -614,7 +616,7 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 /// passes, and `cuno update` names the change; the newer build starts from
 /// nothing, so a header only the old version installed is gone and the
 /// new DLL replaces the old beside the program; the static runtime reaches
-/// CMake; and a CMake that fails is `could not compile` with its output,
+/// CMake (off macOS, which refuses it); and a CMake that fails is `could not compile` with its output,
 /// exit code 1 (`dependencies.md`, "Building").
 ///
 /// Mutation: keep the old install, choose the newest version over the
@@ -797,13 +799,14 @@ fn configured(run: &Run) -> bool {
 /// A recipe's build is kept in cuno home by everything handed to it: a
 /// second project with the same settings and a build after `cuno clean`
 /// run no CMake, while another runtime or another recipe option builds
-/// anew in a directory of its own; a directory whose `.id` names another
+/// anew in a directory of its own (macOS has one runtime, so there only
+/// the option does); a directory whose `.id` names another
 /// key is built again; and a build another cuno holds is waited for,
 /// saying so (`docs/en/specs/dependencies.md`, "Building").
 ///
-/// Mutation: build in the project, leave the runtime or the options out of
-/// the key, trust a directory by its name without its `.id`, or skip the
-/// lock; this test fails.
+/// Mutation: build in the project, leave the runtime (off macOS) or the
+/// options out of the key, trust a directory by its name without its
+/// `.id`, or skip the lock; this test fails.
 #[test]
 fn a_recipe_build_is_shared_by_its_key() {
     let Some((name, _)) = COMPILERS
@@ -845,7 +848,7 @@ fn a_recipe_build_is_shared_by_its_key() {
     assert_eq!(builds(&p, "mini").len(), 1);
     // Another runtime: a build of its own; macOS has only the one.
     let runtimes = if cfg!(target_os = "macos") { 1 } else { 2 };
-    if runtimes == 2 {
+    if runtimes > 1 {
         std::fs::write(
             p.path().join("other/Cuno.toml"),
             toml.replace("\"app\"", "\"other\"").replace(

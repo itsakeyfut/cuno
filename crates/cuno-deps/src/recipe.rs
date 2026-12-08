@@ -873,14 +873,14 @@ lib = \"../Lib\"
         }
     }
 
-    /// The bundled Vulkan recipe is the SDK's on Windows and the
-    /// distribution's on Linux: its loader's name on each, and on Linux
-    /// the version from `vulkan_core.h`'s `VK_HEADER_VERSION_COMPLETE`
+    /// The bundled Vulkan recipe is the SDK's on Windows and macOS and the
+    /// distribution's on Linux: its loader's name on each, and on Linux and
+    /// macOS the version from `vulkan_core.h`'s `VK_HEADER_VERSION_COMPLETE`
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     ///
     /// Mutation: drop or change a key of `index/vu/vulkan.toml`'s
-    /// `[system.linux]`, or of its `[system]`; this test fails.
+    /// `[system.linux]`, `[system.macos]` or `[system]`; this test fails.
     #[test]
     fn the_bundled_vulkan_is_found_on_each_host() {
         let on = |host| read(None, "vulkan", host).unwrap().unwrap().system.unwrap();
@@ -897,6 +897,7 @@ lib = \"../Lib\"
                 links: vec!["vulkan".to_owned()],
             }
         );
+        assert_eq!(on(HostOs::Macos), on(HostOs::Linux));
         assert_eq!(
             on(HostOs::Windows),
             System {

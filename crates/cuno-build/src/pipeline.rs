@@ -1357,8 +1357,9 @@ fn plan_recipe(
     if compiler.position_independent {
         args.push(define("CMAKE_POSITION_INDEPENDENT_CODE", &"ON"));
     }
-    // On macOS the SDK and CPU cuno's own build uses, which CMake would
-    // otherwise guess (`dependencies.md`, "Building").
+    // On macOS the SDK and CPU cuno's own build uses, named rather than
+    // left to CMake's defaults (`dependencies.md`, "Building"). `SDKROOT`
+    // is always set for a macOS build: the toolchain stops without an SDK.
     if let Some(architectures) = compiler.osx_architectures {
         args.push(define("CMAKE_OSX_ARCHITECTURES", &architectures));
         if let Some(sdk) = tool.env.get("SDKROOT") {
@@ -2265,7 +2266,11 @@ mod tests {
     /// `package`'s build planned for `target` on a Windows host, nothing
     /// run.
     fn planned_for(package: &ResolvedPackage, target: Target) -> Planned {
-        let env = Env::from_pairs([], NameCase::Insensitive);
+        planned_with(package, target, Env::from_pairs([], NameCase::Insensitive))
+    }
+
+    /// [`planned_for`] with `env` as the toolchain's environment.
+    fn planned_with(package: &ResolvedPackage, target: Target, env: Env) -> Planned {
         let fake = Fake::default();
         let request = Request {
             package,
@@ -2538,6 +2543,55 @@ mod tests {
                 "-DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc",
                 "-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc",
             ]
+        );
+    }
+
+    /// A recipe built for macOS tells CMake arm64 and the SDK the build's
+    /// environment names, a path with a space kept as one argument; other
+    /// targets name neither (`docs/en/specs/dependencies.md`, "Building").
+    ///
+    /// Mutation: in `plan_recipe`, leave out `CMAKE_OSX_ARCHITECTURES` or
+    /// `CMAKE_OSX_SYSROOT`, or pass them for a Linux target; this test
+    /// fails.
+    #[test]
+    fn a_macos_recipe_tells_cmake_the_sdk_and_arm64() {
+        let (root, manifest) = package();
+        let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        mini.manifest.package.name = "mini".into();
+        mini.recipe = Some(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
+        });
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        app.dependencies.push(std::sync::Arc::new(mini));
+        let sdk = "/Apps/My SDK/MacOSX.sdk";
+        let told = |target| -> Vec<String> {
+            let env = Env::from_pairs([("SDKROOT".into(), sdk.into())], NameCase::Sensitive);
+            let planned = planned_with(&app, target, env);
+            (planned.graph.steps.iter())
+                .filter(|s| matches!(s.kind, StepKind::Recipe { .. }))
+                .flat_map(|s| s.args.iter().map(|a| a.to_string_lossy().into_owned()))
+                .filter(|a| a.contains("_OSX_"))
+                .collect()
+        };
+        assert_eq!(
+            told(Target::native(HostOs::Macos).unwrap()),
+            [
+                "-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned(),
+                format!("-DCMAKE_OSX_SYSROOT={sdk}"),
+            ]
+        );
+        assert_eq!(
+            told(Target::native(HostOs::Linux).unwrap()),
+            Vec::<String>::new()
         );
     }
 

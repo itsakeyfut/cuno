@@ -2950,13 +2950,13 @@ mod tests {
     }
 
     /// With the variable unset, Linux looks in `/usr`, where a
-    /// distribution's packages install; Windows says it is not set
+    /// distribution's packages install; Windows and macOS say it is not set
     /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)"). The
     /// header directory is one no system has, so that `/usr` is named on
     /// either host.
     ///
     /// Mutation: say the variable is not set on Linux too, or look in `/usr`
-    /// on Windows; this test fails.
+    /// on Windows or macOS; this test fails.
     #[test]
     fn linux_looks_in_usr_when_the_variable_is_unset() {
         let system = recipe::System {
@@ -2973,12 +2973,15 @@ mod tests {
                 "set SDK to where v is installed".to_owned()
             )
         );
-        assert_eq!(
-            on(cuno_core::HostOs::Windows),
-            (
-                "`v` is to be the installed one, but SDK is not set".to_owned(),
-                "install v, or set SDK to where it is".to_owned()
-            )
-        );
+        for host in [cuno_core::HostOs::Windows, cuno_core::HostOs::Macos] {
+            assert_eq!(
+                on(host),
+                (
+                    "`v` is to be the installed one, but SDK is not set".to_owned(),
+                    "install v, or set SDK to where it is".to_owned()
+                ),
+                "{host:?}"
+            );
+        }
     }
 }
