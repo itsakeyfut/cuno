@@ -800,6 +800,17 @@ mod tests {
         mode: Mode,
         library: Option<Library<'_>>,
     ) -> Graph {
+        planned_lto(target, kind, mode, library, false)
+    }
+
+    /// [`planned_for`], linked with LTO when `lto`.
+    fn planned_lto(
+        target: Target,
+        kind: CompilerKind,
+        mode: Mode,
+        library: Option<Library<'_>>,
+        lto: bool,
+    ) -> Graph {
         let sources = sources();
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
@@ -821,6 +832,7 @@ mod tests {
             )
         };
         let mut link = compile(Lang::Cxx, PROGRAM);
+        link.profile.lto = lto;
         // A library and what its link reads: the library tests look for it.
         if library.is_some() {
             link.build.links = vec!["user32".into()];
@@ -1008,6 +1020,55 @@ mod tests {
                 .is_some_and(|p| Path::new(p) == Path::new("C:/p/target/debug/lib/app.lib"))),
             "{args:?}"
         );
+    }
+
+    /// A macOS link with LTO and debug information keeps its LTO object
+    /// beside the package's objects, named after what it links: each
+    /// executable and the shared library their own (`docs/en/specs/build.md`,
+    /// "Linking").
+    ///
+    /// Mutation: in `plan`, give either link another package's or another
+    /// output's LTO object; this test fails.
+    #[test]
+    fn a_macos_lto_link_keeps_its_object_beside_the_package_s() {
+        let macos = Target::native(HostOs::Macos).unwrap();
+        let graph = planned_lto(
+            macos,
+            CompilerKind::AppleClang,
+            Mode::Compile,
+            Some(Library::Shared("app")),
+            true,
+        );
+        let kept: Vec<(String, String)> = graph
+            .steps
+            .iter()
+            .filter(|s| matches!(s.kind, StepKind::Link { .. } | StepKind::LinkShared { .. }))
+            .map(|s| {
+                let args: Vec<String> = s
+                    .args
+                    .iter()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect();
+                let at = args
+                    .iter()
+                    .position(|a| a == "-object_path_lto")
+                    .unwrap_or_else(|| panic!("{args:?}"));
+                (
+                    s.output.file_name().unwrap().to_string_lossy().into_owned(),
+                    args[at + 2].clone(),
+                )
+            })
+            .collect();
+        // The library and at least one executable.
+        assert!(kept.iter().any(|(o, _)| o.ends_with(".dylib")), "{kept:?}");
+        assert!(kept.iter().any(|(o, _)| !o.ends_with(".dylib")), "{kept:?}");
+        for (output, object) in kept {
+            assert_eq!(
+                Path::new(&object),
+                Path::new("C:/p/target/debug/obj/app").join(format!("{output}.lto.o")),
+                "{output}"
+            );
+        }
     }
 
     /// For a Linux target, on any host, a static library is

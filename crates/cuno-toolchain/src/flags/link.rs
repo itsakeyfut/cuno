@@ -239,10 +239,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                         // Apple's `ld` otherwise writes the LTO object to a
                         // temporary file it removes, which the debug
                         // information then points at (build.md, "Linking").
+                        // A path, so through `-Xlinker`.
                         if profile.debug_info {
-                            let mut kept = OsString::from("-Wl,-object_path_lto,");
-                            kept.push(input.lto_object);
-                            args.push(kept);
+                            push(&mut args, &["-Xlinker", "-object_path_lto", "-Xlinker"]);
+                            args.push(input.lto_object.into());
                         }
                     }
                     BinaryFormat::Coff => {}
@@ -1252,12 +1252,21 @@ mod tests {
     /// either setting, or for ELF or COFF, nothing is said
     /// (`docs/en/specs/build.md`, "Linking").
     ///
-    /// Mutation: drop `-Wl,-object_path_lto`, pass it without
-    /// `debug-info`, or pass it for ELF; this test fails.
+    /// The path goes through `-Xlinker`, whole, as every path does: `-Wl,`
+    /// would split one holding a comma.
+    ///
+    /// Mutation: drop `-object_path_lto`, pass it without `debug-info`,
+    /// pass it for ELF, or pass it with `-Wl,`; this test fails.
     #[test]
     fn a_macos_lto_link_keeps_its_object_for_the_debug_information() {
-        let lto_object = Path::new("obj/app/app.lto.o");
-        let kept = "-Wl,-object_path_lto,obj/app/app.lto.o";
+        // A comma, which `-Wl,` would split the path at.
+        let lto_object = Path::new("/Users/a,b/obj/app/app.lto.o");
+        let kept = [
+            "-Xlinker",
+            "-object_path_lto",
+            "-Xlinker",
+            "/Users/a,b/obj/app/app.lto.o",
+        ];
         let told = |host, kind, debug_info, lto| -> bool {
             let profile = ProfileSettings {
                 debug_info,
@@ -1282,9 +1291,17 @@ mod tests {
                 cxx: false,
                 lto_object,
             };
-            link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
-                .iter()
-                .any(|a| a.to_str() == Some(kept))
+            let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect();
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.starts_with("-Wl,") && a.contains("object_path_lto")),
+                "{args:?}"
+            );
+            args.windows(kept.len()).any(|w| w == kept)
         };
         use crate::HostOs::{Linux, Macos, Windows};
         for kind in [CompilerKind::AppleClang, CompilerKind::Clang] {
@@ -1369,7 +1386,10 @@ mod tests {
                 "-g",
                 "-flto",
                 "-Wl,-mllvm,-O3",
-                "-Wl,-object_path_lto,obj/app.lto.o",
+                "-Xlinker",
+                "-object_path_lto",
+                "-Xlinker",
+                "obj/app.lto.o",
             ];
             assert_eq!(
                 line(exe(""), "app"),

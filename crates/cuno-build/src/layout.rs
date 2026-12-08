@@ -280,9 +280,11 @@ impl Layout {
     }
 
     /// Where a macOS link of `output` for `package` keeps its LTO object,
-    /// which the debug information points at: `obj/<package>/<output's
-    /// file name>.lto.o`, beside the package's objects
-    /// (`docs/en/specs/build.md`, "Linking").
+    /// which the debug information points at: `<package>/<output's file
+    /// name>.lto.o` in the objects' directory (`obj/`, or a test build's
+    /// `test/`), beside the package's objects (`docs/en/specs/build.md`,
+    /// "Linking"). The name is made ASCII as the objects' are; every output
+    /// cuno links has a file name.
     pub fn lto_object(&self, package: &str, output: &Path) -> PathBuf {
         let mut name = output.file_name().map(ascii_name).unwrap_or_default();
         name.push(".lto.o");
