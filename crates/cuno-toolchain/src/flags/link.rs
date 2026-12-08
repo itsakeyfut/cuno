@@ -169,8 +169,10 @@ fn rpath_from(origin: &str, relative: &str) -> String {
     }
 }
 
-/// `dirs` as rpaths, each through `-Xlinker`, whole: a path, which `-Wl,`
-/// would split at its commas.
+/// `dirs` as rpaths, each through `-Xlinker` as one argument. Unlike the
+/// `@executable_path` and `@loader_path` rpaths, which cuno writes, these
+/// are the user's directories, and `-Wl,-rpath,<dir>` would split one
+/// holding a comma into several linker arguments.
 fn push_run_dirs(args: &mut Vec<OsString>, dirs: &[PathBuf]) {
     for dir in dirs {
         args.extend(["-Xlinker", "-rpath", "-Xlinker"].map(OsString::from));
@@ -309,7 +311,9 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 }
                 // macOS: a library is found through the user's rpath, and
                 // finds what it loads beside itself (build.md, "Building a
-                // library" and "Linking").
+                // library" and "Linking"); both also look where the
+                // installed libraries they link are (dependencies.md,
+                // "System libraries (Vulkan SDK, etc.)").
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::MachO) => {
                     args.push(rpath_from("@executable_path", libraries_at).into());
                     push_run_dirs(&mut args, input.run_dirs);

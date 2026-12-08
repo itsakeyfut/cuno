@@ -2455,6 +2455,8 @@ fn an_installed_rpath_library_loads_on_macos() {
         .file("sdk/1.0.0/Include/fake.h", "int fake_value(void);\n")
         .file("fake.c", "int fake_value(void) { return 7; }\n");
     set_index(&p);
+    // A recipe needs `kind` and `build-system`, though only `[system]` is
+    // used here.
     let idx = p.path().join("idx/fa");
     std::fs::create_dir_all(&idx).unwrap();
     std::fs::write(
@@ -2463,6 +2465,8 @@ fn an_installed_rpath_library_loads_on_macos() {
          [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
     )
     .unwrap();
+    // The installation's library is built by Xcode's clang, whichever
+    // compiler builds the program, as an SDK's is built elsewhere.
     let sdk = p.path().join("sdk/1.0.0");
     let lib = sdk.join("Lib");
     std::fs::create_dir_all(&lib).unwrap();
