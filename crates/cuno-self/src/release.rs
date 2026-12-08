@@ -89,8 +89,10 @@ impl fmt::Display for Version {
 }
 
 /// The archive a release of `version` carries for `host`: a zip for
-/// Windows, a tar.gz for Linux and macOS (arm64), each with the executable at its top
-/// (`docs/en/specs/distribution.md`, "Installation").
+/// Windows, a tar.gz for Linux (x86_64) and macOS (arm64), each with the
+/// executable at its top (`docs/en/specs/distribution.md`, "Installation").
+/// The machine is not checked: cuno is released for one per system, and
+/// install.sh refuses any other before a cuno is placed there.
 /// `.github/workflows/release.yml` packs them under the same names.
 /// Any other system has none: [`SelfError::NoRelease`].
 pub fn archive_name(version: &str, host: HostOs) -> Result<String, SelfError> {
@@ -274,9 +276,12 @@ mod tests {
     /// `dist/*.tar.gz`, which the Linux test holds), and the release waits
     /// for it.
     ///
-    /// Mutation: drop `binary-macos` from the release's `needs`, rename its
-    /// upload, drop the `.sha256` from it, build for another target, or run
-    /// it off macOS; this test fails.
+    /// Mutation: drop `binary-macos` from the release's `needs` (wherever
+    /// it stands in the list), drop its own `needs: check-version`, rename
+    /// its upload, drop the `.sha256` from it or write it under another name
+    /// or with another algorithm, pack the archive without cuno, copy
+    /// another build's binary, build for another target, or run it off
+    /// macOS; this test fails.
     #[test]
     fn the_macos_job_is_wired_into_the_release() {
         let workflow =
@@ -288,12 +293,28 @@ mod tests {
             .lines()
             .find_map(|l| l.trim().strip_prefix("needs: "))
             .expect("the release job's needs");
-        assert!(needs.contains(" binary-macos,"), "{needs}");
-        assert!(macos.contains("    runs-on: macos-latest\n"), "{macos}");
-        assert!(
-            macos.contains("cargo build --release --locked -p cuno --target aarch64-apple-darwin"),
-            "{macos}"
-        );
+        let needs: Vec<&str> = needs
+            .trim_matches(|c| c == '[' || c == ']')
+            .split(',')
+            .map(str::trim)
+            .collect();
+        assert!(needs.contains(&"binary-macos"), "{needs:?}");
+        // What it is built and packed as: the version it is named with, the
+        // arm64 binary itself, every file at the archive's top, and a
+        // SHA-256 under the name the upload, install.sh and `cuno self
+        // update` take.
+        for line in [
+            "    runs-on: macos-latest\n",
+            "    needs: check-version\n",
+            "--profile minimal --target aarch64-apple-darwin\n",
+            "cargo build --release --locked -p cuno --target aarch64-apple-darwin\n",
+            "cp target/aarch64-apple-darwin/release/cuno README.md LICENSE-MIT LICENSE-APACHE stage/\n",
+            "tar -czf \"$TARBALL\" -C stage cuno README.md LICENSE-MIT LICENSE-APACHE\n",
+            "shasum -a 256 \"$TARBALL\" > \"$TARBALL.sha256\"\n",
+            "if-no-files-found: error\n",
+        ] {
+            assert!(macos.contains(line), "{line} not in binary-macos");
+        }
         let upload = macos
             .split("actions/upload-artifact@")
             .nth(1)

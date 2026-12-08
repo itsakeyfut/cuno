@@ -14,9 +14,9 @@
 #    SHA-256, with install.ps1 beside them; `binary-linux` builds the Linux
 #    x64 binary, statically linked with musl, and packs its tar.gz and
 #    SHA-256, with install.sh beside them; `binary-macos` builds the macOS
-#    arm64 binary and packs its tar.gz and SHA-256. `verify` packages and builds
-#    every crate for a final release. Neither holds a credential, and
-#    nothing is published unless both pass.
+#    arm64 binary and packs its tar.gz and SHA-256. `verify` packages and
+#    builds every crate for a final release. None of them holds a
+#    credential, and nothing is published unless all pass.
 # 3. `release`, in the `crates-io` environment (which asks the owner to
 #    approve), publishes a final release's crates to crates.io without
 #    building them, with release-plz's own release binary checked against

@@ -21,7 +21,7 @@ fn copy_into(dir: &Path) -> std::path::PathBuf {
 
 /// A cuno that is neither in the cuno home's `bin` nor cargo's is not
 /// rewritten, and says how to install it with this system's one-liner
-/// (PowerShell on Windows, the shell on Linux): exit code 3, so a script
+/// (PowerShell on Windows, the shell on Linux and macOS): exit code 3, so a script
 /// does not take it as updated.
 ///
 /// Mutation: let `Method::Other` through to the update, exit 0 for it, or

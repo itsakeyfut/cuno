@@ -33,14 +33,18 @@ fn method_of(exe: &Path, env: &Env, host: HostOs) -> Result<Method, Box<dyn Cuno
 /// Refuses `cuno self update` on a host cuno publishes no release for (exit
 /// code 3), in the words a build there is refused with, rather than giving
 /// it another system's executable.
+///
 /// The hosts are the ones a release archive is named for
 /// (`cuno_self::release::archive_name`), so the two cannot disagree.
 fn refuse_unreleased(host: HostOs) -> Result<(), Box<dyn CunoError>> {
+    // Only whether there is a name matters, not the version in it.
     match cuno_self::release::archive_name("0.0.0", host) {
         Ok(_) => Ok(()),
         Err(cuno_self::SelfError::NoRelease { os }) => {
             Err(Box::new(ToolchainError::UnsupportedHost { os }))
         }
+        // `archive_name` fails with `NoRelease` alone today; any other
+        // error it gains is still reported, not taken for a release.
         Err(other) => Err(Box::new(other)),
     }
 }
