@@ -225,6 +225,20 @@ mod tests {
         drop(held);
     }
 
+    /// A lock whose directory cannot be made names that directory, not the
+    /// lock in it.
+    ///
+    /// Mutation: name the lock when its parent cannot be made; this test
+    /// fails.
+    #[test]
+    fn a_parent_that_cannot_be_made_is_the_place_named() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("builds");
+        std::fs::write(&file, "").unwrap();
+        let refused = hold_home_dir(&file.join("x"), None, &mut || {}).unwrap_err();
+        assert_eq!(refused.path, file);
+    }
+
     /// A file another holder has is waited for, and said so once; it is
     /// had once that holder lets go; with a limit, the wait ends.
     ///

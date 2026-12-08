@@ -2080,6 +2080,30 @@ mod tests {
     use super::*;
     use cuno_core::Verbosity;
 
+    /// A recipe's build in the cuno home whose claim cannot be written is
+    /// the cuno home's error, naming the file that could not be written
+    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+    ///
+    /// Mutation: give the claim its own error again, or name the build's
+    /// directory instead of the file; this test fails.
+    #[test]
+    fn a_claim_that_cannot_be_written_names_its_file_in_the_cuno_home() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("x");
+        // Where the claim is written first, taken by a directory.
+        let written = home.path().join(format!("x.id.tmp-{}", std::process::id()));
+        std::fs::create_dir(&written).unwrap();
+        let refused = claim_recipe_home(&dir, "key").unwrap_err();
+        let BuildError::HomeUnwritable(e) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(e.path, written);
+        assert!(
+            refused.to_string().contains("in the cuno home: "),
+            "{refused}"
+        );
+    }
+
     fn shown(program: &str, args: &[&str]) -> String {
         command_line(&Step {
             kind: StepKind::Link { bin: "app".into() },
