@@ -667,21 +667,24 @@ fn a_recipe_s_build_follows_its_version() {
     let run = cuno(&p, &["run", "--compiler", name], Some(&path));
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout.trim(), "5");
-    // The static runtime.
-    let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
-    let p = p.file(
-        "app/Cuno.toml",
-        &toml.replace(
-            "[dependencies]",
-            "[build]\nruntime = \"static\"\n\n[dependencies]",
-        ),
-    );
-    let built = cuno(&p, &["build", "--compiler", name], Some(&path));
-    assert_eq!(built.code, Some(0), "{}", built.stderr);
-    assert_eq!(
-        cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
-        if cfg!(windows) { "MultiThreaded" } else { "" }
-    );
+    // The static runtime, which macOS refuses before any recipe is built.
+    if !cfg!(target_os = "macos") {
+        let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+        std::fs::write(
+            p.path().join("app/Cuno.toml"),
+            toml.replace(
+                "[dependencies]",
+                "[build]\nruntime = \"static\"\n\n[dependencies]",
+            ),
+        )
+        .unwrap();
+        let built = cuno(&p, &["build", "--compiler", name], Some(&path));
+        assert_eq!(built.code, Some(0), "{}", built.stderr);
+        assert_eq!(
+            cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
+            if cfg!(windows) { "MultiThreaded" } else { "" }
+        );
+    }
     // A CMake that fails.
     let broken = mini("1.2.0", false);
     let broken = Source {
@@ -840,19 +843,22 @@ fn a_recipe_build_is_shared_by_its_key() {
     assert_eq!(cleaned.code, Some(0), "{}", cleaned.stderr);
     assert!(!configured(&cleaned), "{}", cleaned.stderr);
     assert_eq!(builds(&p, "mini").len(), 1);
-    // Another runtime: a build of its own.
-    std::fs::write(
-        p.path().join("other/Cuno.toml"),
-        toml.replace("\"app\"", "\"other\"").replace(
-            "[dependencies]",
-            "[build]\nruntime = \"static\"\n\n[dependencies]",
-        ),
-    )
-    .unwrap();
-    let static_runtime = in_dir("other", &build);
-    assert_eq!(static_runtime.code, Some(0), "{}", static_runtime.stderr);
-    assert!(configured(&static_runtime), "{}", static_runtime.stderr);
-    assert_eq!(builds(&p, "mini").len(), 2);
+    // Another runtime: a build of its own; macOS has only the one.
+    let runtimes = if cfg!(target_os = "macos") { 1 } else { 2 };
+    if runtimes == 2 {
+        std::fs::write(
+            p.path().join("other/Cuno.toml"),
+            toml.replace("\"app\"", "\"other\"").replace(
+                "[dependencies]",
+                "[build]\nruntime = \"static\"\n\n[dependencies]",
+            ),
+        )
+        .unwrap();
+        let static_runtime = in_dir("other", &build);
+        assert_eq!(static_runtime.code, Some(0), "{}", static_runtime.stderr);
+        assert!(configured(&static_runtime), "{}", static_runtime.stderr);
+        assert_eq!(builds(&p, "mini").len(), 2);
+    }
     // Another option of the recipe: a build of its own.
     let file = p.path().join("idx/mi/mini.toml");
     let text = std::fs::read_to_string(&file).unwrap();
@@ -864,7 +870,7 @@ fn a_recipe_build_is_shared_by_its_key() {
     let option = in_dir("app", &build);
     assert_eq!(option.code, Some(0), "{}", option.stderr);
     assert!(configured(&option), "{}", option.stderr);
-    assert_eq!(builds(&p, "mini").len(), 3);
+    assert_eq!(builds(&p, "mini").len(), runtimes + 1);
     let run = in_dir("app", &["run", "--compiler", name]);
     assert_eq!(run.stdout.trim(), "43", "{}", run.stderr);
     // An `.id` naming another key, while another cuno holds the directory:
