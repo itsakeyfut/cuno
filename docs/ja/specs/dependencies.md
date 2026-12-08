@@ -562,7 +562,7 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
 
 ### ビルド
 
-ビルドシステムは CMake。CMake と Ninja は、cuno が版を固定し、初めて要るときに公式の配布物を取得して（SHA-256 を照らし合わせる）cuno home に置く。インストール済みのものは使わない。配布物は OS ごとに違い、Linux では CMake の `linux-x86_64.tar.gz` と Ninja の `ninja-linux.zip` を使う。
+ビルドシステムは CMake。CMake と Ninja は、cuno が版を固定し、初めて要るときに公式の配布物を取得して（SHA-256 を照らし合わせる）cuno home に置く。インストール済みのものは使わない。配布物は OS ごとに違い、Linux では CMake の `linux-x86_64.tar.gz` と Ninja の `ninja-linux.zip`、macOS では CMake の `macos-universal.tar.gz` と Ninja の `ninja-mac.zip` を使う。
 
 - 取得するのは、ビルドするコマンド（`build`・`check`・`run`・`test`・`lint`）と `cuno fetch` だけ。`cuno tree` などグラフを読むだけのコマンドは取得しない。
 - 理由: マシンごとに CMake の版が違うと、同じレシピでも結果が変わる。利用者が CMake を入れる必要もない（[concept.md](../concept.md)）。
@@ -574,6 +574,10 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
 Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[build.md](build.md#設定とフラグの対応)）。Linux でも、cuno のビルドと同じく、静的ライブラリは位置独立なコードにし（`-fPIC`）、`runtime = "static"` なら C++ と GCC のランタイムを取り込む（`-static-libgcc -static-libstdc++`）。コンパイラは、cuno が選んだものと同じ版の C++ ドライバを使う（`clang-18` なら `clang++-18`）。
 
 - 理由: どれかが違うと、レシピのライブラリを共有ライブラリのパッケージにリンクできないか、cuno が選んだものと違うランタイムやコンパイラでビルドしたものを、成功と報告して使う。
+
+macOS では、Linux と同じくターゲットを渡さず、静的ライブラリは位置独立にする。CMake には、cuno のビルドと同じ SDK（`CMAKE_OSX_SYSROOT`）と arm64（`CMAKE_OSX_ARCHITECTURES`）を渡す。動く最低の macOS の版は、cuno のビルドと同じくコンパイラの既定に任せる（[toolchain.md](toolchain.md#macosm8)）。`runtime = "static"` は、cuno のビルドと同じく macOS ではエラー。`shared` のレシピの `.dylib` は、CMake の既定の `@rpath/` の install name のまま、実行ファイルの横に置く。
+
+- 理由: SDK と CPU を CMake の推測に任せると、cuno のビルドと違う SDK や CPU 向けに作ったものを、成功と報告して使いうる。
 
 CMake（configure・ビルド・インストール）には、利用者の環境変数のうち、ビルドするものを変えうるものを渡さない（名前の大文字・小文字は区別しない）。
 
@@ -744,15 +748,19 @@ help: write <名前> = { version = "<条件>", system = true }
 - 理由: `Cuno.toml` を読めば、マシンに入っているものに頼っていると分かるように。
 - `cuno add <名前>` は、このレシピでは、インストール済みの版で `<名前> = { version = "<版>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
 
-レシピは、OS ごとに見つけ方を変えられる。`[system.linux]` のように OS の名前（`windows` / `linux`）の表を書けば、その OS ではそれを使う。OS の表がなければ `[system]` を使う。
+レシピは、OS ごとに見つけ方を変えられる。`[system.linux]` のように OS の名前（`windows` / `linux` / `macos`）の表を書けば、その OS ではそれを使う。OS の表がなければ `[system]` を使う。
 
 `links` も `[system.<OS>]` の中に書け、書けばその OS ではそれをリンクする（Vulkan は Windows では `vulkan-1`、Linux では `vulkan`）。Linux で環境変数がなければ、`/usr` をインストール先として探す。このとき、ライブラリは `lib` に加えて、ディストリビューションが使う `lib/x86_64-linux-gnu`（Debian・Ubuntu）と `lib64`（Fedora など）からも探し、見つけたものをビルドの記録が比べる。
 
 - 理由: ライブラリがどこにあってもリンクはできるが、記録が比べなければ、入れ替えても前のビルドを使い、成功と報告する。
 
+macOS には、Linux の `/usr` のような既定のインストール先を置かない。環境変数がなければエラー（終了コード 3）。
+
+- 理由: macOS には OS が管理するライブラリの置き場所がない。Homebrew の場所を既定にすると、入れ方によって選ばれるものが変わる（LLVM の道具を `PATH` だけから探すのと同じ。[toolchain.md](toolchain.md#macosm8)）。
+
 `/usr/include` はコンパイラが最初から探す場所なので、ヘッダのディレクトリとしてコンパイルのコマンドに渡さない（渡すと、C++ の標準ライブラリのヘッダが壊れる）。
 
-版の読み方（`version`）も OS の表に書け、Vulkan は Linux では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む。
+版の読み方（`version`）も OS の表に書け、Vulkan は Linux と macOS では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む（macOS の Vulkan SDK の `VULKAN_SDK` は `<版>/macOS` を指し、版がディレクトリの名前にないため）。
 
 `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
 
