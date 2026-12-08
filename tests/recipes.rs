@@ -2425,17 +2425,19 @@ fn a_static_runtime_reaches_a_recipe_s_link() {
     }
 }
 
-/// On macOS a program linking an installed library whose `.dylib` is
-/// named `@rpath/...`, as the Vulkan SDK's loader is, starts: the link
-/// records the installation's `lib` as an rpath
-/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// A program linking an installed library from a directory the system's
+/// loader does not search starts, as one linking the Vulkan SDK must: the
+/// link records the installation's `lib` (an rpath on macOS, where the
+/// `.dylib` is named `@rpath/...` as the SDK's loader is; RUNPATH on
+/// Linux) (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
 /// etc.)").
 ///
-/// Mutation: leave the installation's `lib` out of the rpaths; dyld stops
-/// the program with "Library not loaded" and this test fails.
-#[cfg(target_os = "macos")]
+/// Mutation: leave the installation's `lib` out of what the link records;
+/// dyld stops the program with "Library not loaded", ld.so with "cannot
+/// open shared object file", and this test fails.
+#[cfg(unix)]
 #[test]
-fn an_installed_rpath_library_loads_on_macos() {
+fn an_installed_library_loads_from_where_it_is() {
     let Some((compiler, _)) = COMPILERS
         .iter()
         .copied()
@@ -2465,22 +2467,40 @@ fn an_installed_rpath_library_loads_on_macos() {
          [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
     )
     .unwrap();
-    // The installation's library is built by Xcode's clang, whichever
-    // compiler builds the program, as an SDK's is built elsewhere.
+    // The installation's library is built by the system's compiler,
+    // whichever builds the program, as an SDK's is built elsewhere.
     let sdk = p.path().join("sdk/1.0.0");
     let lib = sdk.join("Lib");
     std::fs::create_dir_all(&lib).unwrap();
-    let dylib = p.run(
-        "/usr/bin/clang",
-        &[
-            "-dynamiclib",
-            "-install_name",
-            "@rpath/libfake.dylib",
-            p.path().join("fake.c").to_str().unwrap(),
-            "-o",
-            lib.join("libfake.dylib").to_str().unwrap(),
-        ],
-    );
+    let source = p.path().join("fake.c");
+    let source = source.to_str().unwrap();
+    let dylib = if cfg!(target_os = "macos") {
+        let out = lib.join("libfake.dylib");
+        p.run(
+            "/usr/bin/clang",
+            &[
+                "-dynamiclib",
+                "-install_name",
+                "@rpath/libfake.dylib",
+                source,
+                "-o",
+                out.to_str().unwrap(),
+            ],
+        )
+    } else {
+        let out = lib.join("libfake.so");
+        p.run(
+            "/usr/bin/cc",
+            &[
+                "-shared",
+                "-fPIC",
+                "-Wl,-soname,libfake.so",
+                source,
+                "-o",
+                out.to_str().unwrap(),
+            ],
+        )
+    };
     assert_eq!(dylib.code, Some(0), "{}", dylib.stderr);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
     cmd.args(["run", "--compiler", compiler])

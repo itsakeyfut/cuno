@@ -34,9 +34,10 @@ pub struct LinkInput<'a> {
     /// object, which the debug information points at; other links ignore
     /// it (`docs/en/specs/build.md`, "Linking").
     pub lto_object: &'a Path,
-    /// The `lib` directories of the installed libraries it links, which a
-    /// macOS link also records as rpaths, so a library named `@rpath/...`
-    /// loads from where it is installed; other links ignore them
+    /// Where the installed libraries it links are loaded from, which a
+    /// macOS or Linux link also records as rpaths (RUNPATH on Linux), so
+    /// the library loads from where it is installed; Windows links ignore
+    /// them
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     pub run_dirs: &'a [PathBuf],
@@ -303,17 +304,19 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 // build.md, "Linking" and "Building a library".
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::Elf) => {
                     args.push(rpath(libraries_at).into());
+                    push_run_dirs(&mut args, input.run_dirs);
                 }
                 (Linked::Shared { .. }, _, BinaryFormat::Elf) => {
                     let name = exe.file_name().unwrap_or_default().to_string_lossy();
                     args.push(format!("-Wl,-soname,{name}").into());
                     args.push(rpath("").into());
+                    push_run_dirs(&mut args, input.run_dirs);
                 }
                 // macOS: a library is found through the user's rpath, and
                 // finds what it loads beside itself (build.md, "Building a
-                // library" and "Linking"); both also look where the
-                // installed libraries they link are (dependencies.md,
-                // "System libraries (Vulkan SDK, etc.)").
+                // library" and "Linking"). On both systems each also looks
+                // where the installed libraries it links are
+                // (dependencies.md, "System libraries (Vulkan SDK, etc.)").
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::MachO) => {
                     args.push(rpath_from("@executable_path", libraries_at).into());
                     push_run_dirs(&mut args, input.run_dirs);
@@ -1341,16 +1344,16 @@ mod tests {
         }
     }
 
-    /// A macOS link records each installed library's `lib` as an rpath,
-    /// executable and shared library alike, through `-Xlinker` so a path
-    /// with a comma stays whole; Linux and Windows links record none
+    /// A macOS or Linux link records where its installed libraries are as
+    /// rpaths, executable and shared library alike, through `-Xlinker` so
+    /// a path with a comma stays whole; Windows links record none
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     ///
-    /// Mutation: drop the run directories from either Mach-O link, give
-    /// them with `-Wl,`, or record them for ELF; this test fails.
+    /// Mutation: drop the run directories from any Mach-O or ELF link,
+    /// give them with `-Wl,`, or record them for COFF; this test fails.
     #[test]
-    fn a_macos_link_records_where_installed_libraries_are() {
+    fn a_link_records_where_installed_libraries_are() {
         let run_dirs = [PathBuf::from("/Users/a,b/VulkanSDK/macOS/lib")];
         let recorded = [
             "-Xlinker",
@@ -1396,10 +1399,12 @@ mod tests {
             pdb: None,
         };
         use crate::HostOs::{Linux, Macos, Windows};
-        assert!(told(Macos, exe));
-        assert!(told(Macos, shared));
-        assert!(!told(Linux, exe));
+        for host in [Macos, Linux] {
+            assert!(told(host, exe), "{host:?}");
+            assert!(told(host, shared), "{host:?}");
+        }
         assert!(!told(Windows, exe));
+        assert!(!told(Windows, shared));
     }
 
     /// The whole macOS link line of Apple Clang and Clang, for an

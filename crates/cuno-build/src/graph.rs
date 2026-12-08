@@ -273,8 +273,8 @@ pub struct Plan<'a> {
     /// dependencies"). The steps that make them are another plan's; the
     /// caller makes the links wait for them.
     pub dependency_libraries: &'a [DependencyLibrary],
-    /// The `lib` directories of the installed libraries it depends on,
-    /// which a macOS link records as rpaths (`docs/en/specs/dependencies.md`,
+    /// Where the installed libraries it depends on are loaded from, which
+    /// a macOS or Linux link records as rpaths (`docs/en/specs/dependencies.md`,
     /// "System libraries (Vulkan SDK, etc.)").
     pub run_dirs: &'a [PathBuf],
 }
