@@ -255,7 +255,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         for (os, table) in &raw.platform {
             if !["windows", "linux", "macos"].contains(&os.as_str()) {
                 return Err(format!(
-                    "has [platform.{os}], which is not a system cuno builds on (windows, linux, macos)"
+                    "has [platform.{os}], which is not an OS cuno builds on (windows, linux, macos)"
                 ));
             }
             if table.links.is_empty() {
@@ -339,12 +339,15 @@ struct RawPlatform {
     links: Vec<String>,
 }
 
-/// The libraries `platform` names for `host`, if it names any.
+/// The libraries `platform` names for `host`, which replace the recipe's
+/// `links` there; `None` where it names none, and the recipe's `links`
+/// apply.
 fn platform_links(platform: &BTreeMap<String, RawPlatform>, host: HostOs) -> Option<Vec<String>> {
     let os = match host {
         HostOs::Windows => "windows",
         HostOs::Linux => "linux",
         HostOs::Macos => "macos",
+        // No table names it: cuno is not released there.
         HostOs::Other(_) => return None,
     };
     platform.get(os).map(|table| table.links.clone())
@@ -599,7 +602,7 @@ mod tests {
     /// Mutation: drop its `[platform.windows]`, or name another library;
     /// this test fails.
     #[test]
-    fn the_bundled_glfw_links_each_system_s_name() {
+    fn the_bundled_glfw_links_each_os_s_name() {
         let on = |host| read(None, "glfw", host).unwrap().unwrap().links;
         assert_eq!(on(HostOs::Windows), ["glfw3dll"]);
         assert_eq!(on(HostOs::Linux), ["glfw"]);
@@ -758,32 +761,57 @@ mod tests {
         }
     }
 
-    /// A recipe's `[platform.<OS>]` links in place of `links` on that
-    /// system and nowhere else; a system cuno does not build on, an empty
-    /// one, or one on a header-only recipe is refused
-    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    /// A recipe's `[platform.<OS>]` links in place of `links` on that OS
+    /// and nowhere else, each OS reading its own; a host no table names
+    /// takes `links`. It does not reach `[system]`, whose OS tables are its
+    /// own. An OS cuno does not build on, a table with an empty, missing or
+    /// mistyped `links` or another key, or one on a header-only recipe is
+    /// refused (`docs/en/specs/dependencies.md`, "The index and recipes").
     ///
-    /// Mutation: ignore the table, take it on every system, accept another
-    /// system's name or an empty `links`, or accept it on a header-only
-    /// recipe; this test fails.
+    /// Mutation: ignore the table, take one OS's for another's or on every
+    /// OS, give it to `[system]`, accept another OS's name, an empty
+    /// `links` or another key, or accept it on a header-only recipe; this
+    /// test fails.
     #[test]
-    fn a_platform_table_names_what_links_on_its_system() {
+    fn a_platform_table_links_on_its_os_and_is_checked() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
         let text = format!(
-            "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n{V}\n[platform.windows]\nlinks = [\"g3dll\"]\n"
+            "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n{V}\n[platform.windows]\nlinks = [\"g3dll\"]\n\n[platform.linux]\nlinks = [\"g-linux\"]\n\n[platform.macos]\nlinks = [\"g-macos\"]\n"
         );
         let on = |host| super::parse(&text, host).unwrap().links;
         assert_eq!(on(HostOs::Windows), ["g3dll"]);
-        assert_eq!(on(HostOs::Linux), ["g"]);
-        assert_eq!(on(HostOs::Macos), ["g"]);
+        assert_eq!(on(HostOs::Linux), ["g-linux"]);
+        assert_eq!(on(HostOs::Macos), ["g-macos"]);
+        assert_eq!(on(HostOs::Other("freebsd")), ["g"]);
+        // `[system]` keeps the recipe's own `links`.
+        let installed = format!(
+            "{text}\n[system]\nenv = \"E\"\ninclude = \"i\"\nlib = \"l\"\nversion = \"directory\"\n"
+        );
+        let system = super::parse(&installed, HostOs::Windows)
+            .unwrap()
+            .system
+            .unwrap();
+        assert_eq!(system.links, ["g"]);
+        let windows_only = |table: &str| {
+            format!(
+                "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n{V}\n[platform.windows]\n{table}"
+            )
+        };
         for (bad, says) in [
             (
-                text.replace("platform.windows", "platform.freebsd"),
-                "[platform.freebsd]",
+                windows_only("links = [\"g3dll\"]\n")
+                    .replace("platform.windows", "platform.freebsd"),
+                "[platform.freebsd], which is not an OS cuno builds on",
             ),
             (
-                text.replace("links = [\"g3dll\"]", "links = []"),
+                windows_only("links = []\n"),
                 "names no library in [platform.windows]",
+            ),
+            (windows_only(""), "is not a recipe"),
+            (windows_only("links = \"g3dll\"\n"), "is not a recipe"),
+            (
+                windows_only("links = [\"g\"]\noptions = 1\n"),
+                "is not a recipe",
             ),
             (
                 format!(

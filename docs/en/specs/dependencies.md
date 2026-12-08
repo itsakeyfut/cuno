@@ -563,7 +563,8 @@ links = ["glfw3dll"]
 ```
 
 - `[platform.<OS>]` may hold only `links`, which may not be empty. Another OS name, or `[platform.<OS>]` in a header-only recipe, is an error when the recipe is read (exit code 3).
-- Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are the same as those of `Cuno.toml`'s `[platform.<OS>.build]`.
+- Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are those of `Cuno.toml`'s `[platform.<OS>.build]` that cuno runs on (`windows`, `linux`, `macos`).
+- `[platform.<OS>]` is for a library built from the recipe. It does not apply to an installed library (`system = true`), whose `links` for each OS are written in `[system.<OS>]` (see "System libraries" below).
 
 A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built and nothing is linked. The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
 
@@ -579,7 +580,7 @@ url = "https://github.com/skypjack/EnTT/archive/refs/tags/v3.15.0.tar.gz"
 sha256 = "..."
 ```
 
-- A header-only recipe may not write `build-system`, `links`, `options`, `features` or `[system]`. `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written), and `.` names the archive's top (for a library such as stb, whose headers are there). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
+- A header-only recipe may not write `build-system`, `links`, `options`, `features`, `[system]` or `[platform.<OS>]`. `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written), and `.` names the archive's top (for a library such as stb, whose headers are there). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
 - If the extracted archive has no directory at `include`, it is an error (exit code 3).
 - CMake and Ninja are not fetched. No build key and no build directory in cuno home are made either.
 - `cuno tree`'s display and the license warnings are the same as for a header-only cuno-format package (it does not count as linked statically, so LGPL is not warned about, while GPL and AGPL are; "Linking" above).

@@ -1514,9 +1514,9 @@ fn plan_recipe(
         Vec::new(),
     ));
     // An edit may change only what the import library does not show, a
-    // DLL's body, so the copy reads the DLLs too: named by the links, so
-    // that they are in its record from the first build on.
-    if recipe.editable && shared {
+    // DLL's body, so on Windows the copy reads the DLLs too. Elsewhere the
+    // shared library is the file linked, which the copy already makes.
+    if recipe.editable && shared && target.os() == TargetOs::Windows {
         // The DLLs an earlier install left, by their own names, which a
         // library may give otherwise than its links (GLFW's `glfw3.dll`
         // beside `glfw3dll.lib`); before any install, the names the links
@@ -1534,6 +1534,7 @@ fn plan_recipe(
                     .collect()
             })
             .unwrap_or_default();
+        // Sorted, so the record does not follow the directory's order.
         installed.sort();
         graph.steps[copy_step].reads = if installed.is_empty() {
             (recipe.links.iter())
@@ -2437,13 +2438,16 @@ mod tests {
         assert_eq!(stand_ins_on(linux, "shared", gcc), []);
     }
 
-    /// An editable recipe's copy reads the DLLs its install left, by their
-    /// own names, so an edit that changes only a DLL's body copies it
-    /// again; a DLL named otherwise than its link (GLFW's `glfw3.dll` for
-    /// `glfw3dll`) is read, not the name the link would give.
+    /// On Windows an editable recipe's copy reads the DLLs its install
+    /// left, by their own names and in order, so an edit that changes only
+    /// a DLL's body copies it again: a DLL named otherwise than its link
+    /// (GLFW's `glfw3.dll` for `glfw3dll`) is read, not the name the link
+    /// would give, and only DLLs, of either case. On Linux, where the
+    /// shared library is the file linked, it reads none.
     ///
-    /// Mutation: read the names the links give whatever was installed;
-    /// this test fails.
+    /// Mutation: read the names the links give whatever was installed,
+    /// read every file or only lower-case `.dll`, leave them unsorted, or
+    /// read on Linux; this test fails.
     #[test]
     fn an_editable_recipe_s_copy_reads_the_dlls_its_install_left() {
         let windows = Target::native(HostOs::Windows).unwrap();
@@ -2477,9 +2481,15 @@ mod tests {
         assert!(before[0].ends_with("bin/g3dll.dll"), "{before:?}");
         let bin = before[0].parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("g3.dll"), "dll").unwrap();
+        // Beside a file that is no DLL; NTFS lists `b.dll` before `C.DLL`,
+        // which sort the other way by their bytes.
+        for file in ["b.dll", "C.DLL", "g3.pdb"] {
+            std::fs::write(bin.join(file), "x").unwrap();
+        }
         let after = copy_reads(&planned_for(&app, windows));
-        assert_eq!(after, [bin.join("g3.dll")]);
+        assert_eq!(after, [bin.join("C.DLL"), bin.join("b.dll")]);
+        let linux = Target::native(HostOs::Linux).unwrap();
+        assert_eq!(copy_reads(&planned_for(&app, linux)), Vec::<PathBuf>::new());
     }
 
     /// [`planned_for`] with `env` as the toolchain's environment.
