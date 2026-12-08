@@ -1,0 +1,19 @@
+name = "box2d"
+kind = "shared"
+build-system = "cmake"
+license = "MIT"
+links = ["box2d"]
+
+[options]
+BUILD_SHARED_LIBS = "ON"
+BOX2D_SAMPLES = "OFF"
+BOX2D_BENCHMARKS = "OFF"
+BOX2D_DOCS = "OFF"
+BOX2D_UNIT_TESTS = "OFF"
+BOX2D_VALIDATE = "OFF"
+
+# Box2D publishes no release archive; the tag's archive is the source.
+[[version]]
+version = "3.2.0"
+url = "https://github.com/erincatto/box2d/archive/refs/tags/v3.2.0.tar.gz"
+sha256 = "ffec747b27a2267016f8d0240d658c82d187fb2271fa0f69fcbe53fbc067180d"
