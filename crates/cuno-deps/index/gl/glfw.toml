@@ -17,10 +17,10 @@ GLFW_BUILD_DOCS = "OFF"
 [platform.windows]
 links = ["glfw3dll"]
 
-# Tags before 3.4 have two parts when the patch is 0 (3.0, 3.1).
-[source]
+# Tags up to 3.4 have two parts when the patch is 0 (3.0 to 3.4).
+[upstream]
 git = "https://github.com/glfw/glfw"
-tag = "{version}"
-url = "https://github.com/glfw/glfw/releases/download/{tag}/glfw-{tag}.zip"
-checked = "3.5.1"
-checked-sha256 = "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0"
+tag-pattern = "{version}"
+url-pattern = "https://github.com/glfw/glfw/releases/download/{tag}/glfw-{tag}.zip"
+verified = "3.5.1"
+verified-sha256 = "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0"

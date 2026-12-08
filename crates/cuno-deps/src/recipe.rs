@@ -37,37 +37,46 @@ pub struct Recipe {
     /// Each feature's settings, laid over the options when it is on
     /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
     pub features: BTreeMap<String, BTreeMap<String, String>>,
-    /// Its versions, as written in `[[version]]`; a `[source]` recipe
+    /// Its versions, as written in `[[version]]`; an `[upstream]` recipe
     /// has none written, and is given upstream's while resolving.
     pub versions: Vec<RecipeVersion>,
     /// Where upstream's releases are found, for a recipe written with
-    /// `[source]` (`docs/en/specs/dependencies.md`, "The index and
+    /// `[upstream]` (`docs/en/specs/dependencies.md`, "The index and
     /// recipes").
-    pub source: Option<Source>,
+    pub upstream: Option<Upstream>,
 }
 
-/// A recipe's `[source]`: upstream's releases are its git repository's
-/// tags of the form `tag`, each one's archive at `url`.
+/// A recipe's `[upstream]`: its releases are its git repository's tags
+/// of the form `tag_pattern`, each one's archive at `url_pattern`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Source {
+pub struct Upstream {
     /// The repository whose tags are listed.
     pub git: String,
     /// A release's tag, `{version}` standing for its version.
-    pub tag: String,
+    pub tag_pattern: String,
     /// A release's archive, `{tag}` and `{version}` standing for its tag
     /// and its version.
-    pub url: String,
-    /// The release checked on every OS and compiler, when one was, with
-    /// its archive's SHA-256, which that release is checked against even
-    /// on its first fetch.
-    pub checked: Option<(semver::Version, Sha256Digest)>,
+    pub url_pattern: String,
+    /// The release built on every OS and compiler, when one was.
+    pub verified: Option<Verified>,
 }
 
-impl Source {
+/// The release of an `[upstream]` recipe built on every OS and compiler,
+/// and its archive's SHA-256, which that release is held to even before
+/// `Cuno.lock` records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verified {
+    /// `verified`.
+    pub version: semver::Version,
+    /// `verified-sha256`.
+    pub sha256: Sha256Digest,
+}
+
+impl Upstream {
     /// The version `tag` names, read through the tag's form; two parts
     /// (`3.4`) are read as `3.4.0`. `None` for a tag of another form.
     pub fn version_of(&self, tag: &str) -> Option<semver::Version> {
-        let (before, after) = self.tag.split_once("{version}")?;
+        let (before, after) = self.tag_pattern.split_once("{version}")?;
         let version = tag.strip_prefix(before)?.strip_suffix(after)?;
         semver::Version::parse(version).ok().or_else(|| {
             let (major, minor) = version.split_once('.')?;
@@ -82,14 +91,14 @@ impl Source {
 
     /// The archive of the release tagged `tag`, at `version`.
     pub fn url(&self, tag: &str, version: &semver::Version) -> String {
-        self.url
+        self.url_pattern
             .replace("{tag}", tag)
             .replace("{version}", &version.to_string())
     }
 
     /// The releases `tags` name, one per version: where two tags name
     /// one version (`3.4` and `3.4.0`), the first listed. Their SHA-256
-    /// is not known until fetched, but for the checked release's.
+    /// is not known until fetched, but for the verified release's.
     pub fn versions(&self, tags: &[String]) -> Vec<RecipeVersion> {
         let mut versions: Vec<RecipeVersion> = Vec::new();
         for tag in tags {
@@ -99,9 +108,9 @@ impl Source {
             if versions.iter().any(|v| v.version == version) {
                 continue;
             }
-            let sha256 = (self.checked.as_ref())
-                .filter(|(checked, _)| *checked == version)
-                .map(|(_, sha256)| sha256.clone());
+            let sha256 = (self.verified.as_ref())
+                .filter(|verified| verified.version == version)
+                .map(|verified| verified.sha256.clone());
             versions.push(RecipeVersion {
                 url: self.url(tag, &version),
                 version,
@@ -176,19 +185,19 @@ struct RawRecipe {
     #[serde(default)]
     platform: BTreeMap<String, RawPlatform>,
     license: Option<String>,
-    source: Option<RawSource>,
+    upstream: Option<RawUpstream>,
     #[serde(default)]
     version: Vec<RawVersion>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-struct RawSource {
+struct RawUpstream {
     git: String,
-    tag: String,
-    url: String,
-    checked: Option<String>,
-    checked_sha256: Option<String>,
+    tag_pattern: String,
+    url_pattern: String,
+    verified: Option<String>,
+    verified_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -372,12 +381,12 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         });
     }
     // One way of finding versions, so which is used is never a question.
-    if raw.source.is_some() && !versions.is_empty() {
-        return Err("has both [source] and [[version]]".to_owned());
+    if raw.upstream.is_some() && !versions.is_empty() {
+        return Err("has both [upstream] and [[version]]".to_owned());
     }
-    let source = match raw.source {
+    let upstream = match raw.upstream {
         None => None,
-        Some(source) => Some(source_of(source)?),
+        Some(upstream) => Some(upstream_of(upstream)?),
     };
     if let Some(why) = raw.options.keys().find_map(|k| refused_option(k)) {
         return Err(why);
@@ -408,8 +417,8 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         Some(system) => Some(system_on(system, &raw.links, host)?),
     };
     // Neither built nor found.
-    if versions.is_empty() && source.is_none() && system.is_none() {
-        return Err("has no [source], no [[version]] and no [system]".to_owned());
+    if versions.is_empty() && upstream.is_none() && system.is_none() {
+        return Err("has no [upstream], no [[version]] and no [system]".to_owned());
     }
     Ok(Recipe {
         name: raw.name,
@@ -421,43 +430,53 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         system,
         features: raw.features,
         versions,
-        source,
+        upstream,
     })
 }
 
-/// The `[source]` `raw` writes, or what is wrong with it.
-fn source_of(raw: RawSource) -> Result<Source, String> {
-    if raw.tag.matches("{version}").count() != 1 {
+/// The `[upstream]` `raw` writes, or what is wrong with it.
+fn upstream_of(raw: RawUpstream) -> Result<Upstream, String> {
+    // Passed to git as a repository, never read as one of its options.
+    if raw.git.is_empty() || raw.git.starts_with('-') {
         return Err(format!(
-            "has [source] tag \"{}\", which does not hold {{version}} once",
-            raw.tag
+            "has [upstream] git \"{}\", which is not a repository",
+            raw.git
         ));
     }
-    if !raw.url.contains("{tag}") && !raw.url.contains("{version}") {
+    if raw.tag_pattern.matches("{version}").count() != 1 {
         return Err(format!(
-            "has [source] url \"{}\", which holds neither {{tag}} nor {{version}}",
-            raw.url
+            "has [upstream] tag-pattern \"{}\", which does not hold {{version}} once",
+            raw.tag_pattern
         ));
     }
-    let checked = match (raw.checked, raw.checked_sha256) {
+    if !raw.url_pattern.contains("{tag}") && !raw.url_pattern.contains("{version}") {
+        return Err(format!(
+            "has [upstream] url-pattern \"{}\", which holds neither {{tag}} nor {{version}}",
+            raw.url_pattern
+        ));
+    }
+    let verified = match (raw.verified, raw.verified_sha256) {
         (None, None) => None,
-        (Some(checked), Some(sha256)) => {
-            let version = semver::Version::parse(&checked).map_err(|e| {
-                format!("has [source] checked \"{checked}\", which is not a version: {e}")
+        (Some(verified), Some(sha256)) => {
+            let version = semver::Version::parse(&verified).map_err(|e| {
+                format!("has [upstream] verified \"{verified}\", which is not a version: {e}")
             })?;
-            let sha256 = Sha256Digest::parse(&sha256)
-                .ok_or_else(|| "has a [source] checked-sha256 that is not a SHA-256".to_owned())?;
-            Some((version, sha256))
+            let sha256 = Sha256Digest::parse(&sha256).ok_or_else(|| {
+                "has an [upstream] verified-sha256 that is not a SHA-256".to_owned()
+            })?;
+            Some(Verified { version, sha256 })
         }
-        // The checked release is fetched against its digest, so neither
+        // The verified release is fetched against its digest, so neither
         // goes without the other.
-        _ => return Err("has only one of [source] checked and checked-sha256".to_owned()),
+        _ => {
+            return Err("has only one of [upstream] verified and verified-sha256".to_owned());
+        }
     };
-    Ok(Source {
+    Ok(Upstream {
         git: raw.git,
-        tag: raw.tag,
-        url: raw.url,
-        checked,
+        tag_pattern: raw.tag_pattern,
+        url_pattern: raw.url_pattern,
+        verified,
     })
 }
 
@@ -628,7 +647,7 @@ impl Recipe {
     /// Whether it builds from source: it has versions written, or finds
     /// them upstream; one with neither is only ever the installed one.
     pub fn builds(&self) -> bool {
-        !self.versions.is_empty() || self.source.is_some()
+        !self.versions.is_empty() || self.upstream.is_some()
     }
 
     /// The version to use for `requirement`: `locked` when it is one of the
@@ -725,22 +744,23 @@ mod tests {
                 assert_eq!(recipe.name, name);
                 assert!(
                     recipe.builds() || recipe.system.is_some(),
-                    "{name} has no version, no [source] and no [system]"
+                    "{name} has no version, no [upstream] and no [system]"
                 );
             }
         }
     }
 
     /// Each bundled recipe that builds finds its releases upstream and
-    /// names the one checked on every OS and compiler, which its tags give
+    /// names the one verified on every OS and compiler, which its tag
+    /// pattern gives, with the digest checked by hand
     /// (`docs/en/specs/dependencies.md`, "The index and recipes").
     ///
-    /// Mutation: drop `checked` from any of them, write one their tag
-    /// form cannot spell, or change its digest from the one checked by
+    /// Mutation: drop `verified` from any of them, write one their tag
+    /// pattern cannot spell, or change its digest from the one checked by
     /// hand; this test fails.
     #[test]
-    fn a_bundled_recipe_names_its_checked_release() {
-        for (name, checked, tag, sha256) in [
+    fn a_bundled_recipe_names_its_verified_release() {
+        for (name, verified, tag, sha256) in [
             (
                 "box2d",
                 "3.2.0",
@@ -761,11 +781,18 @@ mod tests {
             ),
         ] {
             let recipe = read(None, name, HostOs::Windows).unwrap().unwrap();
-            let source = recipe.source.expect(name);
-            let checked = semver::Version::parse(checked).unwrap();
+            let upstream = recipe.upstream.expect(name);
+            let version = semver::Version::parse(verified).unwrap();
             let sha256 = Sha256Digest::parse(sha256).unwrap();
-            assert_eq!(source.checked, Some((checked.clone(), sha256)), "{name}");
-            assert_eq!(source.version_of(tag), Some(checked), "{name}");
+            assert_eq!(
+                upstream.verified,
+                Some(Verified {
+                    version: version.clone(),
+                    sha256
+                }),
+                "{name}"
+            );
+            assert_eq!(upstream.version_of(tag), Some(version), "{name}");
         }
     }
 
@@ -999,44 +1026,50 @@ mod tests {
         }
     }
 
-    /// A `[source]` recipe has no versions written; its tag's form reads
-    /// upstream's tags, two parts as `x.y.0`, and fills the URL with the
-    /// tag as upstream wrote it (`docs/en/specs/dependencies.md`, "The
-    /// index and recipes").
+    /// An `[upstream]` recipe has no versions written; its tag pattern
+    /// reads upstream's tags, two parts as `x.y.0`, only digits as numbers
+    /// and only with the pattern's text on both sides, and fills the URL
+    /// with the tag as upstream wrote it (`docs/en/specs/dependencies.md`,
+    /// "The index and recipes").
     ///
-    /// Mutation: read `3.4` as nothing, fill `{tag}` with the version, keep
-    /// the second tag naming one version, or give the checked release no
-    /// digest; this test fails.
+    /// Mutation: read `3.4` as nothing, accept a sign in a two-part
+    /// version, ignore the text after `{version}`, fill `{tag}` with the
+    /// version, keep the second tag naming one version, or give the
+    /// verified release no digest; this test fails.
     #[test]
-    fn a_source_reads_upstream_s_tags() {
+    fn an_upstream_reads_its_tags() {
         let recipe = format!(
             "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n\n\
-             [source]\ngit = \"https://h/g\"\ntag = \"v{{version}}\"\n\
-             url = \"https://h/g/{{tag}}/g-{{version}}.zip\"\nchecked = \"3.5.1\"\n\
-             checked-sha256 = \"{SHA}\"\n",
+             [upstream]\ngit = \"https://h/g\"\ntag-pattern = \"v{{version}}\"\n\
+             url-pattern = \"https://h/g/{{tag}}/g-{{version}}.zip\"\nverified = \"3.5.1\"\n\
+             verified-sha256 = \"{SHA}\"\n",
         );
         let recipe = parse(&recipe).unwrap();
         assert!(recipe.versions.is_empty() && recipe.builds());
-        let source = recipe.source.unwrap();
+        let upstream = recipe.upstream.unwrap();
         let digest = Sha256Digest::parse(SHA).unwrap();
         assert_eq!(
-            source.checked,
-            Some((semver::Version::new(3, 5, 1), digest.clone()))
+            upstream.verified,
+            Some(Verified {
+                version: semver::Version::new(3, 5, 1),
+                sha256: digest.clone()
+            })
         );
         let tags: Vec<String> = [
             "v3.4",
             "v3.4.0",
             "v3.5.1",
             "v3.6.0-rc.1",
+            "v3.+7",
             "3.7.0",
             "vX",
             "latest",
         ]
         .map(str::to_owned)
         .to_vec();
-        let versions: Vec<(String, String)> = (source.versions(&tags).into_iter())
+        let versions: Vec<(String, String)> = (upstream.versions(&tags).into_iter())
             .map(|v| {
-                // Only the checked release's digest is known before a fetch.
+                // Only the verified release's digest is known before a fetch.
                 let known = (v.version == semver::Version::new(3, 5, 1)).then(|| digest.clone());
                 assert_eq!(v.sha256, known, "{}", v.version);
                 (v.version.to_string(), v.url)
@@ -1051,8 +1084,18 @@ mod tests {
             ]
             .map(|(v, u)| (v.to_owned(), u.to_owned()))
         );
+        // Text after `{version}` must be there too.
+        let stable = Upstream {
+            tag_pattern: "v{version}-stable".to_owned(),
+            ..upstream.clone()
+        };
+        assert_eq!(
+            stable.version_of("v3.5.1-stable"),
+            Some(semver::Version::new(3, 5, 1))
+        );
+        assert_eq!(stable.version_of("v3.5.1"), None);
         // A prerelease is chosen only when named.
-        let mut recipe = recipe_with(&source, &tags);
+        let mut recipe = recipe_with(&upstream, &tags);
         let star = semver::VersionReq::STAR;
         assert_eq!(
             recipe.choose(&[&star], None).unwrap().version.to_string(),
@@ -1065,61 +1108,73 @@ mod tests {
         );
     }
 
-    /// A recipe whose versions are those `tags` name through `source`.
-    fn recipe_with(source: &Source, tags: &[String]) -> Recipe {
+    /// A recipe whose versions are those `tags` name through `upstream`.
+    fn recipe_with(upstream: &Upstream, tags: &[String]) -> Recipe {
         Recipe {
-            versions: source.versions(tags),
+            versions: upstream.versions(tags),
             ..recipe(&["0.0.1"])
         }
     }
 
-    /// A `[source]` beside `[[version]]`, a tag form without one
-    /// `{version}`, a URL with neither placeholder, a `checked` that is not
-    /// a version, and `checked` or `checked-sha256` alone are refused.
+    /// An `[upstream]` beside `[[version]]`, a `git` git would read as an
+    /// option or that is empty, a tag pattern without one `{version}`, a
+    /// URL pattern with neither placeholder, a `verified` that is not a
+    /// version, and `verified` or `verified-sha256` alone are refused.
     ///
-    /// Mutation: drop any one of the checks in `source_of` or `parse`;
+    /// Mutation: drop any one of the checks in `upstream_of` or `parse`;
     /// this test fails.
     #[test]
-    fn a_source_that_cannot_be_read_is_refused() {
+    fn an_upstream_that_cannot_be_read_is_refused() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
         let base = "name = \"m\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"m\"]\n";
-        let source = |tag: &str, url: &str, checked: &str| {
-            format!("{base}\n[source]\ngit = \"g\"\ntag = \"{tag}\"\nurl = \"{url}\"\n{checked}")
+        let upstream = |git: &str, tag: &str, url: &str, verified: &str| {
+            format!(
+                "{base}\n[upstream]\ngit = \"{git}\"\ntag-pattern = \"{tag}\"\nurl-pattern = \"{url}\"\n{verified}"
+            )
         };
-        assert!(parse(&source("v{version}", "u/{tag}", "")).is_ok());
+        let plain = |tag: &str, url: &str, verified: &str| upstream("g", tag, url, verified);
+        assert!(parse(&plain("v{version}", "u/{tag}", "")).is_ok());
         for (text, says) in [
             (
-                format!("{}{V}", source("v{version}", "u/{tag}", "")),
-                "has both [source] and [[version]]",
+                format!("{}{V}", plain("v{version}", "u/{tag}", "")),
+                "has both [upstream] and [[version]]",
             ),
-            (source("v", "u/{tag}", ""), "does not hold {version} once"),
             (
-                source("{version}-{version}", "u/{tag}", ""),
+                upstream("--upload-pack=x", "v{version}", "u/{tag}", ""),
+                "has [upstream] git \"--upload-pack=x\", which is not a repository",
+            ),
+            (
+                upstream("", "v{version}", "u/{tag}", ""),
+                "has [upstream] git \"\", which is not a repository",
+            ),
+            (plain("v", "u/{tag}", ""), "does not hold {version} once"),
+            (
+                plain("{version}-{version}", "u/{tag}", ""),
                 "does not hold {version} once",
             ),
             (
-                source("v{version}", "u", ""),
+                plain("v{version}", "u", ""),
                 "holds neither {tag} nor {version}",
             ),
             (
-                source(
+                plain(
                     "v{version}",
                     "u/{version}",
-                    &format!("checked = \"3\"\nchecked-sha256 = \"{SHA}\"\n"),
+                    &format!("verified = \"3\"\nverified-sha256 = \"{SHA}\"\n"),
                 ),
-                "has [source] checked \"3\"",
+                "has [upstream] verified \"3\"",
             ),
             (
-                source("v{version}", "u/{version}", "checked = \"3.0.0\"\n"),
-                "has only one of [source] checked and checked-sha256",
+                plain("v{version}", "u/{version}", "verified = \"3.0.0\"\n"),
+                "has only one of [upstream] verified and verified-sha256",
             ),
             (
-                source(
+                plain(
                     "v{version}",
                     "u/{version}",
-                    &format!("checked-sha256 = \"{SHA}\"\n"),
+                    &format!("verified-sha256 = \"{SHA}\"\n"),
                 ),
-                "has only one of [source] checked and checked-sha256",
+                "has only one of [upstream] verified and verified-sha256",
             ),
         ] {
             let why = parse(&text).unwrap_err();
@@ -1142,7 +1197,7 @@ mod tests {
         // Neither built nor found.
         assert_eq!(
             parse(base).unwrap_err(),
-            "has no [source], no [[version]] and no [system]"
+            "has no [upstream], no [[version]] and no [system]"
         );
         // The one CMake setting a recipe may give.
         assert!(

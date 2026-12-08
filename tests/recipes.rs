@@ -1023,7 +1023,7 @@ fn the_bundled_index_has_sdl3() {
     );
 }
 
-/// On Linux, `cuno add sdl3@=3.4.22` (the recipe's checked release) and
+/// On Linux, `cuno add sdl3@=3.4.22` (the recipe's verified release) and
 /// `cuno run` give a program that runs with SDL3, built from its recipe
 /// with the first compiler here by the CMake and Ninja in cuno's home,
 /// none of the user's flags reaching it, and found beside the program. The
@@ -2689,19 +2689,24 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-/// A `[source]` recipe takes its versions from upstream's tags when one is
-/// chosen, records the archive's SHA-256 in `Cuno.lock`, and asks upstream
-/// nothing while the lock meets `Cuno.toml` (`docs/en/specs/dependencies.md`,
-/// "The index and recipes"). Upstream is a local repository tagged `v1.0.0`,
-/// `v1.1` (read as 1.1.0) and the prerelease `v1.2.0-rc.1`, and each
-/// release's archive sits under its tag as written.
+/// An `[upstream]` recipe takes its versions from upstream's tags when one
+/// is chosen, records the archive's SHA-256 in `Cuno.lock`, and asks
+/// upstream nothing while the lock meets `Cuno.toml`; without a condition,
+/// `cuno add` stays within the verified release's major version; the
+/// verified release is held to the recipe's digest, recorded or not
+/// (`docs/en/specs/dependencies.md`, "The index and recipes";
+/// `docs/en/specs/commands.md`, "`cuno add`"). Upstream is a local
+/// repository tagged `v1.0.0`, `v1.1` (read as 1.1.0), the prerelease
+/// `v1.2.0-rc.1` and `v2.0.0`, and each release's archive sits under its
+/// tag as written.
 ///
 /// Mutation: list the tags even when the lock meets the requirement, fetch
-/// a recorded version from its tag as the form spells it (`v1.1.0`), or
-/// list them offline, or take the checked release's archive without its
-/// digest; this test fails.
+/// a recorded version from its tag as the pattern spells it (`v1.1.0`),
+/// list them offline, take the newest of every major version, take the
+/// verified release's archive without its digest, or accept a recorded
+/// digest that is not the verified one; this test fails.
 #[test]
-fn a_source_recipe_finds_releases_upstream() {
+fn an_upstream_recipe_finds_its_releases() {
     let p = Project::new().file(
         "app/Cuno.toml",
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
@@ -2715,6 +2720,7 @@ fn a_source_recipe_finds_releases_upstream() {
         ("v1.0.0", "1.0.0"),
         ("v1.1", "1.1.0"),
         ("v1.2.0-rc.1", "1.2.0-rc.1"),
+        ("v2.0.0", "2.0.0"),
     ] {
         git(&up, &["tag", tag]);
         let source = Source {
@@ -2729,31 +2735,51 @@ fn a_source_recipe_finds_releases_upstream() {
         std::fs::copy(&packed, &release).unwrap();
         digests.push((version, sha256(&release)));
     }
+    let digest = |version: &str| {
+        digests
+            .iter()
+            .find(|(v, _)| *v == version)
+            .unwrap()
+            .1
+            .clone()
+    };
     let up_url = support::file_url(&up);
     let rel_url = support::file_url(&p.path().join("rel"));
     let dir = p.path().join("idx/hd");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("hdr.toml"),
-        format!(
-            "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"src\"\n\n[source]\n\
-             git = \"{up_url}\"\ntag = \"v{{version}}\"\nurl = \"{rel_url}/{{tag}}/hdr.tar.gz\"\n"
-        ),
-    )
-    .unwrap();
+    let write_recipe = |git: &str, verified_sha256: &str| {
+        std::fs::write(
+            dir.join("hdr.toml"),
+            format!(
+                "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"src\"\n\n[upstream]\n\
+                 git = \"{git}\"\ntag-pattern = \"v{{version}}\"\n\
+                 url-pattern = \"{rel_url}/{{tag}}/hdr.tar.gz\"\n\
+                 verified = \"1.1.0\"\nverified-sha256 = \"{verified_sha256}\"\n"
+            ),
+        )
+        .unwrap();
+    };
+    write_recipe(&up_url, &digest("1.1.0"));
     set_index(&p);
+    let lock_text = |p: &Project| std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    let record = |version: &str, sha: &str| {
+        format!("name = \"hdr\"\nversion = \"{version}\"\nindex = \"cuno\"\nsha256 = \"{sha}\"")
+    };
     let locked = |p: &Project, version: &str| {
-        let sha = &digests.iter().find(|(v, _)| *v == version).unwrap().1;
-        let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
-        assert!(
-            lock.contains(&format!(
-                "name = \"hdr\"\nversion = \"{version}\"\nindex = \"cuno\"\nsha256 = \"{sha}\""
-            )),
-            "{lock}"
-        );
+        let lock = lock_text(p);
+        assert!(lock.contains(&record(version, &digest(version))), "{lock}");
+    };
+    let requiring = |p: Project, requirement: &str| {
+        p.file(
+            "app/Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhdr = \"{requirement}\"\n"
+            ),
+        )
     };
 
-    // The newest release, not the prerelease.
+    // The newest release of the verified one's major version: not the
+    // prerelease, not 2.0.0.
     let added = cuno(&p, &["add", "hdr"], None);
     assert_eq!(added.code, Some(0), "{}", added.stderr);
     let manifest = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
@@ -2772,14 +2798,36 @@ fn a_source_recipe_finds_releases_upstream() {
     assert_eq!(again.code, Some(0), "{}", again.stderr);
     locked(&p, "1.1.0");
 
-    // A requirement the lock does not meet chooses again.
-    let p = p.file(
-        "app/Cuno.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhdr = \"=1.0.0\"\n",
+    // A recorded digest that is not the verified one.
+    let lock = lock_text(&p);
+    let other = "0".repeat(64);
+    std::fs::write(
+        p.path().join("app/Cuno.lock"),
+        lock.replace(&digest("1.1.0"), &other),
+    )
+    .unwrap();
+    let recorded = cuno(&p, &["fetch"], None);
+    assert_eq!(recorded.code, Some(3), "{}", recorded.stderr);
+    assert!(
+        recorded.stderr.contains(&format!(
+            "error: `hdr` v1.1.0 is recorded in Cuno.lock with sha256 {other}, but cuno verified it as {}",
+            digest("1.1.0")
+        )),
+        "{}",
+        recorded.stderr
     );
+    std::fs::write(p.path().join("app/Cuno.lock"), lock).unwrap();
+
+    // A requirement the lock does not meet chooses again, in any major
+    // version it names.
+    let p = requiring(p, "=1.0.0");
     let older = cuno(&p, &["fetch"], None);
     assert_eq!(older.code, Some(0), "{}", older.stderr);
     locked(&p, "1.0.0");
+    let p = requiring(p, "2");
+    let newer = cuno(&p, &["fetch"], None);
+    assert_eq!(newer.code, Some(0), "{}", newer.stderr);
+    locked(&p, "2.0.0");
 
     let missing = cuno(&p, &["add", "hdr@=9.0.0"], None);
     assert_eq!(missing.code, Some(3), "{}", missing.stderr);
@@ -2791,10 +2839,7 @@ fn a_source_recipe_finds_releases_upstream() {
         missing.stderr
     );
 
-    let p = p.file(
-        "app/Cuno.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhdr = \"=1.1.0\"\n",
-    );
+    let p = requiring(p, "=1.1.0");
     let offline = cuno(&p, &["fetch", "--offline"], None);
     assert_eq!(offline.code, Some(3), "{}", offline.stderr);
     assert!(
@@ -2805,18 +2850,9 @@ fn a_source_recipe_finds_releases_upstream() {
         offline.stderr
     );
 
-    // The checked release is held to the recipe's digest on its first
+    // The verified release is held to the recipe's digest on its first
     // fetch, nothing recorded yet.
-    let other = "0".repeat(64);
-    std::fs::write(
-        dir.join("hdr.toml"),
-        format!(
-            "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"src\"\n\n[source]\n\
-             git = \"{up_url}\"\ntag = \"v{{version}}\"\nurl = \"{rel_url}/{{tag}}/hdr.tar.gz\"\n\
-             checked = \"1.1.0\"\nchecked-sha256 = \"{other}\"\n"
-        ),
-    )
-    .unwrap();
+    write_recipe(&up_url, &other);
     std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
     std::fs::remove_dir_all(p.home().join("sources")).unwrap();
     let replaced = cuno(&p, &["fetch"], None);
@@ -2830,5 +2866,18 @@ fn a_source_recipe_finds_releases_upstream() {
                 .contains("does not match the recipe's sha256"),
         "{}",
         replaced.stderr
+    );
+
+    // A repository that cannot be listed says so, with git's output.
+    let nowhere = support::file_url(&p.path().join("nowhere"));
+    write_recipe(&nowhere, &digest("1.1.0"));
+    let unlisted = cuno(&p, &["fetch"], None);
+    assert_eq!(unlisted.code, Some(3), "{}", unlisted.stderr);
+    assert!(
+        unlisted.stderr.contains(&format!(
+            "error: cannot list the releases of `hdr` at {nowhere}: "
+        )),
+        "{}",
+        unlisted.stderr
     );
 }
