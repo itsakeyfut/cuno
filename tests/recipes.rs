@@ -2526,11 +2526,12 @@ const HOST_OS: &str = "macos";
 
 /// A header-only recipe's `[platform.<OS>]` library reaches the dependent's
 /// link on that OS, where the linker looks for it as a system library
-/// (`docs/en/specs/dependencies.md`, "The index and recipes"): one that
-/// does not exist stops the link, naming it.
+/// (`docs/en/specs/dependencies.md`, "The index and recipes"): of the two
+/// it names, a real one and then one that does not exist, the second stops
+/// the link, naming it.
 ///
-/// Mutation: leave the header-only package's `links` unset; this test
-/// fails.
+/// Mutation: leave the header-only package's `links` unset, or keep only
+/// its first; this test fails.
 #[test]
 fn a_header_only_recipe_links_what_its_os_needs() {
     let Some(&(name, _)) = COMPILERS
@@ -2560,7 +2561,7 @@ fn a_header_only_recipe_links_what_its_os_needs() {
         dir.join("hdr.toml"),
         format!(
             "name = \"hdr\"\nkind = \"header-only\"\ninclude = \".\"\n\n\
-             [platform.{HOST_OS}]\nlinks = [\"cuno_no_such_library\"]\n{versions}"
+             [platform.{HOST_OS}]\nlinks = [\"{SYSTEM_LINK}\", \"cuno_no_such_library\"]\n{versions}"
         ),
     )
     .unwrap();

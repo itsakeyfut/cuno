@@ -550,7 +550,7 @@ One file per library (`<first two characters of the name>/<name>.toml`). How to 
 
     - Reason: other versions record what the first fetch gives as it is, so an upstream archive that has been replaced goes unnoticed. At least the verified version finds a replacement both on its first fetch and after it has been recorded.
 - **Versions listed** (`[[version]]`): the upstream archive's URL and SHA-256 for each version. Used for libraries that do not tag releases (stb and so on). Where a version needs different settings, that version overrides them.
-  - For a library with no version numbers, the URL is the archive of the commit taken, and the version is written `0.0.<yyyymmdd>` from that commit's date (`0.0.20261119` for a commit of 2026-11-19).
+  - For a library with no version numbers, the URL is the archive of the commit taken, and the version is written `0.0.<yyyymmdd>` from that commit's date (the date of its commit time, in UTC) (`0.0.20261119` for a commit of 2026-11-19).
     - Reason: a `0.0.x` requirement means that version only (as in Cargo), so a library with no compatibility promise does not change to another commit without the user knowing. Being a date, which version is newer can be read.
 
 A recipe writes either `[upstream]` or `[[version]]`, not both (both is an error when the recipe is read, exit code 3).
@@ -606,7 +606,7 @@ links = ["glfw3dll"]
 
 - `[platform.<OS>]` may hold only `links`, which may not be empty. Another OS name is an error when the recipe is read (exit code 3).
 - Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are those of `Cuno.toml`'s `[platform.<OS>.build]` that cuno runs on (`windows`, `linux`, `macos`).
-- `[platform.<OS>]` is for a library built from the recipe. It does not apply to an installed library (`system = true`), whose `links` for each OS are written in `[system.<OS>]` (see "System libraries" below).
+- `[platform.<OS>]` is for a library built from the recipe, and for a header-only library (the system libraries that OS needs; see header-only libraries below). It does not apply to an installed library (`system = true`), whose `links` for each OS are written in `[system.<OS>]` (see "System libraries" below).
 
 A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built. The only things linked are that OS's system libraries written in `links` of `[platform.<OS>]` (the linker finds them where it always looks). The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
 

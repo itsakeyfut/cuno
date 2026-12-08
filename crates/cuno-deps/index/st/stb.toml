@@ -5,8 +5,9 @@ kind = "header-only"
 include = "."
 license = "MIT OR Unlicense"
 
-# stb_image calls pow(): a C program on Linux links libm for it, which
-# a C++ one gets through its standard library.
+# stb's headers call math functions (stb_image's pow, among others): a C
+# program on Linux links libm for them. g++ and clang++ add it to a C++
+# link themselves; Windows and macOS have them in their C library.
 [platform.linux]
 links = ["m"]
 

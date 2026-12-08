@@ -21,6 +21,7 @@ static void append(void *context, void *data, int size) {
     struct buffer *png = context;
     unsigned char *grown = realloc(png->data, (size_t)png->size + (size_t)size);
     if (grown == NULL) {
+        // The PNG comes out short, and reading it back says so.
         return;
     }
     const unsigned char *bytes = data;

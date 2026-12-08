@@ -57,7 +57,9 @@ pub struct ResolveOptions<'a> {
     /// are one package.
     pub case: NameCase,
     /// The host: where the `tar` that extracts an archive comes from, and
-    /// which `[system.<OS>]` of a recipe is used.
+    /// which `[system.<OS>]` and `[platform.<OS>]` of a recipe are used
+    /// (the latter is the target's, the same OS until cuno builds for
+    /// another).
     pub fetch_host: cuno_core::HostOs,
     /// The OS the build targets, whose `[platform.<OS>.build]` is used.
     pub os: Os,

@@ -311,6 +311,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             ));
         }
     };
+    // Checked for every kind: a header-only recipe may write it too.
     for (os, table) in &raw.platform {
         if !["windows", "linux", "macos"].contains(&os.as_str()) {
             return Err(format!(
@@ -482,7 +483,9 @@ fn upstream_of(raw: RawUpstream) -> Result<Upstream, String> {
 }
 
 /// A recipe's `[platform.<OS>]`: what it links on that system, in place
-/// of `links` (`docs/en/specs/dependencies.md`, "The index and recipes").
+/// of `links`; for a header-only recipe, which has no `links`, the system
+/// libraries that OS needs (`docs/en/specs/dependencies.md`, "The index
+/// and recipes").
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPlatform {
@@ -490,8 +493,10 @@ struct RawPlatform {
 }
 
 /// The libraries `platform` names for `host`, which replace the recipe's
-/// `links` there; `None` where it names none, and the recipe's `links`
-/// apply.
+/// `links` there (a header-only recipe has none, so they are all it
+/// links); `None` where it names none, and the recipe's `links` apply.
+/// `host` is where cuno runs, which is also the OS built for until cuno
+/// builds for another.
 fn platform_links(platform: &BTreeMap<String, RawPlatform>, host: HostOs) -> Option<Vec<String>> {
     let os = match host {
         HostOs::Windows => "windows",
@@ -804,20 +809,28 @@ mod tests {
     ///
     /// It links libm on Linux, where a C program does not get it otherwise.
     ///
-    /// Mutation: version it `2026.11.19`, change its digest, include
-    /// another directory, or drop its `[platform.linux]`; this test fails.
+    /// Mutation: version it `2026.11.19`, change its commit, digest or
+    /// license, include another directory, drop its `[platform.linux]` or
+    /// give macOS one; this test fails.
     #[test]
     fn the_bundled_stb_is_one_commit_by_its_date() {
         let recipe = read(None, "stb", HostOs::Windows).unwrap().unwrap();
         assert_eq!(recipe.kind, LibKind::HeaderOnly);
         assert_eq!(recipe.include.as_deref(), Some("."));
+        assert_eq!(recipe.license.as_deref(), Some("MIT OR Unlicense"));
         assert!(recipe.links.is_empty());
         let linux = read(None, "stb", HostOs::Linux).unwrap().unwrap();
         assert_eq!(linux.links, ["m"]);
+        let macos = read(None, "stb", HostOs::Macos).unwrap().unwrap();
+        assert!(macos.links.is_empty());
         let [version] = recipe.versions.as_slice() else {
             panic!("{:?}", recipe.versions);
         };
         assert_eq!(version.version, semver::Version::new(0, 0, 20261119));
+        assert_eq!(
+            version.url,
+            "https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz"
+        );
         assert_eq!(
             version.sha256,
             Sha256Digest::parse("87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9")
@@ -1004,8 +1017,9 @@ mod tests {
     ///
     /// Mutation: ignore the table, take one OS's for another's or on every
     /// OS, give it to `[system]`, accept another OS's name, an empty
-    /// `links` or another key, ignore it on a header-only recipe, or
-    /// check a header-only recipe's less; this test fails.
+    /// `links` or another key, ignore it on a header-only recipe, or skip
+    /// the OS-name or empty-`links` check for a header-only recipe; this
+    /// test fails.
     #[test]
     fn a_platform_table_links_on_its_os_and_is_checked() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
