@@ -758,6 +758,11 @@ macOS has no default installation like Linux's `/usr`. When the environment vari
 
 - Reason: macOS has no place for libraries that the OS manages. If Homebrew's location were the default, what is selected would change with how things were installed (as with looking for LLVM's tools on `PATH` only; [toolchain.md](toolchain.md#macos-m8)).
 
+On macOS, an installed library's `lib` directory is also added to the rpath of the executables and shared libraries that link it (`-Xlinker -rpath -Xlinker <directory>`). At run time, the library is loaded from its installation. Only an installed library's `lib` is added; directories written in `lib-dirs` are not.
+
+- Reason: a library whose install name starts with `@rpath/`, such as the Vulkan SDK's `libvulkan.1.dylib`, cannot be loaded unless it is in one of the rpath entries. The only rpath cuno adds is beside the executable (`@executable_path`), so without this the build succeeds but dyld stops the program at startup (confirmed with Vulkan SDK 1.4.363).
+- The installation's absolute path ends up in the executable. To run it on another Mac, the same thing must be installed in the same place.
+
 `/usr/include` is a place the compiler searches from the start, so it is not passed to the compile command as a header directory (passing it breaks the C++ standard library's headers).
 
 How the version is read (`version`) can also be written in the OS's table; on Linux and macOS, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h` (on macOS, the Vulkan SDK's `VULKAN_SDK` points to `<version>/macOS`, so the version is not in the directory's name).

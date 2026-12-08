@@ -758,6 +758,11 @@ macOS には、Linux の `/usr` のような既定のインストール先を置
 
 - 理由: macOS には OS が管理するライブラリの置き場所がない。Homebrew の場所を既定にすると、入れ方によって選ばれるものが変わる（LLVM の道具を `PATH` だけから探すのと同じ。[toolchain.md](toolchain.md#macosm8)）。
 
+macOS では、インストール済みのライブラリの `lib` のディレクトリを、それをリンクする実行ファイルと共有ライブラリの rpath にも足す（`-Xlinker -rpath -Xlinker <ディレクトリ>`）。実行時には、ライブラリをインストール先から読む。足すのはインストール済みのライブラリの `lib` だけで、`lib-dirs` に書いたディレクトリは足さない。
+
+- 理由: Vulkan SDK の `libvulkan.1.dylib` のように、インストール名が `@rpath/` で始まるライブラリは、rpath のどれかにないと読めない。cuno が足す rpath は実行ファイルの横（`@executable_path`）だけなので、足さないとビルドは成功しても起動時に dyld が止める（Vulkan SDK 1.4.363 で確認）。
+- 実行ファイルにはインストール先の絶対パスが入る。別の Mac で動かすには、同じ場所に同じものが入っている必要がある。
+
 `/usr/include` はコンパイラが最初から探す場所なので、ヘッダのディレクトリとしてコンパイルのコマンドに渡さない（渡すと、C++ の標準ライブラリのヘッダが壊れる）。
 
 版の読み方（`version`）も OS の表に書け、Vulkan は Linux と macOS では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む（macOS の Vulkan SDK の `VULKAN_SDK` は `<版>/macOS` を指し、版がディレクトリの名前にないため）。
