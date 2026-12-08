@@ -130,7 +130,7 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 ## M8: Multi-platform
 
 - Linux / macOS support (including distribution of cuno itself)
-- Add five recipes: fmt, nlohmann/json, spdlog (used header-only), zlib and glfw. For that, make header-only libraries expressible in a recipe
+- Add five recipes: GLFW, Box2D, glm, stb and EnTT. For that, make header-only libraries expressible in a recipe
 
 **Completion criteria**: the MVP workflow works on Linux / macOS.
 
@@ -171,19 +171,35 @@ OS and embedded development (freestanding) is taken out of M11, and no milestone
 
 Candidate libraries to add to the recipe index after M8, in the order they are to be added. The parentheses say what making that library a recipe needs or should watch for.
 
-What the current recipe format lacks (definitions handed to the dependent, a dependency on another recipe) is built in the milestone that adds that library. The order is reviewed in each milestone's tracking issue.
+The order puts libraries commonly used in C/C++ game development first, then libraries widely used in C/C++, and last those that few people use and that have nothing to do with game development.
 
-1. glm (header-only)
-2. tinyxml2
-3. Box2D
-4. CLI11 (header-only)
-5. Building spdlog as a library (definitions passed to the dependent's compiles)
-6. yaml-cpp (definitions passed to the dependent's compiles)
-7. libpng (a dependency on another recipe: zlib)
-8. freetype (a dependency on another recipe: zlib)
-9. Eigen (header-only)
-10. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
-11. curl (many settings; TLS uses the OS's)
+- Reason: cuno is centered on game development on Windows ([M8](#m8-multi-platform)).
+
+What the current recipe format lacks (builds other than CMake, definitions handed to the dependent, a dependency on another recipe) is built in the milestone that adds that library. The order is reviewed in each milestone's tracking issue.
+
+Commonly used in game development:
+
+1. Dear ImGui (no CMake build upstream; the rendering and input backends are to be chosen)
+2. SDL_image, SDL_ttf and SDL_mixer (a dependency on another recipe: sdl3)
+3. miniaudio (header-only)
+4. assimp (many settings)
+5. freetype (a dependency on another recipe: zlib; it can be turned off when not used)
+6. Jolt Physics (the CMake files are not at the root of the sources)
+7. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
+8. tinyobjloader
+
+Widely used in C/C++:
+
+9. nlohmann/json (header-only)
+10. fmt
+11. spdlog (used header-only; building it as a library needs definitions passed to the dependent's compiles)
+12. zlib
+13. libpng (a dependency on another recipe: zlib)
+14. yaml-cpp (definitions passed to the dependent's compiles)
+15. tinyxml2
+16. CLI11 (header-only)
+17. Eigen (header-only)
+18. curl (many settings; TLS uses the OS's)
 
 What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#the-index-and-recipes).
 
