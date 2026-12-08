@@ -1514,16 +1514,35 @@ fn plan_recipe(
         Vec::new(),
     ));
     // An edit may change only what the import library does not show, a
-    // DLL's body, so the copy reads the DLLs too: named by the links, so
-    // that they are in its record from the first build on.
-    if recipe.editable && shared {
-        graph.steps[copy_step].reads = (recipe.links.iter())
-            .map(|link| {
-                install
-                    .join("bin")
-                    .join(shared_library_files(target, kind, link).shared)
+    // DLL's body, so on Windows the copy reads the DLLs too. Elsewhere the
+    // shared library is the file linked, which the copy already makes.
+    if recipe.editable && shared && target.os() == TargetOs::Windows {
+        // The DLLs an earlier install left, by their own names, which a
+        // library may give otherwise than its links (GLFW's `glfw3.dll`
+        // beside `glfw3dll.lib`); before any install, the names the links
+        // give, which are missing and so make the copy run.
+        let bin = install.join("bin");
+        let mut installed: Vec<PathBuf> = std::fs::read_dir(&bin)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+                    })
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
+        // Sorted, so the record does not follow the directory's order.
+        installed.sort();
+        graph.steps[copy_step].reads = if installed.is_empty() {
+            (recipe.links.iter())
+                .map(|link| bin.join(shared_library_files(target, kind, link).shared))
+                .collect()
+        } else {
+            installed
+        };
     }
     for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
@@ -2417,6 +2436,60 @@ mod tests {
         }
         let linux = Target::native(HostOs::Linux).unwrap();
         assert_eq!(stand_ins_on(linux, "shared", gcc), []);
+    }
+
+    /// On Windows an editable recipe's copy reads the DLLs its install
+    /// left, by their own names and in order, so an edit that changes only
+    /// a DLL's body copies it again: a DLL named otherwise than its link
+    /// (GLFW's `glfw3.dll` for `glfw3dll`) is read, not the name the link
+    /// would give, and only DLLs, of either case. On Linux, where the
+    /// shared library is the file linked, it reads none.
+    ///
+    /// Mutation: read the names the links give whatever was installed,
+    /// read every file or only lower-case `.dll`, leave them unsorted, or
+    /// read on Linux; this test fails.
+    #[test]
+    fn an_editable_recipe_s_copy_reads_the_dlls_its_install_left() {
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let (root, manifest) = package();
+        let (recipes, mut lib) = package_with("[lib]\nkind = \"shared\"\n", &[]);
+        lib.package.name = "g".into();
+        let mut lib = ResolvedPackage::new(recipes.path(), lib);
+        lib.recipe = Some(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: true,
+            dir: recipes.path().join("recipes/g"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["g3dll".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
+        });
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        app.dependencies.push(std::sync::Arc::new(lib));
+        let copy_reads = |planned: &Planned| -> Vec<PathBuf> {
+            let recipe_steps: Vec<&Step> = (planned.graph.steps.iter())
+                .filter(|s| matches!(s.kind, StepKind::Recipe { .. }))
+                .collect();
+            recipe_steps.last().expect("the copy step").reads.clone()
+        };
+        let first = planned_for(&app, windows);
+        // Before any install: the name the link gives.
+        let before = copy_reads(&first);
+        assert_eq!(before.len(), 1);
+        assert!(before[0].ends_with("bin/g3dll.dll"), "{before:?}");
+        let bin = before[0].parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&bin).unwrap();
+        // Beside a file that is no DLL; NTFS lists `b.dll` before `C.DLL`,
+        // which sort the other way by their bytes.
+        for file in ["b.dll", "C.DLL", "g3.pdb"] {
+            std::fs::write(bin.join(file), "x").unwrap();
+        }
+        let after = copy_reads(&planned_for(&app, windows));
+        assert_eq!(after, [bin.join("C.DLL"), bin.join("b.dll")]);
+        let linux = Target::native(HostOs::Linux).unwrap();
+        assert_eq!(copy_reads(&planned_for(&app, linux)), Vec::<PathBuf>::new());
     }
 
     /// [`planned_for`] with `env` as the toolchain's environment.
