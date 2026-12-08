@@ -987,23 +987,30 @@ fn recipe_builds_are_held_in_one_order() {
     });
 }
 
-/// SDL3 is in the index bundled in cuno: with no `[index] path` and no
-/// network, `sdl3 = "3"` resolves to its recipe's version from the archive
-/// the cache holds under the recipe's digest (`docs/en/specs/dependencies.md`,
-/// "The index and recipes").
+/// SDL3's recipe is bundled, and a `Cuno.lock` recording its checked
+/// release is used as it is, offline, its archive already in the cache:
+/// upstream is not asked while the lock meets `Cuno.toml`.
 ///
-/// Mutation: read nothing bundled, or bundle SDL3 under another digest;
-/// this test fails.
+/// Mutation: read nothing bundled, or list upstream's tags though the lock
+/// meets the requirement; this test fails.
 #[test]
 fn the_bundled_index_has_sdl3() {
+    let sha = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427";
     let p = Project::new()
         .file(
             "app/Cuno.toml",
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
              [dependencies]\nsdl3 = \"3\"\n",
         )
+        .file(
+            "app/Cuno.lock",
+            &format!(
+                "version = 2\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\
+                 dependencies = [\"sdl3\"]\n\n[[package]]\nname = \"sdl3\"\n\
+                 version = \"3.4.22\"\nindex = \"cuno\"\nsha256 = \"{sha}\"\n"
+            ),
+        )
         .file("app/src/main.c", "int main(void) { return 0; }\n");
-    let sha = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427";
     let cached = p.home().join("sources/url").join(&sha[..16]);
     std::fs::create_dir_all(cached.join("SDL3-3.4.22")).unwrap();
     std::fs::write(p.home().join(format!("sources/url/{}.id", &sha[..16])), sha).unwrap();
@@ -1014,16 +1021,15 @@ fn the_bundled_index_has_sdl3() {
         "{}",
         tree.stdout
     );
-    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
-    assert!(lock.contains(&format!("sha256 = \"{sha}\"")), "{lock}");
 }
 
-/// On Linux, `cuno add sdl3` and `cuno run` give a program that runs with
-/// SDL3, built from its recipe with the first compiler here by the CMake
-/// and Ninja in cuno's home, none of the user's flags reaching it, and
-/// found beside the program. The recipe is the bundled one, read from a
-/// local index; its source is SDL's own release, the one archive these
-/// tests fetch from the network. SDL3's configure needs the X11 and
+/// On Linux, `cuno add sdl3@=3.4.22` (the recipe's checked release) and
+/// `cuno run` give a program that runs with SDL3, built from its recipe
+/// with the first compiler here by the CMake and Ninja in cuno's home,
+/// none of the user's flags reaching it, and found beside the program. The
+/// recipe is the bundled one, read from a local index; its tags and source
+/// are SDL's own, the one repository and archive these tests reach over
+/// the network. SDL3's configure needs the X11 and
 /// Wayland development headers. On Windows the SDL3 examples
 /// (`tests/examples.rs`) do this, by hand.
 ///
@@ -1060,7 +1066,7 @@ fn sdl3_is_added_and_runs() {
     let Some(path) = tools(&p) else {
         return;
     };
-    let add = cuno(&p, &["add", "sdl3"], Some(&path));
+    let add = cuno(&p, &["add", "sdl3@=3.4.22"], Some(&path));
     assert_eq!(add.code, Some(0), "{}", add.stderr);
     assert!(
         add.stderr.contains("Adding sdl3 v3.4.22 (index)"),

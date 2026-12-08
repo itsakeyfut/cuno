@@ -717,6 +717,27 @@ mod tests {
         }
     }
 
+    /// Each bundled recipe that builds finds its releases upstream and
+    /// names the one checked on every OS and compiler, which its tags give
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    ///
+    /// Mutation: drop `checked` from any of them, or write one their tag
+    /// form cannot spell; this test fails.
+    #[test]
+    fn a_bundled_recipe_names_its_checked_release() {
+        for (name, checked, tag) in [
+            ("box2d", "3.2.0", "v3.2.0"),
+            ("glfw", "3.5.1", "3.5.1"),
+            ("sdl3", "3.4.22", "release-3.4.22"),
+        ] {
+            let recipe = read(None, name, HostOs::Windows).unwrap().unwrap();
+            let source = recipe.source.expect(name);
+            let checked = semver::Version::parse(checked).unwrap();
+            assert_eq!(source.checked.as_ref(), Some(&checked), "{name}");
+            assert_eq!(source.version_of(tag), Some(checked), "{name}");
+        }
+    }
+
     /// The bundled GLFW links its DLL's import library `glfw3dll` on
     /// Windows and `glfw` on Linux and macOS, as GLFW's CMake names them
     /// (`index/gl/glfw.toml`).
