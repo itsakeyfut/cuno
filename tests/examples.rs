@@ -495,6 +495,8 @@ examples! {
     cpp_bin_path = "cpp/bin-path",
     // Fetches glm: run by hand with --ignored.
     cpp_glm = "cpp/glm" ignore "fetches glm; run with --ignored",
+    // Fetches EnTT: run by hand with --ignored.
+    cpp_entt = "cpp/entt" ignore "fetches EnTT; run with --ignored",
     cpp_c_in_cpp = "cpp/c-in-cpp",
     cpp_std_release = "cpp/std-release",
     cpp_fmt_lint = "cpp/fmt-lint",
