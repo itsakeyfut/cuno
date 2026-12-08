@@ -1,0 +1,7 @@
+[package]
+name = "box2d-c"
+version = "0.1.0"
+c-std = "c17"
+
+[dependencies]
+box2d = "3.2.0"
