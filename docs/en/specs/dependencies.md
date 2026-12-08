@@ -546,9 +546,29 @@ A recipe bundled with cuno meets the following. Which libraries are added, and w
   - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, it shows up as a readable error on the user's machine.
 - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
 
-A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one, and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
+A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one (except for a header-only one; see below), and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
 
 - Reason: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
+
+A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built and nothing is linked. The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
+
+```toml
+name = "entt"
+kind = "header-only"
+include = "src"
+license = "MIT"
+
+[[version]]
+version = "3.15.0"
+url = "https://github.com/skypjack/EnTT/archive/refs/tags/v3.15.0.tar.gz"
+sha256 = "..."
+```
+
+- A header-only recipe may not write `build-system`, `links`, `options`, `features` or `[system]`. `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written), and `.` names the archive's top (for a library such as stb, whose headers are there). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
+- If the extracted archive has no directory at `include`, it is an error (exit code 3).
+- CMake and Ninja are not fetched. No build key and no build directory in cuno home are made either.
+- `cuno tree`'s display and the license warnings are the same as for a header-only cuno-format package (it does not count as linked statically, so LGPL is not warned about, while GPL and AGPL are; "Linking" above).
+- Reason: a header-only library has nothing to build. Since CMake is not used, libraries without a CMake build (stb and the like) can be written too. In exchange, a library that generates headers when it is installed cannot be written (that would end in a compile error for a header that is not found).
 
 The errors are as follows (all exit code 3).
 
@@ -557,6 +577,7 @@ The errors are as follows (all exit code 3).
 | No recipe | ``error: the recipe index has no recipe for `<name>` `` |
 | No version meeting the requirement | ``error: the recipe index has no version of `<name>` matching <condition>`` |
 | The source's SHA-256 differs | ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256`` |
+| A header-only recipe's `include` directory is not in the extracted archive | ``error: the source of `<name>` v<version> has no directory <include>, which its recipe names as include`` |
 
 Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
 

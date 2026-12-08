@@ -546,9 +546,29 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
   - 理由: どのコンパイラも同じに扱う（[設計原則 5](../concept.md#5-主要コンパイラをすべて平等に扱う)）。実際のソースからのビルドは時間がかかり、ネットワークにも左右されるので、CI では走らせない。後から壊れたときは、利用者の手元で読めるエラーとして見つかる。
 - 許容的なライセンス（MIT・BSD・Zlib・Apache-2.0・BSL-1.0 など）のものを先にする。LGPL・GPL のライブラリは、上の「リンク方式」の警告を出したうえで、足す理由を issue に書いたときだけ同梱する。
 
-レシピは、`name` がファイルの名前と同じで、`links`（リンクするライブラリ）を 1 つ以上挙げ、同じ版を 2 度書かない。`options`（CMake の設定）には、`CMAKE_` か `CUNO_` で始まるものを書けない（大文字小文字を問わない）。ただし `CMAKE_POLICY_VERSION_MINIMUM` は書ける。そうでないレシピはエラー（終了コード 3）。
+レシピは、`name` がファイルの名前と同じで、`links`（リンクするライブラリ）を 1 つ以上挙げ（ヘッダだけのものは除く。下記）、同じ版を 2 度書かない。`options`（CMake の設定）には、`CMAKE_` か `CUNO_` で始まるものを書けない（大文字小文字を問わない）。ただし `CMAKE_POLICY_VERSION_MINIMUM` は書ける。そうでないレシピはエラー（終了コード 3）。
 
 - 理由: `CMAKE_` の設定はコンパイラ・フラグ・構成・インストール先を変えられ、cuno が渡したもの（下の「ビルド」）を上書きすると、パッケージと違う設定でビルドされても気づけない。`CMAKE_POLICY_VERSION_MINIMUM` は、古い CMake を求めるライブラリを CMake 4 でビルドするために要る。同じ版が 2 つあると、ビルドのたびに選ばれるものが変わりうる。
+
+ヘッダだけのライブラリは、`kind = "header-only"` と、アーカイブの中のヘッダのディレクトリ `include`（例: `include = "src"`）で書く。何もビルドせず、何もリンクしない。展開したアーカイブの `include` のディレクトリを、ほかのレシピのライブラリと同じく、依存する側のコンパイルにシステムヘッダとして渡す（`compile_commands.json` にも書く）。
+
+```toml
+name = "entt"
+kind = "header-only"
+include = "src"
+license = "MIT"
+
+[[version]]
+version = "3.15.0"
+url = "https://github.com/skypjack/EnTT/archive/refs/tags/v3.15.0.tar.gz"
+sha256 = "..."
+```
+
+- ヘッダだけのレシピには、`build-system`・`links`・`options`・`features`・`[system]` を書けない。`include` は、アーカイブの中を指す相対パス（空・絶対パス・`..` を含むものは書けない）で、`.` はアーカイブの直下を指す（ヘッダが直下にある stb など）。違えばレシピを読むときのエラー（終了コード 3）。ヘッダだけでないレシピは `include` を書けない。
+- 展開したアーカイブに `include` のディレクトリがなければエラー（終了コード 3）。
+- CMake と Ninja は取得しない。ビルドのキーと cuno home のビルドのディレクトリも作らない。
+- `cuno tree` の表示とライセンスの警告は、ヘッダだけの cuno 形式のパッケージと同じ（静的にリンクするものとは数えないので LGPL は警告せず、GPL と AGPL は警告する。上の「リンク方式」）。
+- 理由: ヘッダだけのライブラリには、ビルドすることがない。CMake を使わないので、CMake のビルドを持たないライブラリ（stb など）も書ける。代わりに、インストールの時にヘッダを生成するライブラリは書けない（その場合は、ヘッダが見つからないコンパイルのエラーになる）。
 
 エラーは次のとおり（どれも終了コード 3）。
 
@@ -557,6 +577,7 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
 | レシピがない | ``error: the recipe index has no recipe for `<名前>` `` |
 | 条件を満たす版がない | ``error: the recipe index has no version of `<名前>` matching <条件>`` |
 | ソースの SHA-256 が違う | ``error: the source of `<名前>` v<版> from <URL> does not match the recipe's sha256`` |
+| ヘッダだけのレシピの `include` のディレクトリが、展開したアーカイブにない | ``error: the source of `<名前>` v<版> has no directory <include>, which its recipe names as include`` |
 
 レシピに Lua は要らない。SDL3 は CMake の設定だけで書けることを確かめた。レシピで書けないものが現れたら、Lua の逃げ道（#489）を設計する。
 

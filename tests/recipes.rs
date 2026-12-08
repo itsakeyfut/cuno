@@ -2509,3 +2509,161 @@ fn an_installed_library_loads_from_where_it_is() {
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     assert_eq!(ran.stdout.trim(), "7");
 }
+
+/// A header-only recipe's headers, the directory its `include` names in
+/// the archive (`.` for its top), reach a dependent's compile, and its
+/// `compile_commands.json`, as system headers naming that directory, with
+/// every compiler here. Nothing is built, so no CMake is fetched or run
+/// (its `CMakeLists.txt` would stop a configure) and no build is kept in
+/// cuno home. Its license shows in `cuno tree` and `Cuno.lock` records it
+/// from the index. A feature asked of it, which it cannot have, an
+/// `include` the archive lacks, and one naming a file are each an error
+/// (`docs/en/specs/dependencies.md`, "The index and recipes").
+///
+/// Mutation: leave the headers off the package, point them at the
+/// archive's top, keep a `.` in their path, plan a recipe build for it,
+/// skip the directory check or accept a file, drop its license or its
+/// lock record, or skip the feature check for it; this test fails.
+#[test]
+fn a_header_only_recipe_is_used_with_nothing_built() {
+    let source = Source {
+        name: "hdr",
+        version: "1.0.0",
+        files: vec![
+            ("src/hdr/hdr.h", "#define HDR_VALUE 7\n".to_owned()),
+            // At the top, which `include = "."` names.
+            ("top.h", "#define TOP_VALUE 3\n".to_owned()),
+            (
+                "CMakeLists.txt",
+                "message(FATAL_ERROR \"a header-only recipe was configured\")\n".to_owned(),
+            ),
+        ],
+    };
+    let write_recipe = |p: &Project, include: &str, versions: &str| {
+        let dir = p.path().join("idx/hd");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("hdr.toml"),
+            format!(
+                "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"{include}\"\nlicense = \"MIT\"\n{versions}"
+            ),
+        )
+        .unwrap();
+    };
+    let manifest = |dependency: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nhdr = {dependency}\n"
+        )
+    };
+    let main = |header: &str, value: &str| {
+        format!(
+            "#include <stdio.h>\n#include <{header}>\n\nint main(void) {{\n    printf(\"%d\\n\", {value});\n    return 0;\n}}\n"
+        )
+    };
+    // The directories the compiles are given as system headers, as
+    // written in `compile_commands.json`.
+    let system_dirs = |p: &Project, compiler: Compiler| -> Vec<String> {
+        let flag = if matches!(compiler, Compiler::Msvc | Compiler::ClangCl) {
+            "/external:I"
+        } else {
+            "-isystem"
+        };
+        let text = std::fs::read_to_string(p.path().join("app/compile_commands.json")).unwrap();
+        let entries: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut dirs = Vec::new();
+        for entry in entries.as_array().unwrap() {
+            let args: Vec<&str> = entry["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_str().unwrap())
+                .collect();
+            for (i, arg) in args.iter().enumerate() {
+                if *arg == flag {
+                    dirs.push(args[i + 1].to_owned());
+                } else if let Some(dir) = arg.strip_prefix(flag) {
+                    dirs.push(dir.to_owned());
+                }
+            }
+        }
+        dirs
+    };
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file("app/Cuno.toml", &manifest("\"1\""))
+            .file("app/src/main.c", &main("hdr/hdr.h", "HDR_VALUE"));
+        let versions = pack(&p, &source, None);
+        write_recipe(&p, "src", &versions);
+        set_index(&p);
+        let ran = cuno(&p, &["run", "--compiler", name], None);
+        assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+        assert_eq!(ran.stdout.trim(), "7", "{name}");
+        assert!(
+            !p.home().join("tools").exists(),
+            "{name}: CMake was fetched"
+        );
+        assert!(
+            !p.home().join("builds").exists(),
+            "{name}: a build was kept"
+        );
+        let dirs = system_dirs(&p, compiler);
+        assert!(
+            dirs.iter()
+                .any(|d| Path::new(d).ends_with(Path::new("hdr-1.0.0").join("src"))),
+            "{name}: {dirs:?}"
+        );
+        let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+        assert!(
+            lock.contains("name = \"hdr\"\nversion = \"1.0.0\"\nindex = \"cuno\"\nsha256 = \""),
+            "{name}: {lock}"
+        );
+        let tree = cuno(&p, &["tree"], None);
+        assert!(
+            tree.stdout
+                .lines()
+                .any(|l| l.contains("hdr v1.0.0") && l.trim_end().ends_with("MIT")),
+            "{name}: {}",
+            tree.stdout
+        );
+        // The archive's top, named without the `.`.
+        write_recipe(&p, ".", &versions);
+        let p = p.file("app/src/main.c", &main("top.h", "TOP_VALUE"));
+        let top = cuno(&p, &["run", "--compiler", name], None);
+        assert_eq!(top.code, Some(0), "{name}: {}", top.stderr);
+        assert_eq!(top.stdout.trim(), "3", "{name}");
+        let dirs = system_dirs(&p, compiler);
+        assert!(
+            dirs.iter().any(|d| d.ends_with("hdr-1.0.0")),
+            "{name}: {dirs:?}"
+        );
+        // A feature asked of it.
+        let p = p.file(
+            "app/Cuno.toml",
+            &manifest("{ version = \"1\", features = [\"nope\"] }"),
+        );
+        let feature = cuno(&p, &["build", "--compiler", name], None);
+        assert_eq!(feature.code, Some(3), "{name}: {}", feature.stderr);
+        assert!(
+            feature.stderr.contains("`hdr`") && feature.stderr.contains("nope"),
+            "{name}: {}",
+            feature.stderr
+        );
+        let p = p.file("app/Cuno.toml", &manifest("\"1\""));
+        // An include the archive does not have, and one naming a file.
+        for include in ["include", "top.h"] {
+            write_recipe(&p, include, &versions);
+            let missing = cuno(&p, &["build", "--compiler", name], None);
+            assert_eq!(missing.code, Some(3), "{name}: {}", missing.stderr);
+            assert!(
+                missing.stderr.contains(&format!(
+                    "error: the source of `hdr` v1.0.0 has no directory {include}, which its recipe names as include"
+                )),
+                "{name}: {}",
+                missing.stderr
+            );
+        }
+    }
+}

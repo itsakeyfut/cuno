@@ -1652,22 +1652,9 @@ impl Resolver<'_> {
                 shell,
             )?
         };
-        // Fetched by a command that builds, not here.
-        let tools = self.cache.pinned_tools()?;
-        let cmake = self.cache.tool_exe(tools.cmake);
-        let ninja = self.cache.tool_exe(tools.ninja);
-        let kind = match recipe.kind {
-            LibKind::Static => "static",
-            LibKind::Shared => "shared",
-            LibKind::HeaderOnly => unreachable!("a recipe builds a library"),
-        };
-        let text = format!(
-            "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"{kind}\"\n"
-        );
-        let root = archived.package.clone();
-        let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
         // Those this package asks for, checked where they are written, and
-        // those others did in an earlier pass.
+        // those others did in an earlier pass; a header-only recipe has
+        // none, so any it is asked for is an error too.
         if let Some(e) = unknown_feature(
             name,
             &recipe,
@@ -1676,6 +1663,23 @@ impl Resolver<'_> {
         ) {
             return Err(e);
         }
+        if recipe.kind == LibKind::HeaderOnly {
+            return self.header_only_package(name, &recipe, &version, archived);
+        }
+        // Fetched by a command that builds, not here.
+        let tools = self.cache.pinned_tools()?;
+        let cmake = self.cache.tool_exe(tools.cmake);
+        let ninja = self.cache.tool_exe(tools.ninja);
+        let kind = match recipe.kind {
+            LibKind::Static => "static",
+            LibKind::Shared => "shared",
+            LibKind::HeaderOnly => unreachable!("a header-only recipe builds nothing"),
+        };
+        let text = format!(
+            "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"{kind}\"\n"
+        );
+        let root = archived.package.clone();
+        let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
         let mut features: BTreeSet<String> = entry.dependency.features.iter().cloned().collect();
         features.extend(self.feature_pins.get(name).into_iter().flatten().cloned());
         let build = RecipeBuild {
@@ -1701,6 +1705,65 @@ impl Resolver<'_> {
             source: LockedSource::Index {
                 // Not where the index is, which is the machine's
                 // (`dependencies.md`, "`Cuno.lock`").
+                index: CUNO_INDEX.to_owned(),
+                sha256: archived.sha256,
+            },
+            fetched: Some(archived.root),
+        };
+        Ok((resolved, origin))
+    }
+
+    /// The package a header-only recipe gives: its headers where its
+    /// `include` is in the archive, nothing built or linked, and so no
+    /// CMake fetched (`dependencies.md`, "The index and recipes").
+    fn header_only_package(
+        &mut self,
+        name: &str,
+        recipe: &recipe::Recipe,
+        version: &str,
+        archived: Archived,
+    ) -> Result<(ResolvedPackage, Origin), ConfigError> {
+        let plain = |message: String| ConfigError {
+            message,
+            location: None,
+            help: None,
+            quoted: Vec::new(),
+        };
+        // `recipe::read` refuses a header-only recipe without one.
+        let include = recipe
+            .include
+            .as_deref()
+            .expect("a header-only recipe names its include");
+        // Lexical, so `.` names the archive's top itself.
+        let headers = cuno_core::paths::lexical(&archived.package.join(include));
+        // The first pass only decides versions, fetching no archive (its
+        // `archived` names a directory that need not exist); the pass that
+        // fetches checks the directory.
+        if !self.deciding && !headers.is_dir() {
+            return Err(plain(format!(
+                "the source of `{name}` v{version} has no directory {include}, which its recipe names as include"
+            )));
+        }
+        let root = archived.package.clone();
+        let text = format!(
+            "[package]
+name = \"{name}\"
+version = \"{version}\"
+
+[lib]
+kind = \"header-only\"
+"
+        );
+        let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
+        if let Some(lib) = &mut manifest.lib {
+            lib.public_headers = vec![headers];
+        }
+        manifest.package.license = recipe.license.clone();
+        let manifest = self.as_dependency(manifest);
+        let mut resolved = ResolvedPackage::new(root, manifest);
+        resolved.from_index = true;
+        let origin = Origin {
+            source: LockedSource::Index {
                 index: CUNO_INDEX.to_owned(),
                 sha256: archived.sha256,
             },
