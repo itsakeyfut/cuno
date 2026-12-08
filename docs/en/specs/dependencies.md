@@ -592,6 +592,10 @@ The library is built with the same compiler (kind and version) and the same runt
 
 - Reason: by GCC's default a C++ DLL depends on `libstdc++-6.dll` and others, which are not beside the executable, so the build succeeds and the program then loads another version and breaks, or does not start ([build.md](build.md#settings-and-flags)).
 
+With GCC on Windows (MinGW), a `shared` recipe's library is linked under cuno's import library name (`lib<name>.dll.a`). If the install did not write a file of that name, the first file in `lib` in the order GNU `ld` searches for `-l<name>` (`<name>.dll.a`, `lib<name>.a`, `<name>.lib`, `lib<name>.lib`, `lib<name>.dll`, `<name>.dll`) is copied as `lib<name>.dll.a`. If there is none, it is an error (`CMake installed no ..., which the recipe's links names`).
+
+- Reason: a library chooses its import library's name, and under MinGW the names are not uniform (GLFW's is `libglfw3dll.a`). What is linked is what `ld` itself would choose, and the rest of the plan (the copy into the project and the up-to-date check) stays as it is, with one fixed name.
+
 On Linux, neither the target nor `-static` is given (as with cuno's links, glibc is not linked statically; [build.md](build.md#settings-and-flags)). On Linux too, as in cuno's builds, static libraries are made of position-independent code (`-fPIC`), and with `runtime = "static"` the C++ and GCC runtimes are taken in (`-static-libgcc -static-libstdc++`). The compiler used is the C++ driver of the same version as the one cuno selected (`clang++-18` for `clang-18`).
 
 - Reason: if any of these differed, the recipe's library could not be linked into a shared-library package, or something built with a runtime or compiler other than the one cuno selected would be used and reported as a success.

@@ -592,6 +592,10 @@ sha256 = "..."
 
 - 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別の版を読んで壊れるか起動しない（[build.md](build.md#設定とフラグの対応)）。
 
+Windows の GCC（MinGW）では、`shared` のレシピのライブラリは、cuno の import ライブラリの名前（`lib<名前>.dll.a`）でリンクする。インストールがその名前のファイルを作らなければ、GNU の `ld` が `-l<名前>` で探す順（`<名前>.dll.a`・`lib<名前>.a`・`<名前>.lib`・`lib<名前>.lib`・`lib<名前>.dll`・`<名前>.dll`）で `lib` にある最初のものを、`lib<名前>.dll.a` として写す。どれもなければエラー（`CMake installed no ..., which the recipe's links names`）。
+
+- 理由: import ライブラリの名前はライブラリが決め、MinGW では揃っていない（GLFW は `libglfw3dll.a`）。`ld` が自分で選ぶものと同じものをリンクし、そのあとの計画（プロジェクトへの写しと、最新かどうかの判定）は名前が 1 つに決まっている今のままにする。
+
 Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[build.md](build.md#設定とフラグの対応)）。Linux でも、cuno のビルドと同じく、静的ライブラリは位置独立なコードにし（`-fPIC`）、`runtime = "static"` なら C++ と GCC のランタイムを取り込む（`-static-libgcc -static-libstdc++`）。コンパイラは、cuno が選んだものと同じ版の C++ ドライバを使う（`clang-18` なら `clang++-18`）。
 
 - 理由: どれかが違うと、レシピのライブラリを共有ライブラリのパッケージにリンクできないか、cuno が選んだものと違うランタイムやコンパイラでビルドしたものを、成功と報告して使う。
