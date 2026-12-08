@@ -150,7 +150,9 @@ help: use apple-clang or clang
 
 When `apple-clang` is selected on Linux or Windows, it is the same form of error (exit code 3). The `help:` is `use gcc or clang` on Linux and `use msvc, clang, clang-cl or gcc` on Windows.
 
-clang-format and clang-tidy are not included with Apple Clang, so fmt and lint on macOS use a separately installed LLVM ([dev-tools.md](dev-tools.md); how they are found on macOS is decided later in M8).
+clang-format and clang-tidy are not included with Apple Clang, so fmt and lint on macOS use a separately installed LLVM ([dev-tools.md](dev-tools.md)). The LLVM tools (`clang`, clang-format and clang-tidy) are looked for on `PATH` and in `[toolchain.paths]` only, as on Linux. Homebrew's LLVM location (`$(brew --prefix llvm)/bin`) is not searched.
+
+- Reason: adding places to look on one system would let the same `Cuno.toml` select different tools depending on how the machine was set up. When none is found, the `help:` says how to add it to `PATH` (above).
 
 ## Language standards
 

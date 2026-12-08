@@ -150,7 +150,9 @@ help: use apple-clang or clang
 
 Linux と Windows で `apple-clang` が選ばれたら、同じ形のエラー（終了コード 3）。`help:` は、Linux では `use gcc or clang`、Windows では `use msvc, clang, clang-cl or gcc`。
 
-clang-format と clang-tidy は Apple Clang に含まれないので、macOS の fmt・lint は LLVM を別に入れて使う（[dev-tools.md](dev-tools.md)。macOS での探し方は M8 の後続で決める）。
+clang-format と clang-tidy は Apple Clang に含まれないので、macOS の fmt・lint は LLVM を別に入れて使う（[dev-tools.md](dev-tools.md)）。LLVM の道具（`clang`・clang-format・clang-tidy）は、Linux と同じく `PATH` と `[toolchain.paths]` だけから探す。Homebrew の LLVM の場所（`$(brew --prefix llvm)/bin`）は探さない。
+
+- 理由: 探す場所を OS ごとに増やすと、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。見つからないときの `help:` が `PATH` への足し方を案内する（上記）。
 
 ## 言語規格
 
