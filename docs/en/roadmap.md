@@ -23,7 +23,7 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 | M8 | Multi-platform | v0.5.0 | Later |
 | M9 | IDE integration and build efficiency | v0.6.0 | Later |
 | M10 | Expanded testing and distribution | v0.7.0 | Later |
-| M11 | OS and embedded development (freestanding) | v0.8.0 | Later |
+| M11 | To be decided (decided later) | v0.8.0 | Later |
 | — | Future considerations | — | Future |
 
 - M1–M4 make up the MVP. The MVP is split into four parts.
@@ -31,9 +31,6 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
 - Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
   - Reason: to establish practical usefulness for game development first.
-- OS and embedded development (M11) comes after custom rules (M7) and cross-compilation (M8).
-  - Reason: custom rules (M7) are used for the steps that make images, and cross-compilation (M8) for bare-metal targets.
-- IDE integration (M9) and expanded testing (M10), which serve game development, come before OS and embedded development (M11).
 - GCC support (M5) is not urgent, but is placed before dependency management (M6).
   - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
@@ -133,10 +130,13 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 ## M8: Multi-platform
 
 - Linux / macOS support (including distribution of cuno itself)
-- Cross-compilation (`--target`, Android / WebAssembly)
 - Add five recipes: fmt, nlohmann/json, spdlog (used header-only), zlib and glfw. For that, make header-only libraries expressible in a recipe
 
-**Completion criteria**: the MVP workflow works on Linux / macOS, and builds for Android / WebAssembly can be made from Windows.
+**Completion criteria**: the MVP workflow works on Linux / macOS.
+
+Cross-compilation is taken out of M8, and no milestone is set for it ([Future considerations](#future-considerations)).
+
+- Reason: the environments cuno runs on (hosts) are limited to three, Windows, Linux and macOS, with game development on Windows at the center. Cross-compilation is needed to ship a game to Android or iOS, but it is not needed now.
 
 ## M9: IDE integration and build efficiency
 
@@ -159,18 +159,13 @@ Make day-to-day development comfortable.
 
 **Completion criteria**: existing test suites using GTest can be run with `cuno test`.
 
-## M11: OS and embedded development (freestanding)
+## M11: To be decided
 
-Enable building what runs with no standard library and no OS (an OS kernel, a bootloader, microcontroller firmware) from `Cuno.toml` alone.
+Its content is decided later.
 
-- Assembly sources (`.S` / `.s` / `.asm`)
-- Freestanding settings (no standard library and no C runtime linked in, builtin replacements turned off)
-- Link settings (entry point, linker script, map file, output format: ELF / raw binary / EFI)
-- Bare-metal targets and toolchains (extending `--target`, detecting cross GCCs and `clang --target`, sysroots)
-- Running `cuno run` through QEMU or a flashing tool (a runner), and testing the parts that run on the host
-- Guides for OS and embedded development
+OS and embedded development (freestanding) is taken out of M11, and no milestone is set for it ([Future considerations](#future-considerations)).
 
-**Completion criteria**: a project with an assembly entry and a C kernel builds with `cuno build` for bare-metal x86_64 and boots under QEMU with `cuno run`. Firmware for ARM Cortex-M builds with both GCC and Clang.
+- Reason: cuno is centered on game development on Windows. Bare-metal targets also need cross-compilation, which has no milestone set either.
 
 ## Recipe candidates
 
@@ -201,6 +196,10 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 - `cuno doc`
 - Ninja backend
 - safec support
+- Cross-compilation (`--target` and `[target.<target>]`; builds for Android, iOS, WebAssembly and so on). No milestone is set
+  - Reason: building for a target other than the host is needed to ship a game to Android or iOS, but not for the current use (game development on Windows). Which targets to support is decided when the work starts
+- OS and embedded development (freestanding): building what runs with no standard library and no OS (an OS kernel, a bootloader, microcontroller firmware) from `Cuno.toml` alone. Assembly sources, freestanding settings, link settings (entry point, linker script, output format), bare-metal targets (which require cross-compilation), running `cuno run` through QEMU or a flashing tool, and guides. No milestone is set
+  - Reason: it used to be in M11, but was taken out because cuno is centered on game development on Windows
 - Lua build scripts (the escape hatch for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one
   - When they are designed, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 - Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on). No milestone is set
