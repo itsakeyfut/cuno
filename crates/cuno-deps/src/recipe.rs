@@ -265,10 +265,11 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 4] = [
+const BUNDLED: [(&str, &str); 5] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
     ("sdl3", include_str!("../index/sd/sdl3.toml")),
+    ("stb", include_str!("../index/st/stb.toml")),
     ("vulkan", include_str!("../index/vu/vulkan.toml")),
 ];
 
@@ -794,6 +795,38 @@ mod tests {
             );
             assert_eq!(upstream.version_of(tag), Some(version), "{name}");
         }
+    }
+
+    /// The bundled stb is header-only from its archive's top, and lists one
+    /// commit, versioned by its date as `0.0.<yyyymmdd>`, which as a
+    /// requirement means that commit alone (`docs/en/specs/dependencies.md`,
+    /// "The index and recipes").
+    ///
+    /// It links libm on Linux, where a C program does not get it otherwise.
+    ///
+    /// Mutation: version it `2026.11.19`, change its digest, include
+    /// another directory, or drop its `[platform.linux]`; this test fails.
+    #[test]
+    fn the_bundled_stb_is_one_commit_by_its_date() {
+        let recipe = read(None, "stb", HostOs::Windows).unwrap().unwrap();
+        assert_eq!(recipe.kind, LibKind::HeaderOnly);
+        assert_eq!(recipe.include.as_deref(), Some("."));
+        assert!(recipe.links.is_empty());
+        let linux = read(None, "stb", HostOs::Linux).unwrap().unwrap();
+        assert_eq!(linux.links, ["m"]);
+        let [version] = recipe.versions.as_slice() else {
+            panic!("{:?}", recipe.versions);
+        };
+        assert_eq!(version.version, semver::Version::new(0, 0, 20261119));
+        assert_eq!(
+            version.sha256,
+            Sha256Digest::parse("87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9")
+        );
+        // `cuno add stb` writes the version, which a later commit does not
+        // meet.
+        let written = semver::VersionReq::parse(&version.version.to_string()).unwrap();
+        assert!(written.matches(&version.version));
+        assert!(!written.matches(&semver::Version::new(0, 0, 20270101)));
     }
 
     /// The bundled GLFW links its DLL's import library `glfw3dll` on

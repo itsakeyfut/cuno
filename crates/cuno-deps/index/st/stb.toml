@@ -1,0 +1,18 @@
+name = "stb"
+kind = "header-only"
+# Every header sits at the archive's top: `#include <stb_image.h>`, and
+# one source defines STB_IMAGE_IMPLEMENTATION before it.
+include = "."
+license = "MIT OR Unlicense"
+
+# stb_image calls pow(): a C program on Linux links libm for it, which
+# a C++ one gets through its standard library.
+[platform.linux]
+links = ["m"]
+
+# stb publishes no releases or tags: each version is a commit, named by
+# its date.
+[[version]]
+version = "0.0.20261119"
+url = "https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz"
+sha256 = "87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9"

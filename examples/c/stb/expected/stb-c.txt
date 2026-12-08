@@ -1,0 +1,2 @@
+PNG 4x2, 3 channels
+pixels match: yes
