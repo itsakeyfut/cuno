@@ -71,6 +71,12 @@ pub struct ResolvedPackage {
     /// (`docs/en/specs/dependencies.md`, "Building together with
     /// dependencies").
     pub from_index: bool,
+    /// Where its libraries are loaded from at run time, which the links
+    /// that take them record (rpath, RUNPATH): an installed library's
+    /// `lib` when a variable named the installation, empty for every
+    /// other package (`docs/en/specs/dependencies.md`, "System libraries
+    /// (Vulkan SDK, etc.)").
+    pub run_dirs: Vec<PathBuf>,
 }
 
 /// What a library from a recipe is built from and with, resolved before the
@@ -123,6 +129,7 @@ impl ResolvedPackage {
             dependencies: Vec::new(),
             recipe: None,
             from_index: false,
+            run_dirs: Vec::new(),
         }
     }
 
@@ -506,6 +513,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             dependencies: Vec::new(),
             recipe: None,
             from_index: false,
+            run_dirs: Vec::new(),
         }),
     };
     Ok(Loaded {

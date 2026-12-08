@@ -521,6 +521,11 @@ struct Installed {
     /// library wherever it is (`dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     lib_dirs: Vec<PathBuf>,
+    /// Where its libraries are loaded from at run time: the recipe's `lib`
+    /// when a variable named the root; none under a distribution's root,
+    /// which the system searches already (`dependencies.md`, "System
+    /// libraries (Vulkan SDK, etc.)").
+    run_dirs: Vec<PathBuf>,
 }
 
 /// The library directories a distribution uses beside `lib`: Debian's and
@@ -621,6 +626,11 @@ fn installed_in(
     let headers =
         (cuno_core::paths::lexical(&headers) != distribution.join("include")).then_some(headers);
     let mut lib_dirs = vec![root.join(&system.lib)];
+    let run_dirs = if named.is_some() {
+        lib_dirs.clone()
+    } else {
+        Vec::new()
+    };
     if named.is_none() {
         for dir in DISTRIBUTION_LIB_DIRS.map(|dir| root.join(dir)) {
             // A recipe's `lib` may already be one of them.
@@ -634,6 +644,7 @@ fn installed_in(
         version,
         headers,
         lib_dirs,
+        run_dirs,
     })
 }
 
@@ -1828,6 +1839,7 @@ impl Resolver<'_> {
             version,
             headers,
             lib_dirs,
+            run_dirs,
         } = installed(
             name,
             system,
@@ -1878,6 +1890,7 @@ impl Resolver<'_> {
         };
         let mut resolved = ResolvedPackage::new(root, manifest);
         resolved.from_index = true;
+        resolved.run_dirs = run_dirs;
         Ok((resolved, origin))
     }
 
@@ -2762,13 +2775,16 @@ mod tests {
     /// `lib/x86_64-linux-gnu` is in the package's `lib-dirs`, where the
     /// build record's `libraries()` finds and compares it (guarded in
     /// cuno-build by `a_link_reads_the_libraries_found_in_lib_dirs`); an
-    /// installation the variable names searches `lib` alone
-    /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
+    /// installation the variable names searches `lib` alone, and is loaded
+    /// from it at run time, where a distribution's root is left to the
+    /// system's own search (`dependencies.md`, "System libraries (Vulkan
+    /// SDK, etc.)").
     ///
     /// Mutation: search `lib` alone under the distribution's root, leave
     /// out `lib64`, add a directory that does not exist, list a recipe's
     /// `lib` twice when it is one of them, or add them for a named
-    /// installation; this test fails.
+    /// installation; give the distribution's root run directories, or the
+    /// named installation none; this test fails.
     #[test]
     fn a_distribution_s_library_directories_are_searched() {
         let dir = tempfile::tempdir().unwrap();
@@ -2792,6 +2808,7 @@ mod tests {
             (usr.as_path(), "1.4.341".to_owned())
         );
         assert_eq!(found.lib_dirs, [usr.join("lib"), multiarch.clone()]);
+        assert_eq!(found.run_dirs, Vec::<PathBuf>::new());
         assert!(
             found.lib_dirs.iter().any(|d| d.join("libv.so").is_file()),
             "{:?}",
@@ -2808,6 +2825,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(named.lib_dirs, [usr.join("lib")]);
+        assert_eq!(named.run_dirs, [usr.join("lib")]);
         // Fedora's `lib64`, after Debian's; and a recipe whose `lib` is one
         // of them has it once.
         let lib64 = usr.join("lib64");
@@ -2881,9 +2899,13 @@ mod tests {
     /// the library directories found (`dependencies.md`, "System
     /// libraries (Vulkan SDK, etc.)").
     ///
+    /// The variable named the installation, so the package is loaded from
+    /// its `lib` at run time.
+    ///
     /// Mutation: in `system_package`, link the recipe's `links` in place
-    /// of the OS table's, leave the found `lib_dirs` off its manifest, or
-    /// leave its headers out; this test fails.
+    /// of the OS table's, leave the found `lib_dirs` off its manifest,
+    /// leave its headers out, or leave its run directories off the
+    /// package; this test fails.
     #[test]
     fn an_installed_library_s_package_links_what_its_os_table_says() {
         let dir = packages(&[(
@@ -2943,6 +2965,7 @@ mod tests {
         };
         assert_eq!(fake.manifest.build.links, Some(vec!["fake".to_owned()]));
         assert_eq!(fake.manifest.build.lib_dirs, Some(vec![sdk.join("lib")]));
+        assert_eq!(fake.run_dirs, [sdk.join("lib")]);
         assert_eq!(
             fake.manifest.lib.as_ref().map(|l| l.public_headers.clone()),
             Some(vec![sdk.join("include")])

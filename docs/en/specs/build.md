@@ -287,6 +287,10 @@ Instead, an executable gets `-Wl,-rpath,$ORIGIN` and a test executable `-Wl,-rpa
 
 - Reason: test executables are in `test/<package name>/bin/`, not beside the `.so`. Naming the same directory relative to `$ORIGIN` lets `cuno test` start the tests without adding an environment variable, and a test started outside cuno loads the same `.so`.
 
+Linux links (executables and a `shared` `.so`) also get `-Wl,--enable-new-dtags`, so the rpath is written as RUNPATH.
+
+- Reason: GNU `ld` defaults to the older RPATH, and distributions sometimes change that (Ubuntu uses RUNPATH). RPATH is searched before `LD_LIBRARY_PATH`, so users cannot swap in a different library at run time, and it also applies when the libraries it loads load others in turn. This keeps the search the same on every distribution.
+
 On macOS, as on Linux, the arguments of the Windows-only rows are not given. The linker is the driver's default (Apple's `ld`); `-fuse-ld` is not specified. An executable gets `-Wl,-rpath,@executable_path` and a test executable `-Wl,-rpath,@executable_path/../../..`, as one argument, where the `subsystem` row would go. As `$ORIGIN` does on Linux, both name the profile's directory.
 
 On macOS, `runtime = "static"` is an error (exit code 3). Both the C runtime and the C++ standard library (libc++) are the OS's shared libraries, and there is no way to link them in. To choose per OS, write it in `[platform.<OS>.build]`.
