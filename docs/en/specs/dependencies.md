@@ -564,7 +564,7 @@ url = "https://github.com/skypjack/EnTT/archive/refs/tags/v3.15.0.tar.gz"
 sha256 = "..."
 ```
 
-- A header-only recipe may not write `build-system`, `links`, `options`, `features` or `[system]`. `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
+- A header-only recipe may not write `build-system`, `links`, `options`, `features` or `[system]`. `include` is a relative path inside the archive (one that is empty, absolute or contains `..` may not be written), and `.` names the archive's top (for a library such as stb, whose headers are there). Otherwise it is an error when the recipe is read (exit code 3). A recipe that is not header-only may not write `include`.
 - If the extracted archive has no directory at `include`, it is an error (exit code 3).
 - CMake and Ninja are not fetched. No build key and no build directory in cuno home are made either.
 - `cuno tree`'s display and the license warnings are the same as for a header-only cuno-format package (it does not count as linked statically, so LGPL is not warned about, while GPL and AGPL are; "Linking" above).

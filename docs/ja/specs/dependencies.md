@@ -564,7 +564,7 @@ url = "https://github.com/skypjack/EnTT/archive/refs/tags/v3.15.0.tar.gz"
 sha256 = "..."
 ```
 
-- ヘッダだけのレシピには、`build-system`・`links`・`options`・`features`・`[system]` を書けない。`include` は、アーカイブの中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。ヘッダだけでないレシピは `include` を書けない。
+- ヘッダだけのレシピには、`build-system`・`links`・`options`・`features`・`[system]` を書けない。`include` は、アーカイブの中を指す相対パス（空・絶対パス・`..` を含むものは書けない）で、`.` はアーカイブの直下を指す（ヘッダが直下にある stb など）。違えばレシピを読むときのエラー（終了コード 3）。ヘッダだけでないレシピは `include` を書けない。
 - 展開したアーカイブに `include` のディレクトリがなければエラー（終了コード 3）。
 - CMake と Ninja は取得しない。ビルドのキーと cuno home のビルドのディレクトリも作らない。
 - `cuno tree` の表示とライセンスの警告は、ヘッダだけの cuno 形式のパッケージと同じ（静的にリンクするものとは数えないので LGPL は警告せず、GPL と AGPL は警告する。上の「リンク方式」）。
