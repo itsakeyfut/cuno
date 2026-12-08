@@ -558,7 +558,8 @@ fn installed_in(
         None => match host {
             cuno_core::HostOs::Linux => distribution.to_path_buf(),
             // macOS has no place of the system's own for them, and Homebrew's
-            // is not taken for one (`dependencies.md`, "System libraries").
+            // is not taken for one (`dependencies.md`, "System libraries
+            // (Vulkan SDK, etc.)").
             cuno_core::HostOs::Windows | cuno_core::HostOs::Macos | cuno_core::HostOs::Other(_) => {
                 return Err((
                     format!("`{name}` is to be the installed one, but {variable} is not set"),

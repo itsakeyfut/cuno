@@ -41,12 +41,19 @@ const CMAKE_SHA: &str = "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba
 const NINJA_SHA: &str = "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65";
 #[cfg(windows)]
 const CMAKE_TOP: &str = "cmake-4.5.1-windows-x86_64";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const CMAKE_SHA: &str = "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const NINJA_SHA: &str = "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const CMAKE_TOP: &str = "cmake-4.5.1-linux-x86_64";
+#[cfg(target_os = "macos")]
+const CMAKE_SHA: &str = "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d";
+#[cfg(target_os = "macos")]
+const NINJA_SHA: &str = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b";
+/// On macOS where `bin/cmake` sits in the archive, inside an app bundle.
+#[cfg(target_os = "macos")]
+const CMAKE_TOP: &str = "cmake-4.5.1-macos-universal/CMake.app/Contents";
 
 /// A library of the system the linker finds anyway, which a fake
 /// installation's recipe names in `links`.
@@ -270,7 +277,11 @@ fn tools_in(home: &Path) -> Option<String> {
         );
     }
     #[cfg(not(windows))]
-    std::os::unix::fs::symlink(installed, cmake_dir.join(CMAKE_TOP)).unwrap();
+    {
+        let link = cmake_dir.join(CMAKE_TOP);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(installed, link).unwrap();
+    }
     std::fs::write(tools.join(format!("{CMAKE_DIR}.id")), CMAKE_SHA).unwrap();
     std::fs::create_dir_all(tools.join(NINJA_DIR)).unwrap();
     let ninja_exe = format!("ninja{}", std::env::consts::EXE_SUFFIX);
