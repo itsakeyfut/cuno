@@ -147,6 +147,7 @@ impl<'a> Git<'a> {
                 OsStr::new("ls-remote"),
                 OsStr::new("--tags"),
                 OsStr::new("--refs"),
+                OsStr::new("--"),
                 OsStr::new(url),
             ],
         )?;
@@ -321,14 +322,16 @@ mod tests {
         .unwrap();
         git.commit_of(&db, "-rev").unwrap();
         git.checkout(Path::new("-db"), &commit, &into).unwrap();
+        git.tags(Path::new("."), "--upload-pack=x").unwrap();
 
         let commands = runner.0.borrow();
-        let expected: [(&str, &OsStr); 5] = [
+        let expected: [(&str, &OsStr); 6] = [
             ("init", OsStr::new("-bare")),
             ("fetch", OsStr::new("--upload-pack=x")),
             ("rev-parse", OsStr::new("-rev^{commit}")),
             ("clone", OsStr::new("-db")),
             ("checkout", OsStr::new(commit.as_str())),
+            ("ls-remote", OsStr::new("--upload-pack=x")),
         ];
         assert_eq!(commands.len(), expected.len(), "{commands:?}");
         for (args, (what, value)) in commands.iter().zip(expected) {
