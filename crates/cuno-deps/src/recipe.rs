@@ -110,6 +110,7 @@ struct RawSystem {
     version_macro: Option<String>,
     windows: Option<RawSystemOs>,
     linux: Option<RawSystemOs>,
+    macos: Option<RawSystemOs>,
 }
 
 /// A `[system.<OS>]`: what it writes replaces `[system]`'s on that OS.
@@ -313,12 +314,13 @@ fn system_on(system: RawSystem, links: &[String], host: HostOs) -> Result<System
     let common = checked(base.clone(), "[system]", links)?;
     let windows = laid(&system.windows, "[system.windows]")?;
     let linux = laid(&system.linux, "[system.linux]")?;
+    let macos = laid(&system.macos, "[system.macos]")?;
     let own = match host {
         HostOs::Windows => windows,
         HostOs::Linux => linux,
-        // No table names it yet: `[system.macos]` comes with #669; cuno is
-        // not released on any other.
-        HostOs::Macos | HostOs::Other(_) => None,
+        HostOs::Macos => macos,
+        // No table names it: cuno is not released there.
+        HostOs::Other(_) => None,
     };
     Ok(own.unwrap_or(common))
 }
@@ -710,18 +712,20 @@ mod tests {
 
     /// On Linux a recipe's `[system.linux]` replaces what it writes of
     /// `[system]`, `links` included, and keeps the rest; on Windows it is
-    /// not read, and `[system.windows]` is; a host no table names takes
+    /// not read, and `[system.windows]` is, as `[system.macos]` is on macOS;
+    /// a host no table names takes
     /// `[system]` (`docs/en/specs/dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     ///
-    /// Mutation: ignore the OS table (take `[system]` on every host), or
-    /// take `[system.linux]` on Windows; this test fails.
+    /// Mutation: ignore the OS table (take `[system]` on every host), take
+    /// `[system.linux]` on Windows, or leave `[system.macos]` unread; this
+    /// test fails.
     #[test]
     fn a_system_os_table_is_read_over_system_on_its_os() {
         let text = format!(
             "{SYSTEM_BASE}\n[system.linux]\ninclude = \"include\"\nlib = \"lib\"\nlinks = [\"v\"]\n\
              version = \"header\"\nversion-header = \"v/v.h\"\nversion-macro = \"V_VERSION\"\n\n\
-             [system.windows]\nlib = \"Lib/x64\"\n"
+             [system.windows]\nlib = \"Lib/x64\"\n\n[system.macos]\nlib = \"lib/mac\"\n"
         );
         let on = |host| super::parse(&text, host).unwrap().system.unwrap();
         assert_eq!(
@@ -747,7 +751,8 @@ mod tests {
                 links: vec!["v-1".to_owned()],
             }
         );
-        assert_eq!(on(HostOs::Other("macos")).lib, "Lib");
+        assert_eq!(on(HostOs::Macos).lib, "lib/mac");
+        assert_eq!(on(HostOs::Other("freebsd")).lib, "Lib");
         // Without its own table, an OS takes [system].
         let plain = super::parse(SYSTEM_BASE, HostOs::Linux)
             .unwrap()

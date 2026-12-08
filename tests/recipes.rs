@@ -448,7 +448,6 @@ support::per_compiler! {
     /// wait, leave the DLL where CMake installed it, lock it as version 1,
     /// or have the second build configure it again; this test fails.
     recipe_libraries_are_built_and_linked = built_and_linked,
-    attrs = { #[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")] },
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
@@ -613,7 +612,6 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 /// to the DLL one, call CMake's failure a link's, or hide its output;
 /// this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_s_build_follows_its_version() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -722,7 +720,6 @@ fn a_recipe_s_build_follows_its_version() {
 /// that does not meet the requirement, skip the SHA-256 check, or fetch
 /// the tools to resolve; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_that_cannot_be_used_is_an_error() {
     let wrong = "0".repeat(64);
     for (p, says) in [
@@ -794,7 +791,6 @@ fn configured(run: &Run) -> bool {
 /// the key, trust a directory by its name without its `.id`, or skip the
 /// lock; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_build_is_shared_by_its_key() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -901,7 +897,6 @@ fn a_recipe_build_is_shared_by_its_key() {
 ///
 /// Mutation: take them in build order; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn recipe_builds_are_held_in_one_order() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -980,7 +975,6 @@ fn recipe_builds_are_held_in_one_order() {
 /// Mutation: read nothing bundled, or bundle SDL3 under another digest;
 /// this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn the_bundled_index_has_sdl3() {
     let p = Project::new()
         .file(
@@ -1077,7 +1071,6 @@ fn sdl3_is_added_and_runs() {
 /// given, write `Cuno.toml` before resolving, keep an entry's `path`, or
 /// accept `--version` with a name; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_library_is_added_from_the_index_by_name() {
     const APP: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n";
     let p = Project::new()
@@ -1241,7 +1234,6 @@ fn a_library_is_added_from_the_index_by_name() {
 /// to the cap and fails it too; dropping a dependent from the message
 /// fails the second half.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_library_takes_one_version_meeting_every_requirement() {
     let p = Project::new()
         .file(
@@ -1303,7 +1295,6 @@ fn a_library_takes_one_version_meeting_every_requirement() {
 /// `forgotten` keeps 1.0.0 on `cuno update`; a pass not handed the
 /// last one's `seen` downloads `zzz` twice.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_version_left_for_another_requirement_is_not_fetched() {
     let zzz = |requirement: &str| {
         format!(
@@ -1379,7 +1370,6 @@ fn a_version_left_for_another_requirement_is_not_fetched() {
 /// Mutation: skip the check, allow one character more or less, or check
 /// on Linux too; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_build_too_deep_for_cmake_stops_first() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -1443,7 +1433,6 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
 /// reaches the library first, leave them out of the build's key, or
 /// accept one the recipe lacks; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_feature_turns_on_the_recipe_s_settings_for_it() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -1577,7 +1566,6 @@ fn a_feature_turns_on_the_recipe_s_settings_for_it() {
 /// Mutation: run the resolution again for each package's features as it
 /// is met; this test fails on the passes running out.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn features_asked_by_many_packages_are_gathered_in_one_pass() {
     let p = project("1", None, true);
     let version = pack(&p, &mini("1.0.0", false), None);
@@ -1632,7 +1620,6 @@ fn features_asked_by_many_packages_are_gathered_in_one_pass() {
 /// collect the installation's `src/` as the package's body; this test
 /// fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn an_installed_library_is_used_where_its_recipe_says() {
     let Some((compiler, _)) = COMPILERS
         .iter()
@@ -1709,9 +1696,9 @@ fn an_installed_library_is_used_where_its_recipe_says() {
         "app/Cuno.toml",
         &app("fake = { version = \"1.2\", system = true }"),
     );
-    // Unset, Windows has nowhere to look; Linux looks under `/usr`, which
-    // has no `Include`.
-    let unset: [&str; 2] = if cfg!(windows) {
+    // Unset, Windows and macOS have nowhere to look; Linux looks under
+    // `/usr`, which has no `Include`.
+    let unset: [&str; 2] = if !cfg!(target_os = "linux") {
         [
             "error: `fake` is to be the installed one, but FAKE_SDK is not set",
             "help: install fake, or set FAKE_SDK to where it is",
@@ -2091,7 +2078,6 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
 /// source, keep the build of the unedited copy, overwrite an edited copy,
 /// or leave the record out; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_vendored_project_builds_from_its_copies() {
     let Some((name, _)) = COMPILERS
         .iter()

@@ -1357,6 +1357,14 @@ fn plan_recipe(
     if compiler.position_independent {
         args.push(define("CMAKE_POSITION_INDEPENDENT_CODE", &"ON"));
     }
+    // On macOS the SDK and CPU cuno's own build uses, which CMake would
+    // otherwise guess (`dependencies.md`, "Building").
+    if let Some(architectures) = compiler.osx_architectures {
+        args.push(define("CMAKE_OSX_ARCHITECTURES", &architectures));
+        if let Some(sdk) = tool.env.get("SDKROOT") {
+            args.push(define("CMAKE_OSX_SYSROOT", &sdk));
+        }
+    }
     if !compiler.link_flags.is_empty() {
         for what in ["EXE", "SHARED", "MODULE"] {
             args.push(define(
@@ -1516,7 +1524,7 @@ fn place_recipe_shared_libraries(
                 .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
         }),
         TargetOs::Linux => ("lib", |name| name.ends_with(".so") || name.contains(".so.")),
-        // A recipe's `.dylib` (recipes on macOS are #669's).
+        // A recipe's `.dylib`, with CMake's `@rpath/` install name.
         TargetOs::Macos => ("lib", |name| name.ends_with(".dylib")),
     };
     for dependency in package.dependencies_in_build_order() {

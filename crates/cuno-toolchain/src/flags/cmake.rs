@@ -39,6 +39,10 @@ pub struct CMakeCompiler {
     /// library can link it (`docs/en/specs/build.md`, "Settings and
     /// flags"); Windows has no such thing to ask for.
     pub position_independent: bool,
+    /// `CMAKE_OSX_ARCHITECTURES`: on macOS the CPU cuno builds for, so
+    /// CMake does not take another (`docs/en/specs/dependencies.md`,
+    /// "Building"); elsewhere none.
+    pub osx_architectures: Option<&'static str>,
 }
 
 /// What CMake is told for `kind` at `program` building for `target` with
@@ -66,7 +70,7 @@ pub fn cmake_compiler(
         BinaryFormat::Coff => ("-static", ""),
         BinaryFormat::Elf => (elf_link_flags, elf_link_flags),
         // `runtime = "static"` is refused on macOS before any recipe is
-        // built; recipes on macOS are #669's.
+        // built.
         BinaryFormat::MachO => ("", ""),
     };
     // The C++ driver cuno's own C++ link uses: on Linux `clang-18` gives
@@ -78,6 +82,10 @@ pub fn cmake_compiler(
     let position_independent = match format {
         BinaryFormat::Coff => false,
         BinaryFormat::Elf | BinaryFormat::MachO => true,
+    };
+    let osx_architectures = match format {
+        BinaryFormat::MachO => Some("arm64"),
+        BinaryFormat::Coff | BinaryFormat::Elf => None,
     };
     let (cxx, target, link_flags) = match kind {
         CompilerKind::Msvc => (program.to_owned(), None, ""),
@@ -98,6 +106,7 @@ pub fn cmake_compiler(
         msvc_runtime,
         link_flags,
         position_independent,
+        osx_architectures,
     }
 }
 
@@ -179,6 +188,36 @@ mod tests {
         for kind in CompilerKind::ALL {
             let told = cmake_compiler(kind, Path::new("/usr/bin/cc"), linux, Runtime::Dynamic);
             assert_eq!(told.target, None, "{kind:?}");
+        }
+    }
+
+    /// On macOS CMake is told arm64 and no target, for both Clangs, with
+    /// the C++ driver beside each, no MSVC runtime and position-independent
+    /// code; elsewhere no architecture is named (`docs/en/specs/dependencies.md`,
+    /// "Building").
+    ///
+    /// Mutation: leave `CMAKE_OSX_ARCHITECTURES` out on macOS, name one
+    /// elsewhere, or give macOS a target; this test fails.
+    #[test]
+    fn cmake_is_told_arm64_on_macos() {
+        let macos = Target::native(crate::HostOs::Macos).unwrap();
+        for kind in [CompilerKind::AppleClang, CompilerKind::Clang] {
+            let told = cmake_compiler(kind, Path::new("/usr/bin/clang"), macos, Runtime::Dynamic);
+            assert_eq!(told.osx_architectures, Some("arm64"), "{kind:?}");
+            assert_eq!(told.target, None, "{kind:?}");
+            assert_eq!(told.cxx, Path::new("/usr/bin/clang++"), "{kind:?}");
+            assert_eq!(told.msvc_runtime, None, "{kind:?}");
+            assert!(told.position_independent, "{kind:?}");
+        }
+        for host in [crate::HostOs::Windows, crate::HostOs::Linux] {
+            let target = Target::native(host).unwrap();
+            let told = cmake_compiler(
+                CompilerKind::Clang,
+                Path::new("clang"),
+                target,
+                Runtime::Dynamic,
+            );
+            assert_eq!(told.osx_architectures, None, "{host:?}");
         }
     }
 
