@@ -758,10 +758,11 @@ macOS has no default installation like Linux's `/usr`. When the environment vari
 
 - Reason: macOS has no place for libraries that the OS manages. If Homebrew's location were the default, what is selected would change with how things were installed (as with looking for LLVM's tools on `PATH` only; [toolchain.md](toolchain.md#macos-m8)).
 
-On macOS, an installed library's `lib` directory is also added to the rpath of the executables and shared libraries that link it (`-Xlinker -rpath -Xlinker <directory>`). At run time, the library is loaded from its installation. Only an installed library's `lib` is added; directories written in `lib-dirs` are not.
+On macOS and Linux, the `lib` directory of an installed library named by an environment variable is also added to the rpath (RUNPATH on Linux) of the executables and shared libraries that link it (`-Xlinker -rpath -Xlinker <directory>`). At run time, the library is loaded from its installation. Only an installed library's `lib` is added; directories written in `lib-dirs` are not. Nor is it added on Linux when there is no environment variable and the library was found under `/usr` (the system searches `/usr`'s libraries from the start).
 
-- Reason: a library whose install name starts with `@rpath/`, such as the Vulkan SDK's `libvulkan.1.dylib`, cannot be loaded unless it is in one of the rpath entries. The only rpath cuno adds is beside the executable (`@executable_path`), so without this the build succeeds but dyld stops the program at startup (confirmed with Vulkan SDK 1.4.363).
-- The installation's absolute path ends up in the executable. To run it on another Mac, the same thing must be installed in the same place.
+- Reason: the only rpath cuno adds is beside the executable (`@executable_path` on macOS, `$ORIGIN` on Linux), so without this the build succeeds but the program stops at startup. On macOS, dyld cannot load a library whose install name starts with `@rpath/`, such as the Vulkan SDK's `libvulkan.1.dylib` (confirmed with Vulkan SDK 1.4.363). On Linux, the dynamic linker does not find a library in a directory the system does not search (confirmed with GCC 13 on Ubuntu 24.04).
+- On Linux, the one named by the environment variable is loaded even when the system also has a library of the same name (such as the distribution's `libvulkan.so.1`). RUNPATH is searched before the system's places.
+- The installation's absolute path ends up in the executable. To run it on another machine, the same thing must be installed in the same place.
 
 `/usr/include` is a place the compiler searches from the start, so it is not passed to the compile command as a header directory (passing it breaks the C++ standard library's headers).
 
