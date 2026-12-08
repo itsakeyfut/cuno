@@ -2424,3 +2424,64 @@ fn a_static_runtime_reaches_a_recipe_s_link() {
         }
     }
 }
+
+/// On macOS a program linking an installed library whose `.dylib` is
+/// named `@rpath/...`, as the Vulkan SDK's loader is, starts: the link
+/// records the installation's `lib` as an rpath
+/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)").
+///
+/// Mutation: leave the installation's `lib` out of the rpaths; dyld stops
+/// the program with "Library not loaded" and this test fails.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_installed_rpath_library_loads_on_macos() {
+    let Some((compiler, _)) = COMPILERS
+        .iter()
+        .copied()
+        .find(|&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nfake = { version = \"1\", system = true }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <fake.h>\n\nint main(void) {\n    printf(\"%d\\n\", fake_value());\n    return 0;\n}\n",
+        )
+        .file("sdk/1.0.0/Include/fake.h", "int fake_value(void);\n")
+        .file("fake.c", "int fake_value(void) { return 7; }\n");
+    set_index(&p);
+    let idx = p.path().join("idx/fa");
+    std::fs::create_dir_all(&idx).unwrap();
+    std::fs::write(
+        idx.join("fake.toml"),
+        "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlicense = \"MIT\"\nlinks = [\"fake\"]\n\n\
+         [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n",
+    )
+    .unwrap();
+    let sdk = p.path().join("sdk/1.0.0");
+    let lib = sdk.join("Lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    let dylib = p.run(
+        "/usr/bin/clang",
+        &[
+            "-dynamiclib",
+            "-install_name",
+            "@rpath/libfake.dylib",
+            p.path().join("fake.c").to_str().unwrap(),
+            "-o",
+            lib.join("libfake.dylib").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(dylib.code, Some(0), "{}", dylib.stderr);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["run", "--compiler", compiler])
+        .current_dir(p.path().join("app"));
+    let ran = p.run_command_with(cmd, &[("FAKE_SDK", sdk.to_str().unwrap())]);
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "7");
+}

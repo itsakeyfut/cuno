@@ -190,6 +190,7 @@ fn build(
         },
         cxx,
         lto_object: std::path::Path::new("app.lto.o"),
+        run_dirs: &[],
     };
     run(
         &kind.link_driver(windows(), program, cxx),
@@ -603,6 +604,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             },
             cxx: true,
             lto_object: std::path::Path::new("app.lto.o"),
+            run_dirs: &[],
         };
         let exe = dir.path().join("main.exe");
         let linked = run(
