@@ -57,8 +57,10 @@ pub struct Source {
     /// A release's archive, `{tag}` and `{version}` standing for its tag
     /// and its version.
     pub url: String,
-    /// The release checked on every OS and compiler, when one was.
-    pub checked: Option<semver::Version>,
+    /// The release checked on every OS and compiler, when one was, with
+    /// its archive's SHA-256, which that release is checked against even
+    /// on its first fetch.
+    pub checked: Option<(semver::Version, Sha256Digest)>,
 }
 
 impl Source {
@@ -87,7 +89,7 @@ impl Source {
 
     /// The releases `tags` name, one per version: where two tags name
     /// one version (`3.4` and `3.4.0`), the first listed. Their SHA-256
-    /// is not known until fetched.
+    /// is not known until fetched, but for the checked release's.
     pub fn versions(&self, tags: &[String]) -> Vec<RecipeVersion> {
         let mut versions: Vec<RecipeVersion> = Vec::new();
         for tag in tags {
@@ -97,10 +99,13 @@ impl Source {
             if versions.iter().any(|v| v.version == version) {
                 continue;
             }
+            let sha256 = (self.checked.as_ref())
+                .filter(|(checked, _)| *checked == version)
+                .map(|(_, sha256)| sha256.clone());
             versions.push(RecipeVersion {
                 url: self.url(tag, &version),
                 version,
-                sha256: None,
+                sha256,
                 options: BTreeMap::new(),
             });
         }
@@ -177,12 +182,13 @@ struct RawRecipe {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct RawSource {
     git: String,
     tag: String,
     url: String,
     checked: Option<String>,
+    checked_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -433,11 +439,19 @@ fn source_of(raw: RawSource) -> Result<Source, String> {
             raw.url
         ));
     }
-    let checked = match raw.checked {
-        None => None,
-        Some(checked) => Some(semver::Version::parse(&checked).map_err(|e| {
-            format!("has [source] checked \"{checked}\", which is not a version: {e}")
-        })?),
+    let checked = match (raw.checked, raw.checked_sha256) {
+        (None, None) => None,
+        (Some(checked), Some(sha256)) => {
+            let version = semver::Version::parse(&checked).map_err(|e| {
+                format!("has [source] checked \"{checked}\", which is not a version: {e}")
+            })?;
+            let sha256 = Sha256Digest::parse(&sha256)
+                .ok_or_else(|| "has a [source] checked-sha256 that is not a SHA-256".to_owned())?;
+            Some((version, sha256))
+        }
+        // The checked release is fetched against its digest, so neither
+        // goes without the other.
+        _ => return Err("has only one of [source] checked and checked-sha256".to_owned()),
     };
     Ok(Source {
         git: raw.git,
@@ -721,19 +735,36 @@ mod tests {
     /// names the one checked on every OS and compiler, which its tags give
     /// (`docs/en/specs/dependencies.md`, "The index and recipes").
     ///
-    /// Mutation: drop `checked` from any of them, or write one their tag
-    /// form cannot spell; this test fails.
+    /// Mutation: drop `checked` from any of them, write one their tag
+    /// form cannot spell, or change its digest from the one checked by
+    /// hand; this test fails.
     #[test]
     fn a_bundled_recipe_names_its_checked_release() {
-        for (name, checked, tag) in [
-            ("box2d", "3.2.0", "v3.2.0"),
-            ("glfw", "3.5.1", "3.5.1"),
-            ("sdl3", "3.4.22", "release-3.4.22"),
+        for (name, checked, tag, sha256) in [
+            (
+                "box2d",
+                "3.2.0",
+                "v3.2.0",
+                "ffec747b27a2267016f8d0240d658c82d187fb2271fa0f69fcbe53fbc067180d",
+            ),
+            (
+                "glfw",
+                "3.5.1",
+                "3.5.1",
+                "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0",
+            ),
+            (
+                "sdl3",
+                "3.4.22",
+                "release-3.4.22",
+                "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427",
+            ),
         ] {
             let recipe = read(None, name, HostOs::Windows).unwrap().unwrap();
             let source = recipe.source.expect(name);
             let checked = semver::Version::parse(checked).unwrap();
-            assert_eq!(source.checked.as_ref(), Some(&checked), "{name}");
+            let sha256 = Sha256Digest::parse(sha256).unwrap();
+            assert_eq!(source.checked, Some((checked.clone(), sha256)), "{name}");
             assert_eq!(source.version_of(tag), Some(checked), "{name}");
         }
     }
@@ -973,19 +1004,25 @@ mod tests {
     /// tag as upstream wrote it (`docs/en/specs/dependencies.md`, "The
     /// index and recipes").
     ///
-    /// Mutation: read `3.4` as nothing, fill `{tag}` with the version, or
-    /// keep the second tag naming one version; this test fails.
+    /// Mutation: read `3.4` as nothing, fill `{tag}` with the version, keep
+    /// the second tag naming one version, or give the checked release no
+    /// digest; this test fails.
     #[test]
     fn a_source_reads_upstream_s_tags() {
-        let recipe = parse(
+        let recipe = format!(
             "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n\n\
-             [source]\ngit = \"https://h/g\"\ntag = \"v{version}\"\n\
-             url = \"https://h/g/{tag}/g-{version}.zip\"\nchecked = \"3.5.1\"\n",
-        )
-        .unwrap();
+             [source]\ngit = \"https://h/g\"\ntag = \"v{{version}}\"\n\
+             url = \"https://h/g/{{tag}}/g-{{version}}.zip\"\nchecked = \"3.5.1\"\n\
+             checked-sha256 = \"{SHA}\"\n",
+        );
+        let recipe = parse(&recipe).unwrap();
         assert!(recipe.versions.is_empty() && recipe.builds());
         let source = recipe.source.unwrap();
-        assert_eq!(source.checked, Some(semver::Version::new(3, 5, 1)));
+        let digest = Sha256Digest::parse(SHA).unwrap();
+        assert_eq!(
+            source.checked,
+            Some((semver::Version::new(3, 5, 1), digest.clone()))
+        );
         let tags: Vec<String> = [
             "v3.4",
             "v3.4.0",
@@ -999,7 +1036,9 @@ mod tests {
         .to_vec();
         let versions: Vec<(String, String)> = (source.versions(&tags).into_iter())
             .map(|v| {
-                assert_eq!(v.sha256, None);
+                // Only the checked release's digest is known before a fetch.
+                let known = (v.version == semver::Version::new(3, 5, 1)).then(|| digest.clone());
+                assert_eq!(v.sha256, known, "{}", v.version);
                 (v.version.to_string(), v.url)
             })
             .collect();
@@ -1035,11 +1074,11 @@ mod tests {
     }
 
     /// A `[source]` beside `[[version]]`, a tag form without one
-    /// `{version}`, a URL with neither placeholder, and a `checked` that is
-    /// not a version are refused.
+    /// `{version}`, a URL with neither placeholder, a `checked` that is not
+    /// a version, and `checked` or `checked-sha256` alone are refused.
     ///
-    /// Mutation: drop any one of the four checks in `source_of` or
-    /// `parse`; this test fails.
+    /// Mutation: drop any one of the checks in `source_of` or `parse`;
+    /// this test fails.
     #[test]
     fn a_source_that_cannot_be_read_is_refused() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
@@ -1063,8 +1102,24 @@ mod tests {
                 "holds neither {tag} nor {version}",
             ),
             (
-                source("v{version}", "u/{version}", "checked = \"3\"\n"),
+                source(
+                    "v{version}",
+                    "u/{version}",
+                    &format!("checked = \"3\"\nchecked-sha256 = \"{SHA}\"\n"),
+                ),
                 "has [source] checked \"3\"",
+            ),
+            (
+                source("v{version}", "u/{version}", "checked = \"3.0.0\"\n"),
+                "has only one of [source] checked and checked-sha256",
+            ),
+            (
+                source(
+                    "v{version}",
+                    "u/{version}",
+                    &format!("checked-sha256 = \"{SHA}\"\n"),
+                ),
+                "has only one of [source] checked and checked-sha256",
             ),
         ] {
             let why = parse(&text).unwrap_err();

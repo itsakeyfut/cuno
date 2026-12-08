@@ -2698,7 +2698,8 @@ fn git(dir: &Path, args: &[&str]) {
 ///
 /// Mutation: list the tags even when the lock meets the requirement, fetch
 /// a recorded version from its tag as the form spells it (`v1.1.0`), or
-/// list them offline; this test fails.
+/// list them offline, or take the checked release's archive without its
+/// digest; this test fails.
 #[test]
 fn a_source_recipe_finds_releases_upstream() {
     let p = Project::new().file(
@@ -2802,5 +2803,32 @@ fn a_source_recipe_finds_releases_upstream() {
         ),
         "{}",
         offline.stderr
+    );
+
+    // The checked release is held to the recipe's digest on its first
+    // fetch, nothing recorded yet.
+    let other = "0".repeat(64);
+    std::fs::write(
+        dir.join("hdr.toml"),
+        format!(
+            "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"src\"\n\n[source]\n\
+             git = \"{up_url}\"\ntag = \"v{{version}}\"\nurl = \"{rel_url}/{{tag}}/hdr.tar.gz\"\n\
+             checked = \"1.1.0\"\nchecked-sha256 = \"{other}\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::remove_file(p.path().join("app/Cuno.lock")).unwrap();
+    std::fs::remove_dir_all(p.home().join("sources")).unwrap();
+    let replaced = cuno(&p, &["fetch"], None);
+    assert_eq!(replaced.code, Some(3), "{}", replaced.stderr);
+    assert!(
+        replaced
+            .stderr
+            .contains("error: the source of `hdr` v1.1.0 from")
+            && replaced
+                .stderr
+                .contains("does not match the recipe's sha256"),
+        "{}",
+        replaced.stderr
     );
 }

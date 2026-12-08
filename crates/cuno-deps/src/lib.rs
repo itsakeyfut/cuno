@@ -1897,11 +1897,21 @@ impl Resolver<'_> {
             } else {
                 chosen.url.clone()
             };
-        self.cache.fetch_archive(
-            &Wanted { name, url: &url },
-            Some(Expected::Locked(sha256)),
-            shell,
-        )
+        // The checked release's digest is the recipe's until recorded.
+        let from_recipe = source.checked.as_ref()
+            == Some(&(chosen.version.clone(), sha256.clone()))
+            && !matches!(self.record(name, false), Some(LockedSource::Index { .. }));
+        let version = chosen.version.to_string();
+        let expected = if from_recipe {
+            Expected::Recipe {
+                sha256,
+                version: &version,
+            }
+        } else {
+            Expected::Locked(sha256)
+        };
+        self.cache
+            .fetch_archive(&Wanted { name, url: &url }, Some(expected), shell)
     }
 
     /// The package a header-only recipe gives: its headers where its
