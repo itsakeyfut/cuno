@@ -41,12 +41,21 @@ const CMAKE_SHA: &str = "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba
 const NINJA_SHA: &str = "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65";
 #[cfg(windows)]
 const CMAKE_TOP: &str = "cmake-4.5.1-windows-x86_64";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const CMAKE_SHA: &str = "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const NINJA_SHA: &str = "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6";
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const CMAKE_TOP: &str = "cmake-4.5.1-linux-x86_64";
+#[cfg(target_os = "macos")]
+const CMAKE_SHA: &str = "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d";
+#[cfg(target_os = "macos")]
+const NINJA_SHA: &str = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b";
+/// On macOS `bin/cmake` sits inside an app bundle, so the directory the
+/// link replaces is two levels under the archive's top, and its parent is
+/// made first.
+#[cfg(target_os = "macos")]
+const CMAKE_TOP: &str = "cmake-4.5.1-macos-universal/CMake.app/Contents";
 
 /// A library of the system the linker finds anyway, which a fake
 /// installation's recipe names in `links`.
@@ -270,7 +279,11 @@ fn tools_in(home: &Path) -> Option<String> {
         );
     }
     #[cfg(not(windows))]
-    std::os::unix::fs::symlink(installed, cmake_dir.join(CMAKE_TOP)).unwrap();
+    {
+        let link = cmake_dir.join(CMAKE_TOP);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(installed, link).unwrap();
+    }
     std::fs::write(tools.join(format!("{CMAKE_DIR}.id")), CMAKE_SHA).unwrap();
     std::fs::create_dir_all(tools.join(NINJA_DIR)).unwrap();
     let ninja_exe = format!("ninja{}", std::env::consts::EXE_SUFFIX);
@@ -448,7 +461,6 @@ support::per_compiler! {
     /// wait, leave the DLL where CMake installed it, lock it as version 1,
     /// or have the second build configure it again; this test fails.
     recipe_libraries_are_built_and_linked = built_and_linked,
-    attrs = { #[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")] },
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
 
@@ -604,7 +616,7 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 /// passes, and `cuno update` names the change; the newer build starts from
 /// nothing, so a header only the old version installed is gone and the
 /// new DLL replaces the old beside the program; the static runtime reaches
-/// CMake; and a CMake that fails is `could not compile` with its output,
+/// CMake (off macOS, which refuses it); and a CMake that fails is `could not compile` with its output,
 /// exit code 1 (`dependencies.md`, "Building").
 ///
 /// Mutation: keep the old install, choose the newest version over the
@@ -613,7 +625,6 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 /// to the DLL one, call CMake's failure a link's, or hide its output;
 /// this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_s_build_follows_its_version() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -658,21 +669,24 @@ fn a_recipe_s_build_follows_its_version() {
     let run = cuno(&p, &["run", "--compiler", name], Some(&path));
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout.trim(), "5");
-    // The static runtime.
-    let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
-    let p = p.file(
-        "app/Cuno.toml",
-        &toml.replace(
-            "[dependencies]",
-            "[build]\nruntime = \"static\"\n\n[dependencies]",
-        ),
-    );
-    let built = cuno(&p, &["build", "--compiler", name], Some(&path));
-    assert_eq!(built.code, Some(0), "{}", built.stderr);
-    assert_eq!(
-        cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
-        if cfg!(windows) { "MultiThreaded" } else { "" }
-    );
+    // The static runtime, which macOS refuses before any recipe is built.
+    if !cfg!(target_os = "macos") {
+        let toml = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+        std::fs::write(
+            p.path().join("app/Cuno.toml"),
+            toml.replace(
+                "[dependencies]",
+                "[build]\nruntime = \"static\"\n\n[dependencies]",
+            ),
+        )
+        .unwrap();
+        let built = cuno(&p, &["build", "--compiler", name], Some(&path));
+        assert_eq!(built.code, Some(0), "{}", built.stderr);
+        assert_eq!(
+            cached(&p, "mini", "CMAKE_MSVC_RUNTIME_LIBRARY"),
+            if cfg!(windows) { "MultiThreaded" } else { "" }
+        );
+    }
     // A CMake that fails.
     let broken = mini("1.2.0", false);
     let broken = Source {
@@ -722,7 +736,6 @@ fn a_recipe_s_build_follows_its_version() {
 /// that does not meet the requirement, skip the SHA-256 check, or fetch
 /// the tools to resolve; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_that_cannot_be_used_is_an_error() {
     let wrong = "0".repeat(64);
     for (p, says) in [
@@ -786,15 +799,15 @@ fn configured(run: &Run) -> bool {
 /// A recipe's build is kept in cuno home by everything handed to it: a
 /// second project with the same settings and a build after `cuno clean`
 /// run no CMake, while another runtime or another recipe option builds
-/// anew in a directory of its own; a directory whose `.id` names another
+/// anew in a directory of its own (macOS has one runtime, so there only
+/// the option does); a directory whose `.id` names another
 /// key is built again; and a build another cuno holds is waited for,
 /// saying so (`docs/en/specs/dependencies.md`, "Building").
 ///
-/// Mutation: build in the project, leave the runtime or the options out of
-/// the key, trust a directory by its name without its `.id`, or skip the
-/// lock; this test fails.
+/// Mutation: build in the project, leave the runtime (off macOS) or the
+/// options out of the key, trust a directory by its name without its
+/// `.id`, or skip the lock; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_build_is_shared_by_its_key() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -833,19 +846,22 @@ fn a_recipe_build_is_shared_by_its_key() {
     assert_eq!(cleaned.code, Some(0), "{}", cleaned.stderr);
     assert!(!configured(&cleaned), "{}", cleaned.stderr);
     assert_eq!(builds(&p, "mini").len(), 1);
-    // Another runtime: a build of its own.
-    std::fs::write(
-        p.path().join("other/Cuno.toml"),
-        toml.replace("\"app\"", "\"other\"").replace(
-            "[dependencies]",
-            "[build]\nruntime = \"static\"\n\n[dependencies]",
-        ),
-    )
-    .unwrap();
-    let static_runtime = in_dir("other", &build);
-    assert_eq!(static_runtime.code, Some(0), "{}", static_runtime.stderr);
-    assert!(configured(&static_runtime), "{}", static_runtime.stderr);
-    assert_eq!(builds(&p, "mini").len(), 2);
+    // Another runtime: a build of its own; macOS has only the one.
+    let runtimes = if cfg!(target_os = "macos") { 1 } else { 2 };
+    if runtimes > 1 {
+        std::fs::write(
+            p.path().join("other/Cuno.toml"),
+            toml.replace("\"app\"", "\"other\"").replace(
+                "[dependencies]",
+                "[build]\nruntime = \"static\"\n\n[dependencies]",
+            ),
+        )
+        .unwrap();
+        let static_runtime = in_dir("other", &build);
+        assert_eq!(static_runtime.code, Some(0), "{}", static_runtime.stderr);
+        assert!(configured(&static_runtime), "{}", static_runtime.stderr);
+        assert_eq!(builds(&p, "mini").len(), 2);
+    }
     // Another option of the recipe: a build of its own.
     let file = p.path().join("idx/mi/mini.toml");
     let text = std::fs::read_to_string(&file).unwrap();
@@ -857,7 +873,7 @@ fn a_recipe_build_is_shared_by_its_key() {
     let option = in_dir("app", &build);
     assert_eq!(option.code, Some(0), "{}", option.stderr);
     assert!(configured(&option), "{}", option.stderr);
-    assert_eq!(builds(&p, "mini").len(), 3);
+    assert_eq!(builds(&p, "mini").len(), runtimes + 1);
     let run = in_dir("app", &["run", "--compiler", name]);
     assert_eq!(run.stdout.trim(), "43", "{}", run.stderr);
     // An `.id` naming another key, while another cuno holds the directory:
@@ -901,7 +917,6 @@ fn a_recipe_build_is_shared_by_its_key() {
 ///
 /// Mutation: take them in build order; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn recipe_builds_are_held_in_one_order() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -980,7 +995,6 @@ fn recipe_builds_are_held_in_one_order() {
 /// Mutation: read nothing bundled, or bundle SDL3 under another digest;
 /// this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn the_bundled_index_has_sdl3() {
     let p = Project::new()
         .file(
@@ -1077,7 +1091,6 @@ fn sdl3_is_added_and_runs() {
 /// given, write `Cuno.toml` before resolving, keep an entry's `path`, or
 /// accept `--version` with a name; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_library_is_added_from_the_index_by_name() {
     const APP: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n";
     let p = Project::new()
@@ -1241,7 +1254,6 @@ fn a_library_is_added_from_the_index_by_name() {
 /// to the cap and fails it too; dropping a dependent from the message
 /// fails the second half.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_library_takes_one_version_meeting_every_requirement() {
     let p = Project::new()
         .file(
@@ -1303,7 +1315,6 @@ fn a_library_takes_one_version_meeting_every_requirement() {
 /// `forgotten` keeps 1.0.0 on `cuno update`; a pass not handed the
 /// last one's `seen` downloads `zzz` twice.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_version_left_for_another_requirement_is_not_fetched() {
     let zzz = |requirement: &str| {
         format!(
@@ -1379,7 +1390,6 @@ fn a_version_left_for_another_requirement_is_not_fetched() {
 /// Mutation: skip the check, allow one character more or less, or check
 /// on Linux too; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_recipe_build_too_deep_for_cmake_stops_first() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -1443,7 +1453,6 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
 /// reaches the library first, leave them out of the build's key, or
 /// accept one the recipe lacks; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_feature_turns_on_the_recipe_s_settings_for_it() {
     let Some((name, _)) = COMPILERS
         .iter()
@@ -1577,7 +1586,6 @@ fn a_feature_turns_on_the_recipe_s_settings_for_it() {
 /// Mutation: run the resolution again for each package's features as it
 /// is met; this test fails on the passes running out.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn features_asked_by_many_packages_are_gathered_in_one_pass() {
     let p = project("1", None, true);
     let version = pack(&p, &mini("1.0.0", false), None);
@@ -1632,7 +1640,6 @@ fn features_asked_by_many_packages_are_gathered_in_one_pass() {
 /// collect the installation's `src/` as the package's body; this test
 /// fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn an_installed_library_is_used_where_its_recipe_says() {
     let Some((compiler, _)) = COMPILERS
         .iter()
@@ -1709,9 +1716,9 @@ fn an_installed_library_is_used_where_its_recipe_says() {
         "app/Cuno.toml",
         &app("fake = { version = \"1.2\", system = true }"),
     );
-    // Unset, Windows has nowhere to look; Linux looks under `/usr`, which
-    // has no `Include`.
-    let unset: [&str; 2] = if cfg!(windows) {
+    // Unset, Windows and macOS have nowhere to look; Linux looks under
+    // `/usr`, which has no `Include`.
+    let unset: [&str; 2] = if !cfg!(target_os = "linux") {
         [
             "error: `fake` is to be the installed one, but FAKE_SDK is not set",
             "help: install fake, or set FAKE_SDK to where it is",
@@ -2091,7 +2098,6 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
 /// source, keep the build of the unedited copy, overwrite an edited copy,
 /// or leave the record out; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "recipes on macOS are #669's")]
 fn a_vendored_project_builds_from_its_copies() {
     let Some((name, _)) = COMPILERS
         .iter()

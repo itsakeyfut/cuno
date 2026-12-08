@@ -557,7 +557,9 @@ fn installed_in(
         }
         None => match host {
             cuno_core::HostOs::Linux => distribution.to_path_buf(),
-            // macOS has no such place of its own; #669 decides.
+            // macOS has no place of the system's own for them, and Homebrew's
+            // is not taken for one (`dependencies.md`, "System libraries
+            // (Vulkan SDK, etc.)").
             cuno_core::HostOs::Windows | cuno_core::HostOs::Macos | cuno_core::HostOs::Other(_) => {
                 return Err((
                     format!("`{name}` is to be the installed one, but {variable} is not set"),
@@ -2948,13 +2950,13 @@ mod tests {
     }
 
     /// With the variable unset, Linux looks in `/usr`, where a
-    /// distribution's packages install; Windows says it is not set
+    /// distribution's packages install; Windows and macOS say it is not set
     /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)"). The
     /// header directory is one no system has, so that `/usr` is named on
     /// either host.
     ///
     /// Mutation: say the variable is not set on Linux too, or look in `/usr`
-    /// on Windows; this test fails.
+    /// on Windows or macOS; this test fails.
     #[test]
     fn linux_looks_in_usr_when_the_variable_is_unset() {
         let system = recipe::System {
@@ -2971,12 +2973,15 @@ mod tests {
                 "set SDK to where v is installed".to_owned()
             )
         );
-        assert_eq!(
-            on(cuno_core::HostOs::Windows),
-            (
-                "`v` is to be the installed one, but SDK is not set".to_owned(),
-                "install v, or set SDK to where it is".to_owned()
-            )
-        );
+        for host in [cuno_core::HostOs::Windows, cuno_core::HostOs::Macos] {
+            assert_eq!(
+                on(host),
+                (
+                    "`v` is to be the installed one, but SDK is not set".to_owned(),
+                    "install v, or set SDK to where it is".to_owned()
+                ),
+                "{host:?}"
+            );
+        }
     }
 }

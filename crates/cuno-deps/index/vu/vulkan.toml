@@ -22,3 +22,14 @@ lib = "lib"
 version = "header"
 version-header = "vulkan/vulkan_core.h"
 version-macro = "VK_HEADER_VERSION_COMPLETE"
+
+# macOS's Vulkan SDK sets VULKAN_SDK to <version>/macOS, so the version is
+# in no directory's name; the header gives it. MoltenVK's loader is
+# libvulkan.dylib.
+[system.macos]
+links = ["vulkan"]
+include = "include"
+lib = "lib"
+version = "header"
+version-header = "vulkan/vulkan_core.h"
+version-macro = "VK_HEADER_VERSION_COMPLETE"

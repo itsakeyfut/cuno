@@ -562,7 +562,7 @@ Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If 
 
 ### Building
 
-The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used. The archives differ by OS; on Linux, CMake's `linux-x86_64.tar.gz` and Ninja's `ninja-linux.zip` are used.
+The build system is CMake. cuno pins the versions of CMake and Ninja, and fetches their official archives the first time they are needed (checking SHA-256) into cuno home. Installed ones are not used. The archives differ by OS; on Linux, CMake's `linux-x86_64.tar.gz` and Ninja's `ninja-linux.zip` are used, and on macOS, CMake's `macos-universal.tar.gz` and Ninja's `ninja-mac.zip`.
 
 - Only the commands that build (`build`, `check`, `run`, `test`, `lint`) and `cuno fetch` fetch them. A command that only reads the graph, such as `cuno tree`, does not.
 - Reason: with a different CMake on each machine, the same recipe could give different results. Users need not install CMake either ([concept.md](../concept.md)).
@@ -574,6 +574,10 @@ The library is built with the same compiler (kind and version) and the same runt
 On Linux, neither the target nor `-static` is given (as with cuno's links, glibc is not linked statically; [build.md](build.md#settings-and-flags)). On Linux too, as in cuno's builds, static libraries are made of position-independent code (`-fPIC`), and with `runtime = "static"` the C++ and GCC runtimes are taken in (`-static-libgcc -static-libstdc++`). The compiler used is the C++ driver of the same version as the one cuno selected (`clang++-18` for `clang-18`).
 
 - Reason: if any of these differed, the recipe's library could not be linked into a shared-library package, or something built with a runtime or compiler other than the one cuno selected would be used and reported as a success.
+
+On macOS, as on Linux, no target is given and static libraries are made position-independent. CMake is given the same SDK (`CMAKE_OSX_SYSROOT`) and arm64 (`CMAKE_OSX_ARCHITECTURES`) as cuno's builds. The minimum macOS version the result runs on is left to the compiler's default, as in cuno's builds ([toolchain.md](toolchain.md#macos-m8)). `runtime = "static"` is an error on macOS, as in cuno's builds. A `shared` recipe's `.dylib` keeps CMake's default `@rpath/` install name and is placed beside the executables.
+
+- Reason: if the SDK and CPU were left to CMake's guess, something built for an SDK or CPU other than cuno's builds could be used and reported as a success.
 
 CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
 
@@ -744,15 +748,19 @@ help: write <name> = { version = "<condition>", system = true }
 - Reason: so that reading `Cuno.toml` shows it relies on what is installed on the machine.
 - For such a recipe, `cuno add <name>` writes `<name> = { version = "<version>", system = true }` with the installed version. If it is not installed, the error is the one for `system = true` above.
 
-A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used.
+A recipe can find the library differently per OS. A table named after an OS (`windows` / `linux` / `macos`), such as `[system.linux]`, is used on that OS. Without a table for the OS, `[system]` is used.
 
 `links` can also be written in `[system.<OS>]`, and when written it is what is linked on that OS (Vulkan is `vulkan-1` on Windows and `vulkan` on Linux). On Linux, when the environment variable is not set, `/usr` is searched as the installation. In that case libraries are looked for not only in `lib` but also in `lib/x86_64-linux-gnu` (Debian, Ubuntu) and `lib64` (Fedora and others), which distributions use, and the build records compare the ones found.
 
 - Reason: a library links wherever it is, but if the records did not compare it, replacing it would reuse the previous build and report success.
 
+macOS has no default installation like Linux's `/usr`. When the environment variable is not set, it is an error (exit code 3).
+
+- Reason: macOS has no place for libraries that the OS manages. If Homebrew's location were the default, what is selected would change with how things were installed (as with looking for LLVM's tools on `PATH` only; [toolchain.md](toolchain.md#macos-m8)).
+
 `/usr/include` is a place the compiler searches from the start, so it is not passed to the compile command as a header directory (passing it breaks the C++ standard library's headers).
 
-How the version is read (`version`) can also be written in the OS's table; on Linux, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h`.
+How the version is read (`version`) can also be written in the OS's table; on Linux and macOS, Vulkan uses `header` and reads `VK_HEADER_VERSION_COMPLETE` from `vulkan/vulkan_core.h` (on macOS, the Vulkan SDK's `VULKAN_SDK` points to `<version>/macOS`, so the version is not in the directory's name).
 
 `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
 

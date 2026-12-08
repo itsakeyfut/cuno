@@ -788,6 +788,23 @@ const LINUX_TOOLS: PinnedTools = PinnedTools {
     },
 };
 
+const MACOS_TOOLS: PinnedTools = PinnedTools {
+    cmake: &Pinned {
+        name: "CMake",
+        version: "4.5.1",
+        url: "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-macos-universal.tar.gz",
+        sha256: "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d",
+        exe: "cmake-4.5.1-macos-universal/CMake.app/Contents/bin/cmake",
+    },
+    ninja: &Pinned {
+        name: "Ninja",
+        version: "1.13.2",
+        url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip",
+        sha256: "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b",
+        exe: "ninja",
+    },
+};
+
 /// The CMake and Ninja a recipe builds with on `host`: each system's own
 /// official archives (`docs/en/specs/dependencies.md`, "Building"). A host
 /// with none is an error naming it.
@@ -795,8 +812,7 @@ fn pinned_tools(host: cuno_core::HostOs) -> Result<&'static PinnedTools, ConfigE
     match host {
         cuno_core::HostOs::Windows => Ok(&WINDOWS_TOOLS),
         cuno_core::HostOs::Linux => Ok(&LINUX_TOOLS),
-        // macOS's come with #669.
-        cuno_core::HostOs::Macos => Err(no_pinned_tools("macos")),
+        cuno_core::HostOs::Macos => Ok(&MACOS_TOOLS),
         cuno_core::HostOs::Other(os) => Err(no_pinned_tools(os)),
     }
 }
@@ -806,7 +822,7 @@ fn no_pinned_tools(os: &str) -> ConfigError {
     ConfigError {
         message: format!("cuno has no CMake and Ninja to build a recipe with on {os}"),
         location: None,
-        help: Some("recipes build on Windows and Linux".to_owned()),
+        help: Some("recipes build on Windows, Linux and macOS".to_owned()),
         quoted: Vec::new(),
     }
 }
@@ -1317,7 +1333,7 @@ mod tests {
     /// Each host fetches its own official CMake and Ninja; a host with none
     /// is an error naming it.
     ///
-    /// Mutation: give Linux the Windows archives, or another system
+    /// Mutation: give Linux the Windows archives, macOS or another system
     /// Linux's, or change any URL, SHA-256 or executable; this test fails.
     #[test]
     fn each_host_pins_its_own_cmake_and_ninja() {
@@ -1355,7 +1371,24 @@ mod tests {
                 "ninja.exe"
             )
         );
-        for tools in [linux, windows] {
+        let macos = pinned_tools(cuno_core::HostOs::Macos).unwrap();
+        assert_eq!(
+            (macos.cmake.url, macos.cmake.sha256, macos.cmake.exe),
+            (
+                "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-macos-universal.tar.gz",
+                "e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d",
+                "cmake-4.5.1-macos-universal/CMake.app/Contents/bin/cmake"
+            )
+        );
+        assert_eq!(
+            (macos.ninja.url, macos.ninja.sha256, macos.ninja.exe),
+            (
+                "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip",
+                "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b",
+                "ninja"
+            )
+        );
+        for tools in [linux, windows, macos] {
             for pinned in [tools.cmake, tools.ninja] {
                 assert!(
                     Sha256Digest::parse(pinned.sha256).is_some(),
@@ -1365,12 +1398,12 @@ mod tests {
                 assert!(ArchiveKind::of(pinned.url).is_some(), "{}", pinned.url);
             }
         }
-        let other = pinned_tools(cuno_core::HostOs::Other("macos"))
+        let other = pinned_tools(cuno_core::HostOs::Other("freebsd"))
             .err()
             .unwrap();
         assert_eq!(
             other.message,
-            "cuno has no CMake and Ninja to build a recipe with on macos"
+            "cuno has no CMake and Ninja to build a recipe with on freebsd"
         );
     }
 
