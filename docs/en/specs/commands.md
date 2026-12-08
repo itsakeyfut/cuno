@@ -942,7 +942,7 @@ If `--path` depends on the drive (`/x`, `C:x`), it is the same error as `cuno ne
 error: the path is `<path>`, which depends on the current drive
 ```
 
-`cuno add <name>` with only a name (`<name>@<condition>` may be written too) adds from the recipe index ([dependencies.md](dependencies.md#stage-2-using-existing-libraries-through-recipes)). Without a condition, it writes the newest version in the index (pre-releases left out; one named with `@` can be used) as `<name> = "<version>"` (as in Cargo, meaning that version or a compatible later one); with `@<condition>`, it writes that condition.
+`cuno add <name>` with only a name (`<name>@<condition>` may be written too) adds from the recipe index ([dependencies.md](dependencies.md#stage-2-using-existing-libraries-through-recipes)). Without a condition, it writes the newest version (pre-releases left out; one named with `@` can be used) as `<name> = "<version>"` (as in Cargo, meaning that version or a compatible later one); with `@<condition>`, it writes that condition. The newest version is chosen from the upstream tags for an `[upstream]` recipe (asked at that moment; if it has `verified`, within the same major version as that), and from the versions listed in the recipe for a `[[version]]` recipe. If no upstream version meets the condition, it is an error (exit code 3).
 
 A name the index does not have, or a condition no version meets, is the same error as written in `Cuno.toml` (exit code 3), and nothing is written. It prints the following line.
 

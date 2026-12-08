@@ -138,6 +138,26 @@ impl<'a> Git<'a> {
         }
     }
 
+    /// The names of the tags of the repository at `url`, run in `cwd`
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    pub fn tags(&self, cwd: &Path, url: &str) -> Result<Vec<String>, GitFailure> {
+        let out = self.run(
+            cwd,
+            &[
+                OsStr::new("ls-remote"),
+                OsStr::new("--tags"),
+                OsStr::new("--refs"),
+                OsStr::new("--"),
+                OsStr::new(url),
+            ],
+        )?;
+        Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|line| line.split_once('\t')?.1.strip_prefix("refs/tags/"))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Makes an empty bare repository at `dir`.
     pub fn init_bare(&self, dir: &Path) -> Result<(), GitFailure> {
         let parent = dir.parent().unwrap_or(dir);
@@ -302,14 +322,16 @@ mod tests {
         .unwrap();
         git.commit_of(&db, "-rev").unwrap();
         git.checkout(Path::new("-db"), &commit, &into).unwrap();
+        git.tags(Path::new("."), "--upload-pack=x").unwrap();
 
         let commands = runner.0.borrow();
-        let expected: [(&str, &OsStr); 5] = [
+        let expected: [(&str, &OsStr); 6] = [
             ("init", OsStr::new("-bare")),
             ("fetch", OsStr::new("--upload-pack=x")),
             ("rev-parse", OsStr::new("-rev^{commit}")),
             ("clone", OsStr::new("-db")),
             ("checkout", OsStr::new(commit.as_str())),
+            ("ls-remote", OsStr::new("--upload-pack=x")),
         ];
         assert_eq!(commands.len(), expected.len(), "{commands:?}");
         for (args, (what, value)) in commands.iter().zip(expected) {
