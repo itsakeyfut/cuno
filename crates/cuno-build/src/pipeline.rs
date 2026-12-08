@@ -11,7 +11,9 @@ use std::time::Instant;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{Lang, LibKind, OptLevel, Profile, RecipeBuild, ResolvedPackage};
 use cuno_toolchain::flags::{Mode, Runtime, ToolContext};
-use cuno_toolchain::flags::{cmake_compiler, shared_library_files, static_library_file};
+use cuno_toolchain::flags::{
+    cmake_compiler, library_files, shared_library_files, static_library_file,
+};
 use cuno_toolchain::prepare::Prepared;
 use cuno_toolchain::select::Selected;
 use cuno_toolchain::{HostOs, Target, TargetOs};
@@ -1399,8 +1401,13 @@ fn plan_recipe(
                 output: PathBuf,
                 after: Vec<usize>,
                 also: Vec<PathBuf>,
-                clean: Vec<PathBuf>| Step {
-        kind: StepKind::Recipe { also, clean },
+                clean: Vec<PathBuf>,
+                stand_ins: Vec<(PathBuf, Vec<PathBuf>)>| Step {
+        kind: StepKind::Recipe {
+            also,
+            clean,
+            stand_ins,
+        },
         program: recipe.cmake.clone(),
         args,
         output,
@@ -1423,6 +1430,7 @@ fn plan_recipe(
         Vec::new(),
         Vec::new(),
         vec![build_dir.clone(), install.clone()],
+        Vec::new(),
     ));
     // What each name is installed as on this compiler, as cuno names its
     // own libraries.
@@ -1441,6 +1449,29 @@ fn plan_recipe(
         .next()
         .expect("a recipe links at least one library");
     let also: Vec<PathBuf> = libraries.collect();
+    // A MinGW import library the install named otherwise is taken as `ld`
+    // would take it for `-l<name>`, a static archive `lib<name>.a`
+    // included, as `ld` takes one (`docs/en/specs/dependencies.md`,
+    // "Building").
+    let stand_ins: Vec<(PathBuf, Vec<PathBuf>)> = if shared
+        && target.os() == TargetOs::Windows
+        && kind == cuno_toolchain::compiler::CompilerKind::Gcc
+    {
+        (recipe.links.iter())
+            .map(|link| {
+                let expected = file(link);
+                // In `ld`'s order, without the name cuno expects itself.
+                let others = library_files(target, kind, link)
+                    .into_iter()
+                    .map(|name| install.join("lib").join(name))
+                    .filter(|other| *other != expected)
+                    .collect();
+                (expected, others)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     // The same files in the project's copy.
     let copied = |file: &Path| copy.join(file.strip_prefix(&install).expect("installed under it"));
     let install_step = graph.steps.len();
@@ -1455,6 +1486,7 @@ fn plan_recipe(
         vec![configure],
         also.clone(),
         Vec::new(),
+        stand_ins,
     ));
     // An edited vendored source builds again; Ninja then rebuilds what the
     // edit touched, and configures again for an edited `CMakeLists.txt`.
@@ -1479,6 +1511,7 @@ fn plan_recipe(
         vec![install_step],
         also.iter().map(|f| copied(f)).collect(),
         vec![copy.clone()],
+        Vec::new(),
     ));
     // An edit may change only what the import library does not show, a
     // DLL's body, so the copy reads the DLLs too: named by the links, so
@@ -2287,8 +2320,122 @@ mod tests {
         planned_with(package, target, Env::from_pairs([], NameCase::Insensitive))
     }
 
+    /// A shared recipe planned for Windows with GCC names, for each of its
+    /// libraries, the files `ld` would take for `-l<name>` in place of
+    /// `lib<name>.dll.a`, in `ld`'s order, in the install's `lib`; with
+    /// another compiler (Clang, MSVC, clang-cl), on Linux, or for a static
+    /// recipe, none (`docs/en/specs/dependencies.md`, "Building").
+    ///
+    /// Mutation: give no stand-ins to GCC, give them to another compiler,
+    /// to Linux or to a static recipe, look in another directory, change
+    /// their order, or name only the first library's; this test fails.
+    #[test]
+    fn a_mingw_recipe_names_what_stands_in_for_its_import_library() {
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let gcc: &'static Selected = Box::leak(Box::new(Selected {
+            kind: CompilerKind::Gcc,
+            executable: PathBuf::from("gcc.exe"),
+            version: Version::find_in("14.2.0").unwrap(),
+            msvc: None,
+            source: cuno_toolchain::select::Source::CommandLine,
+        }));
+        let selected = |kind, exe: &str| -> &'static Selected {
+            Box::leak(Box::new(Selected {
+                kind,
+                executable: PathBuf::from(exe),
+                version: Version::find_in("19.40.0").unwrap(),
+                msvc: None,
+                source: cuno_toolchain::select::Source::CommandLine,
+            }))
+        };
+        let stand_ins_on = |target: Target, kind: &str, selected: &'static Selected| {
+            let (root, manifest) = package();
+            let (recipes, mut lib) = package_with(&format!("[lib]\nkind = \"{kind}\"\n"), &[]);
+            lib.package.name = "g".into();
+            let mut lib = ResolvedPackage::new(recipes.path(), lib);
+            lib.recipe = Some(RecipeBuild {
+                source: recipes.path().join("source"),
+                editable: false,
+                dir: recipes.path().join("recipes/g"),
+                builds: recipes.path().join("builds"),
+                options: Default::default(),
+                links: vec!["g3dll".to_owned(), "h".to_owned()],
+                features: Vec::new(),
+                cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
+                ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
+            });
+            let mut app = ResolvedPackage::new(root.path(), manifest);
+            app.dependencies.push(std::sync::Arc::new(lib));
+            let env = Env::from_pairs([], NameCase::Insensitive);
+            let planned = planned_by(&app, target, env, selected);
+            // Each as `<directory>/<file>`, the directory being the install's.
+            let names = |paths: &[PathBuf]| -> Vec<String> {
+                paths
+                    .iter()
+                    .map(|p| {
+                        let dir = p.parent().unwrap().file_name().unwrap().to_string_lossy();
+                        format!("{dir}/{}", p.file_name().unwrap().to_string_lossy())
+                    })
+                    .collect()
+            };
+            (planned.graph.steps.iter())
+                .filter_map(|s| match &s.kind {
+                    StepKind::Recipe { stand_ins, .. } => Some(stand_ins.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .map(|(expected, others)| (names(&[expected])[0].clone(), names(&others)))
+                .collect::<Vec<_>>()
+        };
+        let stand_ins = |kind: &str, selected| stand_ins_on(windows, kind, selected);
+        let mingw = stand_ins("shared", gcc);
+        assert_eq!(
+            mingw[0],
+            (
+                "lib/libg3dll.dll.a".to_owned(),
+                [
+                    "lib/g3dll.dll.a",
+                    "lib/libg3dll.a",
+                    "lib/g3dll.lib",
+                    "lib/libg3dll.lib",
+                    "lib/libg3dll.dll",
+                    "lib/g3dll.dll"
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            )
+        );
+        assert_eq!(mingw[1].0, "lib/libh.dll.a");
+        assert_eq!(mingw.len(), 2);
+        assert_eq!(stand_ins("static", gcc), []);
+        for other in [
+            clang(Version::find_in("22.1.8").unwrap()),
+            selected(CompilerKind::Msvc, "cl.exe"),
+            selected(CompilerKind::ClangCl, "clang-cl.exe"),
+        ] {
+            assert_eq!(stand_ins("shared", other), [], "{:?}", other.kind);
+        }
+        let linux = Target::native(HostOs::Linux).unwrap();
+        assert_eq!(stand_ins_on(linux, "shared", gcc), []);
+    }
+
     /// [`planned_for`] with `env` as the toolchain's environment.
     fn planned_with(package: &ResolvedPackage, target: Target, env: Env) -> Planned {
+        planned_by(
+            package,
+            target,
+            env,
+            clang(Version::find_in("22.1.8").unwrap()),
+        )
+    }
+
+    /// [`planned_with`] by the compiler `selected`.
+    fn planned_by(
+        package: &ResolvedPackage,
+        target: Target,
+        env: Env,
+        selected: &'static Selected,
+    ) -> Planned {
         let fake = Fake::default();
         let request = Request {
             package,
@@ -2301,7 +2448,7 @@ mod tests {
             jobs: 1,
             started: Instant::now(),
             toolchain: Toolchain {
-                selected: clang(Version::find_in("22.1.8").unwrap()),
+                selected,
                 env: &env,
                 include: Vec::new(),
                 identity: Vec::new(),

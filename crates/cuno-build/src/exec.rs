@@ -383,7 +383,7 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
             .chain(also.iter().map(PathBuf::as_path))
             .chain(step.headers.as_ref().map(|h| h.file()))
             .collect(),
-        StepKind::Recipe { also, clean } => {
+        StepKind::Recipe { also, clean, .. } => {
             for dir in clean {
                 if let Err(e) = std::fs::remove_dir_all(dir)
                     && e.kind() != std::io::ErrorKind::NotFound
@@ -428,7 +428,31 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         // CMake's progress is noise once it worked, and kept it would be
         // shown again on every build that does not run it; its failure is
         // shown whole (`docs/en/specs/dependencies.md`, "Building").
-        StepKind::Recipe { ref also, .. } if output.success => {
+        StepKind::Recipe {
+            ref also,
+            ref stand_ins,
+            ..
+        } if output.success => {
+            // A library the install named otherwise, as `ld` would find it;
+            // one the install wrote under cuno's name is kept as it is.
+            for (expected, others) in stand_ins {
+                if !expected.is_file()
+                    && let Some(found) = others.iter().find(|f| f.is_file())
+                    && let Err(e) = std::fs::copy(found, expected)
+                {
+                    let mut output = output;
+                    output.success = false;
+                    output.stderr.extend(
+                        format!(
+                            "could not copy {} to {}: {e}\n",
+                            found.display(),
+                            expected.display()
+                        )
+                        .into_bytes(),
+                    );
+                    return output;
+                }
+            }
             // A library the recipe names that the install did not write is
             // a recipe that does not match what CMake builds.
             let missing = std::iter::once(&step.output)
@@ -656,6 +680,136 @@ mod tests {
         for kept in kept {
             assert!(cleaned.get(kept).is_some(), "{kept}: {left:?}");
         }
+    }
+
+    /// A recipe step whose install named the import library otherwise
+    /// leaves the expected one as a copy of the first stand-in the install
+    /// wrote, in the order given (`ld`'s); with none written it fails,
+    /// naming the library (`docs/en/specs/dependencies.md`, "Building").
+    ///
+    /// Mutation: skip the copy, copy a later stand-in first, or let the
+    /// step pass with neither; this test fails.
+    #[test]
+    fn a_recipe_s_import_library_is_taken_as_ld_finds_it() {
+        struct Installs(Vec<(PathBuf, &'static str)>);
+        impl Spawner for Installs {
+            fn run(&self, _: &Step, _: &Env, _: &Path) -> io::Result<Output> {
+                for (file, text) in &self.0 {
+                    std::fs::write(file, text)?;
+                }
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("install/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let expected = lib.join("libg.dll.a");
+        let step = Step {
+            kind: StepKind::Recipe {
+                also: Vec::new(),
+                clean: Vec::new(),
+                stand_ins: vec![(
+                    expected.clone(),
+                    vec![lib.join("g.dll.a"), lib.join("libg.a")],
+                )],
+            },
+            program: PathBuf::from("cmake"),
+            args: Vec::new(),
+            output: expected.clone(),
+            after: Vec::new(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            takes_color: false,
+            dependency: Vec::new(),
+        };
+        let env = Env::default();
+        // Both stand-ins: the first in the order is taken.
+        let both = Installs(vec![
+            (lib.join("libg.a"), "second"),
+            (lib.join("g.dll.a"), "first"),
+        ]);
+        assert!(super::run(&step, &env, dir.path(), &both).success);
+        assert_eq!(std::fs::read_to_string(&expected).unwrap(), "first");
+        // Only the later one.
+        std::fs::remove_file(lib.join("g.dll.a")).unwrap();
+        let later = Installs(vec![(lib.join("libg.a"), "second")]);
+        assert!(super::run(&step, &env, dir.path(), &later).success);
+        assert_eq!(std::fs::read_to_string(&expected).unwrap(), "second");
+        // Neither.
+        std::fs::remove_file(lib.join("libg.a")).unwrap();
+        let none = super::run(&step, &env, dir.path(), &Installs(Vec::new()));
+        assert!(!none.success);
+        assert!(
+            String::from_utf8_lossy(&none.stderr).contains("which the recipe's `links` names"),
+            "{}",
+            String::from_utf8_lossy(&none.stderr)
+        );
+    }
+
+    /// An import library the install wrote under cuno's name is kept as it
+    /// is, though a stand-in sits beside it; and each library of the step
+    /// gets its own stand-in.
+    ///
+    /// Mutation: copy a stand-in whatever is there, or take only the first
+    /// library's; this test fails.
+    #[test]
+    fn an_installed_import_library_is_kept_and_each_gets_its_stand_in() {
+        struct Installs(Vec<(PathBuf, &'static str)>);
+        impl Spawner for Installs {
+            fn run(&self, _: &Step, _: &Env, _: &Path) -> io::Result<Output> {
+                for (file, text) in &self.0 {
+                    std::fs::write(file, text)?;
+                }
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("install/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let (g, h) = (lib.join("libg.dll.a"), lib.join("libh.dll.a"));
+        let step = Step {
+            kind: StepKind::Recipe {
+                also: vec![h.clone()],
+                clean: Vec::new(),
+                stand_ins: vec![
+                    (g.clone(), vec![lib.join("libg.a")]),
+                    (h.clone(), vec![lib.join("libh.a")]),
+                ],
+            },
+            program: PathBuf::from("cmake"),
+            args: Vec::new(),
+            output: g.clone(),
+            after: Vec::new(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            takes_color: false,
+            dependency: Vec::new(),
+        };
+        let env = Env::default();
+        let installs = Installs(vec![
+            (g.clone(), "g's own"),
+            (lib.join("libg.a"), "g's stand-in"),
+            (lib.join("libh.a"), "h's stand-in"),
+        ]);
+        assert!(super::run(&step, &env, dir.path(), &installs).success);
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), "g's own");
+        assert_eq!(std::fs::read_to_string(&h).unwrap(), "h's stand-in");
     }
 
     /// link.exe's line on the import library and `.exp` of a DLL it linked
