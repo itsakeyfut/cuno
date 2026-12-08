@@ -1450,19 +1450,23 @@ fn plan_recipe(
         .expect("a recipe links at least one library");
     let also: Vec<PathBuf> = libraries.collect();
     // A MinGW import library the install named otherwise is taken as `ld`
-    // would take it for `-l<name>` (`dependencies.md`, "Building").
+    // would take it for `-l<name>`, a static archive `lib<name>.a`
+    // included, as `ld` takes one (`docs/en/specs/dependencies.md`,
+    // "Building").
     let stand_ins: Vec<(PathBuf, Vec<PathBuf>)> = if shared
         && target.os() == TargetOs::Windows
         && kind == cuno_toolchain::compiler::CompilerKind::Gcc
     {
         (recipe.links.iter())
             .map(|link| {
+                let expected = file(link);
+                // In `ld`'s order, without the name cuno expects itself.
                 let others = library_files(target, kind, link)
                     .into_iter()
-                    .skip(1)
                     .map(|name| install.join("lib").join(name))
+                    .filter(|other| *other != expected)
                     .collect();
-                (file(link), others)
+                (expected, others)
             })
             .collect()
     } else {
@@ -2318,11 +2322,13 @@ mod tests {
 
     /// A shared recipe planned for Windows with GCC names, for each of its
     /// libraries, the files `ld` would take for `-l<name>` in place of
-    /// `lib<name>.dll.a`, in `ld`'s order; with another compiler, or a
-    /// static recipe, none (`docs/en/specs/dependencies.md`, "Building").
+    /// `lib<name>.dll.a`, in `ld`'s order, in the install's `lib`; with
+    /// another compiler (Clang, MSVC, clang-cl), on Linux, or for a static
+    /// recipe, none (`docs/en/specs/dependencies.md`, "Building").
     ///
-    /// Mutation: give no stand-ins to GCC, give them to Clang or to a static
-    /// recipe, or change their order; this test fails.
+    /// Mutation: give no stand-ins to GCC, give them to another compiler,
+    /// to Linux or to a static recipe, look in another directory, change
+    /// their order, or name only the first library's; this test fails.
     #[test]
     fn a_mingw_recipe_names_what_stands_in_for_its_import_library() {
         let windows = Target::native(HostOs::Windows).unwrap();
@@ -2333,7 +2339,16 @@ mod tests {
             msvc: None,
             source: cuno_toolchain::select::Source::CommandLine,
         }));
-        let stand_ins = |kind: &str, selected: &'static Selected| {
+        let selected = |kind, exe: &str| -> &'static Selected {
+            Box::leak(Box::new(Selected {
+                kind,
+                executable: PathBuf::from(exe),
+                version: Version::find_in("19.40.0").unwrap(),
+                msvc: None,
+                source: cuno_toolchain::select::Source::CommandLine,
+            }))
+        };
+        let stand_ins_on = |target: Target, kind: &str, selected: &'static Selected| {
             let (root, manifest) = package();
             let (recipes, mut lib) = package_with(&format!("[lib]\nkind = \"{kind}\"\n"), &[]);
             lib.package.name = "g".into();
@@ -2344,7 +2359,7 @@ mod tests {
                 dir: recipes.path().join("recipes/g"),
                 builds: recipes.path().join("builds"),
                 options: Default::default(),
-                links: vec!["g3dll".to_owned()],
+                links: vec!["g3dll".to_owned(), "h".to_owned()],
                 features: Vec::new(),
                 cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
                 ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
@@ -2352,11 +2367,15 @@ mod tests {
             let mut app = ResolvedPackage::new(root.path(), manifest);
             app.dependencies.push(std::sync::Arc::new(lib));
             let env = Env::from_pairs([], NameCase::Insensitive);
-            let planned = planned_by(&app, windows, env, selected);
+            let planned = planned_by(&app, target, env, selected);
+            // Each as `<directory>/<file>`, the directory being the install's.
             let names = |paths: &[PathBuf]| -> Vec<String> {
                 paths
                     .iter()
-                    .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                    .map(|p| {
+                        let dir = p.parent().unwrap().file_name().unwrap().to_string_lossy();
+                        format!("{dir}/{}", p.file_name().unwrap().to_string_lossy())
+                    })
                     .collect()
             };
             (planned.graph.steps.iter())
@@ -2368,27 +2387,36 @@ mod tests {
                 .map(|(expected, others)| (names(&[expected])[0].clone(), names(&others)))
                 .collect::<Vec<_>>()
         };
+        let stand_ins = |kind: &str, selected| stand_ins_on(windows, kind, selected);
+        let mingw = stand_ins("shared", gcc);
         assert_eq!(
-            stand_ins("shared", gcc),
-            [(
-                "libg3dll.dll.a".to_owned(),
+            mingw[0],
+            (
+                "lib/libg3dll.dll.a".to_owned(),
                 [
-                    "g3dll.dll.a",
-                    "libg3dll.a",
-                    "g3dll.lib",
-                    "libg3dll.lib",
-                    "libg3dll.dll",
-                    "g3dll.dll"
+                    "lib/g3dll.dll.a",
+                    "lib/libg3dll.a",
+                    "lib/g3dll.lib",
+                    "lib/libg3dll.lib",
+                    "lib/libg3dll.dll",
+                    "lib/g3dll.dll"
                 ]
                 .map(str::to_owned)
                 .to_vec()
-            )]
+            )
         );
+        assert_eq!(mingw[1].0, "lib/libh.dll.a");
+        assert_eq!(mingw.len(), 2);
         assert_eq!(stand_ins("static", gcc), []);
-        assert_eq!(
-            stand_ins("shared", clang(Version::find_in("22.1.8").unwrap())),
-            []
-        );
+        for other in [
+            clang(Version::find_in("22.1.8").unwrap()),
+            selected(CompilerKind::Msvc, "cl.exe"),
+            selected(CompilerKind::ClangCl, "clang-cl.exe"),
+        ] {
+            assert_eq!(stand_ins("shared", other), [], "{:?}", other.kind);
+        }
+        let linux = Target::native(HostOs::Linux).unwrap();
+        assert_eq!(stand_ins_on(linux, "shared", gcc), []);
     }
 
     /// [`planned_for`] with `env` as the toolchain's environment.
