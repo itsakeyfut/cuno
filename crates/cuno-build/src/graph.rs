@@ -579,6 +579,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                     pdb: named_pdb.as_deref(),
                 },
                 cxx,
+                lto_object: &from_root(&layout.lto_object(p.package, &dll)),
             };
             steps.push(Step {
                 kind: StepKind::LinkShared {
@@ -622,6 +623,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 libraries_at: layout.shared_libraries_from_executables(),
             },
             cxx,
+            lto_object: &from_root(&layout.lto_object(p.package, &exe)),
         };
         steps.push(Step {
             kind: StepKind::Link { bin: name },

@@ -279,6 +279,16 @@ impl Layout {
         self.beside_object(package, source, self.target.object_suffix())
     }
 
+    /// Where a macOS link of `output` for `package` keeps its LTO object,
+    /// which the debug information points at: `obj/<package>/<output's
+    /// file name>.lto.o`, beside the package's objects
+    /// (`docs/en/specs/build.md`, "Linking").
+    pub fn lto_object(&self, package: &str, output: &Path) -> PathBuf {
+        let mut name = output.file_name().map(ascii_name).unwrap_or_default();
+        name.push(".lto.o");
+        self.objects_dir().join(package).join(name)
+    }
+
     /// The stamp `cuno check` leaves for `source` of `package` once it is
     /// checked: where [`Layout::object`] would be, ending `.check` instead.
     /// It assumes and panics as [`Layout::object`] does.
@@ -327,11 +337,19 @@ impl Layout {
         };
         let mut name = ascii_name(file);
         name.push(suffix);
-        let dir = match self.variant {
+        self.objects_dir()
+            .join(package)
+            .join(ascii_path(&under))
+            .join(name)
+    }
+
+    /// The directory each package's objects are under: `obj/` of the
+    /// profile, or the test directory.
+    fn objects_dir(&self) -> PathBuf {
+        match self.variant {
             Variant::Normal => self.profile_dir.join(OBJ_DIR),
             Variant::Test => self.test_dir(),
-        };
-        dir.join(package).join(ascii_path(&under)).join(name)
+        }
     }
 
     /// `path` written from the root package's directory when it is inside
@@ -800,6 +818,30 @@ mod tests {
         assert_eq!(
             dev.object("app", Path::new("C:/p/src/a.cpp")),
             Path::new("C:/p/target/debug/obj/app/src/a.cpp.obj")
+        );
+    }
+
+    /// A link's LTO object sits beside its package's objects, named after
+    /// what it links, so an executable and a library, or two executables,
+    /// keep their own (`build.md`, "Linking").
+    ///
+    /// Mutation: put it beside the executable, in a shared directory, or
+    /// name it after the package alone; this test fails.
+    #[test]
+    fn a_link_keeps_its_lto_object_beside_the_package_s_objects() {
+        let dev = layout(Profile::Dev);
+        assert_eq!(
+            dev.lto_object("app", &dev.exe("hello")),
+            Path::new("C:/p/target/debug/obj/app/hello.exe.lto.o")
+        );
+        assert_eq!(
+            dev.lto_object("app", &dev.beside_executables("app.dll")),
+            Path::new("C:/p/target/debug/obj/app/app.dll.lto.o")
+        );
+        assert_eq!(
+            dev.for_tests()
+                .lto_object("app", Path::new("C:/p/target/debug/test/app/bin/t.exe")),
+            Path::new("C:/p/target/debug/test/app/t.exe.lto.o")
         );
     }
 

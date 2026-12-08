@@ -2059,3 +2059,51 @@ fn a_missing_temporary_directory_stops_the_build_naming_tmpdir() {
         );
     }
 }
+
+/// On macOS a build with LTO and debug information keeps the LTO object
+/// its debug information points at under `target/`, for each executable,
+/// with Apple Clang and LLVM's Clang: `dsymutil` finds every object the
+/// debug map names (`docs/en/specs/build.md`, "Linking").
+///
+/// Mutation: drop `-Wl,-object_path_lto` from the link; the debug map
+/// names `/tmp/lto.o`, which is gone, and this test fails.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_macos_lto_build_keeps_its_debug_information() {
+    for (name, compiler) in [
+        ("apple-clang", Compiler::AppleClang),
+        ("clang", Compiler::Clang),
+    ] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = package("[profile.dev]\ndebug-info = true\nlto = true\n");
+        let built = p.cuno(&["build", "--compiler", name]);
+        assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+        for exe in ["app", "tool"] {
+            let exe = p.path().join("target/debug").join(exe);
+            let map = p.run(
+                "/usr/bin/dsymutil",
+                &["--dump-debug-map", exe.to_str().unwrap()],
+            );
+            let objects: Vec<&str> = map
+                .stdout
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("- filename:"))
+                .map(|f| f.trim().trim_matches('\''))
+                .collect();
+            assert!(!objects.is_empty(), "{name}: {}{}", map.stdout, map.stderr);
+            for object in objects {
+                assert!(
+                    std::path::Path::new(object).is_file(),
+                    "{name}: {object} is gone: {}",
+                    map.stderr
+                );
+                assert!(
+                    object.contains("/target/debug/obj/app/"),
+                    "{name}: {object}"
+                );
+            }
+        }
+    }
+}
