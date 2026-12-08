@@ -16,8 +16,13 @@ use serde::Deserialize;
 pub struct Recipe {
     /// The library's name, as `Cuno.toml` names it.
     pub name: String,
-    /// What it builds: `static` or `shared`.
+    /// What it builds: `static` or `shared`, or `header-only`, which
+    /// builds nothing.
     pub kind: LibKind,
+    /// A header-only recipe's header directory, relative to the
+    /// archive's top (`.` for the top itself); `None` for one that builds
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    pub include: Option<String>,
     /// The libraries in the install's `lib/` a dependent links.
     pub links: Vec<String>,
     /// The CMake cache variables every version is built with.
@@ -86,7 +91,8 @@ pub struct RecipeVersion {
 struct RawRecipe {
     name: String,
     kind: String,
-    build_system: String,
+    build_system: Option<String>,
+    include: Option<String>,
     #[serde(default)]
     links: Vec<String>,
     #[serde(default)]
@@ -197,24 +203,54 @@ pub fn read(index: Option<&Path>, name: &str, host: HostOs) -> Result<Option<Rec
 fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     let raw: RawRecipe =
         toml::from_str(text).map_err(|e| format!("is not a recipe: {}", e.message()))?;
-    // Only what a recipe has needed so far: a library CMake builds.
-    if raw.build_system != "cmake" {
-        return Err(format!(
-            "has build-system \"{}\", which is not one cuno builds with (cmake)",
-            raw.build_system
-        ));
-    }
     let kind = match raw.kind.as_str() {
         "static" => LibKind::Static,
         "shared" => LibKind::Shared,
+        "header-only" => LibKind::HeaderOnly,
         other => {
             return Err(format!(
-                "has kind \"{other}\", which is not one a recipe builds (static, shared)"
+                "has kind \"{other}\", which is not one a recipe builds (static, shared, header-only)"
             ));
         }
     };
-    if raw.links.is_empty() {
-        return Err("names no library in `links`".to_owned());
+    if kind == LibKind::HeaderOnly {
+        // Nothing is built or linked, so nothing of a build may be said.
+        let written = [
+            ("build-system", raw.build_system.is_some()),
+            ("links", !raw.links.is_empty()),
+            ("options", !raw.options.is_empty()),
+            ("features", !raw.features.is_empty()),
+            ("[system]", raw.system.is_some()),
+        ];
+        if let Some((field, _)) = written.iter().find(|(_, w)| *w) {
+            return Err(format!(
+                "is header-only and has {field}, though a header-only recipe builds and links nothing"
+            ));
+        }
+        let include = (raw.include.as_deref())
+            .ok_or_else(|| "is header-only and names no `include`".to_owned())?;
+        if !inside_archive(include) {
+            return Err(format!(
+                "has include \"{include}\", which is not a directory inside the archive"
+            ));
+        }
+    } else {
+        // Only what a recipe has needed so far: a library CMake builds.
+        match raw.build_system.as_deref() {
+            Some("cmake") => {}
+            Some(other) => {
+                return Err(format!(
+                    "has build-system \"{other}\", which is not one cuno builds with (cmake)"
+                ));
+            }
+            None => return Err("names no build-system".to_owned()),
+        }
+        if raw.links.is_empty() {
+            return Err("names no library in `links`".to_owned());
+        }
+        if raw.include.is_some() {
+            return Err("has include, which only a header-only recipe has".to_owned());
+        }
     }
     let mut versions: Vec<RecipeVersion> = Vec::new();
     for v in raw.version {
@@ -271,6 +307,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     Ok(Recipe {
         name: raw.name,
         kind,
+        include: raw.include,
         links: raw.links,
         options: raw.options,
         license: raw.license,
@@ -278,6 +315,21 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         features: raw.features,
         versions,
     })
+}
+
+/// Whether `dir` is a directory inside an archive: relative, never leaving
+/// it, `.` naming its top.
+fn inside_archive(dir: &str) -> bool {
+    let path = Path::new(dir);
+    !dir.is_empty()
+        && path.is_relative()
+        && !path.has_root()
+        && path.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
 }
 
 /// `system` as it is on `host`: its `[system.<OS>]` for the host laid over
@@ -596,12 +648,76 @@ mod tests {
         );
     }
 
+    /// A header-only recipe names the directory of its headers inside the
+    /// archive, `.` for its top, and nothing a build would use; each of
+    /// those it writes, and an `include` leaving the archive, is refused
+    /// by name (`docs/en/specs/dependencies.md`, "The index and recipes").
+    ///
+    /// Mutation: accept a header-only recipe with `build-system`, `links`,
+    /// `options`, `features`, `[system]` or no `include`; accept an empty,
+    /// absolute or `..` include; refuse `.`; or read `include` as `None`;
+    /// this test fails.
+    #[test]
+    fn a_header_only_recipe_names_its_headers_and_nothing_to_build() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let base = "name = \"h\"\nkind = \"header-only\"\ninclude = \"src\"\nlicense = \"MIT\"\n";
+        let recipe = parse(&format!("{base}{V}")).unwrap();
+        assert_eq!(recipe.kind, LibKind::HeaderOnly);
+        assert_eq!(recipe.include.as_deref(), Some("src"));
+        assert!(recipe.links.is_empty());
+        assert!(parse(&format!("{}{V}", base.replace("\"src\"", "\".\""))).is_ok());
+        for (text, says) in [
+            (
+                format!("{base}build-system = \"cmake\"\n{V}"),
+                "is header-only and has build-system",
+            ),
+            (
+                format!("{base}links = [\"h\"]\n{V}"),
+                "is header-only and has links",
+            ),
+            (
+                format!("{base}{V}[options]\nX = \"1\"\n"),
+                "is header-only and has options",
+            ),
+            (
+                format!("{base}{V}[features.f]\nX = \"1\"\n"),
+                "is header-only and has features",
+            ),
+            (
+                format!(
+                    "{base}{V}[system]\nenv = \"E\"\ninclude = \"i\"\nlib = \"l\"\nversion = \"directory\"\n"
+                ),
+                "is header-only and has [system]",
+            ),
+            (
+                format!("{}{V}", base.replace("include = \"src\"\n", "")),
+                "names no `include`",
+            ),
+            (
+                format!("{}{V}", base.replace("\"src\"", "\"\"")),
+                "not a directory inside the archive",
+            ),
+            (
+                format!("{}{V}", base.replace("\"src\"", "\"../src\"")),
+                "not a directory inside the archive",
+            ),
+            (
+                format!("{}{V}", base.replace("\"src\"", "\"/src\"")),
+                "not a directory inside the archive",
+            ),
+        ] {
+            let why = parse(&text).unwrap_err();
+            assert!(why.contains(says), "{text:?}: {why}");
+        }
+    }
+
     /// A key the recipe format lacks, another build system or kind, and a
     /// bad digest are refused, each saying what.
     ///
     /// Mutation: accept unknown keys (in a version too), another build
-    /// system, a header-only kind, no `links`, a version twice, or an option
-    /// cuno sets, in any case or under a version; this test fails.
+    /// system or none, an unknown kind, `include` on a recipe that builds,
+    /// no `links`, a version twice, or an option cuno sets, in any case or
+    /// under a version; this test fails.
     #[test]
     fn what_a_recipe_cannot_hold_is_refused() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
@@ -622,7 +738,15 @@ mod tests {
         for (text, says) in [
             (format!("{base}flavor = 1\n"), "is not a recipe"),
             (base.replace("cmake", "meson"), "build-system"),
-            (base.replace("static", "header-only"), "kind"),
+            (base.replace("static", "plugin"), "kind"),
+            (
+                base.replace("build-system = \"cmake\"\n", ""),
+                "names no build-system",
+            ),
+            (
+                format!("{base}include = \"src\"\n{V}"),
+                "only a header-only recipe",
+            ),
             (
                 format!("{base}[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"x\"\n"),
                 "SHA-256",

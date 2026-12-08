@@ -2509,3 +2509,95 @@ fn an_installed_library_loads_from_where_it_is() {
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     assert_eq!(ran.stdout.trim(), "7");
 }
+
+/// A header-only recipe's headers, the directory its `include` names in
+/// the archive, reach a dependent's compile and `compile_commands.json` as
+/// system headers, with every compiler here; nothing is built, so no CMake
+/// is fetched or run (its `CMakeLists.txt` would stop a configure) and no
+/// build is kept in cuno home; and a recipe whose `include` the archive
+/// lacks is an error naming it (`docs/en/specs/dependencies.md`, "The
+/// index and recipes").
+///
+/// Mutation: leave the headers off the package, point them at the
+/// archive's top, plan a recipe build for it, or skip the directory
+/// check; this test fails.
+#[test]
+fn a_header_only_recipe_is_used_with_nothing_built() {
+    let source = Source {
+        name: "hdr",
+        version: "1.0.0",
+        files: vec![
+            ("src/hdr/hdr.h", "#define HDR_VALUE 7\n".to_owned()),
+            // At the top, where the headers are not.
+            (
+                "hdr.h",
+                "#error the archive's top was searched\n".to_owned(),
+            ),
+            (
+                "CMakeLists.txt",
+                "message(FATAL_ERROR \"a header-only recipe was configured\")\n".to_owned(),
+            ),
+        ],
+    };
+    let write_recipe = |p: &Project, include: &str, versions: &str| {
+        let dir = p.path().join("idx/hd");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("hdr.toml"),
+            format!(
+                "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"{include}\"\nlicense = \"MIT\"\n{versions}"
+            ),
+        )
+        .unwrap();
+    };
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nhdr = \"1\"\n",
+            )
+            .file(
+                "app/src/main.c",
+                "#include <stdio.h>\n#include <hdr/hdr.h>\n\nint main(void) {\n    printf(\"%d\\n\", HDR_VALUE);\n    return 0;\n}\n",
+            );
+        let versions = pack(&p, &source, None);
+        write_recipe(&p, "src", &versions);
+        set_index(&p);
+        let ran = cuno(&p, &["run", "--compiler", name], None);
+        assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+        assert_eq!(ran.stdout.trim(), "7", "{name}");
+        assert!(
+            !p.home().join("tools").exists(),
+            "{name}: CMake was fetched"
+        );
+        assert!(
+            !p.home().join("builds").exists(),
+            "{name}: a build was kept"
+        );
+        let commands = std::fs::read_to_string(p.path().join("app/compile_commands.json")).unwrap();
+        let system = if matches!(compiler, Compiler::Msvc | Compiler::ClangCl) {
+            "/external:I"
+        } else {
+            "-isystem"
+        };
+        let headers = p.path().join("app/.cuno/deps").display().to_string();
+        assert!(
+            commands.contains(system) && commands.contains("src"),
+            "{name}: {commands} (under {headers})"
+        );
+        // An include the archive does not have.
+        write_recipe(&p, "include", &versions);
+        let missing = cuno(&p, &["build", "--compiler", name], None);
+        assert_eq!(missing.code, Some(3), "{name}: {}", missing.stderr);
+        assert!(
+            missing
+                .stderr
+                .contains("error: the source of `hdr` v1.0.0 has no include"),
+            "{name}: {}",
+            missing.stderr
+        );
+    }
+}
