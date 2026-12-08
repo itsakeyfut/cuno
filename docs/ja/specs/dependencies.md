@@ -550,6 +550,21 @@ cuno に同梱するレシピは、次を満たすものにする。どのライ
 
 - 理由: `CMAKE_` の設定はコンパイラ・フラグ・構成・インストール先を変えられ、cuno が渡したもの（下の「ビルド」）を上書きすると、パッケージと違う設定でビルドされても気づけない。`CMAKE_POLICY_VERSION_MINIMUM` は、古い CMake を求めるライブラリを CMake 4 でビルドするために要る。同じ版が 2 つあると、ビルドのたびに選ばれるものが変わりうる。
 
+ライブラリの名前が OS ごとに違うときは、`[platform.<OS>]`（`windows` / `linux` / `macos`）に `links` を書く。その OS では、トップレベルの `links` の代わりに、この表の `links` をリンクする。
+
+```toml
+name = "glfw"
+kind = "shared"
+build-system = "cmake"
+links = ["glfw"]
+
+[platform.windows]
+links = ["glfw3dll"]
+```
+
+- `[platform.<OS>]` に書けるのは `links` だけで、空にはできない。ほかの OS の名前、ヘッダだけのレシピの `[platform.<OS>]` は、レシピを読むときのエラー（終了コード 3）。
+- 理由: CMake のビルドが OS ごとに違う名前のライブラリを作ることがある（GLFW は、共有ライブラリの import ライブラリを Windows では `glfw3dll`、Linux と macOS では `glfw` と名付ける）。OS の名前は、`Cuno.toml` の `[platform.<OS>.build]` と同じものを使う。
+
 ヘッダだけのライブラリは、`kind = "header-only"` と、アーカイブの中のヘッダのディレクトリ `include`（例: `include = "src"`）で書く。何もビルドせず、何もリンクしない。展開したアーカイブの `include` のディレクトリを、ほかのレシピのライブラリと同じく、依存する側のコンパイルにシステムヘッダとして渡す（`compile_commands.json` にも書く）。
 
 ```toml

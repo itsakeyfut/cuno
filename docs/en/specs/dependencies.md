@@ -550,6 +550,21 @@ A recipe's `name` is its file's name, its `links` (the libraries to link) names 
 
 - Reason: a `CMAKE_` setting can change the compiler, flags, configuration or install prefix, and overriding what cuno passes ("Building" below) would build with settings other than the package's without anyone seeing it. `CMAKE_POLICY_VERSION_MINIMUM` is needed to build a library that asks for an old CMake with CMake 4. Two entries for one version could have one chosen on one build and the other on the next.
 
+When a library's name differs by OS, write `links` in `[platform.<OS>]` (`windows` / `linux` / `macos`). On that OS, the table's `links` are linked in place of the top-level `links`.
+
+```toml
+name = "glfw"
+kind = "shared"
+build-system = "cmake"
+links = ["glfw"]
+
+[platform.windows]
+links = ["glfw3dll"]
+```
+
+- `[platform.<OS>]` may hold only `links`, which may not be empty. Another OS name, or `[platform.<OS>]` in a header-only recipe, is an error when the recipe is read (exit code 3).
+- Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are the same as those of `Cuno.toml`'s `[platform.<OS>.build]`.
+
 A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built and nothing is linked. The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
 
 ```toml
