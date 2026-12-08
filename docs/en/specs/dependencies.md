@@ -525,13 +525,43 @@ cuno bundles the index in its executable (embedded when cuno is built) and fetch
 - Reason: resolving needs no network, and the content passes the same release verification as cuno itself. The source is fixed by `sha256`, and when how a recipe builds changes with cuno's version, the build's key ("Building" below) changes, so an old build is not reused.
 - `[index] path` makes cuno read a local directory in place of the bundled index.
 
-One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, followed by the upstream archive's URL and SHA-256 for each version. Where a version needs different settings, that version overrides them.
+One file per library (`<first two characters of the name>/<name>.toml`). How to build is written once, and how to find versions is written one of two ways.
 
-The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built.
+- **Found from tags** (`[source]`): the upstream Git repository, the form of its release tags, and the pattern of the archive's URL. The recipe lists no versions; every version among the upstream tags can be used.
+
+  ```toml
+  [source]
+  git = "https://github.com/glfw/glfw"      # the repository whose tags are listed
+  tag = "{version}"                         # the form of a release tag ("v{version}", "release-{version}" and so on)
+  url = "https://github.com/glfw/glfw/releases/download/{tag}/glfw-{tag}.zip"
+  checked = "3.5.1"                         # the version the bundling conditions (below) were checked with
+  ```
+
+  - The tags are listed with `git ls-remote --tags <git>`. Only tags whose `{version}` part of `tag` reads as a version are used, and one with only two parts, such as `3.4`, is read as `3.4.0`. A pre-release version (`3.5.0-rc1` and so on) is not chosen unless named with `@` or a requirement.
+  - `{tag}` in `url` is filled with the chosen version's tag, exactly as upstream wrote it (choosing `3.4.0` gives the tag `3.4`). `{version}` is filled with the version.
+  - Reason: a new upstream release can be used without changing the index. Git tags can be listed for repositories outside GitHub too, with no rate limit.
+- **Versions listed** (`[[version]]`): the upstream archive's URL and SHA-256 for each version. Used for libraries that do not tag releases (stb and so on). Where a version needs different settings, that version overrides them.
+
+A recipe writes either `[source]` or `[[version]]`, not both (both is an error when the recipe is read, exit code 3).
+
+The source is the upstream archive. cuno does not host sources (that is stage 3). A fetched source's SHA-256 is checked; if it differs, it is an error (exit code 3) and nothing is built. For a version of a `[source]` recipe, the SHA-256 from the first fetch is recorded in `Cuno.lock` and later fetches are checked against it (as for a `url` dependency).
 
 `[index] path` in the user's `config.toml` makes a local directory the index (for writing and checking recipes).
 
-The version is the newest one in the library's file that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
+The version is the newest of the library's versions (for `[source]`, the versions among the upstream tags; for `[[version]]`, the listed ones) that meets every requirement on that library in the dependency graph. If the version `Cuno.lock` records meets them all, that one is used. If no version meets them all, it is an error (exit code 3) that names the dependencies with the requirements.
+
+For a `[source]` recipe, the upstream tags are listed only when a version has to be chosen (`cuno add`, when `Cuno.lock` has no record that meets the requirements, `cuno update`). When the record meets the requirements, upstream is not asked (the fetched source is used, and if there is none, that version is fetched). When a version has to be chosen under `--offline`, it is an error (exit code 3).
+
+```text
+error: `<name>` needs a version chosen from upstream, which --offline does not allow
+help: build once without --offline, or run cuno fetch
+```
+
+When the tags cannot be listed (network, no such repository), it is an error (exit code 3) with git's output.
+
+```text
+error: cannot list the releases of `<name>` at <git>: <git's output>
+```
 
 ```text
 error: `<name>` is needed as <condition> by <dependency>, as <condition> by <dependency>, and no version in the recipe index meets them all
@@ -542,8 +572,8 @@ A recipe may write its library's license as an SPDX expression in `license` ("Li
 
 A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
 
-- On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`.
-  - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, it shows up as a readable error on the user's machine.
+- On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`. A `[source]` recipe writes the version checked in `checked`. Newer versions can be used too, but they are not checked, and no warning is given.
+  - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, or a version that was not checked fails to build, it shows up as a readable error on the user's machine.
 - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
 
 A recipe's `name` is its file's name, its `links` (the libraries to link) names at least one (except for a header-only one; see below), and it writes no version twice. Its `options` (CMake settings) may not include one starting with `CMAKE_` or `CUNO_` (in any case), except `CMAKE_POLICY_VERSION_MINIMUM`. A recipe that breaks these is an error (exit code 3).
