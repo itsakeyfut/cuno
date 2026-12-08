@@ -251,7 +251,7 @@ pub fn index_version(
     // One that cannot be built from source: the installed version, with
     // `system = true` (`dependencies.md`, "System libraries (Vulkan SDK,
     // etc.)").
-    if recipe.versions.is_empty()
+    if !recipe.builds()
         && let Some(system) = &recipe.system
     {
         let Installed { root, version, .. } =
@@ -274,21 +274,30 @@ pub fn index_version(
             system: true,
         });
     }
-    if requirement.is_none() && recipe.versions.is_empty() {
+    if requirement.is_none() && !recipe.builds() {
         return Err(plain(format!(
             "the recipe index has no version of `{name}`"
         )));
     }
+    let mut recipe = recipe;
+    if let Some(source) = &recipe.source {
+        recipe.versions = source.versions(&upstream_tags(name, source, options)?);
+    }
+    let upstream = recipe.source.as_ref().map(|s| s.git.as_str());
     let any = semver::VersionReq::STAR;
     let chosen = recipe
         .choose(&[requirement.unwrap_or(&any)], None)
         .ok_or_else(|| {
-            plain(match requirement {
-                Some(wanted) => {
+            plain(match (requirement, upstream) {
+                (Some(wanted), Some(git)) => {
+                    format!("`{name}` has no release matching {wanted} at {git}")
+                }
+                (None, Some(git)) => format!("`{name}` has no release at {git}"),
+                (Some(wanted), None) => {
                     format!("the recipe index has no version of `{name}` matching {wanted}")
                 }
                 // A pre-release is taken only when a condition names it.
-                None => format!("the recipe index has only pre-releases of `{name}`"),
+                (None, None) => format!("the recipe index has only pre-releases of `{name}`"),
             })
         })?;
     Ok(IndexVersion {
@@ -830,6 +839,53 @@ struct Seen {
     commits: BTreeMap<String, CommitId>,
     /// An archive by its URL, fetched with no SHA-256 recorded.
     archives: BTreeMap<String, Archived>,
+    /// A `[source]` repository's tags, by its URL.
+    tags: BTreeMap<String, Vec<String>>,
+}
+
+/// The tags of `name`'s `[source]` repository, upstream's releases
+/// (`dependencies.md`, "The index and recipes"): an error offline, where
+/// they cannot be listed.
+fn upstream_tags(
+    name: &str,
+    source: &recipe::Source,
+    options: &ResolveOptions<'_>,
+) -> Result<Vec<String>, ConfigError> {
+    let fail = |message: String, help: Option<&str>| ConfigError {
+        message,
+        location: None,
+        help: help.map(str::to_owned),
+        quoted: Vec::new(),
+    };
+    if options.network == Network::Offline {
+        return Err(fail(
+            format!(
+                "`{name}` needs a version chosen from upstream, which --offline does not allow"
+            ),
+            Some("build once without --offline, or run cuno fetch"),
+        ));
+    }
+    let git = git::Git::find(options.env, options.runner).ok_or_else(|| {
+        fail(
+            format!("git is needed to list the releases of `{name}`, but it was not found"),
+            Some("install Git (https://git-scm.com/downloads) and make sure it is on PATH"),
+        )
+    })?;
+    git.tags(options.cwd, &source.git).map_err(|failure| {
+        fail(
+            format!(
+                "cannot list the releases of `{name}` at {}: {}",
+                source.git, failure.output
+            ),
+            None,
+        )
+    })
+}
+
+/// A stand-in for the SHA-256 of an archive not yet fetched, in a pass
+/// that only decides versions and records nothing.
+fn unfetched() -> Sha256Digest {
+    Sha256Digest::parse(&"0".repeat(64)).expect("64 hexadecimal digits are a SHA-256")
 }
 
 /// `name` and every package `lock` says is reached through it.
@@ -1557,7 +1613,7 @@ impl Resolver<'_> {
                 "the recipe index has no recipe for `{name}`, which is not a package name"
             )));
         }
-        let recipe = recipe::read(self.options.index, name, self.options.fetch_host)
+        let mut recipe = recipe::read(self.options.index, name, self.options.fetch_host)
             .map_err(plain)?
             .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
         if recipe.name != name {
@@ -1571,7 +1627,7 @@ impl Resolver<'_> {
         }
         // Only the installed one can be used (`dependencies.md`, "System
         // libraries (Vulkan SDK, etc.)").
-        if recipe.versions.is_empty() {
+        if !recipe.builds() {
             let requirement = (entry.dependency.version.as_ref())
                 .map(ToString::to_string)
                 .unwrap_or_default();
@@ -1585,6 +1641,16 @@ impl Resolver<'_> {
             .expect("a dependency on the index is written with its version");
         let record = self.record(name, forgotten).cloned();
         let locked_version = self.locked_version(name, forgotten);
+        if let Some(source) = recipe.source.clone() {
+            recipe.versions = self.source_versions(
+                name,
+                &source,
+                Some(&requirement),
+                record.as_ref(),
+                locked_version.as_deref(),
+                at,
+            )?;
+        }
         // A version every requirement seen meets, found by an earlier pass.
         let pinned = match self.pins.get(name) {
             Some(pin) => Some(
@@ -1611,42 +1677,50 @@ impl Resolver<'_> {
         let version = chosen.version.to_string();
         let recorded_here = matches!(
             &record,
-            Some(LockedSource::Index { sha256, .. }) if *sha256 == chosen.sha256
+            Some(LockedSource::Index { sha256, .. }) if Some(sha256) == chosen.sha256.as_ref()
         ) && locked_version.as_deref() == Some(version.as_str());
         if !recorded_here && self.options.lock == LockMode::Locked {
             return Err(needs_update(&format!(
                 "`{name}` is not recorded as written"
             )));
         }
-        let wanted = Wanted {
-            name,
-            url: &chosen.url,
-        };
         // From `vendor/`, at the version and digest `Cuno.lock` records.
         let vendored = self.vendored(
             entry,
             forgotten,
-            |s| matches!(s, LockedSource::Index { sha256, .. } if *sha256 == chosen.sha256),
+            |s| matches!(s, LockedSource::Index { sha256, .. } if Some(sha256) == chosen.sha256.as_ref()),
         )?;
         let editable = vendored.is_some();
         let archived = if let Some((dir, _)) = vendored {
             Archived {
                 package: cache::package_in(&dir),
                 root: dir,
-                sha256: chosen.sha256.clone(),
+                sha256: chosen
+                    .sha256
+                    .clone()
+                    .expect("a vendored copy is the one recorded"),
             }
         } else if self.deciding {
             // Not used: the pass that fetches follows.
             Archived {
                 package: self.options.recipes_dir.join(name),
                 root: self.options.recipes_dir.join(name),
-                sha256: chosen.sha256.clone(),
+                sha256: chosen.sha256.clone().unwrap_or_else(unfetched),
             }
+        } else if let Some(source) = &recipe.source {
+            self.fetch_release(name, source, chosen, at, shell)?
         } else {
+            let sha256 = chosen
+                .sha256
+                .as_ref()
+                .expect("a [[version]] has its SHA-256");
             self.cache.fetch_archive(
-                &wanted,
+                &Wanted {
+                    name,
+                    url: &chosen.url,
+                },
                 Some(Expected::Recipe {
-                    sha256: &chosen.sha256,
+                    sha256,
                     version: &version,
                 }),
                 shell,
@@ -1711,6 +1785,123 @@ impl Resolver<'_> {
             fetched: Some(archived.root),
         };
         Ok((resolved, origin))
+    }
+
+    /// A `[source]` recipe's versions: the one `Cuno.lock` records alone,
+    /// when it meets `requirement` and no earlier pass pinned another, so
+    /// that upstream is not asked; else every release upstream's tags
+    /// name, the recorded one with its SHA-256 (`dependencies.md`, "The
+    /// index and recipes").
+    fn source_versions(
+        &mut self,
+        name: &str,
+        source: &recipe::Source,
+        requirement: Option<&semver::VersionReq>,
+        record: Option<&LockedSource>,
+        locked: Option<&str>,
+        at: Option<&Location>,
+    ) -> Result<Vec<recipe::RecipeVersion>, ConfigError> {
+        let recorded = match record {
+            Some(LockedSource::Index { sha256, .. }) => locked
+                .and_then(|v| semver::Version::parse(v).ok())
+                .map(|v| (v, sha256.clone())),
+            _ => None,
+        };
+        if let Some((version, sha256)) = &recorded
+            && requirement.is_some_and(|r| r.matches(version))
+            && self.pins.get(name).is_none_or(|pin| pin == version)
+        {
+            // The tag is its form's spelling of the version, which only
+            // a fetch needs to be upstream's own (`fetch_release`).
+            let tag = source.tag.replace("{version}", &version.to_string());
+            return Ok(vec![recipe::RecipeVersion {
+                url: source.url(&tag, version),
+                version: version.clone(),
+                sha256: Some(sha256.clone()),
+                options: BTreeMap::new(),
+            }]);
+        }
+        let mut versions = source.versions(&self.tags_of(name, source, at)?);
+        if let Some((version, sha256)) = recorded {
+            for v in versions.iter_mut().filter(|v| v.version == version) {
+                v.sha256 = Some(sha256.clone());
+            }
+        }
+        Ok(versions)
+    }
+
+    /// The tags of `name`'s `[source]` repository, listed once per
+    /// resolution.
+    fn tags_of(
+        &mut self,
+        name: &str,
+        source: &recipe::Source,
+        at: Option<&Location>,
+    ) -> Result<Vec<String>, ConfigError> {
+        if let Some(tags) = self.seen.tags.get(&source.git) {
+            return Ok(tags.clone());
+        }
+        let tags = upstream_tags(name, source, self.options).map_err(|e| ConfigError {
+            location: at.cloned(),
+            ..e
+        })?;
+        self.seen.tags.insert(source.git.clone(), tags.clone());
+        Ok(tags)
+    }
+
+    /// The archive of the release `chosen` of a `[source]` recipe: checked
+    /// against the SHA-256 `Cuno.lock` records, or fetched once per
+    /// resolution and recorded when it has none.
+    fn fetch_release(
+        &mut self,
+        name: &str,
+        source: &recipe::Source,
+        chosen: &recipe::RecipeVersion,
+        at: Option<&Location>,
+        shell: &mut Shell,
+    ) -> Result<Archived, ConfigError> {
+        let Some(sha256) = &chosen.sha256 else {
+            if let Some(archived) = self.seen.archives.get(&chosen.url) {
+                return Ok(archived.clone());
+            }
+            let wanted = Wanted {
+                name,
+                url: &chosen.url,
+            };
+            let archived = self.cache.fetch_archive(&wanted, None, shell)?;
+            self.seen
+                .archives
+                .insert(chosen.url.clone(), archived.clone());
+            return Ok(archived);
+        };
+        // The recorded version's URL was spelled from its tag's form, which
+        // need not be upstream's (`3.4` for 3.4.0): to download, the tag
+        // is found. Offline, the cache answers or says it cannot.
+        let url =
+            if self.options.network != Network::Offline && !self.cache.holds_archive(sha256)? {
+                source
+                .versions(&self.tags_of(name, source, at)?)
+                .into_iter()
+                .find(|v| v.version == chosen.version)
+                .map(|v| v.url)
+                .ok_or_else(|| {
+                    error(
+                        at,
+                        format!(
+                            "`{name}` v{} is recorded in Cuno.lock, but {} has no release of it",
+                            chosen.version, source.git
+                        ),
+                        format!("run cuno update {name}"),
+                    )
+                })?
+            } else {
+                chosen.url.clone()
+            };
+        self.cache.fetch_archive(
+            &Wanted { name, url: &url },
+            Some(Expected::Locked(sha256)),
+            shell,
+        )
     }
 
     /// The package a header-only recipe gives: its headers where its
@@ -1785,11 +1976,27 @@ kind = \"header-only\"
     ) -> ConfigError {
         let name = entry.name;
         let wanted: Vec<&semver::VersionReq> = all.iter().map(|(_, r)| r).collect();
-        let recipe = match recipe::read(self.options.index, name, self.options.fetch_host) {
+        let mut recipe = match recipe::read(self.options.index, name, self.options.fetch_host) {
             Ok(recipe) => recipe,
             Err(message) => return error(Some(&entry.dependency.location), message, ""),
         };
         let locked = self.locked_version(name, forgotten);
+        if let Some(recipe) = &mut recipe
+            && let Some(source) = recipe.source.clone()
+        {
+            let record = self.record(name, forgotten).cloned();
+            match self.source_versions(
+                name,
+                &source,
+                None,
+                record.as_ref(),
+                locked.as_deref(),
+                Some(&entry.dependency.location),
+            ) {
+                Ok(versions) => recipe.versions = versions,
+                Err(e) => return e,
+            }
+        }
         let meeting = recipe
             .as_ref()
             .and_then(|r| r.choose(&wanted, locked.as_deref()))

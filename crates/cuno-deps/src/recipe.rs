@@ -37,8 +37,75 @@ pub struct Recipe {
     /// Each feature's settings, laid over the options when it is on
     /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
     pub features: BTreeMap<String, BTreeMap<String, String>>,
-    /// Its versions, as written.
+    /// Its versions, as written in `[[version]]`; a `[source]` recipe
+    /// has none written, and is given upstream's while resolving.
     pub versions: Vec<RecipeVersion>,
+    /// Where upstream's releases are found, for a recipe written with
+    /// `[source]` (`docs/en/specs/dependencies.md`, "The index and
+    /// recipes").
+    pub source: Option<Source>,
+}
+
+/// A recipe's `[source]`: upstream's releases are its git repository's
+/// tags of the form `tag`, each one's archive at `url`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// The repository whose tags are listed.
+    pub git: String,
+    /// A release's tag, `{version}` standing for its version.
+    pub tag: String,
+    /// A release's archive, `{tag}` and `{version}` standing for its tag
+    /// and its version.
+    pub url: String,
+    /// The release checked on every OS and compiler, when one was.
+    pub checked: Option<semver::Version>,
+}
+
+impl Source {
+    /// The version `tag` names, read through the tag's form; two parts
+    /// (`3.4`) are read as `3.4.0`. `None` for a tag of another form.
+    pub fn version_of(&self, tag: &str) -> Option<semver::Version> {
+        let (before, after) = self.tag.split_once("{version}")?;
+        let version = tag.strip_prefix(before)?.strip_suffix(after)?;
+        semver::Version::parse(version).ok().or_else(|| {
+            let (major, minor) = version.split_once('.')?;
+            let number = |n: &str| {
+                (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| n.parse::<u64>().ok())
+                    .flatten()
+            };
+            Some(semver::Version::new(number(major)?, number(minor)?, 0))
+        })
+    }
+
+    /// The archive of the release tagged `tag`, at `version`.
+    pub fn url(&self, tag: &str, version: &semver::Version) -> String {
+        self.url
+            .replace("{tag}", tag)
+            .replace("{version}", &version.to_string())
+    }
+
+    /// The releases `tags` name, one per version: where two tags name
+    /// one version (`3.4` and `3.4.0`), the first listed. Their SHA-256
+    /// is not known until fetched.
+    pub fn versions(&self, tags: &[String]) -> Vec<RecipeVersion> {
+        let mut versions: Vec<RecipeVersion> = Vec::new();
+        for tag in tags {
+            let Some(version) = self.version_of(tag) else {
+                continue;
+            };
+            if versions.iter().any(|v| v.version == version) {
+                continue;
+            }
+            versions.push(RecipeVersion {
+                url: self.url(tag, &version),
+                version,
+                sha256: None,
+                options: BTreeMap::new(),
+            });
+        }
+        versions
+    }
 }
 
 /// Where a recipe's library is installed, and what of it is used, on the
@@ -80,8 +147,9 @@ pub struct RecipeVersion {
     pub version: semver::Version,
     /// The upstream archive.
     pub url: String,
-    /// The archive's SHA-256.
-    pub sha256: Sha256Digest,
+    /// The archive's SHA-256: `None` for a release from upstream's tags,
+    /// recorded in `Cuno.lock` when first fetched.
+    pub sha256: Option<Sha256Digest>,
     /// Cache variables this version sets over the recipe's.
     pub options: BTreeMap<String, String>,
 }
@@ -103,8 +171,18 @@ struct RawRecipe {
     #[serde(default)]
     platform: BTreeMap<String, RawPlatform>,
     license: Option<String>,
+    source: Option<RawSource>,
     #[serde(default)]
     version: Vec<RawVersion>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSource {
+    git: String,
+    tag: String,
+    url: String,
+    checked: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -283,10 +361,18 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         versions.push(RecipeVersion {
             version,
             url: v.url,
-            sha256,
+            sha256: Some(sha256),
             options: v.options,
         });
     }
+    // One way of finding versions, so which is used is never a question.
+    if raw.source.is_some() && !versions.is_empty() {
+        return Err("has both [source] and [[version]]".to_owned());
+    }
+    let source = match raw.source {
+        None => None,
+        Some(source) => Some(source_of(source)?),
+    };
     if let Some(why) = raw.options.keys().find_map(|k| refused_option(k)) {
         return Err(why);
     }
@@ -316,8 +402,8 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         Some(system) => Some(system_on(system, &raw.links, host)?),
     };
     // Neither built nor found.
-    if versions.is_empty() && system.is_none() {
-        return Err("has no [[version]] and no [system]".to_owned());
+    if versions.is_empty() && source.is_none() && system.is_none() {
+        return Err("has no [source], no [[version]] and no [system]".to_owned());
     }
     Ok(Recipe {
         name: raw.name,
@@ -329,6 +415,35 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         system,
         features: raw.features,
         versions,
+        source,
+    })
+}
+
+/// The `[source]` `raw` writes, or what is wrong with it.
+fn source_of(raw: RawSource) -> Result<Source, String> {
+    if raw.tag.matches("{version}").count() != 1 {
+        return Err(format!(
+            "has [source] tag \"{}\", which does not hold {{version}} once",
+            raw.tag
+        ));
+    }
+    if !raw.url.contains("{tag}") && !raw.url.contains("{version}") {
+        return Err(format!(
+            "has [source] url \"{}\", which holds neither {{tag}} nor {{version}}",
+            raw.url
+        ));
+    }
+    let checked = match raw.checked {
+        None => None,
+        Some(checked) => Some(semver::Version::parse(&checked).map_err(|e| {
+            format!("has [source] checked \"{checked}\", which is not a version: {e}")
+        })?),
+    };
+    Ok(Source {
+        git: raw.git,
+        tag: raw.tag,
+        url: raw.url,
+        checked,
     })
 }
 
@@ -496,6 +611,12 @@ pub(crate) fn is_identifier(text: &str) -> bool {
 }
 
 impl Recipe {
+    /// Whether it builds from source: it has versions written, or finds
+    /// them upstream; one with neither is only ever the installed one.
+    pub fn builds(&self) -> bool {
+        !self.versions.is_empty() || self.source.is_some()
+    }
+
     /// The version to use for `requirement`: `locked` when it is one of the
     /// recipe's and meets it, else the newest that does
     /// (`docs/en/specs/dependencies.md`, "The index and recipes").
@@ -589,8 +710,8 @@ mod tests {
                 let recipe = read(None, name, host).unwrap().expect("found by its name");
                 assert_eq!(recipe.name, name);
                 assert!(
-                    !recipe.versions.is_empty() || recipe.system.is_some(),
-                    "{name} has no version and no [system]"
+                    recipe.builds() || recipe.system.is_some(),
+                    "{name} has no version, no [source] and no [system]"
                 );
             }
         }
@@ -826,6 +947,110 @@ mod tests {
         }
     }
 
+    /// A `[source]` recipe has no versions written; its tag's form reads
+    /// upstream's tags, two parts as `x.y.0`, and fills the URL with the
+    /// tag as upstream wrote it (`docs/en/specs/dependencies.md`, "The
+    /// index and recipes").
+    ///
+    /// Mutation: read `3.4` as nothing, fill `{tag}` with the version, or
+    /// keep the second tag naming one version; this test fails.
+    #[test]
+    fn a_source_reads_upstream_s_tags() {
+        let recipe = parse(
+            "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n\n\
+             [source]\ngit = \"https://h/g\"\ntag = \"v{version}\"\n\
+             url = \"https://h/g/{tag}/g-{version}.zip\"\nchecked = \"3.5.1\"\n",
+        )
+        .unwrap();
+        assert!(recipe.versions.is_empty() && recipe.builds());
+        let source = recipe.source.unwrap();
+        assert_eq!(source.checked, Some(semver::Version::new(3, 5, 1)));
+        let tags: Vec<String> = [
+            "v3.4",
+            "v3.4.0",
+            "v3.5.1",
+            "v3.6.0-rc.1",
+            "3.7.0",
+            "vX",
+            "latest",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let versions: Vec<(String, String)> = (source.versions(&tags).into_iter())
+            .map(|v| {
+                assert_eq!(v.sha256, None);
+                (v.version.to_string(), v.url)
+            })
+            .collect();
+        assert_eq!(
+            versions,
+            [
+                ("3.4.0", "https://h/g/v3.4/g-3.4.0.zip"),
+                ("3.5.1", "https://h/g/v3.5.1/g-3.5.1.zip"),
+                ("3.6.0-rc.1", "https://h/g/v3.6.0-rc.1/g-3.6.0-rc.1.zip"),
+            ]
+            .map(|(v, u)| (v.to_owned(), u.to_owned()))
+        );
+        // A prerelease is chosen only when named.
+        let mut recipe = recipe_with(&source, &tags);
+        let star = semver::VersionReq::STAR;
+        assert_eq!(
+            recipe.choose(&[&star], None).unwrap().version.to_string(),
+            "3.5.1"
+        );
+        recipe.versions.retain(|v| v.version.minor == 4);
+        assert_eq!(
+            recipe.choose(&[&star], None).unwrap().version.to_string(),
+            "3.4.0"
+        );
+    }
+
+    /// A recipe whose versions are those `tags` name through `source`.
+    fn recipe_with(source: &Source, tags: &[String]) -> Recipe {
+        Recipe {
+            versions: source.versions(tags),
+            ..recipe(&["0.0.1"])
+        }
+    }
+
+    /// A `[source]` beside `[[version]]`, a tag form without one
+    /// `{version}`, a URL with neither placeholder, and a `checked` that is
+    /// not a version are refused.
+    ///
+    /// Mutation: drop any one of the four checks in `source_of` or
+    /// `parse`; this test fails.
+    #[test]
+    fn a_source_that_cannot_be_read_is_refused() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let base = "name = \"m\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"m\"]\n";
+        let source = |tag: &str, url: &str, checked: &str| {
+            format!("{base}\n[source]\ngit = \"g\"\ntag = \"{tag}\"\nurl = \"{url}\"\n{checked}")
+        };
+        assert!(parse(&source("v{version}", "u/{tag}", "")).is_ok());
+        for (text, says) in [
+            (
+                format!("{}{V}", source("v{version}", "u/{tag}", "")),
+                "has both [source] and [[version]]",
+            ),
+            (source("v", "u/{tag}", ""), "does not hold {version} once"),
+            (
+                source("{version}-{version}", "u/{tag}", ""),
+                "does not hold {version} once",
+            ),
+            (
+                source("v{version}", "u", ""),
+                "holds neither {tag} nor {version}",
+            ),
+            (
+                source("v{version}", "u/{version}", "checked = \"3\"\n"),
+                "has [source] checked \"3\"",
+            ),
+        ] {
+            let why = parse(&text).unwrap_err();
+            assert!(why.contains(says), "{text:?}: {why}");
+        }
+    }
+
     /// A key the recipe format lacks, another build system or kind, and a
     /// bad digest are refused, each saying what.
     ///
@@ -841,7 +1066,7 @@ mod tests {
         // Neither built nor found.
         assert_eq!(
             parse(base).unwrap_err(),
-            "has no [[version]] and no [system]"
+            "has no [source], no [[version]] and no [system]"
         );
         // The one CMake setting a recipe may give.
         assert!(

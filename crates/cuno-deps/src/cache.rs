@@ -200,6 +200,14 @@ impl<'a> Cache<'a> {
         }
     }
 
+    /// Whether the archive whose SHA-256 is `sha256` is in the cache.
+    pub fn holds_archive(&self, sha256: &Sha256Digest) -> Result<bool, ConfigError> {
+        holds(
+            &self.sources.join("url").join(sha256.short()),
+            CacheId::Archive(sha256),
+        )
+    }
+
     /// The archive `wanted` names, in the cache. With `recorded`, the
     /// SHA-256 `Cuno.lock` holds, one already cached is used as it is;
     /// otherwise it is downloaded, which `Offline` refuses, and one whose

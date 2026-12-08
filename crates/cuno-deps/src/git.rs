@@ -138,6 +138,25 @@ impl<'a> Git<'a> {
         }
     }
 
+    /// The names of the tags of the repository at `url`, run in `cwd`
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    pub fn tags(&self, cwd: &Path, url: &str) -> Result<Vec<String>, GitFailure> {
+        let out = self.run(
+            cwd,
+            &[
+                OsStr::new("ls-remote"),
+                OsStr::new("--tags"),
+                OsStr::new("--refs"),
+                OsStr::new(url),
+            ],
+        )?;
+        Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|line| line.split_once('\t')?.1.strip_prefix("refs/tags/"))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Makes an empty bare repository at `dir`.
     pub fn init_bare(&self, dir: &Path) -> Result<(), GitFailure> {
         let parent = dir.parent().unwrap_or(dir);

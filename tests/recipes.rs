@@ -2667,3 +2667,134 @@ fn a_header_only_recipe_is_used_with_nothing_built() {
         }
     }
 }
+
+/// Runs `git` with `args` in `dir`, as a fixed author.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=cuno", "-c", "user.email=cuno@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git should run");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A `[source]` recipe takes its versions from upstream's tags when one is
+/// chosen, records the archive's SHA-256 in `Cuno.lock`, and asks upstream
+/// nothing while the lock meets `Cuno.toml` (`docs/en/specs/dependencies.md`,
+/// "The index and recipes"). Upstream is a local repository tagged `v1.0.0`,
+/// `v1.1` (read as 1.1.0) and the prerelease `v1.2.0-rc.1`, and each
+/// release's archive sits under its tag as written.
+///
+/// Mutation: list the tags even when the lock meets the requirement, fetch
+/// a recorded version from its tag as the form spells it (`v1.1.0`), or
+/// list them offline; this test fails.
+#[test]
+fn a_source_recipe_finds_releases_upstream() {
+    let p = Project::new().file(
+        "app/Cuno.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    let up = p.path().join("up");
+    std::fs::create_dir_all(&up).unwrap();
+    git(&up, &["init", "-q"]);
+    git(&up, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    let mut digests = Vec::new();
+    for (tag, version) in [
+        ("v1.0.0", "1.0.0"),
+        ("v1.1", "1.1.0"),
+        ("v1.2.0-rc.1", "1.2.0-rc.1"),
+    ] {
+        git(&up, &["tag", tag]);
+        let source = Source {
+            name: "hdr",
+            version,
+            files: vec![("src/hdr.h", format!("#define HDR \"{version}\"\n"))],
+        };
+        pack(&p, &source, None);
+        let packed = p.path().join(format!("hdr-{version}.tar.gz"));
+        let release = p.path().join("rel").join(tag).join("hdr.tar.gz");
+        std::fs::create_dir_all(release.parent().unwrap()).unwrap();
+        std::fs::copy(&packed, &release).unwrap();
+        digests.push((version, sha256(&release)));
+    }
+    let up_url = support::file_url(&up);
+    let rel_url = support::file_url(&p.path().join("rel"));
+    let dir = p.path().join("idx/hd");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hdr.toml"),
+        format!(
+            "name = \"hdr\"\nkind = \"header-only\"\ninclude = \"src\"\n\n[source]\n\
+             git = \"{up_url}\"\ntag = \"v{{version}}\"\nurl = \"{rel_url}/{{tag}}/hdr.tar.gz\"\n"
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let locked = |p: &Project, version: &str| {
+        let sha = &digests.iter().find(|(v, _)| *v == version).unwrap().1;
+        let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+        assert!(
+            lock.contains(&format!(
+                "name = \"hdr\"\nversion = \"{version}\"\nindex = \"cuno\"\nsha256 = \"{sha}\""
+            )),
+            "{lock}"
+        );
+    };
+
+    // The newest release, not the prerelease.
+    let added = cuno(&p, &["add", "hdr"], None);
+    assert_eq!(added.code, Some(0), "{}", added.stderr);
+    let manifest = std::fs::read_to_string(p.path().join("app/Cuno.toml")).unwrap();
+    assert!(manifest.contains("hdr = \"1.1.0\""), "{manifest}");
+    locked(&p, "1.1.0");
+
+    // With upstream gone, the lock is enough.
+    std::fs::rename(&up, p.path().join("gone")).unwrap();
+    let kept = cuno(&p, &["fetch"], None);
+    assert_eq!(kept.code, Some(0), "{}", kept.stderr);
+    std::fs::rename(p.path().join("gone"), &up).unwrap();
+
+    // Not cached, the recorded release is fetched from its tag as written.
+    std::fs::remove_dir_all(p.home().join("sources")).unwrap();
+    let again = cuno(&p, &["fetch"], None);
+    assert_eq!(again.code, Some(0), "{}", again.stderr);
+    locked(&p, "1.1.0");
+
+    // A requirement the lock does not meet chooses again.
+    let p = p.file(
+        "app/Cuno.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhdr = \"=1.0.0\"\n",
+    );
+    let older = cuno(&p, &["fetch"], None);
+    assert_eq!(older.code, Some(0), "{}", older.stderr);
+    locked(&p, "1.0.0");
+
+    let missing = cuno(&p, &["add", "hdr@=9.0.0"], None);
+    assert_eq!(missing.code, Some(3), "{}", missing.stderr);
+    assert!(
+        missing.stderr.contains(&format!(
+            "error: `hdr` has no release matching =9.0.0 at {up_url}"
+        )),
+        "{}",
+        missing.stderr
+    );
+
+    let p = p.file(
+        "app/Cuno.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nhdr = \"=1.1.0\"\n",
+    );
+    let offline = cuno(&p, &["fetch", "--offline"], None);
+    assert_eq!(offline.code, Some(3), "{}", offline.stderr);
+    assert!(
+        offline.stderr.contains(
+            "error: `hdr` needs a version chosen from upstream, which --offline does not allow"
+        ),
+        "{}",
+        offline.stderr
+    );
+}
