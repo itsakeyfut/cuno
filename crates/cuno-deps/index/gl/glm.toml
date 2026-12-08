@@ -1,0 +1,16 @@
+name = "glm"
+kind = "header-only"
+# `glm/glm.hpp` sits at the archive's top: `#include <glm/glm.hpp>`.
+include = "."
+# glm is MIT or the Happy Bunny License, which has no SPDX identifier.
+license = "MIT"
+
+# glm publishes no source archive of its own; the tag's archive is the
+# source. Its old four-part tags (0.9.9.8) are not versions and are
+# skipped.
+[upstream]
+git = "https://github.com/g-truc/glm"
+tag-pattern = "{version}"
+url-pattern = "https://github.com/g-truc/glm/archive/refs/tags/{tag}.tar.gz"
+verified = "1.0.3"
+verified-sha256 = "6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001"
