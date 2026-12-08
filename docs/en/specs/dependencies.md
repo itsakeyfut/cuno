@@ -550,6 +550,8 @@ One file per library (`<first two characters of the name>/<name>.toml`). How to 
 
     - Reason: other versions record what the first fetch gives as it is, so an upstream archive that has been replaced goes unnoticed. At least the verified version finds a replacement both on its first fetch and after it has been recorded.
 - **Versions listed** (`[[version]]`): the upstream archive's URL and SHA-256 for each version. Used for libraries that do not tag releases (stb and so on). Where a version needs different settings, that version overrides them.
+  - For a library with no version numbers, the URL is the archive of the commit taken, and the version is written `0.0.<yyyymmdd>` from that commit's date (`0.0.20261119` for a commit of 2026-11-19).
+    - Reason: a `0.0.x` requirement means that version only (as in Cargo), so a library with no compatibility promise does not change to another commit without the user knowing. Being a date, which version is newer can be read.
 
 A recipe writes either `[upstream]` or `[[version]]`, not both (both is an error when the recipe is read, exit code 3).
 
