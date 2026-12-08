@@ -91,12 +91,26 @@ jobs:
       - run: cargo doc --locked --workspace --no-deps --document-private-items
 
   # What decides a release (.github/workflows/release.yml), tested here so
-  # it is proven before a release depends on it.
+  # it is proven before a release depends on it. The release runs them on
+  # Ubuntu only; they need bash 4.4, which macOS does not have.
   release-scripts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash .github/scripts/test-release-scripts.sh
+
+  # install.sh as a user runs it, on Linux and on a Mac, where it takes the
+  # macOS archive and checks it with shasum.
+  install-sh:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    name: install-sh (${{ matrix.os }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash .github/scripts/test-install-sh.sh
 
   # Every dependency in Cargo.lock against the RustSec advisories, and only
   # from crates.io, so a pull request that bumps one into a known advisory,
@@ -386,7 +400,7 @@ jobs:
   # when one of them failed, to report that failure under this name.
   ci:
     if: always()
-    needs: [fmt, clippy, doc, release-scripts, deny, package, test, msrv, installer]
+    needs: [fmt, clippy, doc, release-scripts, install-sh, deny, package, test, msrv, installer]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

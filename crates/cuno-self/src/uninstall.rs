@@ -645,7 +645,7 @@ mod tests {
     /// drop what was undone from the report; this test fails.
     #[test]
     fn on_linux_the_line_goes_whatever_installed_cuno() {
-        for host in [HostOs::Linux, HostOs::Other("macos")] {
+        for host in [HostOs::Linux, HostOs::Macos, HostOs::Other("freebsd")] {
             for method in [Method::Cargo, Method::Other] {
                 let (parent, home, _) = home();
                 let path = FakePath {
