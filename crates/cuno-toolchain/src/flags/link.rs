@@ -34,6 +34,12 @@ pub struct LinkInput<'a> {
     /// object, which the debug information points at; other links ignore
     /// it (`docs/en/specs/build.md`, "Linking").
     pub lto_object: &'a Path,
+    /// The `lib` directories of the installed libraries it links, which a
+    /// macOS link also records as rpaths, so a library named `@rpath/...`
+    /// loads from where it is installed; other links ignore them
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    pub run_dirs: &'a [PathBuf],
 }
 
 /// What a link makes (`docs/en/specs/build.md`, "Linking" and "Building a
@@ -160,6 +166,17 @@ fn rpath_from(origin: &str, relative: &str) -> String {
         format!("-Wl,-rpath,{origin}")
     } else {
         format!("-Wl,-rpath,{origin}/{relative}")
+    }
+}
+
+/// `dirs` as rpaths, each through `-Xlinker` as one argument. Unlike the
+/// `@executable_path` and `@loader_path` rpaths, which cuno writes, these
+/// are the user's directories, and `-Wl,-rpath,<dir>` would split one
+/// holding a comma into several linker arguments.
+fn push_run_dirs(args: &mut Vec<OsString>, dirs: &[PathBuf]) {
+    for dir in dirs {
+        args.extend(["-Xlinker", "-rpath", "-Xlinker"].map(OsString::from));
+        args.push(dir.into());
     }
 }
 
@@ -294,14 +311,18 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 }
                 // macOS: a library is found through the user's rpath, and
                 // finds what it loads beside itself (build.md, "Building a
-                // library" and "Linking").
+                // library" and "Linking"); both also look where the
+                // installed libraries they link are (dependencies.md,
+                // "System libraries (Vulkan SDK, etc.)").
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::MachO) => {
                     args.push(rpath_from("@executable_path", libraries_at).into());
+                    push_run_dirs(&mut args, input.run_dirs);
                 }
                 (Linked::Shared { .. }, _, BinaryFormat::MachO) => {
                     let name = exe.file_name().unwrap_or_default().to_string_lossy();
                     args.push(format!("-Wl,-install_name,@rpath/{name}").into());
                     args.push(rpath_from("@loader_path", "").into());
+                    push_run_dirs(&mut args, input.run_dirs);
                 }
                 (
                     Linked::Executable {
@@ -603,6 +624,7 @@ mod tests {
             output,
             cxx,
             lto_object: Path::new("obj/app.lto.o"),
+            run_dirs: &[],
         };
         link_args(
             &input,
@@ -1198,6 +1220,7 @@ mod tests {
                 output,
                 cxx: true,
                 lto_object: Path::new("obj/app.lto.o"),
+                run_dirs: &[],
             };
             link_args(
                 &input,
@@ -1290,6 +1313,7 @@ mod tests {
                 },
                 cxx: false,
                 lto_object,
+                run_dirs: &[],
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -1315,6 +1339,67 @@ mod tests {
         for host in [Linux, Windows] {
             assert!(!told(host, CompilerKind::Clang, true, true), "{host:?}");
         }
+    }
+
+    /// A macOS link records each installed library's `lib` as an rpath,
+    /// executable and shared library alike, through `-Xlinker` so a path
+    /// with a comma stays whole; Linux and Windows links record none
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
+    ///
+    /// Mutation: drop the run directories from either Mach-O link, give
+    /// them with `-Wl,`, or record them for ELF; this test fails.
+    #[test]
+    fn a_macos_link_records_where_installed_libraries_are() {
+        let run_dirs = [PathBuf::from("/Users/a,b/VulkanSDK/macOS/lib")];
+        let recorded = [
+            "-Xlinker",
+            "-rpath",
+            "-Xlinker",
+            "/Users/a,b/VulkanSDK/macOS/lib",
+        ];
+        let told = |host, output| -> bool {
+            let input = LinkInput {
+                kind: CompilerKind::Clang,
+                target: Target::native(host).unwrap(),
+                version: Version {
+                    major: 18,
+                    minor: 0,
+                    patch: 0,
+                },
+                build: &build(),
+                profile: &profile(),
+                output,
+                cxx: false,
+                lto_object: Path::new("app.lto.o"),
+                run_dirs: &run_dirs,
+            };
+            let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect();
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.starts_with("-Wl,") && a.contains("a,b")),
+                "{args:?}"
+            );
+            args.windows(recorded.len()).any(|w| w == recorded)
+        };
+        let exe = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: false,
+            libraries_at: "",
+        };
+        let shared = Linked::Shared {
+            import: None,
+            pdb: None,
+        };
+        use crate::HostOs::{Linux, Macos, Windows};
+        assert!(told(Macos, exe));
+        assert!(told(Macos, shared));
+        assert!(!told(Linux, exe));
+        assert!(!told(Windows, exe));
     }
 
     /// The whole macOS link line of Apple Clang and Clang, for an
@@ -1368,6 +1453,7 @@ mod tests {
                     output,
                     cxx: true,
                     lto_object: Path::new("obj/app.lto.o"),
+                    run_dirs: &[],
                 };
                 link_args(&input, &[PathBuf::from("a.o")], Path::new(out))
                     .into_iter()

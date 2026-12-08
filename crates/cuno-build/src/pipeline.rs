@@ -395,6 +395,7 @@ fn compile_commands(
         color: false,
         // Never linked.
         dependency_libraries: &[],
+        run_dirs: &[],
     });
     let context = ToolContext::of(tool.selected, &tool.include, target);
     compdb::write(root, &editors, context)?;
@@ -794,6 +795,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             link: (&link.build, &link.profile),
             color: shell.uses_color(),
             dependency_libraries: &inputs.libraries,
+            run_dirs: &inputs.run_dirs,
         });
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
@@ -852,6 +854,10 @@ struct LinkInputs {
     /// package's own.
     links: Vec<String>,
     lib_dirs: Vec<PathBuf>,
+    /// The `lib` directories of the installed libraries among them, each
+    /// once, which a macOS link records as rpaths (`docs/en/specs/dependencies.md`, "System
+    /// libraries (Vulkan SDK, etc.)").
+    run_dirs: Vec<PathBuf>,
 }
 
 /// What `package`'s links take from the dependencies in `built`. Their
@@ -868,6 +874,7 @@ fn link_inputs(
         waits: Vec::new(),
         links: Vec::new(),
         lib_dirs: Vec::new(),
+        run_dirs: Vec::new(),
     };
     for dependency in package.dependencies_in_build_order().into_iter().rev() {
         let name = &dependency.manifest.package.name;
@@ -886,6 +893,20 @@ fn link_inputs(
             Mode::Compile,
         );
         inputs.links.extend(own.build.links);
+        // An installed library is one from the index with no recipe, and is
+        // loaded from where it is installed; a recipe's library is placed
+        // beside the program instead, and `lib-dirs` written by hand are not
+        // recorded (`dependencies.md`, "System libraries (Vulkan SDK,
+        // etc.)"). Its `lib` is the one directory in its `lib-dirs`
+        // (`cuno_deps`'s system package). Each once: two libraries of one
+        // SDK share it, and a repeated rpath is at best a linker warning.
+        if dependency.from_index && dependency.recipe.is_none() {
+            for dir in &own.build.lib_dirs {
+                if !inputs.run_dirs.contains(dir) {
+                    inputs.run_dirs.push(dir.clone());
+                }
+            }
+        }
         inputs.lib_dirs.extend(own.build.lib_dirs);
     }
     inputs
@@ -1047,6 +1068,7 @@ fn plan_dependency(
         link: (&link.build, &link.profile),
         color,
         dependency_libraries: &inputs.libraries,
+        run_dirs: &inputs.run_dirs,
     });
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);
@@ -2544,6 +2566,86 @@ mod tests {
                 "-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc",
             ]
         );
+    }
+
+    /// On macOS every link that takes an installed library (one from the
+    /// index with no recipe), the program's, the package's own shared
+    /// library and a dependency's, records its `lib` as an rpath, once
+    /// though two libraries of one SDK share it; a recipe's library, which
+    /// is placed beside the program, and a package's own `lib-dirs` are not
+    /// recorded (`docs/en/specs/dependencies.md`, "System libraries (Vulkan
+    /// SDK, etc.)"). The recipe's library is from the index too, so that
+    /// only its recipe tells it apart.
+    ///
+    /// Mutation: in `link_inputs`, take every dependency's `lib-dirs`, none,
+    /// count a recipe's library as installed, or record a directory twice;
+    /// give the shared library's link (`graph::plan`) or a dependency's
+    /// (`plan_dependency`) no run directories; this test fails.
+    #[test]
+    fn a_macos_link_records_only_installed_libraries_lib() {
+        let (root, manifest) = package_with("[lib]\nkind = \"shared\"\n", &["body.cpp"]);
+        let dependency = |name: &str, lib: &str, from_index: bool| {
+            let (dir, mut found) = package_with("[lib]\nkind = \"header-only\"\n", &[]);
+            found.package.name = name.into();
+            found.build.lib_dirs = Some(vec![PathBuf::from(lib)]);
+            let mut resolved = ResolvedPackage::new(dir.path(), found);
+            resolved.from_index = from_index;
+            (dir, resolved)
+        };
+        // Two installed libraries in one SDK, as Vulkan and shaderc are.
+        let (_sdk_dir, sdk) = dependency("sdk", "/opt/sdk/lib", true);
+        let (_shader_dir, shader) = dependency("shader", "/opt/sdk/lib", true);
+        let (_recipe_dir, mut recipe) = dependency("built", "/opt/built/lib", true);
+        recipe.recipe = Some(RecipeBuild {
+            source: PathBuf::from("/src"),
+            editable: false,
+            dir: PathBuf::from("/recipes/built"),
+            builds: PathBuf::from("/builds"),
+            options: Default::default(),
+            links: vec!["built".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
+        });
+        let (_own_dir, own) = dependency("own", "/opt/own/lib", false);
+        let sdk = std::sync::Arc::new(sdk);
+        // A shared library of a package cuno builds, linking the SDK itself.
+        let (mid_dir, mut mid) = package_with("[lib]\nkind = \"shared\"\n", &["mid.cpp"]);
+        mid.package.name = "mid".into();
+        let mut mid = ResolvedPackage::new(mid_dir.path(), mid);
+        mid.dependencies.push(sdk.clone());
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        app.dependencies.push(sdk);
+        for d in [shader, recipe, own, mid] {
+            app.dependencies.push(std::sync::Arc::new(d));
+        }
+        let planned = planned_for(&app, Target::native(HostOs::Macos).unwrap());
+        let links: Vec<&Step> = (planned.graph.steps.iter())
+            .filter(|s| matches!(s.kind, StepKind::Link { .. } | StepKind::LinkShared { .. }))
+            .collect();
+        // The program, the package's own library and `mid`'s.
+        assert!(links.len() >= 3, "{links:?}");
+        assert!(
+            links.iter().any(|s| s.kind
+                == StepKind::LinkShared {
+                    lib: "mid".into(),
+                    import: None
+                }),
+            "{links:?}"
+        );
+        for link in links {
+            let args: Vec<String> = link
+                .args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let recorded: Vec<&str> = args
+                .windows(4)
+                .filter(|w| w[0] == "-Xlinker" && w[1] == "-rpath" && w[2] == "-Xlinker")
+                .map(|w| w[3].as_str())
+                .collect();
+            assert_eq!(recorded, ["/opt/sdk/lib"], "{:?}: {args:?}", link.kind);
+        }
     }
 
     /// A recipe built for macOS tells CMake arm64 and the SDK the build's

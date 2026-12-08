@@ -273,6 +273,10 @@ pub struct Plan<'a> {
     /// dependencies"). The steps that make them are another plan's; the
     /// caller makes the links wait for them.
     pub dependency_libraries: &'a [DependencyLibrary],
+    /// The `lib` directories of the installed libraries it depends on,
+    /// which a macOS link records as rpaths (`docs/en/specs/dependencies.md`,
+    /// "System libraries (Vulkan SDK, etc.)").
+    pub run_dirs: &'a [PathBuf],
 }
 
 /// A library of a package this one depends on, as a link takes it.
@@ -580,6 +584,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 },
                 cxx,
                 lto_object: &from_root(&layout.lto_object(p.package, &dll)),
+                run_dirs: p.run_dirs,
             };
             steps.push(Step {
                 kind: StepKind::LinkShared {
@@ -624,6 +629,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             },
             cxx,
             lto_object: &from_root(&layout.lto_object(p.package, &exe)),
+            run_dirs: p.run_dirs,
         };
         steps.push(Step {
             kind: StepKind::Link { bin: name },
@@ -854,6 +860,7 @@ mod tests {
             link: (&link.build, &link.profile),
             color: false,
             dependency_libraries: &[],
+            run_dirs: &[],
         })
     }
 
@@ -1421,6 +1428,7 @@ mod tests {
                 link: (&link.build, &link.profile),
                 color: false,
                 dependency_libraries: &[],
+                run_dirs: &[],
             });
             let args: Vec<String> = g
                 .steps
@@ -1573,6 +1581,7 @@ mod tests {
                 link: (&link.build, &link.profile),
                 color: false,
                 dependency_libraries: &[],
+                run_dirs: &[],
             });
             let last = g.steps.last().unwrap();
             for step in &g.steps {
@@ -1659,6 +1668,7 @@ mod tests {
             link: (&link.build, &link.profile),
             color: false,
             dependency_libraries: &[],
+            run_dirs: &[],
         });
         let (first, last) = (&g.steps[0], g.steps.last().unwrap());
         assert_eq!(
@@ -1719,6 +1729,7 @@ mod tests {
                 link: (&link.build, &link.profile),
                 color,
                 dependency_libraries: &[],
+                run_dirs: &[],
             })
         };
         let flags = ["-fcolor-diagnostics", "-fansi-escape-codes"].map(OsString::from);
@@ -1855,6 +1866,7 @@ mod tests {
                 link: (&link.build, &link.profile),
                 color: false,
                 dependency_libraries: &libraries,
+                run_dirs: &[],
             });
             let links: Vec<&Step> = g
                 .steps
@@ -1946,6 +1958,7 @@ mod tests {
             link: (&link.build, &link.profile),
             color: false,
             dependency_libraries: &[],
+            run_dirs: &[],
         })
     }
 
