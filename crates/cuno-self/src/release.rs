@@ -89,7 +89,7 @@ impl fmt::Display for Version {
 }
 
 /// The archive a release of `version` carries for `host`: a zip for
-/// Windows, a tar.gz for Linux, each with the executable at its top
+/// Windows, a tar.gz for Linux and macOS (arm64), each with the executable at its top
 /// (`docs/en/specs/distribution.md`, "Installation").
 /// `.github/workflows/release.yml` packs them under the same names.
 /// Any other system has none: [`SelfError::NoRelease`].
@@ -97,8 +97,7 @@ pub fn archive_name(version: &str, host: HostOs) -> Result<String, SelfError> {
     match host {
         HostOs::Windows => Ok(format!("cuno-{version}-x86_64-pc-windows-msvc.zip")),
         HostOs::Linux => Ok(format!("cuno-{version}-x86_64-unknown-linux-musl.tar.gz")),
-        // macOS's comes with #618.
-        HostOs::Macos => Err(SelfError::NoRelease { os: "macos" }),
+        HostOs::Macos => Ok(format!("cuno-{version}-aarch64-apple-darwin.tar.gz")),
         HostOs::Other(os) => Err(SelfError::NoRelease { os }),
     }
 }
@@ -166,6 +165,17 @@ mod tests {
     #[test]
     fn the_tarball_name_is_the_one_release_yml_packs() {
         let (found, line) = packed("TARBALL", HostOs::Linux);
+        assert!(found, "{line} not in release.yml");
+    }
+
+    /// The tar.gz the release workflow packs is the one cuno downloads on
+    /// macOS.
+    ///
+    /// Mutation: give macOS Linux's name, or change its target triple;
+    /// this test fails.
+    #[test]
+    fn the_macos_tarball_name_is_the_one_release_yml_packs() {
+        let (found, line) = packed("TARBALL", HostOs::Macos);
         assert!(found, "{line} not in release.yml");
     }
 
@@ -255,6 +265,45 @@ mod tests {
             .collect();
         for subject in ["dist/*.tar.gz", "dist/*.tar.gz.sha256", "dist/install.sh"] {
             assert!(subjects.contains(&subject), "{subject} not in {subjects:?}");
+        }
+    }
+
+    /// The macOS build reaches the release as the Linux one does: arm64,
+    /// on a Mac, its tar.gz and `.sha256` uploaded under a name the
+    /// release's download takes (`release-binary*`, merged, attested as
+    /// `dist/*.tar.gz`, which the Linux test holds), and the release waits
+    /// for it.
+    ///
+    /// Mutation: drop `binary-macos` from the release's `needs`, rename its
+    /// upload, drop the `.sha256` from it, build for another target, or run
+    /// it off macOS; this test fails.
+    #[test]
+    fn the_macos_job_is_wired_into_the_release() {
+        let workflow =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
+        let yml = std::fs::read_to_string(&workflow).unwrap();
+        let macos = job(&yml, "binary-macos");
+        let release = job(&yml, "release");
+        let needs = release
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("needs: "))
+            .expect("the release job's needs");
+        assert!(needs.contains(" binary-macos,"), "{needs}");
+        assert!(macos.contains("    runs-on: macos-latest\n"), "{macos}");
+        assert!(
+            macos.contains("cargo build --release --locked -p cuno --target aarch64-apple-darwin"),
+            "{macos}"
+        );
+        let upload = macos
+            .split("actions/upload-artifact@")
+            .nth(1)
+            .expect("binary-macos uploads");
+        assert!(upload.contains("name: release-binary-macos\n"), "{upload}");
+        for file in ["${{ env.TARBALL }}\n", "${{ env.TARBALL }}.sha256\n"] {
+            assert!(
+                upload.contains(&format!("            {file}")),
+                "{file} not uploaded"
+            );
         }
     }
 

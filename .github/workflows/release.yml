@@ -13,7 +13,8 @@
 # 2. `binary` builds the Windows x64 binary and packs the release zip and its
 #    SHA-256, with install.ps1 beside them; `binary-linux` builds the Linux
 #    x64 binary, statically linked with musl, and packs its tar.gz and
-#    SHA-256, with install.sh beside them. `verify` packages and builds
+#    SHA-256, with install.sh beside them; `binary-macos` builds the macOS
+#    arm64 binary and packs its tar.gz and SHA-256. `verify` packages and builds
 #    every crate for a final release. Neither holds a credential, and
 #    nothing is published unless both pass.
 # 3. `release`, in the `crates-io` environment (which asks the owner to
@@ -21,7 +22,7 @@
 #    building them, with release-plz's own release binary checked against
 #    its SHA-256, attests the build provenance of what it attaches, then
 #    tags `v<version>` and creates the GitHub release with the changelog
-#    section as its notes and both archives, their checksums and both
+#    section as its notes and every archive, their checksums and both
 #    installers attached: a candidate as a pre-release, an older line's
 #    final as not the latest. A re-run on the same commit finishes what is
 #    not done: a version already tagged here whose GitHub release is not
@@ -108,7 +109,7 @@ jobs:
 
   # The Linux binary, linked statically with musl so one file runs on any
   # distribution whatever its glibc (docs/en/specs/distribution.md, "The
-  # shell one-liner (Linux)").
+  # shell one-liner (Linux and macOS)").
   binary-linux:
     runs-on: ubuntu-latest
     needs: check-version
@@ -141,6 +142,39 @@ jobs:
             install.sh
           if-no-files-found: error
 
+  # The macOS arm64 binary, not signed or notarized: curl puts no quarantine
+  # on what install.sh and `cuno self update` download, so Gatekeeper does
+  # not stop it (docs/en/specs/distribution.md, "The shell one-liner (Linux
+  # and macOS)"). macOS has no sha256sum; shasum writes the same line.
+  binary-macos:
+    runs-on: macos-latest
+    needs: check-version
+    env:
+      TARBALL: cuno-${{ needs.check-version.outputs.version }}-aarch64-apple-darwin.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+      - run: cargo build --release --locked -p cuno --target aarch64-apple-darwin
+      - name: Pack the tar.gz and its checksum
+        run: |
+          mkdir stage
+          cp target/aarch64-apple-darwin/release/cuno README.md LICENSE-MIT LICENSE-APACHE stage/
+          tar -czf "$TARBALL" -C stage cuno README.md LICENSE-MIT LICENSE-APACHE
+          shasum -a 256 "$TARBALL" > "$TARBALL.sha256"
+          cat "$TARBALL.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binary-macos
+          path: |
+            ${{ env.TARBALL }}
+            ${{ env.TARBALL }}.sha256
+          if-no-files-found: error
+
   # Every crate packaged and built as crates.io would receive it, here, with
   # no credential, so the publishing job never runs dependency build code
   # while it holds one (docs/en/specs/distribution.md, "Release process").
@@ -162,7 +196,7 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
-    needs: [check-version, binary, binary-linux, verify]
+    needs: [check-version, binary, binary-linux, binary-macos, verify]
     # check-version already refuses any other branch; said again where the
     # credentials are, so a change there cannot open publishing to one.
     if: ${{ startsWith(github.ref, 'refs/heads/release-') && github.repository_owner == 'itsakeyfut' }}

@@ -27,7 +27,6 @@ fn copy_into(dir: &Path) -> std::path::PathBuf {
 /// Mutation: let `Method::Other` through to the update, exit 0 for it, or
 /// give either system the other's one-liner; this test fails.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "macOS's installer is #618's")]
 fn a_cuno_placed_by_hand_is_pointed_to_the_installer() {
     let p = Project::new();
     let cargo = p.path().join("cargo");

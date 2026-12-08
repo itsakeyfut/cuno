@@ -33,11 +33,10 @@ pub fn install_command(host: HostOs) -> Option<&'static str> {
         HostOs::Windows => Some(
             "powershell -c \"irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex\"",
         ),
-        HostOs::Linux => Some(
+        HostOs::Linux | HostOs::Macos => Some(
             "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh",
         ),
-        // macOS's comes with its release (#618).
-        HostOs::Macos | HostOs::Other(_) => None,
+        HostOs::Other(_) => None,
     }
 }
 
@@ -77,7 +76,7 @@ pub enum SelfError {
         reason: String,
     },
     /// No release of cuno is published for the system, by the name Rust
-    /// gives it (`macos`).
+    /// gives it (`freebsd`).
     NoRelease {
         /// The system.
         os: &'static str,
@@ -383,19 +382,26 @@ mod tests {
         assert_eq!(other.exit_class(), ExitClass::Setup);
     }
 
-    /// The executable is `cuno.exe` on Windows and `cuno` on Linux and any
-    /// other system; only Windows and Linux have an installer to point to.
+    /// The executable is `cuno.exe` on Windows and `cuno` on Linux, macOS
+    /// and any other system; Linux and macOS share the shell installer, and
+    /// a system cuno is not released for has none to point to.
     ///
-    /// Mutation: give Linux `cuno.exe`, or Windows `cuno`, or point another
-    /// system to either installer; this test fails.
+    /// Mutation: give Linux `cuno.exe`, or Windows `cuno`, leave macOS
+    /// without the shell installer, or point another system to either
+    /// installer; this test fails.
     #[test]
     fn the_executable_is_named_for_the_host() {
         assert_eq!(executable(HostOs::Windows), "cuno.exe");
         assert_eq!(executable(HostOs::Linux), "cuno");
-        assert_eq!(executable(HostOs::Other("macos")), "cuno");
+        assert_eq!(executable(HostOs::Macos), "cuno");
+        assert_eq!(executable(HostOs::Other("freebsd")), "cuno");
+        assert_eq!(
+            install_command(HostOs::Macos),
+            install_command(HostOs::Linux)
+        );
         let other = SelfError::NotInstaller {
             exe: PathBuf::from("/opt/cuno"),
-            host: HostOs::Other("macos"),
+            host: HostOs::Other("freebsd"),
         };
         assert_eq!(other.help(), None);
     }
@@ -439,8 +445,8 @@ mod tests {
                 "cannot download https://x/a.zip: curl: (22) 404",
             ),
             (
-                SelfError::NoRelease { os: "macos" },
-                "cuno publishes no release for macos",
+                SelfError::NoRelease { os: "freebsd" },
+                "cuno publishes no release for freebsd",
             ),
             (
                 SelfError::NotRedirected {

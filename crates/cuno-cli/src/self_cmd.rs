@@ -33,12 +33,15 @@ fn method_of(exe: &Path, env: &Env, host: HostOs) -> Result<Method, Box<dyn Cuno
 /// Refuses `cuno self update` on a host cuno publishes no release for (exit
 /// code 3), in the words a build there is refused with, rather than giving
 /// it another system's executable.
+/// The hosts are the ones a release archive is named for
+/// (`cuno_self::release::archive_name`), so the two cannot disagree.
 fn refuse_unreleased(host: HostOs) -> Result<(), Box<dyn CunoError>> {
-    match host {
-        // macOS's release comes with #618: until then its archive name says
-        // there is none (`cuno_self::release::archive_name`).
-        HostOs::Windows | HostOs::Linux | HostOs::Macos => Ok(()),
-        HostOs::Other(os) => Err(Box::new(ToolchainError::UnsupportedHost { os })),
+    match cuno_self::release::archive_name("0.0.0", host) {
+        Ok(_) => Ok(()),
+        Err(cuno_self::SelfError::NoRelease { os }) => {
+            Err(Box::new(ToolchainError::UnsupportedHost { os }))
+        }
+        Err(other) => Err(Box::new(other)),
     }
 }
 
@@ -918,16 +921,17 @@ mod tests {
 
     /// A host with no release of cuno's is refused an update, in the words
     /// a build there is refused with (exit code 3), before curl is looked
-    /// for; Windows and Linux go on.
+    /// for; Windows, Linux and macOS go on.
     ///
-    /// Mutation: let another host through, or refuse Windows or Linux; this
-    /// test fails.
+    /// Mutation: let another host through, or refuse Windows, Linux or
+    /// macOS; this test fails.
     #[test]
     fn a_host_with_no_release_is_refused_an_update() {
         assert!(refuse_unreleased(HostOs::Windows).is_ok());
         assert!(refuse_unreleased(HostOs::Linux).is_ok());
-        let refused = refuse_unreleased(HostOs::Other("macos")).unwrap_err();
-        assert_eq!(refused.to_string(), "cuno cannot build on macos yet");
+        assert!(refuse_unreleased(HostOs::Macos).is_ok());
+        let refused = refuse_unreleased(HostOs::Other("freebsd")).unwrap_err();
+        assert_eq!(refused.to_string(), "cuno cannot build on freebsd yet");
         assert_eq!(refused.exit_class().code(), 3);
     }
 
