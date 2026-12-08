@@ -1,0 +1,7 @@
+[package]
+name = "glfw-c"
+version = "0.1.0"
+c-std = "c17"
+
+[dependencies]
+glfw = "3.5.1"
