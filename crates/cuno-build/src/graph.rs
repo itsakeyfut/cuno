@@ -86,6 +86,12 @@ pub enum StepKind {
         /// and install directories, so nothing an earlier configuration
         /// left, a header or a DLL, is used as this one's.
         clean: Vec<PathBuf>,
+        /// For each library the step leaves that the install may name
+        /// otherwise, the files standing in for it, in the order GNU `ld`
+        /// searches for `-l<name>`: the first the install wrote is copied
+        /// to the library's name. Only Windows GCC's shared libraries have
+        /// any (`docs/en/specs/dependencies.md`, "Building").
+        stand_ins: Vec<(PathBuf, Vec<PathBuf>)>,
     },
 }
 
