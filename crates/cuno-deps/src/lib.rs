@@ -2003,6 +2003,12 @@ kind = \"header-only\"
             lib.public_headers = vec![headers];
         }
         manifest.package.license = recipe.license.clone();
+        // The system libraries its `[platform.<OS>]` names for this OS,
+        // which the linker finds where it always looks
+        // (`dependencies.md`, "The index and recipes").
+        if !recipe.links.is_empty() {
+            manifest.build.links = Some(recipe.links.clone());
+        }
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
         resolved.from_index = true;
