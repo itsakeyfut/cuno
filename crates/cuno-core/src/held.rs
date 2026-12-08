@@ -125,8 +125,9 @@ pub fn hold_home_dir(
 }
 
 /// A place in the cuno home that cannot be written, or whose lock the file
-/// system cannot take: one error, as `dependencies.md` ("Fetching and the
-/// cache") writes it, for the cache and the recipe builds alike.
+/// system cannot take: one error, for the cache and the recipe builds
+/// alike, worded as the spec writes it (`docs/en/specs/dependencies.md`,
+/// "Fetching and the cache").
 #[derive(Debug)]
 pub struct HomeUnwritable {
     /// The place.
