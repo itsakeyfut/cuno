@@ -535,11 +535,14 @@ One file per library (`<first two characters of the name>/<name>.toml`). How to 
   tag = "{version}"                         # the form of a release tag ("v{version}", "release-{version}" and so on)
   url = "https://github.com/glfw/glfw/releases/download/{tag}/glfw-{tag}.zip"
   checked = "3.5.1"                         # the version the bundling conditions (below) were checked with
+  checked-sha256 = "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0"
   ```
 
   - The tags are listed with `git ls-remote --tags <git>`. Only tags whose `{version}` part of `tag` reads as a version are used, and one with only two parts, such as `3.4`, is read as `3.4.0`. A pre-release version (`3.5.0-rc1` and so on) is not chosen unless named with `@` or a requirement.
   - `{tag}` in `url` is filled with the chosen version's tag, exactly as upstream wrote it (choosing `3.4.0` gives the tag `3.4`). `{version}` is filled with the version.
   - Reason: a new upstream release can be used without changing the index. Git tags can be listed for repositories outside GitHub too, with no rate limit.
+  - A recipe that writes `checked` writes that version's archive's SHA-256 in `checked-sha256` (only one of the two is an error when the recipe is read, exit code 3). When that version is fetched, it is checked against this value even with nothing recorded in `Cuno.lock` (if it differs, it is the same error as for a `[[version]]` version).
+    - Reason: other versions record what the first fetch gives as it is, so an upstream archive that has been replaced goes unnoticed. At least the checked version finds a replacement even on its first fetch.
 - **Versions listed** (`[[version]]`): the upstream archive's URL and SHA-256 for each version. Used for libraries that do not tag releases (stb and so on). Where a version needs different settings, that version overrides them.
 
 A recipe writes either `[source]` or `[[version]]`, not both (both is an error when the recipe is read, exit code 3).
@@ -572,7 +575,7 @@ A recipe may write its library's license as an SPDX expression in `license` ("Li
 
 A recipe bundled with cuno meets the following. Which libraries are added, and when, is in [roadmap.md](../roadmap.md#recipe-candidates).
 
-- On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`. A `[source]` recipe writes the version checked in `checked`. Newer versions can be used too, but they are not checked, and no warning is given.
+- On each OS cuno supports, with every compiler cuno handles on that OS (on Windows: MSVC, Clang, clang-cl, GCC), `cuno add <name>` → `cuno run` succeeds. The pull request that adds a recipe checks this by hand for each combination of OS and compiler, and puts one usage example in `examples/`. A `[source]` recipe writes the version checked in `checked`, and its archive's SHA-256 in `checked-sha256`. Newer versions can be used too, but they are not checked, and no warning is given.
   - Reason: every compiler is treated the same ([design principle 5](../concept.md#5-treat-all-major-compilers-equally)). A build from the real sources takes time and depends on the network, so it is not run in CI. When a recipe breaks later, or a version that was not checked fails to build, it shows up as a readable error on the user's machine.
 - Libraries under permissive licenses (MIT, BSD, Zlib, Apache-2.0, BSL-1.0 and so on) come first. An LGPL or GPL library is bundled, with the warnings of "Linking" above, only when the reason for adding it is written in an issue.
 
