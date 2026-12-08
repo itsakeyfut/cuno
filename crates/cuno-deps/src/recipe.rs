@@ -100,6 +100,8 @@ struct RawRecipe {
     #[serde(default)]
     features: BTreeMap<String, BTreeMap<String, String>>,
     system: Option<RawSystem>,
+    #[serde(default)]
+    platform: BTreeMap<String, RawPlatform>,
     license: Option<String>,
     #[serde(default)]
     version: Vec<RawVersion>,
@@ -170,7 +172,8 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 2] = [
+const BUNDLED: [(&str, &str); 3] = [
+    ("glfw", include_str!("../index/gl/glfw.toml")),
     ("sdl3", include_str!("../index/sd/sdl3.toml")),
     ("vulkan", include_str!("../index/vu/vulkan.toml")),
 ];
@@ -221,6 +224,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             ("options", !raw.options.is_empty()),
             ("features", !raw.features.is_empty()),
             ("[system]", raw.system.is_some()),
+            ("[platform]", !raw.platform.is_empty()),
         ];
         if let Some((field, _)) = written.iter().find(|(_, w)| *w) {
             return Err(format!(
@@ -247,6 +251,16 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         }
         if raw.links.is_empty() {
             return Err("names no library in `links`".to_owned());
+        }
+        for (os, table) in &raw.platform {
+            if !["windows", "linux", "macos"].contains(&os.as_str()) {
+                return Err(format!(
+                    "has [platform.{os}], which is not a system cuno builds on (windows, linux, macos)"
+                ));
+            }
+            if table.links.is_empty() {
+                return Err(format!("names no library in [platform.{os}] `links`"));
+            }
         }
         if raw.include.is_some() {
             return Err("has include, which only a header-only recipe has".to_owned());
@@ -308,13 +322,32 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         name: raw.name,
         kind,
         include: raw.include,
-        links: raw.links,
+        links: platform_links(&raw.platform, host).unwrap_or(raw.links),
         options: raw.options,
         license: raw.license,
         system,
         features: raw.features,
         versions,
     })
+}
+
+/// A recipe's `[platform.<OS>]`: what it links on that system, in place
+/// of `links` (`docs/en/specs/dependencies.md`, "The index and recipes").
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlatform {
+    links: Vec<String>,
+}
+
+/// The libraries `platform` names for `host`, if it names any.
+fn platform_links(platform: &BTreeMap<String, RawPlatform>, host: HostOs) -> Option<Vec<String>> {
+    let os = match host {
+        HostOs::Windows => "windows",
+        HostOs::Linux => "linux",
+        HostOs::Macos => "macos",
+        HostOs::Other(_) => return None,
+    };
+    platform.get(os).map(|table| table.links.clone())
 }
 
 /// Whether `dir` is a directory inside an archive: relative, never leaving
@@ -559,6 +592,20 @@ mod tests {
         }
     }
 
+    /// The bundled GLFW links its DLL's import library `glfw3dll` on
+    /// Windows and `glfw` on Linux and macOS, as GLFW's CMake names them
+    /// (`index/gl/glfw.toml`).
+    ///
+    /// Mutation: drop its `[platform.windows]`, or name another library;
+    /// this test fails.
+    #[test]
+    fn the_bundled_glfw_links_each_system_s_name() {
+        let on = |host| read(None, "glfw", host).unwrap().unwrap().links;
+        assert_eq!(on(HostOs::Windows), ["glfw3dll"]);
+        assert_eq!(on(HostOs::Linux), ["glfw"]);
+        assert_eq!(on(HostOs::Macos), ["glfw"]);
+    }
+
     /// A recipe lives at the first two characters of its name, then the
     /// name (`dependencies.md`, "The index and recipes").
     ///
@@ -708,6 +755,45 @@ mod tests {
         ] {
             let why = parse(&text).unwrap_err();
             assert!(why.contains(says), "{text:?}: {why}");
+        }
+    }
+
+    /// A recipe's `[platform.<OS>]` links in place of `links` on that
+    /// system and nowhere else; a system cuno does not build on, an empty
+    /// one, or one on a header-only recipe is refused
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    ///
+    /// Mutation: ignore the table, take it on every system, accept another
+    /// system's name or an empty `links`, or accept it on a header-only
+    /// recipe; this test fails.
+    #[test]
+    fn a_platform_table_names_what_links_on_its_system() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let text = format!(
+            "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n{V}\n[platform.windows]\nlinks = [\"g3dll\"]\n"
+        );
+        let on = |host| super::parse(&text, host).unwrap().links;
+        assert_eq!(on(HostOs::Windows), ["g3dll"]);
+        assert_eq!(on(HostOs::Linux), ["g"]);
+        assert_eq!(on(HostOs::Macos), ["g"]);
+        for (bad, says) in [
+            (
+                text.replace("platform.windows", "platform.freebsd"),
+                "[platform.freebsd]",
+            ),
+            (
+                text.replace("links = [\"g3dll\"]", "links = []"),
+                "names no library in [platform.windows]",
+            ),
+            (
+                format!(
+                    "name = \"g\"\nkind = \"header-only\"\ninclude = \".\"\n{V}\n[platform.windows]\nlinks = [\"g\"]\n"
+                ),
+                "is header-only and has [platform]",
+            ),
+        ] {
+            let why = super::parse(&bad, HostOs::Windows).unwrap_err();
+            assert!(why.contains(says), "{bad:?}: {why}");
         }
     }
 
