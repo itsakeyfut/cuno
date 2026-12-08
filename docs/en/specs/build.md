@@ -302,6 +302,11 @@ With Clang's LTO on macOS, `<n>` is passed as `-Wl,-mllvm,-O<n>`.
 
 - Reason: the macOS driver passes `-O<n>` as is to Apple's `ld`, but `ld` does not pass it on to LTO (libLTO), and the link-time optimization level is `2`. `ld` passes the arguments of `-mllvm` to libLTO.
 
+With Clang on macOS, when `debug-info = true` and `lto = true`, the link is given `-Xlinker -object_path_lto -Xlinker <intermediate directory>/<output file name>.lto.o` (for a `dev` build of package `hello`'s executable, `target/debug/obj/hello/hello.lto.o`. As with other arguments that carry a path, `-Wl,` is not used: `-Wl,` splits at commas, so a path containing a comma would be broken apart). The object LTO produces is kept in `target/`, and the executable's debug info points to it.
+
+- Reason: without it, Apple's `ld` writes the LTO object to a temporary file (`/tmp/lto.o`) and deletes it after the link. The debug info then points to a file that is gone, and `lldb` cannot stop at source lines (checked with Apple Clang 21 and LLVM's Clang 23). The driver adds this itself only when its inputs include sources, but cuno's link inputs are objects only.
+- No `.dSYM` is made with `dsymutil`. As without LTO (where the debug info points to the `.o` files in `target/`), the debug info stays in `target/`. Likewise, removing `target/` removes the debug info too.
+
 With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimization level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).
 
 ### Rationale

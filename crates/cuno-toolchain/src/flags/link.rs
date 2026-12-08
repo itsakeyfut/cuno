@@ -30,6 +30,10 @@ pub struct LinkInput<'a> {
     /// Whether any of its objects is C++, which GCC links with `g++` and
     /// its C++ runtime.
     pub cxx: bool,
+    /// Where a macOS link with LTO and debug information keeps its LTO
+    /// object, which the debug information points at; other links ignore
+    /// it (`docs/en/specs/build.md`, "Linking").
+    pub lto_object: &'a Path,
 }
 
 /// What a link makes (`docs/en/specs/build.md`, "Linking" and "Building a
@@ -230,7 +234,17 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 // "Linking").
                 match format {
                     BinaryFormat::Elf => args.push(format!("-O{lto_level}").into()),
-                    BinaryFormat::MachO => args.push(format!("-Wl,-mllvm,-O{lto_level}").into()),
+                    BinaryFormat::MachO => {
+                        args.push(format!("-Wl,-mllvm,-O{lto_level}").into());
+                        // Apple's `ld` otherwise writes the LTO object to a
+                        // temporary file it removes, which the debug
+                        // information then points at (build.md, "Linking").
+                        // A path, so through `-Xlinker`.
+                        if profile.debug_info {
+                            push(&mut args, &["-Xlinker", "-object_path_lto", "-Xlinker"]);
+                            args.push(input.lto_object.into());
+                        }
+                    }
                     BinaryFormat::Coff => {}
                 }
             }
@@ -588,6 +602,7 @@ mod tests {
             profile,
             output,
             cxx,
+            lto_object: Path::new("obj/app.lto.o"),
         };
         link_args(
             &input,
@@ -1182,6 +1197,7 @@ mod tests {
                 profile: &full_profile,
                 output,
                 cxx: true,
+                lto_object: Path::new("obj/app.lto.o"),
             };
             link_args(
                 &input,
@@ -1229,6 +1245,76 @@ mod tests {
             line(CompilerKind::Gcc, shared),
             with(&[&["-shared"][..], &gcc].concat(), &so)
         );
+    }
+
+    /// A Mach-O link with LTO and debug information keeps its LTO object at
+    /// the path it is given, which the debug information points at; without
+    /// either setting, or for ELF or COFF, nothing is said
+    /// (`docs/en/specs/build.md`, "Linking").
+    ///
+    /// The path goes through `-Xlinker`, whole, as every path does: `-Wl,`
+    /// would split one holding a comma.
+    ///
+    /// Mutation: drop `-object_path_lto`, pass it without `debug-info`,
+    /// pass it for ELF, or pass it with `-Wl,`; this test fails.
+    #[test]
+    fn a_macos_lto_link_keeps_its_object_for_the_debug_information() {
+        // A comma, which `-Wl,` would split the path at.
+        let lto_object = Path::new("/Users/a,b/obj/app/app.lto.o");
+        let kept = [
+            "-Xlinker",
+            "-object_path_lto",
+            "-Xlinker",
+            "/Users/a,b/obj/app/app.lto.o",
+        ];
+        let told = |host, kind, debug_info, lto| -> bool {
+            let profile = ProfileSettings {
+                debug_info,
+                lto,
+                ..profile()
+            };
+            let input = LinkInput {
+                kind,
+                target: Target::native(host).unwrap(),
+                version: Version {
+                    major: 18,
+                    minor: 0,
+                    patch: 0,
+                },
+                build: &build(),
+                profile: &profile,
+                output: Linked::Executable {
+                    subsystem: Subsystem::Console,
+                    of_shared: false,
+                    libraries_at: "",
+                },
+                cxx: false,
+                lto_object,
+            };
+            let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect();
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.starts_with("-Wl,") && a.contains("object_path_lto")),
+                "{args:?}"
+            );
+            args.windows(kept.len()).any(|w| w == kept)
+        };
+        use crate::HostOs::{Linux, Macos, Windows};
+        for kind in [CompilerKind::AppleClang, CompilerKind::Clang] {
+            assert!(told(Macos, kind, true, true), "{kind:?}");
+            assert!(
+                !told(Macos, kind, false, true),
+                "{kind:?} without debug-info"
+            );
+            assert!(!told(Macos, kind, true, false), "{kind:?} without lto");
+        }
+        for host in [Linux, Windows] {
+            assert!(!told(host, CompilerKind::Clang, true, true), "{host:?}");
+        }
     }
 
     /// The whole macOS link line of Apple Clang and Clang, for an
@@ -1281,6 +1367,7 @@ mod tests {
                     profile: &full_profile,
                     output,
                     cxx: true,
+                    lto_object: Path::new("obj/app.lto.o"),
                 };
                 link_args(&input, &[PathBuf::from("a.o")], Path::new(out))
                     .into_iter()
@@ -1295,7 +1382,15 @@ mod tests {
                     .map(|a| a.to_string())
                     .collect()
             };
-            let driver = ["-g", "-flto", "-Wl,-mllvm,-O3"];
+            let driver = [
+                "-g",
+                "-flto",
+                "-Wl,-mllvm,-O3",
+                "-Xlinker",
+                "-object_path_lto",
+                "-Xlinker",
+                "obj/app.lto.o",
+            ];
             assert_eq!(
                 line(exe(""), "app"),
                 with(&driver, "app", &["-Wl,-rpath,@executable_path"]),

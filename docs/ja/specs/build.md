@@ -302,6 +302,11 @@ macOS の Clang の LTO では、`<n>` を `-Wl,-mllvm,-O<n>` として渡す。
 
 - 理由: macOS のドライバは `-O<n>` をそのまま Apple の `ld` に渡すが、`ld` はそれを LTO（libLTO）に伝えず、リンク時の最適化は `2` になる。`-mllvm` の引数は `ld` が libLTO に渡す。
 
+macOS の Clang で `debug-info = true` かつ `lto = true` なら、リンクに `-Xlinker -object_path_lto -Xlinker <中間ファイルのディレクトリ>/<出力のファイル名>.lto.o` を渡す（パッケージ `hello` の実行ファイルの `dev` のビルドなら `target/debug/obj/hello/hello.lto.o`。パスを含むほかの引数と同じく `-Wl,` は使わない。`-Wl,` はカンマで区切るので、カンマを含むパスが分かれる）。LTO が作るオブジェクトを `target/` に残し、実行ファイルのデバッグ情報はそれを指す。
+
+- 理由: 渡さないと、Apple の `ld` は LTO のオブジェクトを一時ファイル（`/tmp/lto.o`）に書き、リンクの後に消す。デバッグ情報は消えたファイルを指し、`lldb` はソースの行で止まれない（Apple Clang 21 と LLVM の Clang 23 で確認）。ドライバは、入力にソースがあるときだけ自分でこれを付けるが、cuno のリンクの入力はオブジェクトだけ。
+- `dsymutil` で `.dSYM` は作らない。LTO なしのとき（デバッグ情報は `target/` の `.o` を指す）と同じく、デバッグ情報は `target/` に置く。`target/` を消すとデバッグ情報も消えるのも同じ。
+
 Linux の Clang の LTO では、`<n>` を `-O<n>` としてリンクのドライバに渡す。ドライバはそれを LTO のプラグインに渡し（`-plugin-opt=O<n>`）、リンク時の最適化の段階にする。指定しないと `2` で最適化する。lld ではなくシステムの `ld` と、Clang の LTO のプラグイン（`LLVMgold.so`）でリンクする（Ubuntu 24.04 の Clang 18 で確認）。
 
 ### 理由
