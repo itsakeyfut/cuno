@@ -91,9 +91,15 @@ jobs:
       - run: cargo doc --locked --workspace --no-deps --document-private-items
 
   # What decides a release (.github/workflows/release.yml), tested here so
-  # it is proven before a release depends on it.
+  # it is proven before a release depends on it; on a Mac too, where
+  # install.sh takes the macOS archive and checks it with shasum.
   release-scripts:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    name: release-scripts (${{ matrix.os }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash .github/scripts/test-release-scripts.sh

@@ -169,14 +169,17 @@ latest_version() {
 # Downloads the release's tar.gz and checksum into $tmp, checks them, and
 # unpacks cuno to $tmp/unpacked/cuno.
 fetch_cuno() {
-    # The one archive released for a shell so far is x86_64 Linux's; on
-    # anything else installing it would place a cuno that cannot run.
-    # macOS's comes with its release.
+    # The archives released for a shell are x86_64 Linux's and arm64
+    # macOS's; on anything else installing one would place a cuno that
+    # cannot run.
     system="$(uname -s)"
     machine="$(uname -m)"
-    [ "$system" = Linux ] && [ "$machine" = x86_64 ] ||
-        err "cuno is released for x86_64 Linux here, not $system $machine"
-    tarball="cuno-$version-x86_64-unknown-linux-musl.tar.gz"
+    case "$system $machine" in
+        "Linux x86_64") target=x86_64-unknown-linux-musl ;;
+        "Darwin arm64") target=aarch64-apple-darwin ;;
+        *) err "cuno is released for x86_64 Linux and arm64 macOS, not $system $machine" ;;
+    esac
+    tarball="cuno-$version-$target.tar.gz"
     base="$releases/download/v$version"
     fetch "$base/$tarball" -fsSL -o "$tmp/$tarball"
     fetch "$base/$tarball.sha256" -fsSL -o "$tmp/$tarball.sha256"

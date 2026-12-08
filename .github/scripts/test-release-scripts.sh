@@ -454,29 +454,46 @@ rm -rf "$empty"
 install_sh_path="$here/../../install.sh"
 inst_rel="$(mktemp -d)"
 inst_stage="$(mktemp -d)"
+# The archive install.sh takes here, and the other released one, which a
+# uname saying so first on PATH makes it take. macOS has shasum and may have
+# no sha256sum.
+case "$(uname -s) $(uname -m)" in
+    "Darwin arm64")
+        inst_target=aarch64-apple-darwin inst_other=x86_64-unknown-linux-musl
+        inst_other_uname='Linux x86_64' ;;
+    *)
+        inst_target=x86_64-unknown-linux-musl inst_other=aarch64-apple-darwin
+        inst_other_uname='Darwin arm64' ;;
+esac
+inst_sha() {
+    if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
 touch "$inst_stage/README.md" "$inst_stage/LICENSE-MIT" "$inst_stage/LICENSE-APACHE"
-# A release of the version given, its cuno a `file` or a `link`.
+# A release of the version given, its cuno a `file` or a `link`, for this
+# machine or, given a third argument, for that target, whose cuno says so.
 inst_release() {
-    local v="$1" kind="$2" tb="cuno-$1-x86_64-unknown-linux-musl.tar.gz"
+    local v="$1" kind="$2" target="${3:-$inst_target}" tb
+    tb="cuno-$1-$target.tar.gz"
     rm -f "$inst_stage/cuno"
     if [ "$kind" = link ]; then
         ln -s /bin/sh "$inst_stage/cuno"
     else
-        printf '#!/bin/sh\necho "fake cuno %s"\n' "$v" > "$inst_stage/cuno"
+        printf '#!/bin/sh\necho "fake cuno %s%s"\n' "$v" "${3:+ for $3}" > "$inst_stage/cuno"
         chmod 755 "$inst_stage/cuno"
     fi
     mkdir -p "$inst_rel/download/v$v"
     tar -czf "$inst_rel/download/v$v/$tb" -C "$inst_stage" cuno README.md LICENSE-MIT LICENSE-APACHE
-    (cd "$inst_rel/download/v$v" && sha256sum "$tb" > "$tb.sha256")
+    (cd "$inst_rel/download/v$v" && inst_sha "$tb" > "$tb.sha256")
 }
 for v in 1.2.3 1.2.3-rc.1 1.2.4 1.2.5; do
     inst_release "$v" file
 done
+inst_release 1.2.3 file "$inst_other"
 inst_release 1.2.7 link
-printf '%s  cuno-1.2.4-x86_64-unknown-linux-musl.tar.gz\n' "$(printf 'other' | sha256sum | cut -d' ' -f1)" \
-    > "$inst_rel/download/v1.2.4/cuno-1.2.4-x86_64-unknown-linux-musl.tar.gz.sha256"
-inst_tb5="$inst_rel/download/v1.2.5/cuno-1.2.5-x86_64-unknown-linux-musl.tar.gz"
-printf '%s  cuno-1.2.5-x86_64-unknown-linux-musl.tar.gz\n' "$(sha256sum "$inst_tb5" | cut -d' ' -f1 | tr a-f A-F)" \
+printf '%s  cuno-1.2.4-%s.tar.gz\n' "$(printf 'other' | inst_sha | cut -d' ' -f1)" "$inst_target" \
+    > "$inst_rel/download/v1.2.4/cuno-1.2.4-$inst_target.tar.gz.sha256"
+inst_tb5="$inst_rel/download/v1.2.5/cuno-1.2.5-$inst_target.tar.gz"
+printf '%s  cuno-1.2.5-%s.tar.gz\n' "$(inst_sha "$inst_tb5" | cut -d' ' -f1 | tr a-f A-F)" "$inst_target" \
     > "$inst_tb5.sha256"
 rm -rf "$inst_stage"
 # A stand-in for curl, put first on PATH, for https:// releases at
@@ -554,6 +571,8 @@ inst_tools() {
         case " $* " in
             *" $t "*) continue ;;
         esac
+        # macOS may have no sha256sum: the tools there are the rest.
+        command -v "$t" > /dev/null || continue
         ln -s "$(command -v "$t")" "$d/tools/$t"
     done
 }
@@ -603,7 +622,7 @@ expect "a tar.gz that does not match its checksum fails" "exit 1" \
     "$(inst_run "$d" --version 1.2.4 --releases "file://$inst_rel")"
 expect "a checksum mismatch leaves the installed cuno as it was" "fake cuno 1.2.3" "$("$d/cuno/bin/cuno" 2>&1)"
 expect "a checksum mismatch is named" \
-    "error: cuno-1.2.4-x86_64-unknown-linux-musl.tar.gz does not match its checksum" "$(cat "$d/err")"
+    "error: cuno-1.2.4-$inst_target.tar.gz does not match its checksum" "$(cat "$d/err")"
 rm -rf "$d"
 d="$(inst_case)"
 expect "a checksum mismatch in a fresh home fails" "exit 1" "$(inst_run "$d" --version 1.2.4 --releases "file://$inst_rel")"
@@ -620,7 +639,7 @@ rm -rf "$d"
 d="$(inst_case)"
 expect "a tar.gz whose cuno is a symbolic link fails" "exit 1" "$(inst_run "$d" --version 1.2.7 --releases "file://$inst_rel")"
 expect "a symbolic link cuno is named" \
-    "error: cuno in cuno-1.2.7-x86_64-unknown-linux-musl.tar.gz is not a regular file" "$(cat "$d/err")"
+    "error: cuno in cuno-1.2.7-$inst_target.tar.gz is not a regular file" "$(cat "$d/err")"
 expect "a symbolic link cuno places nothing" "untouched" "$(inst_untouched "$d")"
 rm -rf "$d"
 # Guards accepting any URL scheme: with that mutation curl is asked for an
@@ -648,17 +667,30 @@ expect "a HOME holding \" is refused" "exit 1" \
     "$(env -u CUNO_HOME HOME="$d/h\"o" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")"
 expect "a HOME holding \" is named" "error: the cuno home cannot hold \", \$, \`, \\ or a newline: $d/h\"o/.cuno" "$(cat "$d/err")"
 rm -rf "$d"
-# The archive is x86_64 Linux's: on a Mac (a uname that says so first on
-# PATH) the installer stops before fetching, and places nothing. Guards
-# the system check: without it, the Linux cuno is installed there.
+# The archive follows the machine, as a uname first on PATH reports it.
+# The other released system's is taken there. Guards the system check:
+# with one archive for every machine, that cuno is this machine's.
+inst_uname() {
+    mkdir "$1/fake"
+    printf '#!/bin/sh\ncase "$1" in -s) echo %s ;; -m) echo %s ;; esac\n' "$2" "$3" > "$1/fake/uname"
+    chmod +x "$1/fake/uname"
+}
 d="$(inst_case)"
-mkdir "$d/fake"
-printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n' > "$d/fake/uname"
-chmod +x "$d/fake/uname"
-expect "a Mac is refused" "exit 1|error: cuno is released for x86_64 Linux here, not Darwin arm64" \
-    "$(PATH="$d/fake:$PATH" HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?|$(cat "$d/err")")"
-expect "a Mac places nothing" "untouched" "$(inst_untouched "$d")"
+inst_uname "$d" $inst_other_uname
+expect "the other system's archive is taken there" "exit 0|fake cuno 1.2.3 for $inst_other" \
+    "$(PATH="$d/fake:$PATH" HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?")|$("$d/cuno/bin/cuno" 2>&1)"
 rm -rf "$d"
+# An Intel Mac, and an arm64 Linux, have no archive: the installer stops
+# before fetching, and places nothing. Guards the machine check: without
+# it, a cuno that cannot run there is installed.
+for machine in "Darwin x86_64" "Linux aarch64"; do
+    d="$(inst_case)"
+    inst_uname "$d" $machine
+    expect "$machine is refused" "exit 1|error: cuno is released for x86_64 Linux and arm64 macOS, not $machine" \
+        "$(PATH="$d/fake:$PATH" HOME="$d/home" CUNO_HOME="$d/cuno" TMPDIR="$d/tmp" sh "$install_sh_path" --version 1.2.3 --releases "file://$inst_rel" > "$d/out" 2> "$d/err"; echo "exit $?|$(cat "$d/err")")"
+    expect "$machine places nothing" "untouched" "$(inst_untouched "$d")"
+    rm -rf "$d"
+done
 # Guards the HOME check: without it, a CUNO_HOME with no HOME reaches the
 # profiles, where `set -u` stops the shell with its own message.
 d="$(inst_case)"
@@ -756,7 +788,7 @@ rm -rf "$d"
 # from first, https or the redirect's https dropped, TLS 1.2 dropped, a
 # limit dropped or changed, or a URL built otherwise, the log differs.
 inst_curl='-q --proto =https,file --proto-redir =https --tlsv1.2 --connect-timeout 30 --speed-limit 1 --speed-time 30'
-inst_tb='cuno-1.2.3-x86_64-unknown-linux-musl.tar.gz'
+inst_tb="cuno-1.2.3-$inst_target.tar.gz"
 d="$(inst_case)"
 expect "with no --version, the latest release is installed" "exit 0" \
     "$(STUB_LOCATION=https://example.test/r/tag/v1.2.3 inst_stub_run "$d" --releases https://example.test/r)"
@@ -830,7 +862,8 @@ done
 # the install fails; with the fallback gone, no tool is found.
 d="$(inst_case)"
 inst_tools "$d" sha256sum
-inst_sha256sum="$(command -v sha256sum)"
+# The stub hands the file to sha256sum, or on a Mac without it to shasum.
+inst_sha256sum="$(command -v sha256sum || echo "$(command -v shasum) -a 256")"
 printf '#!/bin/sh\necho "$*" >> "%s/shasum.log"\n[ $# = 3 ] && [ "$1" = -a ] && [ "$2" = 256 ] || exit 2\nexec %s "$3"\n' \
     "$d" "$inst_sha256sum" > "$d/tools/shasum"
 chmod 755 "$d/tools/shasum"
