@@ -175,11 +175,12 @@ pub fn resolve(toolset: &MsvcToolset, sdk: &WindowsSdk) -> MsvcEnvironment {
 }
 
 impl MsvcEnvironment {
-    /// `base` with `INCLUDE`, `LIB` and `LIBPATH` replaced and `PATH`
-    /// prefixed, for running a compiler or linker. `base` is already the
-    /// environment a compiler is given ([`cuno_core::child::Child::Compiler`]),
-    /// without the Developer Command Prompt's variables.
+    /// `base` as a compiler is given it ([`cuno_core::child::Child::Compiler`]:
+    /// without the Developer Command Prompt's variables, which would make
+    /// clang take another toolset), with `INCLUDE`, `LIB` and `LIBPATH`
+    /// replaced and `PATH` prefixed, for running a compiler or linker.
     pub fn apply(&self, base: &Env) -> Env {
+        let base = &cuno_core::child::child_env(base, cuno_core::child::Child::Compiler).env;
         let path = self
             .path
             .iter()
@@ -385,8 +386,7 @@ mod tests {
             ),
             NameCase::Insensitive,
         );
-        let env = resolved
-            .apply(&cuno_core::child::child_env(&base, cuno_core::child::Child::Compiler).env);
+        let env = resolved.apply(&base);
         for name in PROMPT {
             assert_eq!(env.get(name), None, "{name}");
         }
