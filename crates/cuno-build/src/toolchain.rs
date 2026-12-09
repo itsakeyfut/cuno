@@ -9,6 +9,7 @@
 //! architecture.md`, "Dependencies between crates"). See
 //! `docs/en/specs/toolchain.md`.
 
+use std::ffi::OsString;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -810,6 +811,38 @@ fn unsupported_standards(
         .into_iter()
         .filter_map(|standard| check_standard(selected.kind, selected.version, standard).err())
         .collect()
+}
+
+/// The compiler a build runs, once the toolchain is ready.
+pub struct Toolchain<'a> {
+    /// The compiler: which, its driver, its version and the MSVC toolset
+    /// it builds with.
+    pub selected: &'a Selected,
+    /// The environment it runs in.
+    pub env: &'a Env,
+    /// The include directories its environment gives
+    /// (`cuno_toolchain::prepare::Prepared::include_dirs`), for
+    /// compile_commands.json and the build records.
+    pub include: Vec<PathBuf>,
+    /// What besides a step's arguments identifies its command: the
+    /// compiler's version and the environment cuno builds for it.
+    pub identity: Vec<OsString>,
+}
+
+impl<'a> Toolchain<'a> {
+    /// The compiler `selected` names, in the environment `prepared` gives
+    /// it: its include directories and identity are taken from that same
+    /// environment, so a caller cannot pair one environment with another's
+    /// include path.
+    pub fn new(selected: &'a Selected, prepared: &'a Prepared) -> Toolchain<'a> {
+        let version = selected.version.to_string();
+        Toolchain {
+            selected,
+            env: &prepared.env,
+            include: prepared.include_dirs(),
+            identity: prepared.identity(&version),
+        }
+    }
 }
 
 #[cfg(test)]

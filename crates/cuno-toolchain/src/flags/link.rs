@@ -218,7 +218,7 @@ fn gcc_runtime_args(target: Target, cxx: bool, version: Version) -> Vec<&'static
 /// the C++ standard library are linked into it, so it runs where the
 /// runtime it was built with is not installed; glibc stays shared
 /// (`docs/en/specs/build.md`, "Linking").
-fn linux_runtime_args(runtime: Runtime, cxx: bool) -> Vec<&'static str> {
+pub(super) fn linux_runtime_args(runtime: Runtime, cxx: bool) -> Vec<&'static str> {
     match (runtime, cxx) {
         (Runtime::Dynamic, _) => vec![],
         (Runtime::Static, false) => vec!["-static-libgcc"],

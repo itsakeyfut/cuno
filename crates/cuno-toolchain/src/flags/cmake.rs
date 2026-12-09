@@ -33,7 +33,7 @@ pub struct CMakeCompiler {
     /// shared (`docs/en/specs/build.md`, "Settings and flags", "Linking").
     /// Driver switches, which CMake puts before the objects, so none names
     /// a library.
-    pub link_flags: &'static str,
+    pub link_flags: String,
     /// `CMAKE_POSITION_INDEPENDENT_CODE=ON`: on Linux a static library is
     /// built position-independent, as cuno builds its own, so a shared
     /// library can link it (`docs/en/specs/build.md`, "Settings and
@@ -62,22 +62,17 @@ pub fn cmake_compiler(
         }),
         BinaryFormat::Elf | BinaryFormat::MachO => None,
     };
-    let elf_link_flags = match runtime {
-        Runtime::Dynamic => "",
-        Runtime::Static => "-static-libgcc -static-libstdc++",
-    };
+    // What cuno's own Linux link takes for `runtime`, C++ included, so a
+    // recipe's library is linked as the program using it is.
+    let elf_link_flags = super::link::linux_runtime_args(runtime, true).join(" ");
     let (gcc_link_flags, clang_link_flags) = match format {
-        BinaryFormat::Coff => ("-static", ""),
-        BinaryFormat::Elf => (elf_link_flags, elf_link_flags),
+        // A MinGW DLL statically links GCC's runtime whatever `runtime` is,
+        // as cuno's own link does (`gcc_runtime_args`), here with `-static`.
+        BinaryFormat::Coff => ("-static".to_owned(), String::new()),
+        BinaryFormat::Elf => (elf_link_flags.clone(), elf_link_flags),
         // `runtime = "static"` is refused on macOS before any recipe is
         // built.
-        BinaryFormat::MachO => ("", ""),
-    };
-    // The C++ driver cuno's own C++ link uses: on Linux `clang-18` gives
-    // `clang++-18`, so the library is built by the version cuno chose.
-    let clang_cxx = match format {
-        BinaryFormat::Coff => sibling(program, "clang++"),
-        BinaryFormat::Elf | BinaryFormat::MachO => kind.link_driver(target, program, true),
+        BinaryFormat::MachO => (String::new(), String::new()),
     };
     let position_independent = match format {
         BinaryFormat::Coff => false,
@@ -88,16 +83,17 @@ pub fn cmake_compiler(
         BinaryFormat::Coff | BinaryFormat::Elf => None,
     };
     let (cxx, target, link_flags) = match kind {
-        CompilerKind::Msvc => (program.to_owned(), None, ""),
-        CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), ""),
-        CompilerKind::Clang | CompilerKind::AppleClang => {
-            (clang_cxx, triple(target, kind), clang_link_flags)
-        }
-        CompilerKind::Gcc => (
-            kind.link_driver(target, program, true),
-            None,
-            gcc_link_flags,
+        // The C++ driver cuno's own C++ link takes where it needs one, on
+        // Windows too: `clang.exe` gives `clang++.exe`, `clang-18`
+        // `clang++-18`, so the library is built by the version cuno chose.
+        CompilerKind::Msvc => (program.to_owned(), None, String::new()),
+        CompilerKind::ClangCl => (program.to_owned(), triple(target, kind), String::new()),
+        CompilerKind::Clang | CompilerKind::AppleClang => (
+            kind.cxx_driver(program),
+            triple(target, kind),
+            clang_link_flags,
         ),
+        CompilerKind::Gcc => (kind.cxx_driver(program), None, gcc_link_flags),
     };
     CMakeCompiler {
         c: program.to_owned(),
@@ -108,16 +104,6 @@ pub fn cmake_compiler(
         position_independent,
         osx_architectures,
     }
-}
-
-/// `name` beside `program`, with its extension.
-fn sibling(program: &Path, name: &str) -> PathBuf {
-    let mut file = std::ffi::OsString::from(name);
-    if let Some(ext) = program.extension() {
-        file.push(".");
-        file.push(ext);
-    }
-    program.with_file_name(file)
 }
 
 #[cfg(test)]
@@ -140,7 +126,7 @@ mod tests {
             Runtime::Dynamic,
         );
         assert_eq!(
-            (msvc.cxx, msvc.target, msvc.link_flags),
+            (msvc.cxx, msvc.target, msvc.link_flags.as_str()),
             (at("cl.exe"), None, "")
         );
         assert_eq!(msvc.msvc_runtime, Some("MultiThreadedDLL"));
@@ -170,7 +156,39 @@ mod tests {
             Runtime::Dynamic,
         );
         assert_eq!((gcc.c, gcc.cxx), (at("gcc.exe"), at("g++.exe")));
-        assert_eq!((gcc.target, gcc.link_flags), (None, "-static"));
+        assert_eq!((gcc.target, gcc.link_flags.as_str()), (None, "-static"));
+    }
+
+    /// CMake's C++ compiler is the driver cuno's own C++ link names, on
+    /// every target: a versioned Windows `clang-18.exe` is `clang++-18.exe`
+    /// as on Linux, and GCC's is `g++` named as `gcc` is
+    /// ([`CompilerKind::cxx_driver`]).
+    ///
+    /// Mutation: name Windows Clang's C++ driver apart from `cxx_driver`
+    /// (the plain `clang++` beside it); this test fails.
+    #[test]
+    fn cmake_s_cxx_driver_is_the_link_s() {
+        let windows_clang = cmake_compiler(
+            CompilerKind::Clang,
+            Path::new("C:/T/clang-18.exe"),
+            windows(),
+            Runtime::Dynamic,
+        );
+        assert_eq!(windows_clang.cxx, Path::new("C:/T/clang++-18.exe"));
+        for host in [crate::HostOs::Windows, crate::HostOs::Linux] {
+            let target = Target::native(host).unwrap();
+            for (kind, program) in [
+                (CompilerKind::Gcc, "/T/gcc-13"),
+                (CompilerKind::Clang, "/T/clang-18"),
+            ] {
+                let program = Path::new(program);
+                assert_eq!(
+                    cmake_compiler(kind, program, target, Runtime::Dynamic).cxx,
+                    kind.cxx_driver(program),
+                    "{kind:?} {host:?}"
+                );
+            }
+        }
     }
 
     fn windows() -> Target {
@@ -242,7 +260,7 @@ mod tests {
                 let told = cmake_compiler(kind, Path::new("/usr/bin/gcc"), linux, runtime);
                 assert_eq!(
                     (
-                        told.link_flags,
+                        told.link_flags.as_str(),
                         told.msvc_runtime,
                         told.position_independent
                     ),
