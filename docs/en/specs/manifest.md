@@ -126,7 +126,8 @@ Items and values outside MVP fall into two categories by how they are handled wh
 - Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
-- `link` and `default-features` in `[dependencies]`
+- `link`, `default-features`, `optional` and `package` in `[dependencies]`
+  - Reason: `package` changes which package a dependency is, and `optional` whether it is used. Ignored, they would use a package other than the one written, or link a dependency meant to be left out.
 
 The `safec` keys of `[toolchain.version]` / `[build.<compiler>]` do not cause an error if present. They are harmless unless that compiler is used.
 
