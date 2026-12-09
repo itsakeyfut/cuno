@@ -129,8 +129,9 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
             cmd.args(["-Wpedantic", "-Wdouble-promotion"]);
             if cxx {
                 cmd.args(["-Wold-style-cast", "-Wzero-as-null-pointer-constant"]);
-                // GCC's alone: Clang has no such warning.
-                if compiler == Compiler::Gcc {
+                // GCC's alone: Clang has no such warning, and on macOS
+                // `gcc` is Apple Clang.
+                if compiler == Compiler::Gcc && !cfg!(target_os = "macos") {
                     cmd.arg("-Wuseless-cast");
                 }
             } else {
