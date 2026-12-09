@@ -319,7 +319,7 @@ impl<'a> Cache<'a> {
             });
         }
         let dir = dir_of(&sha256);
-        let _only_us = exclusive(&dir)?;
+        let _only_us = exclusive(&dir, crate::GIT_TIMEOUT, &mut || {})?;
         if !holds(&dir, CacheId::Archive(&sha256))? {
             place(&dir, CacheId::Archive(&sha256), |tmp| {
                 self.extract(wanted, kind, &file.path(), tmp)
@@ -501,7 +501,7 @@ impl<'a> Cache<'a> {
         shell: &mut Shell,
     ) -> Result<CommitId, ConfigError> {
         let git = self.git(wanted)?;
-        let _only_us = self.exclusive(wanted)?;
+        let _only_us = self.exclusive(wanted, shell)?;
         let db = self.database(&git, wanted)?;
         let (local, refspecs) = refspecs(reference);
         if self.network == Network::Online {
@@ -546,7 +546,7 @@ impl<'a> Cache<'a> {
             return Ok(dir);
         }
         let git = self.git(wanted)?;
-        let _only_us = self.exclusive(wanted)?;
+        let _only_us = self.exclusive(wanted, shell)?;
         // Another process may have placed it while this one waited.
         if holds(&dir, CacheId::Commit(commit))? {
             return Ok(dir);
@@ -590,22 +590,56 @@ impl<'a> Cache<'a> {
     /// Holds the repository of `wanted` for this process until the guard
     /// is dropped: two processes fetching into one repository at once make
     /// git fail on Windows. The operating system lets go when a process
-    /// ends however it ends, so a stopped cuno never holds it.
-    fn exclusive(&self, wanted: &Wanted<'_>) -> Result<std::fs::File, ConfigError> {
+    /// ends however it ends, so a stopped cuno never holds it. Waiting for
+    /// another cuno is said once (`dependencies.md`, "Fetching and the
+    /// cache").
+    fn exclusive(
+        &self,
+        wanted: &Wanted<'_>,
+        shell: &mut Shell,
+    ) -> Result<std::fs::File, ConfigError> {
         let db = self.repository_dir("db", wanted.url);
         // Offline, nothing is made: a repository not cached is the error.
         if self.network == Network::Offline && !db.is_dir() {
             return Err(not_cached(wanted));
         }
-        exclusive(&db)
+        exclusive(&db, crate::GIT_TIMEOUT, &mut || {
+            shell.status(
+                "Waiting",
+                format!("for {}, which another cuno is fetching", wanted.shown()),
+            );
+        })
     }
 }
 
 /// Holds the cache directory `dir` for this process until the guard is
 /// dropped, through `<dir>.lock`, which the operating system lets go of
-/// when a process ends however it ends.
-fn exclusive(dir: &Path) -> Result<std::fs::File, ConfigError> {
-    cuno_core::held::hold_home_dir(dir, Some(crate::GIT_TIMEOUT), &mut || {}).map_err(home_error)
+/// when a process ends however it ends; `waiting` is called once if
+/// another cuno holds it. One still held after `limit` is its own error,
+/// pointing at the other cuno: the cuno home can be written
+/// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+fn exclusive(
+    dir: &Path,
+    limit: std::time::Duration,
+    waiting: &mut dyn FnMut(),
+) -> Result<std::fs::File, ConfigError> {
+    cuno_core::held::hold_home_dir(dir, Some(limit), waiting).map_err(|e| {
+        if cuno_core::held::is_held(&e.error) {
+            ConfigError {
+                message: format!(
+                    "another cuno has held {} for over an hour",
+                    e.path.display()
+                ),
+                location: None,
+                help: Some(
+                    "stop the other cuno if it is stuck; it lets go when it ends".to_owned(),
+                ),
+                quoted: Vec::new(),
+            }
+        } else {
+            home_error(e)
+        }
+    })
 }
 
 /// A directory of its own in `dir` for one download, removed when dropped.
@@ -888,7 +922,7 @@ impl Cache<'_> {
                 pinned.url
             )));
         }
-        let _only_us = exclusive(&dir)?;
+        let _only_us = exclusive(&dir, crate::GIT_TIMEOUT, &mut || {})?;
         if !holds(&dir, CacheId::Archive(&sha256))? {
             let wanted = Wanted {
                 name: pinned.name,
@@ -1024,6 +1058,35 @@ fn home_error(e: cuno_core::held::HomeUnwritable) -> ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cache directory another cuno holds is waited for, said once; one
+    /// still held after the limit is its own error, pointing at the other
+    /// cuno, not the unwritable one (`dependencies.md`, "Fetching and the
+    /// cache").
+    ///
+    /// Mutation: map a held lock to the unwritable error again, or never
+    /// say it waits; this test fails.
+    #[test]
+    fn a_lock_held_too_long_points_at_the_other_cuno() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sources").join("x");
+        let _other = cuno_core::held::hold_home_dir(&dir, None, &mut || {}).unwrap();
+        let mut said = 0;
+        let refused = exclusive(&dir, std::time::Duration::from_millis(200), &mut || {
+            said += 1;
+        })
+        .unwrap_err();
+        assert_eq!(said, 1);
+        let lock = home.path().join("sources").join("x.lock");
+        assert_eq!(
+            refused.message,
+            format!("another cuno has held {} for over an hour", lock.display())
+        );
+        assert_eq!(
+            refused.help.as_deref(),
+            Some("stop the other cuno if it is stuck; it lets go when it ends")
+        );
+    }
 
     /// A place in the cache that cannot be written says to make it
     /// writable; one whose lock the file system cannot take says to move
