@@ -58,9 +58,17 @@ fn stderr_width() -> Option<usize> {
     }
 }
 
-/// The width of the terminal standard error writes to, in columns, as
-/// `COLUMNS` gives it; cut at the usual 80 when it does not.
-#[cfg(not(windows))]
+/// The width of the terminal standard error writes to, in columns, as the
+/// terminal itself reports it: shells do not export `COLUMNS` to the
+/// programs they run.
+#[cfg(unix)]
 fn stderr_width() -> Option<usize> {
-    std::env::var("COLUMNS").ok()?.parse().ok()
+    let size = rustix::termios::tcgetwinsize(std::io::stderr()).ok()?;
+    Some(usize::from(size.ws_col))
+}
+
+/// No way to ask elsewhere: the shell's default is used.
+#[cfg(not(any(windows, unix)))]
+fn stderr_width() -> Option<usize> {
+    None
 }
