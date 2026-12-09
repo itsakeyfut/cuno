@@ -129,6 +129,13 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
             cmd.args(["-Wpedantic", "-Wdouble-promotion"]);
             if cxx {
                 cmd.args(["-Wold-style-cast", "-Wzero-as-null-pointer-constant"]);
+                // GCC's alone: Clang has no such warning, and on macOS
+                // `gcc` is Apple Clang.
+                if compiler == Compiler::Gcc && !cfg!(target_os = "macos") {
+                    cmd.arg("-Wuseless-cast");
+                }
+            } else {
+                cmd.arg("-Wbad-function-cast");
             }
             if cxx && !flags.exceptions {
                 cmd.arg("-fno-exceptions");
@@ -1683,16 +1690,20 @@ static cuno::test::suite tests = [] {
 /// `float` compared and approximated (`docs/en/specs/testing.md`, the
 /// headers raise no warning).
 ///
-/// Mutation: cast with `(long double)` in C++'s `CUNO_TEST_APPROX`; this
-/// test fails on Clang and GCC.
+/// Mutation: cast with `(long double)` in C++'s `CUNO_TEST_APPROX` (fails
+/// on Clang and GCC), or with `static_cast<long double>` there (fails on
+/// GCC, `-Wuseless-cast` on a `long double` call or literal); this test
+/// fails.
 #[test]
 fn the_c_macros_compile_cleanly_in_cxx() {
     let p = Project::new().file(
         "c_api.cpp",
         "#include <cuno/test.h>\n\n\
+         static long double half(void) { return 0.5L; }\n\n\
          cuno_test(\"c api in c++\") {\n    \
          float f = 1.5f;\n    \
          cuno_check_approx(f, 1.5, 0.1);\n    \
+         cuno_check_approx(half(), 0.5L, 0.1L);\n    \
          cuno_check_eq(f, 1.5f);\n\
          }\n",
     );
@@ -1709,5 +1720,99 @@ fn the_c_macros_compile_cleanly_in_cxx() {
             run.stdout,
             run.stderr
         );
+    }
+}
+
+/// The C approximation widens its arguments without a warning: a call
+/// returning an integer, which a cast would make GCC's and Clang's
+/// `-Wbad-function-cast`, and `float`, `double` and `long double` values
+/// (`docs/en/specs/testing.md`, the headers raise no warning).
+///
+/// Mutation: cast with `(long double)` in C's `CUNO_TEST_APPROX`; this test
+/// fails on Clang and GCC.
+#[test]
+fn the_c_approximation_widens_without_warnings() {
+    let p = Project::new().file(
+        "approx.c",
+        "#include <cuno/test.h>\n\n\
+         static int three(void) { return 3; }\n\n\
+         enum level { low = 1 };\n\n\
+         cuno_test(\"approx\") {\n    \
+         float f = 1.5f;\n    \
+         double d = 1.5;\n    \
+         cuno_check_approx(three(), 3, 1);\n    \
+         cuno_check_approx(f, d, 0.1f);\n    \
+         cuno_check_approx(1.0L, low, 0.5L);\n\
+         }\n",
+    );
+    for &compiler in COMPILERS {
+        let Some(cmd) = compile(compiler, TEST, &p.path().join("approx.c"), "approx.obj") else {
+            continue;
+        };
+        let run = p.run_command(cmd);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{}:\n{}{}",
+            compiler.name(),
+            run.stdout,
+            run.stderr
+        );
+    }
+}
+
+/// An approximation compares each argument's own value, widened by its
+/// type: an `unsigned long long` above `LLONG_MAX` stays positive, a
+/// negative `int` and `long long` stay negative, a `double` keeps the
+/// digits a `float` would lose, and C++ widens the same. Every check here
+/// holds only if that is so, so the test passes with nothing failed.
+///
+/// Mutation: route `unsigned long long` to the signed helper, `int` or
+/// `long long` to the unsigned one, or `double` through `float`, in C's
+/// `CUNO_TEST_WIDE`; this test fails.
+#[test]
+fn an_approximation_compares_each_type_s_own_value() {
+    const C: &str = "#include <cuno/test.h>\n#include <limits.h>\n\n\
+         cuno_test(\"approx_holds\") {\n    \
+         unsigned long long big = ULLONG_MAX - 1;\n    \
+         int negative = -5;\n    \
+         long long very = -9000000000LL;\n    \
+         double fine = 1.0 + 1e-12;\n    \
+         unsigned u = 3000000000u;\n    \
+         cuno_check_approx(big, 18446744073709551614.0L, 1e6L);\n    \
+         cuno_check_approx(negative, -5.0, 0.5);\n    \
+         cuno_check_approx(very, -9000000000.0, 0.5);\n    \
+         cuno_check_approx(fine, 1.000000000001, 1e-15);\n    \
+         cuno_check_approx(u, 3000000000.0, 0.5);\n\
+         }\n";
+    const CXX: &str = "#include <cuno/test.h>\n#include <climits>\n\n\
+         cuno_test(\"approx_holds_cxx\") {\n    \
+         unsigned long long big = ULLONG_MAX - 1;\n    \
+         long long very = -9000000000LL;\n    \
+         double fine = 1.0 + 1e-12;\n    \
+         cuno_check_approx(big, 18446744073709551614.0L, 1e6L);\n    \
+         cuno_check_approx(very, -9000000000.0, 0.5);\n    \
+         cuno_check_approx(fine, 1.000000000001, 1e-15);\n\
+         }\n";
+    for &compiler in COMPILERS {
+        let p = Project::new().file("approx.c", C).file("approx.cpp", CXX);
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[("approx.c", TEST), ("approx.cpp", CXX20)],
+            true,
+            "approx",
+        ) else {
+            continue;
+        };
+        for name in ["approx_holds", "approx_holds_cxx"] {
+            let (code, records) = exact(&p, &exe, name);
+            assert_eq!(code, Some(0), "{} {name}:\n{records}", compiler.name());
+            assert!(
+                !records.contains("fail"),
+                "{} {name}:\n{records}",
+                compiler.name()
+            );
+        }
     }
 }
