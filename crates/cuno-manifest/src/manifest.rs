@@ -120,39 +120,23 @@ impl Package {
     }
 }
 
-/// The name `links` takes for the library file at `path`: its last
-/// component, without `.lib`, or without `lib` and `.a` / `.dll.a` (the
-/// names GCC's `ld` gives `-l<name>`), compared without case. `None` when
-/// nothing usable is left (`vendor/`, `a/.lib`, `/DEFAULTLIB:x`), so the help
-/// names no empty or odd library.
+/// The name `links` takes for the library at `path`: its last component
+/// read through the link's own table of library files
+/// ([`cuno_toolchain::flags::library_name`]), or that component itself when
+/// it is a plain name already. `None` when nothing usable is left
+/// (`vendor/`, `a/.lib`, `/DEFAULTLIB:x`), so the help names no empty or
+/// odd library.
 fn library_name(path: &str) -> Option<&str> {
     let last = path.rsplit(['/', '\\']).next()?;
-    // Only an ASCII name is plain, and the cuts below are by byte.
-    if !last.is_ascii() {
-        return None;
+    if let Some(name) = cuno_toolchain::flags::library_name(last) {
+        return Some(name);
     }
-    let lower = last.to_ascii_lowercase();
-    let name = if let Some(stem) = lower.strip_suffix(".lib") {
-        &last[..stem.len()]
-    } else if let Some(stem) = lower
-        .strip_suffix(".dll.a")
-        .or_else(|| lower.strip_suffix(".a"))
-    {
-        let stem = &last[..stem.len()];
-        if stem.len() > 3 && stem[..3].eq_ignore_ascii_case("lib") {
-            &stem[3..]
-        } else {
-            stem
-        }
-    } else {
-        last
-    };
-    let plain = !name.is_empty()
-        && !name.starts_with(['-', '.'])
-        && name
+    let plain = !last.is_empty()
+        && !last.starts_with(['-', '.'])
+        && last
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'));
-    plain.then_some(name)
+    plain.then_some(last)
 }
 
 /// The macro cuno defines for what the library of the package `name`
@@ -1911,24 +1895,21 @@ impl Check<'_> {
                 Some(help),
             ));
         }
-        // A library is named without `.lib`: cl and clang-cl would look for
-        // `user32.lib.lib` (manifest.md, `links`).
-        if let Some(lib) = raw
-            .links
-            .iter()
-            .flatten()
-            .find(|lib| lib.to_ascii_lowercase().ends_with(".lib"))
+        // A library is named, not its file: given `libm.so`, cuno would look
+        // for `liblibm.so.so`, and cl for `user32.lib.lib`. Read from the
+        // link's own table, on every OS alike (manifest.md, `links`).
+        if let Some((lib, name)) = (raw.links.iter().flatten())
+            .find_map(|lib| cuno_toolchain::flags::library_name(lib).map(|name| (lib, name)))
         {
             let path = format!("{prefix}.links");
             return Err(self.doc.error(
                 &path,
                 format!(
-                    "`{path}` names \"{lib}\" in {}, with `.lib`",
+                    "`{path}` names \"{lib}\" in {}, which is a library's file name",
                     self.doc.file.display()
                 ),
                 Some(format!(
-                    "write the name alone, \"{}\"; cuno adds what each compiler needs",
-                    &lib[..lib.len() - 4]
+                    "write the name alone, \"{name}\"; cuno adds what each compiler needs"
                 )),
             ));
         }
@@ -3610,6 +3591,20 @@ indent-width = 2
             (
                 with("[build]\nlinks = [\"user32.lib\"]\n"),
                 "write the name alone, \"user32\"; cuno adds what each compiler needs",
+            ),
+            // Another system's library file is refused alike, naming the
+            // library the link looks for (manifest.md, `links`).
+            (
+                with("[build]\nlinks = [\"libm.so\"]\n"),
+                "write the name alone, \"m\"; cuno adds what each compiler needs",
+            ),
+            (
+                with("[build]\nlinks = [\"libz.dll.a\"]\n"),
+                "write the name alone, \"z\"; cuno adds what each compiler needs",
+            ),
+            (
+                with("[build]\nlinks = [\"lib/libm.so\"]\n"),
+                "put its directory in `lib-dirs` and write the name alone, \"m\"",
             ),
             (
                 with("[toolchain.version]\nclang = \"17\"\n"),

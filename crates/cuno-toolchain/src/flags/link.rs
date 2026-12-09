@@ -86,7 +86,12 @@ pub enum Linked<'a> {
 /// (`docs/en/specs/build.md`, "Deciding what changed"), so a compiler
 /// naming libraries otherwise answers here.
 pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<String> {
-    match target.os() {
+    files_on(target.os(), kind, lib)
+}
+
+/// [`library_files`] for a target on `os`.
+fn files_on(os: TargetOs, kind: CompilerKind, lib: &str) -> Vec<String> {
+    match os {
         TargetOs::Windows => match kind {
             CompilerKind::Msvc
             | CompilerKind::ClangCl
@@ -106,6 +111,61 @@ pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<Strin
         // Apple's `ld` takes the `.dylib` before the `.a` in each directory.
         TargetOs::Macos => vec![format!("lib{lib}.dylib"), format!("lib{lib}.a")],
     }
+}
+
+/// The library `file` is the file of, as some compiler looks for it from a
+/// `links` name on some system ([`library_files`], read backwards):
+/// `user32` for `user32.lib`, `m` for `libm.so`, `libm.a` or `libm.dylib`,
+/// `z` for `libz.dll.a`. `None` for a name no compiler takes for a file,
+/// or one that leaves nothing plain (`docs/en/specs/manifest.md`,
+/// `links`).
+pub fn library_name(file: &str) -> Option<&str> {
+    // Only an ASCII name is plain, and the cuts below are by byte.
+    if !file.is_ascii() {
+        return None;
+    }
+    // A match, so a new compiler has to be added to this list.
+    let kinds = [
+        CompilerKind::Msvc,
+        CompilerKind::Clang,
+        CompilerKind::ClangCl,
+        CompilerKind::Gcc,
+        CompilerKind::AppleClang,
+    ];
+    let _every_kind = |kind: CompilerKind| match kind {
+        CompilerKind::Msvc
+        | CompilerKind::Clang
+        | CompilerKind::ClangCl
+        | CompilerKind::Gcc
+        | CompilerKind::AppleClang => (),
+    };
+    let lower = file.to_ascii_lowercase();
+    let mut best: Option<(usize, &str)> = None;
+    for os in [TargetOs::Windows, TargetOs::Linux, TargetOs::Macos] {
+        for kind in kinds {
+            for pattern in files_on(os, kind, "\0") {
+                let (prefix, suffix) = pattern.split_once('\0').expect("the name is in it");
+                let Some(stem) = lower
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_suffix(suffix))
+                else {
+                    continue;
+                };
+                let name = &file[prefix.len()..prefix.len() + stem.len()];
+                let plain = !name.is_empty()
+                    && !name.starts_with('.')
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-+.".contains(&b));
+                // The longest pattern names the library: `libz.dll.a` is
+                // `z`, not `z.dll`.
+                if plain && best.is_none_or(|(len, _)| prefix.len() + suffix.len() > len) {
+                    best = Some((prefix.len() + suffix.len(), name));
+                }
+            }
+        }
+    }
+    best.map(|(_, name)| name)
 }
 
 /// What GCC links besides the objects and `links` for `target`, for either
@@ -497,6 +557,33 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A library's file is read back to the name its links look for, from
+    /// the same table: the longest pattern wins, and a name with nothing
+    /// plain left, or no file pattern at all, is none
+    /// (`docs/en/specs/manifest.md`, `links`).
+    ///
+    /// Mutation: drop a system's patterns, keep the prefix, take the
+    /// shortest pattern, or accept an empty name; this test fails.
+    #[test]
+    fn a_library_file_reads_back_to_its_name() {
+        for (file, name) in [
+            ("user32.lib", Some("user32")),
+            ("User32.LIB", Some("User32")),
+            ("libm.a", Some("m")),
+            ("libm.so", Some("m")),
+            ("libm.dylib", Some("m")),
+            ("libz.dll.a", Some("z")),
+            ("z.dll", Some("z")),
+            ("m", None),
+            ("libm", None),
+            (".lib", None),
+            ("lib.so", None),
+            ("ab\u{e9}.a", None),
+        ] {
+            assert_eq!(library_name(file), name, "{file}");
+        }
+    }
 
     /// The compilers for the MSVC ABI name a library `<lib>.lib`; GCC's
     /// `ld` tries seven names in each directory, in the order
