@@ -880,7 +880,14 @@ macOS と Linux では、環境変数で指したインストール済みのラ�
 
 `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
 
-環境変数の値が相対パスなら、cuno を実行したディレクトリからのものとして読む。
+環境変数の値が相対パスなら、cuno を実行したディレクトリからのものとして読む。今のドライブによって指す場所が変わる値（Windows の `C:1.4.300` や `\VulkanSDK`）はエラー（終了コード 3）で、何もしない。
+
+```text
+error: <変数> is `<値>`, which depends on the current drive
+help: set <変数> to an absolute path, or a path relative to the current directory
+```
+
+- 理由: ほかのパス（`CUNO_TARGET_DIR` など）と同じ扱いにする。黙って読むと、そのドライブの今のディレクトリにある別の版の SDK を使い、ビルドは成功したと報告する。
 
 インストール先に `include` か `lib` のディレクトリがなければエラー（終了コード 3）。
 
