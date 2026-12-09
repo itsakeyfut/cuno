@@ -207,8 +207,11 @@ impl CompilerKind {
     /// `clang` read `clang++` (`clang-18` gives `clang++-18`), every other
     /// driver itself. The C++ link takes it where `program` adds no C++
     /// standard library ([`CompilerKind::link_driver`]), and a recipe's
-    /// CMake is told it as its C++ compiler, so the two never disagree
-    /// (`docs/en/specs/build.md`, "Linking").
+    /// CMake is told it as its C++ compiler on every target, so both name
+    /// the C++ driver of the version cuno chose (`docs/en/specs/build.md`,
+    /// "Linking"). On Windows, where Clang's link keeps `clang`, a
+    /// `clang-18.exe` with no `clang++-18.exe` beside it fails CMake's
+    /// configure rather than building with another version's `clang++`.
     pub fn cxx_driver(self, program: &Path) -> PathBuf {
         let name = program
             .file_name()
@@ -249,9 +252,9 @@ impl CompilerKind {
 
     /// The driver that links objects compiled by `program` for `target`,
     /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
-    /// so C++ links with its [`CompilerKind::cxx_driver`]; and on Linux and
-    /// macOS Clang's `clang` (Apple's too) none either, so C++ links with
-    /// its likewise (`docs/en/specs/build.md`, "Linking"). Every other
+    /// so C++ links with its [`CompilerKind::cxx_driver`], `g++`; and on
+    /// Linux and macOS Clang's `clang` (Apple's too) none either, so C++
+    /// links with its `clang++` (`docs/en/specs/build.md`, "Linking"). Every other
     /// driver links both languages: on Windows the objects name the MSVC
     /// standard library themselves.
     pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {

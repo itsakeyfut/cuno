@@ -1494,9 +1494,11 @@ fn command_line(step: &Step) -> String {
         .join(" ")
 }
 
+// Crate-visible so recipe.rs's tests share these fixtures (`package`,
+// `clang`, `Screen` and the Unix recipe fixtures) rather than copy them.
+// Recipe tests that check what `plan` makes of a recipe stay here.
 #[cfg(test)]
 pub(crate) mod tests {
-
     use super::*;
     use cuno_core::Verbosity;
 
