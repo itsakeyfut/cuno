@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/cuno.svg)](https://crates.io/crates/cuno)
 [![GitHub Release](https://img.shields.io/github/v/release/itsakeyfut/cuno)](https://github.com/itsakeyfut/cuno/releases/latest)
 [![CI](https://github.com/itsakeyfut/cuno/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/itsakeyfut/cuno/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6.svg)](#installation)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-0078D6.svg)](#installation)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 **Everything C/C++ development needs, in one tool.**
@@ -21,29 +21,25 @@ cuno run
 
 ## Installation
 
-cuno runs on Windows x64. It builds with the compilers already on the machine: Visual Studio's MSVC (Build Tools with "Desktop development with C++" are enough) or LLVM's clang and clang-cl. `cuno fmt` and `cuno lint` use LLVM's clang-format and clang-tidy, 17 or later. `cuno doctor` says what it finds and what is missing.
+cuno runs on Windows x64, Linux x64 and macOS arm64, and builds with the compilers already on the machine: MSVC, clang or clang-cl on Windows, GCC or Clang on Linux, Apple Clang or LLVM's Clang on macOS. `cuno doctor` says what it finds and what is missing.
 
-**With the installer.** In PowerShell:
+Install with the script for your system (recommended; `cuno self update` keeps it current).
+
+**Windows**, in PowerShell:
 
 ```powershell
 powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
 ```
 
-It puts `cuno.exe` in `%USERPROFILE%\.cuno\bin` (or `%CUNO_HOME%\bin`), checked against the release's SHA-256, and adds that folder to your user `PATH`; open a new terminal to use it. See [distribution](docs/en/specs/distribution.md#the-powershell-one-liner).
-
-**From a release.** Download `cuno-<version>-x86_64-pc-windows-msvc.zip` from [Releases](https://github.com/itsakeyfut/cuno/releases), check it against the `.sha256` beside it, unzip it, and put the folder holding `cuno.exe` on your `PATH`:
-
-```powershell
-certutil -hashfile cuno-<version>-x86_64-pc-windows-msvc.zip SHA256
-```
-
-`cuno.exe` is not code-signed, so Windows SmartScreen may warn the first time it runs.
-
-**With Cargo.**
+**Linux and macOS**:
 
 ```sh
-cargo install --locked cuno
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
 ```
+
+**With Cargo**: `cargo install --locked cuno` (updated by running it again, not by `cuno self update`).
+
+Where each installer puts cuno, and the `PATH` and `CUNO_HOME` settings, are in [INSTALL.md](https://github.com/itsakeyfut/cuno/blob/main/INSTALL.md).
 
 ## Concept
 
