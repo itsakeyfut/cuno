@@ -32,9 +32,11 @@ pub trait Spawner: Sync {
     /// Runs `step` with exactly `env`, in `cwd`, and waits for it.
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output>;
 
-    /// [`Spawner::run`], calling `on_line` with each line of standard
-    /// output as it is written, for a step whose progress is shown while
-    /// it runs. By default, `run` with nothing heard until it ends.
+    /// [`Spawner::run`], calling `on_line` on the calling thread with each
+    /// line of standard output, its newline included, as it is written,
+    /// for a step whose progress is shown while it runs. The whole output
+    /// is still returned. By default, `run` with nothing heard until it
+    /// ends.
     fn run_streaming(
         &self,
         step: &Step,
@@ -68,6 +70,7 @@ impl Spawner for SystemSpawner {
         })
     }
 
+    // The process is made as `run` makes it, but for its piped output.
     fn run_streaming(
         &self,
         step: &Step,
@@ -98,9 +101,20 @@ impl Spawner for SystemSpawner {
         let mut out = Vec::new();
         let mut reader = io::BufReader::new(stdout);
         let mut line = Vec::new();
-        while reader.read_until(b'\n', &mut line)? > 0 {
-            on_line(&line);
-            out.append(&mut line);
+        loop {
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    on_line(&line);
+                    out.append(&mut line);
+                }
+                // Not left running unwaited for.
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e);
+                }
+            }
         }
         let status = child.wait()?;
         Ok(Output {
@@ -291,7 +305,9 @@ pub fn execute(
 }
 
 /// How Ninja starts each line it prints while a recipe builds: the edges
-/// done and the total, which [`ninja_stage`] reads.
+/// done and the total, which [`ninja_stage`] reads. Set for the step
+/// whatever the user's `NINJA_STATUS` says, so the count is always in the
+/// form read.
 const NINJA_STATUS: &str = "[%f/%t] ";
 
 /// What a line of a recipe's build and install says of its progress:
@@ -300,6 +316,8 @@ const NINJA_STATUS: &str = "[%f/%t] ";
 pub fn ninja_stage(line: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(line);
     let text = text.trim_start();
+    // A file installed again unchanged is `-- Up-to-date:`, not
+    // `-- Installing:`.
     if text.starts_with("-- Install") || text.starts_with("-- Up-to-date:") {
         return Some("install".to_owned());
     }
@@ -745,6 +763,72 @@ fn is_echo(line: &[u8], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recipe step shown on the progress line runs through the streaming
+    /// spawner with `NINJA_STATUS` set to the form `ninja_stage` reads; one
+    /// not shown runs as before (`docs/en/specs/dependencies.md`,
+    /// "Fetching and the cache").
+    ///
+    /// Mutation: drop `NINJA_STATUS`, or stream a step not shown; this
+    /// test fails.
+    #[test]
+    fn a_shown_recipe_step_streams_with_ninja_s_count() {
+        #[derive(Default)]
+        struct Seen(Mutex<Vec<(bool, Option<String>)>>);
+        impl Spawner for Seen {
+            fn run(&self, _: &Step, env: &Env, _: &Path) -> io::Result<Output> {
+                let status = env
+                    .get("NINJA_STATUS")
+                    .map(|v| v.to_string_lossy().into_owned());
+                self.0.lock().unwrap().push((false, status));
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+            fn run_streaming(
+                &self,
+                _: &Step,
+                env: &Env,
+                _: &Path,
+                _: &mut dyn FnMut(&[u8]),
+            ) -> io::Result<Output> {
+                let status = env
+                    .get("NINJA_STATUS")
+                    .map(|v| v.to_string_lossy().into_owned());
+                self.0.lock().unwrap().push((true, status));
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = |progress| Step {
+            kind: StepKind::Recipe {
+                also: Vec::new(),
+                clean: Vec::new(),
+                stand_ins: Vec::new(),
+                progress,
+            },
+            output: dir.path().join("out"),
+            ..step("cmake", &[])
+        };
+        let shown = recipe(Some(crate::graph::RecipeProgress {
+            name: "sdl3".to_owned(),
+            stage: crate::graph::RecipeStage::BuildAndInstall,
+        }));
+        let seen = Seen::default();
+        let env = Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);
+        let _ = super::run(&shown, &env, dir.path(), &seen, &mut |_| {});
+        let _ = super::run(&recipe(None), &env, dir.path(), &seen, &mut |_| {});
+        assert_eq!(
+            *seen.0.lock().unwrap(),
+            [(true, Some(NINJA_STATUS.to_owned())), (false, None)]
+        );
+    }
 
     /// A line of a recipe's build reads as Ninja's count, in the form
     /// `NINJA_STATUS` asks for, or as the install starting; any other line

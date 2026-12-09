@@ -255,6 +255,7 @@ impl<'a> Cache<'a> {
         // process or another, writes or removes it.
         let file = tempfile_in(&url_dir)?;
         shell.status("Fetching", wanted.shown());
+        // A URL dependency's archive is fetched before its name is known.
         let name = if wanted.name.is_empty() {
             wanted.url
         } else {
@@ -649,7 +650,9 @@ fn exclusive(
 /// Downloads `url` to `to` with `downloader` on a thread of its own, while
 /// this one shows on the progress line how much of `name` has come,
 /// checked every 200 ms (`docs/en/specs/dependencies.md`, "Fetching and
-/// the cache"). The line is cleared when it ends.
+/// the cache"): the size of `to`, which [`cuno_fetch::Fetch::download`]
+/// writes as the download comes. The line is cleared when it ends, and
+/// before a panic in the download is raised again here.
 fn download_showing(
     downloader: &dyn cuno_fetch::Fetch,
     name: &str,
@@ -673,9 +676,14 @@ fn download_showing(
             progress.fetching(name, bytes);
             shell.progress(progress.line());
         }
-        running
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        match running.join() {
+            Ok(result) => result,
+            // The line is not left behind the panic's message.
+            Err(panic) => {
+                shell.progress(None);
+                std::panic::resume_unwind(panic)
+            }
+        }
     });
     shell.progress(None);
     result
@@ -1104,6 +1112,57 @@ fn home_error(e: cuno_core::held::HomeUnwritable) -> ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While a download runs, the progress line shows how much of it is on
+    /// disk, and it is cleared when the download ends
+    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+    ///
+    /// Mutation: show a fixed amount, never look at the file, or leave the
+    /// line drawn; this test fails.
+    #[test]
+    fn a_download_shows_how_much_has_come() {
+        struct Slow;
+        impl cuno_fetch::Fetch for Slow {
+            fn redirect(&self, _: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
+                Ok(None)
+            }
+            fn download(&self, _: &str, to: &Path) -> Result<(), cuno_fetch::FetchError> {
+                std::fs::write(to, vec![0u8; 2048]).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                Ok(())
+            }
+        }
+        #[derive(Clone, Default)]
+        struct Screen(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Screen {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let screen = Screen::default();
+        let env = Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);
+        let mut shell = Shell::new(
+            Box::new(screen.clone()),
+            Some(cuno_core::ColorChoice::Never),
+            &env,
+            true,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        download_showing(
+            &Slow,
+            "sdl3",
+            "https://h/sdl3.tar.gz",
+            &dir.path().join("a"),
+            &mut shell,
+        )
+        .unwrap();
+        let text = String::from_utf8(screen.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("\r    Fetching sdl3 2 KiB"), "{text:?}");
+        assert!(text.ends_with("\r\x1b[K"), "{text:?}");
+    }
 
     /// A cache directory another cuno holds is waited for, said once; one
     /// still held after the limit is its own error, pointing at the other

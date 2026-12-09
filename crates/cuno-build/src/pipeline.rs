@@ -1273,6 +1273,9 @@ fn show_progress(
         } => Some(shown.clone()),
         _ => None,
     };
+    // `Some` when the line has to be drawn again. A configure that
+    // succeeded changes nothing: its recipe stays `[configure]` until its
+    // build starts, a moment later.
     let changed = match event {
         Event::Started(step) => shown(step).map(|s| {
             let stage = match s.stage {
@@ -2144,6 +2147,123 @@ mod tests {
     }
     use super::*;
     use cuno_core::Verbosity;
+
+    /// A writer a test reads back after the shell wrote to it.
+    #[derive(Clone, Default)]
+    struct Screen(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Screen {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The progress line a recipe's steps give: `configure` when its
+    /// configure starts, `build` when its build starts, Ninja's count and
+    /// `install` from that step's lines (not the configure's), gone once
+    /// built; a failed configure leaves too (`docs/en/specs/dependencies.md`,
+    /// "Fetching and the cache").
+    ///
+    /// Mutation: name the configure `build`, read the configure's lines,
+    /// keep a recipe whose configure failed, or keep one built; this test
+    /// fails.
+    #[test]
+    fn a_recipe_s_steps_move_its_progress() {
+        use crate::graph::{RecipeProgress, RecipeStage};
+        let screen = Screen::default();
+        let env = Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);
+        let mut shell = Shell::new(
+            Box::new(screen.clone()),
+            Some(cuno_core::ColorChoice::Never),
+            &env,
+            true,
+        );
+        shell.set_width(Some(200));
+        let step = |name: &str, stage| Step {
+            kind: StepKind::Recipe {
+                also: Vec::new(),
+                clean: Vec::new(),
+                stand_ins: Vec::new(),
+                progress: Some(RecipeProgress {
+                    name: name.to_owned(),
+                    stage,
+                }),
+            },
+            program: PathBuf::from("cmake"),
+            args: Vec::new(),
+            output: PathBuf::new(),
+            after: Vec::new(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            takes_color: false,
+            dependency: Vec::new(),
+        };
+        let ok = exec::Output {
+            success: true,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        let failed = exec::Output {
+            success: false,
+            ..ok.clone()
+        };
+        let configure = step("sdl3", RecipeStage::Configure);
+        let build = step("sdl3", RecipeStage::BuildAndInstall);
+        let other = step("glfw", RecipeStage::Configure);
+        let mut progress = cuno_core::progress::Progress::default();
+        let mut last = |event: Event<'_>, progress: &mut cuno_core::progress::Progress| {
+            show_progress(progress, &mut shell, &event);
+            progress.line()
+        };
+        let line = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            last(Event::Started(&configure), &mut progress),
+            line("    Building sdl3 [configure]")
+        );
+        // A configure's own lines are not Ninja's.
+        assert_eq!(
+            last(Event::Line(&configure, b"[1/2] x\n"), &mut progress),
+            line("    Building sdl3 [configure]")
+        );
+        assert_eq!(
+            last(Event::Finished(&configure, &ok), &mut progress),
+            line("    Building sdl3 [configure]")
+        );
+        assert_eq!(
+            last(Event::Started(&build), &mut progress),
+            line("    Building sdl3 [build]")
+        );
+        assert_eq!(
+            last(Event::Line(&build, b"[120/340] y\n"), &mut progress),
+            line("    Building sdl3 [build 120/340]")
+        );
+        assert_eq!(
+            last(Event::Started(&other), &mut progress),
+            line("    Building sdl3 [build 120/340], glfw [configure]")
+        );
+        assert_eq!(
+            last(Event::Finished(&other, &failed), &mut progress),
+            line("    Building sdl3 [build 120/340]")
+        );
+        assert_eq!(
+            last(
+                Event::Line(&build, b"-- Install configuration: x\n"),
+                &mut progress
+            ),
+            line("    Building sdl3 [install]")
+        );
+        assert_eq!(last(Event::Finished(&build, &ok), &mut progress), None);
+        drop(last);
+        let text = String::from_utf8(screen.0.lock().unwrap().clone()).unwrap();
+        assert!(text.ends_with("\r\x1b[K"), "{text:?}");
+    }
 
     /// A recipe's build in the cuno home whose claim cannot be written is
     /// the cuno home's error, naming the file that could not be written

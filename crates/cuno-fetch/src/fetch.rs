@@ -12,14 +12,17 @@ use crate::FetchError;
 
 /// What cuno asks of the network, for its self-update and, later, its
 /// dependencies. The binary always uses [`Curl`]; tests answer from files.
-// Sync, so a download can run on a thread of its own while the one that
-// asked for it shows its progress (`docs/en/specs/dependencies.md`,
-// "Fetching and the cache").
+///
+/// An implementation is `Sync`: a download runs on a thread of its own
+/// while the one that asked for it shows its progress, reading how much of
+/// `to` is written so far (`docs/en/specs/dependencies.md`, "Fetching and
+/// the cache").
 pub trait Fetch: Sync {
     /// Where `url` redirects to, without following it: `None` when it does
     /// not redirect.
     fn redirect(&self, url: &str) -> Result<Option<String>, FetchError>;
-    /// Writes what `url` serves to `to`, following redirects.
+    /// Writes what `url` serves to `to`, following redirects, as it comes,
+    /// so the progress line can show how much has.
     fn download(&self, url: &str, to: &Path) -> Result<(), FetchError>;
 }
 
