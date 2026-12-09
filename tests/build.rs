@@ -305,7 +305,7 @@ fn compiler_option_variables_are_left_out_with_a_warning() {
 /// clang look unusable. `GCC_COMPARE_DEBUG` is left out of GCC's the same
 /// way.
 ///
-/// Mutation: drop either from `TOOL_OPTION_VARIABLES`, or detect LLVM in
+/// Mutation: drop either from `Child::Compiler`'s list, or detect LLVM in
 /// the environment as given; this test fails.
 #[test]
 #[cfg(windows)]

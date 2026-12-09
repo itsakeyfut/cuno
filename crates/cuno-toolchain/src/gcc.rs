@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::Env;
 
-use crate::prepare::TOOL_OPTION_VARIABLES;
 use crate::{HostOs, Runner, ToolchainError, Version};
+use cuno_core::child::{Child, child_env};
 
 /// The MSYS2 directories searched on Windows after `PATH`, in order: the
 /// UCRT64 environment, then MINGW64 (whose GCC is found, and refused for
@@ -159,12 +159,12 @@ fn ask(path: &Path, args: &[&str], run: &dyn Runner, env: &Env) -> Option<String
 
 /// The environment `gcc` runs in, for detection and the build alike: `env`
 /// without the variables compilers read flags and paths from
-/// ([`TOOL_OPTION_VARIABLES`]), so detection judges the GCC the build
+/// ([`Child::Compiler`]), so detection judges the GCC the build
 /// runs, and with the directory holding `gcc` first on `PATH`, since its
 /// compiler proper loads DLLs from there and fails silently when it is not
 /// on `PATH` (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
 pub fn env_for(gcc: &Path, env: &Env) -> Env {
-    let env = &env.without(&TOOL_OPTION_VARIABLES);
+    let env = &child_env(env, Child::Compiler).env;
     let Some(dir) = gcc.parent() else {
         return env.clone();
     };
@@ -617,7 +617,11 @@ mod tests {
         impl Runner for Recording {
             fn run(&self, _: &Path, args: &[&OsStr], env: &Env) -> std::io::Result<Output> {
                 let asked = args[0].to_string_lossy().into_owned();
-                if TOOL_OPTION_VARIABLES.iter().any(|v| env.get(v).is_some()) {
+                if Child::Compiler
+                    .warned()
+                    .iter()
+                    .any(|v| env.get(v).is_some())
+                {
                     self.told.borrow_mut().push(asked.clone());
                 }
                 let text = match asked.as_str() {
@@ -637,7 +641,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let gcc = root.path().join("gcc.exe");
         std::fs::write(&gcc, "").unwrap();
-        for name in TOOL_OPTION_VARIABLES {
+        for name in Child::Compiler.warned() {
             let env = env_with_path(&[]).with(name, "C:/elsewhere".into());
             let runner = Recording {
                 told: Default::default(),

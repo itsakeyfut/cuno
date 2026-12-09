@@ -1,10 +1,11 @@
 //! What the other cuno crates share: error classification, output, the cuno
-//! home, the environment snapshot, path identity, starting a built program,
+//! home, the environment snapshot, a child program's environment, path identity, starting a built program,
 //! the scratch directory, and the host operating system. Nothing else
 //! belongs here without a change to the spec.
 //!
 //! See `docs/en/specs/architecture.md`, "What goes in `cuno-core`".
 
+pub mod child;
 mod env;
 mod error;
 pub mod held;

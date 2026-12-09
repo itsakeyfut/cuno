@@ -29,19 +29,8 @@ pub fn curl_help(host: HostOs) -> &'static str {
     }
 }
 
-/// The variables that change what GNU `tar` does, which no `tar` cuno runs
-/// is given (`docs/en/specs/dependencies.md`, "Fetching and the cache"):
-/// they could make it extract something else, or somewhere else.
-pub const TAR_VARIABLES: [&str; 3] = ["TAR_OPTIONS", "TAR_READER_OPTIONS", "TAR_WRITER_OPTIONS"];
-
 /// The `help:` line for a missing `tar`, which only happens off Windows.
 pub const TAR_HELP: &str = "install tar with your distribution's packages";
-
-/// The variables Info-ZIP's `unzip` reads its options from, in its own
-/// mode and as `zipinfo` (`unzip -Z`), which no `unzip` cuno runs is given
-/// (`docs/en/specs/dependencies.md`, "Fetching and the cache"): they could
-/// make it extract something else, or somewhere else.
-pub const UNZIP_VARIABLES: [&str; 4] = ["UNZIP", "UNZIPOPT", "ZIPINFO", "ZIPINFOOPT"];
 
 /// The `help:` line for a missing `unzip`, which only happens off Windows
 /// (`docs/en/specs/distribution.md`, "Downloads").

@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cuno_core::{CunoError, HostOs, scratch};
+use cuno_core::child::{Child, child_env};
+use cuno_core::{CunoError, Env, HostOs, scratch};
 
 use crate::SelfError;
 use crate::install::Method;
@@ -79,6 +80,7 @@ pub fn remove_renamed(exe: &Path) {
 /// directory of this run's own in `temp`, checks it against its SHA-256,
 /// unpacks the executable with `tar` and puts it at `exe`. Nothing at `exe`
 /// changes unless every step before the last succeeded.
+#[allow(clippy::too_many_arguments)]
 pub fn install(
     exe: &Path,
     version: Version,
@@ -87,6 +89,7 @@ pub fn install(
     releases: &str,
     temp: &Path,
     tar: &Path,
+    env: &Env,
 ) -> Result<(), SelfError> {
     let archive = release::archive_name(&version.to_string(), host)?;
     let work = scratch::in_temp(temp, host, "self-update", "download cuno").map_err(|e| {
@@ -110,6 +113,7 @@ pub fn install(
     }
     let new = unpack(
         tar,
+        env,
         &archive_path,
         &archive,
         crate::executable(host),
@@ -121,11 +125,12 @@ pub fn install(
 /// The executable `name` taken out of the archive at `archive_path` into
 /// `dir` with `tar`: on Windows the `tar` Windows includes, which reads
 /// zips (a GNU tar found first on `PATH` does not); on Linux the system's,
-/// which reads a tar.gz. `tar` runs without the variables that change what
-/// it does ([`cuno_fetch::TAR_VARIABLES`]), and what it took out must be a
+/// which reads a tar.gz. `tar` runs with `env` without the variables that
+/// change what it does ([`Child::Tar`]), and what it took out must be a
 /// file of its own: a link would put whatever it leads to in cuno's place.
 fn unpack(
     tar: &Path,
+    env: &Env,
     archive_path: &Path,
     archive: &str,
     name: &'static str,
@@ -143,9 +148,9 @@ fn unpack(
         .arg("-C")
         .arg(dir)
         .arg(name);
-    for variable in cuno_fetch::TAR_VARIABLES {
-        command.env_remove(variable);
-    }
+    command
+        .env_clear()
+        .envs(child_env(env, Child::Tar).env.vars());
     let output = command
         .output()
         .map_err(|e| unpack_error(format!("cannot run {}: {e}", tar.display())))?;
@@ -433,6 +438,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         )
         .unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
@@ -458,6 +464,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         )
         .unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
@@ -466,7 +473,7 @@ mod tests {
     /// `tar` takes options from `TAR_OPTIONS` (GNU tar) and from
     /// `TAR_READER_OPTIONS` (bsdtar, Windows' own), which could make it
     /// extract something else or somewhere else: the tar that unpacks the
-    /// update runs without any of [`cuno_fetch::TAR_VARIABLES`]. A copy of
+    /// update runs without any of [`Child::Tar`]'s list. A copy of
     /// this test binary updates with each set to what makes tar fail.
     ///
     /// Mutation: run `unpack`'s tar with the variables as they are; this
@@ -522,6 +529,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         );
         assert!(
             matches!(result, Err(SelfError::Download { .. })),
@@ -552,6 +560,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         );
         assert_eq!(
             result,
@@ -581,6 +590,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         );
         assert!(
             matches!(result, Err(SelfError::Download { .. })),
@@ -604,7 +614,16 @@ mod tests {
         let missing = temp.path().join("missing");
         let files = server("0.2.0", b"new", false);
         for (host, variable) in [(HostOs::Windows, "TMP and TEMP"), (HostOs::Linux, "TMPDIR")] {
-            let result = install(&exe, v("0.2.0"), host, &files, RELEASES, &missing, &tar());
+            let result = install(
+                &exe,
+                v("0.2.0"),
+                host,
+                &files,
+                RELEASES,
+                &missing,
+                &tar(),
+                &Env::from_process(),
+            );
             let Err(err @ SelfError::Temp { .. }) = result else {
                 panic!("{host:?}: {result:?}");
             };
@@ -739,6 +758,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         );
         assert!(
             matches!(result, Err(SelfError::Unpack { exe, .. }) if exe == crate::executable(HOST)),
@@ -757,6 +777,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &no_tar,
+            &Env::from_process(),
         );
         assert!(
             matches!(result, Err(SelfError::Unpack { .. })),
@@ -789,6 +810,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         )
         .unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
@@ -811,6 +833,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         );
         assert_eq!(result, Err(SelfError::NoRelease { os: "macos" }));
         assert!(files.asked.lock().unwrap().is_empty());
@@ -852,6 +875,7 @@ mod tests {
             RELEASES,
             temp.path(),
             &tar(),
+            &Env::from_process(),
         );
         assert_eq!(
             result,

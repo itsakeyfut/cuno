@@ -292,7 +292,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
    - 表が答えない設定（ランタイムの選び方、`check` の方式、LTO）は、理由とともに書く。
 2. **検出**（`cuno-toolchain`）。そのコンパイラの検出のモジュール（GCC は `gcc.rs`）を作る。
    - 探す順: `[toolchain.paths]` の設定、`PATH`、配布物の標準の場所。同じファイルは 1 つにまとめる。
-   - 版、プレリリースか、ビルド対象、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、`TOOL_OPTION_VARIABLES` を取り除く）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
+   - 版、プレリリースか、ビルド対象、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、コンパイラに渡さない環境変数を取り除く。[architecture.md](architecture.md) の「子プログラムの環境」）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
    - 使うときだけ探す。そのコンパイラを選んだとき（`cuno-build` の `toolchain::ready`）と `cuno doctor` で呼び、ほかのコンパイラのビルドや `fmt`・`lint` では起動しない。
    - `[toolchain.paths]` の設定は、`cuno-manifest` の `Settings` の読み出し（GCC は `Settings::gcc_path`）で読む。`config.rs` の `Tool` にそのツールがあることを確かめ、設定の表のテストに足す。
 3. **種類**（`cuno-toolchain` の `compiler.rs`）。`CompilerKind` に種類を、`CompilerKind::ALL` に同じ種類を足し、コンパイルエラーになった `match` をすべて答える。新しい系統（`Family`）、書き方（`Syntax`）、ヘッダ依存の取り方（`Dependencies`）が要るなら足す。主な答え:
@@ -304,7 +304,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
    - 見つからないとき、使えるものがないときの `help:` に、入れ方を書く（`error.rs`）。
    - MSVC のツールセットを使わないコンパイラなら、Visual Studio が見つからなくてもビルドが止まらないこと（`toolchain::ready`）と、`cuno doctor` がそれを問題にしないことを確かめる。
 5. **環境**（`prepare.rs`）。起動に要る環境を作る。
-   - そのコンパイラが自分で読む環境変数は `TOOL_OPTION_VARIABLES` に足して取り除く。
+   - そのコンパイラが自分で読む環境変数は、コンパイラに渡さない環境変数の一覧（`cuno-core` の `Child::Compiler`）に足して取り除く。
    - コマンドの識別（変更の判定）に要るもの、つまり標準ヘッダのディレクトリ（`Prepared::include_dirs`）と、全プログラムにリンクするランタイムのファイルを、`Prepared` に持たせる。[build.md](build.md#変更の判定) の、同じ名前のファイルの出現を見逃さないため。
 6. **フラグ**（`flags/`）。`compile.rs`、`link.rs` の各行と、`library_files`（リンカが探すライブラリのファイル名を、探す順に）、色の指定、ヘッダ依存のファイル、規格を受け付ける版（`check_edition`）。
    - clang 系のツールに渡すコマンド（`clang_tools.rs`）には、ビルド対象と、ビルドが見る版のマクロ（GCC は `-fgnuc-version`。どの版をどのマクロで伝えるかは、`ToolContext::of` の、系統ごとの `match` に答える）を書く。

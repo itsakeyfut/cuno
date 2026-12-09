@@ -7,6 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use cuno_core::Env;
+use cuno_core::child::{Child, ChildEnv, child_env};
 
 use crate::compiler::CompilerKind;
 use crate::gcc::Gcc;
@@ -85,7 +86,7 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
     // `--version` and `/?` say (`docs/en/specs/toolchain.md`, "How it is
     // resolved").
     let llvm = find_llvm_tools(
-        &env.without(&TOOL_OPTION_VARIABLES),
+        &child_env(env, Child::Compiler).env,
         host,
         explicit,
         found,
@@ -98,30 +99,6 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
     }
 }
 
-/// Variables compilers and linkers read options or include paths from by
-/// themselves, which would add flags no command line shows
-/// (`toolchain.md`, "How it is resolved").
-pub const TOOL_OPTION_VARIABLES: [&str; 14] = [
-    "CL",
-    "_CL_",
-    "LINK",
-    "_LINK_",
-    // Edits clang and clang-cl make to their own command line.
-    "CCC_OVERRIDE_OPTIONS",
-    "CPATH",
-    "C_INCLUDE_PATH",
-    "CPLUS_INCLUDE_PATH",
-    // GCC's: where its linker finds libraries and it finds its own
-    // programs, and a second dependency file it would write.
-    "LIBRARY_PATH",
-    "GCC_EXEC_PREFIX",
-    "COMPILER_PATH",
-    "DEPENDENCIES_OUTPUT",
-    "SUNPRO_DEPENDENCIES",
-    // GCC's: compiles each file twice, adding `-fcompare-debug`.
-    "GCC_COMPARE_DEBUG",
-];
-
 /// The environment the selected compiler runs in.
 #[derive(Clone, Debug)]
 pub struct Prepared {
@@ -130,7 +107,7 @@ pub struct Prepared {
     pub env: Env,
     /// The Windows SDK, when a toolset is used.
     pub sdk: Option<WindowsSdk>,
-    /// The [`TOOL_OPTION_VARIABLES`] that were set and are left out of
+    /// The variables a compiler is not given ([`Child::warned`]) that were set and are left out of
     /// `env`, for the build to warn about.
     pub ignored: Vec<&'static str>,
     /// What GCC builds with besides its command line, when GCC is used.
@@ -288,11 +265,10 @@ pub fn prepare(
     registry: &dyn Registry,
     run: &dyn Runner,
 ) -> Result<Prepared, ToolchainError> {
-    let ignored: Vec<&'static str> = TOOL_OPTION_VARIABLES
-        .into_iter()
-        .filter(|name| env.get(name).is_some())
-        .collect();
-    let clean = env.without(&TOOL_OPTION_VARIABLES);
+    let ChildEnv {
+        env: clean,
+        ignored,
+    } = child_env(env, Child::Compiler);
     let Some(toolset) = &selected.msvc else {
         let (env, gcc) = match selected.kind {
             CompilerKind::Gcc => {
@@ -1128,10 +1104,56 @@ End of search list.
         )
         .unwrap();
         assert_eq!(prepared.ignored, ["CL", "_LINK_", "CPATH", "LIBRARY_PATH"]);
-        for name in TOOL_OPTION_VARIABLES {
+        for name in Child::Compiler.warned() {
             assert_eq!(prepared.env.get(name), None, "{name}");
         }
         assert_eq!(prepared.env.get("KEEP").unwrap(), "1");
+    }
+
+    /// What preparing the compiler's environment sets reaches a recipe's
+    /// CMake too: CMake's cleaning ([`Child::Cmake`]) runs on the prepared
+    /// environment and leaves out the families CMake reads (`*_ROOT`,
+    /// `*_DIR`, `CMAKE_*`), so a toolset's variable named like one would be
+    /// lost from recipe builds without a word (`docs/en/specs/
+    /// dependencies.md`, "Building").
+    ///
+    /// Mutation: have preparing set a variable CMake's cleaning removes
+    /// (`ANDROID_NDK_ROOT`), or clean CMake's environment before the
+    /// toolset is applied; this test fails.
+    #[test]
+    fn what_preparing_sets_reaches_a_recipe_s_cmake() {
+        let root = tempfile::tempdir().unwrap();
+        let kits = root.path().join("Kits");
+        complete_sdk(&kits, "10.0.28000.0");
+        let toolset = MsvcToolset {
+            dir: root.path().join("VS/VC/Tools/MSVC/14.52.1"),
+            cl_version: Version {
+                major: 19,
+                minor: 52,
+                patch: 1,
+            },
+        };
+        let env = env();
+        let prepared = prepare(
+            &selected(Some(toolset)),
+            &env,
+            HostOs::Windows,
+            windows(),
+            &Kits(kits),
+            &Nothing,
+        )
+        .unwrap();
+        let cmake = child_env(&prepared.env, Child::Cmake).env;
+        let set: Vec<String> = prepared
+            .env
+            .vars()
+            .filter(|(name, value)| env.get(&name.to_string_lossy()) != Some(*value))
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert!(set.iter().any(|name| name == "INCLUDE"), "{set:?}");
+        for name in &set {
+            assert_eq!(cmake.get(name), prepared.env.get(name), "{name}");
+        }
     }
 
     /// A search that did not run, or failed, looked for nothing, so doctor

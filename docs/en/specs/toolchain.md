@@ -292,7 +292,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
    - What the tables do not answer (how the runtime is chosen, how `check` works, LTO) is written with its reasons.
 2. **Detection** (`cuno-toolchain`). Make a detection module for the compiler (GCC's is `gcc.rs`).
    - The search order: the `[toolchain.paths]` setting, `PATH`, then the distribution's standard places. The same file is listed once.
-   - Read what choosing it needs, such as its version, whether it is a pre-release, its target and its runtime, from output that no language setting changes (GCC's `-dumpfullversion`, `-dumpmachine`). Run it in the environment the build gives it (GCC with its own directory added to `PATH` and `TOOL_OPTION_VARIABLES` removed), and in a working directory where it reads none of the project's files.
+   - Read what choosing it needs, such as its version, whether it is a pre-release, its target and its runtime, from output that no language setting changes (GCC's `-dumpfullversion`, `-dumpmachine`). Run it in the environment the build gives it (GCC with its own directory added to `PATH`, and the variables a compiler is not given removed; [architecture.md](architecture.md), "Environment of a child program"), and in a working directory where it reads none of the project's files.
    - Look for it only when it is used: when it is chosen (`toolchain::ready` in `cuno-build`) and in `cuno doctor`. Builds with other compilers, `fmt` and `lint` do not start it.
    - The `[toolchain.paths]` setting is read through an accessor on `Settings` in `cuno-manifest` (GCC's is `Settings::gcc_path`). Check that `Tool` in `config.rs` has the tool, and add it to the settings table's test.
 3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and answer every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main answers:
@@ -304,7 +304,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
    - The `help:` for none found and none usable says how to install it (`error.rs`).
    - For a compiler that uses no MSVC toolset, check that a missing Visual Studio does not stop its build (`toolchain::ready`) and that `cuno doctor` does not report it as a problem.
 5. **Environment** (`prepare.rs`). Build the environment it runs in.
-   - Add the environment variables it reads for itself to `TOOL_OPTION_VARIABLES`, so they are left out.
+   - Add the environment variables it reads for itself to the list of variables a compiler is not given (`Child::Compiler` in `cuno-core`), so they are left out.
    - Give `Prepared` what identifies its commands for deciding what changed: its standard header directories (`Prepared::include_dirs`) and the runtime files it links into every program, so that a file of the same name appearing is not missed ([build.md](build.md#deciding-what-changed)).
 6. **Flags** (`flags/`). Every row in `compile.rs` and `link.rs`, plus `library_files` (the file names its linker tries for a library, in the order it tries them), the color flags, the header dependency file, and the versions that accept each standard (`check_edition`).
    - The command given to clang-based tools (`clang_tools.rs`) names the target and the version macro the build sees (`-fgnuc-version` for GCC; which version is told through which macro is answered in the per-family `match` of `ToolContext::of`).

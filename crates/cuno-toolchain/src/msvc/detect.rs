@@ -25,11 +25,6 @@ const VSWHERE_ARGS: [&str; 9] = [
     "json",
 ];
 
-/// Variables cl.exe reads options from (`CL` before the command line, `_CL_`
-/// after it). A user's `CL=/nologo` would hide the banner the version is read
-/// from, so they are removed when cl.exe is asked its version.
-const CL_OPTION_VARIABLES: [&str; 2] = ["CL", "_CL_"];
-
 /// One Visual Studio or Build Tools installation with the C++ x64 tools.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VsInstallation {
@@ -107,7 +102,10 @@ pub fn find_installations(
         return Err(ToolchainError::VswhereFailed { detail });
     }
 
-    let cl_env = env.without(&CL_OPTION_VARIABLES);
+    // The environment the build runs cl in (`architecture.md`, "What goes
+    // in `cuno-core`"): without `CL` and `_CL_`, where a user's
+    // `CL=/nologo` would hide the banner the version is read from.
+    let cl_env = cuno_core::child::child_env(env, cuno_core::child::Child::Compiler).env;
     let mut installations = Vec::new();
     let mut first_unusable = None;
     for found in parse_vswhere(&output.stdout)? {
@@ -443,14 +441,25 @@ mod tests {
         assert!(found[0].prerelease && !found[0].complete, "{found:?}");
     }
 
-    /// Mutation: pass the environment through unchanged to cl.exe (a user's
-    /// `CL=/nologo` then hides the banner), or drop the variables vswhere is
-    /// given; this test fails.
+    /// cl's version is asked in the environment the build gives a compiler
+    /// (`docs/en/specs/architecture.md`, "What goes in `cuno-core`"):
+    /// without `CL` and `_CL_`, whose `CL=/nologo` would hide the banner,
+    /// and without every other variable the build leaves out.
+    ///
+    /// Mutation: pass the environment through unchanged to cl.exe, leave out
+    /// only `CL` and `_CL_` as detection once did, or drop the variables
+    /// vswhere is given; this test fails.
     #[test]
     fn cl_runs_without_the_cl_option_variables() {
         let (root, env) = tree(
             &[("VS", &["14.52.37025"])],
-            &[("CL", "/nologo"), ("_CL_", "/W4"), ("KEEP", "1")],
+            &[
+                ("CL", "/nologo"),
+                ("_CL_", "/W4"),
+                ("CPATH", "C:/elsewhere"),
+                ("VSINSTALLDIR", "C:/other"),
+                ("KEEP", "1"),
+            ],
         );
         let fake = Fake::default()
             .answer(
@@ -462,11 +471,13 @@ mod tests {
         find_installations(&env, &fake).unwrap();
         let ran = fake.ran.borrow();
         let cl = ran.iter().find(|r| r.line.ends_with("cl.exe")).unwrap();
-        assert!(
-            !cl.env.iter().any(|n| n == "CL" || n == "_CL_"),
-            "{:?}",
-            cl.env
-        );
+        for left_out in ["CL", "_CL_", "CPATH", "VSINSTALLDIR"] {
+            assert!(
+                !cl.env.iter().any(|n| n == left_out),
+                "{left_out}: {:?}",
+                cl.env
+            );
+        }
         assert!(cl.env.iter().any(|n| n == "KEEP"), "{:?}", cl.env);
         assert!(
             ran[0].env.iter().any(|n| n == "CL"),
