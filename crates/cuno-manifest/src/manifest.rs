@@ -139,6 +139,11 @@ fn library_name(path: &str) -> Option<&str> {
     plain.then_some(last)
 }
 
+/// The keys of a dependency refused as not available yet, as the spec
+/// lists them (`docs/en/specs/manifest.md`, "Implemented in MVP");
+/// `tests/spec_not_yet.rs` holds the two the same.
+pub const NOT_YET_DEPENDENCY_KEYS: [&str; 4] = ["link", "default-features", "optional", "package"];
+
 /// The macro cuno defines for what the library of the package `name`
 /// exports: the name in upper case, `-` written `_`, then `_API` (`my-lib`
 /// gives `MY_LIB_API`; `docs/en/specs/project-layout.md`, "Libraries").
@@ -1476,12 +1481,16 @@ impl Check<'_> {
                 ));
             }
         };
-        for (field, value) in [
-            ("link", &table.link),
-            ("default-features", &table.default_features),
-            ("optional", &table.optional),
-            ("package", &table.package),
-        ] {
+        for field in NOT_YET_DEPENDENCY_KEYS {
+            // A key listed with no field here panics on the first dependency
+            // read, which every manifest test with one does.
+            let value = match field {
+                "link" => &table.link,
+                "default-features" => &table.default_features,
+                "optional" => &table.optional,
+                "package" => &table.package,
+                _ => unreachable!("every key in NOT_YET_DEPENDENCY_KEYS is read here"),
+            };
             if value.is_some() {
                 let path = format!("{prefix}.{field}");
                 return Err(self.not_yet(&path, &format!("`{field}` in a dependency")));
