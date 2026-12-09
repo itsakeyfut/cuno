@@ -202,28 +202,20 @@ impl CompilerKind {
         }
     }
 
-    /// The driver that links objects compiled by `program` for `target`,
-    /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
-    /// so C++ links with the `g++` beside it, named as `program` is with
-    /// `gcc` read `g++` (`gcc-13` gives `g++-13`, `gcc.exe` `g++.exe`); and
-    /// on Linux and macOS Clang's `clang` (Apple's too) none either, so C++
-    /// links with the `clang++` beside it, named likewise (`clang-18` gives
-    /// `clang++-18`; `docs/en/specs/build.md`, "Linking"). Every other driver links both
-    /// languages: on Windows the objects name the MSVC standard library
-    /// themselves.
-    pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
-        // Clang's `clang` adds no C++ standard library outside the MSVC ABI,
-        // the only ABI cuno's Clang builds COFF for.
-        let adds_no_cxx_library = match target.format() {
-            BinaryFormat::Coff => false,
-            BinaryFormat::Elf | BinaryFormat::MachO => true,
-        };
+    /// The C++ driver beside `program`, named as `program` is: GCC's `gcc`
+    /// read `g++` (`gcc-13` gives `g++-13`, `gcc.exe` `g++.exe`), Clang's
+    /// `clang` read `clang++` (`clang-18` gives `clang++-18`), every other
+    /// driver itself. The C++ link takes it where `program` adds no C++
+    /// standard library ([`CompilerKind::link_driver`]), and a recipe's
+    /// CMake is told it as its C++ compiler, so the two never disagree
+    /// (`docs/en/specs/build.md`, "Linking").
+    pub fn cxx_driver(self, program: &Path) -> PathBuf {
         let name = program
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         match self {
-            CompilerKind::Gcc if cxx => match name.strip_prefix("gcc") {
+            CompilerKind::Gcc => match name.strip_prefix("gcc") {
                 // The version suffix kept: `g++` alone may be another
                 // GCC's, whose C++ library the objects were not built for.
                 Some(rest) => program.with_file_name(format!("g++{rest}")),
@@ -239,19 +231,40 @@ impl CompilerKind {
                     program.with_file_name(name)
                 }
             },
-            CompilerKind::Clang | CompilerKind::AppleClang if cxx && adds_no_cxx_library => {
-                match name.strip_prefix("clang") {
-                    Some(rest) if !rest.starts_with("++") => {
-                        program.with_file_name(format!("clang++{rest}"))
-                    }
-                    // `clang++` already, or a name that does not start with
-                    // `clang` (`cc` pointing at it), is kept as given: no
-                    // `clang++` can be named from it, and one guessed beside
-                    // it may be another Clang's. A C++ link through it then
-                    // fails loudly for want of the C++ library, rather than
-                    // linking with another compiler.
-                    _ => program.to_owned(),
+            CompilerKind::Clang | CompilerKind::AppleClang => match name.strip_prefix("clang") {
+                Some(rest) if !rest.starts_with("++") => {
+                    program.with_file_name(format!("clang++{rest}"))
                 }
+                // `clang++` already, or a name that does not start with
+                // `clang` (`cc` pointing at it), is kept as given: no
+                // `clang++` can be named from it, and one guessed beside
+                // it may be another Clang's. A C++ link through it then
+                // fails loudly for want of the C++ library, rather than
+                // linking with another compiler.
+                _ => program.to_owned(),
+            },
+            CompilerKind::Msvc | CompilerKind::ClangCl => program.to_owned(),
+        }
+    }
+
+    /// The driver that links objects compiled by `program` for `target`,
+    /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
+    /// so C++ links with its [`CompilerKind::cxx_driver`]; and on Linux and
+    /// macOS Clang's `clang` (Apple's too) none either, so C++ links with
+    /// its likewise (`docs/en/specs/build.md`, "Linking"). Every other
+    /// driver links both languages: on Windows the objects name the MSVC
+    /// standard library themselves.
+    pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
+        // Clang's `clang` adds no C++ standard library outside the MSVC ABI,
+        // the only ABI cuno's Clang builds COFF for.
+        let adds_no_cxx_library = match target.format() {
+            BinaryFormat::Coff => false,
+            BinaryFormat::Elf | BinaryFormat::MachO => true,
+        };
+        match self {
+            CompilerKind::Gcc if cxx => self.cxx_driver(program),
+            CompilerKind::Clang | CompilerKind::AppleClang if cxx && adds_no_cxx_library => {
+                self.cxx_driver(program)
             }
             CompilerKind::Gcc
             | CompilerKind::Msvc
