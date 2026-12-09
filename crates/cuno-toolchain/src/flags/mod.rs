@@ -18,7 +18,7 @@ pub use compile::{
     CompileInput, LibraryKind, Mode, check_standard, color_args, compile_args, compile_flags,
     dependency_args,
 };
-pub use link::{LinkInput, Linked, library_files, link_args};
+pub use link::{LinkInput, Linked, library_files, library_name, link_args};
 
 pub use settings::{
     BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem, Warnings,
