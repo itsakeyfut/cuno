@@ -37,7 +37,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 
 **With Cargo**: `cargo install --locked cuno`.
 
-What each system needs, installing from a release archive, a given version or a release candidate, and updating and uninstalling are in [INSTALL.md](https://github.com/itsakeyfut/cuno/blob/main/INSTALL.md).
+Where each installer puts cuno, and the `PATH` and `CUNO_HOME` settings, are in [INSTALL.md](https://github.com/itsakeyfut/cuno/blob/main/INSTALL.md).
 
 ## Concept
 
