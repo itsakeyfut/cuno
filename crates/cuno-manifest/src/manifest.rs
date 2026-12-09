@@ -3606,6 +3606,16 @@ indent-width = 2
                 with("[build]\nlinks = [\"lib/libm.so\"]\n"),
                 "put its directory in `lib-dirs` and write the name alone, \"m\"",
             ),
+            // A path's last part that is a flag or a hidden file names no
+            // library.
+            (
+                with("[build]\nlinks = [\"vendor/-lfoo\"]\n"),
+                "put its directory in `lib-dirs` and write the library's name alone",
+            ),
+            (
+                with("[build]\nlinks = [\"vendor/.x\"]\n"),
+                "put its directory in `lib-dirs` and write the library's name alone",
+            ),
             (
                 with("[toolchain.version]\nclang = \"17\"\n"),
                 "write conditions such as \">=17\" or \">=19.29, <19.50\"",

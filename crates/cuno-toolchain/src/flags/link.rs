@@ -116,9 +116,14 @@ fn files_on(os: TargetOs, kind: CompilerKind, lib: &str) -> Vec<String> {
 /// The library `file` is the file of, as some compiler looks for it from a
 /// `links` name on some system ([`library_files`], read backwards):
 /// `user32` for `user32.lib`, `m` for `libm.so`, `libm.a` or `libm.dylib`,
-/// `z` for `libz.dll.a`. `None` for a name no compiler takes for a file,
-/// or one that leaves nothing plain (`docs/en/specs/manifest.md`,
-/// `links`).
+/// `z` for `libz.dll.a`, `libssl` for `libssl.lib`. `None` for a name no
+/// compiler takes for a file, or one that leaves nothing plain
+/// (`docs/en/specs/manifest.md`, `links`).
+///
+/// Where a file reads as more than one name, the longest suffix decides
+/// (`libz.dll.a` is `z`, not `z.dll`), then the name more compilers find
+/// it by: `libssl.lib` is `libssl`, which the MSVC ABI's compilers and
+/// MinGW's GCC all find, not `ssl`, which MinGW's alone does.
 pub fn library_name(file: &str) -> Option<&str> {
     // Only an ASCII name is plain, and the cuts below are by byte.
     if !file.is_ascii() {
@@ -140,7 +145,9 @@ pub fn library_name(file: &str) -> Option<&str> {
         | CompilerKind::AppleClang => (),
     };
     let lower = file.to_ascii_lowercase();
-    let mut best: Option<(usize, &str)> = None;
+    // Each name the file reads as: its suffix's length, how many compilers
+    // find the file by it, and its prefix's length.
+    let mut names: Vec<(&str, usize, usize, usize)> = Vec::new();
     for os in [TargetOs::Windows, TargetOs::Linux, TargetOs::Macos] {
         for kind in kinds {
             for pattern in files_on(os, kind, "\0") {
@@ -152,20 +159,26 @@ pub fn library_name(file: &str) -> Option<&str> {
                     continue;
                 };
                 let name = &file[prefix.len()..prefix.len() + stem.len()];
+                // Not a flag (`-lfoo.lib`), nor a hidden file's name.
                 let plain = !name.is_empty()
-                    && !name.starts_with('.')
+                    && !name.starts_with(['-', '.'])
                     && name
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"_-+.".contains(&b));
-                // The longest pattern names the library: `libz.dll.a` is
-                // `z`, not `z.dll`.
-                if plain && best.is_none_or(|(len, _)| prefix.len() + suffix.len() > len) {
-                    best = Some((prefix.len() + suffix.len(), name));
+                if !plain {
+                    continue;
+                }
+                match names.iter_mut().find(|n| n.0 == name) {
+                    Some(known) => known.2 += 1,
+                    None => names.push((name, suffix.len(), 1, prefix.len())),
                 }
             }
         }
     }
-    best.map(|(_, name)| name)
+    names
+        .into_iter()
+        .max_by_key(|&(_, suffix, compilers, prefix)| (suffix, compilers, prefix))
+        .map(|(name, ..)| name)
 }
 
 /// What GCC links besides the objects and `links` for `target`, for either
@@ -564,7 +577,9 @@ mod tests {
     /// (`docs/en/specs/manifest.md`, `links`).
     ///
     /// Mutation: drop a system's patterns, keep the prefix, take the
-    /// shortest pattern, or accept an empty name; this test fails.
+    /// shortest suffix, prefer the name fewer compilers find (`ssl` for
+    /// `libssl.lib`), accept an empty name or a flag, or refuse a `+`;
+    /// this test fails.
     #[test]
     fn a_library_file_reads_back_to_its_name() {
         for (file, name) in [
@@ -574,7 +589,12 @@ mod tests {
             ("libm.so", Some("m")),
             ("libm.dylib", Some("m")),
             ("libz.dll.a", Some("z")),
+            ("z.dll.a", Some("z")),
             ("z.dll", Some("z")),
+            ("libssl.lib", Some("libssl")),
+            ("libstdc++.a", Some("stdc++")),
+            ("LIBM.SO", Some("M")),
+            ("-lfoo.lib", None),
             ("m", None),
             ("libm", None),
             (".lib", None),
