@@ -2941,7 +2941,7 @@ mod tests {
         assert_eq!(found, dir.path().join("2.0.0"));
         // Depending on the current drive: refused, not read from it.
         if cfg!(windows) {
-            for value in ["C:1.4.300", r"\VulkanSDK"] {
+            for value in ["C:1.4.300", r"\VulkanSDK", "/VulkanSDK", "C:"] {
                 assert_eq!(
                     at(value, dir.path()).unwrap_err(),
                     (
