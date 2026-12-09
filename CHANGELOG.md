@@ -7,6 +7,54 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+cuno runs on Linux and macOS as it does on Windows: build, run, test, fmt
+and lint with GCC and Clang on Linux, and Apple Clang and LLVM's Clang on
+macOS, with dependencies and recipes. Five more libraries are in the
+recipe index: GLFW, Box2D, glm, stb and EnTT.
+
+### Added
+
+- Linux x64: GCC and Clang are found and chosen, and every command works,
+  dependencies and recipes included. cuno for Linux is a static binary,
+  installed with `install.sh` and updated with `cuno self update`.
+- macOS arm64: Apple Clang and LLVM's Clang, with dependencies, recipes
+  and installed libraries. cuno for macOS is installed with `install.sh`
+  and updated with `cuno self update`.
+- Header-only libraries in the recipe index, and recipes for GLFW, Box2D,
+  glm, stb and EnTT.
+- A recipe finds its releases from upstream's tags: `cuno add <name>`
+  takes the newest release within the major version cuno verified, and a
+  version you choose is checked upstream when you choose it.
+- Fetching and building recipes show their progress on one line.
+- The README gives the install command for Windows, Linux and macOS, and
+  `INSTALL.md` says where each installer puts cuno, the `PATH` and
+  `CUNO_HOME` settings, and how to uninstall.
+
+### Changed
+
+- `links` refuses a library's file name (`ssl.lib`, `libssl.so`) for
+  every compiler, with the name to write instead.
+- The dependency keys not available yet are the spec's list, each
+  refused by name.
+
+### Fixed
+
+- `cuno new`, `cuno init` and `cuno vendor` run git without the
+  variables a git hook sets (`GIT_DIR`), so a package gets its own
+  repository.
+- cl's version is read in the environment the build gives it, and a
+  self update's `tar` gets none of the options `TAR_OPTIONS` would add.
+- A lock another cuno holds on cuno home is said while waiting, and an
+  error names it when it is held too long.
+- A drive-relative path in an installed library's variable is refused.
+- A MinGW recipe's import library is taken as `ld` would find it.
+- The test headers build without warnings under GCC's and Clang's
+  stricter warnings, and the C++23 sample builds where there is no
+  `std::println`.
+- A read-only `Cuno.toml` is refused on every system.
+
 ## [0.4.0] - 2026-12-06
 
 Existing C/C++ libraries are used with `cuno add <name>`: cuno builds them
