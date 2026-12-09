@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.5.0-rc.1]
+## [0.5.0-rc.2]
 
 cuno runs on Linux and macOS as it does on Windows: build, run, test, fmt
 and lint with GCC and Clang on Linux, and Apple Clang and LLVM's Clang on
@@ -28,6 +28,9 @@ recipe index: GLFW, Box2D, glm, stb and EnTT.
   takes the newest release within the major version cuno verified, and a
   version you choose is checked upstream when you choose it.
 - Fetching and building recipes show their progress on one line.
+- The README gives the install command for Windows, Linux and macOS, and
+  `INSTALL.md` says where each installer puts cuno, the `PATH` and
+  `CUNO_HOME` settings, and how to uninstall.
 
 ### Changed
 
