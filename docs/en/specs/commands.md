@@ -173,6 +173,8 @@ With `git`:
 
 - If git is not installed, a warning is printed and the behavior is the same as `none`.
 - When creating inside an existing Git repository, `git init` is not run (same as cargo). `.gitignore` is still generated.
+- git is run as it is for fetching dependencies ([dependencies.md](dependencies.md), "Fetching and the cache"): it is found on `PATH` the same way, and the variables that point at another repository (`GIT_DIR` and the like) are not passed to it.
+  - Reason: when `cuno new` runs inside a git hook, it does not initialize another repository instead of the package it made and report success.
 
 #### Generated files
 

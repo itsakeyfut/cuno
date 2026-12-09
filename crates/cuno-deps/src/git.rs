@@ -109,6 +109,35 @@ impl<'a> Git<'a> {
         })
     }
 
+    /// `git init --quiet` in `dir`, making it a repository of its own: for
+    /// `cuno new` and `cuno init` (`docs/en/specs/commands.md`, "`cuno new
+    /// <path>`"), run as every other git cuno runs.
+    pub fn init(&self, dir: &Path) -> Result<(), GitFailure> {
+        self.run(dir, &[OsStr::new("init"), OsStr::new("--quiet")])
+            .map(drop)
+    }
+
+    /// Whether git, run in `root`, ignores `file` (`git check-ignore -q`:
+    /// exit 0 ignored, 1 not). Anything else, such as `root` outside a
+    /// repository, is not ignored. For `cuno vendor`'s warning
+    /// (`docs/en/specs/dependencies.md`, "vendor (dependencies kept in the
+    /// repository)").
+    pub fn ignores(&self, root: &Path, file: &Path) -> bool {
+        let args: Vec<&OsStr> = SETTINGS
+            .iter()
+            .map(|s| OsStr::new(*s))
+            .chain([
+                OsStr::new("check-ignore"),
+                OsStr::new("-q"),
+                OsStr::new("--"),
+                file.as_os_str(),
+            ])
+            .collect();
+        self.runner
+            .run_in(&self.program, &args, &self.env, root)
+            .is_ok_and(|out| out.success)
+    }
+
     /// Runs `git` with [`SETTINGS`] and `args` in `cwd`.
     fn run(&self, cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, GitFailure> {
         let all: Vec<&OsStr> = SETTINGS
@@ -323,15 +352,17 @@ mod tests {
         git.commit_of(&db, "-rev").unwrap();
         git.checkout(Path::new("-db"), &commit, &into).unwrap();
         git.tags(Path::new("."), "--upload-pack=x").unwrap();
+        assert!(git.ignores(Path::new("."), Path::new("-file")));
 
         let commands = runner.0.borrow();
-        let expected: [(&str, &OsStr); 6] = [
+        let expected: [(&str, &OsStr); 7] = [
             ("init", OsStr::new("-bare")),
             ("fetch", OsStr::new("--upload-pack=x")),
             ("rev-parse", OsStr::new("-rev^{commit}")),
             ("clone", OsStr::new("-db")),
             ("checkout", OsStr::new(commit.as_str())),
             ("ls-remote", OsStr::new("--upload-pack=x")),
+            ("check-ignore", OsStr::new("-file")),
         ];
         assert_eq!(commands.len(), expected.len(), "{commands:?}");
         for (args, (what, value)) in commands.iter().zip(expected) {
@@ -348,5 +379,32 @@ mod tests {
                 assert!(after_the_options(args, value), "{what}: {args:?}");
             }
         }
+    }
+
+    /// `ignores` answers what git's `check-ignore` says: a file the
+    /// `.gitignore` names is ignored, one it does not name is not, and
+    /// outside any repository nothing is (`docs/en/specs/dependencies.md`,
+    /// "vendor (dependencies kept in the repository)"). Skipped when git
+    /// is not on `PATH`.
+    ///
+    /// Mutation: answer true whatever git's exit code, or false whatever it
+    /// is; this test fails.
+    #[test]
+    fn ignores_answers_as_git_does() {
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let Some(git) = Git::find(&env, &runner) else {
+            return;
+        };
+        let outside = tempfile::tempdir().unwrap();
+        let repo = outside.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git.init(&repo).unwrap();
+        std::fs::write(repo.join(".gitignore"), ".cuno/\n").unwrap();
+        assert!(git.ignores(&repo, &repo.join(".cuno").join("config.toml")));
+        assert!(!git.ignores(&repo, &repo.join("Cuno.toml")));
+        let alone = outside.path().join("alone");
+        std::fs::create_dir(&alone).unwrap();
+        assert!(!git.ignores(&alone, &alone.join("Cuno.toml")));
     }
 }

@@ -352,6 +352,31 @@ fn the_name_and_the_place_are_the_packages() {
     );
 }
 
+/// A `GIT_DIR` inherited from a git hook does not redirect `git init`:
+/// the package gets its own repository and the other is left alone, as
+/// for every git cuno runs (`commands.md`, "`cuno new <path>`").
+///
+/// Mutation: pass the process environment to `git init` again (start git
+/// with `std::process::Command::new("git")`); this test fails.
+#[test]
+fn git_init_ignores_an_inherited_git_dir() {
+    let p = Project::new();
+    let other = p.cuno(&["new", "other"]);
+    assert_eq!(other.code, Some(0), "{}", other.stderr);
+    let other_git = p.path().join("other/.git");
+    let config = std::fs::read(other_git.join("config")).unwrap();
+    let made = cuno_in(
+        &p,
+        p.path(),
+        &["new", "app"],
+        &[("GIT_DIR", other_git.to_str().unwrap())],
+    );
+    assert_eq!(made.code, Some(0), "{}", made.stderr);
+    assert!(p.path().join("app/.git").is_dir(), "{}", made.stderr);
+    assert!(p.path().join("app/.gitignore").is_file());
+    assert_eq!(std::fs::read(other_git.join("config")).unwrap(), config);
+}
+
 /// When `git init` fails, a warning carries git's own message and no
 /// `.gitignore` is written; a warning survives `-q`; a file that cannot be
 /// written is exit code 3 naming it (`commands.md`, "`cuno new <path>`").
@@ -362,13 +387,14 @@ fn the_name_and_the_place_are_the_packages() {
 #[test]
 fn failures_are_said_and_left_to_see() {
     let p = Project::new();
-    std::fs::write(p.path().join("afile"), "").unwrap();
-    let bad_git = p.path().join("afile").join("sub");
+    // A global configuration git cannot read fails every git command.
+    std::fs::write(p.path().join("bad.cfg"), "[[[\n").unwrap();
+    let bad_config = p.path().join("bad.cfg");
     let failed = cuno_in(
         &p,
         p.path(),
         &["new", "app"],
-        &[("GIT_DIR", bad_git.to_str().unwrap())],
+        &[("GIT_CONFIG_GLOBAL", bad_config.to_str().unwrap())],
     );
     assert_eq!(failed.code, Some(0), "{}", failed.stderr);
     assert!(
@@ -384,6 +410,7 @@ fn failures_are_said_and_left_to_see() {
         "warning: git was not found; the package is not under version control\n"
     );
 
+    std::fs::write(p.path().join("afile"), "").unwrap();
     let blocked = p.cuno(&["new", "afile/sub"]);
     assert_eq!(blocked.code, Some(3), "{}", blocked.stderr);
     assert!(

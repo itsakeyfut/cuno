@@ -301,3 +301,29 @@ fn only_cuno_toolchain_reads_include() {
         .collect();
     assert!(readers.is_empty(), "{readers:?}");
 }
+
+/// No crate starts git itself: every git cuno runs goes through
+/// `cuno_deps::Git`, which finds it on `PATH` as the spec says and leaves
+/// out the variables that point at another repository
+/// (`docs/en/specs/dependencies.md`, "Fetching and the cache";
+/// `commands.md`, "`cuno new <path>`").
+///
+/// Mutation: start `git init` in cuno-cli with
+/// `std::process::Command::new("git")` again; this test fails.
+#[test]
+fn only_cuno_deps_runs_git() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    rust_files(&root.join("src"), &mut files);
+    let spawning: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .unwrap()
+                .contains(concat!("Command::new(", "\"git\")"))
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    assert!(spawning.is_empty(), "{spawning:?}");
+}

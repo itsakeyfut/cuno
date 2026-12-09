@@ -915,7 +915,7 @@ The installed library has to meet the `version` requirement of every dependency 
 
 `cuno vendor` copies the sources of the dependencies that are fetched into the project's `vendor/`, and writes `[vendor] dir = "vendor"` in the project's `.cuno/config.toml` ([commands.md](commands.md#cuno-vendor)). With `vendor/`, `.cuno/config.toml` and `Cuno.lock` committed, another machine builds without fetching any dependency.
 
-- When Git ignores `.cuno/config.toml` (the `.gitignore` of `cuno new` ignores `.cuno/`), it warns. Without Git, this is not checked.
+- When Git ignores `.cuno/config.toml` (the `.gitignore` of `cuno new` ignores `.cuno/`), it warns. Without Git, this is not checked. The git that checks is run as for fetching ("Fetching and the cache" above).
 
   ```text
   warning: .cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/
