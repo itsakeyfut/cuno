@@ -97,7 +97,7 @@ impl GitReference {
 /// keys are checked, so a mistyped key is reported rather than dropped.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
-pub(super) struct RawDependencyTable {
+struct RawDependencyTable {
     git: Option<String>,
     tag: Option<String>,
     rev: Option<String>,
@@ -194,7 +194,7 @@ impl DependencyRefusal {
 /// `@`) where ssh takes one, after a scheme holding `ssh` or in the
 /// `<user>@<host>:<path>` form, which has no place for a password
 /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
-pub(super) fn holds_credentials(value: &str) -> bool {
+fn holds_credentials(value: &str) -> bool {
     // A scheme: a letter, then letters, digits, `+`, `-` or `.`.
     let (scheme, rest) = match value.split_once(':') {
         Some((scheme, rest))

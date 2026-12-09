@@ -18,14 +18,14 @@ use serde::Deserialize;
 use crate::glob::Glob;
 use crate::read::{Doc, key};
 use crate::rule::{Placeholder, Rule, Template, output_error};
+use crate::{ConfigError, ConfigWarning, LocatedDir, Project, resolve_path, shown_path};
+
 mod dependency;
 
 pub use dependency::{
     Dependency, DependencyKey, DependencyRefusal, DependencySource, GitReference,
     NOT_YET_DEPENDENCY_KEYS, dependency_value_refusal, version_requirement,
 };
-
-use crate::{ConfigError, ConfigWarning, LocatedDir, Project, resolve_path, shown_path};
 
 /// A value read from a file, with what cuno read past.
 #[derive(Clone, Debug)]
