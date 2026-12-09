@@ -880,7 +880,14 @@ How the version is read (`version`) can also be written in the OS's table; on Li
 
 `[system]`'s `env` may not be empty. `include` and `lib` are relative paths inside the installation (empty, absolute, or holding `..`, they may not be written). Otherwise it is an error when the recipe is read (exit code 3).
 
-When the variable's value is a relative path, it is read from the directory cuno was run in.
+When the variable's value is a relative path, it is read from the directory cuno was run in. A value whose place depends on the current drive (on Windows, `C:1.4.300` or `\VulkanSDK`) is an error (exit code 3), and nothing is done.
+
+```text
+error: <variable> is `<value>`, which depends on the current drive
+help: set <variable> to an absolute path, or a path relative to the current directory
+```
+
+- Reason: it is treated as every other path is (`CUNO_TARGET_DIR` and the like). Read silently, it would use another version of the SDK found in that drive's current directory, and report the build as a success.
 
 If the installation has no `include` or `lib` directory, it is an error (exit code 3).
 
