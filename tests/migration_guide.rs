@@ -219,3 +219,59 @@ fn a_table_matches_its_pattern_part_by_part() {
     assert!(!instance_of("[platform.windows]", "[platform.<OS>.build]"));
     assert!(!instance_of("[buidl]", "[build]"));
 }
+
+/// The milestones whose release is out: each roadmap row (`| M8 | … |
+/// v0.5.0 | … |`) whose version has a section in `CHANGELOG.md`, and every
+/// milestone before the latest such one, since the MVP's first three have
+/// no version of their own.
+fn milestones_released() -> Vec<u32> {
+    let changelog = read("CHANGELOG.md");
+    let released = |version: &str| changelog.contains(&format!("## [{version}]"));
+    let mut latest = None;
+    for line in read("docs/en/roadmap.md").lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let (Some(m), Some(version)) = (cells.get(1), cells.get(3)) else {
+            continue;
+        };
+        let Some(n) = m.strip_prefix('M').and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        if version.strip_prefix('v').is_some_and(&released) {
+            latest = latest.max(Some(n));
+        }
+    }
+    latest.map_or_else(Vec::new, |latest| (0..=latest).collect())
+}
+
+/// No row of either language's guide calls something not yet supported
+/// and names a milestone whose release is out: what that milestone
+/// delivered is said as what cuno does today (`roadmap.md`; the guide's
+/// legend, "Not yet supported (Mn)").
+///
+/// Mutation: put back `Not yet supported (M5, `cuno init`)` in the English
+/// guide, or `未対応（M7、`[[build.rule]]`）` in the Japanese one; this
+/// test fails, naming the line.
+#[test]
+fn no_row_calls_a_released_milestone_unsupported() {
+    let released = milestones_released();
+    assert!(released.contains(&8), "{released:?}");
+    let mut wrong = Vec::new();
+    for (path, marker) in [
+        ("docs/en/guides/migration.md", "Not yet supported ("),
+        ("docs/ja/guides/migration.md", "未対応（"),
+    ] {
+        for (n, line) in read(path).lines().enumerate() {
+            for (i, _) in line.match_indices(marker) {
+                let after = &line[i + marker.len()..];
+                let Some(rest) = after.strip_prefix('M') else {
+                    continue;
+                };
+                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                if digits.parse::<u32>().is_ok_and(|m| released.contains(&m)) {
+                    wrong.push(format!("{path}:{}: {line}", n + 1));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
