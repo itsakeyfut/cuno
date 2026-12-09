@@ -21,6 +21,7 @@ fn main() {
         }),
         stdout_is_terminal: std::io::stdout().is_terminal(),
         stderr_is_terminal: std::io::stderr().is_terminal(),
+        stderr_width: stderr_width(),
         // cuno decides whether to color and writes escape codes itself. On a
         // Windows console these turn on its support for them, or are turned
         // into console calls where it has none; through a pipe they pass
@@ -36,4 +37,30 @@ fn main() {
     // A panic anywhere exits with Rust's own code, 101, the spec's code for an
     // internal error. This holds while `panic = "abort"` is not set in any
     // profile; tests/cli.rs, `a_panic_exits_101`, guards it.
+}
+
+/// The width of the console standard error writes to, in columns.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn stderr_width() -> Option<usize> {
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_ERROR_HANDLE,
+    };
+    // SAFETY: the handle is the process's own standard error, and the
+    // structure is written whole by the call before it is read.
+    unsafe {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = std::mem::zeroed();
+        if GetConsoleScreenBufferInfo(GetStdHandle(STD_ERROR_HANDLE), &mut info) == 0 {
+            return None;
+        }
+        let columns = i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1;
+        usize::try_from(columns).ok()
+    }
+}
+
+/// The width of the terminal standard error writes to, in columns, as
+/// `COLUMNS` gives it; cut at the usual 80 when it does not.
+#[cfg(not(windows))]
+fn stderr_width() -> Option<usize> {
+    std::env::var("COLUMNS").ok()?.parse().ok()
 }
