@@ -23,6 +23,8 @@ cuno run
 
 cuno runs on Windows x64, Linux x64 and macOS arm64, and builds with the compilers already on the machine: MSVC, clang or clang-cl on Windows, GCC or Clang on Linux, Apple Clang or LLVM's Clang on macOS. `cuno doctor` says what it finds and what is missing.
 
+Install with the script for your system (recommended; `cuno self update` keeps it current).
+
 **Windows**, in PowerShell:
 
 ```powershell
@@ -35,7 +37,7 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
 ```
 
-**With Cargo**: `cargo install --locked cuno`.
+**With Cargo**: `cargo install --locked cuno` (updated by running it again, not by `cuno self update`).
 
 Where each installer puts cuno, and the `PATH` and `CUNO_HOME` settings, are in [INSTALL.md](https://github.com/itsakeyfut/cuno/blob/main/INSTALL.md).
 

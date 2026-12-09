@@ -1,5 +1,9 @@
 # Installing cuno
 
+**The install script is the recommended way**, on Windows, Linux and
+macOS: `cuno self update` then keeps cuno current with one command. A cuno
+installed with Cargo is updated by building it again with Cargo.
+
 - [Windows](#windows)
 - [Linux and macOS](#linux-and-macos)
 - [With Cargo](#with-cargo)
@@ -8,7 +12,7 @@
 
 ## Windows
 
-In PowerShell:
+With the install script (recommended), in PowerShell:
 
 ```powershell
 powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
@@ -18,6 +22,8 @@ It puts `cuno.exe` in `%USERPROFILE%\.cuno\bin` and adds that folder to
 your user `PATH`. Open a new terminal to use it.
 
 ## Linux and macOS
+
+With the install script (recommended):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
@@ -37,7 +43,9 @@ cargo install --locked cuno
 ```
 
 Cargo puts `cuno` in `~/.cargo/bin`, which Rust's installer has already
-put on `PATH`.
+put on `PATH`. `cuno self update` does not update it: run the command
+above again for each new version, which builds cuno from source. Use the
+install script unless you need cuno built by Cargo.
 
 ## Environment variables
 
