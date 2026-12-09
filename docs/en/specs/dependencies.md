@@ -190,7 +190,7 @@ Fetched sources are never modified. Checked-out files are the bytes as committed
 
 Fetching and extraction happen in a temporary directory in the same place, which is renamed into place once done. Anything left half-done is not used.
 
-If two cuno processes fetch the same thing at the same time, the one placed first is used. Only one cuno at a time fetches into one repository (the others wait). A cuno that has stopped does not keep the others waiting. While waiting, the following line is printed once, when the wait starts.
+If two cuno processes fetch the same thing at the same time, the one placed first is used. Only one cuno at a time fetches one thing (a repository, an archive, a tool such as CMake); the others wait. A cuno that has stopped does not keep the others waiting. While waiting, the following line is printed once, when the wait starts.
 
 ```text
      Waiting for <name> (<source>), which another cuno is fetching
@@ -203,7 +203,7 @@ error: another cuno has held <path>.lock for over an hour
 help: stop the other cuno if it is stuck; it lets go when it ends
 ```
 
-- Reason: the cuno home is not unwritable, so the fix shown is not the unwritable error's. One run of git is cut off after an hour, so a cuno that holds the lock longer than that is stuck.
+- Reason: the cuno home is not unwritable, so the fix shown is not the unwritable error's. One run of git is cut off after an hour, so a cuno that holds the lock longer than that is stuck or in the middle of a very slow fetch.
 
 If the cache cannot be written, it is an error (exit code 3).
 

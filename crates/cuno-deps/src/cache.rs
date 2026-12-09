@@ -319,7 +319,9 @@ impl<'a> Cache<'a> {
             });
         }
         let dir = dir_of(&sha256);
-        let _only_us = exclusive(&dir, crate::GIT_TIMEOUT, &mut || {})?;
+        let _only_us = exclusive(&dir, crate::GIT_TIMEOUT, &mut || {
+            shell.status("Waiting", waiting_for(&wanted.shown()));
+        })?;
         if !holds(&dir, CacheId::Archive(&sha256))? {
             place(&dir, CacheId::Archive(&sha256), |tmp| {
                 self.extract(wanted, kind, &file.path(), tmp)
@@ -604,10 +606,7 @@ impl<'a> Cache<'a> {
             return Err(not_cached(wanted));
         }
         exclusive(&db, crate::GIT_TIMEOUT, &mut || {
-            shell.status(
-                "Waiting",
-                format!("for {}, which another cuno is fetching", wanted.shown()),
-            );
+            shell.status("Waiting", waiting_for(&wanted.shown()));
         })
     }
 }
@@ -640,6 +639,12 @@ fn exclusive(
             home_error(e)
         }
     })
+}
+
+/// The `Waiting` line's text for `what`, which another cuno is fetching
+/// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+fn waiting_for(what: &str) -> String {
+    format!("for {what}, which another cuno is fetching")
 }
 
 /// A directory of its own in `dir` for one download, removed when dropped.
@@ -922,7 +927,9 @@ impl Cache<'_> {
                 pinned.url
             )));
         }
-        let _only_us = exclusive(&dir, crate::GIT_TIMEOUT, &mut || {})?;
+        let _only_us = exclusive(&dir, crate::GIT_TIMEOUT, &mut || {
+            shell.status("Waiting", waiting_for(&what));
+        })?;
         if !holds(&dir, CacheId::Archive(&sha256))? {
             let wanted = Wanted {
                 name: pinned.name,
@@ -1064,8 +1071,8 @@ mod tests {
     /// cuno, not the unwritable one (`dependencies.md`, "Fetching and the
     /// cache").
     ///
-    /// Mutation: map a held lock to the unwritable error again, or never
-    /// say it waits; this test fails.
+    /// Mutation: map a held lock to the unwritable error again, never call
+    /// `waiting`, or word the `Waiting` line otherwise; this test fails.
     #[test]
     fn a_lock_held_too_long_points_at_the_other_cuno() {
         let home = tempfile::tempdir().unwrap();
@@ -1077,6 +1084,10 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(said, 1);
+        assert_eq!(
+            waiting_for("sdl3 (https://h/sdl3.tar.gz)"),
+            "for sdl3 (https://h/sdl3.tar.gz), which another cuno is fetching"
+        );
         let lock = home.path().join("sources").join("x.lock");
         assert_eq!(
             refused.message,

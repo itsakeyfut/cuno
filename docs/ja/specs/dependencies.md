@@ -190,7 +190,7 @@ help: cuno reads .zip and .tar.gz archives
 
 取得と展開は、同じ場所の一時ディレクトリで行い、終わってから名前を変えて置く。途中で止まったものは使わない。
 
-2 つの cuno が同時に同じものを取得したら、先に置いたほうを使う。1 つのリポジトリには、同時に 1 つの cuno だけが取得する（ほかの cuno は待つ）。止まった cuno が待たせ続けることはない。待つ間は、待ち始めに次の行を 1 回だけ出す。
+2 つの cuno が同時に同じものを取得したら、先に置いたほうを使う。1 つのもの（リポジトリ、アーカイブ、CMake などのツール）は、同時に 1 つの cuno だけが取得する（ほかの cuno は待つ）。止まった cuno が待たせ続けることはない。待つ間は、待ち始めに次の行を 1 回だけ出す。
 
 ```text
      Waiting for <名前> (<取得元>), which another cuno is fetching
@@ -203,7 +203,7 @@ error: another cuno has held <パス>.lock for over an hour
 help: stop the other cuno if it is stuck; it lets go when it ends
 ```
 
-- 理由: cuno home に書けないのではないので、「書けない」のエラーと違う直し方を示す。git の 1 回の実行は 1 時間で打ち切るので、それより長く持ち続ける cuno は止まっている。
+- 理由: cuno home に書けないのではないので、「書けない」のエラーと違う直し方を示す。git の 1 回の実行は 1 時間で打ち切るので、それより長く持ち続ける cuno は、止まっているか、ごく遅い取得の途中にある。
 
 キャッシュに書き込めなければエラー（終了コード 3）。
 
