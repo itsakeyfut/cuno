@@ -573,8 +573,23 @@ fn installed_in(
     let named = env.get(variable).filter(|v| !v.is_empty());
     let root = match named {
         Some(root) => {
-            // Relative, from where cuno was run, as the compiles do not run there.
-            let root = cuno_core::paths::lexical(&cwd.join(root));
+            // Relative, from where cuno was run, as the compiles do not run
+            // there; one that depends on the current drive is refused, as
+            // every other path is (`dependencies.md`, "System libraries
+            // (Vulkan SDK, etc.)").
+            let value = Path::new(root);
+            let joined = cuno_manifest::resolve_path(value, cwd).map_err(|_| {
+                (
+                    format!(
+                        "{variable} is `{}`, which depends on the current drive",
+                        value.display()
+                    ),
+                    format!(
+                        "set {variable} to an absolute path, or a path relative to the current directory"
+                    ),
+                )
+            })?;
+            let root = cuno_core::paths::lexical(&joined);
             if !root.is_dir() {
                 return Err((
                     format!(
@@ -2859,8 +2874,9 @@ mod tests {
     /// etc.)").
     ///
     /// Mutation: take fewer than three parts, accept a sign or a letter,
-    /// read a relative variable as it is, or skip the directories' check;
-    /// this test fails.
+    /// read a relative variable as it is, skip the directories' check, or
+    /// join a drive-relative variable to the current directory; this test
+    /// fails.
     #[test]
     fn an_installation_s_version_is_its_directory_s_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -2923,6 +2939,20 @@ mod tests {
         install("2.0.0");
         let found = at("2.0.0", dir.path()).unwrap().root;
         assert_eq!(found, dir.path().join("2.0.0"));
+        // Depending on the current drive: refused, not read from it.
+        if cfg!(windows) {
+            for value in ["C:1.4.300", r"\VulkanSDK"] {
+                assert_eq!(
+                    at(value, dir.path()).unwrap_err(),
+                    (
+                        format!("SDK is `{value}`, which depends on the current drive"),
+                        "set SDK to an absolute path, or a path relative to the current directory"
+                            .to_owned()
+                    ),
+                    "{value}"
+                );
+            }
+        }
         // Without its library directory.
         let bare = dir.path().join("3.0.0");
         std::fs::create_dir_all(bare.join("Include")).unwrap();
