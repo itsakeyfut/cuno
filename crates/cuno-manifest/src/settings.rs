@@ -61,22 +61,49 @@ pub struct ResolvedPackage {
     /// (`docs/en/specs/dependencies.md`, "Resolution"); empty until
     /// `cuno-deps` resolves them.
     pub dependencies: Vec<std::sync::Arc<ResolvedPackage>>,
-    /// How a library from the recipe index is built, `None` for a package
-    /// cuno builds from its `Cuno.toml` (`docs/en/specs/dependencies.md`,
-    /// "Stage 2: using existing libraries through recipes"): its
-    /// `manifest` then holds only its name, version and `[lib]`.
-    pub recipe: Option<RecipeBuild>,
-    /// Whether it is a library from the recipe index, built from its recipe
-    /// or installed: its headers are not cuno's to warn about
-    /// (`docs/en/specs/dependencies.md`, "Building together with
-    /// dependencies").
-    pub from_index: bool,
+    /// What kind of package it is, which decides what of it is built
+    /// (`docs/en/specs/dependencies.md`, "Stage 2: using existing libraries
+    /// through recipes").
+    pub kind: PackageKind,
     /// Where its libraries are loaded from at run time, which the links
     /// that take them record (rpath, RUNPATH): an installed library's
     /// `lib` when a variable named the installation, empty for every
     /// other package (`docs/en/specs/dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     pub run_dirs: Vec<PathBuf>,
+}
+
+/// What kind of package a resolved package is. The readers that decide by
+/// kind (which headers are the user's, whether a package has sources to
+/// scan, how a dependency is planned) match on it, so a new kind has to
+/// say what they do with it. The others ask only whether CMake builds it
+/// from a recipe, through [`PackageKind::recipe`]: a new kind that also
+/// installs a tree (`lib/`, `bin/`) has to be checked against those by
+/// hand, as the compiler will not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PackageKind {
+    /// A package cuno builds from its `Cuno.toml` and its sources.
+    Sources,
+    /// A library from the recipe index that CMake builds from its recipe:
+    /// its `manifest` holds only its name, version and `[lib]`.
+    Recipe(Box<RecipeBuild>),
+    /// A header-only library from the recipe index: its headers, nothing
+    /// built (`docs/en/specs/dependencies.md`, "The index and recipes").
+    HeaderOnly,
+    /// A library from the recipe index installed on the machine
+    /// (`system = true`; `docs/en/specs/dependencies.md`, "System libraries
+    /// (Vulkan SDK, etc.)").
+    Installed,
+}
+
+impl PackageKind {
+    /// How it is built, for a library CMake builds from its recipe.
+    pub fn recipe(&self) -> Option<&RecipeBuild> {
+        match self {
+            PackageKind::Recipe(build) => Some(build.as_ref()),
+            PackageKind::Sources | PackageKind::HeaderOnly | PackageKind::Installed => None,
+        }
+    }
 }
 
 /// What a library from a recipe is built from and with, resolved before the
@@ -127,10 +154,14 @@ impl ResolvedPackage {
             project: Project { root: root.into() },
             manifest,
             dependencies: Vec::new(),
-            recipe: None,
-            from_index: false,
+            kind: PackageKind::Sources,
             run_dirs: Vec::new(),
         }
+    }
+
+    /// How it is built, for a library CMake builds from its recipe.
+    pub fn recipe(&self) -> Option<&RecipeBuild> {
+        self.kind.recipe()
     }
 
     /// The package root.
@@ -511,8 +542,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             project,
             manifest,
             dependencies: Vec::new(),
-            recipe: None,
-            from_index: false,
+            kind: PackageKind::Sources,
             run_dirs: Vec::new(),
         }),
     };

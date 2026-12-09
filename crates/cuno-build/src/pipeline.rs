@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cuno_core::{Env, NameCase, Shell};
-use cuno_manifest::{Lang, LibKind, OptLevel, Profile, RecipeBuild, ResolvedPackage};
+use cuno_manifest::{Lang, LibKind, OptLevel, PackageKind, Profile, RecipeBuild, ResolvedPackage};
 use cuno_toolchain::flags::{Mode, Runtime, ToolContext};
 use cuno_toolchain::flags::{
     cmake_compiler, library_files, shared_library_files, static_library_file,
@@ -267,7 +267,7 @@ pub fn run_rules(
     // (`dependencies.md`, "Building"), as the dev build builds them.
     let mut graph = Graph { steps };
     for dependency in package.dependencies_in_build_order() {
-        if let Some(recipe) = &dependency.recipe {
+        if let Some(recipe) = dependency.recipe() {
             owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
             plan_recipe(
                 tool,
@@ -747,7 +747,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         // A check compiles no dependency, as their headers are all it reads,
         // except a recipe's: its headers are what its install writes, so a
         // check builds it as a build would (`dependencies.md`, "Building").
-        if !linking && dependency.recipe.is_none() {
+        if !linking && dependency.recipe().is_none() {
             continue;
         }
         owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
@@ -968,25 +968,30 @@ fn plan_dependency(
     color: bool,
     ran: &RanRules<'_, '_>,
 ) -> Result<(), BuildError> {
-    if let Some(recipe) = &dependency.recipe {
-        return plan_recipe(
-            &request.toolchain,
-            request.profile,
-            request.host,
-            request.target,
-            dependency,
-            recipe,
-            graph,
-            built,
-        );
-    }
-    let tool = &request.toolchain;
-    let name = &dependency.manifest.package.name;
     // An installed library (`system = true`) has no sources of cuno's: its
     // root is where it is installed, `/usr` on Linux, whose `src/` is not
     // its body (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
-    let installed = dependency.from_index && dependency.recipe.is_none();
-    let mut sources = if installed {
+    // A header-only library from the index has none either: its archive's
+    // `src/` is not a body of cuno's.
+    let scanned = match &dependency.kind {
+        PackageKind::Recipe(recipe) => {
+            return plan_recipe(
+                &request.toolchain,
+                request.profile,
+                request.host,
+                request.target,
+                dependency,
+                recipe,
+                graph,
+                built,
+            );
+        }
+        PackageKind::Sources => true,
+        PackageKind::HeaderOnly | PackageKind::Installed => false,
+    };
+    let tool = &request.toolchain;
+    let name = &dependency.manifest.package.name;
+    let mut sources = if !scanned {
         sources::Sources {
             bins: Vec::new(),
             body: Vec::new(),
@@ -1231,7 +1236,7 @@ fn hold_recipe_homes(
         .dependencies_in_build_order()
         .into_iter()
         .filter_map(|dependency| {
-            let recipe = dependency.recipe.as_ref()?;
+            let recipe = dependency.recipe()?;
             let (dir, key) = recipe_home(tool, profile, target, dependency, recipe);
             Some((dir, key, &dependency.manifest.package))
         })
@@ -1607,7 +1612,7 @@ fn recipe_installs(package: &ResolvedPackage, built: &[BuiltLibrary]) -> Vec<usi
     let recipes: Vec<String> = package
         .dependencies_in_build_order()
         .into_iter()
-        .filter(|d| d.recipe.is_some())
+        .filter(|d| d.recipe().is_some())
         .map(|d| d.manifest.package.name.clone())
         .collect();
     let mut steps: Vec<usize> = built
@@ -1641,7 +1646,7 @@ fn place_recipe_shared_libraries(
         TargetOs::Macos => ("lib", |name| name.ends_with(".dylib")),
     };
     for dependency in package.dependencies_in_build_order() {
-        let Some(recipe) = &dependency.recipe else {
+        let Some(recipe) = dependency.recipe() else {
             continue;
         };
         let dir = recipe.install_dir().join(dir);
@@ -2561,7 +2566,7 @@ mod tests {
             let (recipes, mut lib) = package_with(&format!("[lib]\nkind = \"{kind}\"\n"), &[]);
             lib.package.name = "g".into();
             let mut lib = ResolvedPackage::new(recipes.path(), lib);
-            lib.recipe = Some(RecipeBuild {
+            lib.kind = PackageKind::Recipe(Box::new(RecipeBuild {
                 source: recipes.path().join("source"),
                 editable: false,
                 dir: recipes.path().join("recipes/g"),
@@ -2571,7 +2576,7 @@ mod tests {
                 features: Vec::new(),
                 cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
                 ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
-            });
+            }));
             let mut app = ResolvedPackage::new(root.path(), manifest);
             app.dependencies.push(std::sync::Arc::new(lib));
             let env = Env::from_pairs([], NameCase::Insensitive);
@@ -2644,7 +2649,7 @@ mod tests {
         let (recipes, mut lib) = package_with("[lib]\nkind = \"shared\"\n", &[]);
         lib.package.name = "g".into();
         let mut lib = ResolvedPackage::new(recipes.path(), lib);
-        lib.recipe = Some(RecipeBuild {
+        lib.kind = PackageKind::Recipe(Box::new(RecipeBuild {
             source: recipes.path().join("source"),
             editable: true,
             dir: recipes.path().join("recipes/g"),
@@ -2654,7 +2659,7 @@ mod tests {
             features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
-        });
+        }));
         let mut app = ResolvedPackage::new(root.path(), manifest);
         app.dependencies.push(std::sync::Arc::new(lib));
         let copy_reads = |planned: &Planned| -> Vec<PathBuf> {
@@ -2743,7 +2748,7 @@ mod tests {
         let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
         let mut mini = ResolvedPackage::new(recipes.path(), mini);
         mini.manifest.package.name = "mini".into();
-        mini.recipe = Some(RecipeBuild {
+        mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
             source: recipes.path().join("source"),
             editable: false,
             dir: recipes.path().join("recipes/mini"),
@@ -2753,7 +2758,7 @@ mod tests {
             features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
-        });
+        }));
         app.dependencies.push(std::sync::Arc::new(mini));
         let planned = planned_for(&app, Target::native(HostOs::Linux).unwrap());
         let so = root.path().join("target/debug/libgeo.so");
@@ -2791,7 +2796,7 @@ mod tests {
         let mut app = ResolvedPackage::new(root.path(), manifest);
         let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
         let mut mini = ResolvedPackage::new(recipes.path(), mini);
-        mini.recipe = Some(RecipeBuild {
+        mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
             source: recipes.path().join("source"),
             editable: false,
             dir: recipes.path().join("recipes/mini"),
@@ -2801,8 +2806,8 @@ mod tests {
             features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
-        });
-        let install = mini.recipe.as_ref().unwrap().install_dir();
+        }));
+        let install = mini.recipe().unwrap().install_dir();
         std::fs::create_dir_all(install.join("lib")).unwrap();
         std::fs::create_dir_all(install.join("bin")).unwrap();
         std::fs::write(install.join("lib/libmini.so.1.2"), "so").unwrap();
@@ -2849,7 +2854,7 @@ mod tests {
         let mut app = ResolvedPackage::new(root.path(), manifest);
         let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
         let mut mini = ResolvedPackage::new(recipes.path(), mini);
-        mini.recipe = Some(RecipeBuild {
+        mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
             source: recipes.path().join("source"),
             editable: false,
             dir: recipes.path().join("recipes/mini"),
@@ -2859,8 +2864,8 @@ mod tests {
             features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
-        });
-        let install = mini.recipe.as_ref().unwrap().install_dir();
+        }));
+        let install = mini.recipe().unwrap().install_dir();
         std::fs::create_dir_all(install.join("lib")).unwrap();
         app.dependencies.push(std::sync::Arc::new(mini));
         let layout = Layout::new(
@@ -2939,7 +2944,7 @@ mod tests {
         let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
         let mut mini = ResolvedPackage::new(recipes.path(), mini);
         mini.manifest.package.name = "mini".into();
-        mini.recipe = Some(RecipeBuild {
+        mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
             source: recipes.path().join("source"),
             editable: false,
             dir: recipes.path().join("recipes/mini"),
@@ -2949,7 +2954,7 @@ mod tests {
             features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
-        });
+        }));
         let mut app = ResolvedPackage::new(root.path(), manifest);
         app.dependencies.push(std::sync::Arc::new(mini));
         let told = |target| -> Vec<String> {
@@ -2998,7 +3003,11 @@ mod tests {
             found.package.name = name.into();
             found.build.lib_dirs = Some(vec![PathBuf::from(lib)]);
             let mut resolved = ResolvedPackage::new(dir.path(), found);
-            resolved.from_index = installed;
+            resolved.kind = if installed {
+                PackageKind::Installed
+            } else {
+                PackageKind::Sources
+            };
             if installed {
                 resolved.run_dirs = vec![PathBuf::from(lib)];
             }
@@ -3061,7 +3070,7 @@ mod tests {
         let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
         let mut mini = ResolvedPackage::new(recipes.path(), mini);
         mini.manifest.package.name = "mini".into();
-        mini.recipe = Some(RecipeBuild {
+        mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
             source: recipes.path().join("source"),
             editable: false,
             dir: recipes.path().join("recipes/mini"),
@@ -3071,7 +3080,7 @@ mod tests {
             features: Vec::new(),
             cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
             ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
-        });
+        }));
         let mut app = ResolvedPackage::new(root.path(), manifest);
         app.dependencies.push(std::sync::Arc::new(mini));
         let sdk = "/Apps/My SDK/MacOSX.sdk";
