@@ -61,6 +61,9 @@ pub struct Process {
     pub stderr: Box<dyn Write>,
     /// Whether standard error is a terminal.
     pub stderr_is_terminal: bool,
+    /// The width of the terminal standard error writes to, in columns,
+    /// when it can be told.
+    pub stderr_width: Option<usize>,
     /// Standard input: the answer to a question cuno asks.
     pub stdin: Box<dyn BufRead>,
     /// Whether standard input is a terminal; cuno only asks one that is.
@@ -481,6 +484,7 @@ pub fn run(process: Process) -> i32 {
         stdout_is_terminal,
         mut stderr,
         stderr_is_terminal,
+        stderr_width,
         mut stdin,
         stdin_is_terminal,
     } = process;
@@ -516,6 +520,7 @@ pub fn run(process: Process) -> i32 {
         &env,
         stderr_is_terminal,
     );
+    shell.set_width(stderr_width);
     // Once, for every command that builds or lays out a build; only those
     // report a host cuno cannot build on.
     let build_target = Target::native(host);
@@ -1415,6 +1420,7 @@ mod tests {
             stdout_is_terminal: setup.stdout_is_terminal,
             stderr: Box::new(stderr.clone()),
             stderr_is_terminal: setup.stderr_is_terminal,
+            stderr_width: None,
             stdin: Box::new(std::io::empty()),
             stdin_is_terminal: false,
         });
@@ -1686,6 +1692,7 @@ mod tests {
                 stdout_is_terminal: false,
                 stderr: Box::new(stderr.clone()),
                 stderr_is_terminal: false,
+                stderr_width: None,
                 stdin: Box::new(std::io::empty()),
                 stdin_is_terminal: false,
             });
@@ -1811,6 +1818,7 @@ esac
             stdout_is_terminal: false,
             stderr: Box::new(stderr.clone()),
             stderr_is_terminal: false,
+            stderr_width: None,
             stdin: Box::new(std::io::empty()),
             stdin_is_terminal: false,
         });

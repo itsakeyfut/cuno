@@ -154,8 +154,10 @@ dependencies = [
  "cuno-manifest",
  "cuno-test",
  "cuno-toolchain",
+ "rustix",
  "serde_json",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]

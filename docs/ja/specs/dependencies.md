@@ -227,6 +227,19 @@ help: set CUNO_HOME to a directory on a file system that can lock files
     Fetching <名前> (<取得元>)
 ```
 
+端末に表示していて `--quiet` でないとき、取得とレシピのビルドの間は、進み具合を最後の行に 1 行で示し、書き換えながら更新する（Cargo の進み具合の行と同じ）。動いているものをすべて並べ、端末の幅で切る。
+
+```text
+    Building sdl3 [build 120/340], glfw [configure]
+    Fetching sdl3 4.2 MiB
+```
+
+- 取得は、ダウンロードした量を示す（全体の量は示さない）。
+- レシピのビルドは、段階を示す: `configure`（CMake の構成）、`build <済>/<全>`（Ninja が数える件数）、`install`。
+- ほかの行を出すときは、進み具合の行を消してから出し、また示す。終われば消す。
+- 端末でないとき（CI、リダイレクト）と `--quiet` のときは出さない。ほかの表示は変わらない。
+- 理由: SDL3 の初回のビルドは約 2 分かかり、その間 1 行も出ないと止まって見える。
+
 ### `Cuno.lock`
 
 パッケージのルート（`Cuno.toml` の隣）に置き、Git にコミットする。cuno が書き、利用者は書かない。

@@ -24,6 +24,12 @@ anstream.workspace = true
 cuno-cli.workspace = true
 cuno-core.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 cuno-build.workspace = true
 cuno-manifest.workspace = true
@@ -94,7 +100,11 @@ semver = "1.0.28"
 winreg = "0.56"
 # A path's short (8.3) name, which GCC's tools can open where the long one
 # is not ASCII (cuno-toolchain, Windows only). winreg already depends on it.
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Globalization"] }
+# The terminal's width off Windows, which the progress line is cut to (the
+# cuno binary). tempfile already depends on it.
+rustix = { version = "1.1.6", features = ["termios"] }
+# The console's width, which the progress line is cut to (the cuno binary).
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_Console"] }
 
 [workspace.lints.rust]
 # `deny` rather than `forbid`: a small Windows integration module may need an

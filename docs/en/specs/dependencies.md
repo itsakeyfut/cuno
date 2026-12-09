@@ -227,6 +227,19 @@ While fetching, the following line is displayed for each dependency.
     Fetching <name> (<source>)
 ```
 
+When output goes to a terminal and `--quiet` is not given, progress is shown on the last line while fetching and building recipes, rewritten as it changes (like Cargo's progress line). Everything in progress is listed, cut at the terminal's width.
+
+```text
+    Building sdl3 [build 120/340], glfw [configure]
+    Fetching sdl3 4.2 MiB
+```
+
+- A fetch shows the amount downloaded (not the total).
+- A recipe build shows its stage: `configure` (CMake configuring), `build <done>/<total>` (the count Ninja keeps), `install`.
+- Before any other line is printed, the progress line is cleared; it is shown again after. It is cleared when everything is done.
+- It is not shown when output is not a terminal (CI, a redirect) or with `--quiet`. Nothing else printed changes.
+- Reason: SDL3's first build takes about two minutes, and with no line printed in that time cuno looks stuck.
+
 ### `Cuno.lock`
 
 Placed at the package root (next to `Cuno.toml`) and committed to Git. cuno writes it; the user does not.
