@@ -100,12 +100,13 @@ jobs:
       - run: bash .github/scripts/test-release-scripts.sh
 
   # install.sh as a user runs it, on Linux and on a Mac, where it takes the
-  # macOS archive and checks it with shasum.
+  # macOS archive and checks it with shasum. The Mac only on main, release
+  # branches and manual runs, as for `test` below.
   install-sh:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     name: install-sh (${{ matrix.os }})
     steps:
@@ -170,12 +171,20 @@ jobs:
   # absent elsewhere rather than skipped and counted as passed; one waiting
   # for an issue to bring it to a system is ignored there, naming the issue. Off Windows, clippy also runs here, for the code that
   # only builds there.
+  #
+  # macOS runs on pushes to main and release branches and on manual runs,
+  # not on pull requests: a hosted macOS runner is often not given for 15
+  # minutes, after which the job is cancelled with no step run and the pull
+  # request turns red, and Windows and Linux are the systems checked fast
+  # (docs/en/specs/dependencies.md, "Building"). A release is built from a
+  # release branch, so nothing is released untried on macOS. Pull requests
+  # may run it again once cuno has more users on macOS.
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest", "ubuntu-latest"]') || fromJSON('["windows-latest", "ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
