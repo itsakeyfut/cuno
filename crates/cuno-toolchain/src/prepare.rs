@@ -1110,6 +1110,52 @@ End of search list.
         assert_eq!(prepared.env.get("KEEP").unwrap(), "1");
     }
 
+    /// What preparing the compiler's environment sets reaches a recipe's
+    /// CMake too: CMake's cleaning ([`Child::Cmake`]) runs on the prepared
+    /// environment and leaves out the families CMake reads (`*_ROOT`,
+    /// `*_DIR`, `CMAKE_*`), so a toolset's variable named like one would be
+    /// lost from recipe builds without a word (`docs/en/specs/
+    /// dependencies.md`, "Building").
+    ///
+    /// Mutation: have preparing set a variable CMake's cleaning removes
+    /// (`ANDROID_NDK_ROOT`), or clean CMake's environment before the
+    /// toolset is applied; this test fails.
+    #[test]
+    fn what_preparing_sets_reaches_a_recipe_s_cmake() {
+        let root = tempfile::tempdir().unwrap();
+        let kits = root.path().join("Kits");
+        complete_sdk(&kits, "10.0.28000.0");
+        let toolset = MsvcToolset {
+            dir: root.path().join("VS/VC/Tools/MSVC/14.52.1"),
+            cl_version: Version {
+                major: 19,
+                minor: 52,
+                patch: 1,
+            },
+        };
+        let env = env();
+        let prepared = prepare(
+            &selected(Some(toolset)),
+            &env,
+            HostOs::Windows,
+            windows(),
+            &Kits(kits),
+            &Nothing,
+        )
+        .unwrap();
+        let cmake = child_env(&prepared.env, Child::Cmake).env;
+        let set: Vec<String> = prepared
+            .env
+            .vars()
+            .filter(|(name, value)| env.get(&name.to_string_lossy()) != Some(*value))
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert!(set.iter().any(|name| name == "INCLUDE"), "{set:?}");
+        for name in &set {
+            assert_eq!(cmake.get(name), prepared.env.get(name), "{name}");
+        }
+    }
+
     /// A search that did not run, or failed, looked for nothing, so doctor
     /// prints no line for it; Visual Studio is always looked for.
     ///

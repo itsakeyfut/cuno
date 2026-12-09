@@ -16,9 +16,11 @@ use crate::Env;
 pub enum Child {
     /// A compiler or linker, in the build and in its detection alike.
     Compiler,
-    /// CMake building a recipe. Its environment is already the one the
-    /// compilers it runs are given ([`Child::Compiler`]), the toolset's
-    /// applied; this leaves out what CMake itself reads.
+    /// CMake building a recipe: what a compiler is not given, since CMake
+    /// runs the compilers, and what CMake itself reads. The caller passes
+    /// the compiler's prepared environment; what preparing it set (a
+    /// toolset's `INCLUDE`, `SDKROOT`) must survive this, which
+    /// cuno-toolchain's tests hold.
     Cmake,
     /// git, for every Git operation.
     Git,
@@ -71,6 +73,7 @@ pub fn child_env(env: &Env, child: Child) -> ChildEnv {
         .collect();
     let env = match child {
         Child::Cmake => {
+            let env = child_env(env, Child::Compiler).env;
             let named: Vec<String> = env
                 .vars()
                 .filter_map(|(name, _)| name.to_str())
@@ -261,8 +264,8 @@ mod tests {
     /// (`docs/en/specs/toolchain.md`, "How it is resolved";
     /// `dependencies.md`, "Fetching and the cache", "Building").
     ///
-    /// Mutation: drop or add a name in any list, or warn for another kind;
-    /// this test fails.
+    /// Mutation: drop, add or reorder a name in any list, give CMake less
+    /// than a compiler loses, or warn for another kind; this test fails.
     #[test]
     fn each_kind_leaves_out_what_the_spec_lists() {
         let compiler = [
@@ -337,7 +340,12 @@ mod tests {
             "VERBOSE",
             "zlib_ROOT",
         ];
-        let mut cmake: Vec<String> = cmake_own.iter().map(|s| (*s).to_owned()).collect();
+        // CMake runs the compilers, so it loses what they lose too.
+        let mut cmake: Vec<String> = compiler
+            .iter()
+            .chain(cmake_own.iter())
+            .map(|s| (*s).to_owned())
+            .collect();
         cmake.sort();
         assert_eq!(left_out(Child::Cmake), cmake);
 
@@ -372,7 +380,26 @@ mod tests {
         }
 
         let all = everything();
-        assert_eq!(child_env(&all, Child::Compiler).ignored.len(), 14);
+        // Every warned name, in the order the warnings come.
+        assert_eq!(
+            child_env(&all, Child::Compiler).ignored,
+            [
+                "CL",
+                "_CL_",
+                "LINK",
+                "_LINK_",
+                "CCC_OVERRIDE_OPTIONS",
+                "CPATH",
+                "C_INCLUDE_PATH",
+                "CPLUS_INCLUDE_PATH",
+                "LIBRARY_PATH",
+                "GCC_EXEC_PREFIX",
+                "COMPILER_PATH",
+                "DEPENDENCIES_OUTPUT",
+                "SUNPRO_DEPENDENCIES",
+                "GCC_COMPARE_DEBUG",
+            ]
+        );
         for child in [Child::Cmake, Child::Git, Child::Tar, Child::Unzip] {
             assert!(child_env(&all, child).ignored.is_empty(), "{child:?}");
         }
@@ -400,8 +427,8 @@ mod tests {
     ///
     /// Mutation: keep `CMAKE_*`, `ASM*`, `*_ROOT`, `*_DIR` or `PKG_CONFIG*`,
     /// compare their case, or drop any row of `CMAKE_READS`; this test
-    /// fails. Removing `VCToolsInstallDir` (no `_` before `Dir`), which
-    /// clang-cl reads, fails it too.
+    /// fails. Removing a name ending `InstallDir` (no `_` before `Dir`),
+    /// as `VCToolsInstallDir` does, fails it too.
     #[test]
     fn a_recipe_build_runs_without_the_user_s_cmake_settings() {
         let removed = [
@@ -415,7 +442,7 @@ mod tests {
             "ASM_NASM",
             "ASMFLAGS",
         ];
-        let kept = ["PATH", "INCLUDE", "CMAKEX", "VCToolsInstallDir", "ROOT"];
+        let kept = ["PATH", "INCLUDE", "CMAKEX", "ToolInstallDir", "ROOT"];
         let user: Vec<(OsString, OsString)> = removed
             .iter()
             .chain(CMAKE_READS)

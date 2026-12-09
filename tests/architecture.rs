@@ -335,8 +335,9 @@ fn only_cuno_deps_runs_git() {
 /// name dropped from a list (`docs/en/specs/architecture.md`, "What goes
 /// in `cuno-core`", its "Environment of a child program" row).
 ///
-/// Mutation: write `TAR_VARIABLES` (or any of the lists) back into the
-/// crate that runs the program; this test fails.
+/// Mutation: write any of the lists back into the crate that runs the
+/// program, whole, as they were; this test fails. A list copied in part,
+/// without its name here, is not caught: one name per list is a sample.
 #[test]
 fn only_cuno_core_lists_what_a_child_is_not_given() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
