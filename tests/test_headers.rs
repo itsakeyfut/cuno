@@ -129,6 +129,12 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
             cmd.args(["-Wpedantic", "-Wdouble-promotion"]);
             if cxx {
                 cmd.args(["-Wold-style-cast", "-Wzero-as-null-pointer-constant"]);
+                // GCC's alone: Clang has no such warning.
+                if compiler == Compiler::Gcc {
+                    cmd.arg("-Wuseless-cast");
+                }
+            } else {
+                cmd.arg("-Wbad-function-cast");
             }
             if cxx && !flags.exceptions {
                 cmd.arg("-fno-exceptions");
@@ -1683,21 +1689,63 @@ static cuno::test::suite tests = [] {
 /// `float` compared and approximated (`docs/en/specs/testing.md`, the
 /// headers raise no warning).
 ///
-/// Mutation: cast with `(long double)` in C++'s `CUNO_TEST_APPROX`; this
-/// test fails on Clang and GCC.
+/// Mutation: cast with `(long double)` in C++'s `CUNO_TEST_APPROX` (fails
+/// on Clang and GCC), or with `static_cast<long double>` there (fails on
+/// GCC, `-Wuseless-cast` on a `long double` call or literal); this test
+/// fails.
 #[test]
 fn the_c_macros_compile_cleanly_in_cxx() {
     let p = Project::new().file(
         "c_api.cpp",
         "#include <cuno/test.h>\n\n\
+         static long double half(void) { return 0.5L; }\n\n\
          cuno_test(\"c api in c++\") {\n    \
          float f = 1.5f;\n    \
          cuno_check_approx(f, 1.5, 0.1);\n    \
+         cuno_check_approx(half(), 0.5L, 0.1L);\n    \
          cuno_check_eq(f, 1.5f);\n\
          }\n",
     );
     for &compiler in COMPILERS {
         let Some(cmd) = compile(compiler, CXX20, &p.path().join("c_api.cpp"), "c_api.obj") else {
+            continue;
+        };
+        let run = p.run_command(cmd);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{}:\n{}{}",
+            compiler.name(),
+            run.stdout,
+            run.stderr
+        );
+    }
+}
+
+/// The C approximation widens its arguments without a warning: a call
+/// returning an integer, which a cast would make GCC's and Clang's
+/// `-Wbad-function-cast`, and `float`, `double` and `long double` values
+/// (`docs/en/specs/testing.md`, the headers raise no warning).
+///
+/// Mutation: cast with `(long double)` in C's `CUNO_TEST_APPROX`; this test
+/// fails on Clang and GCC.
+#[test]
+fn the_c_approximation_widens_without_warnings() {
+    let p = Project::new().file(
+        "approx.c",
+        "#include <cuno/test.h>\n\n\
+         static int three(void) { return 3; }\n\n\
+         enum level { low = 1 };\n\n\
+         cuno_test(\"approx\") {\n    \
+         float f = 1.5f;\n    \
+         double d = 1.5;\n    \
+         cuno_check_approx(three(), 3, 1);\n    \
+         cuno_check_approx(f, d, 0.1f);\n    \
+         cuno_check_approx(1.0L, low, 0.5L);\n\
+         }\n",
+    );
+    for &compiler in COMPILERS {
+        let Some(cmd) = compile(compiler, TEST, &p.path().join("approx.c"), "approx.obj") else {
             continue;
         };
         let run = p.run_command(cmd);

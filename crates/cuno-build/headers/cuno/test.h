@@ -108,6 +108,12 @@ inline void cuno_test_compare_of(int op, const A &a, const B &b, const char *exp
     cuno_test_value_of(&y, b);
     cuno_test_compare(op, &x, &y, expression, file, line, fatal);
 }
+/* An approximation's argument as a long double, cast where it is a
+ * parameter: a cast of a long double prvalue (1.0L, a call) is what GCC's
+ * -Wuseless-cast calls useless, and one through a reference is not. */
+template <class T> inline long double cuno_test_widen(const T &v) {
+    return static_cast<long double>(v);
+}
 #else
 #define CUNO_TEST_FROM(name, type, field, kind_)                                               \
     static inline const cuno_test_value *cuno_test_##name(cuno_test_value *r, type v) {        \
@@ -131,6 +137,35 @@ CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 CUNO_TEST_WIDEN(float_f, float)
 CUNO_TEST_WIDEN(float_d, double)
 #undef CUNO_TEST_WIDEN
+/* An approximation's argument as a long double, cast where it is a
+ * parameter: a cast of a call (fi()) is GCC's -Wbad-function-cast, and a
+ * float or double passed as a long double is -Wdouble-promotion. Chosen
+ * as CUNO_TEST_VALUE chooses, so an enum is its integer type. */
+#define CUNO_TEST_WIDE_FROM(name, type)                                                        \
+    static inline long double cuno_test_wide_##name(type v) { return (long double)v; }
+CUNO_TEST_WIDE_FROM(f, float)
+CUNO_TEST_WIDE_FROM(d, double)
+CUNO_TEST_WIDE_FROM(ld, long double)
+CUNO_TEST_WIDE_FROM(s, long long)
+CUNO_TEST_WIDE_FROM(u, unsigned long long)
+#undef CUNO_TEST_WIDE_FROM
+#define CUNO_TEST_WIDE(x)                                                                      \
+    _Generic(1 ? (x) : (x), /* NOLINT(bugprone-branch-clone) */                                \
+        _Bool: cuno_test_wide_u,                                                               \
+        char: cuno_test_wide_s,                                                                \
+        signed char: cuno_test_wide_s,                                                         \
+        unsigned char: cuno_test_wide_u,                                                       \
+        short: cuno_test_wide_s,                                                               \
+        unsigned short: cuno_test_wide_u,                                                      \
+        int: cuno_test_wide_s,                                                                 \
+        unsigned int: cuno_test_wide_u,                                                        \
+        long: cuno_test_wide_s,                                                                \
+        unsigned long: cuno_test_wide_u,                                                       \
+        long long: cuno_test_wide_s,                                                           \
+        unsigned long long: cuno_test_wide_u,                                                  \
+        float: cuno_test_wide_f,                                                               \
+        double: cuno_test_wide_d,                                                              \
+        long double: cuno_test_wide_ld)(x)
 /* A pointer to the value of x, held in a compound literal, which lives to
  * the end of the block the macro is used in.
  *
@@ -267,12 +302,11 @@ CUNO_TEST_WIDEN(float_d, double)
 #endif
 #ifdef __cplusplus
 #define CUNO_TEST_APPROX(a, b, epsilon, fatal)                                                 \
-    cuno_test_approx(static_cast<long double>(a), static_cast<long double>(b),                 \
-                     static_cast<long double>(epsilon), #a ", " #b ", " #epsilon, __FILE__,     \
-                     __LINE__, fatal)
+    cuno_test_approx(cuno_test_widen(a), cuno_test_widen(b), cuno_test_widen(epsilon),         \
+                     #a ", " #b ", " #epsilon, __FILE__, __LINE__, fatal)
 #else
 #define CUNO_TEST_APPROX(a, b, epsilon, fatal)                                                 \
-    cuno_test_approx((long double)(a), (long double)(b), (long double)(epsilon),               \
+    cuno_test_approx(CUNO_TEST_WIDE(a), CUNO_TEST_WIDE(b), CUNO_TEST_WIDE(epsilon),            \
                      #a ", " #b ", " #epsilon, __FILE__, __LINE__, fatal)
 #endif
 
