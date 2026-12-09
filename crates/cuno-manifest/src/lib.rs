@@ -31,6 +31,6 @@ pub use project::{
 };
 pub use rule::{Piece, Placeholder, Rule, Template, joined};
 pub use settings::{
-    CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, RecipeBuild, ResolvedPackage,
-    Settings, Term, resolve, resolve_user,
+    CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, PackageKind, RecipeBuild,
+    ResolvedPackage, Settings, Term, resolve, resolve_user,
 };

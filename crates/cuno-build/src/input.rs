@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
+use cuno_manifest::{CompilerName, LibKind, Manifest, Os, PackageKind, Profile, ResolvedPackage};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{
     BuildSettings, CompileInput, Lang, LibraryKind, Mode, ProfileSettings, Standard,
@@ -165,7 +165,11 @@ pub fn compile_settings(
         // where exceptions or RTTI are off, as compilers let code using
         // them through there (`docs/en/specs/dependencies.md`, "Building
         // together with dependencies").
-        if dependency.from_index {
+        let from_index = match dependency.kind {
+            PackageKind::Sources => false,
+            PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => true,
+        };
+        if from_index {
             let headers = if build.exceptions && build.rtti {
                 &mut system_headers
             } else {
@@ -329,7 +333,11 @@ defines = ["RELEASE_ONLY"]
             ResolvedPackage::new(root, m)
         };
         let mut fake = package("fake", "C:/sdk", "");
-        fake.from_index = true;
+        fake.kind = if true {
+            PackageKind::Installed
+        } else {
+            PackageKind::Sources
+        };
         let mut mid = package("mid", "C:/mid", "");
         mid.dependencies = vec![std::sync::Arc::new(fake)];
         let app = |extra: &str| {

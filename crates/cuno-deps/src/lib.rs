@@ -18,7 +18,8 @@ use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
     ConfigError, ConfigWarning, Dependency, DependencySource, LibKind, Location, MANIFEST,
-    Manifest, Os, Project, RecipeBuild, ResolvedPackage, load_manifest, parse_manifest, shown_path,
+    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_manifest,
+    parse_manifest, shown_path,
 };
 use cuno_toolchain::Runner;
 
@@ -341,7 +342,7 @@ pub fn fetch_tools(
     options: &ResolveOptions<'_>,
     shell: &mut Shell,
 ) -> Result<(), ConfigError> {
-    let uses_recipe = (root.dependencies_in_build_order().iter()).any(|d| d.recipe.is_some());
+    let uses_recipe = (root.dependencies_in_build_order().iter()).any(|d| d.recipe().is_some());
     if !uses_recipe {
         return Ok(());
     }
@@ -1278,7 +1279,7 @@ impl Resolver<'_> {
                     // Features it was not built with, checked here, where
                     // they are written: built again with those it has and
                     // these, once the pass ends.
-                    let built: BTreeSet<String> = (self.done[name].package.recipe.iter())
+                    let built: BTreeSet<String> = (self.done[name].package.recipe().into_iter())
                         .flat_map(|r| r.features.iter().cloned())
                         .collect();
                     if !dependency.features.iter().all(|f| built.contains(f)) {
@@ -1809,8 +1810,7 @@ impl Resolver<'_> {
         manifest.package.license = recipe.license.clone();
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
-        resolved.recipe = Some(build);
-        resolved.from_index = true;
+        resolved.kind = PackageKind::Recipe(Box::new(build));
         let origin = Origin {
             source: LockedSource::Index {
                 // Not where the index is, which is the machine's
@@ -2028,7 +2028,7 @@ kind = \"header-only\"
         }
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
-        resolved.from_index = true;
+        resolved.kind = PackageKind::HeaderOnly;
         let origin = Origin {
             source: LockedSource::Index {
                 index: CUNO_INDEX.to_owned(),
@@ -2235,7 +2235,7 @@ kind = \"header-only\"
             fetched: None,
         };
         let mut resolved = ResolvedPackage::new(root, manifest);
-        resolved.from_index = true;
+        resolved.kind = PackageKind::Installed;
         resolved.run_dirs = run_dirs;
         Ok((resolved, origin))
     }
