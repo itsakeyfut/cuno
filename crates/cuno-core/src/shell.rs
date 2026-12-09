@@ -73,8 +73,15 @@ pub struct Shell {
     verbosity: Verbosity,
     /// The terminal's width in columns, which a progress line is cut to.
     width: usize,
-    /// The progress line drawn last and still on screen, if any.
+    /// What the progress line says, when there is one to show.
     drawn: Option<String>,
+    /// Whether that line is on screen now, so only a line that is gets
+    /// cleared: clearing one that is not would erase what was written in
+    /// its place.
+    shown: bool,
+    /// Whether the last bytes [`Shell::raw`] wrote left a line unfinished:
+    /// the progress line is not drawn into the middle of it.
+    mid_line: bool,
 }
 
 impl Shell {
@@ -102,6 +109,8 @@ impl Shell {
             verbosity: Verbosity::Normal,
             width: 80,
             drawn: None,
+            shown: false,
+            mid_line: false,
         };
         shell.configure(None, false);
         shell
@@ -126,7 +135,7 @@ impl Shell {
     }
 
     /// The width of the terminal `out` writes to, in columns, when it can
-    /// be told; 80 when not.
+    /// be told; 80 when not, or when told 0.
     pub fn set_width(&mut self, width: Option<usize>) {
         self.width = width.filter(|&w| w > 0).unwrap_or(80);
     }
@@ -142,23 +151,35 @@ impl Shell {
             return;
         }
         self.clear_progress();
-        // One column spare, so the cursor never wraps to a new line.
+        // One column spare, so the cursor never wraps to a new line. Cut by
+        // characters, which are columns for the ASCII the names and amounts
+        // shown are written in. Escaped as a message is, so a name cannot
+        // move the cursor.
         let fits = self.width.saturating_sub(1);
         self.drawn = line.map(|l| escaped_text(&l).chars().take(fits).collect());
         self.draw_progress();
     }
 
+    /// Clears the progress line if it is on screen: `\r` and erase to the
+    /// end of the line, which a Windows console takes through the stream
+    /// the binary hands in (`src/main.rs`).
     fn clear_progress(&mut self) {
-        if self.drawn.is_some() {
+        if std::mem::take(&mut self.shown) {
             // A failed write to stderr cannot be reported anywhere better.
             let _ = self.out.write_all(b"\r\x1b[K");
         }
     }
 
+    /// Draws the progress line, if there is one, unless a line of output
+    /// is unfinished.
     fn draw_progress(&mut self) {
+        if self.mid_line {
+            return;
+        }
         if let Some(line) = &self.drawn {
             let _ = write!(self.out, "\r{line}");
             let _ = self.out.flush();
+            self.shown = true;
         }
     }
 
@@ -289,13 +310,16 @@ impl Shell {
     /// anyway. A tool's output goes through [`Shell::tool_output`]
     /// (`docs/en/specs/commands.md`, "Format").
     pub fn raw(&mut self, bytes: &[u8]) {
+        // Nothing to write leaves the progress line as it is.
+        if bytes.is_empty() {
+            return;
+        }
         self.clear_progress();
         // A failed write to stderr cannot be reported anywhere better.
         let _ = self.out.write_all(bytes);
         // Drawn again only after a whole line, not inside one.
-        if bytes.ends_with(b"\n") {
-            self.draw_progress();
-        }
+        self.mid_line = !bytes.ends_with(b"\n");
+        self.draw_progress();
         let _ = self.out.flush();
     }
 
@@ -321,6 +345,8 @@ impl Shell {
 
     fn write(&mut self, line: std::fmt::Arguments<'_>) {
         self.clear_progress();
+        // A line of cuno's ends with a newline, whatever came before it.
+        self.mid_line = false;
         // A failed write to stderr cannot be reported anywhere better.
         let _ = writeln!(self.out, "{line}");
         self.draw_progress();
@@ -594,6 +620,41 @@ mod tests {
             sh.progress(Some("    Building sdl3 [configure]".to_owned()));
             sh.warning("w");
             assert_eq!(out.text(), "warning: w\n", "{terminal} {verbosity:?}");
+        }
+    }
+
+    /// A tool's output with nothing in it leaves the progress line on
+    /// screen; an unfinished line of it is neither drawn into nor erased,
+    /// the line coming back once it ends.
+    ///
+    /// Mutation: clear for empty output, draw inside an unfinished line, or
+    /// clear a line that is not on screen; this test fails.
+    #[test]
+    fn tool_output_keeps_the_progress_line_whole() {
+        let (mut sh, out) = shell(Some(ColorChoice::Never), &[], true);
+        sh.progress(Some("    Building a [x]".to_owned()));
+        sh.tool_output(b"", false);
+        assert_eq!(out.text(), "\r    Building a [x]");
+        sh.raw(b"Enter: ");
+        sh.raw(b"42\n");
+        assert_eq!(
+            out.text(),
+            "\r    Building a [x]\r\x1b[KEnter: 42\n\r    Building a [x]"
+        );
+    }
+
+    /// No width, or a width of 0, is the usual 80.
+    ///
+    /// Mutation: take 0 as a width, or use another default; this test
+    /// fails.
+    #[test]
+    fn a_width_not_told_is_80() {
+        let line = "x".repeat(100);
+        for width in [None, Some(0)] {
+            let (mut sh, out) = shell(Some(ColorChoice::Never), &[], true);
+            sh.set_width(width);
+            sh.progress(Some(line.clone()));
+            assert_eq!(out.text(), format!("\r{}", "x".repeat(79)), "{width:?}");
         }
     }
 
