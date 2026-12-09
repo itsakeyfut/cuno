@@ -71,6 +71,10 @@ pub struct Shell {
     terminal: bool,
     color: bool,
     verbosity: Verbosity,
+    /// The terminal's width in columns, which a progress line is cut to.
+    width: usize,
+    /// The progress line drawn last and still on screen, if any.
+    drawn: Option<String>,
 }
 
 impl Shell {
@@ -96,6 +100,8 @@ impl Shell {
             terminal: out_is_terminal,
             color: false,
             verbosity: Verbosity::Normal,
+            width: 80,
+            drawn: None,
         };
         shell.configure(None, false);
         shell
@@ -117,6 +123,43 @@ impl Shell {
     /// (`docs/en/specs/commands.md`, "Available for all commands").
     pub fn set_verbosity(&mut self, verbosity: Verbosity) {
         self.verbosity = verbosity;
+    }
+
+    /// The width of the terminal `out` writes to, in columns, when it can
+    /// be told; 80 when not.
+    pub fn set_width(&mut self, width: Option<usize>) {
+        self.width = width.filter(|&w| w > 0).unwrap_or(80);
+    }
+
+    /// Draws `line` as the progress line, the last line on screen, over the
+    /// one drawn before, or clears it for `None`: only when `out` is a
+    /// terminal and not under `-q`; otherwise nothing is written. The line
+    /// is cut to the terminal's width, and every other line written clears
+    /// it first and draws it again after (`docs/en/specs/dependencies.md`,
+    /// "Fetching and the cache").
+    pub fn progress(&mut self, line: Option<String>) {
+        if !self.terminal || self.verbosity == Verbosity::Quiet {
+            return;
+        }
+        self.clear_progress();
+        // One column spare, so the cursor never wraps to a new line.
+        let fits = self.width.saturating_sub(1);
+        self.drawn = line.map(|l| escaped_text(&l).chars().take(fits).collect());
+        self.draw_progress();
+    }
+
+    fn clear_progress(&mut self) {
+        if self.drawn.is_some() {
+            // A failed write to stderr cannot be reported anywhere better.
+            let _ = self.out.write_all(b"\r\x1b[K");
+        }
+    }
+
+    fn draw_progress(&mut self) {
+        if let Some(line) = &self.drawn {
+            let _ = write!(self.out, "\r{line}");
+            let _ = self.out.flush();
+        }
     }
 
     /// Whether to show what only `-v` shows, such as each step's command.
@@ -246,8 +289,13 @@ impl Shell {
     /// anyway. A tool's output goes through [`Shell::tool_output`]
     /// (`docs/en/specs/commands.md`, "Format").
     pub fn raw(&mut self, bytes: &[u8]) {
+        self.clear_progress();
         // A failed write to stderr cannot be reported anywhere better.
         let _ = self.out.write_all(bytes);
+        // Drawn again only after a whole line, not inside one.
+        if bytes.ends_with(b"\n") {
+            self.draw_progress();
+        }
         let _ = self.out.flush();
     }
 
@@ -272,8 +320,10 @@ impl Shell {
     }
 
     fn write(&mut self, line: std::fmt::Arguments<'_>) {
+        self.clear_progress();
         // A failed write to stderr cannot be reported anywhere better.
         let _ = writeln!(self.out, "{line}");
+        self.draw_progress();
     }
 
     fn paint(&self, style: &str, text: &str) -> String {
@@ -516,6 +566,35 @@ mod tests {
             Shell::new(Box::new(out.clone()), choice, &env, terminal),
             out,
         )
+    }
+
+    /// On a terminal the progress line is drawn cut to the width, cleared
+    /// before another line and drawn again after it, and cleared for
+    /// `None`; off a terminal or quiet, nothing of it is written
+    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+    ///
+    /// Mutation: draw off a terminal or under `-q`, skip the clear before a
+    /// line, skip drawing it again, or not cut it; this test fails.
+    #[test]
+    fn the_progress_line_is_drawn_on_a_terminal_only() {
+        let (mut sh, out) = shell(Some(ColorChoice::Never), &[], true);
+        sh.set_width(Some(20));
+        sh.progress(Some("    Building sdl3 [configure]".to_owned()));
+        assert_eq!(out.text(), "\r    Building sdl3 [");
+        sh.status("Compiling", "app");
+        assert_eq!(
+            out.text(),
+            "\r    Building sdl3 [\r\x1b[K   Compiling app\n\r    Building sdl3 ["
+        );
+        sh.progress(None);
+        assert!(out.text().ends_with("\r\x1b[K"), "{:?}", out.text());
+        for (terminal, verbosity) in [(false, Verbosity::Normal), (true, Verbosity::Quiet)] {
+            let (mut sh, out) = shell(Some(ColorChoice::Never), &[], terminal);
+            sh.set_verbosity(verbosity);
+            sh.progress(Some("    Building sdl3 [configure]".to_owned()));
+            sh.warning("w");
+            assert_eq!(out.text(), "warning: w\n", "{terminal} {verbosity:?}");
+        }
     }
 
     /// `[term] verbose` makes a shell verbose only when the command line
