@@ -4,8 +4,10 @@
 //! build of a file holding tests compiles none of them.
 //! See docs/en/specs/testing.md.
 //!
-//! Every compile here turns warnings into errors at a high level (`/W4`,
-//! `-Wall -Wextra`), since the spec promises the headers raise none.
+//! Every compile here turns warnings into errors at a high level (`/W4`;
+//! `-Wall -Wextra -Wpedantic -Wdouble-promotion`, with `-Wold-style-cast`
+//! and `-Wzero-as-null-pointer-constant` in C++), since the spec promises
+//! the headers raise none.
 
 mod support;
 
@@ -121,10 +123,12 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
                 Std::Cxx17 => "-std=c++17",
                 Std::Cxx20 => "-std=c++20",
             });
+            // `warnings = "pedantic"`'s set, and warnings a user may well
+            // turn on, which a header has to pass in their builds too, in C
+            // and C++ alike where the language has them.
+            cmd.args(["-Wpedantic", "-Wdouble-promotion"]);
             if cxx {
-                // Warnings a user may well turn on, which a header has to
-                // pass in their normal builds too.
-                cmd.args(["-Wdouble-promotion", "-Wzero-as-null-pointer-constant"]);
+                cmd.args(["-Wold-style-cast", "-Wzero-as-null-pointer-constant"]);
             }
             if cxx && !flags.exceptions {
                 cmd.arg("-fno-exceptions");
@@ -1670,6 +1674,40 @@ static cuno::test::suite tests = [] {
             "first\nsecond\nthird\n",
             "{}",
             compiler.name()
+        );
+    }
+}
+
+/// The C macros, used from C++, compile under each compiler's broad
+/// warnings, `-Wold-style-cast` and `-Wdouble-promotion` among them, with a
+/// `float` compared and approximated (`docs/en/specs/testing.md`, the
+/// headers raise no warning).
+///
+/// Mutation: cast with `(long double)` in C++'s `CUNO_TEST_APPROX`; this
+/// test fails on Clang and GCC.
+#[test]
+fn the_c_macros_compile_cleanly_in_cxx() {
+    let p = Project::new().file(
+        "c_api.cpp",
+        "#include <cuno/test.h>\n\n\
+         cuno_test(\"c api in c++\") {\n    \
+         float f = 1.5f;\n    \
+         cuno_check_approx(f, 1.5, 0.1);\n    \
+         cuno_check_eq(f, 1.5f);\n\
+         }\n",
+    );
+    for &compiler in COMPILERS {
+        let Some(cmd) = compile(compiler, CXX20, &p.path().join("c_api.cpp"), "c_api.obj") else {
+            continue;
+        };
+        let run = p.run_command(cmd);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{}:\n{}{}",
+            compiler.name(),
+            run.stdout,
+            run.stderr
         );
     }
 }
