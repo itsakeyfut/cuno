@@ -92,7 +92,30 @@ pub enum StepKind {
         /// to the library's name. Only Windows GCC's shared libraries have
         /// any (`docs/en/specs/dependencies.md`, "Building").
         stand_ins: Vec<(PathBuf, Vec<PathBuf>)>,
+        /// What the progress line says of it: its recipe's name and which
+        /// stage it is; `None` for a step not shown there, the copy into
+        /// the project (`docs/en/specs/dependencies.md`, "Fetching and the
+        /// cache").
+        progress: Option<RecipeProgress>,
     },
+}
+
+/// A recipe step as the progress line shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeProgress {
+    /// The recipe's name.
+    pub name: String,
+    /// Which of its stages the step is.
+    pub stage: RecipeStage,
+}
+
+/// The stages of a recipe's build the progress line tells apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipeStage {
+    /// CMake's configure.
+    Configure,
+    /// The build and install, whose output Ninja counts.
+    BuildAndInstall,
 }
 
 impl StepKind {

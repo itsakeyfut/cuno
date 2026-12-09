@@ -293,6 +293,7 @@ pub fn run_rules(
         host.name_case(),
     );
     let _recipes = hold_recipe_homes(package, tool, Profile::Dev, target, shell)?;
+    let mut progress = cuno_core::progress::Progress::default();
     let result = exec::execute(
         &graph,
         tool.env,
@@ -300,20 +301,24 @@ pub fn run_rules(
         jobs,
         spawner,
         Some(&records),
-        &mut |event| match event {
-            Event::Started(step) => {
-                if shell.verbose() {
-                    shell.status("Running", format!("`{}`", command_line(step)));
+        &mut |event| {
+            show_progress(&mut progress, shell, &event);
+            match event {
+                Event::Started(step) => {
+                    if shell.verbose() {
+                        shell.status("Running", format!("`{}`", command_line(step)));
+                    }
                 }
+                Event::Finished(_, output) => {
+                    shell.tool_output(&output.stdout, false);
+                    shell.tool_output(&output.stderr, false);
+                }
+                Event::Replayed(_, saved) => shell.tool_output(saved, false),
+                Event::Line(..) | Event::DatedAhead(_) => {}
             }
-            Event::Finished(_, output) => {
-                shell.tool_output(&output.stdout, false);
-                shell.tool_output(&output.stderr, false);
-            }
-            Event::Replayed(_, saved) => shell.tool_output(saved, false),
-            Event::DatedAhead(_) => {}
         },
     );
+    shell.progress(None);
     result.map_err(|failed| BuildError::Failed {
         package: owner_of(&owners, failed.0.first().copied())
             .map_or_else(|| package.manifest.package.name.clone(), str::to_owned),
@@ -1251,6 +1256,49 @@ fn hold_recipe_homes(
     Ok(held)
 }
 
+/// What `event` changes in the progress line of the recipes building:
+/// each one's stage, from its configure starting to its build and install
+/// ending, and Ninja's count while it builds (`docs/en/specs/dependencies.md`,
+/// "Fetching and the cache"). Every other step leaves it as it is.
+fn show_progress(
+    progress: &mut cuno_core::progress::Progress,
+    shell: &mut Shell,
+    event: &Event<'_>,
+) {
+    use crate::graph::RecipeStage;
+    let shown = |step: &Step| match &step.kind {
+        StepKind::Recipe {
+            progress: Some(shown),
+            ..
+        } => Some(shown.clone()),
+        _ => None,
+    };
+    let changed = match event {
+        Event::Started(step) => shown(step).map(|s| {
+            let stage = match s.stage {
+                RecipeStage::Configure => "configure",
+                RecipeStage::BuildAndInstall => "build",
+            };
+            progress.building(&s.name, stage);
+        }),
+        Event::Line(step, line) => shown(step)
+            .filter(|s| s.stage == RecipeStage::BuildAndInstall)
+            .and_then(|s| {
+                let stage = exec::ninja_stage(line)?;
+                progress.building(&s.name, stage);
+                Some(())
+            }),
+        // Done once built and installed, or as soon as a stage fails.
+        Event::Finished(step, output) => shown(step)
+            .filter(|s| s.stage == RecipeStage::BuildAndInstall || !output.success)
+            .map(|s| progress.done(&s.name)),
+        Event::Replayed(..) | Event::DatedAhead(_) => None,
+    };
+    if changed.is_some() {
+        shell.progress(progress.line());
+    }
+}
+
 /// `runtime` refused for `target` where it cannot be had: `static` on
 /// macOS, whose C runtime and libc++ are the system's shared libraries
 /// (`docs/en/specs/build.md`, "Linking").
@@ -1377,16 +1425,24 @@ fn plan_recipe(
     // The recipe's own, which may not name what cuno sets above (`recipe`
     // refuses them).
     args.extend((recipe.options.iter()).map(|(key, value)| define(key, value)));
+    let shown = |stage| {
+        Some(crate::graph::RecipeProgress {
+            name: name.clone(),
+            stage,
+        })
+    };
     let step = |args: Vec<OsString>,
                 output: PathBuf,
                 after: Vec<usize>,
                 also: Vec<PathBuf>,
                 clean: Vec<PathBuf>,
-                stand_ins: Vec<(PathBuf, Vec<PathBuf>)>| Step {
+                stand_ins: Vec<(PathBuf, Vec<PathBuf>)>,
+                progress: Option<crate::graph::RecipeProgress>| Step {
         kind: StepKind::Recipe {
             also,
             clean,
             stand_ins,
+            progress,
         },
         program: recipe.cmake.clone(),
         args,
@@ -1411,6 +1467,7 @@ fn plan_recipe(
         Vec::new(),
         vec![build_dir.clone(), install.clone()],
         Vec::new(),
+        shown(crate::graph::RecipeStage::Configure),
     ));
     // What each name is installed as on this compiler, as cuno names its
     // own libraries.
@@ -1467,6 +1524,7 @@ fn plan_recipe(
         also.clone(),
         Vec::new(),
         stand_ins,
+        shown(crate::graph::RecipeStage::BuildAndInstall),
     ));
     // An edited vendored source builds again; Ninja then rebuilds what the
     // edit touched, and configures again for an edited `CMakeLists.txt`.
@@ -1492,6 +1550,7 @@ fn plan_recipe(
         also.iter().map(|f| copied(f)).collect(),
         vec![copy.clone()],
         Vec::new(),
+        None,
     ));
     // An edit may change only what the import library does not show, a
     // DLL's body, so on Windows the copy reads the DLLs too. Elsewhere the
@@ -1772,6 +1831,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     // Until the build is done, so no other cuno builds a recipe this one is
     // building in cuno home (`dependencies.md`, "Building").
     let _recipes = hold_recipe_homes(request.package, tool, profile, target, shell)?;
+    let mut progress = cuno_core::progress::Progress::default();
     let result = exec::execute(
         &graph,
         tool.env,
@@ -1779,63 +1839,68 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         request.jobs,
         request.spawner,
         Some(&records),
-        &mut |event| match event {
-            Event::Started(step) => {
-                let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
-                if announced.insert(owner.to_owned()) {
-                    let line = if owner == package {
-                        own_line.clone()
-                    } else {
-                        dependency_line(owner)
-                    };
-                    shell.status(verb, line);
-                    let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut held)
-                        .into_iter()
-                        .partition(|(o, ..)| o == owner);
-                    held = others;
-                    for (_, asked, saved) in mine {
-                        shell.tool_output(&saved, asked);
+        &mut |event| {
+            show_progress(&mut progress, shell, &event);
+            match event {
+                Event::Started(step) => {
+                    let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
+                    if announced.insert(owner.to_owned()) {
+                        let line = if owner == package {
+                            own_line.clone()
+                        } else {
+                            dependency_line(owner)
+                        };
+                        shell.status(verb, line);
+                        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut held)
+                            .into_iter()
+                            .partition(|(o, ..)| o == owner);
+                        held = others;
+                        for (_, asked, saved) in mine {
+                            shell.tool_output(&saved, asked);
+                        }
+                    }
+                    if shell.verbose() {
+                        shell.status("Running", format!("`{}`", command_line(step)));
                     }
                 }
-                if shell.verbose() {
-                    shell.status("Running", format!("`{}`", command_line(step)));
+                // Color passes only from a step whose compiler cuno asked
+                // for it (commands.md, "Format").
+                Event::Finished(step, output) => {
+                    let asked = !step.color.is_empty();
+                    shell.tool_output(&output.stdout, asked);
+                    shell.tool_output(&output.stderr, asked);
                 }
-            }
-            // Color passes only from a step whose compiler cuno asked
-            // for it (commands.md, "Format").
-            Event::Finished(step, output) => {
-                let asked = !step.color.is_empty();
-                shell.tool_output(&output.stdout, asked);
-                shell.tool_output(&output.stderr, asked);
-            }
-            // Under its package's line, as a step of it that ran would
-            // show it (commands.md, "Format"): now if the line is out,
-            // else held until it is.
-            Event::Replayed(step, saved) => {
-                let asked = !step.color.is_empty();
-                let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
-                if announced.contains(owner) {
-                    shell.tool_output(saved, asked);
-                } else {
-                    held.push((owner.to_owned(), asked, saved.to_vec()));
+                // Under its package's line, as a step of it that ran would
+                // show it (commands.md, "Format"): now if the line is out,
+                // else held until it is.
+                Event::Replayed(step, saved) => {
+                    let asked = !step.color.is_empty();
+                    let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
+                    if announced.contains(owner) {
+                        shell.tool_output(saved, asked);
+                    } else {
+                        held.push((owner.to_owned(), asked, saved.to_vec()));
+                    }
                 }
-            }
-            // Once a file per build, though every step that reads it is
-            // left unrecorded (build.md, "Deciding what changed").
-            // A header's path is as its compiler spelled it, so it is shown
-            // as the file system names it.
-            Event::DatedAhead(path) => {
-                let shown = cuno_core::paths::relative(path, root, host.name_case())
-                    .unwrap_or_else(|| cuno_core::paths::lexical(path));
-                if dated_ahead.insert(shown.clone()) {
-                    shell.warning(format!(
+                // Once a file per build, though every step that reads it is
+                // left unrecorded (build.md, "Deciding what changed").
+                // A header's path is as its compiler spelled it, so it is shown
+                // as the file system names it.
+                Event::DatedAhead(path) => {
+                    let shown = cuno_core::paths::relative(path, root, host.name_case())
+                        .unwrap_or_else(|| cuno_core::paths::lexical(path));
+                    if dated_ahead.insert(shown.clone()) {
+                        shell.warning(format!(
                         "{} is dated in the future, so what reads it is built again on every build until then",
                         shown.display()
                     ));
+                    }
                 }
+                Event::Line(..) => {}
             }
         },
     );
+    shell.progress(None);
     // A package that ran nothing shows what it printed before the Finished
     // line, with no line of its own.
     for (_, asked, saved) in held {

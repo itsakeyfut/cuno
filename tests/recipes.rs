@@ -617,13 +617,14 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 /// nothing, so a header only the old version installed is gone and the
 /// new DLL replaces the old beside the program; the static runtime reaches
 /// CMake (off macOS, which refuses it); and a CMake that fails is `could not compile` with its output,
-/// exit code 1 (`dependencies.md`, "Building").
+/// exit code 1 (`dependencies.md`, "Building"). Its output, piped, has no
+/// progress line.
 ///
 /// Mutation: keep the old install, choose the newest version over the
 /// locked one, show the same version as an archive digest in `cuno
 /// update`, leave a DLL of the same size in place, map the static runtime
-/// to the DLL one, call CMake's failure a link's, or hide its output;
-/// this test fails.
+/// to the DLL one, call CMake's failure a link's, hide its output, or
+/// draw the progress line off a terminal; this test fails.
 #[test]
 fn a_recipe_s_build_follows_its_version() {
     let Some((name, _)) = COMPILERS
@@ -645,6 +646,13 @@ fn a_recipe_s_build_follows_its_version() {
     let run = cuno(&p, &["run", "--compiler", name], Some(&path));
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(run.stdout.trim(), "2");
+    // Piped, not a terminal: no progress line, nothing redrawn
+    // (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+    assert!(
+        !run.stderr.contains("[K") && !run.stderr.contains("[configure]"),
+        "{:?}",
+        run.stderr
+    );
     // A newer version, the locked one kept.
     let new = pack(&p, &mini("1.1.0", false), None);
     let both = format!("{old}{new}[version.options]\nMINI_ANSWER = \"5\"\n");

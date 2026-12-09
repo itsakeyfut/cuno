@@ -31,6 +31,20 @@ pub struct Output {
 pub trait Spawner: Sync {
     /// Runs `step` with exactly `env`, in `cwd`, and waits for it.
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output>;
+
+    /// [`Spawner::run`], calling `on_line` with each line of standard
+    /// output as it is written, for a step whose progress is shown while
+    /// it runs. By default, `run` with nothing heard until it ends.
+    fn run_streaming(
+        &self,
+        step: &Step,
+        env: &Env,
+        cwd: &Path,
+        on_line: &mut dyn FnMut(&[u8]),
+    ) -> io::Result<Output> {
+        let _ = on_line;
+        self.run(step, env, cwd)
+    }
 }
 
 /// Runs steps as real processes, with no input and both outputs captured.
@@ -53,6 +67,48 @@ impl Spawner for SystemSpawner {
             stderr: output.stderr,
         })
     }
+
+    fn run_streaming(
+        &self,
+        step: &Step,
+        env: &Env,
+        cwd: &Path,
+        on_line: &mut dyn FnMut(&[u8]),
+    ) -> io::Result<Output> {
+        use std::io::{BufRead, Read};
+        let mut child = Command::new(&step.program)
+            .args(&step.color)
+            .args(step.run_args())
+            .env_clear()
+            .envs(env.vars())
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stderr = child.stderr.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        // Standard error is read on its own thread, so a child that fills
+        // it while writing standard output never waits on cuno.
+        let errors = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut out = Vec::new();
+        let mut reader = io::BufReader::new(stdout);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line)? > 0 {
+            on_line(&line);
+            out.append(&mut line);
+        }
+        let status = child.wait()?;
+        Ok(Output {
+            success: status.success(),
+            stdout: out,
+            stderr: errors.join().unwrap_or_default(),
+        })
+    }
 }
 
 /// What happens while a graph runs, in the order it happens.
@@ -66,6 +122,10 @@ pub enum Event<'a> {
     /// succeeded: that, to be shown again (`docs/en/specs/commands.md`,
     /// "Format"). Never preceded by `Started`.
     Replayed(&'a Step, &'a [u8]),
+    /// A line a running step wrote to standard output, heard while it
+    /// runs, for one whose progress is shown (`docs/en/specs/dependencies.md`,
+    /// "Fetching and the cache"). Its output is still in `Finished`.
+    Line(&'a Step, &'a [u8]),
     /// A step that succeeded read an input dated in the future, so it was
     /// left unrecorded and runs again (`docs/en/specs/build.md`, "Deciding
     /// what changed"). Heard after the step's `Finished`.
@@ -88,6 +148,8 @@ enum State {
 enum Report {
     /// It is not up to date and is starting.
     Starting,
+    /// It wrote a line, heard while it runs.
+    Line(Vec<u8>),
     /// It ran, and was left unrecorded for the files dated in the future
     /// given, if any.
     Ran(Output, Vec<PathBuf>),
@@ -155,8 +217,12 @@ pub fn execute(
                                 StepKind::Rule { dir, .. } => dir.as_path(),
                                 _ => cwd,
                             };
+                            let progress = done.clone();
+                            let mut on_line = |line: &[u8]| {
+                                let _ = progress.send((i, Report::Line(line.to_vec())));
+                            };
                             let (output, ahead) =
-                                perform(step, &waited, env, cwd, spawner, records);
+                                perform(step, &waited, env, cwd, spawner, records, &mut on_line);
                             Report::Ran(output, ahead)
                         }))
                         .unwrap_or_else(|_| {
@@ -185,6 +251,7 @@ pub fn execute(
             let step = &graph.steps[i];
             match report {
                 Report::Starting => on(Event::Started(step)),
+                Report::Line(line) => on(Event::Line(step, &line)),
                 Report::UpToDate(saved) => {
                     running -= 1;
                     state[i] = State::Done;
@@ -221,6 +288,25 @@ pub fn execute(
     } else {
         Err(Failed(failed))
     }
+}
+
+/// How Ninja starts each line it prints while a recipe builds: the edges
+/// done and the total, which [`ninja_stage`] reads.
+const NINJA_STATUS: &str = "[%f/%t] ";
+
+/// What a line of a recipe's build and install says of its progress:
+/// `build <done>/<total>` from Ninja's status, `install` once CMake
+/// installs; `None` for any other line.
+pub fn ninja_stage(line: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim_start();
+    if text.starts_with("-- Install") || text.starts_with("-- Up-to-date:") {
+        return Some("install".to_owned());
+    }
+    let (count, _) = text.strip_prefix('[')?.split_once(']')?;
+    let (done, total) = count.split_once('/')?;
+    let number = |n: &str| n.parse::<u64>().ok();
+    Some(format!("build {}/{}", number(done)?, number(total)?))
 }
 
 /// Variables CMake reads besides those [`package_search`]
@@ -307,13 +393,14 @@ fn perform(
     cwd: &Path,
     spawner: &dyn Spawner,
     records: Option<&Records>,
+    on_line: &mut dyn FnMut(&[u8]),
 ) -> (Output, Vec<PathBuf>) {
     if let Some(records) = records {
         records.forget(step);
     }
     let started = SystemTime::now();
     // As it is shown, so what is kept is what was shown.
-    let output = without_echo(step, run(step, env, cwd, spawner));
+    let output = without_echo(step, run(step, env, cwd, spawner, on_line));
     if !output.success {
         return (output, Vec::new());
     }
@@ -354,7 +441,13 @@ fn perform(
 
 /// Runs one step, the directories of what it writes made first. A step that cannot
 /// start fails with why on its standard error.
-fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
+fn run(
+    step: &Step,
+    env: &Env,
+    cwd: &Path,
+    spawner: &dyn Spawner,
+    on_line: &mut dyn FnMut(&[u8]),
+) -> Output {
     let failed = |message: String| Output {
         success: false,
         stdout: Vec::new(),
@@ -417,9 +510,20 @@ fn run(step: &Step, env: &Env, cwd: &Path, spawner: &dyn Spawner) -> Output {
         | StepKind::LinkShared { .. }
         | StepKind::Rule { .. } => env,
     };
-    let output = spawner
-        .run(step, env, cwd)
-        .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
+    let output = match &step.kind {
+        // Ninja's count, in a form `ninja_stage` reads, as each line is
+        // written (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+        StepKind::Recipe {
+            progress: Some(_), ..
+        } => spawner.run_streaming(
+            step,
+            &env.with("NINJA_STATUS", NINJA_STATUS.into()),
+            cwd,
+            on_line,
+        ),
+        _ => spawner.run(step, env, cwd),
+    }
+    .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
     // A match rather than an `if`, so a new kind of step has to say whether
     // it needs a stamp.
     match step.kind {
@@ -642,6 +746,71 @@ fn is_echo(line: &[u8], name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// A line of a recipe's build reads as Ninja's count, in the form
+    /// `NINJA_STATUS` asks for, or as the install starting; any other line
+    /// says nothing (`docs/en/specs/dependencies.md`, "Fetching and the
+    /// cache").
+    ///
+    /// Mutation: misread the count, miss the install, read another line
+    /// as a stage, or give `NINJA_STATUS` another form; this test fails.
+    #[test]
+    fn a_build_line_reads_as_its_stage() {
+        let status = format!("{}Building C object src/a.c.obj\n", NINJA_STATUS)
+            .replace("%f", "120")
+            .replace("%t", "340");
+        assert_eq!(
+            ninja_stage(status.as_bytes()).as_deref(),
+            Some("build 120/340")
+        );
+        assert_eq!(
+            ninja_stage(b"-- Install configuration: \"RelWithDebInfo\"\n").as_deref(),
+            Some("install")
+        );
+        assert_eq!(
+            ninja_stage(b"-- Up-to-date: C:/x/include/a.h\n").as_deref(),
+            Some("install")
+        );
+        for other in [
+            &b"-- The C compiler identification is MSVC\n"[..],
+            b"[x/340] y\n",
+            b"warning: something\n",
+        ] {
+            assert_eq!(ninja_stage(other), None, "{other:?}");
+        }
+    }
+
+    /// The streaming spawner hears each line of standard output as it is
+    /// written, and still hands back the whole output and the exit status.
+    ///
+    /// Mutation: call `on_line` with nothing, or keep only the last line;
+    /// this test fails.
+    #[test]
+    fn a_streamed_step_is_heard_line_by_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<std::ffi::OsString>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo one&& echo two".into()])
+        } else {
+            ("sh", vec!["-c".into(), "echo one; echo two".into()])
+        };
+        let step = Step {
+            program: program.into(),
+            args,
+            ..step("x", &[])
+        };
+        let mut heard = Vec::new();
+        let output = SystemSpawner
+            .run_streaming(&step, &Env::from_process(), dir.path(), &mut |line| {
+                heard.push(String::from_utf8_lossy(line).trim_end().to_owned());
+            })
+            .unwrap();
+        assert!(output.success);
+        assert_eq!(heard, ["one", "two"]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+            "one\ntwo\n"
+        );
+    }
+
     /// A recipe's CMake runs without every `CMAKE_*` variable, in any case,
     /// and without each other variable CMake reads; the rest are kept.
     ///
@@ -716,6 +885,7 @@ mod tests {
                     expected.clone(),
                     vec![lib.join("g.dll.a"), lib.join("libg.a")],
                 )],
+                progress: None,
             },
             program: PathBuf::from("cmake"),
             args: Vec::new(),
@@ -736,16 +906,16 @@ mod tests {
             (lib.join("libg.a"), "second"),
             (lib.join("g.dll.a"), "first"),
         ]);
-        assert!(super::run(&step, &env, dir.path(), &both).success);
+        assert!(super::run(&step, &env, dir.path(), &both, &mut |_| {}).success);
         assert_eq!(std::fs::read_to_string(&expected).unwrap(), "first");
         // Only the later one.
         std::fs::remove_file(lib.join("g.dll.a")).unwrap();
         let later = Installs(vec![(lib.join("libg.a"), "second")]);
-        assert!(super::run(&step, &env, dir.path(), &later).success);
+        assert!(super::run(&step, &env, dir.path(), &later, &mut |_| {}).success);
         assert_eq!(std::fs::read_to_string(&expected).unwrap(), "second");
         // Neither.
         std::fs::remove_file(lib.join("libg.a")).unwrap();
-        let none = super::run(&step, &env, dir.path(), &Installs(Vec::new()));
+        let none = super::run(&step, &env, dir.path(), &Installs(Vec::new()), &mut |_| {});
         assert!(!none.success);
         assert!(
             String::from_utf8_lossy(&none.stderr).contains("which the recipe's `links` names"),
@@ -787,6 +957,7 @@ mod tests {
                     (g.clone(), vec![lib.join("libg.a")]),
                     (h.clone(), vec![lib.join("libh.a")]),
                 ],
+                progress: None,
             },
             program: PathBuf::from("cmake"),
             args: Vec::new(),
@@ -807,7 +978,7 @@ mod tests {
             (lib.join("libg.a"), "g's stand-in"),
             (lib.join("libh.a"), "h's stand-in"),
         ]);
-        assert!(super::run(&step, &env, dir.path(), &installs).success);
+        assert!(super::run(&step, &env, dir.path(), &installs, &mut |_| {}).success);
         assert_eq!(std::fs::read_to_string(&g).unwrap(), "g's own");
         assert_eq!(std::fs::read_to_string(&h).unwrap(), "h's stand-in");
     }
@@ -932,6 +1103,11 @@ mod tests {
                 )),
                 Event::DatedAhead(path) => seen.push(format!("ahead {}", path.display())),
                 Event::Replayed(s, _) => seen.push(format!("replayed {}", s.program.display())),
+                Event::Line(s, line) => seen.push(format!(
+                    "line {} {}",
+                    s.program.display(),
+                    String::from_utf8_lossy(line).trim_end()
+                )),
             },
         );
         (result, seen)
