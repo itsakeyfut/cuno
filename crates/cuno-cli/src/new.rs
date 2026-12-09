@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use cuno_core::{CunoError, ExitClass, Shell};
+use cuno_core::{CunoError, Env, ExitClass, Shell};
 use cuno_manifest::valid_package_name;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Lang, Standard};
@@ -339,6 +339,24 @@ pub fn standard_option(std: Option<&str>) -> Result<Option<Standard>, NewError> 
     .transpose()
 }
 
+/// `git init` in `dir`, run as every git cuno runs (`commands.md`, "`cuno
+/// new <path>`"): whether `dir` is now a repository. When git is missing or
+/// fails, a warning says why and the package is left without one.
+fn git_init(dir: &Path, env: &Env, shell: &mut Shell) -> bool {
+    let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
+    let Some(git) = cuno_deps::Git::find(env, &runner) else {
+        shell.warning("git was not found; the package is not under version control");
+        return false;
+    };
+    match git.init(dir) {
+        Ok(()) => true,
+        Err(failure) => {
+            shell.quoting(true, "git init failed", &failure.output);
+            false
+        }
+    }
+}
+
 /// Whether `dir` lies in a Git repository: a `.git` in it or above it.
 pub fn inside_repository(dir: &Path) -> bool {
     dir.ancestors().any(|d| d.join(".git").exists())
@@ -466,7 +484,7 @@ const GITIGNORE: &str = include_str!("../templates/gitignore");
 /// Makes the package `args` describe, `args.path` taken from `cwd`. Every
 /// refusal comes before anything is written; a file that cannot be written
 /// half way stops it there, leaving what was made for the user to see.
-pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError> {
+pub fn new(args: NewArgs, cwd: &Path, env: &Env, shell: &mut Shell) -> Result<(), NewError> {
     // `..` resolved, so the directories above it are the ones it will be in.
     let dir = cuno_core::paths::lexical(
         &crate::argument_path(&args.path, cwd).map_err(NewError::DriveRelative)?,
@@ -534,19 +552,8 @@ pub fn new(args: NewArgs, cwd: &Path, shell: &mut Shell) -> Result<(), NewError>
             // No repository of its own: it is part of the one it is in.
             write(".gitignore", GITIGNORE)?;
         } else {
-            match std::process::Command::new("git")
-                .args(["init", "--quiet"])
-                .current_dir(&dir)
-                .output()
-            {
-                Ok(output) if output.status.success() => write(".gitignore", GITIGNORE)?,
-                Ok(output) => {
-                    let said = String::from_utf8_lossy(&output.stderr);
-                    shell.quoting(true, "git init failed", &said);
-                }
-                Err(_) => {
-                    shell.warning("git was not found; the package is not under version control")
-                }
+            if git_init(&dir, env, shell) {
+                write(".gitignore", GITIGNORE)?;
             }
         }
     }
@@ -789,6 +796,7 @@ pub fn init(
     args: InitArgs,
     cwd: &Path,
     host: cuno_toolchain::HostOs,
+    env: &Env,
     shell: &mut Shell,
 ) -> Result<(), Box<dyn CunoError>> {
     let boxed = |e: InitError| Box::new(e) as Box<dyn CunoError>;
@@ -949,24 +957,7 @@ version = \"0.1.0\"
         create(&path, content).map_err(|e| failed(path, e))?;
     }
     if let Some(gitignore) = gitignore {
-        let repository = in_repository || {
-            match std::process::Command::new("git")
-                .args(["init", "--quiet"])
-                .current_dir(&dir)
-                .output()
-            {
-                Ok(output) if output.status.success() => true,
-                Ok(output) => {
-                    let said = String::from_utf8_lossy(&output.stderr);
-                    shell.quoting(true, "git init failed", &said);
-                    false
-                }
-                Err(_) => {
-                    shell.warning("git was not found; the package is not under version control");
-                    false
-                }
-            }
-        };
+        let repository = in_repository || git_init(&dir, env, shell);
         if repository {
             let path = gitignore_path;
             let done = match gitignore {
@@ -1222,7 +1213,7 @@ mod tests {
             vcs: Vcs::None,
             lib,
         };
-        let refused = new(args(true), dir.path(), &mut shell).unwrap_err();
+        let refused = new(args(true), dir.path(), &Env::from_process(), &mut shell).unwrap_err();
         assert_eq!(
             refused.to_string(),
             "`int` cannot name a library: it is a keyword of C or C++"
@@ -1233,7 +1224,7 @@ mod tests {
             Some("name the package with --name")
         );
         assert!(!dir.path().join("int").exists(), "written before refusing");
-        assert!(new(args(false), dir.path(), &mut shell).is_ok());
+        assert!(new(args(false), dir.path(), &Env::from_process(), &mut shell).is_ok());
     }
 
     /// Mutation: look only in the directory itself, or not at all; this
@@ -1322,7 +1313,14 @@ mod tests {
             vcs: Vcs::None,
             lib: false,
         };
-        let err = init(args, dir.path(), cuno_toolchain::HostOs::Linux, &mut shell).unwrap_err();
+        let err = init(
+            args,
+            dir.path(),
+            cuno_toolchain::HostOs::Linux,
+            &Env::from_process(),
+            &mut shell,
+        )
+        .unwrap_err();
         assert!(err.to_string().starts_with("found cuno.toml in "), "{err}");
         let names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()

@@ -902,7 +902,7 @@ fn dispatch(
                 lib,
                 compiler: written_compiler(compiler.as_deref(), given.host)?,
             };
-            new::new(args, &cwd, shell).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
+            new::new(args, &cwd, env, shell).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
             return Ok(0);
         }
         Some(Command::Init {
@@ -930,7 +930,7 @@ fn dispatch(
                 lib,
                 compiler: written_compiler(compiler.as_deref(), given.host)?,
             };
-            new::init(args, &cwd, given.host, shell)?;
+            new::init(args, &cwd, given.host, env, shell)?;
             return Ok(0);
         }
         Some(Command::Fmt { check }) => {

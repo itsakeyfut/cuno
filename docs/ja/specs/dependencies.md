@@ -915,7 +915,7 @@ help: write system = true in both, or in neither
 
 `cuno vendor` は、取得する依存のソースをプロジェクトの `vendor/` に写し、プロジェクトの `.cuno/config.toml` に `[vendor] dir = "vendor"` を書く（[commands.md](commands.md#cuno-vendor)）。`vendor/`・`.cuno/config.toml`・`Cuno.lock` をコミットすれば、ほかのマシンでも依存を取得せずにビルドできる。
 
-- `.cuno/config.toml` が Git に無視されていれば（`cuno new` の `.gitignore` は `.cuno/` を無視する）、警告する。Git がなければ確かめない。
+- `.cuno/config.toml` が Git に無視されていれば（`cuno new` の `.gitignore` は `.cuno/` を無視する）、警告する。Git がなければ確かめない。確かめる git は取得と同じ扱いで動かす（上の「取得とキャッシュ」）。
 
   ```text
   warning: .cuno/config.toml is ignored by Git, so a clone will fetch its dependencies rather than use vendor/

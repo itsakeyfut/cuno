@@ -109,6 +109,35 @@ impl<'a> Git<'a> {
         })
     }
 
+    /// `git init --quiet` in `dir`, making it a repository of its own: for
+    /// `cuno new` and `cuno init` (`docs/en/specs/commands.md`, "`cuno new
+    /// <path>`"), run as every other git cuno runs.
+    pub fn init(&self, dir: &Path) -> Result<(), GitFailure> {
+        self.run(dir, &[OsStr::new("init"), OsStr::new("--quiet")])
+            .map(drop)
+    }
+
+    /// Whether git, run in `root`, ignores `file` (`git check-ignore -q`:
+    /// exit 0 ignored, 1 not). Anything else, such as `root` outside a
+    /// repository, is not ignored. For `cuno vendor`'s warning
+    /// (`docs/en/specs/dependencies.md`, "vendor (dependencies kept in the
+    /// repository)").
+    pub fn ignores(&self, root: &Path, file: &Path) -> bool {
+        let args: Vec<&OsStr> = SETTINGS
+            .iter()
+            .map(|s| OsStr::new(*s))
+            .chain([
+                OsStr::new("check-ignore"),
+                OsStr::new("-q"),
+                OsStr::new("--"),
+                file.as_os_str(),
+            ])
+            .collect();
+        self.runner
+            .run_in(&self.program, &args, &self.env, root)
+            .is_ok_and(|out| out.success)
+    }
+
     /// Runs `git` with [`SETTINGS`] and `args` in `cwd`.
     fn run(&self, cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, GitFailure> {
         let all: Vec<&OsStr> = SETTINGS
@@ -323,15 +352,17 @@ mod tests {
         git.commit_of(&db, "-rev").unwrap();
         git.checkout(Path::new("-db"), &commit, &into).unwrap();
         git.tags(Path::new("."), "--upload-pack=x").unwrap();
+        assert!(git.ignores(Path::new("."), Path::new("-file")));
 
         let commands = runner.0.borrow();
-        let expected: [(&str, &OsStr); 6] = [
+        let expected: [(&str, &OsStr); 7] = [
             ("init", OsStr::new("-bare")),
             ("fetch", OsStr::new("--upload-pack=x")),
             ("rev-parse", OsStr::new("-rev^{commit}")),
             ("clone", OsStr::new("-db")),
             ("checkout", OsStr::new(commit.as_str())),
             ("ls-remote", OsStr::new("--upload-pack=x")),
+            ("check-ignore", OsStr::new("-file")),
         ];
         assert_eq!(commands.len(), expected.len(), "{commands:?}");
         for (args, (what, value)) in commands.iter().zip(expected) {

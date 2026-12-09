@@ -173,6 +173,8 @@ help: write an absolute path, or a path relative to the current directory
 
 - git がインストールされていない場合は、警告を出して `none` と同じ動作にする。
 - 既存の Git リポジトリの中に作る場合は `git init` しない（cargo と同じ）。`.gitignore` は生成する。
+- git は依存の取得と同じ扱いで動かす（[dependencies.md](dependencies.md) の「取得とキャッシュ」）。`PATH` からの探し方も、別のリポジトリを指す環境変数（`GIT_DIR` など）を渡さないことも同じ。
+  - 理由: git のフックの中から `cuno new` を動かしたとき、作ったパッケージではなく別のリポジトリを初期化して、成功と表示しないようにする。
 
 #### 生成するもの
 

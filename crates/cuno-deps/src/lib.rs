@@ -28,7 +28,7 @@ pub use cache::Network;
 /// What `Cuno.lock` records as the index of a recipe dependency: cuno's
 /// recipe index, whichever copy of it was read.
 const CUNO_INDEX: &str = "cuno";
-pub use git::GIT_TIMEOUT;
+pub use git::{GIT_TIMEOUT, Git, GitFailure};
 pub use lock::LOCKFILE;
 
 use cache::{Archived, Cache, Expected, Wanted};
