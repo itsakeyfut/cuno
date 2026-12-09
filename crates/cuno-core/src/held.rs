@@ -74,11 +74,15 @@ pub fn is_unlockable(e: &std::io::Error) -> bool {
 }
 
 /// Whether `e` says another process holds the file: Windows' sharing
-/// violation, or the lock another holds elsewhere.
+/// violation, or the lock another holds elsewhere. 32 is only Windows'
+/// sharing violation; elsewhere it is EPIPE, which no waiting cures.
 pub fn is_held(e: &std::io::Error) -> bool {
     const ERROR_SHARING_VIOLATION: i32 = 32;
-    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
-        || (!cfg!(windows) && e.kind() == std::io::ErrorKind::WouldBlock)
+    if cfg!(windows) {
+        e.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+    } else {
+        e.kind() == std::io::ErrorKind::WouldBlock
+    }
 }
 
 /// `path` held for this process until the file is dropped, waiting while
@@ -208,6 +212,18 @@ mod tests {
         assert_eq!(
             unlockable.help(),
             "set CUNO_HOME to a directory on a file system that can lock files"
+        );
+    }
+
+    /// Error 32 is another holder only on Windows, its sharing violation;
+    /// elsewhere it is EPIPE, which waiting would not cure.
+    ///
+    /// Mutation: take 32 as held on every OS; this test fails off Windows.
+    #[test]
+    fn error_32_is_held_on_windows_only() {
+        assert_eq!(
+            is_held(&std::io::Error::from_raw_os_error(32)),
+            cfg!(windows)
         );
     }
 
