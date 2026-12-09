@@ -4,6 +4,7 @@
 - [Linux and macOS](#linux-and-macos)
 - [With Cargo](#with-cargo)
 - [Environment variables](#environment-variables)
+- [Uninstalling](#uninstalling)
 
 ## Windows
 
@@ -64,3 +65,31 @@ of the paths under `~/.cuno`.
 
 The installers' full behaviour is in
 [distribution](docs/en/specs/distribution.md#installation).
+
+## Uninstalling
+
+How you remove cuno depends on how you installed it. Either way,
+`cuno self uninstall` asks before removing anything; `-y` skips the
+question.
+
+**Installed with the install script** (`install.ps1` or `install.sh`):
+
+```sh
+cuno self uninstall
+```
+
+It removes `cuno` and the whole cuno home (`~/.cuno`, or `CUNO_HOME`),
+and takes the cuno entry out of `PATH`: from your user `Path` on Windows,
+and the `. "$HOME/.cuno/env"` line from your shell's startup files on
+Linux and macOS. Nothing in your projects is touched.
+
+**Installed with Cargo**:
+
+```sh
+cuno self uninstall
+cargo uninstall cuno
+```
+
+`cuno self uninstall` removes only the cuno home, and says to run
+`cargo uninstall cuno`, which removes `cuno` itself. Run them in this
+order: once `cuno` is gone, it cannot remove its home.
