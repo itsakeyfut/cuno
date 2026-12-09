@@ -140,7 +140,9 @@ CUNO_TEST_WIDEN(float_d, double)
 /* An approximation's argument as a long double, cast where it is a
  * parameter: a cast of a call (fi()) is GCC's -Wbad-function-cast, and a
  * float or double passed as a long double is -Wdouble-promotion. Chosen
- * as CUNO_TEST_VALUE chooses, so an enum is its integer type. */
+ * as CUNO_TEST_VALUE chooses, so an enum is its integer type; any other
+ * arithmetic type (__int128, _Float16) is passed as a long double, as the
+ * cast before this took it. */
 #define CUNO_TEST_WIDE_FROM(name, type)                                                        \
     static inline long double cuno_test_wide_##name(type v) { return (long double)v; }
 CUNO_TEST_WIDE_FROM(f, float)
@@ -165,7 +167,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
         unsigned long long: cuno_test_wide_u,                                                  \
         float: cuno_test_wide_f,                                                               \
         double: cuno_test_wide_d,                                                              \
-        long double: cuno_test_wide_ld)(x)
+        long double: cuno_test_wide_ld,                                                        \
+        default: cuno_test_wide_ld)(x)
 /* A pointer to the value of x, held in a compound literal, which lives to
  * the end of the block the macro is used in.
  *
