@@ -968,30 +968,29 @@ fn plan_dependency(
     color: bool,
     ran: &RanRules<'_, '_>,
 ) -> Result<(), BuildError> {
-    if let Some(recipe) = dependency.recipe() {
-        return plan_recipe(
-            &request.toolchain,
-            request.profile,
-            request.host,
-            request.target,
-            dependency,
-            recipe,
-            graph,
-            built,
-        );
-    }
-    let tool = &request.toolchain;
-    let name = &dependency.manifest.package.name;
     // An installed library (`system = true`) has no sources of cuno's: its
     // root is where it is installed, `/usr` on Linux, whose `src/` is not
     // its body (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
     // A header-only library from the index has none either: its archive's
     // `src/` is not a body of cuno's.
-    let scanned = match dependency.kind {
+    let scanned = match &dependency.kind {
+        PackageKind::Recipe(recipe) => {
+            return plan_recipe(
+                &request.toolchain,
+                request.profile,
+                request.host,
+                request.target,
+                dependency,
+                recipe,
+                graph,
+                built,
+            );
+        }
         PackageKind::Sources => true,
         PackageKind::HeaderOnly | PackageKind::Installed => false,
-        PackageKind::Recipe(_) => unreachable!("a recipe is planned above"),
     };
+    let tool = &request.toolchain;
+    let name = &dependency.manifest.package.name;
     let mut sources = if !scanned {
         sources::Sources {
             bins: Vec::new(),

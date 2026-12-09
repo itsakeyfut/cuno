@@ -333,11 +333,7 @@ defines = ["RELEASE_ONLY"]
             ResolvedPackage::new(root, m)
         };
         let mut fake = package("fake", "C:/sdk", "");
-        fake.kind = if true {
-            PackageKind::Installed
-        } else {
-            PackageKind::Sources
-        };
+        fake.kind = PackageKind::Installed;
         let mut mid = package("mid", "C:/mid", "");
         mid.dependencies = vec![std::sync::Arc::new(fake)];
         let app = |extra: &str| {

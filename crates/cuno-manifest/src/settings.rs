@@ -73,8 +73,13 @@ pub struct ResolvedPackage {
     pub run_dirs: Vec<PathBuf>,
 }
 
-/// What kind of package a resolved package is. A reader matches on it, so
-/// a new kind has to say what each reader does with it.
+/// What kind of package a resolved package is. The readers that decide by
+/// kind (which headers are the user's, whether a package has sources to
+/// scan, how a dependency is planned) match on it, so a new kind has to
+/// say what they do with it. The others ask only whether CMake builds it
+/// from a recipe, through [`PackageKind::recipe`]: a new kind that also
+/// installs a tree (`lib/`, `bin/`) has to be checked against those by
+/// hand, as the compiler will not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackageKind {
     /// A package cuno builds from its `Cuno.toml` and its sources.
