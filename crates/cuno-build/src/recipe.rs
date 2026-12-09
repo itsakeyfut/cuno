@@ -5,9 +5,8 @@
 
 use crate::BuildError;
 use crate::exec::{self, Event};
-use crate::graph::{DependencyLibrary, Graph, Step, StepKind};
+use crate::graph::{BuiltLibrary, DependencyLibrary, Graph, Step, StepKind};
 use crate::layout::Layout;
-use crate::pipeline::BuiltLibrary;
 use crate::toolchain::Toolchain;
 use cuno_core::Shell;
 use cuno_manifest::{LibKind, Profile, RecipeBuild, ResolvedPackage};

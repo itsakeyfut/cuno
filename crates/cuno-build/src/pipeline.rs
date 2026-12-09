@@ -17,7 +17,7 @@ use crate::BuildError;
 use crate::compdb;
 use crate::exec::{self, Event, Spawner};
 use crate::graph::{
-    self, DependencyLibrary, Graph, Library, Plan, Products, Purpose, Step, StepKind,
+    self, BuiltLibrary, DependencyLibrary, Graph, Library, Plan, Products, Purpose, Step, StepKind,
 };
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
@@ -805,17 +805,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         executables,
         test,
     })
-}
-
-/// A library a dependency planned so far makes, and the step that makes
-/// it. A header-only dependency has none.
-pub(crate) struct BuiltLibrary {
-    /// The dependency's name.
-    pub(crate) package: String,
-    /// The library as a dependent's link takes it.
-    pub(crate) library: DependencyLibrary,
-    /// The step that makes its file.
-    pub(crate) step: usize,
 }
 
 /// What a package's links take from the packages it depends on

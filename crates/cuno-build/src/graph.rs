@@ -709,6 +709,17 @@ fn libraries(target: Target, kind: CompilerKind, build: &BuildSettings) -> Vec<P
         .collect()
 }
 
+/// A library a dependency planned so far makes, and the step that makes
+/// it. A header-only dependency has none.
+pub(crate) struct BuiltLibrary {
+    /// The dependency's name.
+    pub(crate) package: String,
+    /// The library as a dependent's link takes it.
+    pub(crate) library: DependencyLibrary,
+    /// The step that makes its file.
+    pub(crate) step: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
