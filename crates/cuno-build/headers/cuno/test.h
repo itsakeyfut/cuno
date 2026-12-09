@@ -121,7 +121,9 @@ CUNO_TEST_FROM(float, long double, f, CUNO_TEST_FLOAT)
 CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 #undef CUNO_TEST_FROM
 /* A float or a double widened to long double by a cast, not by passing it
- * to cuno_test_float, so -Wdouble-promotion has nothing to say. */
+ * to cuno_test_float, so -Wdouble-promotion has nothing to say: Clang warns
+ * of a double too where long double is wider, as on Linux, though not on
+ * Windows, where the two are the same. */
 #define CUNO_TEST_WIDEN(name, type)                                                            \
     static inline const cuno_test_value *cuno_test_##name(cuno_test_value *r, type v) {        \
         return cuno_test_float(r, (long double)v);                                             \
