@@ -226,8 +226,8 @@ fn io(path: &Path, e: std::io::Error) -> SelfError {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
-    use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::sync::Mutex;
 
     const RELEASES: &str = "https://r";
 
@@ -241,16 +241,16 @@ mod tests {
     struct Files {
         latest: &'static str,
         served: BTreeMap<String, Vec<u8>>,
-        asked: RefCell<Vec<String>>,
+        asked: Mutex<Vec<String>>,
     }
 
     impl Fetch for Files {
         fn redirect(&self, url: &str) -> Result<Option<String>, cuno_fetch::FetchError> {
-            self.asked.borrow_mut().push(url.to_owned());
+            self.asked.lock().unwrap().push(url.to_owned());
             Ok(Some(format!("{RELEASES}/tag/v{}", self.latest)))
         }
         fn download(&self, url: &str, to: &Path) -> Result<(), cuno_fetch::FetchError> {
-            self.asked.borrow_mut().push(url.to_owned());
+            self.asked.lock().unwrap().push(url.to_owned());
             let bytes = self
                 .served
                 .get(url)
@@ -385,7 +385,10 @@ mod tests {
             check("0.3.0-rc.1"),
             Ok(Check::Unchanged { latest: v("0.2.0") })
         );
-        assert_eq!(*files.asked.borrow(), vec![format!("{RELEASES}/latest"); 5]);
+        assert_eq!(
+            *files.asked.lock().unwrap(),
+            vec![format!("{RELEASES}/latest"); 5]
+        );
 
         let quiet = Files::default();
         assert_eq!(
@@ -408,7 +411,7 @@ mod tests {
                 })
             );
         }
-        assert!(quiet.asked.borrow().is_empty());
+        assert!(quiet.asked.lock().unwrap().is_empty());
     }
 
     /// The release's executable, taken out of the host's archive (a zip on
@@ -525,7 +528,7 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(
-            *files.asked.borrow(),
+            *files.asked.lock().unwrap(),
             [format!(
                 "{RELEASES}/download/v0.2.0/cuno-0.2.0-x86_64-unknown-linux-musl.tar.gz"
             )]
@@ -810,7 +813,7 @@ mod tests {
             &tar(),
         );
         assert_eq!(result, Err(SelfError::NoRelease { os: "macos" }));
-        assert!(files.asked.borrow().is_empty());
+        assert!(files.asked.lock().unwrap().is_empty());
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     }

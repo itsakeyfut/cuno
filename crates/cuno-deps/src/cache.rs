@@ -255,14 +255,19 @@ impl<'a> Cache<'a> {
         // process or another, writes or removes it.
         let file = tempfile_in(&url_dir)?;
         shell.status("Fetching", wanted.shown());
-        downloader
-            .download(wanted.url, &file.path())
-            .map_err(|e| ConfigError {
+        let name = if wanted.name.is_empty() {
+            wanted.url
+        } else {
+            wanted.name
+        };
+        download_showing(*downloader, name, wanted.url, &file.path(), shell).map_err(|e| {
+            ConfigError {
                 message: format!("could not fetch {}: {e}", wanted.what()),
                 location: None,
                 help: Some("check the URL, and that it can be reached".to_owned()),
                 quoted: Vec::new(),
-            })?;
+            }
+        })?;
         let sha256 = cuno_fetch::sha256(&file.path()).map_err(|e| ConfigError {
             message: e.to_string(),
             location: None,
@@ -641,6 +646,41 @@ fn exclusive(
     })
 }
 
+/// Downloads `url` to `to` with `downloader` on a thread of its own, while
+/// this one shows on the progress line how much of `name` has come,
+/// checked every 200 ms (`docs/en/specs/dependencies.md`, "Fetching and
+/// the cache"). The line is cleared when it ends.
+fn download_showing(
+    downloader: &dyn cuno_fetch::Fetch,
+    name: &str,
+    url: &str,
+    to: &Path,
+    shell: &mut Shell,
+) -> Result<(), cuno_fetch::FetchError> {
+    let mut progress = cuno_core::progress::Progress::default();
+    let result = std::thread::scope(|scope| {
+        let running = scope.spawn(|| downloader.download(url, to));
+        'shown: loop {
+            // Four short sleeps rather than one, so a download that ends
+            // is not kept waiting for the next look.
+            for _ in 0..4 {
+                if running.is_finished() {
+                    break 'shown;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            let bytes = std::fs::metadata(to).map_or(0, |m| m.len());
+            progress.fetching(name, bytes);
+            shell.progress(progress.line());
+        }
+        running
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    });
+    shell.progress(None);
+    result
+}
+
 /// The `Waiting` line's text for `what`, which another cuno is fetching
 /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
 fn waiting_for(what: &str) -> String {
@@ -917,8 +957,7 @@ impl Cache<'_> {
         std::fs::create_dir_all(&self.tools).map_err(|e| unwritable(&self.tools, e))?;
         let file = tempfile_in(&self.tools)?;
         shell.status("Fetching", &what);
-        downloader
-            .download(pinned.url, &file.path())
+        download_showing(*downloader, pinned.name, pinned.url, &file.path(), shell)
             .map_err(|e| failed(e.to_string()))?;
         let got = cuno_fetch::sha256(&file.path()).map_err(|e| failed(e.to_string()))?;
         if got != sha256 {
