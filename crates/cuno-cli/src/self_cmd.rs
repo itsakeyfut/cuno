@@ -64,7 +64,7 @@ pub fn update(
     update::refuse(method, &exe, host).map_err(boxed)?;
     let curl = Curl::find(env, host).map_err(|e| boxed(SelfError::from(e)))?;
     let tar = cuno_fetch::system_tar(env, host).map_err(|e| boxed(SelfError::from(e)))?;
-    updated(&exe, host, &curl, current(), temp, &tar, shell)
+    updated(&exe, host, &curl, current(), temp, &tar, env, shell)
 }
 
 fn boxed(e: SelfError) -> Box<dyn CunoError> {
@@ -74,6 +74,7 @@ fn boxed(e: SelfError) -> Box<dyn CunoError> {
 /// The update of an installed cuno at `exe`, running `current`, from what
 /// `fetch` serves: what an earlier update left aside is removed, then the
 /// latest release is installed if it is newer, and the outcome printed.
+#[allow(clippy::too_many_arguments)]
 fn updated(
     exe: &Path,
     host: HostOs,
@@ -81,6 +82,7 @@ fn updated(
     current: Version,
     temp: &Path,
     tar: &Path,
+    env: &Env,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     update::remove_renamed(exe);
@@ -105,7 +107,7 @@ fn updated(
         }
         Check::Newer { latest } => {
             shell.status("Downloading", format!("cuno {latest}"));
-            update::install(exe, latest, host, fetch, release::RELEASES, temp, tar)
+            update::install(exe, latest, host, fetch, release::RELEASES, temp, tar, env)
                 .map_err(boxed)?;
             shell.status("Updated", format!("cuno {current} -> {latest}"));
         }
@@ -356,6 +358,7 @@ mod tests {
             Version::parse(current).unwrap(),
             temp.path(),
             &tar(),
+            &Env::from_process(),
             &mut shell,
         )
         .unwrap();

@@ -327,3 +327,46 @@ fn only_cuno_deps_runs_git() {
         .collect();
     assert!(spawning.is_empty(), "{spawning:?}");
 }
+
+/// What a child program is not given of the environment is decided in
+/// cuno-core's `child.rs` alone: no other production code names a
+/// variable from its lists. One name from each list stands for it; test
+/// modules keep their own copies on purpose, as oracles that notice a
+/// name dropped from a list (`docs/en/specs/architecture.md`, "What goes
+/// in `cuno-core`", its "Environment of a child program" row).
+///
+/// Mutation: write `TAR_VARIABLES` (or any of the lists) back into the
+/// crate that runs the program; this test fails.
+#[test]
+fn only_cuno_core_lists_what_a_child_is_not_given() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let child = root.join("crates/cuno-core/src/child.rs");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    rust_files(&root.join("src"), &mut files);
+    // One name from each list: the compiler's, the Developer Command
+    // Prompt's, CMake's, git's, tar's and unzip's.
+    let names = [
+        "SUNPRO_DEPENDENCIES",
+        "EXTERNAL_INCLUDE",
+        "HIPSYCL_TARGETS",
+        "GIT_NAMESPACE",
+        "TAR_READER_OPTIONS",
+        "ZIPINFOOPT",
+    ];
+    let mut found = Vec::new();
+    for path in files.iter().filter(|path| **path != child) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let production = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        for name in names {
+            if production.contains(&format!("\"{name}\"")) {
+                found.push(format!("{}: {name}", path.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:?}");
+    let listed = std::fs::read_to_string(&child).unwrap();
+    for name in names {
+        assert!(listed.contains(&format!("\"{name}\"")), "{name}");
+    }
+}

@@ -10,7 +10,7 @@ A Rust workspace, with crates split by role.
 |---|---|---|
 | `cuno` | The main body of the single binary. Collects input from the process, calls `cuno-cli`, and exits with the exit code it returns (`src/main.rs` only) | MVP |
 | `cuno-cli` | The CLI. Interprets command-line arguments, resolves settings, dispatches to each command, displays errors and decides the exit code. A module per command combines the crates ([What goes in `src/` and `cuno-cli`](#what-goes-in-src-and-cuno-cli)) | MVP |
-| `cuno-core` | Only the eight things several crates share: classifying errors and exit codes, output (cargo-style display, color, verbosity), resolving the cuno home, the list of environment variables, path identity, starting a built program, the scratch directory, and the host OS | MVP |
+| `cuno-core` | Only the nine things several crates share: classifying errors and exit codes, output (cargo-style display, color, verbosity), resolving the cuno home, the list of environment variables, the environment of a child program, path identity, starting a built program, the scratch directory, and the host OS | MVP |
 | `cuno-manifest` | Loading and validating `Cuno.toml` / `config.toml` ([manifest.md](manifest.md)) | MVP |
 | `cuno-toolchain` | Compiler abstraction (interface), detection, per-compiler implementations, flag translation ([toolchain.md](toolchain.md)) | MVP |
 | `cuno-build` | Building and executing the build graph, change detection, outputting compile_commands.json ([build.md](build.md)) | MVP |
@@ -34,7 +34,7 @@ Within `cuno-build`, "building the build graph" and "executing the graph" are se
 
 ### What goes in `cuno-core`
 
-Only the following eight. To add anything else, change this specification first.
+Only the following nine. To add anything else, change this specification first.
 
 | Item | Contents |
 |---|---|
@@ -42,6 +42,7 @@ Only the following eight. To add anything else, change this specification first.
 | Output | Cargo-style progress lines (`Compiling` / `Finished` / `Running`), warnings and errors, color and verbosity (`[term]`, `NO_COLOR`). Crates do not print directly; they write through this |
 | cuno home | Deciding where the cuno home is (as in [distribution.md](distribution.md#cuno-home-directory)) |
 | List of environment variables | The type through which the environment variables the cuno binary collected are passed to libraries as a value. On Windows, names are looked up without distinguishing upper and lower case. Reason: compiler detection, cuno home resolution and reading the configuration all need environment variables, and libraries receive them as values ([Dependencies between crates](#dependencies-between-crates)). It keeps the case-insensitive lookup on Windows from being written again in each crate |
+| Environment of a child program | The one function that decides, for each kind of program cuno runs (compilers and linkers, CMake, git, tar, unzip), what is left out of the environment variables it received (and which of those it warns about). Its `match` on the kind is exhaustive, so a kind added without an answer does not compile. Detecting a compiler and the build use the same answer. Reason: it was split over seven lists in four crates, and each place that started a program forgot to apply its list in turn, a mistake that reports success with a result other than `Cuno.toml` asked for, fixed separately by review again and again |
 | Path identity | The one way of judging whether two paths are the same place, or whether one is inside the other ([project-layout.md](project-layout.md#source-collection-and-linking)). Classifying sources, checking the output directory, and matching Visual Studio locations use it. Reason: the same question had several answers that compared spellings in different ways, and each new place that used it had the same kind of mistake fixed separately |
 | Starting a built program | How cuno decides, when it starts an executable it built, the environment variables (only those cuno received; the compiler environment is not passed on), the working directory (the project root), the path it displays (relative to the current directory) and the names of exit codes (crashes and the like) ([commands.md](commands.md#cuno-run), [testing.md](testing.md#execution)). `cuno run` and test execution use it. How standard input and output are handled (`cuno run` leaves them connected, tests capture them) is decided by the caller. Reason: it was written in two places, and the display of one was later brought back in line with the other |
 | Host OS | The type representing the OS cuno runs on (Windows, Linux, or another). The cuno binary decides it and passes it to libraries as a value. Where the `curl` and `tar` used for downloads are, how the cuno home is decided, and the steps of self-update and uninstall differ by OS. Reason: three crates represented the OS with separate types, and their handling of an OS not yet decided on (macOS) disagreed. With one type, adding an OS makes every place that has not decided how to handle it a compile error |

@@ -355,12 +355,12 @@ impl<'a> Cache<'a> {
             Extractor::Tar => (
                 cuno_fetch::system_tar(self.env, self.fetch_host)
                     .map_err(|e| missing(&e, cuno_fetch::TAR_HELP))?,
-                self.env.without(&cuno_fetch::TAR_VARIABLES),
+                cuno_core::child::child_env(self.env, cuno_core::child::Child::Tar).env,
             ),
             Extractor::Unzip => (
                 cuno_fetch::system_unzip(self.env, self.fetch_host)
                     .map_err(|e| missing(&e, cuno_fetch::UNZIP_HELP))?,
-                self.env.without(&cuno_fetch::UNZIP_VARIABLES),
+                cuno_core::child::child_env(self.env, cuno_core::child::Child::Unzip).env,
             ),
         };
         match self.runner.run_in(&program, args, &env, cwd) {
@@ -1298,7 +1298,7 @@ mod tests {
 
     /// The variables Info-ZIP's `unzip` and `zipinfo` read their options
     /// from, written out rather than read from
-    /// [`cuno_fetch::UNZIP_VARIABLES`], so that a name dropped there is
+    /// [`cuno_core::child::Child::Unzip`]'s list, so that a name dropped there is
     /// one this test still sets and sees reach `unzip`.
     const UNZIP_READS: [&str; 4] = ["UNZIP", "UNZIPOPT", "ZIPINFO", "ZIPINFOOPT"];
 
@@ -1375,7 +1375,7 @@ mod tests {
     ///
     /// Mutation: extract zips with `tar` on Linux or on a host cuno does
     /// not name, leave the variables in (any one of the four dropped from
-    /// `UNZIP_VARIABLES`), or drop `-DD`; this test fails.
+    /// `Child::Unzip`'s list), or drop `-DD`; this test fails.
     #[test]
     fn a_zip_off_windows_is_extracted_by_unzip() {
         let dir = tempfile::tempdir().unwrap();

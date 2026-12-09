@@ -175,11 +175,11 @@ pub fn resolve(toolset: &MsvcToolset, sdk: &WindowsSdk) -> MsvcEnvironment {
 }
 
 impl MsvcEnvironment {
-    /// `base` with `INCLUDE`, `LIB` and `LIBPATH` replaced, `PATH` prefixed
-    /// and the Developer Command Prompt's variables removed, for running a
-    /// compiler or linker.
+    /// `base` with `INCLUDE`, `LIB` and `LIBPATH` replaced and `PATH`
+    /// prefixed, for running a compiler or linker. `base` is already the
+    /// environment a compiler is given ([`cuno_core::child::Child::Compiler`]),
+    /// without the Developer Command Prompt's variables.
     pub fn apply(&self, base: &Env) -> Env {
-        let base = &base.without(DEVELOPER_PROMPT_VARIABLES);
         let path = self
             .path
             .iter()
@@ -195,21 +195,6 @@ impl MsvcEnvironment {
         .fold(base.clone(), |env, (name, value)| env.with(name, value))
     }
 }
-
-/// What a Developer Command Prompt sets that clang and clang-cl read to find
-/// a toolset and a linker: left in place, a prompt for another Visual Studio
-/// would win over the toolset cuno chose. See `docs/en/specs/toolchain.md`,
-/// "How it is resolved".
-const DEVELOPER_PROMPT_VARIABLES: &[&str] = &[
-    "VSINSTALLDIR",
-    "VCINSTALLDIR",
-    "VCToolsInstallDir",
-    "EXTERNAL_INCLUDE",
-    "WindowsSdkDir",
-    "WindowsSDKVersion",
-    "UniversalCRTSdkDir",
-    "UCRTVersion",
-];
 
 /// Directories as one `PATH`-style value. On Windows joining fails only for
 /// a `"` in a name, which Windows does not allow in file names.
@@ -385,6 +370,8 @@ mod tests {
             version: "10.0.1.0".into(),
         };
         let resolved = resolve(&toolset("T"), &sdk);
+        // Two of what a Developer Command Prompt sets, which clang reads.
+        const PROMPT: [&str; 2] = ["VSINSTALLDIR", "WindowsSdkDir"];
         let base = Env::from_pairs(
             [
                 ("Path".into(), "U".into()),
@@ -392,14 +379,15 @@ mod tests {
             ]
             .into_iter()
             .chain(
-                DEVELOPER_PROMPT_VARIABLES
+                PROMPT
                     .iter()
                     .map(|name| (name.to_ascii_lowercase().into(), "stale".into())),
             ),
             NameCase::Insensitive,
         );
-        let env = resolved.apply(&base);
-        for name in DEVELOPER_PROMPT_VARIABLES {
+        let env = resolved
+            .apply(&cuno_core::child::child_env(&base, cuno_core::child::Child::Compiler).env);
+        for name in PROMPT {
             assert_eq!(env.get(name), None, "{name}");
         }
         let list = |name: &str| -> Vec<PathBuf> {

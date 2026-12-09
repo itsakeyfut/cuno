@@ -18,20 +18,6 @@ use crate::id::CommitId;
 /// cache").
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-/// Variables that point git at a repository other than the one named, which
-/// git sets for its hooks and aliases: inherited, they would make cuno's
-/// commands act on the user's own repository.
-const REPOSITORY_VARIABLES: &[&str] = &[
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_NAMESPACE",
-    "GIT_PREFIX",
-];
-
 /// The settings every command runs with: no `ext::` transport, which runs a
 /// command named in a URL; and the files of a commit as committed, whatever
 /// the user's line-ending settings, so that one commit is the same bytes on
@@ -102,8 +88,10 @@ impl<'a> Git<'a> {
             .find(|candidate| candidate.is_file())?;
         Some(Git {
             program,
-            env: env
-                .without(REPOSITORY_VARIABLES)
+            // Without the variables that point git at another repository
+            // (`architecture.md`, "What goes in `cuno-core`").
+            env: cuno_core::child::child_env(env, cuno_core::child::Child::Git)
+                .env
                 .with("GIT_TERMINAL_PROMPT", OsString::from("0")),
             runner,
         })
