@@ -372,6 +372,30 @@ fn git_is_initialised_only_outside_a_repository() {
     assert_eq!(read(&p.path().join("sub").join(".gitignore")), GITIGNORE);
 }
 
+/// A `GIT_DIR` inherited from a git hook does not redirect `git init`: the
+/// directory gets its own repository and the other is left alone
+/// (`commands.md`, "`cuno new <path>`").
+///
+/// Mutation: in `init`, start `git init` with the process environment
+/// again; this test fails.
+#[test]
+fn git_init_ignores_an_inherited_git_dir() {
+    let p = Project::new();
+    std::fs::create_dir(p.path().join("other")).unwrap();
+    let other = init(&p, &["other", "--name", "other"]);
+    assert_eq!(other.code, Some(0), "{}", other.stderr);
+    let other_git = p.path().join("other").join(".git");
+    let config = std::fs::read(other_git.join("config")).unwrap();
+    std::fs::create_dir(p.path().join("pkg")).unwrap();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["init", "pkg", "--name", "app"])
+        .current_dir(p.path());
+    let run = p.run_command_with(cmd, &[("GIT_DIR", other_git.to_str().unwrap())]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(p.path().join("pkg").join(".git").is_dir(), "{}", run.stderr);
+    assert_eq!(std::fs::read(other_git.join("config")).unwrap(), config);
+}
+
 /// Every refusal is exit code 2 with the spec's message and help, and
 /// writes nothing.
 ///

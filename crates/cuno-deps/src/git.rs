@@ -380,4 +380,31 @@ mod tests {
             }
         }
     }
+
+    /// `ignores` answers what git's `check-ignore` says: a file the
+    /// `.gitignore` names is ignored, one it does not name is not, and
+    /// outside any repository nothing is (`docs/en/specs/dependencies.md`,
+    /// "vendor (dependencies kept in the repository)"). Skipped when git
+    /// is not on `PATH`.
+    ///
+    /// Mutation: answer true whatever git's exit code, or false whatever it
+    /// is; this test fails.
+    #[test]
+    fn ignores_answers_as_git_does() {
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let Some(git) = Git::find(&env, &runner) else {
+            return;
+        };
+        let outside = tempfile::tempdir().unwrap();
+        let repo = outside.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git.init(&repo).unwrap();
+        std::fs::write(repo.join(".gitignore"), ".cuno/\n").unwrap();
+        assert!(git.ignores(&repo, &repo.join(".cuno").join("config.toml")));
+        assert!(!git.ignores(&repo, &repo.join("Cuno.toml")));
+        let alone = outside.path().join("alone");
+        std::fs::create_dir(&alone).unwrap();
+        assert!(!git.ignores(&alone, &alone.join("Cuno.toml")));
+    }
 }
