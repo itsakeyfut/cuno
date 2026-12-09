@@ -21,9 +21,10 @@ pub use edit::{WrittenDependency, remove_dependencies, set_dependency, set_vendo
 pub use glob::Glob;
 pub use manifest::{
     Bin, BuildTable, CompilerName, Dependency, DependencyKey, DependencyRefusal, DependencySource,
-    Fmt, FmtStyle, Framework, GitReference, Lib, LibKind, Lint, LintPreset, Loaded, Manifest, Os,
-    PUBLIC_HEADERS, Package, Profile, ProfileTable, Test, api_macro, dependency_value_refusal,
-    load_manifest, parse_manifest, standard_key, valid_package_name, version_requirement,
+    Fmt, FmtStyle, Framework, GitReference, Lib, LibKind, Lint, LintPreset, Loaded, Manifest,
+    NOT_YET_DEPENDENCY_KEYS, Os, PUBLIC_HEADERS, Package, Profile, ProfileTable, Test, api_macro,
+    dependency_value_refusal, load_manifest, parse_manifest, standard_key, valid_package_name,
+    version_requirement,
 };
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,

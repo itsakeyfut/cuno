@@ -98,7 +98,7 @@ The key's name must be the same as the fetched package's `[package] name`. If it
 
 - Reason: `<NAME>_API`, the public header directory and the library's file name are decided by the package's own name. Allowing an alias would make them disagree with the name the dependent sees.
 
-Keys not available yet, such as `link` and `default-features`, are an error (exit code 3). `features` and `system` may be written only on a dependency from the recipe index ("features (conditional features)" and "System libraries (Vulkan SDK, etc.)" below). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
+Keys not available yet ([the list in manifest.md](manifest.md#implemented-in-mvp)) are an error (exit code 3). `features` and `system` may be written only on a dependency from the recipe index ("features (conditional features)" and "System libraries (Vulkan SDK, etc.)" below). A cuno-format dependency in stage 1 is used as its `[lib] kind` says.
 
 - Reason: using a shared package as static would need its package body compiled again with `<NAME>_API` empty, making a library with another name (on MSVC-style toolchains, a static library and an import library have the same file name). Stage 1 keeps to one form.
 

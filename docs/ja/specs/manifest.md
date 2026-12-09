@@ -126,7 +126,8 @@ MVP 外の項目や値は、指定されたときの扱いで 2 種類に分け�
 - 独自プロファイル（`inherits`、および `dev` / `release` 以外の `--profile`）
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
-- `[dependencies]` の `link`・`default-features`
+- `[dependencies]` の `link`・`default-features`・`optional`・`package`
+  - 理由: `package` は依存の名前を変え、`optional` は依存を使うかを変える。無視すると、書いたものと違うパッケージを使ったり、使わないはずの依存をリンクしたりする。
 
 `[toolchain.version]` / `[build.<compiler>]` の `safec` キーは、書かれていてもエラーにしない。そのコンパイラを使わない限り無害なため。
 

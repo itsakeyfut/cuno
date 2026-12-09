@@ -98,7 +98,7 @@ error: `dependencies.<依存>` in <ファイル> is <取得元>, which a fetched
 
 - 理由: `<NAME>_API`、公開ヘッダのディレクトリ、ライブラリのファイル名は、パッケージ自身の名前から決まる。別名を許すと、依存する側から見える名前と食い違う。
 
-`link`・`default-features` など、まだ使えないキーはエラー（終了コード 3）。`features` と `system` はレシピインデックスの依存にだけ書ける（下の「features（条件付き機能）」「システムライブラリ（Vulkan SDK 等）」）。段階 1 の cuno 形式の依存は、そのパッケージの `[lib] kind` のとおりに使う。
+まだ使えないキー（[manifest.md の一覧](manifest.md#mvp-で実装する範囲)）はエラー（終了コード 3）。`features` と `system` はレシピインデックスの依存にだけ書ける（下の「features（条件付き機能）」「システムライブラリ（Vulkan SDK 等）」）。段階 1 の cuno 形式の依存は、そのパッケージの `[lib] kind` のとおりに使う。
 
 - 理由: shared のパッケージを static として使うには、本体を `<NAME>_API` を空にしてコンパイルし直し、別の名前のライブラリを作る必要がある（MSVC 系では static と import ライブラリのファイル名が同じ）。段階 1 では一つの形に絞る。
 
