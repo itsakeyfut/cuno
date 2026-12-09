@@ -259,8 +259,8 @@ Values of `compiler`:
 
 Write just the name in `links`; cuno converts it to each compiler's form ([build.md](build.md#settings-and-flags)). The library's directory goes in `lib-dirs`.
 
-- A path (anything holding `/` or `\`) or a name with `.lib` is an error (exit code 3).
-  - Reason: GCC cannot link a path, and on the other compilers a change to that file would not be followed.
+- A path (anything holding `/` or `\`) or a library's file name (`user32.lib`, `libm.a`, `libm.so`, `libm.dylib`, `libz.dll.a` and so on: the name of a file some compiler looks for from a library's name) is an error (exit code 3). The help names the name that file is looked for by (`m` for `libm.so`). It is treated the same on every OS.
+  - Reason: GCC cannot link a path, and on the other compilers a change to that file would not be followed. A file name makes cuno look for a file of that name (`liblibm.so.so` and the like), and the link fails. Which name a file belongs to is read from the same table the link looks files up in.
 
 `target-dir` can be written only in `[build]`, not in `[platform.<OS>.build]` / `[profile.<name>.build]`.
 
