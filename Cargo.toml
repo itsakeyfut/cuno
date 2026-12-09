@@ -55,7 +55,7 @@ resolver = "3"
 # released from there by hand (.github/workflows/release.yml;
 # docs/en/specs/distribution.md, "Release process"). main holds the highest
 # final release.
-version = "0.5.0-rc.2"
+version = "0.5.0"
 edition = "2024"
 # See docs/en/specs/architecture.md, "Rust".
 rust-version = "1.89"
@@ -66,16 +66,16 @@ repository = "https://github.com/itsakeyfut/cuno"
 publish = true
 
 [workspace.dependencies]
-cuno-build = { path = "crates/cuno-build", version = "0.5.0-rc.2" }
-cuno-cli = { path = "crates/cuno-cli", version = "0.5.0-rc.2" }
-cuno-core = { path = "crates/cuno-core", version = "0.5.0-rc.2" }
-cuno-toolchain = { path = "crates/cuno-toolchain", version = "0.5.0-rc.2" }
-cuno-manifest = { path = "crates/cuno-manifest", version = "0.5.0-rc.2" }
-cuno-fetch = { path = "crates/cuno-fetch", version = "0.5.0-rc.2" }
-cuno-deps = { path = "crates/cuno-deps", version = "0.5.0-rc.2" }
-cuno-self = { path = "crates/cuno-self", version = "0.5.0-rc.2" }
-cuno-test = { path = "crates/cuno-test", version = "0.5.0-rc.2" }
-cuno-tools = { path = "crates/cuno-tools", version = "0.5.0-rc.2" }
+cuno-build = { path = "crates/cuno-build", version = "0.5.0" }
+cuno-cli = { path = "crates/cuno-cli", version = "0.5.0" }
+cuno-core = { path = "crates/cuno-core", version = "0.5.0" }
+cuno-toolchain = { path = "crates/cuno-toolchain", version = "0.5.0" }
+cuno-manifest = { path = "crates/cuno-manifest", version = "0.5.0" }
+cuno-fetch = { path = "crates/cuno-fetch", version = "0.5.0" }
+cuno-deps = { path = "crates/cuno-deps", version = "0.5.0" }
+cuno-self = { path = "crates/cuno-self", version = "0.5.0" }
+cuno-test = { path = "crates/cuno-test", version = "0.5.0" }
+cuno-tools = { path = "crates/cuno-tools", version = "0.5.0" }
 # See docs/en/specs/architecture.md, "Main external libraries".
 clap = { version = "4.6.9", features = ["derive"] }
 # The binary's standard streams: escape codes shown as colours on a Windows

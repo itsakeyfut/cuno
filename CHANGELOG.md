@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.5.0-rc.2]
+## [0.5.0] - 2026-12-09
 
 cuno runs on Linux and macOS as it does on Windows: build, run, test, fmt
 and lint with GCC and Clang on Linux, and Apple Clang and LLVM's Clang on
