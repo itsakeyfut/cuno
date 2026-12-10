@@ -59,7 +59,15 @@ while IFS= read -r file; do
             '') ;;
             # Under .github/actions, with no `..` to climb out of it.
             *..*) ;;
-            ./.github/workflows/*) [ -f "$root/${action#./}" ] && ok=1 ;;
+            # A reusable workflow: a .yml or .yaml file directly in
+            # .github/workflows, the only place GitHub calls one from, and so
+            # one of the files this run checks itself.
+            ./.github/workflows/*.yml | ./.github/workflows/*.yaml)
+                case "${action#./.github/workflows/}" in
+                    */*) ;;
+                    *) [ -f "$root/${action#./}" ] && ok=1 ;;
+                esac
+                ;;
             ./*) [ -d "$root/${action#./}" ] && case "${action#./}" in .github/actions/*) ok=1 ;; esac ;;
             docker://*) printf '%s' "$action" | grep -Eq '@sha256:[0-9a-f]{64}$' && ok=1 ;;
             *) printf '%s' "$action" | grep -Eq '@[0-9a-f]{40}$' && ok=1 ;;
