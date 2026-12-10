@@ -37,4 +37,12 @@ import { withBase } from 'vitepress'
 .VPHero .image-bg {
   display: none;
 }
+/* Below the width where the hero splits into two columns, the default theme
+   pulls the image up under the navigation bar; the recording sits above
+   the text instead. */
+@media (max-width: 959px) {
+  .VPHero .image {
+    margin: 0 0 32px;
+  }
+}
 </style>
