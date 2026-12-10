@@ -14,7 +14,7 @@
 
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
-| ビルドと実行（未執筆、#732） | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [commands.md](../specs/commands.md#cuno-build--cuno-check)、[commands.md](../specs/commands.md#cuno-run)、[commands.md](../specs/commands.md#cuno-clean)、[build.md](../specs/build.md#プロファイル)、[build.md](../specs/build.md#差分ビルド並列ビルド)、[build.md](../specs/build.md#出力先ディレクトリ)、[manifest.md](../specs/manifest.md#bin)、[project-layout.md](../specs/project-layout.md) |
+| [ビルドと実行](build-and-run.md) | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [commands.md](../specs/commands.md#cuno-build--cuno-check)、[commands.md](../specs/commands.md#cuno-run)、[commands.md](../specs/commands.md#cuno-clean)、[build.md](../specs/build.md#プロファイル)、[build.md](../specs/build.md#差分ビルド並列ビルド)、[build.md](../specs/build.md#出力先ディレクトリ)、[manifest.md](../specs/manifest.md#bin)、[project-layout.md](../specs/project-layout.md) |
 | 設定（未執筆、#733） | `Cuno.toml` の書き方、コンパイラ・OS・プロファイルごとの設定、`.cuno/config.toml` とユーザー単位の設定の重ね合わせ | [manifest.md](../specs/manifest.md#設定の重ね合わせ)、[manifest.md](../specs/manifest.md#2-階層の設定)、[manifest.md](../specs/manifest.md#プロジェクトの設定と信用)、[build.md](../specs/build.md#設定とフラグの対応) |
 | [コンパイラとツールチェーン](compilers.md) | MSVC（cl）、Clang（clang / clang-cl）、GCC（MinGW-w64）の入れ方、場所とバージョンの指定、ほかのコンパイラと違うところ | [toolchain.md](../specs/toolchain.md)、[build.md](../specs/build.md#設定とフラグの対応)、[manifest.md](../specs/manifest.md#toolchain) |
 | [テスト](testing.md) | テストの書き方、`cuno test` での実行と絞り込み、`[test]` の設定 | [testing.md](../specs/testing.md)、[commands.md](../specs/commands.md#cuno-test-絞り込み)、[manifest.md](../specs/manifest.md#test) |
