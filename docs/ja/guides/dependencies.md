@@ -103,7 +103,7 @@ cuno fetch            # 依存を取得するだけ。オフラインで作業�
 cuno build --offline  # ネットワークを使わない。キャッシュになければエラー
 ```
 
-`--locked` と `--offline` は、`build`・`run`・`check`・`test`・`lint` と `fetch`・`tree` で使えます（[commands.md](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。依存のソースをリポジトリに置くなら `cuno vendor` を使います。使い方は #738 で書くページにまとめます。
+`--locked` と `--offline` は、`build`・`run`・`check`・`test`・`lint` と `fetch`・`tree` で使えます（[commands.md](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。依存のソースをリポジトリに置くなら `cuno vendor` を使います。使い方は [vendor](vendoring.md) にあります。
 
 ## ライセンスの警告
 

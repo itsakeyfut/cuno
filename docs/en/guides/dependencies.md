@@ -103,7 +103,7 @@ cuno fetch            # only fetch dependencies; run before working offline
 cuno build --offline  # do not use the network; error if something is not in the cache
 ```
 
-`--locked` and `--offline` can be used with `build`, `run`, `check`, `test` and `lint`, and with `fetch` and `tree` ([commands.md](../specs/commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)). To keep dependency sources in the repository, use `cuno vendor`. How to use it will be covered by the page #738 writes.
+`--locked` and `--offline` can be used with `build`, `run`, `check`, `test` and `lint`, and with `fetch` and `tree` ([commands.md](../specs/commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)). To keep dependency sources in the repository, use `cuno vendor`. How to use it is in [vendor](vendoring.md).
 
 ## License warnings
 
