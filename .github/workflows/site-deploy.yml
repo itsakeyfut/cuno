@@ -1,0 +1,51 @@
+# Publishes the documentation site to GitHub Pages, by hand, when a new site
+# is wanted:
+#
+#   gh workflow run site-deploy.yml
+#
+# It builds and checks through site.yml, then deploys. Only main is
+# published; a run on another branch stops before building.
+name: Site deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two deployments never race, and neither is cancelled part way.
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+jobs:
+  main-only:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse a branch other than main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error::only main is published; this run is on $REF"
+            exit 1
+          fi
+
+  build:
+    needs: main-only
+    uses: ./.github/workflows/site.yml
+    with:
+      upload: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

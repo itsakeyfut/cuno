@@ -2,8 +2,9 @@
 # Every action a workflow or a local action uses is pinned to a full
 # commit SHA: a tag can be moved to other code after it was reviewed, a
 # commit cannot. A Docker image must be pinned by its sha256 digest, and a
-# local action (./...) must be one under .github/actions, which this also
-# checks.
+# local action (./...) must be one under .github/actions, or a workflow
+# file under .github/workflows called as a reusable workflow; both are read
+# at the caller's own commit, so nothing can move under them.
 #
 #   bash check-pinned-actions.sh [dir...]
 #
@@ -58,6 +59,15 @@ while IFS= read -r file; do
             '') ;;
             # Under .github/actions, with no `..` to climb out of it.
             *..*) ;;
+            # A reusable workflow: a .yml or .yaml file directly in
+            # .github/workflows, the only place GitHub calls one from, and so
+            # one of the files this run checks itself.
+            ./.github/workflows/*.yml | ./.github/workflows/*.yaml)
+                case "${action#./.github/workflows/}" in
+                    */*) ;;
+                    *) [ -f "$root/${action#./}" ] && ok=1 ;;
+                esac
+                ;;
             ./*) [ -d "$root/${action#./}" ] && case "${action#./}" in .github/actions/*) ok=1 ;; esac ;;
             docker://*) printf '%s' "$action" | grep -Eq '@sha256:[0-9a-f]{64}$' && ok=1 ;;
             *) printf '%s' "$action" | grep -Eq '@[0-9a-f]{40}$' && ok=1 ;;

@@ -1,25 +1,38 @@
 # Builds the documentation site from docs/ and checks its links on every pull
-# request that touches it. Publishing to GitHub Pages is done by hand, when a
-# new site is wanted: `gh workflow run site.yml` (on main). A push to main
-# runs nothing, so a merge never waits on, or fails with, a deployment.
-# Everything Node needs is in site/.
+# request that touches it. Publishing to GitHub Pages is a workflow of its
+# own, run by hand (site-deploy.yml), which calls this one to build; so a
+# pull request lists no deploy check, and a merge never waits on, or fails
+# with, a deployment. Everything Node needs is in site/.
 name: Site
 
 on:
   pull_request:
-    paths: ['docs/**', 'site/**', '.github/workflows/site.yml']
-  # Manual runs: on main they build, check and deploy; on any other branch
-  # (`gh workflow run site.yml --ref <branch>`) they build and check only.
+    paths:
+      - 'docs/**'
+      - 'site/**'
+      - 'assets/**'
+      - '.github/workflows/site.yml'
+      - '.github/workflows/site-deploy.yml'
+  # Build and check a branch by hand: `gh workflow run site.yml --ref <branch>`.
   workflow_dispatch:
+  # site-deploy.yml builds through this workflow.
+  workflow_call:
+    inputs:
+      upload:
+        description: Upload the built site as the Pages artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Two deployments never race; a newer push to a pull request replaces the
-# older run.
+# A newer push to a pull request replaces the older run. Called from
+# site-deploy.yml, github.workflow is the caller's name, so the group also
+# names the event: sharing the caller's own group would make each wait for
+# the other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: site-build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -51,21 +64,7 @@ jobs:
           fail: true
           jobSummary: false
           format: markdown
-      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      - if: inputs.upload
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site/.vitepress/dist
-
-  deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

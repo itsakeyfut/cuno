@@ -393,6 +393,27 @@ expect "every action this repository uses is pinned" "0" "$?"
 expect "an action pinned to a commit passes" "0" \
     "$(pinned 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0')"
 expect "a local action passes" "0" "$(pinned './.github/actions/llvm')"
+expect "a local reusable workflow passes" "0" "$(pinned './.github/workflows/site.yml')"
+expect "a local workflow that is not there fails" "1" "$(pinned './.github/workflows/nowhere.yml')"
+# The check resolves a local path from its own place in the tree, so these
+# run a copy of it in a tree where the files they name exist: a refusal
+# then comes from the rule, not from a missing file.
+pinned_in_tree() {
+    local dir
+    dir="$(mktemp -d)"
+    mkdir -p "$dir/.github/scripts" "$dir/.github/workflows/sub" "$dir/w"
+    cp "$here/check-pinned-actions.sh" "$dir/.github/scripts/"
+    : > "$dir/.github/workflows/site.yml"
+    : > "$dir/.github/workflows/sub/site.yml"
+    : > "$dir/.github/workflows/README.md"
+    printf 'jobs:\n  a:\n    uses: %s\n' "$1" > "$dir/w/w.yml"
+    bash "$dir/.github/scripts/check-pinned-actions.sh" "$dir/w" > /dev/null 2>&1
+    echo "$?"
+    rm -rf "$dir"
+}
+expect "a workflow directly in .github/workflows passes" "0" "$(pinned_in_tree './.github/workflows/site.yml')"
+expect "a local workflow in a subdirectory fails" "1" "$(pinned_in_tree './.github/workflows/sub/site.yml')"
+expect "a local file in .github/workflows that is not a workflow fails" "1" "$(pinned_in_tree './.github/workflows/README.md')"
 expect "an action pinned to a tag fails" "1" "$(pinned 'actions/checkout@v7')"
 expect "an action pinned to a short commit fails" "1" "$(pinned 'actions/cache@55cc834')"
 expect "an action pinned to nothing fails" "1" "$(pinned 'actions/checkout')"
