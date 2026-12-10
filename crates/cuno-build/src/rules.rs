@@ -1,5 +1,7 @@
 //! The steps of a package's custom rules: one per input of each
-//! `[[build.rule]]` (`docs/en/specs/build.md`, "Custom rules").
+//! `[[build.rule]]`; which packages' rules a build runs, with whose
+//! permission, and where what they make goes on include paths
+//! (`docs/en/specs/build.md`, "Custom rules").
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
