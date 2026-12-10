@@ -2,8 +2,6 @@
 
 cuno's defaults are chosen so that any C/C++ project works as it is. Game development often picks settings other than the defaults, such as turning off exceptions and RTTI, or building the C runtime into the executable. This page shows how to write those settings in `Cuno.toml`, and what stops working once they are chosen.
 
-Every setting here is an item of the `Cuno.toml` specification ([manifest.md](../specs/manifest.md)). This page decides nothing new; it only explains how to choose.
-
 ## Summary
 
 The settings games often choose, written together:

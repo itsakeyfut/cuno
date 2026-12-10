@@ -2,8 +2,6 @@
 
 This page gets you to install cuno, create your first program, build it, run it and test it.
 
-Everything written here is in the specification ([concept.md](../concept.md), [distribution.md](../specs/distribution.md#installation), [commands.md](../specs/commands.md#cuno-new-path), [project-layout.md](../specs/project-layout.md)). This page decides nothing new. Where they disagree, the specification is right.
-
 ## What cuno is
 
 cuno is a tool that builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`. Whether you use MSVC, Clang or GCC, it produces flags with the same meaning from the same `Cuno.toml`. CMake and Ninja are not needed: cuno calls the compiler itself ([concept.md](../concept.md), [build.md](../specs/build.md#build-engine)).

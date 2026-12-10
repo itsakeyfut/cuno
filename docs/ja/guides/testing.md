@@ -2,8 +2,6 @@
 
 このページを読むと、cuno のテスト用ヘッダでテストを書き、`cuno test` で実行できるようになります。
 
-ここに書くことはどれも仕様（[testing.md](../specs/testing.md)、[commands.md](../specs/commands.md#cuno-test-絞り込み)、[manifest.md](../specs/manifest.md#test)）にあることです。このページは新しいことを決めません。食い違えば仕様が正しいものです。
-
 ## cuno のテストが減らすもの
 
 GoogleTest や Catch2 を使うには、フレームワークを取ってきて、ビルドに組み込み、テストを登録する手間がかかります。C++ のテストで重いのは書き方より、この導入の手間です（[testing.md](../specs/testing.md#背景調査)）。cuno では、次のことを何もせずに使えます。
