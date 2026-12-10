@@ -10,7 +10,7 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License"></a>
 </p>
 
-cuno builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`, the way Cargo does for Rust. There is no CMake to write, no `.clang-format` to keep, and the same settings mean the same thing on MSVC, Clang and GCC.
+cuno builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`, with one command for each. There is no CMake to write, no `.clang-format` to keep, and the same settings mean the same thing on MSVC, Clang and GCC.
 
 **Documentation: [English](https://itsakeyfut.github.io/cuno/) · [日本語](https://itsakeyfut.github.io/cuno/ja/)**
 
