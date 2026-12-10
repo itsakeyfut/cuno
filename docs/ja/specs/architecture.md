@@ -166,8 +166,12 @@ cuno/
 ├── src/main.rs       # cuno バイナリ本体（src/ にはこれだけを置く）
 ├── crates/           # cuno 以外の上記クレート（ライブラリ。cuno-cli を含む）
 ├── tests/            # cuno 自体の結合テスト（実際にコンパイラを呼ぶ）
-└── docs/specs/       # 仕様書
+├── docs/             # ドキュメント（ja/ が正本、en/ がその翻訳）
+└── site/             # docs/ から作る公開サイト（VitePress）
 ```
+
+- 公開サイトに要るもの（Node のパッケージ、VitePress の設定、サイドバーの目次 `toc.json`）は、すべて `site/` に置く。Node を使うのは `site/` と、サイトを作るワークフローだけ。
+  - 理由: サイトを別のリポジトリへ分けるときに、`site/` を移すだけで済む。cuno 本体のビルドとテストは Node を必要としない。
 
 - 同梱ヘッダ（`test.hpp` / `test.h` / `test_main.c`）は `crates/cuno-build/headers/cuno/` に、`cuno new` が生成するサンプルは `crates/cuno-cli/templates/` に置き、それぞれビルド時にバイナリへ埋め込む。
   - 理由: crates.io に公開するパッケージには、そのクレートのディレクトリの中のファイルしか入らない。埋め込むファイルは、埋め込むクレートの中に置く必要がある。
