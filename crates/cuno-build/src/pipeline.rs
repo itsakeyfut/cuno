@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use cuno_core::{Env, NameCase, Shell};
+use cuno_core::{NameCase, Shell};
 use cuno_manifest::{Lang, LibKind, OptLevel, PackageKind, Profile, ResolvedPackage};
 use cuno_toolchain::flags::{Mode, ToolContext};
 use cuno_toolchain::{HostOs, Target, TargetOs};
@@ -21,6 +21,10 @@ use crate::graph::{
 };
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
+use crate::rules::{
+    DevRules, RanRules, dependency_rules, dev_rules, include_dependency_generated,
+    include_generated,
+};
 use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
 
@@ -47,180 +51,6 @@ pub fn write_compile_commands(
     Ok(compile_commands(
         package, target_dir, host, target, tool, bundled, &sources, &generated,
     ))
-}
-
-/// The dev build's rules: the package's own steps and where they write,
-/// and those of the dependencies allowed to run theirs.
-struct DevRules<'p> {
-    steps: Vec<Step>,
-    gen_dir: PathBuf,
-    dependencies: Vec<DependencyRules<'p>>,
-}
-
-/// The dev build's rule steps and where they write: what compile_commands.json
-/// describes, whatever profile is built, and what `cuno lint` runs.
-fn dev_rules<'p>(
-    package: &'p ResolvedPackage,
-    target_dir: &cuno_manifest::OutputDir,
-    host: HostOs,
-    target: Target,
-    env: &Env,
-) -> Result<DevRules<'p>, BuildError> {
-    let (root, manifest) = (package.root(), &package.manifest);
-    let dependencies = dependency_rules(package, target_dir, Profile::Dev, host, target, env)?;
-    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::Dev);
-    let gen_dir =
-        Layout::new(target_dir, Profile::Dev, root, host, target).gen_dir(&manifest.package.name);
-    let steps = crate::rules::plan(
-        &rules,
-        root,
-        &gen_dir,
-        target_dir.as_path(),
-        env,
-        host.name_case(),
-    )?;
-    Ok(DevRules {
-        steps,
-        gen_dir,
-        dependencies,
-    })
-}
-
-/// A dependency whose custom rules run, and what they are in this build.
-struct DependencyRules<'p> {
-    /// The dependency.
-    package: &'p ResolvedPackage,
-    /// Its rule steps, run in its own root.
-    steps: Vec<Step>,
-    /// Where they write: its generated-files directory in the project's
-    /// output directory.
-    gen_dir: PathBuf,
-}
-
-impl DependencyRules<'_> {
-    fn name(&self) -> &str {
-        &self.package.manifest.package.name
-    }
-}
-
-/// The rules of `package`'s dependencies for `profile`, planned, for every
-/// dependency that has some: each must be allowed by `allow-build` in
-/// `package`'s own `[dependencies]`, and one that is not stops any command
-/// before anything runs, a check's or a lint's included, which build no
-/// dependency (`build.md`, "Custom rules", "A dependency's rules").
-fn dependency_rules<'p>(
-    package: &'p ResolvedPackage,
-    target_dir: &cuno_manifest::OutputDir,
-    profile: Profile,
-    host: HostOs,
-    target: Target,
-    env: &Env,
-) -> Result<Vec<DependencyRules<'p>>, BuildError> {
-    let layout = Layout::new(target_dir, profile, package.root(), host, target);
-    let mut planned = Vec::new();
-    for dependency in package.dependencies_in_build_order() {
-        let rules = dependency
-            .manifest
-            .rules(cuno_manifest::Os::from(target.os()), profile);
-        let Some(rule) = rules.first() else { continue };
-        let name = &dependency.manifest.package.name;
-        let (message, help) = match package.manifest.dependencies.get(name) {
-            Some(entry) if entry.allow_build => (None, String::new()),
-            Some(_) => (
-                Some(format!(
-                    "the dependency `{name}` has custom rules, which run only with `allow-build = true`"
-                )),
-                format!(
-                    "add `allow-build = true` to `{name}` in [dependencies] if you trust what its rules run"
-                ),
-            ),
-            // Only the project's own permission counts (`build.md`,
-            // "Custom rules", "A dependency's rules").
-            None => (
-                Some(format!(
-                    "the dependency `{name}` (used by `{}`) has custom rules, which run only when this project allows them",
-                    used_by(package, name)
-                )),
-                format!(
-                    "add `{name}` to [dependencies] from the same source, with `allow-build = true`"
-                ),
-            ),
-        };
-        if let Some(message) = message {
-            return Err(BuildError::Rule(Box::new(cuno_manifest::ConfigError {
-                message,
-                location: Some(rule.location.clone()),
-                help: Some(help),
-                quoted: Vec::new(),
-            })));
-        }
-        let gen_dir = layout.gen_dir(name);
-        let steps = crate::rules::plan(
-            &rules,
-            dependency.root(),
-            &gen_dir,
-            target_dir.as_path(),
-            env,
-            host.name_case(),
-        )?;
-        planned.push(DependencyRules {
-            package: dependency,
-            steps,
-            gen_dir,
-        });
-    }
-    Ok(planned)
-}
-
-/// The first package of `root`'s graph, in build order, that depends on
-/// `name` directly, for a dependency `root` does not name itself; the
-/// root's own name is never reached, and only keeps this total.
-fn used_by<'p>(root: &'p ResolvedPackage, name: &str) -> &'p str {
-    root.dependencies_in_build_order()
-        .into_iter()
-        .find(|p| {
-            p.dependencies
-                .iter()
-                .any(|d| d.manifest.package.name == name)
-        })
-        .map_or(root.manifest.package.name.as_str(), |p| {
-            p.manifest.package.name.as_str()
-        })
-}
-
-/// Whether `package` depends on `rules`' package, directly or not, and so
-/// has its generated-files directory on its include path. Names identify
-/// packages: the resolution keeps one package per name.
-fn depends_on(package: &ResolvedPackage, rules: &DependencyRules<'_>) -> bool {
-    package
-        .dependencies_in_build_order()
-        .iter()
-        .any(|d| d.manifest.package.name == rules.name())
-}
-
-/// Puts the generated-files directory of each of `package`'s dependencies
-/// whose rules run on its include path, right before that dependency's
-/// public headers, as the dependency compiles itself (`src/`, then its
-/// generated files, then its public headers), so a name in both is found
-/// in the same place by the library and by the packages that use it
-/// (`build.md`, "Default include paths"). A dependency with no public
-/// headers in the path gets it before the bundled headers, which `input`
-/// puts last; `include-dirs` are not in this list. The build and
-/// compile_commands.json both call this, so a header an editor finds is
-/// the one compiled.
-fn include_dependency_generated(
-    include_dirs: &mut Vec<PathBuf>,
-    package: &ResolvedPackage,
-    rules: &[DependencyRules<'_>],
-) {
-    for theirs in rules.iter().filter(|r| depends_on(package, r)) {
-        let public = (theirs.package.manifest.lib.as_ref())
-            .map(|lib| &lib.public_headers[..])
-            .unwrap_or_default();
-        let at = (include_dirs.iter().position(|dir| public.contains(dir)))
-            .unwrap_or(include_dirs.len().saturating_sub(1));
-        include_dirs.insert(at, theirs.gen_dir.clone());
-    }
 }
 
 /// Runs the dev rules that are not up to date, the package's and those of
@@ -319,16 +149,6 @@ pub fn run_rules(
             .map_or_else(|| package.manifest.package.name.clone(), str::to_owned),
         link: false,
     })
-}
-
-/// Puts the generated-files directory on a package's include path second,
-/// after `src/`, which `input` puts first for a package (`build.md`,
-/// "Compiling"): the build and compile_commands.json both call this, so a
-/// header an editor finds is the one compiled. A source in `src/` that
-/// includes a name found in both gets `src/`'s.
-fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
-    let at = include_dirs.len().min(1);
-    include_dirs.insert(at, gen_dir.to_path_buf());
 }
 
 /// compile_commands.json from sources already classified, with the same
@@ -880,36 +700,6 @@ impl LinkInputs {
     fn add_to(&self, build: &mut cuno_toolchain::flags::BuildSettings) {
         build.links.extend(self.links.iter().cloned());
         build.lib_dirs.extend(self.lib_dirs.iter().cloned());
-    }
-}
-
-/// The dependencies' rule steps once in the graph: each dependency's
-/// rules, and the range of indices into `graph.steps` its steps take.
-struct RanRules<'a, 'p> {
-    rules: &'a [DependencyRules<'p>],
-    ranges: Vec<std::ops::Range<usize>>,
-}
-
-impl RanRules<'_, '_> {
-    /// The rule steps whose outputs `package` may include: those of every
-    /// package it depends on, directly or not.
-    fn waits_for(&self, package: &ResolvedPackage) -> Vec<usize> {
-        self.rules
-            .iter()
-            .zip(&self.ranges)
-            .filter(|(rules, _)| depends_on(package, rules))
-            .flat_map(|(_, range)| range.clone())
-            .collect()
-    }
-
-    /// `package`'s own rules and the indices of their steps in the graph,
-    /// when it has some.
-    fn own(&self, package: &ResolvedPackage) -> Option<(&DependencyRules<'_>, Vec<usize>)> {
-        self.rules
-            .iter()
-            .zip(&self.ranges)
-            .find(|(rules, _)| rules.name() == package.manifest.package.name)
-            .map(|(rules, range)| (rules, range.clone().collect()))
     }
 }
 
@@ -1489,7 +1279,7 @@ fn command_line(step: &Step) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use cuno_core::Verbosity;
+    use cuno_core::{Env, Verbosity};
 
     /// A writer a test reads back after the shell wrote to it.
     #[derive(Clone, Default)]
