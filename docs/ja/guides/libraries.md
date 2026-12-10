@@ -33,7 +33,7 @@ cuno build   # ライブラリを作る
 cuno test    # ソース内テストと tests/ のテストを動かす
 ```
 
-- `cuno build` は、ライブラリを `target/debug/lib/` に作ります（`geom.lib` や `libgeom.a`）。共有ライブラリの DLL だけは、実行ファイルと同じ `target/debug/` に置きます。Windows は、実行ファイルと同じディレクトリから DLL を探すためです（[project-layout.md](../specs/project-layout.md#ライブラリ)）。
+- `cuno build` は、ライブラリを `target/debug/lib/` に作ります（`geom.lib` や `libgeom.a`）。共有ライブラリの本体（Windows の DLL、Linux の `.so`）だけは、実行ファイルと同じ `target/debug/` に置きます。実行ファイルが、自分と同じディレクトリから見つけられるようにするためです（[project-layout.md](../specs/project-layout.md#ライブラリ)、[build.md](../specs/build.md#出力先ディレクトリ)）。
 - 実行ファイルのないライブラリのパッケージでは、`cuno run` はエラーになります。`src/main.cpp`（C なら `src/main.c`）を置けば、同じパッケージに実行ファイルも作れます。
 - 既存のディレクトリをライブラリにするなら `cuno init --lib` です（[commands.md](../specs/commands.md#cuno-init-パス)）。
 

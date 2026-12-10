@@ -33,7 +33,7 @@ cuno build   # build the library
 cuno test    # run the in-source tests and the tests in tests/
 ```
 
-- `cuno build` puts the library in `target/debug/lib/` (`geom.lib` or `libgeom.a`). Only the DLL of a shared library goes in `target/debug/`, next to the executables, because Windows looks for DLLs in the executable's directory ([project-layout.md](../specs/project-layout.md#libraries)).
+- `cuno build` puts the library in `target/debug/lib/` (`geom.lib` or `libgeom.a`). Only the shared library itself (the DLL on Windows, the `.so` on Linux) goes in `target/debug/`, next to the executables, so that an executable finds it in its own directory ([project-layout.md](../specs/project-layout.md#libraries), [build.md](../specs/build.md#output-directory)).
 - In a library package without an executable, `cuno run` is an error. Adding `src/main.cpp` (`src/main.c` in C) lets the same package build an executable as well.
 - To turn an existing directory into a library, use `cuno init --lib` ([commands.md](../specs/commands.md#cuno-init-path)).
 
