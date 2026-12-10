@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="cuno">
+  <!-- A placeholder until the owner's own design replaces it. -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1e1e2e"/>
+  <path d="M74 38 A30 30 0 1 0 74 90" fill="none" stroke="#89b4fa" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="88" cy="64" r="9" fill="#a6e3a1"/>
+</svg>
