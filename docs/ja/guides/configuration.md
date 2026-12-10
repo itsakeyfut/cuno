@@ -77,7 +77,7 @@ defines = ["GAME_DEBUG"]
 ```toml
 # .cuno/config.toml
 [build]
-target-dir = "D:/fast/target"   # 出力先
+target-dir = "out"              # 出力先（プロジェクトの中）
 jobs = 8                        # 並列数
 
 [toolchain]
@@ -101,6 +101,8 @@ color = "always"                # auto / always / never
 6. 既定値
 
 プロジェクトが `Cuno.toml` で決めたことは、個人の全体の設定より優先されます。このマシンのこのプロジェクトだけで変えたいときは、`.cuno/config.toml` に書きます。
+
+- `.cuno/config.toml` と `Cuno.toml` に書く `target-dir` は、プロジェクトの中に限ります。外を指すとエラーになります。出力先をプロジェクトの外（速いディスクなど）に置くなら、ユーザー単位の `config.toml`、`CUNO_TARGET_DIR`、`--target-dir` のどれかで指定します（[build.md](../specs/build.md#出力先ディレクトリ)）。
 
 - ユーザー単位の `[toolchain] compiler` は、`cuno toolchain default <コンパイラ>` でも書けます（[commands.md](../specs/commands.md#cuno-toolchain-default-コンパイラ)）。
 - 環境変数は、値が空なら設定されていないものとして扱います。`CUNO_TARGET_DIR= cuno build` のように書けば、その実行だけ外せます。
@@ -129,4 +131,4 @@ Windows では、ドライブを書かずに `/` や `\` で始まるパス（`/
 - ビルドキャッシュ（`[build] cache`）、プリコンパイルヘッダ（`[build] precompiled-header`）、ユニティビルド（`[build] unity`）: 予定（M9、[roadmap.md](../roadmap.md#m9-ide-連携とビルドの効率化)）。いまは警告を出して無視されます。
 - 複数のパッケージで設定と出力先を共有するワークスペース: 予定（M9、#516）。
 - 複数のリポジトリで共通の設定を土台として受け継ぐ仕組み: 予定（M9、#497）。
-- `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ビルド対象環境>]`: 予定（時期未定、#619）。
+- `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ビルド対象環境>]`: 予定（時期未定、#619）。`[platform.android.build]` と `[platform.wasm.build]` はいまも書けますが、その OS 向けにはまだビルドできないので、効く場面はありません。

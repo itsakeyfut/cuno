@@ -77,7 +77,7 @@ Settings that differ by person or machine, such as compiler locations and the ou
 ```toml
 # .cuno/config.toml
 [build]
-target-dir = "D:/fast/target"   # output directory
+target-dir = "out"              # output directory (inside the project)
 jobs = 8                        # number of parallel jobs
 
 [toolchain]
@@ -101,6 +101,8 @@ When the same item is set in several places, the one highest in this list is use
 6. Default values
 
 What the project decides in `Cuno.toml` takes precedence over a person's global settings. To change something only for this project on this machine, write it in `.cuno/config.toml`.
+
+- A `target-dir` written in `.cuno/config.toml` or `Cuno.toml` must stay inside the project; one pointing outside is an error. To put the output outside the project (on a faster disk, say), set it in the per-user `config.toml`, `CUNO_TARGET_DIR` or `--target-dir` ([build.md](../specs/build.md#output-directory)).
 
 - The user-level `[toolchain] compiler` can also be written with `cuno toolchain default <compiler>` ([commands.md](../specs/commands.md#cuno-toolchain-default-compiler)).
 - An environment variable whose value is empty is treated as not set. Writing `CUNO_TARGET_DIR= cuno build` removes it for that run only.
@@ -129,4 +131,4 @@ Only `cuno fmt` chooses clang-format without using the project's `[toolchain.pat
 - Build cache (`[build] cache`), precompiled headers (`[build] precompiled-header`) and unity builds (`[build] unity`): Planned (M9, [roadmap.md](../roadmap.md#m9-ide-integration-and-build-efficiency)). For now, they produce a warning and are ignored.
 - Workspaces that share settings and an output directory across several packages: Planned (M9, #516).
 - A way to inherit common settings as a base across several repositories: Planned (M9, #497).
-- `[platform.android.build]` and `[platform.wasm.build]`, and `[target.<target>]` for cross-compiling: Planned (no date set, #619).
+- `[platform.android.build]` and `[platform.wasm.build]`, and `[target.<target>]` for cross-compiling: Planned (no date set, #619). `[platform.android.build]` and `[platform.wasm.build]` can already be written, but as cuno cannot yet build for those OSes, they never apply.
