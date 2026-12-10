@@ -409,7 +409,7 @@ cuno searches PATH, Visual Studio installation locations (vswhere), LLVM's stand
 **Every program cuno looks for on `PATH` is looked for by the same rule** (compilers and LLVM tools, curl, unzip and git used to fetch dependencies, and the commands of custom rules).
 
 - Only the absolute directories in `PATH` are searched, in the order they are written ([how LLVM is looked for](#llvm-clang--clang-cl--clang-format--clang-tidy)).
-- Outside Windows, a file without execute permission is skipped even if its name matches, and the search moves on. As in a shell, a non-executable file of the same name earlier in `PATH` does not stop the real one after it from being used. Windows has no execute permission, so any file will do.
+- Outside Windows, a file without execute permission is skipped even if its name matches, and the search moves on. As in a shell, a non-executable file of the same name earlier in `PATH` does not stop the real one after it from being used. Any one execute bit is enough, whoever it belongs to; whether the current user may run the file is not checked. A directory never counts. Windows has no execute permission, so any file will do.
   - Reason: without the skip, cuno would pick the non-executable file, fail to start it (`Permission denied`), and never use the real one further on.
 - Adding `.exe` to the name happens on Windows only. Which names are looked for is decided per program (`gcc.exe` and so on for compilers; [build.md](build.md#custom-rules) for custom rules).
 
