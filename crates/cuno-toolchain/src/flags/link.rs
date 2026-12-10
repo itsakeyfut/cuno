@@ -1676,4 +1676,154 @@ mod tests {
             assert_eq!(clang[..2], ["-flto", n], "{level:?}");
         }
     }
+
+    /// No path ever goes to the linker inside `-Wl,`, which splits at
+    /// commas, and the paths every link is given (its objects, its output
+    /// and its `lib-dirs`) reach it whole: checked over every system, the
+    /// compilers it has, both outputs, both subsystems, LTO and debug
+    /// information, with every path holding a comma and a space
+    /// (`docs/en/specs/build.md`, "Linking"). Paths only some links are
+    /// given (the import library, the PDB, the LTO object, the rpaths)
+    /// are held by their own tests above.
+    ///
+    /// The rule is stated once at the top of the link flags; the cases
+    /// that broke it were each found on one host, so this holds it over
+    /// all of them at once.
+    ///
+    /// Mutation: pass the macOS LTO object as
+    /// `-Wl,-object_path_lto,<path>` (7659e4e), or any path with `-Wl,`;
+    /// or drop the output path or a `lib-dirs` entry from any driver's
+    /// line; this test fails, naming the combination.
+    #[test]
+    fn no_path_goes_inside_wl_and_every_path_arrives_whole() {
+        use crate::HostOs;
+        // A comma and a space in every path: `-Wl,` splits at the first,
+        // and a shell would at the second.
+        const MARK: &str = "a, b";
+        let dir = |name: &str| PathBuf::from(format!("/p/{MARK}/{name}"));
+        let objects = [dir("x.o"), dir("y.o")];
+        let exe = dir("app");
+        let lto_object = dir("app.lto.o");
+        let import = dir("lib/app.lib");
+        let pdb = dir("lib/app.pdb");
+        let run_dirs = [dir("sdk/lib")];
+        let mut build = build();
+        build.lib_dirs = vec![dir("third/lib")];
+        build.links = vec!["m".into()];
+        let paths: Vec<String> = objects
+            .iter()
+            .chain([&exe, &lto_object, &import, &pdb])
+            .chain(&run_dirs)
+            .chain(&build.lib_dirs)
+            .map(|p| p.to_str().unwrap().to_owned())
+            .collect();
+        let systems = [
+            (
+                HostOs::Windows,
+                &[
+                    CompilerKind::Msvc,
+                    CompilerKind::ClangCl,
+                    CompilerKind::Clang,
+                    CompilerKind::Gcc,
+                ][..],
+            ),
+            (HostOs::Linux, &[CompilerKind::Clang, CompilerKind::Gcc][..]),
+            (
+                HostOs::Macos,
+                &[CompilerKind::AppleClang, CompilerKind::Clang][..],
+            ),
+        ];
+        let outputs = [
+            Linked::Executable {
+                subsystem: Subsystem::Console,
+                of_shared: false,
+                libraries_at: "",
+            },
+            Linked::Executable {
+                subsystem: Subsystem::Windows,
+                of_shared: true,
+                libraries_at: "../../..",
+            },
+            Linked::Shared {
+                import: Some(&import),
+                pdb: Some(&pdb),
+            },
+            Linked::Shared {
+                import: None,
+                pdb: None,
+            },
+        ];
+        let mut checked = 0;
+        for (host, kinds) in systems {
+            let target = Target::native(host).unwrap();
+            for &kind in kinds {
+                for output in outputs {
+                    for lto in [false, true] {
+                        for debug_info in [false, true] {
+                            let profile = ProfileSettings {
+                                debug_info,
+                                lto,
+                                ..profile()
+                            };
+                            let input = LinkInput {
+                                kind,
+                                target,
+                                version: Version {
+                                    major: 14,
+                                    minor: 1,
+                                    patch: 0,
+                                },
+                                build: &build,
+                                profile: &profile,
+                                output,
+                                cxx: true,
+                                lto_object: &lto_object,
+                                run_dirs: &run_dirs,
+                            };
+                            let case = format!(
+                                "{host:?} {kind:?} {output:?} lto={lto} debug-info={debug_info}"
+                            );
+                            let args: Vec<String> = link_args(&input, &objects, &exe)
+                                .into_iter()
+                                .map(|a| a.into_string().unwrap())
+                                .collect();
+                            for arg in &args {
+                                if !arg.contains(MARK) {
+                                    continue;
+                                }
+                                assert!(
+                                    !arg.starts_with("-Wl,"),
+                                    "{case}: a path inside -Wl,: {arg}"
+                                );
+                                assert!(
+                                    paths.iter().any(|p| arg.ends_with(p.as_str())),
+                                    "{case}: a path cut short: {arg}"
+                                );
+                            }
+                            for object in &objects {
+                                let object = object.to_str().unwrap();
+                                assert!(
+                                    args.iter().any(|a| a == object),
+                                    "{case}: {object} is not given"
+                                );
+                            }
+                            // The output and the library directories may
+                            // carry a switch in front (`/Fe:`, `-L`,
+                            // `/LIBPATH:`), but each ends one argument.
+                            for path in std::iter::once(&exe).chain(&build.lib_dirs) {
+                                let path = path.to_str().unwrap();
+                                assert!(
+                                    args.iter().any(|a| a.ends_with(path)),
+                                    "{case}: {path} is not given"
+                                );
+                            }
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // 4 + 2 + 2 compilers, 4 outputs, 2 LTO, 2 debug-info.
+        assert_eq!(checked, 8 * 4 * 2 * 2);
+    }
 }
