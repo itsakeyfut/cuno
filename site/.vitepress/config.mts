@@ -109,7 +109,7 @@ export default defineConfig({
       label: 'English',
       lang: 'en',
       themeConfig: {
-        nav: [{ text: 'Guides', link: '/guides/README' }],
+        nav: [{ text: 'Docs', link: '/guides/README' }],
         sidebar: sidebar(toc.en, '/'),
       },
     },
@@ -118,7 +118,7 @@ export default defineConfig({
       lang: 'ja',
       description: '1 つの Cuno.toml で C/C++ のビルド・実行・テスト・整形・静的解析',
       themeConfig: {
-        nav: [{ text: 'ガイド', link: '/ja/guides/README' }],
+        nav: [{ text: 'ドキュメント', link: '/ja/guides/README' }],
         sidebar: sidebar(toc.ja, '/ja/'),
       },
     },

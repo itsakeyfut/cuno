@@ -49,10 +49,31 @@ onMounted(() => {
 /* The default theme sizes the hero image as a 320px square; the recording is
    wide, so it takes the image column's width instead. */
 .VPHero .image-container {
-  width: min(560px, 100%);
+  width: min(720px, 100%);
   height: auto;
   margin: 0 auto;
   transform: none;
+}
+/* With two columns, the recording takes the larger share of the width, so
+   its text is readable, and is centred against the hero's text rather than
+   level with its top. */
+@media (min-width: 960px) {
+  .VPHero.has-image .container {
+    align-items: center;
+  }
+  /* The theme's own rules here are scoped, which makes them more specific
+     than these, and let the text grow into the whole row; !important and
+     fixed shares are what give the recording its column. */
+  .VPHero.has-image .main {
+    flex: 0 0 44% !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+  .VPHero.has-image .image {
+    flex: 1 1 0 !important;
+    min-width: 0;
+    margin: 0 0 0 40px !important;
+  }
 }
 .VPHero .image-bg {
   display: none;
