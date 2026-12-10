@@ -406,6 +406,13 @@ MinGW-based Clang is out of scope.
 
 cuno searches PATH, Visual Studio installation locations (vswhere), LLVM's standard installation location, and environment variables. `cuno toolchain list` lists the detected compilers.
 
+**Every program cuno looks for on `PATH` is looked for by the same rule** (compilers and LLVM tools, curl, unzip and git used to fetch dependencies, and the commands of custom rules).
+
+- Only the absolute directories in `PATH` are searched, in the order they are written ([how LLVM is looked for](#llvm-clang--clang-cl--clang-format--clang-tidy)).
+- Outside Windows, a file without execute permission is skipped even if its name matches, and the search moves on. As in a shell, a non-executable file of the same name earlier in `PATH` does not stop the real one after it from being used. Windows has no execute permission, so any file will do.
+  - Reason: without the skip, cuno would pick the non-executable file, fail to start it (`Permission denied`), and never use the real one further on.
+- Adding `.exe` to the name happens on Windows only. Which names are looked for is decided per program (`gcc.exe` and so on for compilers; [build.md](build.md#custom-rules) for custom rules).
+
 **A tool cuno runs for detection and checking is stopped if it does not finish within 30 seconds** (vswhere, reading cl.exe's version, each tool's `--version`, the standard library probe compile). A tool cut off this way is stopped and treated as having failed to run (never as success).
 
 - Reason: a tool stuck on an antivirus scan or a broken installation would otherwise stop cuno with it. These normally take under a second, so 30 seconds is long enough not to cut off a working tool on a machine whose first start is slow, and matches the probe compile's limit.
