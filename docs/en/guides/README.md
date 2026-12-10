@@ -2,17 +2,59 @@
 
 While the specification ([specs/](../specs/README.md)) decides how cuno behaves, the guides read the specification again for a given purpose and explain what to write and how. The guides decide nothing new. Where they disagree, the specification is right.
 
-The index of all the documentation is in [index.md](../index.md).
+This page is the table of contents of the user documentation. It lists sections and pages in reading order, and for each page says what it covers and which specifications it rests on. The sidebar of the published site follows the same order. A page that is not written yet carries the issue that will write it.
 
 ## Getting started
 
-- [Migrating from other tools](migration.md): how to do in cuno what you did with CMake, Visual Studio, ctest, clang-format and the like.
+| Page | Covers | Specifications |
+|---|---|---|
+| Getting started (not written yet, #731) | What cuno is, installation, and creating, building and running a first program | [concept.md](../concept.md), [distribution.md](../specs/distribution.md#installation), [commands.md](../specs/commands.md#cuno-new-path), [project-layout.md](../specs/project-layout.md) |
 
-## By kind of project
+## Using cuno
 
-- [Settings for game development](game-development.md): the settings games often choose, such as turning off exceptions and RTTI or building the C runtime into the executable, and what stops working once they are chosen.
-- OS, kernel and embedded development: to be written in M11, where cuno supports freestanding builds ([roadmap.md](../roadmap.md#m11-os-and-embedded-development-freestanding)).
+| Page | Covers | Specifications |
+|---|---|---|
+| Building and running (not written yet, #732) | `cuno build` / `run` / `check` / `clean`, profiles, incremental builds, output locations, multiple executables | [commands.md](../specs/commands.md#cuno-build--cuno-check), [build.md](../specs/build.md#profiles), [project-layout.md](../specs/project-layout.md) |
+| Configuration (not written yet, #733) | Writing `Cuno.toml`, settings per compiler, OS and profile, layering of `.cuno/config.toml` and user-level settings | [manifest.md](../specs/manifest.md#settings-layering), [build.md](../specs/build.md#settings-and-flags) |
+| [Compilers and toolchains](compilers.md) | For MSVC (cl), Clang (clang / clang-cl) and GCC (MinGW-w64): how to install them, how to specify their location and version, and how they differ from the other compilers | [toolchain.md](../specs/toolchain.md), [build.md](../specs/build.md#settings-and-flags), [manifest.md](../specs/manifest.md#toolchain) |
+| Testing (not written yet, #626) | Writing tests, running and filtering them with `cuno test`, the `[test]` settings | [testing.md](../specs/testing.md), [commands.md](../specs/commands.md#cuno-test-filter), [manifest.md](../specs/manifest.md#test) |
+| Formatting and static analysis (not written yet, #734) | `cuno fmt` and `cuno lint`, the `[fmt]` and `[lint]` settings, presets and allow / warn / deny | [dev-tools.md](../specs/dev-tools.md), [commands.md](../specs/commands.md#cuno-fmt) |
+| Dependencies and recipes (not written yet, #735) | Writing `[dependencies]`, Git / URL / path dependencies, existing libraries used through recipes, features, system libraries, `Cuno.lock`, `cuno add` / `remove` / `update` / `tree` | [dependencies.md](../specs/dependencies.md), [commands.md](../specs/commands.md#cuno-add) |
+| Building a library (not written yet, #736) | `cuno new --lib`, `[lib]`, static and shared libraries, linking from other packages | [manifest.md](../specs/manifest.md#lib), [build.md](../specs/build.md#building-a-library), [dependencies.md](../specs/dependencies.md#linking) |
+| Custom build rules (not written yet, #737) | Writing in `Cuno.toml` the steps that produce other files from sources (code generation, shaders and the like) | [build.md](../specs/build.md#custom-build-steps-three-layers), [build.md](../specs/build.md#custom-rules) |
+| vendor (not written yet, #738) | `cuno vendor` to keep dependencies in the repository, building without a network, `cuno fetch` | [dependencies.md](../specs/dependencies.md#vendor-dependencies-kept-in-the-repository), [commands.md](../specs/commands.md#cuno-vendor) |
 
-## By compiler
+## Moving from other tools
 
-- [Compiler guide](compilers.md): for MSVC (cl), Clang (clang / clang-cl) and GCC (MinGW-w64), how to install them, how to specify their location and version, and how they differ from the other compilers.
+| Page | Covers | Specifications |
+|---|---|---|
+| [Migrating from other tools](migration.md) | How to do in cuno what you did with CMake, Visual Studio, ctest, clang-format and the like | Each specification |
+
+## Game development
+
+| Page | Covers | Specifications |
+|---|---|---|
+| [Settings for game development](game-development.md) | The settings games often choose, such as turning off exceptions and RTTI or building the C runtime into the executable, and what stops working once they are chosen | [build.md](../specs/build.md#settings-and-flags), [manifest.md](../specs/manifest.md#build) |
+
+## Reference
+
+- [Commands](../specs/commands.md): every command and option, output, and exit codes.
+- [Specification](../specs/README.md): the specification as it stands. The guides rest on it.
+
+## Project
+
+- [cuno concept](../concept.md): what cuno is for.
+- [Roadmap](../roadmap.md): the milestones and what each one builds.
+
+## Planned
+
+- Guide to OS, kernel and embedded development: planned (no date set, #366). It will be written once cuno supports freestanding builds ([roadmap.md](../roadmap.md#future-considerations)).
+
+## How a page is written
+
+Each guide page takes the following form.
+
+1. **Opening sentence**: what reading the page lets you do.
+2. **Steps and examples**: what to write and what to run. Include `Cuno.toml` examples, and commands with their output.
+3. **Links to the specification**: link every sentence that states behaviour to the specification section that decides it. A page decides no behaviour. Where a page and the specification disagree, the specification is right.
+4. **A "Planned" section**: placed at the end of the page. It lists features not built yet, each with its milestone and a link to its issue (e.g. `Planned (M10, #535)`). Do not write about a feature not built yet as if it could be used in the body. When its issue closes, move it into the body and remove it from "Planned".
