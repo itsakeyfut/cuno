@@ -1,7 +1,7 @@
 //! The guides are held to cuno as it is: the testing guide's examples
 //! compile and pass under `cuno test`, and no guide's "Planned" item names a
-//! milestone whose release is out. See docs/en/guides/README.md, "How a page
-//! is written".
+//! milestone whose release is out. Both hold the page template in
+//! docs/en/guides/README.md.
 
 mod support;
 
@@ -87,7 +87,7 @@ fn the_testing_guide_examples_pass() {
         for example in found {
             let cxx = example.files.iter().any(|(file, _)| file.ends_with(".cpp"));
             // A package that writes only `c-std` is a C package, whose entry
-            // file is src/main.c (docs/en/specs/manifest.md, "[package]").
+            // file is src/main.c (docs/en/specs/manifest.md, "`[package]`").
             let (main, std) = if cxx {
                 ("src/main.cpp", "")
             } else {
@@ -149,7 +149,7 @@ fn milestones_released() -> Vec<u32> {
 
 /// No guide calls something planned in a milestone whose release is out:
 /// once it is released, the page says it as what cuno does
-/// (docs/en/guides/README.md, "How a page is written").
+/// (the page template in docs/en/guides/README.md).
 ///
 /// Mutation: write `Planned (M8, #535)` in `docs/en/guides/testing.md`, or
 /// `予定（M7、#535）` in the Japanese one; this test fails, naming the line.
