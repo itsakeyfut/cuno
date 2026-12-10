@@ -43,9 +43,16 @@ fn examples(text: &str) -> Vec<Example> {
             .by_ref()
             .take_while(|l| !l.trim_start().starts_with("```"))
             .collect();
+        if !["c", "cpp", "c++", "cc", "cxx", "h", "hpp"].contains(&lang) {
+            continue;
+        }
+        // A C or C++ block that is not checked is a block that can be wrong,
+        // so every one names its file and uses a tag this test reads.
         let path = body.first().and_then(|first| first.strip_prefix("// "));
         let (true, Some(path)) = (lang == "c" || lang == "cpp", path) else {
-            continue;
+            panic!(
+                "a ```{lang} block in \"{section}\" is not a ```c or ```cpp block starting with `// <path>`"
+            );
         };
         let contents = body[1..].join("\n") + "\n";
         match out.last_mut() {
@@ -66,7 +73,9 @@ fn examples(text: &str) -> Vec<Example> {
 /// empty `main` beside it, under clang.
 ///
 /// Mutation: change `eq(add(1, 2), 3)` to `eq(add(1, 2), 4)` in
-/// `docs/en/guides/testing.md`; this test fails, naming the section.
+/// `docs/en/guides/testing.md`, or tag the `tests/calc_test.cpp` block
+/// ```` ```c++ ````, or change the first `#ifdef CUNO_TEST` to `#ifdef NEVER`; this test
+/// fails, naming the section.
 #[test]
 fn the_testing_guide_examples_pass() {
     if require(Compiler::Clang, Language::Cxx, "x.cpp", "x.exe").is_none() {
@@ -92,9 +101,22 @@ fn the_testing_guide_examples_pass() {
                 project = project.file(file, contents);
             }
             let run = project.cuno(&["test", "--compiler", "clang"]);
+            // Every test the example writes ran and passed: `running 0
+            // tests` is also `ok`, so passing alone would not say it ran.
+            let written: usize = example
+                .files
+                .iter()
+                .map(|(_, code)| code.matches("test(\"").count())
+                .sum();
+            let passed: usize = run
+                .stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix("test result: ok. "))
+                .filter_map(|rest| rest.split(' ').next()?.parse::<usize>().ok())
+                .sum();
             assert!(
-                run.code == Some(0) && run.stderr.contains("test result: ok"),
-                "{path}, \"{}\": exit {:?}\n{}",
+                run.code == Some(0) && written > 0 && passed == written,
+                "{path}, \"{}\": exit {:?}, {passed} of {written} tests passed\n{}",
                 example.section,
                 run.code,
                 run.stderr
