@@ -47,7 +47,8 @@ onMounted(() => {
 
 <style>
 /* The default theme sizes the hero image as a 320px square; the recording is
-   wide, so it takes the image column's width instead. */
+   wide, so it takes its column's width instead, up to 720px when it sits
+   above the text on a narrower screen. */
 .VPHero .image-container {
   width: min(720px, 100%);
   height: auto;
