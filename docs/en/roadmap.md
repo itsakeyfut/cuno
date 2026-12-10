@@ -147,8 +147,10 @@ Make day-to-day development comfortable.
 - Custom profiles (`inherits`), `[alias]`
 - Workspaces (multiple packages)
 - Sharing common settings (a base for `[fmt]`, `[lint]` and `[build]`) across repositories
+- A public site: cuno's home page (what it is, how to install it) and its documentation, user-facing guides with the specs beside them as reference. In English and Japanese, on GitHub Pages. Done first in M9, after v0.5.0 is released
+  - Reason: M8 brought the three operating systems level, so cuno is ready to be used. A place to read how to use it comes before more features
 
-**Completion criteria**: a cuno project can be debugged with the Visual Studio debugger, and multiple packages in a workspace (e.g. engine / game / editor) can be built together.
+**Completion criteria**: a cuno project can be debugged with the Visual Studio debugger, and multiple packages in a workspace (e.g. engine / game / editor) can be built together. The public site carries the home page and the user-facing pages, the testing guide among them.
 
 ## M10: Expanded testing and distribution
 

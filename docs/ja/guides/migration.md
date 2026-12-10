@@ -9,7 +9,7 @@ CMake、Visual Studio、ctest、clang-format などから cuno に移るとき�
 | 種類 | 書いていること |
 |---|---|
 | 今できること | cuno のコマンド、オプション、`Cuno.toml` の項目をそのまま書いています。 |
-| 未対応（Mn） | cuno がまだ持っていないもの。その間どうするかと、対応する予定のマイルストーン（[ロードマップ](../roadmap.md)）を書いています。 |
+| 未対応（Mn） | cuno がまだ持っていないもの。その間どうするかと、対応する予定のマイルストーン（[ロードマップ](../roadmap.md)）を書いています。時期を決めていないものは「時期は未定」と書いています。 |
 | 対応なし | cuno に同じ概念がないもの。代わりに cuno で何をするかを書いています。 |
 
 cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifest.md](../specs/manifest.md)、コマンドの詳細は [commands.md](../specs/commands.md) を見てください。
@@ -19,17 +19,17 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | CMake で | cuno で |
 |---|---|
 | `CMakeLists.txt` を書く | `Cuno.toml` を書く。`cuno new <パス>` で、設定なしでビルドできるパッケージを作れる |
-| 既存のディレクトリに `CMakeLists.txt` を足す | 未対応（M5、`cuno init`）。その間は `Cuno.toml` を手で置く |
+| 既存のディレクトリに `CMakeLists.txt` を足す | `cuno init`。今あるソースから `Cuno.toml` を作る（[commands.md](../specs/commands.md)） |
 | `cmake -S . -B build` → `cmake --build build` | `cuno build`。生成の段階はない |
 | `add_executable(app src/main.cpp)` | 何も書かない。`src/main.cpp`（または `.c`）が既定の実行ファイルになる。名前やパスを変えるなら `[[bin]]` |
 | 実行ファイルを複数作る | `src/bin/` にソースを置く（ファイルごとに 1 つ）、または `[[bin]]` を複数書く |
-| `add_library(...)` | 未対応（M6、`[lib]`）。その間は 1 つのパッケージのソースとして `src/` に置く |
+| `add_library(...)` | `[lib]`。`kind` で `static` / `shared` / `header-only` を選ぶ（[manifest.md](../specs/manifest.md)） |
 | ソースを `file(GLOB ...)` や一覧で列挙する | 何も書かない。`src/` 以下のソースはすべてコンパイルされる（`src/main.*` と `src/bin/` は実行ファイルの入口になり、それ以外がパッケージ本体として各実行ファイルにリンクされる） |
 | `target_include_directories` | `[build]` の `include-dirs` |
 | `target_compile_definitions` | `[build]` の `defines` |
 | `target_compile_options` | 警告の強さなどは `[build]` の項目（`warnings`、`warnings-as-errors` など）。生のフラグはコンパイラごとに `[build.msvc]` などの `flags` |
 | `target_link_libraries(app d3d12)`（システムライブラリ） | `[build]` の `links`。検索パスは `lib-dirs` |
-| `target_link_libraries` の `PUBLIC` / `PRIVATE` / `INTERFACE` | 対応なし。今は 1 つのパッケージの設定がそのパッケージ全体に効く。ライブラリの公開ヘッダは M6 の `[lib]` の `public-headers` で扱う |
+| `target_link_libraries` の `PUBLIC` / `PRIVATE` / `INTERFACE` | 対応なし。1 つのパッケージの設定はそのパッケージ全体に効く。利用側に見せるヘッダは `[lib]` の `public-headers`（既定は `include/`）に置く（[project-layout.md](../specs/project-layout.md)） |
 | `set(CMAKE_CXX_STANDARD 20)` | `[package]` の `cxx-std`（`c++20` など。C は `c-std`） |
 | `-DCMAKE_BUILD_TYPE=Release` | `cuno build --release`。設定は `[profile.release]` |
 | `$<CONFIG:Debug>` などの generator expression | 対応なし。構成ごとの設定は `[profile.dev.build]` / `[profile.release.build]`、コンパイラごとは `[build.msvc]` など、OS ごとは `[platform.windows.build]` などの表に書く |
@@ -37,9 +37,9 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | `option()` とキャッシュ変数 | 対応なし。値は `Cuno.toml` に書く。マシンごとの設定は `.cuno/config.toml` |
 | `CMakePresets.json` | 対応なし。`.cuno/config.toml` と、`--release`、`--compiler` などのオプション |
 | `-G "Visual Studio 17 2022"` / `-T ClangCL` | `[toolchain]` の `compiler`、または `cuno build --compiler clang-cl` |
-| `find_package(Foo)` | 未対応（M6 / M7、`cuno add`）。その間は `include-dirs`、`links`、`lib-dirs` で手で指定する |
-| `FetchContent` / `ExternalProject` | 未対応（M6 で Git / URL の依存、M7 でレシピが既存の CMake を裏で呼ぶ） |
-| `add_custom_command` / `add_custom_target` | 未対応（M7、`[[build.rule]]`） |
+| `find_package(Foo)` | レシピのあるライブラリは `cuno add <名前>`（SDL3、GLFW など）。Vulkan SDK のようにインストール済みのものは `system = true`。どちらでもないものは `include-dirs`、`links`、`lib-dirs` で指定する（[dependencies.md](../specs/dependencies.md)） |
+| `FetchContent` / `ExternalProject` | `[dependencies]` の `git` / `url`（`cuno add --git <URL>`）。CMake でビルドするライブラリは、レシピが裏で CMake を呼ぶ（[dependencies.md](../specs/dependencies.md)） |
+| `add_custom_command` / `add_custom_target` | `[[build.rule]]`。ビルド中にファイルを作り、読むものが変わったときだけ動き直す（[build.md](../specs/build.md)） |
 | `ctest` / `add_test` | 「ctest とテストフレームワークから」を参照 |
 | `install()` / `export()` | 未対応（M10、`cuno install`） |
 | `CMAKE_EXPORT_COMPILE_COMMANDS=ON` | 何もしない。`compile_commands.json` はビルドのたびにプロジェクト直下に書かれる |
@@ -52,7 +52,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 |---|---|
 | ソリューションをビルドする（Ctrl+Shift+B） | `cuno build`。開発者コマンドプロンプトは要らない。cuno が Visual Studio を見つけて環境を整える |
 | Debug / Release の構成を切り替える | 既定が dev（Debug 相当）。`cuno build --release` |
-| プラットフォームの切り替え（x64 など） | 今は x64。ほかのターゲットは未対応（M8、`--target`） |
+| プラットフォームの切り替え（x64 など） | x64 だけ。ほかのターゲットへのクロスコンパイルは未対応（時期は未定、`--target`） |
 | プラットフォーム ツールセット（v143、ClangCL） | `[toolchain]` の `compiler`（`msvc` / `clang-cl` / `clang`）。最低バージョンは `[toolchain.version]` |
 | プロパティページの「追加のインクルード ディレクトリ」 | `[build]` の `include-dirs` |
 | 「プリプロセッサの定義」 | `[build]` の `defines`。構成ごとは `[profile.dev.build]` / `[profile.release.build]` |
@@ -78,7 +78,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | `make -j8` | `cuno build -j 8`（既定は CPU コア数） |
 | 変更したファイルだけビルドし直す | 何もしない。変わったソースと、それが include するヘッダを cuno が追う |
 | `make clean` | `cuno clean` |
-| `make run` などの自前のターゲット | `cuno run`。自前の処理は未対応（M7、`[[build.rule]]`） |
+| `make run` などの自前のターゲット | `cuno run`。ファイルを作る自前の処理は `[[build.rule]]`（[build.md](../specs/build.md)） |
 | `CFLAGS` / `CXXFLAGS` | `[build]` の項目。生のフラグは `[build.msvc]` などの `flags` |
 | 依存ファイル（`-MMD`、`.d`）を自分で扱う | 何もしない |
 
@@ -126,16 +126,16 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 
 ## vcpkg / Conan から
 
-Git・URL・パスからの依存は M6 で入りました。レシピによる依存（cuno の形でないライブラリ）は M7 で入ります。それまでは、そうしたライブラリのヘッダとライブラリファイルの場所を `[build]` に書いて使います。
+依存は Git・URL・パスから取得するか、cuno に同梱のレシピインデックスから名前で追加します。レシピは、cuno の形でない既存のライブラリを CMake でビルドします（[dependencies.md](../specs/dependencies.md)）。
 
 | vcpkg / Conan で | cuno で |
 |---|---|
-| `vcpkg.json` / `conanfile.txt` に依存を書く | `Cuno.toml` の `[dependencies]`（Git・URL・パス） |
-| `vcpkg install sdl3` / `conan install` | `cuno add --git <URL>` / `cuno add --url <URL>`。名前だけの `cuno add sdl3` は未対応（M7） |
+| `vcpkg.json` / `conanfile.txt` に依存を書く | `Cuno.toml` の `[dependencies]`（レシピの名前と版、または Git・URL・パス） |
+| `vcpkg install sdl3` / `conan install` | `cuno add sdl3`（レシピインデックスから）、または `cuno add --git <URL>` / `cuno add --url <URL>` |
 | `vcpkg-configuration.json` のベースライン、`conan.lock` | `Cuno.lock`（`cuno update` で更新） |
-| features（vcpkg）/ options（Conan） | 未対応（M7） |
-| バイナリキャッシュ | 未対応。マシン内のキャッシュは依存管理とともに入る予定（時期は未定）。チームや CI での共有は将来 |
-| 依存のソースをリポジトリに置く | 未対応（M7、`cuno vendor`）。その間は、ソースを `src/` 以下に置けば一緒にビルドされる |
+| features（vcpkg）/ options（Conan） | 依存の `features`（レシピが持つ機能を選ぶ）（[dependencies.md](../specs/dependencies.md)） |
+| バイナリキャッシュ | レシピでビルドした依存は cuno home に置かれ、マシン内のプロジェクト間で共有される。チームや CI での共有は未対応（時期は未定） |
+| 依存のソースをリポジトリに置く | `cuno vendor`。依存のソースを `vendor/` に写し、取得せずにビルドできるようにする（[dependencies.md](../specs/dependencies.md)） |
 | ビルド済みのライブラリを使う | `[build]` の `include-dirs`、`lib-dirs`、`links` |
 
 ## Cargo から
@@ -145,7 +145,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | Cargo で | cuno で |
 |---|---|
 | `cargo new` | `cuno new` |
-| `cargo init` | 未対応（M5、`cuno init`） |
+| `cargo init` | `cuno init` |
 | `cargo build` / `cargo build --release` | `cuno build` / `cuno build --release` |
 | `cargo run -- args` / `cargo run --bin name` | `cuno run -- args` / `cuno run --bin name` |
 | `cargo check` | `cuno check`（`--tests`、`--all-targets` も同じ） |
@@ -155,12 +155,12 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `cargo clean` | `cuno clean` |
 | `Cargo.toml` の `[package]`、`[[bin]]`、`[profile.release]` | `Cuno.toml` の同じ名前の表 |
 | `.cargo/config.toml` | `.cuno/config.toml` |
-| `[dependencies]` | `[dependencies]`（`git`・`url`・`path`。crates.io のような登録所は M7 のレシピインデックス） |
-| `cargo add` / `cargo remove` | `cuno add --git <URL>`（`--url`・`--path`） / `cuno remove` |
+| `[dependencies]` | `[dependencies]`（`git`・`url`・`path`、または cuno に同梱のレシピインデックスの名前と版） |
+| `cargo add` / `cargo remove` | `cuno add <名前>`（`--git`・`--url`・`--path`） / `cuno remove` |
 | `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
-| `build.rs` | 未対応（M7、`[[build.rule]]` と Lua のビルドスクリプト） |
-| `rustup` | 未対応（M5、`cuno toolchain list`）。コンパイラのインストールは将来。今は `cuno doctor` が見つけたコンパイラを示す |
-| `rustup update`（ツール自体の更新） | 未対応（M5、`cuno self update`） |
+| `build.rs` | ファイルを作る処理は `[[build.rule]]`（[build.md](../specs/build.md)）。Lua のビルドスクリプトは未対応（時期は未定） |
+| `rustup` | `cuno toolchain list`（見つけたコンパイラ）と `cuno toolchain default`（既定のコンパイラ）。コンパイラのインストールは未対応（時期は未定） |
+| `rustup update`（ツール自体の更新） | `cuno self update` |
 | `cargo install --path .` | 未対応（M10、`cuno install`） |
 | ワークスペース | 未対応（M9） |
 
@@ -171,7 +171,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `premake5.lua` を書く | `Cuno.toml` を書く。Lua のスクリプトは要らない |
 | `premake5 vs2022` でプロジェクトを生成してビルドする | `cuno build`。生成の段階はない。Visual Studio のプロジェクトの生成は未対応（M9、`cuno ide vs`） |
 | `kind "ConsoleApp"` / `"WindowedApp"` | `[[bin]]` の `subsystem`（`console` / `windows`） |
-| `kind "StaticLib"` / `"SharedLib"` | 未対応（M6、`[lib]` の `kind`） |
+| `kind "StaticLib"` / `"SharedLib"` | `[lib]` の `kind`（`static` / `shared`）（[manifest.md](../specs/manifest.md)） |
 | `files { "src/**.cpp" }` | 何も書かない。`src/` 以下のソースはすべてコンパイルされる（`src/main.*` と `src/bin/` は実行ファイルの入口になり、それ以外がパッケージ本体として各実行ファイルにリンクされる） |
 | `includedirs` / `defines` / `links` / `libdirs` | `[build]` の `include-dirs` / `defines` / `links` / `lib-dirs` |
 | `buildoptions` | `[build.msvc]` などの `flags` |
@@ -179,7 +179,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `filter "system:windows"` | `[platform.windows.build]` |
 | `cppdialect "C++20"` | `[package]` の `cxx-std` |
 | `staticruntime "On"` | `[build]` の `runtime = "static"` |
-| `prebuildcommands` / 自前の Lua の処理 | 未対応（M7、`[[build.rule]]` と Lua のビルドスクリプト） |
+| `prebuildcommands` / 自前の Lua の処理 | ファイルを作る処理は `[[build.rule]]`（[build.md](../specs/build.md)）。Lua のビルドスクリプトは未対応（時期は未定） |
 
 ## Meson から
 
@@ -193,9 +193,9 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `default_options: ['cpp_std=c++20']` | `[package]` の `cxx-std` |
 | `warning_level=3`、`werror=true` | `[build]` の `warnings`、`warnings-as-errors` |
 | `meson_options.txt` | 対応なし。値は `Cuno.toml` に書き、マシンごとの設定は `.cuno/config.toml` |
-| `dependency('zlib')`、wrap | 未対応（M6 / M7） |
-| `custom_target` | 未対応（M7、`[[build.rule]]`） |
-| クロスファイル（`--cross-file`） | 未対応（M8、`--target`） |
+| `dependency('zlib')`、wrap | `cuno add <名前>`（レシピインデックス）、または `[dependencies]` の `git` / `url`。インストール済みのものは `system = true`（[dependencies.md](../specs/dependencies.md)） |
+| `custom_target` | `[[build.rule]]`（[build.md](../specs/build.md)） |
+| クロスファイル（`--cross-file`） | 未対応（時期は未定、`--target`） |
 
 ## Bazel から
 
@@ -206,10 +206,10 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `bazel run //app:main -- args` | `cuno run -- args` |
 | `bazel test //...` | `cuno test` |
 | `cc_binary` | `src/main.cpp` か `src/bin/`、または `[[bin]]` |
-| `cc_library` | 未対応（M6、`[lib]`） |
+| `cc_library` | `[lib]`（[manifest.md](../specs/manifest.md)） |
 | `copts` / `defines` / `includes` | `[build.msvc]` などの `flags`、`[build]` の `defines`、`include-dirs` |
 | `select({"@platforms//os:windows": ...})` | `[platform.windows.build]`。コンパイラごとは `[build.msvc]` など |
 | `-c opt` | `cuno build --release` |
-| `genrule` | 未対応（M7、`[[build.rule]]`） |
+| `genrule` | `[[build.rule]]`（[build.md](../specs/build.md)） |
 | リモートキャッシュ / リモート実行 | 対応なし。ビルドキャッシュは M9 |
 | `bazel query`、`compile_commands.json` の抽出ツール | `compile_commands.json` はビルドのたびにプロジェクト直下に書かれる。パッケージの情報の JSON 出力は未対応（M9、`cuno metadata`） |
