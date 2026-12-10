@@ -14,15 +14,15 @@
 
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
-| ビルドと実行（未執筆、#732） | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [commands.md](../specs/commands.md#cuno-build--cuno-check)、[build.md](../specs/build.md#プロファイル)、[project-layout.md](../specs/project-layout.md) |
-| 設定（未執筆、#733） | `Cuno.toml` の書き方、コンパイラ・OS・プロファイルごとの設定、`.cuno/config.toml` とユーザー単位の設定の重ね合わせ | [manifest.md](../specs/manifest.md#設定の重ね合わせ)、[build.md](../specs/build.md#設定とフラグの対応) |
+| ビルドと実行（未執筆、#732） | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [commands.md](../specs/commands.md#cuno-build--cuno-check)、[commands.md](../specs/commands.md#cuno-run)、[commands.md](../specs/commands.md#cuno-clean)、[build.md](../specs/build.md#プロファイル)、[build.md](../specs/build.md#差分ビルド並列ビルド)、[build.md](../specs/build.md#出力先ディレクトリ)、[manifest.md](../specs/manifest.md#bin)、[project-layout.md](../specs/project-layout.md) |
+| 設定（未執筆、#733） | `Cuno.toml` の書き方、コンパイラ・OS・プロファイルごとの設定、`.cuno/config.toml` とユーザー単位の設定の重ね合わせ | [manifest.md](../specs/manifest.md#設定の重ね合わせ)、[manifest.md](../specs/manifest.md#2-階層の設定)、[manifest.md](../specs/manifest.md#プロジェクトの設定と信用)、[build.md](../specs/build.md#設定とフラグの対応) |
 | [コンパイラとツールチェーン](compilers.md) | MSVC（cl）、Clang（clang / clang-cl）、GCC（MinGW-w64）の入れ方、場所とバージョンの指定、ほかのコンパイラと違うところ | [toolchain.md](../specs/toolchain.md)、[build.md](../specs/build.md#設定とフラグの対応)、[manifest.md](../specs/manifest.md#toolchain) |
 | テスト（未執筆、#626） | テストの書き方、`cuno test` での実行と絞り込み、`[test]` の設定 | [testing.md](../specs/testing.md)、[commands.md](../specs/commands.md#cuno-test-絞り込み)、[manifest.md](../specs/manifest.md#test) |
 | 整形と静的解析（未執筆、#734） | `cuno fmt` と `cuno lint`、`[fmt]` と `[lint]` の設定、preset と allow / warn / deny | [dev-tools.md](../specs/dev-tools.md)、[commands.md](../specs/commands.md#cuno-fmt) |
-| 依存ライブラリとレシピ（未執筆、#735） | `[dependencies]` の書き方、Git / URL / パスの依存、レシピで使う既存ライブラリ、features、システムライブラリ、`Cuno.lock`、`cuno add` / `remove` / `update` / `tree` | [dependencies.md](../specs/dependencies.md)、[commands.md](../specs/commands.md#cuno-add) |
-| ライブラリを作る（未執筆、#736） | `cuno new --lib`、`[lib]`、静的ライブラリと共有ライブラリ、ほかのパッケージからのリンク | [manifest.md](../specs/manifest.md#lib)、[build.md](../specs/build.md#ライブラリの作成)、[dependencies.md](../specs/dependencies.md#リンク方式) |
+| 依存ライブラリとレシピ（未執筆、#735） | `[dependencies]` の書き方、Git / URL / パスの依存、レシピで使う既存ライブラリ、features、システムライブラリ、`Cuno.lock`、`cuno add` / `remove` / `update` / `tree` | [dependencies.md](../specs/dependencies.md)、[commands.md](../specs/commands.md#cuno-add)、[commands.md](../specs/commands.md#cuno-remove-名前)、[commands.md](../specs/commands.md#cuno-update-名前)、[commands.md](../specs/commands.md#cuno-tree) |
+| ライブラリを作る（未執筆、#736） | `cuno new --lib`、`[lib]`、静的ライブラリと共有ライブラリ、ほかのパッケージからのリンク | [manifest.md](../specs/manifest.md#lib)、[commands.md](../specs/commands.md#--lib-で生成するもの)、[project-layout.md](../specs/project-layout.md#ライブラリ)、[build.md](../specs/build.md#ライブラリの作成)、[dependencies.md](../specs/dependencies.md#リンク方式) |
 | カスタムビルドルール（未執筆、#737） | ソースから別のファイルを作る処理（コード生成やシェーダーなど）を `Cuno.toml` に書く | [build.md](../specs/build.md#カスタムビルド処理3-層構造)、[build.md](../specs/build.md#カスタムルール) |
-| vendor（未執筆、#738） | 依存をリポジトリに置く `cuno vendor`、ネットワークなしでのビルド、`cuno fetch` | [dependencies.md](../specs/dependencies.md#vendor依存をリポジトリに置く)、[commands.md](../specs/commands.md#cuno-vendor) |
+| vendor（未執筆、#738） | 依存をリポジトリに置く `cuno vendor`、ネットワークなしでのビルド、`cuno fetch` | [dependencies.md](../specs/dependencies.md#vendor依存をリポジトリに置く)、[commands.md](../specs/commands.md#cuno-vendor)、[commands.md](../specs/commands.md#cuno-fetch) |
 
 ## ほかのツールから移る
 
