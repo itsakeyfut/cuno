@@ -70,6 +70,19 @@ defines = ["GAME_DEBUG"]
 | リスト | `defines`、`include-dirs`、`links`、`lib-dirs`、`link-flags`、`flags` | 足される |
 | 1 つの値 | `warnings`、`warnings-as-errors`、`runtime`、`exceptions`、`rtti` | 置き換わる |
 
+## 生のフラグを調べる
+
+生のフラグを書く前に、cuno の設定で書けないかを確かめます。`-Werror` や `/WX` は `warnings-as-errors = true`、`/W4` や `-Wall` は `warnings`、例外や RTTI を切るフラグは `exceptions` と `rtti` で書けます。cuno の設定なら、どのコンパイラでも同じ意味のフラグになります。どの設定がどのフラグになるかは、[build.md](../specs/build.md#設定とフラグの対応) の表にあります。
+
+cuno の設定にないものだけを、`[build.<compiler>]` の `flags` と `[build]` の `link-flags` に書きます。書けるフラグは、それぞれのコンパイラの説明書にあります。`link-flags` には、リンカのフラグをそのまま書きます。Clang と GCC では、cuno が 1 つずつ `-Xlinker` を付けて渡すので、`-Wl,` は要りません（[build.md](../specs/build.md#リンク)）。
+
+| コンパイラ | コンパイラのフラグ | 警告 | リンカのフラグ（`link-flags`） |
+|---|---|---|---|
+| MSVC（`msvc`） | [コンパイラ オプション](https://learn.microsoft.com/ja-jp/cpp/build/reference/compiler-options-listed-by-category) | 同じページの「診断」 | [リンカー オプション](https://learn.microsoft.com/ja-jp/cpp/build/reference/linker-options) |
+| clang-cl（`clang-cl`） | [clang-cl のオプション](https://clang.llvm.org/docs/UsersManual.html#clang-cl)（MSVC の形式に加えて、Clang 独自のもの） | [Clang の警告](https://clang.llvm.org/docs/DiagnosticsReference.html) | MSVC のリンカー オプション |
+| Clang・Apple Clang（`clang`） | [Clang のコマンドライン](https://clang.llvm.org/docs/ClangCommandLineReference.html) | [Clang の警告](https://clang.llvm.org/docs/DiagnosticsReference.html) | Windows では MSVC のリンカー オプション、Linux では [GNU ld のオプション](https://sourceware.org/binutils/docs/ld/Options.html)、macOS では `man ld` |
+| GCC（`gcc`） | [GCC のオプション](https://gcc.gnu.org/onlinedocs/gcc/Option-Summary.html) | [GCC の警告](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html) | [GNU ld のオプション](https://sourceware.org/binutils/docs/ld/Options.html) |
+
 ## マシンごとの設定
 
 コンパイラの場所や出力先など、人やマシンによって違う設定は `Cuno.toml` に書かず、`.cuno/config.toml` かユーザー単位の `config.toml` に書きます（[manifest.md](../specs/manifest.md#項目)）。

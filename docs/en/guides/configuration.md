@@ -70,6 +70,19 @@ The layering order is `[build]`, `[platform.<OS>.build]`, `[build.<compiler>]`, 
 | List | `defines`, `include-dirs`, `links`, `lib-dirs`, `link-flags`, `flags` | Appended |
 | Single value | `warnings`, `warnings-as-errors`, `runtime`, `exceptions`, `rtti` | Replaces |
 
+## Looking up raw flags
+
+Before writing a raw flag, check whether a cuno setting can express it. `-Werror` and `/WX` are written as `warnings-as-errors = true`, `/W4` and `-Wall` as `warnings`, and the flags that turn off exceptions or RTTI as `exceptions` and `rtti`. A cuno setting becomes a flag with the same meaning on every compiler. Which setting becomes which flag is in the table in [build.md](../specs/build.md#settings-and-flags).
+
+Write only what cuno's settings do not cover, in `flags` of `[build.<compiler>]` and in `link-flags` of `[build]`. The flags you can write are in each compiler's documentation. `link-flags` takes linker flags as they are. With Clang and GCC, cuno passes each one with its own `-Xlinker`, so `-Wl,` is not needed ([build.md](../specs/build.md#linking)).
+
+| Compiler | Compiler flags | Warnings | Linker flags (`link-flags`) |
+|---|---|---|---|
+| MSVC (`msvc`) | [Compiler options](https://learn.microsoft.com/en-us/cpp/build/reference/compiler-options-listed-by-category) | "Diagnostics" on the same page | [Linker options](https://learn.microsoft.com/en-us/cpp/build/reference/linker-options) |
+| clang-cl (`clang-cl`) | [clang-cl options](https://clang.llvm.org/docs/UsersManual.html#clang-cl) (MSVC-style options plus Clang's own) | [Clang diagnostics](https://clang.llvm.org/docs/DiagnosticsReference.html) | MSVC linker options |
+| Clang, Apple Clang (`clang`) | [Clang command line](https://clang.llvm.org/docs/ClangCommandLineReference.html) | [Clang diagnostics](https://clang.llvm.org/docs/DiagnosticsReference.html) | MSVC linker options on Windows, [GNU ld options](https://sourceware.org/binutils/docs/ld/Options.html) on Linux, `man ld` on macOS |
+| GCC (`gcc`) | [GCC options](https://gcc.gnu.org/onlinedocs/gcc/Option-Summary.html) | [GCC warnings](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html) | [GNU ld options](https://sourceware.org/binutils/docs/ld/Options.html) |
+
 ## Settings per machine
 
 Settings that differ by person or machine, such as compiler locations and the output directory, do not go in `Cuno.toml`; write them in `.cuno/config.toml` or the user-level `config.toml` ([manifest.md](../specs/manifest.md#items)).
