@@ -1,7 +1,7 @@
 //! The site's sidebar (`site/toc.json`) and the documents stay in step: every
 //! published page is in it, everything in it exists, both languages list the
-//! same pages, and the two indexes a reader on GitHub sees (the home page and
-//! the guides index) follow the same order.
+//! same pages, and the two indexes a reader on GitHub sees (the guides index
+//! and the specs index) follow the same order.
 //!
 //! The sidebar lists pages by their path under `docs/<lang>/`. Everything
 //! under `docs/{en,ja}/` is published except `index.md`, the home page.
@@ -104,22 +104,40 @@ fn both_languages_list_the_same_pages_in_the_same_order() {
     assert_eq!(sidebar("en"), sidebar("ja"));
 }
 
-/// The home page keeps the documentation index for readers on GitHub
-/// (#288). Its links without an anchor are that index; the install section
-/// links a spec section, with an anchor.
+/// The specs index lists every spec page, in the sidebar's order, so a
+/// reader on GitHub, who has no sidebar, finds each of them from it.
 ///
-/// Mutation: swap two entries of the index in `docs/en/index.md`; this
-/// test fails.
+/// Mutation: delete the `testing.md` line from `docs/ja/specs/README.md`;
+/// this test fails.
 #[test]
-fn the_home_page_index_follows_the_sidebar() {
+fn the_specs_index_follows_the_sidebar() {
     for lang in LANGUAGES {
-        let text =
-            std::fs::read_to_string(root().join("docs").join(lang).join("index.md")).unwrap();
-        let index: Vec<_> = links(&text)
+        let text = std::fs::read_to_string(root().join("docs").join(lang).join("specs/README.md"))
+            .unwrap();
+        let written: Vec<String> = links(&text)
             .into_iter()
-            .filter(|link| !link.contains('#') && !link.contains("://"))
+            .filter(|link| !link.contains('/') && !link.contains('#') && link.ends_with(".md"))
+            .map(|link| format!("specs/{link}"))
             .collect();
-        assert_eq!(index, sidebar(lang), "docs/{lang}/index.md");
+        let listed: Vec<String> = sidebar(lang)
+            .into_iter()
+            .filter(|page| {
+                page.starts_with("specs/")
+                    && page != "specs/README.md"
+                    && page != "specs/commands.md"
+            })
+            .collect();
+        // The list is the first mention of each page; the README links some
+        // of them again further on. `commands.md` leads the sidebar's
+        // reference section on its own, ahead of the specs index.
+        let mut seen = Vec::new();
+        for page in written {
+            if page != "specs/commands.md" && !seen.contains(&page) {
+                seen.push(page);
+            }
+        }
+        let written = seen;
+        assert_eq!(written, listed, "docs/{lang}/specs/README.md");
     }
 }
 

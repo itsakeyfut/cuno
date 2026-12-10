@@ -10,7 +10,17 @@ This set of documents describes the decided specifications of cuno. Design and i
 
 ## Contents
 
-The specification documents are listed in the [documentation index](../index.md).
+- [Overview](overview.md)
+- [Commands](commands.md)
+- [Project layout](project-layout.md)
+- [Configuration files](manifest.md)
+- [Toolchain](toolchain.md)
+- [Build](build.md)
+- [Dependencies](dependencies.md)
+- [Testing](testing.md)
+- [Development tools](dev-tools.md)
+- [Distribution](distribution.md)
+- [Internal structure](architecture.md)
 
 Not a spec: for people coming from other tools (CMake, Visual Studio, clang-format and so on), the [migration guide](../guides/migration.md) maps what they did there to cuno.
 
@@ -38,7 +48,7 @@ Items in the "Open questions" section of each document do not have a decided spe
 
 Every document in `docs/ja/` follows the style below. The aim is that what has been decided, and why, can be read at a glance.
 
-1. **Opening**: before its first heading, a page says in one or two sentences what it decides (what it covers). Pages that are only a table of contents (`index.md`) are exempt.
+1. **Opening**: before its first heading, a page says in one or two sentences what it decides (what it covers). Pages that are only a table of contents, and the home page (`index.md`), are exempt.
 2. **Paragraphs**: one topic per paragraph, three sentences at most as a guide. Paragraphs are separated by a blank line.
 3. **No line breaks inside a paragraph**: a paragraph is written on one line. A line break in the middle of a Japanese sentence inserts a stray space when rendered.
 4. **Lists**: one item states one thing, in one or two sentences. Anything that needs more becomes a paragraph, a table or sub-items.
