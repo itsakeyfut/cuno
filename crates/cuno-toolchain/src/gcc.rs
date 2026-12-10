@@ -125,7 +125,9 @@ fn find_in(
     candidates.extend(
         dirs.into_iter()
             .map(|(dir, origin)| (dir.join(&file), origin))
-            .filter(|(path, _)| path.is_file()),
+            // As every program on `PATH` is found: off Windows, a file that
+            // cannot run is passed over (`toolchain.md`, "Detection").
+            .filter(|(path, _)| cuno_core::runnable(path, host)),
     );
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut found = Vec::new();
@@ -740,7 +742,7 @@ mod tests {
         let broken = root.path().join("nocc1");
         for dir in [&usr, &broken] {
             std::fs::create_dir_all(dir).unwrap();
-            std::fs::write(dir.join("gcc"), "").unwrap();
+            crate::test_files::runnable_file(&dir.join("gcc"));
         }
         let env = env_with_path(&[&usr, &broken]);
         let found = find_in(&env, HostOs::Linux, None, &[], &Ubuntu).unwrap();
@@ -798,12 +800,52 @@ mod tests {
         let answers = root.path().join("answers");
         for dir in [&silent, &answers] {
             std::fs::create_dir_all(dir).unwrap();
-            std::fs::write(dir.join("gcc"), "").unwrap();
+            crate::test_files::runnable_file(&dir.join("gcc"));
         }
         let env = env_with_path(&[&silent, &answers]);
         let found = find_in(&env, HostOs::Linux, None, &[], &ClangAsGcc).unwrap();
         let probes: Vec<&Probe> = found.iter().map(|g| &g.probe).collect();
         assert_eq!(probes, [&Probe::Clang, &Probe::Clang]);
+    }
+
+    /// Off Windows a `gcc` that cannot run is not a candidate: the one
+    /// after it on `PATH` is found, as a shell would run it
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// Mutation: filter the candidates with `is_file` rather than
+    /// `cuno_core::runnable`; this test fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_gcc_that_cannot_run_is_passed_over() {
+        struct Answers;
+
+        impl Runner for Answers {
+            fn run(&self, _: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<Output> {
+                let stdout = match args[0].to_str().unwrap() {
+                    "-dumpfullversion" => "13.3.0\n",
+                    "-dumpmachine" => "x86_64-linux-gnu\n",
+                    _ => "",
+                };
+                Ok(Output {
+                    success: true,
+                    stdout: stdout.as_bytes().to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let plain = root.path().join("plain");
+        let real = root.path().join("real");
+        for dir in [&plain, &real] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(plain.join("gcc"), "").unwrap();
+        crate::test_files::runnable_file(&real.join("gcc"));
+        let env = env_with_path(&[&plain, &real]);
+        let found = find_in(&env, HostOs::Linux, None, &[], &Answers).unwrap();
+        let paths: Vec<&Path> = found.iter().map(|g| g.path.as_path()).collect();
+        assert_eq!(paths, [real.join("gcc").as_path()]);
     }
 
     /// A configured path with no file is an error naming the setting.
@@ -875,7 +917,7 @@ mod tests {
         // Off Windows the file is `gcc`, and MSYS2 is not searched, though
         // its directories hold one.
         for gcc in [&on_path, &ucrt, &mingw] {
-            std::fs::write(gcc.with_file_name("gcc"), "").unwrap();
+            crate::test_files::runnable_file(&gcc.with_file_name("gcc"));
         }
         let elsewhere = find_in(&env, HostOs::Linux, None, &msys2, &ByDir).unwrap();
         assert_eq!(elsewhere.len(), 1);

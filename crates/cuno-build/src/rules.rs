@@ -31,15 +31,16 @@ pub fn plan(
     gen_dir: &Path,
     target_dir: &Path,
     env: &Env,
-    case: NameCase,
+    host: HostOs,
 ) -> Result<Vec<Step>, BuildError> {
+    let case = host.name_case();
     let mut steps = Vec::new();
     // Each output, folded as the host compares names, with the input and
     // rule that make it, so a second one is named beside the first.
     let mut made: HashMap<OsString, (String, &Rule)> = HashMap::new();
     let mut every_output: Vec<(PathBuf, String, &Rule)> = Vec::new();
     for &rule in rules {
-        let program = program(rule, root, env)?;
+        let program = program(rule, root, env, host)?;
         for input in inputs(rule, root, target_dir, case)? {
             let input_path = root.join(&input);
             let (dir, name) = match input.rsplit_once('/') {
@@ -241,7 +242,7 @@ pub fn remove_orphans(gen_dir: &Path, steps: &[Step], case: NameCase) -> Result<
 /// in the absolute directories of `PATH` ([`Env::search_dirs`]), never in
 /// the project, which Windows would search first; anything else a path
 /// from `root`.
-fn program(rule: &Rule, root: &Path, env: &Env) -> Result<PathBuf, BuildError> {
+fn program(rule: &Rule, root: &Path, env: &Env, host: HostOs) -> Result<PathBuf, BuildError> {
     let written = rule.command[0].expand(|_| String::new());
     if written.contains(['/', '\\']) {
         let path = paths::lexical(&root.join(&written));
@@ -257,23 +258,13 @@ fn program(rule: &Rule, root: &Path, env: &Env) -> Result<PathBuf, BuildError> {
             "write its path from the project root",
         ));
     }
-    // As CreateProcess looks for a name, with `.exe` added first unless it
-    // has it already, so `python3.12` finds `python3.12.exe`. `PATHEXT` is
-    // not read: a `.bat` or `.cmd` cannot be started without a shell, which a
+    // As every program on PATH is looked for: on Windows as CreateProcess
+    // does, with `.exe` added first unless it has it already, so
+    // `python3.12` finds `python3.12.exe`; off Windows a file that cannot
+    // run is passed over (`toolchain.md`, "Detection"). `PATHEXT` is not
+    // read: a `.bat` or `.cmd` cannot be started without a shell, which a
     // rule does not use.
-    let is_exe = written
-        .rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
-    let names: Vec<String> = if is_exe {
-        vec![written.clone()]
-    } else {
-        vec![format!("{written}.exe"), written.clone()]
-    };
-    let found = env
-        .search_dirs()
-        .into_iter()
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|candidate| candidate.is_file());
+    let found = env.find_program(&host.program_names(&written), host);
     match found {
         Some(path) => Ok(path),
         None => Err(rule_error(
@@ -391,14 +382,7 @@ pub(crate) fn dev_rules<'p>(
     let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::Dev);
     let gen_dir =
         Layout::new(target_dir, Profile::Dev, root, host, target).gen_dir(&manifest.package.name);
-    let steps = crate::rules::plan(
-        &rules,
-        root,
-        &gen_dir,
-        target_dir.as_path(),
-        env,
-        host.name_case(),
-    )?;
+    let steps = crate::rules::plan(&rules, root, &gen_dir, target_dir.as_path(), env, host)?;
     Ok(DevRules {
         steps,
         gen_dir,
@@ -481,7 +465,7 @@ pub(crate) fn dependency_rules<'p>(
             &gen_dir,
             target_dir.as_path(),
             env,
-            host.name_case(),
+            host,
         )?;
         planned.push(DependencyRules {
             package: dependency,

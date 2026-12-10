@@ -581,7 +581,7 @@ fn upstream_tags(
             Some("build once without --offline, or run cuno fetch"),
         ));
     }
-    let git = git::Git::find(options.env, options.runner).ok_or_else(|| {
+    let git = git::Git::find(options.env, options.fetch_host, options.runner).ok_or_else(|| {
         fail(
             format!("git is needed to list the releases of `{name}`, but it was not found"),
             Some("install Git (https://git-scm.com/downloads) and make sure it is on PATH"),

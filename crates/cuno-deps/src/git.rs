@@ -78,14 +78,11 @@ pub fn every_branch_and_tag() -> Vec<String> {
 }
 
 impl<'a> Git<'a> {
-    /// The `git` on `env`'s `PATH`, if any, in the directories
-    /// [`Env::search_dirs`] gives.
-    pub fn find(env: &Env, runner: &'a dyn Runner) -> Option<Git<'a>> {
-        let program = env
-            .search_dirs()
-            .into_iter()
-            .flat_map(|dir| [dir.join("git.exe"), dir.join("git")])
-            .find(|candidate| candidate.is_file())?;
+    /// The `git` on `env`'s `PATH` that `host` can run, if any, found as
+    /// every program on `PATH` is (`docs/en/specs/toolchain.md`,
+    /// "Detection").
+    pub fn find(env: &Env, host: cuno_core::HostOs, runner: &'a dyn Runner) -> Option<Git<'a>> {
+        let program = env.find_program(&host.program_names("git"), host)?;
         Some(Git {
             program,
             // Without the variables that point git at another repository
@@ -381,7 +378,7 @@ mod tests {
     fn ignores_answers_as_git_does() {
         let env = Env::from_process();
         let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
-        let Some(git) = Git::find(&env, &runner) else {
+        let Some(git) = Git::find(&env, cuno_core::HostOs::current(), &runner) else {
             return;
         };
         let outside = tempfile::tempdir().unwrap();
