@@ -46,6 +46,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
     - [ガイドについて](guides/README.md)
     - [はじめに](guides/getting-started.md)
     - [ビルドと実行](guides/build-and-run.md)
+    - [設定](guides/configuration.md)
     - [コンパイラとツールチェーン](guides/compilers.md)
     - [テスト](guides/testing.md)
     - [ほかのツールからの移行](guides/migration.md)
