@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import toc from '../toc.json' with { type: 'json' }
 
 const REPOSITORY = 'https://github.com/itsakeyfut/cuno'
+// Where Pages serves the site; head tags are not given it, so they use it.
+const BASE = '/cuno/'
 const SITE = fileURLToPath(new URL('../', import.meta.url)).replaceAll(path.sep, '/')
 const DOCS = fileURLToPath(new URL('../../docs/', import.meta.url))
 
@@ -43,14 +45,18 @@ function githubSlug(text: string): string {
 export default defineConfig({
   title: 'cuno',
   description: 'Build, run, test, format and lint C/C++ from one Cuno.toml',
-  base: '/cuno/',
+  base: BASE,
   srcDir: '../docs',
   // Research notes are working material, not documentation (#624).
   srcExclude: ['research/**'],
   // docs/en/ is served at the root and docs/ja/ under /ja/.
   rewrites: { 'en/:rest*': ':rest*' },
   lastUpdated: false,
+  // The logo and the terminal recording live in the repository's assets/,
+  // beside the README that also shows them, and are served from there.
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${BASE}logo.svg` }]],
   vite: {
+    publicDir: fileURLToPath(new URL('../../assets/', import.meta.url)),
     resolve: {
       // The pages live in docs/, outside this directory, so the `vue` their
       // compiled output imports would be looked for in docs/node_modules.
@@ -94,6 +100,7 @@ export default defineConfig({
     },
   },
   themeConfig: {
+    logo: '/logo.svg',
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: REPOSITORY }],
   },
@@ -101,13 +108,19 @@ export default defineConfig({
     root: {
       label: 'English',
       lang: 'en',
-      themeConfig: { sidebar: sidebar(toc.en, '/') },
+      themeConfig: {
+        nav: [{ text: 'Guides', link: '/guides/README' }],
+        sidebar: sidebar(toc.en, '/'),
+      },
     },
     ja: {
       label: '日本語',
       lang: 'ja',
       description: '1 つの Cuno.toml で C/C++ のビルド・実行・テスト・整形・静的解析',
-      themeConfig: { sidebar: sidebar(toc.ja, '/ja/') },
+      themeConfig: {
+        nav: [{ text: 'ガイド', link: '/ja/guides/README' }],
+        sidebar: sidebar(toc.ja, '/ja/'),
+      },
     },
   },
 })
