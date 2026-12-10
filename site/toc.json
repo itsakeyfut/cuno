@@ -11,6 +11,7 @@
         { "text": "Testing", "link": "guides/testing.md" },
         { "text": "Formatting and static analysis", "link": "guides/fmt-and-lint.md" },
         { "text": "Dependencies and recipes", "link": "guides/dependencies.md" },
+        { "text": "Building a library", "link": "guides/libraries.md" },
         { "text": "Migrating from other tools", "link": "guides/migration.md" },
         { "text": "Settings for game development", "link": "guides/game-development.md" }
       ]
@@ -52,6 +53,7 @@
         { "text": "テスト", "link": "guides/testing.md" },
         { "text": "整形と静的解析", "link": "guides/fmt-and-lint.md" },
         { "text": "依存ライブラリとレシピ", "link": "guides/dependencies.md" },
+        { "text": "ライブラリを作る", "link": "guides/libraries.md" },
         { "text": "ほかのツールからの移行", "link": "guides/migration.md" },
         { "text": "ゲーム開発向けの設定", "link": "guides/game-development.md" }
       ]

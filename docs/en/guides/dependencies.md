@@ -68,7 +68,7 @@ local = { path = "../local" }
 ```
 
 - The key must be the same as the package's `[package] name`. `cuno add` fetches the package first, then decides the name and writes it.
-- A dependency package must have a `[lib]`. How to build a library will be covered by the page #736 writes.
+- A dependency package must have a `[lib]`. How to build a library is in [Building a library](libraries.md).
 - `url` accepts only `https://` and `file://`. Writing credentials, as in `https://user:token@...`, is an error, because the source is displayed and kept in `Cuno.lock` (same section).
 - Adding `version = "0.3"` checks that the fetched package's version meets that requirement.
 
