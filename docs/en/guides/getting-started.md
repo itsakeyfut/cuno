@@ -16,7 +16,7 @@ On Windows, run the following in PowerShell ([distribution.md](../specs/distribu
 powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
 ```
 
-On Linux and macOS, run the following in a shell ([distribution.md](../specs/distribution.md#the-shell-one-liner-linux-and-macos)).
+On Linux (x86_64) and macOS (Apple silicon), run the following in a shell. There is no cuno for Intel macOS, and this script stops with an error there ([distribution.md](../specs/distribution.md#the-shell-one-liner-linux-and-macos)).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
@@ -24,7 +24,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 
 - cuno is installed in `~/.cuno/bin` (`%USERPROFILE%\.cuno\bin` on Windows) and added to `PATH`. `cuno` can be used from a newly opened terminal ([distribution.md](../specs/distribution.md#cuno-home-directory)).
 - If you use Rust, `cargo install --locked cuno` installs it too ([distribution.md](../specs/distribution.md#installation)).
-- To move to a newer version later, run `cuno self update` ([commands.md](../specs/commands.md#cuno-self-update)).
+- To move to a newer version later, run `cuno self update`. A cuno installed with `cargo install` is updated by running `cargo install --locked cuno` again ([commands.md](../specs/commands.md#cuno-self-update)).
 
 cuno does not include a compiler. Install Visual Studio or LLVM on Windows (see [Compilers and toolchains](compilers.md) for how), GCC or Clang on Linux, and Apple Clang (the Xcode Command Line Tools) or LLVM's Clang on macOS ([toolchain.md](../specs/toolchain.md#supported-compilers)). Once it is installed, check with `cuno doctor` that cuno can find it ([commands.md](../specs/commands.md#cuno-doctor)).
 
@@ -32,7 +32,7 @@ cuno does not include a compiler. Install Visual Studio or LLVM on Windows (see 
 cuno doctor
 ```
 
-If anything would prevent a build, it shows how to fix each problem.
+If there are problems, it shows how to fix each one and ends with exit code 1. Besides anything that would prevent a build, it reports clang-format and clang-tidy, which `cuno fmt` and `cuno lint` use, as problems when they are not found. To build only, you can do without those two.
 
 ## Your first program
 
@@ -68,7 +68,7 @@ cxx-std = "c++20"
 
 ## Building and running
 
-`cuno run` builds and then runs ([commands.md](../specs/commands.md#cuno-run)).
+`cuno run` builds and then runs ([commands.md](../specs/commands.md#cuno-run)). The output on this page is from Windows with MSVC.
 
 ```sh
 cuno run

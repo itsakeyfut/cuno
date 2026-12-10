@@ -16,7 +16,7 @@ Windows では、PowerShell で次を実行します（[distribution.md](../spec
 powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
 ```
 
-Linux と macOS では、シェルで次を実行します（[distribution.md](../specs/distribution.md#シェルのワンライナーlinuxmacos)）。
+Linux（x86_64）と macOS（Apple シリコン）では、シェルで次を実行します。Intel の macOS には cuno がなく、このスクリプトはエラーで止まります（[distribution.md](../specs/distribution.md#シェルのワンライナーlinuxmacos)）。
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
@@ -24,7 +24,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 
 - cuno は `~/.cuno/bin`（Windows では `%USERPROFILE%\.cuno\bin`）に入り、`PATH` に足されます。新しく開いた端末から `cuno` が使えます（[distribution.md](../specs/distribution.md#管理ディレクトリ)）。
 - Rust を使っているなら、`cargo install --locked cuno` でも入ります（[distribution.md](../specs/distribution.md#インストール方法)）。
-- 後から新しい版にするときは `cuno self update` です（[commands.md](../specs/commands.md#cuno-self-update)）。
+- 後から新しい版にするときは `cuno self update` です。`cargo install` で入れたものは、もう一度 `cargo install --locked cuno` で上げます（[commands.md](../specs/commands.md#cuno-self-update)）。
 
 cuno はコンパイラを含みません。Windows では Visual Studio か LLVM（入れ方は [コンパイラとツールチェーン](compilers.md)）、Linux では GCC か Clang、macOS では Apple Clang（Xcode の Command Line Tools）か LLVM の Clang を入れておきます（[toolchain.md](../specs/toolchain.md#対象コンパイラ)）。入れたら、`cuno doctor` で cuno から見つかるかを確かめます（[commands.md](../specs/commands.md#cuno-doctor)）。
 
@@ -32,7 +32,7 @@ cuno はコンパイラを含みません。Windows では Visual Studio か LLV
 cuno doctor
 ```
 
-ビルドできないところがあれば、問題ごとに対処法を示します。
+問題があれば、問題ごとに対処法を示し、終了コード 1 で終わります。ビルドできない問題のほかに、`cuno fmt` と `cuno lint` が使う clang-format と clang-tidy が見つからないことも問題として示します。ビルドするだけなら、この 2 つはなくてもかまいません。
 
 ## 最初のプログラム
 
@@ -68,7 +68,7 @@ cxx-std = "c++20"
 
 ## ビルドして実行する
 
-`cuno run` は、ビルドしてから実行します（[commands.md](../specs/commands.md#cuno-run)）。
+`cuno run` は、ビルドしてから実行します（[commands.md](../specs/commands.md#cuno-run)）。このページの出力は、Windows で MSVC を使ったときのものです。
 
 ```sh
 cuno run
