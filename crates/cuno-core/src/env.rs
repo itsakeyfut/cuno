@@ -76,11 +76,12 @@ impl Env {
 
     /// The program on `PATH` named one of `names`: in each directory of
     /// [`Env::search_dirs`], in order, the first of `names` that `host` can
-    /// run ([`crate::runnable`]), so that a file of the name that cannot run
+    /// run ([`HostOs::can_run`]), so that a file of the name that cannot run
     /// does not hide the real program later on `PATH`
     /// (`docs/en/specs/toolchain.md`, "Detection"). [`HostOs::program_names`]
     /// gives the names a program is looked for by.
     ///
+    /// [`HostOs::can_run`]: crate::HostOs::can_run
     /// [`HostOs::program_names`]: crate::HostOs::program_names
     pub fn find_program(
         &self,
@@ -91,7 +92,7 @@ impl Env {
             names
                 .iter()
                 .map(|name| dir.join(name.as_ref()))
-                .find(|candidate| crate::runnable(candidate, host))
+                .find(|candidate| host.can_run(candidate))
         })
     }
 
@@ -312,9 +313,10 @@ mod tests {
     /// and on Windows any file will do (`docs/en/specs/toolchain.md`,
     /// "Detection").
     ///
-    /// Mutation: drop the execute check in `runnable`, take the last match,
-    /// or try the directories in each name's order rather than the names in
-    /// each directory's; this test fails (the execute check on Unix only).
+    /// Mutation: take the last match, try the directories in each name's
+    /// order rather than the names in each directory's, or let `can_run`
+    /// accept a directory; this test fails on every host. Drop the execute
+    /// check in `can_run`; it fails on Unix, where that check exists.
     #[test]
     fn a_program_is_the_first_runnable_file_on_path() {
         use crate::HostOs;
@@ -325,6 +327,7 @@ mod tests {
             dir
         };
         let (plain, first, second) = (dir("plain"), dir("first"), dir("second"));
+
         let runnable_file = |path: &std::path::Path| {
             std::fs::write(path, "").unwrap();
             #[cfg(unix)]
@@ -333,6 +336,9 @@ mod tests {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         };
+        // A directory with a program's name is no program.
+        std::fs::create_dir(first.join("tool")).unwrap();
+        runnable_file(&second.join("tool"));
         std::fs::write(plain.join("git"), "").unwrap();
         runnable_file(&first.join("git"));
         runnable_file(&second.join("git.exe"));
@@ -357,6 +363,13 @@ mod tests {
             on(&[&plain]).find_program(&["nothing"], HostOs::Linux),
             None
         );
+        for host in [HostOs::Windows, HostOs::Linux] {
+            assert_eq!(
+                on(&[&first, &second]).find_program(&["tool"], host),
+                Some(second.join("tool")),
+                "{host:?}"
+            );
+        }
         if cfg!(unix) {
             // A file that cannot run is passed over off Windows.
             assert_eq!(

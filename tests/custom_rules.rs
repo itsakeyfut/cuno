@@ -335,6 +335,49 @@ fn a_program_is_found_on_path() {
     assert_eq!(runs(&p), ["data/x.txt"]);
 }
 
+/// Off Windows a program is looked for by its name alone, and a file of
+/// the name that cannot run is passed over for the one after it on `PATH`
+/// (`docs/en/specs/toolchain.md`, "Detection"). The first directory holds a
+/// `tool3` that cannot run and a `tool3.exe` that fails; the real `tool3`
+/// is after them.
+///
+/// Mutation: off Windows, take any file of the name, or look for
+/// `<name>.exe` first; this test fails.
+#[cfg(unix)]
+#[test]
+fn off_windows_a_program_that_cannot_run_is_passed_over() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"tool3\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/x.txt", "x");
+    let (shadow, bin) = (p.path().join("shadow"), p.path().join("bin"));
+    for dir in [&shadow, &bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(shadow.join("tool3"), "").unwrap();
+    support::put_executable(&shadow.join("tool3.exe"), b"#!/bin/sh\nexit 1\n");
+    put_tool(&bin.join("tool3"));
+    let process = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        [shadow, bin]
+            .into_iter()
+            .chain(std::env::split_paths(&process)),
+    )
+    .unwrap()
+    .into_string()
+    .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["build", "--compiler", compiler().unwrap()]);
+    let run = p.run_command_with(cmd, &[("PATH", &path)]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(runs(&p), ["data/x.txt"]);
+}
+
 /// A header a rule makes is found by the package's sources, in a build and
 /// in a check: the generated-files directory is on their include path,
 /// and the rule runs before them. The rule takes 1.5 s, so a compile that

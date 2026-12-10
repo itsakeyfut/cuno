@@ -105,6 +105,8 @@ fn find_in(
 ) -> Result<Vec<Gcc>, ToolchainError> {
     let mut candidates: Vec<(PathBuf, Origin)> = Vec::new();
     if let Some(path) = explicit {
+        // A path the user wrote is not passed over when it cannot run: it
+        // is used, and fails loudly, rather than silently replaced.
         if !path.is_file() {
             return Err(ToolchainError::ConfiguredToolMissing {
                 setting: "[toolchain.paths] gcc".to_owned(),
@@ -127,7 +129,7 @@ fn find_in(
             .map(|(dir, origin)| (dir.join(&file), origin))
             // As every program on `PATH` is found: off Windows, a file that
             // cannot run is passed over (`toolchain.md`, "Detection").
-            .filter(|(path, _)| cuno_core::runnable(path, host)),
+            .filter(|(path, _)| host.can_run(path)),
     );
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut found = Vec::new();
@@ -813,7 +815,7 @@ mod tests {
     /// (`docs/en/specs/toolchain.md`, "Detection").
     ///
     /// Mutation: filter the candidates with `is_file` rather than
-    /// `cuno_core::runnable`; this test fails.
+    /// `HostOs::can_run`; this test fails.
     #[cfg(unix)]
     #[test]
     fn a_gcc_that_cannot_run_is_passed_over() {

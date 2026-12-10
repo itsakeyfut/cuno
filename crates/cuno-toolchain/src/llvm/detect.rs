@@ -192,6 +192,8 @@ pub fn find_llvm_tools(
         let mut candidates: Vec<(PathBuf, Origin)> = Vec::new();
         let mut configured = None;
         if let Some(path) = explicit.get(tool) {
+            // A path the user wrote is not passed over when it cannot run:
+            // it is used, and fails loudly, rather than silently replaced.
             if !path.is_file() {
                 return Err(ToolchainError::ConfiguredToolMissing {
                     setting: format!("[toolchain.paths] {}", tool.name()),
@@ -216,7 +218,7 @@ pub fn find_llvm_tools(
                 .map(|(dir, origin)| (dir.join(&file), origin.clone()))
                 // As every program on `PATH` is found: off Windows, a file
                 // that cannot run is passed over (`toolchain.md`, "Detection").
-                .filter(|(path, _)| cuno_core::runnable(path, host)),
+                .filter(|(path, _)| host.can_run(path)),
         );
         for (path, origin) in candidates {
             let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
@@ -506,7 +508,7 @@ mod tests {
     /// "Detection").
     ///
     /// Mutation: filter the candidates with `is_file` rather than
-    /// `cuno_core::runnable`; this test fails.
+    /// `HostOs::can_run`; this test fails.
     #[cfg(unix)]
     #[test]
     fn a_clang_that_cannot_run_is_passed_over() {

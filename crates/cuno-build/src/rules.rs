@@ -246,6 +246,8 @@ fn program(rule: &Rule, root: &Path, env: &Env, host: HostOs) -> Result<PathBuf,
     let written = rule.command[0].expand(|_| String::new());
     if written.contains(['/', '\\']) {
         let path = paths::lexical(&root.join(&written));
+        // Not checked for an execute permission: a path the user wrote is
+        // used, and fails loudly if it cannot run, rather than looked past.
         if path.is_file() {
             return Ok(path);
         }
@@ -258,10 +260,10 @@ fn program(rule: &Rule, root: &Path, env: &Env, host: HostOs) -> Result<PathBuf,
             "write its path from the project root",
         ));
     }
-    // As every program on PATH is looked for: on Windows as CreateProcess
-    // does, with `.exe` added first unless it has it already, so
-    // `python3.12` finds `python3.12.exe`; off Windows a file that cannot
-    // run is passed over (`toolchain.md`, "Detection"). `PATHEXT` is not
+    // As every program on PATH is looked for: on Windows with `.exe` added
+    // first unless it has it already, so `python3.12` finds
+    // `python3.12.exe`; off Windows a file that cannot run is passed over
+    // (`toolchain.md`, "Detection"). `PATHEXT` is not
     // read: a `.bat` or `.cmd` cannot be started without a shell, which a
     // rule does not use.
     let found = env.find_program(&host.program_names(&written), host);

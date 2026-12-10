@@ -75,7 +75,7 @@ impl Curl {
     /// The curl to run on `host`: on Windows, Windows' own `curl.exe` under
     /// `SystemRoot`, else the first `curl.exe` in an absolute directory of
     /// `PATH`; elsewhere, the first runnable `curl` in an absolute directory
-    /// of `PATH` (see `runnable`).
+    /// of `PATH` (see `HostOs::can_run`).
     pub fn find(env: &Env, host: HostOs) -> Result<Curl, FetchError> {
         let (name, system, missing) = match host {
             HostOs::Windows => (
@@ -88,7 +88,7 @@ impl Curl {
             HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("curl", None, "no curl on PATH"),
         };
         let program = system
-            .filter(|candidate| cuno_core::runnable(candidate, host))
+            .filter(|candidate| host.can_run(candidate))
             .or_else(|| env.find_program(&[name], host))
             .ok_or(FetchError::NoCurl {
                 reason: missing.to_owned(),
@@ -584,7 +584,7 @@ mod tests {
     /// not hide a runnable one after it, and alone is no curl.
     ///
     /// Mutation: take any file named `curl`, dropping the execute check in
-    /// `runnable`; this test fails on Linux (Windows has no such
+    /// `HostOs::can_run`; this test fails on Linux (Windows has no such
     /// permission).
     #[cfg(unix)]
     #[test]

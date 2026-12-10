@@ -46,7 +46,9 @@ impl HostOs {
         }
     }
 
-    /// `name` as an executable file name on this system.
+    /// `name` as an executable file name on this system: the one name a
+    /// compiler cuno detects is looked for by. A program found on `PATH` by
+    /// other names is looked for by [`HostOs::program_names`].
     pub fn executable(self, name: &str) -> String {
         match self {
             HostOs::Windows => format!("{name}.exe"),
@@ -55,9 +57,14 @@ impl HostOs {
     }
 
     /// The file names a program written as `name` is looked for by on
-    /// `PATH`, in order: on Windows, as `CreateProcess` does, `<name>.exe`
+    /// `PATH` with [`Env::find_program`], in order: on Windows `<name>.exe`
     /// before `<name>` unless `name` ends in `.exe` already; elsewhere
-    /// `name` alone (`docs/en/specs/toolchain.md`, "Detection").
+    /// `name` alone (`docs/en/specs/toolchain.md`, "Detection"). This is
+    /// cuno's rule, not `CreateProcess`'s: that adds `.exe` only to a name
+    /// with no extension, where this adds it to `python3.12` too.
+    /// [`HostOs::executable`] is the single name of a compiler.
+    ///
+    /// [`Env::find_program`]: crate::Env::find_program
     pub fn program_names(self, name: &str) -> Vec<String> {
         match self {
             HostOs::Windows => {
@@ -73,33 +80,39 @@ impl HostOs {
             HostOs::Linux | HostOs::Macos | HostOs::Other(_) => vec![name.to_owned()],
         }
     }
-}
 
-/// Whether `path` is a file `host` can run: off Windows, one with an
-/// execute permission, so that a file that merely has the name (a
-/// non-executable `git` early on `PATH`) does not hide the real one later
-/// on it, as a shell would not let it. On Windows any file: there is no
-/// such permission (`docs/en/specs/toolchain.md`, "Detection").
-pub fn runnable(path: &Path, host: HostOs) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    match host {
-        HostOs::Windows => meta.is_file(),
-        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => meta.is_file() && executable(&meta),
+    /// Whether `path` is a file this host can run: off Windows, one with
+    /// any execute permission bit set, so that a file that merely has the
+    /// name (a non-executable `git` early on `PATH`) does not hide the real
+    /// one later on it, as a shell would not let it. On Windows any file:
+    /// there is no such permission. A directory never is
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// The host is cuno's own machine, never a cross-compiling target.
+    pub fn can_run(self, path: &Path) -> bool {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        match self {
+            HostOs::Windows => meta.is_file(),
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => {
+                meta.is_file() && has_execute_permission(&meta)
+            }
+        }
     }
 }
 
-/// Whether the file's permissions let someone run it. On a file system
-/// with no such permission (a Unix host's case tested on Windows), any
-/// file.
+/// Whether any of the file's execute permission bits is set: whose they
+/// are is not asked, so a file only another user may run counts
+/// (`docs/en/specs/toolchain.md`, "Detection"). On a file system with no
+/// such permission (a Unix host's case tested on Windows), any file.
 #[cfg(unix)]
-fn executable(meta: &std::fs::Metadata) -> bool {
+fn has_execute_permission(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     meta.permissions().mode() & 0o111 != 0
 }
 #[cfg(not(unix))]
-fn executable(_: &std::fs::Metadata) -> bool {
+fn has_execute_permission(_: &std::fs::Metadata) -> bool {
     true
 }
 

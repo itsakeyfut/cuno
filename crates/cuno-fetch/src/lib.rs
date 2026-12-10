@@ -150,7 +150,7 @@ impl fmt::Display for Sha256Digest {
 /// there, so this is never an error.
 ///
 /// Elsewhere, the first runnable `tar` in an absolute directory of `PATH`
-/// (see `runnable`), or [`FetchError::NoTar`].
+/// (see `HostOs::can_run`), or [`FetchError::NoTar`].
 pub fn system_tar(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, FetchError> {
     match host {
         HostOs::Windows => {
@@ -171,7 +171,7 @@ pub fn system_tar(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, FetchEr
 /// The `unzip` that extracts a .zip off Windows, where GNU `tar` reads no
 /// zip (`docs/en/specs/dependencies.md`, "Fetching and the cache"): the
 /// first runnable `unzip` in an absolute directory of `PATH` in `env` (see
-/// `runnable`), or [`NoUnzip`]. Windows has no use for it: its own `tar`
+/// `HostOs::can_run`), or [`NoUnzip`]. Windows has no use for it: its own `tar`
 /// reads zips ([`system_tar`]).
 pub fn system_unzip(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, NoUnzip> {
     on_path(env, "unzip", host).ok_or(NoUnzip)
@@ -301,7 +301,7 @@ mod tests {
     /// runnable one later on it, and alone is no `tar`.
     ///
     /// Mutation: take any file named `tar`, dropping the execute check in
-    /// `runnable`; this test fails on Linux (Windows has no such
+    /// `HostOs::can_run`; this test fails on Linux (Windows has no such
     /// permission).
     #[test]
     fn a_tar_that_cannot_run_is_passed_over() {
