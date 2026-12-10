@@ -9,6 +9,7 @@
         { "text": "Configuration", "link": "guides/configuration.md" },
         { "text": "Compilers and toolchains", "link": "guides/compilers.md" },
         { "text": "Testing", "link": "guides/testing.md" },
+        { "text": "Formatting and static analysis", "link": "guides/fmt-and-lint.md" },
         { "text": "Migrating from other tools", "link": "guides/migration.md" },
         { "text": "Settings for game development", "link": "guides/game-development.md" }
       ]
@@ -48,6 +49,7 @@
         { "text": "設定", "link": "guides/configuration.md" },
         { "text": "コンパイラとツールチェーン", "link": "guides/compilers.md" },
         { "text": "テスト", "link": "guides/testing.md" },
+        { "text": "整形と静的解析", "link": "guides/fmt-and-lint.md" },
         { "text": "ほかのツールからの移行", "link": "guides/migration.md" },
         { "text": "ゲーム開発向けの設定", "link": "guides/game-development.md" }
       ]

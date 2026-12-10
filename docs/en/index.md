@@ -49,6 +49,7 @@ Other ways to install are in [distribution.md](specs/distribution.md#installatio
     - [Configuration](guides/configuration.md)
     - [Compilers and toolchains](guides/compilers.md)
     - [Testing](guides/testing.md)
+    - [Formatting and static analysis](guides/fmt-and-lint.md)
     - [Migrating from other tools](guides/migration.md)
     - [Settings for game development](guides/game-development.md)
 - ### Reference
