@@ -2,8 +2,6 @@
 
 このページを読むと、`cuno build`、`cuno run`、`cuno check`、`cuno clean` を使い分け、最適化したビルドや複数の実行ファイルを扱えるようになります。
 
-ここに書くことはどれも仕様（[commands.md](../specs/commands.md#cuno-build--cuno-check)、[build.md](../specs/build.md)、[project-layout.md](../specs/project-layout.md#エントリファイルとパッケージ本体)）にあることです。このページは新しいことを決めません。食い違えば仕様が正しいものです。出力の例は、Windows で MSVC を使ったときのものです。
-
 ## ビルドする
 
 ```sh

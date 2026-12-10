@@ -56,5 +56,5 @@ Each guide page takes the following form.
 
 1. **Opening sentence**: what reading the page lets you do.
 2. **Steps and examples**: what to write and what to run. Include `Cuno.toml` examples, and commands with their output.
-3. **Links to the specification**: link every sentence that states behaviour to the specification section that decides it. A page decides no behaviour. Where a page and the specification disagree, the specification is right.
+3. **Links to the specification**: link every sentence that states behaviour to the specification section that decides it. A page decides no behaviour. Where a page and the specification disagree, the specification is right. This index says so once at its top, so a page does not repeat it at the top of its own.
 4. **A "Planned" section**: placed at the end of the page. It lists features not built yet, each with its milestone and a link to its issue (e.g. `Planned (M10, #535)`). Do not write about a feature not built yet as if it could be used in the body. When its issue closes, move it into the body and remove it from "Planned".

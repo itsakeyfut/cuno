@@ -2,8 +2,6 @@
 
 This page shows you how to write tests with cuno's test headers and run them with `cuno test`.
 
-Everything written here is in the specification ([testing.md](../specs/testing.md), [commands.md](../specs/commands.md#cuno-test-filter), [manifest.md](../specs/manifest.md#test)). This page decides nothing new. Where they disagree, the specification is right.
-
 ## What cuno's testing saves you
 
 Using GoogleTest or Catch2 means fetching the framework, adding it to the build and registering the tests. What makes testing in C++ heavy is this setup more than how tests are written ([testing.md](../specs/testing.md#background-research)). In cuno, you get the following without doing anything.

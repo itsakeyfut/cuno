@@ -2,8 +2,6 @@
 
 cuno は Windows で、MSVC（cl）、Clang（clang と clang-cl）、GCC（MinGW-w64）を使えます。このページは、コンパイラごとに、cuno が見つけられるように入れる方法、cuno に場所を教える方法、ほかのコンパイラと違うところをまとめます。
 
-ここに書くことはどれも仕様（[toolchain.md](../specs/toolchain.md)、[build.md](../specs/build.md#設定とフラグの対応)、[manifest.md](../specs/manifest.md)）にあることです。このページは新しいことを決めず、コンパイラの側から読み直すだけです。
-
 ## どのコンパイラが使われるか
 
 コンパイラは、次の順に決まります。上にあるものほど優先されます（[toolchain.md](../specs/toolchain.md#選択)）。

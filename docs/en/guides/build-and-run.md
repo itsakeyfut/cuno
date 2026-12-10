@@ -2,8 +2,6 @@
 
 This page shows you when to use `cuno build`, `cuno run`, `cuno check` and `cuno clean`, and how to work with optimized builds and multiple executables.
 
-Everything written here is in the specification ([commands.md](../specs/commands.md#cuno-build--cuno-check), [build.md](../specs/build.md), [project-layout.md](../specs/project-layout.md#entry-files-and-package-body)). This page decides nothing new. Where they disagree, the specification is right. The output examples are from Windows with MSVC.
-
 ## Building
 
 ```sh

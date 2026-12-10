@@ -2,8 +2,6 @@
 
 このページを読むと、cuno を入れて、最初のプログラムを作り、ビルドして実行し、テストできるようになります。
 
-ここに書くことはどれも仕様（[concept.md](../concept.md)、[distribution.md](../specs/distribution.md#インストール方法)、[commands.md](../specs/commands.md#cuno-new-パス)、[project-layout.md](../specs/project-layout.md)）にあることです。このページは新しいことを決めません。食い違えば仕様が正しいものです。
-
 ## cuno とは
 
 cuno は、C と C++ のビルド・実行・テスト・整形・静的解析を、1 つの `Cuno.toml` から行うツールです。MSVC、Clang、GCC のどれを使っても、同じ `Cuno.toml` から同じ意味のフラグを作ります。CMake や Ninja は要らず、cuno が自分でコンパイラを呼びます（[concept.md](../concept.md)、[build.md](../specs/build.md#ビルドエンジン)）。

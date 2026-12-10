@@ -2,8 +2,6 @@
 
 On Windows, cuno can use MSVC (cl), Clang (clang and clang-cl) and GCC (MinGW-w64). For each compiler, this page covers how to install it so that cuno can find it, how to tell cuno where it is, and how it differs from the other compilers.
 
-Everything here is in the specification ([toolchain.md](../specs/toolchain.md), [build.md](../specs/build.md#settings-and-flags), [manifest.md](../specs/manifest.md)). This page decides nothing new; it only reads the specification again from each compiler's side.
-
 ## Which compiler is used
 
 The compiler is decided in the following order; earlier entries take precedence ([toolchain.md](../specs/toolchain.md#selection)).
