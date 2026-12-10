@@ -1,0 +1,72 @@
+{
+  "en": [
+    {
+      "text": "Guides",
+      "items": [
+        { "text": "About the guides", "link": "guides/README.md" },
+        { "text": "Compilers and toolchains", "link": "guides/compilers.md" },
+        { "text": "Migrating from other tools", "link": "guides/migration.md" },
+        { "text": "Settings for game development", "link": "guides/game-development.md" }
+      ]
+    },
+    {
+      "text": "Reference",
+      "items": [
+        { "text": "Commands", "link": "specs/commands.md" },
+        { "text": "How to read the specification", "link": "specs/README.md" },
+        { "text": "Overview", "link": "specs/overview.md" },
+        { "text": "Project layout", "link": "specs/project-layout.md" },
+        { "text": "Configuration files", "link": "specs/manifest.md" },
+        { "text": "Toolchain", "link": "specs/toolchain.md" },
+        { "text": "Build", "link": "specs/build.md" },
+        { "text": "Dependencies", "link": "specs/dependencies.md" },
+        { "text": "Testing", "link": "specs/testing.md" },
+        { "text": "Development tools", "link": "specs/dev-tools.md" },
+        { "text": "Distribution", "link": "specs/distribution.md" },
+        { "text": "Internal structure", "link": "specs/architecture.md" }
+      ]
+    },
+    {
+      "text": "Project",
+      "items": [
+        { "text": "What cuno is", "link": "concept.md" },
+        { "text": "Roadmap", "link": "roadmap.md" }
+      ]
+    }
+  ],
+  "ja": [
+    {
+      "text": "ガイド",
+      "items": [
+        { "text": "ガイドについて", "link": "guides/README.md" },
+        { "text": "コンパイラとツールチェーン", "link": "guides/compilers.md" },
+        { "text": "ほかのツールからの移行", "link": "guides/migration.md" },
+        { "text": "ゲーム開発向けの設定", "link": "guides/game-development.md" }
+      ]
+    },
+    {
+      "text": "リファレンス",
+      "items": [
+        { "text": "コマンド", "link": "specs/commands.md" },
+        { "text": "仕様の読み方", "link": "specs/README.md" },
+        { "text": "概要", "link": "specs/overview.md" },
+        { "text": "プロジェクト構成", "link": "specs/project-layout.md" },
+        { "text": "設定ファイル", "link": "specs/manifest.md" },
+        { "text": "ツールチェーン", "link": "specs/toolchain.md" },
+        { "text": "ビルド", "link": "specs/build.md" },
+        { "text": "依存ライブラリ", "link": "specs/dependencies.md" },
+        { "text": "テスト", "link": "specs/testing.md" },
+        { "text": "開発ツール", "link": "specs/dev-tools.md" },
+        { "text": "配布", "link": "specs/distribution.md" },
+        { "text": "内部構成", "link": "specs/architecture.md" }
+      ]
+    },
+    {
+      "text": "プロジェクト",
+      "items": [
+        { "text": "cuno とは", "link": "concept.md" },
+        { "text": "ロードマップ", "link": "roadmap.md" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+# Installed by npm ci, and written by vitepress build and dev.
+node_modules/
+.vitepress/cache/
+.vitepress/dist/
