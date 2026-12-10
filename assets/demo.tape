@@ -9,9 +9,9 @@ Output assets/demo.gif
 Output assets/demo.webm
 
 Set Shell "bash"
-Set FontSize 18
-Set Width 1000
-Set Height 520
+Set FontSize 26
+Set Width 1200
+Set Height 680
 Set Padding 24
 Set Theme "Dracula"
 Set TypingSpeed 60ms
