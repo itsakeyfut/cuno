@@ -393,6 +393,8 @@ expect "every action this repository uses is pinned" "0" "$?"
 expect "an action pinned to a commit passes" "0" \
     "$(pinned 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0')"
 expect "a local action passes" "0" "$(pinned './.github/actions/llvm')"
+expect "a local reusable workflow passes" "0" "$(pinned './.github/workflows/site.yml')"
+expect "a local workflow that is not there fails" "1" "$(pinned './.github/workflows/nowhere.yml')"
 expect "an action pinned to a tag fails" "1" "$(pinned 'actions/checkout@v7')"
 expect "an action pinned to a short commit fails" "1" "$(pinned 'actions/cache@55cc834')"
 expect "an action pinned to nothing fails" "1" "$(pinned 'actions/checkout')"
