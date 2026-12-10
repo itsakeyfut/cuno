@@ -87,11 +87,9 @@ impl Curl {
             // Any other system runs the `curl` on `PATH`, as Linux does.
             HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("curl", None, "no curl on PATH"),
         };
-        let on_path = env.search_dirs().into_iter().map(|dir| dir.join(name));
         let program = system
-            .into_iter()
-            .chain(on_path)
-            .find(|candidate| crate::runnable(candidate, host))
+            .filter(|candidate| cuno_core::runnable(candidate, host))
+            .or_else(|| env.find_program(&[name], host))
             .ok_or(FetchError::NoCurl {
                 reason: missing.to_owned(),
                 host,

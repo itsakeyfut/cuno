@@ -74,6 +74,27 @@ impl Env {
             .unwrap_or_default()
     }
 
+    /// The program on `PATH` named one of `names`: in each directory of
+    /// [`Env::search_dirs`], in order, the first of `names` that `host` can
+    /// run ([`crate::runnable`]), so that a file of the name that cannot run
+    /// does not hide the real program later on `PATH`
+    /// (`docs/en/specs/toolchain.md`, "Detection"). [`HostOs::program_names`]
+    /// gives the names a program is looked for by.
+    ///
+    /// [`HostOs::program_names`]: crate::HostOs::program_names
+    pub fn find_program(
+        &self,
+        names: &[impl AsRef<str>],
+        host: crate::HostOs,
+    ) -> Option<std::path::PathBuf> {
+        self.search_dirs().into_iter().find_map(|dir| {
+            names
+                .iter()
+                .map(|name| dir.join(name.as_ref()))
+                .find(|candidate| crate::runnable(candidate, host))
+        })
+    }
+
     /// How this environment's names are compared, which is how the system
     /// it came from compares file names too.
     pub fn case(&self) -> NameCase {
@@ -283,5 +304,72 @@ mod tests {
             NameCase::Sensitive
         };
         assert_eq!(NameCase::host(), expected);
+    }
+
+    /// The program is the first file of the names, in the first absolute
+    /// `PATH` directory that has one the host can run: off Windows a file
+    /// without the execute permission is passed over for the one after it,
+    /// and on Windows any file will do (`docs/en/specs/toolchain.md`,
+    /// "Detection").
+    ///
+    /// Mutation: drop the execute check in `runnable`, take the last match,
+    /// or try the directories in each name's order rather than the names in
+    /// each directory's; this test fails (the execute check on Unix only).
+    #[test]
+    fn a_program_is_the_first_runnable_file_on_path() {
+        use crate::HostOs;
+        let root = tempfile::tempdir().unwrap();
+        let dir = |name: &str| {
+            let dir = root.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        };
+        let (plain, first, second) = (dir("plain"), dir("first"), dir("second"));
+        let runnable_file = |path: &std::path::Path| {
+            std::fs::write(path, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        std::fs::write(plain.join("git"), "").unwrap();
+        runnable_file(&first.join("git"));
+        runnable_file(&second.join("git.exe"));
+        runnable_file(&second.join("git"));
+        let on = |dirs: &[&std::path::PathBuf]| {
+            Env::from_pairs(
+                [("PATH".into(), std::env::join_paths(dirs).unwrap())],
+                NameCase::Sensitive,
+            )
+        };
+        // The first directory that has one, whatever comes after.
+        assert_eq!(
+            on(&[&first, &second]).find_program(&["git.exe", "git"], HostOs::Windows),
+            Some(first.join("git"))
+        );
+        // In a directory, the names in their order.
+        assert_eq!(
+            on(&[&second]).find_program(&["git.exe", "git"], HostOs::Windows),
+            Some(second.join("git.exe"))
+        );
+        assert_eq!(
+            on(&[&plain]).find_program(&["nothing"], HostOs::Linux),
+            None
+        );
+        if cfg!(unix) {
+            // A file that cannot run is passed over off Windows.
+            assert_eq!(
+                on(&[&plain, &second]).find_program(&["git"], HostOs::Linux),
+                Some(second.join("git"))
+            );
+            assert_eq!(on(&[&plain]).find_program(&["git"], HostOs::Linux), None);
+        } else {
+            // Windows has no such permission: any file runs.
+            assert_eq!(
+                on(&[&plain, &second]).find_program(&["git"], HostOs::Windows),
+                Some(plain.join("git"))
+            );
+        }
     }
 }
