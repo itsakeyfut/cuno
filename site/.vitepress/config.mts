@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import toc from '../toc.json' with { type: 'json' }
 
 const REPOSITORY = 'https://github.com/itsakeyfut/cuno'
+// Where Pages serves the site; head tags are not given it, so they use it.
+const BASE = '/cuno/'
 const SITE = fileURLToPath(new URL('../', import.meta.url)).replaceAll(path.sep, '/')
 const DOCS = fileURLToPath(new URL('../../docs/', import.meta.url))
 
@@ -43,7 +45,7 @@ function githubSlug(text: string): string {
 export default defineConfig({
   title: 'cuno',
   description: 'Build, run, test, format and lint C/C++ from one Cuno.toml',
-  base: '/cuno/',
+  base: BASE,
   srcDir: '../docs',
   // Research notes are working material, not documentation (#624).
   srcExclude: ['research/**'],
@@ -52,7 +54,7 @@ export default defineConfig({
   lastUpdated: false,
   // The logo and the terminal recording live in the repository's assets/,
   // beside the README that also shows them, and are served from there.
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/cuno/logo.svg' }]],
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${BASE}logo.svg` }]],
   vite: {
     publicDir: fileURLToPath(new URL('../../assets/', import.meta.url)),
     resolve: {
