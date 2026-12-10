@@ -1678,10 +1678,13 @@ mod tests {
     }
 
     /// No path ever goes to the linker inside `-Wl,`, which splits at
-    /// commas, and every path the link is given reaches it whole: checked
-    /// over every system, the compilers it has, both outputs, both
-    /// subsystems, LTO and debug information, with every path holding a
-    /// comma and a space (`docs/en/specs/build.md`, "Linking").
+    /// commas, and the paths every link is given (its objects, its output
+    /// and its `lib-dirs`) reach it whole: checked over every system, the
+    /// compilers it has, both outputs, both subsystems, LTO and debug
+    /// information, with every path holding a comma and a space
+    /// (`docs/en/specs/build.md`, "Linking"). Paths only some links are
+    /// given (the import library, the PDB, the LTO object, the rpaths)
+    /// are held by their own tests above.
     ///
     /// The rule is stated once at the top of the link flags; the cases
     /// that broke it were each found on one host, so this holds it over
@@ -1689,7 +1692,8 @@ mod tests {
     ///
     /// Mutation: pass the macOS LTO object as
     /// `-Wl,-object_path_lto,<path>` (7659e4e), or any path with `-Wl,`;
-    /// this test fails, naming the combination.
+    /// or drop the output path or a `lib-dirs` entry from any driver's
+    /// line; this test fails, naming the combination.
     #[test]
     fn no_path_goes_inside_wl_and_every_path_arrives_whole() {
         use crate::HostOs;
@@ -1801,6 +1805,16 @@ mod tests {
                                 assert!(
                                     args.iter().any(|a| a == object),
                                     "{case}: {object} is not given"
+                                );
+                            }
+                            // The output and the library directories may
+                            // carry a switch in front (`/Fe:`, `-L`,
+                            // `/LIBPATH:`), but each ends one argument.
+                            for path in std::iter::once(&exe).chain(&build.lib_dirs) {
+                                let path = path.to_str().unwrap();
+                                assert!(
+                                    args.iter().any(|a| a.ends_with(path)),
+                                    "{case}: {path} is not given"
                                 );
                             }
                             checked += 1;
