@@ -20,10 +20,13 @@ cuno add glm
 ```
 
 ```text
+    Fetching glm (https://github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz)
       Adding glm v1.0.3 (index)
      Locking app v0.1.0
      Locking glm v1.0.3
 ```
+
+`Fetching` の行は、そのソースを初めて取得するときだけ出ます。取得したものは cuno の管理ディレクトリにキャッシュされます（[dependencies.md](../specs/dependencies.md#取得とキャッシュ)）。
 
 `Cuno.toml` には名前と版だけが書かれます。版は、Cargo と同じく「その版以上で互換な版」を意味します（[dependencies.md](../specs/dependencies.md#バージョン)）。
 
@@ -36,20 +39,11 @@ glm = "1.0.3"
 - 版を決めて足すなら `cuno add sdl3@3.4` です。
 - レシピのビルドに使う CMake と Ninja は、cuno が版を固定して、初めて要るときに取得します。手元に入っている CMake は使いません。ライブラリは、パッケージと同じコンパイラと同じ C ランタイムでビルドされます（[dependencies.md](../specs/dependencies.md#ビルド)）。
 
-### 機能を選ぶ（features）
-
-レシピによっては、機能を選んでビルドできます（[dependencies.md](../specs/dependencies.md#features条件付き機能)）。
-
-```toml
-[dependencies]
-sdl3 = { version = "3.4", features = ["vulkan"] }
-```
-
-レシピにない feature を書くと、使える feature の一覧を示してエラーになります。いま同梱しているレシピには、feature を持つものはまだありません。
-
 ### インストール済みのものを使う（Vulkan SDK など）
 
-既定はソースからビルドします。インストール済みの SDK を使うなら `system = true` を書きます。場所は、レシピが決めた環境変数（Vulkan なら `VULKAN_SDK`）から見つけます（[dependencies.md](../specs/dependencies.md#システムライブラリvulkan-sdk-等)）。
+レシピの依存は、既定ではソースからビルドします。インストール済みのものを使うなら `system = true` を書きます。場所は、レシピが決めた環境変数（Vulkan なら `VULKAN_SDK`）から見つけます（[dependencies.md](../specs/dependencies.md#システムライブラリvulkan-sdk-等)）。
+
+Vulkan のレシピは、SDK のヘッダとライブラリを使うだけで、ソースからはビルドしません。`system = true` を書かないとエラーになり、書き方を示します。
 
 ```toml
 [dependencies]
@@ -117,6 +111,7 @@ cuno build --offline  # ネットワークを使わない。キャッシュに�
 
 ## 予定
 
-- 依存ごとのリンク方式（`link = "dynamic"`）と、`default-features`・`optional`・`package`: 予定（時期未定、[dependencies.md](../specs/dependencies.md#リンク方式)）。いまは書くとエラーになります。
+- レシピの機能を選ぶ features（`sdl3 = { version = "3.4", features = ["vulkan"] }` のような書き方）: 仕組みはありますが、いま同梱しているレシピに feature を持つものがありません。予定（時期未定、[dependencies.md](../specs/dependencies.md#features条件付き機能)）。
+- 依存ごとのリンク方式（`link = "dynamic"`）と、`default-features`・`optional`・`package`: 予定（時期未定、[dependencies.md](../specs/dependencies.md#リンク方式)、[manifest.md](../specs/manifest.md#mvp-で実装する範囲)）。いまは書くとエラーになります。
 - レシピの追加（Dear ImGui、SDL_image などの SDL の拡張、fmt、zlib など）: 予定（M9 以降、マイルストーンごとに 5 つほど。[roadmap.md](../roadmap.md#レシピの候補)）。
 - ビルドしたライブラリを複数のマシンで使い回すバイナリキャッシュと、公開のパッケージサービス: 予定（時期未定、[dependencies.md](../specs/dependencies.md#バイナリキャッシュ)）。

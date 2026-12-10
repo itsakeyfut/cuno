@@ -20,10 +20,13 @@ cuno add glm
 ```
 
 ```text
+    Fetching glm (https://github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz)
       Adding glm v1.0.3 (index)
      Locking app v0.1.0
      Locking glm v1.0.3
 ```
+
+The `Fetching` line appears only the first time that source is fetched. What is fetched is cached in the cuno home directory ([dependencies.md](../specs/dependencies.md#fetching-and-the-cache)).
 
 Only the name and the version are written into `Cuno.toml`. As in Cargo, the version means "this version or any later compatible one" ([dependencies.md](../specs/dependencies.md#versions)).
 
@@ -36,20 +39,11 @@ glm = "1.0.3"
 - To add a specific version, use `cuno add sdl3@3.4`.
 - cuno pins the versions of the CMake and Ninja used to build recipes, and fetches them the first time they are needed. A CMake installed on your machine is not used. Libraries are built with the same compiler and the same C runtime as the package ([dependencies.md](../specs/dependencies.md#building)).
 
-### Choosing features
-
-Some recipes let you choose which features to build ([dependencies.md](../specs/dependencies.md#features-conditional-features)).
-
-```toml
-[dependencies]
-sdl3 = { version = "3.4", features = ["vulkan"] }
-```
-
-A feature the recipe does not have is an error that lists the available features. None of the recipes shipped today has features yet.
-
 ### Using an installed library (Vulkan SDK and the like)
 
-By default, libraries are built from source. To use an installed SDK, write `system = true`. Its location is found from the environment variable the recipe names (`VULKAN_SDK` for Vulkan) ([dependencies.md](../specs/dependencies.md#system-libraries-vulkan-sdk-etc)).
+By default, recipe dependencies are built from source. To use an installed one, write `system = true`. Its location is found from the environment variable the recipe names (`VULKAN_SDK` for Vulkan) ([dependencies.md](../specs/dependencies.md#system-libraries-vulkan-sdk-etc)).
+
+The Vulkan recipe only uses the SDK's headers and libraries; it does not build from source. Leaving out `system = true` is an error that shows how to write it.
 
 ```toml
 [dependencies]
@@ -117,6 +111,7 @@ During a build, cuno warns when an LGPL library is linked statically, and when a
 
 ## Planned
 
-- Per-dependency linking (`link = "dynamic"`), and `default-features`, `optional` and `package`: Planned (no date set, [dependencies.md](../specs/dependencies.md#linking)). For now, writing them is an error.
+- Features that choose what a recipe builds (written as `sdl3 = { version = "3.4", features = ["vulkan"] }`): the mechanism exists, but none of the recipes shipped today has features. Planned (no date set, [dependencies.md](../specs/dependencies.md#features-conditional-features)).
+- Per-dependency linking (`link = "dynamic"`), and `default-features`, `optional` and `package`: Planned (no date set, [dependencies.md](../specs/dependencies.md#linking), [manifest.md](../specs/manifest.md#implemented-in-mvp)). For now, writing them is an error.
 - More recipes (Dear ImGui, SDL extensions such as SDL_image, fmt, zlib and others): Planned (from M9 on, about five per milestone; [roadmap.md](../roadmap.md#recipe-candidates)).
 - A binary cache that reuses built libraries across machines, and a public package service: Planned (no date set, [dependencies.md](../specs/dependencies.md#binary-cache)).
