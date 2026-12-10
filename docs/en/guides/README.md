@@ -8,7 +8,7 @@ This page is the table of contents of the user documentation. It lists sections 
 
 | Page | Covers | Specifications |
 |---|---|---|
-| Getting started (not written yet, #731) | What cuno is, installation, and creating, building and running a first program | [concept.md](../concept.md), [distribution.md](../specs/distribution.md#installation), [commands.md](../specs/commands.md#cuno-new-path), [project-layout.md](../specs/project-layout.md) |
+| [Getting started](getting-started.md) | What cuno is, installation, and creating, building and running a first program | [concept.md](../concept.md), [distribution.md](../specs/distribution.md#installation), [commands.md](../specs/commands.md#cuno-new-path), [project-layout.md](../specs/project-layout.md) |
 
 ## Using cuno
 

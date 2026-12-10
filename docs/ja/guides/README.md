@@ -8,7 +8,7 @@
 
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
-| はじめに（未執筆、#731） | cuno とは何か、インストール、最初のプログラムを作ってビルドし実行するまで | [concept.md](../concept.md)、[distribution.md](../specs/distribution.md#インストール方法)、[commands.md](../specs/commands.md#cuno-new-パス)、[project-layout.md](../specs/project-layout.md) |
+| [はじめに](getting-started.md) | cuno とは何か、インストール、最初のプログラムを作ってビルドし実行するまで | [concept.md](../concept.md)、[distribution.md](../specs/distribution.md#インストール方法)、[commands.md](../specs/commands.md#cuno-new-パス)、[project-layout.md](../specs/project-layout.md) |
 
 ## cuno を使う
 
