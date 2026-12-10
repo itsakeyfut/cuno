@@ -76,7 +76,7 @@ error: `glm` v1.0.2 is not in vendor/
 help: run cuno vendor to copy it
 ```
 
-`cuno vendor` は `Cuno.lock` のとおりに写し直し、使われなくなった写しを消します。`vendor/` の中に、`cuno vendor` が写したのではないディレクトリがあれば、触らずにエラーにします。
+`cuno vendor` は `Cuno.lock` のとおりに写し直し、使われなくなった写しを消します。使われなくなった写しでも、書き換えてあれば消さずに、上の「上書きしない」エラーになります。残したい変更を移すか、その写しを自分で消してから、もう一度実行します。`vendor/` の中に、`cuno vendor` が写したのではないディレクトリがあれば、触らずにエラーにします。
 
 ## vendor しないでオフラインで作業する
 

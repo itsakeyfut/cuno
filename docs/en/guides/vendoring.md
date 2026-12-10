@@ -76,7 +76,7 @@ error: `glm` v1.0.2 is not in vendor/
 help: run cuno vendor to copy it
 ```
 
-`cuno vendor` copies again as `Cuno.lock` says and removes copies no longer used. If `vendor/` contains a directory that `cuno vendor` did not copy, it leaves it untouched and fails with an error.
+`cuno vendor` copies again as `Cuno.lock` says and removes copies no longer used. A copy no longer used that has been edited is not removed either: it gives the "would overwrite" error above. Move the changes you want to keep, or remove that copy yourself, and run it again. If `vendor/` contains a directory that `cuno vendor` did not copy, it leaves it untouched and fails with an error.
 
 ## Working offline without vendoring
 
