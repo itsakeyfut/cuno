@@ -1,29 +1,22 @@
-# cuno
+<p align="center"><img src="assets/logo.svg" width="96" alt="cuno"></p>
 
-[![Crates.io](https://img.shields.io/crates/v/cuno.svg)](https://crates.io/crates/cuno)
-[![GitHub Release](https://img.shields.io/github/v/release/itsakeyfut/cuno)](https://github.com/itsakeyfut/cuno/releases/latest)
-[![CI](https://github.com/itsakeyfut/cuno/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/itsakeyfut/cuno/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-0078D6.svg)](#installation)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+<h1 align="center">cuno</h1>
 
-**Everything C/C++ development needs, in one tool.**
+<p align="center">
+  <a href="https://crates.io/crates/cuno"><img src="https://img.shields.io/crates/v/cuno.svg" alt="Crates.io"></a>
+  <a href="https://github.com/itsakeyfut/cuno/releases/latest"><img src="https://img.shields.io/github/v/release/itsakeyfut/cuno" alt="GitHub Release"></a>
+  <a href="https://github.com/itsakeyfut/cuno/actions/workflows/ci.yml"><img src="https://github.com/itsakeyfut/cuno/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="#platforms-and-compilers"><img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20macOS%20arm64-0078D6.svg" alt="Platform"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License"></a>
+</p>
 
-cuno brings package management, build management, toolchain management, and developer tools for C and C++ together under a single command.
+cuno builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`, the way Cargo does for Rust. There is no CMake to write, no `.clang-format` to keep, and the same settings mean the same thing on MSVC, Clang and GCC.
 
-```
-cuno new mygame
-cd mygame
-cuno fmt
-cuno lint
-cuno test
-cuno run
-```
+**Documentation: [English](https://itsakeyfut.github.io/cuno/) · [日本語](https://itsakeyfut.github.io/cuno/ja/)**
 
-## Installation
+![cuno new, build, test and run in a terminal](assets/demo.gif)
 
-cuno runs on Windows x64, Linux x64 and macOS arm64, and builds with the compilers already on the machine: MSVC, clang or clang-cl on Windows, GCC or Clang on Linux, Apple Clang or LLVM's Clang on macOS. `cuno doctor` says what it finds and what is missing.
-
-Install with the script for your system (recommended; `cuno self update` keeps it current).
+## Install
 
 **Windows**, in PowerShell:
 
@@ -37,50 +30,48 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
 ```
 
-**With Cargo**: `cargo install --locked cuno` (updated by running it again, not by `cuno self update`).
+`cuno self update` keeps it current. With Cargo, `cargo install --locked cuno` also works, and is updated by running it again. Where each installer puts cuno is in [INSTALL.md](INSTALL.md).
 
-Where each installer puts cuno, and the `PATH` and `CUNO_HOME` settings, are in [INSTALL.md](https://github.com/itsakeyfut/cuno/blob/main/INSTALL.md).
+cuno uses the compiler already on the machine; `cuno doctor` says what it finds and what is missing.
 
-## Concept
+## A first program
 
-- **Cargo as the model**
-  - Commands, configuration, and output follow Cargo.
-  - If you have used Cargo, you already know your way around.
-  - cuno departs from Cargo only where C/C++ needs something different.
-- **One config file, zero setup**
-  - Everything lives in `Cuno.toml`.
-  - A project created with `cuno new` builds without writing a single line of config.
-  - Directory layout and coding rules are never forced on you.
-- **Every major compiler, on equal terms**
-  - GCC, Clang, and MSVC are all first-class. Windows is not an afterthought.
-  - Settings like `warnings-as-errors = true` become each compiler's own flags.
+```sh
+cuno new hello
+cd hello
+cuno run
+```
 
-See [docs/en/concept.md](docs/en/concept.md) for the full concept and design principles.
+`cuno new` writes a `Cuno.toml`, a `main` and a small function with its test beside it; `cuno test` runs that test. See [Getting started](https://itsakeyfut.github.io/cuno/guides/getting-started.html).
 
-## Why
+## What it does
 
-- Build configuration (CMakeLists.txt, `.cmake` files) is hard to read and scattered across many files.
-- Starting a C/C++ project without an IDE is harder than it should be.
-- Testing setups (ctest, GoogleTest, Catch2, ...) are fragmented.
-- Compiler flags such as `-Werror` / `/WX` are not intuitive.
-- Adding a library often means looking up hashes and wiring things up by hand.
+- **Build and run** with incremental, parallel builds and `dev` / `release` profiles. [Building and running](https://itsakeyfut.github.io/cuno/guides/build-and-run.html)
+- **One configuration file**: settings per OS, compiler and profile layer over `[build]`, and `warnings-as-errors = true` becomes `/WX` or `-Werror` for you. [Configuration](https://itsakeyfut.github.io/cuno/guides/configuration.html)
+- **Tests with nothing to install**: write them beside the code or in `tests/`, in C or C++; each runs in its own process. [Testing](https://itsakeyfut.github.io/cuno/guides/testing.html)
+- **Formatting and static analysis** with clang-format and clang-tidy, configured from `Cuno.toml`. [Formatting and static analysis](https://itsakeyfut.github.io/cuno/guides/fmt-and-lint.html)
+- **Dependencies**: `cuno add sdl3` builds SDL3 from a recipe; cuno packages come from Git, a URL or a path, pinned in `Cuno.lock`. [Dependencies and recipes](https://itsakeyfut.github.io/cuno/guides/dependencies.html)
+- **Settings for games**: no exceptions or RTTI, and the C runtime built into the executable. [Settings for game development](https://itsakeyfut.github.io/cuno/guides/game-development.html)
 
-cuno replaces CMake, Ninja, ctest, and hand-written `.clang-format` / `.clang-tidy` files with one `Cuno.toml`.
+Coming from CMake, Visual Studio, ctest, vcpkg or Conan? [Migrating from other tools](https://itsakeyfut.github.io/cuno/guides/migration.html) shows, tool by tool, what you do in cuno instead.
 
-## Documentation
+## Platforms and compilers
 
-| Language | Contents | Concept | Roadmap | Specifications | Guides |
-|---|---|---|---|---|---|
-| English | [docs/en/index.md](docs/en/index.md) | [docs/en/concept.md](docs/en/concept.md) | [docs/en/roadmap.md](docs/en/roadmap.md) | [docs/en/specs/](docs/en/specs/README.md) | [docs/en/guides/](docs/en/guides/README.md) |
-| 日本語 | [docs/ja/index.md](docs/ja/index.md) | [docs/ja/concept.md](docs/ja/concept.md) | [docs/ja/roadmap.md](docs/ja/roadmap.md) | [docs/ja/specs/](docs/ja/specs/README.md) | [docs/ja/guides/](docs/ja/guides/README.md) |
+cuno is made first for Windows, and runs on Windows x64, Linux x64 and macOS arm64.
 
-Coming from CMake, Visual Studio, ctest, clang-format, clang-tidy, vcpkg, Conan, Cargo, Premake, Meson or Bazel? The migration guide shows, tool by tool, what you did there and what you do in cuno.
+| System | Compilers |
+|---|---|
+| Windows x64 | MSVC, clang, clang-cl, GCC (MinGW-w64) |
+| Linux x64 | GCC, Clang |
+| macOS arm64 | Apple Clang, LLVM's Clang |
 
-The Japanese documents are the source of truth. The English version is a translation for public readers; if the two disagree, the Japanese version prevails.
+[Compilers and toolchains](https://itsakeyfut.github.io/cuno/guides/compilers.html) says how to install each and how cuno picks one.
 
-## Examples
+## Contributing and the specification
 
-[`examples/`](examples/) holds small C and C++ projects, one per feature cuno supports today: a single file, several files and headers, several executables, `[[bin]]`, `include-dirs`, the language edition and the release profile, per-compiler flags, C inside a C++ package, `[fmt]` and `[lint]` for a package with vendored code, settings layered by OS and profile with warnings as errors and the static C runtime, a Windows system library, a GUI-subsystem executable, and static, shared and header-only libraries used through path dependencies. Each builds, checks, runs and lints on MSVC, Clang, clang-cl and GCC in CI, and is formatted in cuno's default style.
+The specifications under [`docs/en/specs/`](docs/en/specs/README.md) decide how cuno behaves; the Japanese documents under [`docs/ja/`](docs/ja/) are their source of truth. [`examples/`](examples/) holds small projects, one per feature, built on every compiler in CI.
+
+The terminal recording above is re-recorded on Linux with [VHS](https://github.com/charmbracelet/vhs): `vhs assets/demo.tape`.
 
 ## License
 
