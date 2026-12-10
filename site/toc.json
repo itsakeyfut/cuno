@@ -4,6 +4,7 @@
       "text": "Guides",
       "items": [
         { "text": "About the guides", "link": "guides/README.md" },
+        { "text": "Getting started", "link": "guides/getting-started.md" },
         { "text": "Compilers and toolchains", "link": "guides/compilers.md" },
         { "text": "Testing", "link": "guides/testing.md" },
         { "text": "Migrating from other tools", "link": "guides/migration.md" },
@@ -40,6 +41,7 @@
       "text": "ガイド",
       "items": [
         { "text": "ガイドについて", "link": "guides/README.md" },
+        { "text": "はじめに", "link": "guides/getting-started.md" },
         { "text": "コンパイラとツールチェーン", "link": "guides/compilers.md" },
         { "text": "テスト", "link": "guides/testing.md" },
         { "text": "ほかのツールからの移行", "link": "guides/migration.md" },

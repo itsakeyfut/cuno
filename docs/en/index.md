@@ -44,6 +44,7 @@ Other ways to install are in [distribution.md](specs/distribution.md#installatio
 
 - ### Guides
     - [About the guides](guides/README.md)
+    - [Getting started](guides/getting-started.md)
     - [Compilers and toolchains](guides/compilers.md)
     - [Testing](guides/testing.md)
     - [Migrating from other tools](guides/migration.md)
