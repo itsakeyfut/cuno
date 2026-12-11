@@ -52,22 +52,26 @@ pub trait Spawner: Sync {
 /// Runs steps as real processes, with no input and both outputs captured.
 pub struct SystemSpawner;
 
+/// The response file `step` passes its arguments in: beside its output
+/// (`docs/en/specs/build.md`, "Response files").
+fn response_path(step: &Step) -> PathBuf {
+    let mut file = step.output.clone().into_os_string();
+    file.push(".rsp");
+    PathBuf::from(file)
+}
+
 /// The process `step` runs, in `cwd`: its color flags first, so a color
 /// flag of the user's own, later, wins; then its arguments, or `@` and the
-/// response file it writes them to beside its output
-/// (`docs/en/specs/build.md`, "Response files").
-fn command(step: &Step, cwd: &Path) -> io::Result<Command> {
+/// response file the step was given them in before it was spawned.
+fn command(step: &Step, cwd: &Path) -> Command {
     let mut command = Command::new(&step.program);
     command.args(&step.color);
     match step.response {
         None => {
             command.args(step.run_args());
         }
-        Some(quoting) => {
-            let mut file = step.output.clone().into_os_string();
-            file.push(".rsp");
-            let file = PathBuf::from(file);
-            std::fs::write(&file, response_file(step.run_args(), quoting))?;
+        Some(_) => {
+            let file = response_path(step);
             // Named from where the step runs when it is below it, as the
             // other paths a GCC step is given are.
             let named = file.strip_prefix(cwd).unwrap_or(&file);
@@ -76,7 +80,7 @@ fn command(step: &Step, cwd: &Path) -> io::Result<Command> {
             command.arg(at);
         }
     }
-    Ok(command)
+    command
 }
 
 /// `args` written as a response file read with `quoting`, on one line,
@@ -168,7 +172,7 @@ fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
 
 impl Spawner for SystemSpawner {
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
-        let output = command(step, cwd)?
+        let output = command(step, cwd)
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -190,7 +194,7 @@ impl Spawner for SystemSpawner {
         on_line: &mut dyn FnMut(&[u8]),
     ) -> io::Result<Output> {
         use std::io::{BufRead, Read};
-        let mut child = command(step, cwd)?
+        let mut child = command(step, cwd)
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -550,6 +554,17 @@ fn run(
         {
             return failed(format!("could not remove {}: {e}", stale.display()));
         }
+    }
+    // Written here rather than where the step is spawned, so that a file
+    // cuno cannot write is named as such, not as the program failing to run
+    // (`docs/en/specs/build.md`, "Response files").
+    if let Some(quoting) = step.response
+        && let Err(e) = std::fs::write(response_path(step), response_file(step.run_args(), quoting))
+    {
+        return failed(format!(
+            "could not write {}: {e}",
+            response_path(step).display()
+        ));
     }
     let cleaned;
     let env = match step.kind {
@@ -1368,6 +1383,50 @@ mod tests {
         );
         assert_eq!(result, Err(Failed(vec![0])));
         assert_eq!(stderr, "could not run cl: program not found\n");
+    }
+
+    /// A response file cuno cannot write fails the step naming the file,
+    /// and the program is not run (`docs/en/specs/build.md`, "Response
+    /// files").
+    ///
+    /// Mutation: write the file where the step is spawned, so its failure
+    /// reads as the program's; this test fails.
+    #[test]
+    fn a_response_file_that_cannot_be_written_is_named() {
+        struct Spawned;
+        impl Spawner for Spawned {
+            fn run(&self, _s: &Step, _e: &Env, _c: &Path) -> io::Result<Output> {
+                panic!("the program was run");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("app.exe");
+        // A directory where the file would go.
+        std::fs::create_dir(dir.path().join("app.exe.rsp")).unwrap();
+        let mut link = step("link", &[]);
+        link.kind = StepKind::Link { bin: "app".into() };
+        link.output = output;
+        link.response = Some(Quoting::Windows);
+        let mut stderr = String::new();
+        let result = execute(
+            &Graph { steps: vec![link] },
+            &Env::default(),
+            dir.path(),
+            1,
+            &Spawned,
+            None,
+            &mut |event| {
+                if let Event::Finished(_, out) = event {
+                    stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+                }
+            },
+        );
+        assert_eq!(result, Err(Failed(vec![0])));
+        let file = dir.path().join("app.exe.rsp");
+        assert!(
+            stderr.starts_with(&format!("could not write {}: ", file.display())),
+            "{stderr}"
+        );
     }
 
     /// A step whose run panics fails and reports back, so the run ends rather

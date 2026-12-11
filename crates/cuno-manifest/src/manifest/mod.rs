@@ -1800,6 +1800,20 @@ impl Check<'_> {
                 )),
             ));
         }
+        // An empty flag means nothing, and clang, reading a link's response
+        // file, drops it and leaves its `-Xlinker` without a value
+        // (manifest.md, `link-flags`).
+        if let Some(i) = raw.link_flags.iter().flatten().position(String::is_empty) {
+            let path = format!("{prefix}.link-flags.{i}");
+            return Err(self.doc.error(
+                &path,
+                format!(
+                    "`{prefix}.link-flags` in {} has an empty flag",
+                    self.doc.file.display()
+                ),
+                Some("remove it".to_owned()),
+            ));
+        }
         let not_supported = "it is not supported yet";
         // Left at its default, a key ignores nothing, so it is not warned
         // about (manifest.md, "Implemented in MVP").
@@ -2351,6 +2365,11 @@ indent-width = 2
                 "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[build]\nrtti = \"yes\"\n",
                 5,
                 "invalid type",
+            ),
+            (
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\n[build]\nlink-flags = [\"/X\",\n  \"\"]\n",
+                6,
+                "`build.link-flags` in Cuno.toml has an empty flag",
             ),
             ("[toolchain]\n", 1, "no `[package]` table"),
             (
