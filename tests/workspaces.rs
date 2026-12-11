@@ -413,3 +413,98 @@ fn members_run_and_test_in_their_own_root() {
     assert_eq!(clean.code, Some(0), "{}", clean.stderr);
     assert!(!p.path().join("target").exists());
 }
+
+/// One compile_commands.json, at the root, describes every member
+/// whatever is built, its commands written from the root where the build
+/// runs them; no member has a file of its own
+/// (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: describe only the members built, write the file in the
+/// member, or lay the commands out from the member; this test fails.
+#[test]
+fn compile_commands_at_the_root_describes_every_member() {
+    let Some(name) = compiler() else { return };
+    let p = three();
+    let run = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let file = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&file).unwrap();
+    for source in ["engine.cpp", "main.cpp"] {
+        assert!(
+            entries
+                .iter()
+                .any(|e| e["file"].as_str().unwrap().ends_with(source)),
+            "{source}: {file}"
+        );
+    }
+    // `editor` too, though only `game` was built.
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["file"].as_str().unwrap().contains("editor")),
+        "{file}"
+    );
+    let root = p.path().display().to_string();
+    for entry in &entries {
+        assert_eq!(entry["directory"].as_str().unwrap(), root, "{file}");
+        // Absolute for some compilers, relative to the root for others:
+        // either way in the root's `target/`.
+        let output = p.path().join(entry["output"].as_str().unwrap());
+        assert!(output.starts_with(p.path().join("target")), "{file}");
+    }
+    for member in ["engine", "game", "editor"] {
+        assert!(!p.path().join(member).join("compile_commands.json").exists());
+    }
+}
+
+/// `cuno fmt` at the root formats every member's files, each with its own
+/// settings, and `-p` only the members it names
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+///
+/// Mutation: format only the first member, or ignore `-p`; this test fails.
+#[test]
+fn fmt_acts_on_the_chosen_members() {
+    if support::compilers::require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let p = three()
+        .file(
+            "engine/src/engine.cpp",
+            "int engine_value(){return   42;}\n",
+        )
+        .file("game/src/main.cpp", "int main(){return   0;}\n")
+        .file("editor/src/main.cpp", "int main(){return   0;}\n");
+    let all = cuno_in(&p, ".", &["fmt", "--check"]);
+    assert_eq!(all.code, Some(1), "{}", all.stderr);
+    for file in ["engine", "game", "editor"] {
+        assert!(
+            all.stderr.contains(&format!("`{file}")),
+            "{file}: {}",
+            all.stderr
+        );
+    }
+    let one = cuno_in(&p, ".", &["fmt", "--check", "-p", "game"]);
+    assert_eq!(one.code, Some(1), "{}", one.stderr);
+    assert!(one.stderr.contains("`game"), "{}", one.stderr);
+    assert!(!one.stderr.contains("`engine"), "{}", one.stderr);
+}
+
+/// `cuno lint` at the root analyses every member's sources against the
+/// root's compile_commands.json, counted on one line
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+///
+/// Mutation: analyse only the first member; this test fails.
+#[test]
+fn lint_analyses_every_member() {
+    let Some(name) = compiler() else { return };
+    if support::compilers::require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let p = three();
+    let run = cuno_in(&p, ".", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stderr.matches("Linted").count(), 1, "{}", run.stderr);
+    assert!(run.stderr.contains("Linted 4 files"), "{}", run.stderr);
+}

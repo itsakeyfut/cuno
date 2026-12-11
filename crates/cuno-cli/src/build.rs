@@ -156,6 +156,91 @@ fn runnable<'s>(
     }
 }
 
+/// [`chosen`], refusing a workspace with no members: at its root there is
+/// nothing to act on (`docs/en/specs/manifest.md`, "Root and members").
+pub(crate) fn chosen_members<'s>(
+    settings: &'s Settings,
+    packages: &[String],
+) -> Result<Vec<&'s ResolvedPackage>, Box<dyn CunoError>> {
+    let chosen = chosen(settings, packages)?;
+    if chosen.is_empty() {
+        let root = settings.workspace.as_ref().map(|w| w.root.clone());
+        return Err(Box::new(CommandError::NoMembers {
+            root: root.expect("only a workspace's root has no package to build"),
+        }));
+    }
+    Ok(chosen)
+}
+
+/// The toolchain made ready for each of `chosen`, each with its own
+/// `[toolchain]`, as it would be from inside it, and refused when another
+/// compiler would be selected for one of them: members built together share
+/// one compiler (`docs/en/specs/manifest.md`, "What is shared"). Returns
+/// the first's.
+// Each argument answers its own question; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ready_members(
+    chosen: &[&ResolvedPackage],
+    settings: &Settings,
+    ready_for: toolchain::ReadyFor,
+    profile: Profile,
+    env: &Env,
+    host: HostOs,
+    target: Target,
+    temp: &Path,
+    runner: &SystemRunner,
+    shell: &mut Shell,
+) -> Result<toolchain::Ready, Box<dyn CunoError>> {
+    let mut readied: Vec<(String, toolchain::Ready)> = Vec::new();
+    for package in chosen {
+        // At the root no package is the project, so each member's own
+        // compiler is put where the project's would be.
+        let mut own = settings.clone();
+        own.compiler.project = Some(cuno_toolchain::select::ProjectChoices {
+            config: (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
+            manifest: package.manifest.compiler.clone(),
+        });
+        own.constraints = package.manifest.constraints.clone();
+        let ready = toolchain::ready(
+            ready_for,
+            &own,
+            package,
+            profile,
+            env,
+            host,
+            target,
+            temp,
+            runner,
+            &SystemRegistry,
+            shell,
+        )?;
+        readied.push((package.manifest.package.name.clone(), ready));
+    }
+    let (first_name, first) = &readied[0];
+    let (selected, other) = (
+        &first.selected,
+        readied.iter().find(|(_, r)| {
+            r.selected.kind != first.selected.kind
+                || r.selected.executable != first.selected.executable
+        }),
+    );
+    if let Some((name, other)) = other {
+        return Err(Box::new(CommandError::DifferentCompilers {
+            members: [
+                (
+                    first_name.clone(),
+                    format!("{} {}", selected.kind.name(), selected.version),
+                ),
+                (
+                    name.clone(),
+                    format!("{} {}", other.selected.kind.name(), other.selected.version),
+                ),
+            ],
+        }));
+    }
+    Ok(readied.swap_remove(0).1)
+}
+
 /// What a build command does once the project is built.
 #[derive(Debug)]
 pub enum Goal {
@@ -223,13 +308,7 @@ pub fn build(
     // The packages built: in a workspace those `-p` names, or where the
     // command ran decides (`docs/en/specs/manifest.md`, "Locating the
     // workspace and choosing targets").
-    let mut chosen = chosen(&settings, &args.packages)?;
-    if chosen.is_empty() {
-        let root = settings.workspace.as_ref().map(|w| w.root.clone());
-        return Err(Box::new(CommandError::NoMembers {
-            root: root.expect("only a workspace's root has no package to build"),
-        }));
-    }
+    let mut chosen = chosen_members(&settings, &args.packages)?;
     // `goal` is the command's; the pipeline gets its own, and the command's
     // is still read after the build, for what `cuno run` and `cuno test` do
     // with what was built.
@@ -259,55 +338,21 @@ pub fn build(
     // library, checked for every member built before anything is built
     // (toolchain.md); members built together share one compiler.
     let runner = SystemRunner::new();
-    let mut readied = Vec::new();
-    for package in &chosen {
-        // Each member's own `[toolchain]` chooses its compiler, as it would
-        // built from inside it: at the root no package is the project.
-        let mut own = settings.clone();
-        own.compiler.project = Some(cuno_toolchain::select::ProjectChoices {
-            config: settings
-                .compiler
-                .project
-                .as_ref()
-                .and_then(|p| p.config.clone()),
-            manifest: package.manifest.compiler.clone(),
-        });
-        own.constraints = package.manifest.constraints.clone();
-        let toolchain::Ready {
-            selected, prepared, ..
-        } = toolchain::ready(
-            pipeline_goal.ready_for(),
-            &own,
-            package,
-            profile,
-            env,
-            host,
-            build_target,
-            temp,
-            &runner,
-            &SystemRegistry,
-            shell,
-        )?;
-        readied.push((package.manifest.package.name.clone(), selected, prepared));
-    }
-    let (first_name, selected, prepared) = &readied[0];
-    if let Some((name, other, _)) = readied
-        .iter()
-        .find(|(_, s, _)| s.kind != selected.kind || s.executable != selected.executable)
-    {
-        return Err(Box::new(CommandError::DifferentCompilers {
-            members: [
-                (
-                    first_name.clone(),
-                    format!("{} {}", selected.kind.name(), selected.version),
-                ),
-                (
-                    name.clone(),
-                    format!("{} {}", other.kind.name(), other.version),
-                ),
-            ],
-        }));
-    }
+    let toolchain::Ready {
+        selected, prepared, ..
+    } = ready_members(
+        &chosen,
+        &settings,
+        pipeline_goal.ready_for(),
+        profile,
+        env,
+        host,
+        build_target,
+        temp,
+        &runner,
+        shell,
+    )?;
+    let (selected, prepared) = (&selected, &prepared);
     let jobs = settings.jobs.get() as usize;
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     // A workspace's steps run in its root; its members' rules need no
@@ -348,7 +393,13 @@ pub fn build(
             shell.warning(warning);
         }
     }
-    let built = pipeline::build_members(&requests, shell).map_err(boxed)?;
+    // compile_commands.json describes every member of a workspace,
+    // whatever is built (`docs/en/specs/manifest.md`, "What is shared").
+    let described: Vec<&ResolvedPackage> = match &settings.workspace {
+        Some(_) => settings.members.iter().collect(),
+        None => chosen.clone(),
+    };
+    let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
     if let Goal::Test { filter, nocapture } = &goal {
         // Each member's tests, in its own root, in the members' order; 0
         // only when every member's succeeded.

@@ -9,26 +9,30 @@ use cuno_build::pipeline::{self, Toolchain};
 use cuno_build::{bundled, sources, toolchain};
 use cuno_core::paths::Place;
 use cuno_core::{CunoError, Env, ExitClass, Shell};
-use cuno_manifest::{ConfigError, Profile, Settings};
+use cuno_manifest::{ConfigError, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::llvm::Tool;
-use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::select;
 use cuno_toolchain::{HostOs, SystemRunner, Target};
 use cuno_tools::targets::{self, Targets, relative};
 use cuno_tools::tidy::{self, ClangTidy};
 
-use crate::build::{boxed, in_project};
+use crate::build::{boxed, chosen_members, in_project_or_workspace, ready_members};
 
 /// How long clang-tidy may analyse one source (`commands.md`, "`cuno
 /// lint`"): work, not a probe, so not the 30 seconds detection allows.
 const SOURCE_LIMIT: Duration = Duration::from_secs(600);
 
-/// Analyses the package's code around `cwd`, or with `fix` fixes what
+/// Analyses the code of the packages around `cwd`, a workspace's members
+/// as `packages` (`-p`) or where it ran chooses, or with `fix` fixes what
 /// clang-tidy can in the sources themselves; returns the exit code: 1 for
-/// an error finding or a source that could not be analysed, else 0.
+/// an error finding or a source that could not be analysed, else 0. One
+/// line counts what every member's analysis found
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
 #[allow(clippy::too_many_arguments)]
 pub fn lint(
     fix: bool,
+    packages: &[String],
     resolved: Result<Settings, ConfigError>,
     env: &Env,
     cwd: &Path,
@@ -37,14 +41,12 @@ pub fn lint(
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(resolved, cwd)?;
-    let package = settings
-        .project
-        .as_ref()
-        .expect("in_project found the project the settings were read from");
-    let (root, manifest) = (package.root(), &package.manifest);
-
-    if !tidy::any_check(&tidy::clang_tidy_config(&manifest.lint)) {
+    let settings = in_project_or_workspace(resolved, cwd)?;
+    let chosen = chosen_members(&settings, packages)?;
+    let checked: Vec<&ResolvedPackage> = (chosen.iter().copied())
+        .filter(|p| tidy::any_check(&tidy::clang_tidy_config(&p.manifest.lint)))
+        .collect();
+    if checked.is_empty() {
         shell.warning(
             "no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed",
         );
@@ -58,28 +60,41 @@ pub fn lint(
         selected,
         prepared,
         llvm,
-    } = toolchain::ready(
-        toolchain::ReadyFor::Lint,
+    } = ready_members(
+        &checked,
         &settings,
-        package,
+        toolchain::ReadyFor::Lint,
         Profile::Dev,
         env,
         host,
         target,
         temp,
         &runner,
-        &SystemRegistry,
         shell,
     )?;
-    for warning in cuno_tools::write_editor_files(root, manifest) {
-        shell.warning(warning);
+    for package in &checked {
+        for warning in cuno_tools::write_editor_files(package.root(), &package.manifest) {
+            shell.warning(warning);
+        }
     }
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     let compiler = Toolchain::new(&selected, &prepared);
+    // A workspace's members, by directory, and where its file goes: its
+    // root, describing every member (`docs/en/specs/manifest.md`, "What is
+    // shared").
+    let members: Vec<PathBuf> = (settings.members.iter())
+        .map(|m| m.root().to_owned())
+        .collect();
+    let (dir, described_packages): (PathBuf, Vec<&ResolvedPackage>) = match &settings.workspace {
+        Some(workspace) => (workspace.root.clone(), settings.members.iter().collect()),
+        None => (checked[0].root().to_owned(), checked.clone()),
+    };
     // Written before the rules run, so a rule that fails leaves editors the
     // file all the same (`docs/en/specs/build.md`, "Output").
     let described = pipeline::write_compile_commands(
-        package,
+        &described_packages,
+        &dir,
+        &members,
         &settings.target_dir,
         host,
         target,
@@ -88,37 +103,119 @@ pub fn lint(
     )
     .map_err(boxed)?
     .map_err(|e| boxed(CompdbError(e.to_string())))?;
-    // What the package's rules make, before anything is analysed: a source
+    // What the packages' rules make, before anything is analysed: a source
     // may include it (`docs/en/specs/build.md`, "Custom rules").
-    pipeline::run_rules(
-        package,
-        &settings.target_dir,
-        host,
-        target,
-        &compiler,
-        settings.jobs.get() as usize,
-        &cuno_build::exec::SystemSpawner,
-        &settings.dependency_sources,
-        shell,
-    )
-    .map_err(boxed)?;
+    for package in &checked {
+        pipeline::run_rules(
+            package,
+            &settings.target_dir,
+            host,
+            target,
+            &compiler,
+            settings.jobs.get() as usize,
+            &cuno_build::exec::SystemSpawner,
+            &settings.dependency_sources,
+            &members,
+            shell,
+        )
+        .map_err(boxed)?;
+    }
 
     // clang-tidy, and its pairing with the standard library, before any
     // source is analysed (toolchain.md, "Minimum compiler versions").
     let clang_tidy = select::select_tool(Tool::ClangTidy, &llvm, host).map_err(boxed)?;
-    if let Some(tidy_compile) =
-        toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, target, &bundled)
-    {
+    if let Some(tidy_compile) = toolchain::tidy_compile(
+        &selected,
+        &prepared,
+        Some(checked[0]),
+        cwd,
+        target,
+        &bundled,
+    ) {
         toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, host, "lint", &runner)?;
     }
-    if let Ok(known) = tidy::known_checks(&clang_tidy.path, &prepared.env, &runner) {
-        for (list, name) in tidy::unknown_names(&manifest.lint, &known) {
+    let known = tidy::known_checks(&clang_tidy.path, &prepared.env, &runner).ok();
+    let mut total = Totals::default();
+    for package in &checked {
+        let found = analyse(
+            package,
+            &described,
+            &Analysis {
+                fix,
+                settings: &settings,
+                clang_tidy: &clang_tidy.path,
+                env: &prepared.env,
+                known: known.as_deref(),
+                host,
+                temp,
+            },
+            shell,
+        )?;
+        total.files += found.files;
+        total.warnings += found.warnings;
+        total.errors += found.errors;
+        total.failed |= found.failed;
+    }
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    shell.status(
+        "Linted",
+        format!(
+            "{}: {}, {}",
+            plural(total.files, "file", "files"),
+            plural(total.warnings, "warning", "warnings"),
+            plural(total.errors, "error", "errors"),
+        ),
+    );
+    Ok(i32::from(total.errors > 0 || total.failed))
+}
+
+/// What one package's analysis found, counted for the summary.
+#[derive(Default)]
+struct Totals {
+    files: usize,
+    warnings: usize,
+    errors: usize,
+    /// A source could not be analysed.
+    failed: bool,
+}
+
+/// What every package's analysis shares.
+struct Analysis<'a> {
+    fix: bool,
+    settings: &'a Settings,
+    clang_tidy: &'a Path,
+    env: &'a Env,
+    /// The checks this clang-tidy has, when it could say.
+    known: Option<&'a [String]>,
+    host: HostOs,
+    temp: &'a Path,
+}
+
+/// Analyses `package`'s sources among those compile_commands.json
+/// describes, with its `[lint]`, printing what clang-tidy found; returns
+/// what it counted.
+fn analyse(
+    package: &ResolvedPackage,
+    described: &[PathBuf],
+    run: &Analysis<'_>,
+    shell: &mut Shell,
+) -> Result<Totals, Box<dyn CunoError>> {
+    let Analysis {
+        fix,
+        settings,
+        host,
+        temp,
+        ..
+    } = *run;
+    let (root, manifest) = (package.root(), &package.manifest);
+    if let Some(known) = run.known {
+        for (list, name) in tidy::unknown_names(&manifest.lint, known) {
             shell.warning(format!(
                 "`{name}` in `{list}` names no check this clang-tidy has"
             ));
         }
     }
-
     // What is analysed: the sources compile_commands.json has commands for,
     // in the package's places and not excluded; findings are kept only in
     // those places' files.
@@ -143,7 +240,7 @@ pub fn lint(
         .collect();
     // In path order, as fmt goes (commands.md, "`cuno lint`"), whatever
     // order the build plans its compiles in.
-    let mut described = described;
+    let mut described = described.to_vec();
     described.sort_by_cached_key(|path| case.fold(path.as_os_str()));
     let mut analysed: Vec<PathBuf> = Vec::new();
     for path in described {
@@ -169,10 +266,10 @@ pub fn lint(
     let linted = linted.map(|()| {
         let jobs = settings.jobs.get() as usize;
         let tool = ClangTidy {
-            program: &clang_tidy.path,
+            program: run.clang_tidy,
             config: &config,
             root,
-            env: &prepared.env,
+            env: run.env,
             jobs,
             fix,
             scratch: scratch.path(),
@@ -209,18 +306,12 @@ pub fn lint(
             why,
         );
     }
-    let plural =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    shell.status(
-        "Linted",
-        format!(
-            "{}: {}, {}",
-            plural(analysed.len(), "file", "files"),
-            plural(linted.warnings, "warning", "warnings"),
-            plural(linted.errors, "error", "errors"),
-        ),
-    );
-    Ok(i32::from(linted.errors > 0 || !linted.failed.is_empty()))
+    Ok(Totals {
+        files: analysed.len(),
+        warnings: linted.warnings,
+        errors: linted.errors,
+        failed: !linted.failed.is_empty(),
+    })
 }
 
 /// The scratch copy of the configuration could not be written: an

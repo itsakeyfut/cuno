@@ -195,6 +195,9 @@ enum Command {
         /// Do not format; fail if any file is not formatted (for CI)
         #[arg(long)]
         check: bool,
+        /// The workspace members to format (repeatable)
+        #[arg(short, long = "package", value_name = "NAME")]
+        package: Vec<String>,
     },
     /// Analyse the package's code with clang-tidy
     // The build commands' --target, --target-dir and -j are declared again
@@ -217,6 +220,9 @@ enum Command {
         /// How many sources to analyse at once (default: the number of cores)
         #[arg(short, long, value_name = "N")]
         jobs: Option<NonZeroU32>,
+        /// The workspace members to analyse (repeatable)
+        #[arg(short, long = "package", value_name = "NAME")]
+        package: Vec<String>,
         #[command(flatten)]
         fetch: FetchOpts,
     },
@@ -1002,7 +1008,7 @@ fn dispatch(
             new::init(args, &cwd, given.host, env, shell)?;
             return Ok(0);
         }
-        Some(Command::Fmt { check }) => {
+        Some(Command::Fmt { check, package }) => {
             let cwd = given.cwd()?;
             let resolved = resolve_settings(
                 Inputs {
@@ -1014,7 +1020,9 @@ fn dispatch(
                 },
                 shell,
             );
-            return fmt::fmt(check, resolved, env, &cwd, given.host, given.temp, shell);
+            return fmt::fmt(
+                check, &package, resolved, env, &cwd, given.host, given.temp, shell,
+            );
         }
         // --target-dir and -j reach lint through the settings, layered as the
         // build commands' are; --target is refused as theirs is, after the
@@ -1026,6 +1034,7 @@ fn dispatch(
             target,
             target_dir,
             jobs,
+            package,
             fetch,
         }) => {
             let cwd = given.cwd()?;
@@ -1060,6 +1069,7 @@ fn dispatch(
             });
             return lint::lint(
                 fix,
+                &package,
                 resolved,
                 env,
                 &cwd,
