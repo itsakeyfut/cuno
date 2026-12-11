@@ -1,0 +1,15 @@
+[workspace]
+members = ["engine", "game", "editor"]
+
+# Values a member takes when it writes `<key>.workspace = true`.
+[workspace.package]
+version = "0.1.0"
+cxx-std = "c++20"
+
+# Dependencies a member uses as `<name> = { workspace = true }`.
+[workspace.dependencies]
+engine = { path = "engine" }
+
+# Layered under every member's own [build].
+[workspace.build]
+warnings-as-errors = true
