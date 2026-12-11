@@ -243,6 +243,18 @@ pub enum Goal<'a> {
     Test,
 }
 
+impl Goal<'_> {
+    /// What the toolchain is made ready for: a check builds no dependency
+    /// but the recipes, and every other goal builds them all
+    /// ([`ReadyFor::compiled_dependencies`]).
+    pub fn ready_for(self) -> ReadyFor {
+        match self {
+            Goal::Check { .. } => ReadyFor::Check,
+            Goal::Build | Goal::Run { .. } | Goal::Test => ReadyFor::Build,
+        }
+    }
+}
+
 /// One build.
 pub struct Request<'a> {
     /// The package, whose root is where every step runs.
@@ -693,11 +705,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // A check compiles no dependency, as their headers are all it reads,
     // except a recipe's: its headers are what its install writes, so a
     // check builds it as a build would (`dependencies.md`, "Building").
-    let ready_for = match goal {
-        Goal::Check { .. } => ReadyFor::Check,
-        Goal::Build | Goal::Run { .. } | Goal::Test => ReadyFor::Build,
-    };
-    for dependency in ready_for.compiled_dependencies(request.package) {
+    for dependency in goal.ready_for().compiled_dependencies(request.package) {
         plan_dependency(
             request,
             dependency,

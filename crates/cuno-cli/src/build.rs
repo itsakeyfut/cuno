@@ -119,27 +119,6 @@ pub fn build(
 
     // The compiler, its environment, and its pairing with the standard
     // library, checked before anything is built (toolchain.md).
-    let runner = SystemRunner::new();
-    let toolchain::Ready {
-        selected, prepared, ..
-    } = toolchain::ready(
-        // A check builds no dependency, so their settings are not probed.
-        match goal {
-            Goal::Check { .. } => toolchain::ReadyFor::Check,
-            Goal::Build | Goal::Run { .. } | Goal::Test { .. } => toolchain::ReadyFor::Build,
-        },
-        &settings,
-        package,
-        profile,
-        env,
-        host,
-        build_target,
-        temp,
-        &runner,
-        &SystemRegistry,
-        shell,
-    )?;
-    let jobs = settings.jobs.get() as usize;
     // `goal` is the command's; the pipeline gets its own, and the command's
     // is still read after the build, for what `cuno run` and `cuno test` do
     // with what was built.
@@ -160,6 +139,23 @@ pub fn build(
         ),
         Goal::Test { .. } => (pipeline::Goal::Test, None),
     };
+    let runner = SystemRunner::new();
+    let toolchain::Ready {
+        selected, prepared, ..
+    } = toolchain::ready(
+        pipeline_goal.ready_for(),
+        &settings,
+        package,
+        profile,
+        env,
+        host,
+        build_target,
+        temp,
+        &runner,
+        &SystemRegistry,
+        shell,
+    )?;
+    let jobs = settings.jobs.get() as usize;
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     let request = Request {
         package,

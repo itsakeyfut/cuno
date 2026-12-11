@@ -1741,55 +1741,104 @@ mod tests {
         );
     }
 
-    /// A check builds the recipes a package uses, so it asks the standard
-    /// library about a C++ one as a build does, and about no other
-    /// dependency (`toolchain.md`, "Minimum compiler versions").
+    /// A check and lint build the recipes a package uses, so they ask the
+    /// standard library about the compiled ones as a build does, in build
+    /// order, and about no other dependency and no headers-only recipe
+    /// (`toolchain.md`, "Minimum compiler versions").
     ///
-    /// Mutation: let a check ask about no dependency, or about every one;
-    /// this test fails.
+    /// Mutation: let a check or lint ask about no dependency, about every
+    /// one, about a headers-only recipe, or in another order; this test
+    /// fails.
     #[test]
     fn a_check_asks_about_the_recipes_it_builds() {
         let (selected, prepared) = (selected(), prepared());
+        let package = |name: &str, lib: &str| {
+            ResolvedPackage::new(
+                format!("C:/{name}"),
+                manifest(&format!(
+                    "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n[lib]\n{lib}"
+                )),
+            )
+        };
+        let recipe = |mut package: ResolvedPackage| {
+            package.kind =
+                cuno_manifest::PackageKind::Recipe(Box::new(cuno_manifest::RecipeBuild {
+                    source: package.root().join("source"),
+                    editable: false,
+                    dir: package.root().join("copy"),
+                    builds: PathBuf::from("C:/home/builds"),
+                    options: Default::default(),
+                    links: vec!["x".to_owned()],
+                    features: Vec::new(),
+                    cmake: PathBuf::from("cmake"),
+                    ninja: PathBuf::from("ninja"),
+                }));
+            package
+        };
         let mut app = ResolvedPackage::new(
             "C:/app",
             manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
         );
-        let lib = ResolvedPackage::new(
-            "C:/lib",
-            manifest("[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n"),
+        // `boxed` is built after `sdl`, which it uses; `glm` is headers only.
+        let mut boxed = recipe(package("boxed", ""));
+        boxed
+            .dependencies
+            .push(std::sync::Arc::new(recipe(package("sdl", ""))));
+        app.dependencies
+            .push(std::sync::Arc::new(package("lib", "")));
+        app.dependencies.push(std::sync::Arc::new(boxed));
+        app.dependencies.push(std::sync::Arc::new(recipe(package(
+            "glm",
+            "kind = \"header-only\"\n",
+        ))));
+        let asked = |ready_for| -> Vec<Option<String>> {
+            probe_compiles(
+                &selected,
+                &prepared,
+                Some(&app),
+                ready_for,
+                Profile::Dev,
+                Path::new("C:/here"),
+                Target::native(HostOs::Windows).unwrap(),
+                Path::new("C:/home/include"),
+            )
+            .into_iter()
+            .map(|c| c.dependency.map(|(name, _)| name))
+            .collect()
+        };
+        let some = |name: &str| Some(name.to_owned());
+        for ready_for in [ReadyFor::Check, ReadyFor::Lint] {
+            assert_eq!(asked(ready_for), [None, some("sdl"), some("boxed")]);
+        }
+        assert_eq!(
+            asked(ReadyFor::Build),
+            [None, some("lib"), some("sdl"), some("boxed")]
         );
-        let mut sdl = ResolvedPackage::new(
-            "C:/sdl",
-            manifest("[package]\nname = \"sdl\"\nversion = \"3.4.0\"\n[lib]\n"),
-        );
-        sdl.kind = cuno_manifest::PackageKind::Recipe(Box::new(cuno_manifest::RecipeBuild {
-            source: PathBuf::from("C:/sdl/source"),
-            editable: false,
-            dir: PathBuf::from("C:/app/target/recipes/sdl"),
-            builds: PathBuf::from("C:/home/builds"),
-            options: Default::default(),
-            links: vec!["SDL3".to_owned()],
-            features: Vec::new(),
-            cmake: PathBuf::from("cmake"),
-            ninja: PathBuf::from("ninja"),
-        }));
-        app.dependencies.push(std::sync::Arc::new(lib));
-        app.dependencies.push(std::sync::Arc::new(sdl));
-        let asked = probe_compiles(
-            &selected,
-            &prepared,
-            Some(&app),
-            ReadyFor::Check,
-            Profile::Dev,
-            Path::new("C:/here"),
-            Target::native(HostOs::Windows).unwrap(),
-            Path::new("C:/home/include"),
-        );
-        let named: Vec<Option<&str>> = asked
-            .iter()
-            .map(|c| c.dependency.as_ref().map(|(name, _)| name.as_str()))
-            .collect();
-        assert_eq!(named, [None, Some("sdl")]);
+    }
+
+    /// A check is made ready for a check; every goal that links, for a
+    /// build. Every goal is asked, so a new one is too.
+    ///
+    /// Mutation: make a `cuno run` or `cuno test` ready for a check, or a
+    /// check for a build; this test fails.
+    #[test]
+    fn each_goal_is_ready_for_its_command() {
+        use crate::pipeline::Goal;
+        let goals = [
+            (Goal::Build, ReadyFor::Build),
+            (
+                Goal::Check {
+                    programs: true,
+                    tests: false,
+                },
+                ReadyFor::Check,
+            ),
+            (Goal::Run { bin: None }, ReadyFor::Build),
+            (Goal::Test, ReadyFor::Build),
+        ];
+        for (goal, ready_for) in goals {
+            assert_eq!(goal.ready_for(), ready_for, "{goal:?}");
+        }
     }
 
     /// A build and doctor compile every dependency; a check and lint only
