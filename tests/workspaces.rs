@@ -945,3 +945,44 @@ fn a_taken_dependency_s_problem_names_the_workspace_s_entry() {
     );
     assert!(run.stderr.contains("Cuno.toml:5:1"), "{}", run.stderr);
 }
+
+/// The `Finished` bracket says how the members built together were built
+/// when they agree, and is left out when they differ
+/// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+///
+/// Mutation: show the first member's bracket; this test fails.
+#[test]
+fn the_finished_line_follows_the_members_built() {
+    let Some(name) = compiler() else { return };
+    // `editor` shares nothing, so its own profile builds nothing another
+    // member uses.
+    let p = three()
+        .file(
+            "editor/Cuno.toml",
+            "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[profile.dev]\nopt-level = 2\n",
+        )
+        .file("editor/src/main.cpp", "int main() { return 0; }\n");
+    let all = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(all.code, Some(0), "{}", all.stderr);
+    assert!(
+        all.stderr.contains("Finished `dev` profile in "),
+        "{}",
+        all.stderr
+    );
+    let editor = cuno_in(&p, ".", &["build", "-p", "editor", "--compiler", name]);
+    assert_eq!(editor.code, Some(0), "{}", editor.stderr);
+    assert!(
+        editor
+            .stderr
+            .contains("Finished `dev` profile [optimized + debuginfo] in "),
+        "{}",
+        editor.stderr
+    );
+    let game = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert!(
+        game.stderr
+            .contains("Finished `dev` profile [unoptimized + debuginfo] in "),
+        "{}",
+        game.stderr
+    );
+}

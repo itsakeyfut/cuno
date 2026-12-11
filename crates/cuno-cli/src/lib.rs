@@ -735,6 +735,7 @@ pub(crate) fn with_dependencies(
     mut settings: Settings,
     fetching: Fetching,
     tools: Tools,
+    packages: &[String],
     env: &cuno_core::Env,
     host: cuno_toolchain::HostOs,
     target: Target,
@@ -761,8 +762,19 @@ pub(crate) fn with_dependencies(
                     options,
                     shell,
                 )?;
+                // Fetched for the members the command acts on, not for one
+                // it does not build (`docs/en/specs/manifest.md`, "What is
+                // shared"); a `-p` naming no member is refused once the
+                // settings are, so it fetches nothing.
                 if tools == Tools::Fetch {
-                    for member in &all.members {
+                    let acted = build::acted_on(
+                        &workspace,
+                        &all.members,
+                        settings.project.as_ref(),
+                        packages,
+                    )
+                    .unwrap_or_default();
+                    for member in acted {
                         cuno_deps::fetch_tools(member, options, shell)?;
                     }
                 }
@@ -778,7 +790,14 @@ pub(crate) fn with_dependencies(
         if tools == Tools::Fetch {
             // A library two members use is warned about once.
             let mut said = std::collections::BTreeSet::new();
-            for member in &all.members {
+            let acted = build::acted_on(
+                &workspace,
+                &all.members,
+                settings.project.as_ref(),
+                packages,
+            )
+            .unwrap_or_default();
+            for member in acted {
                 for warning in cuno_deps::license_warnings(member) {
                     if said.insert(warning.message()) {
                         shell.warning(warning.message());
@@ -1060,6 +1079,7 @@ fn dispatch(
                     s,
                     fetch.into(),
                     Tools::Fetch,
+                    &package,
                     env,
                     given.host,
                     build_target,
@@ -1108,6 +1128,7 @@ fn dispatch(
                     s,
                     doctor_fetching,
                     Tools::Leave,
+                    &[],
                     env,
                     given.host,
                     build_target,
