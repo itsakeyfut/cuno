@@ -137,15 +137,16 @@ pub(crate) fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError>
 /// the order of their directories' names, the same in every cuno, so two
 /// cunos each holding one never wait for each other.
 pub(crate) fn hold_recipe_homes(
-    package: &ResolvedPackage,
+    packages: &[&ResolvedPackage],
     tool: &Toolchain<'_>,
     profile: Profile,
     target: Target,
     shell: &mut Shell,
 ) -> Result<Vec<std::fs::File>, BuildError> {
-    let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = package
-        .dependencies_in_build_order()
-        .into_iter()
+    // Every package's at once, each held once: a recipe two members of a
+    // workspace use is one home, which a second hold would wait on forever.
+    let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = (packages.iter())
+        .flat_map(|package| package.dependencies_in_build_order())
         .filter_map(|dependency| {
             let recipe = dependency.recipe()?;
             let (dir, key) = recipe_home(tool, profile, target, dependency, recipe);
@@ -616,15 +617,15 @@ mod tests {
 
     use cuno_core::{Env, NameCase};
     use cuno_manifest::Manifest;
-    #[cfg(unix)]
     use cuno_manifest::PackageKind;
     use cuno_toolchain::Version;
     use cuno_toolchain::compiler::CompilerKind;
     use cuno_toolchain::select::Selected;
 
     use crate::pipeline::tests::{Screen, clang};
+    use crate::pipeline::tests::{package, package_with};
     #[cfg(unix)]
-    use crate::pipeline::tests::{package, package_with, read_only, with_shared_recipe};
+    use crate::pipeline::tests::{read_only, with_shared_recipe};
 
     /// A recipe's build directory is measured in UTF-16 units and only on
     /// Windows: 150 units pass and 151 do not, whatever bytes they take in
@@ -896,6 +897,64 @@ mod tests {
     /// whole key is what its `.id` checks (`dependencies.md`, "Building").
     ///
     /// Mutation: leave any of these out of the key; this test fails.
+    /// A recipe two members of a workspace use is held once for a build of
+    /// both: held twice, the second hold would wait on the first forever
+    /// (`docs/en/specs/dependencies.md`, "Building").
+    ///
+    /// Mutation: hold every package's recipes without dropping repeats;
+    /// this test fails, the hold cut short by its timeout.
+    #[test]
+    fn a_recipe_two_members_share_is_held_once() {
+        let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("cmake"),
+            ninja: PathBuf::from("ninja"),
+        }));
+        let mini = std::sync::Arc::new(mini);
+        let member = || {
+            let (root, manifest) = package();
+            let mut member = ResolvedPackage::new(root.path(), manifest);
+            member.dependencies.push(mini.clone());
+            (root, member)
+        };
+        let ((a, game), (b, editor)) = (member(), member());
+        let (done, waited) = std::sync::mpsc::channel();
+        // On a thread of its own, left behind if it never ends, so a hang
+        // fails this test instead of stopping the run.
+        std::thread::spawn(move || {
+            let _dirs = (a, b, recipes);
+            let env = Env::from_pairs([], NameCase::Insensitive);
+            let tool = Toolchain {
+                selected: clang(Version::find_in("22.1.8").unwrap()),
+                env: &env,
+                include: Vec::new(),
+                identity: vec![OsString::from("22.1.8")],
+            };
+            let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
+            let held = hold_recipe_homes(
+                &[&game, &editor],
+                &tool,
+                Profile::Dev,
+                Target::native(HostOs::current()).unwrap(),
+                &mut shell,
+            )
+            .unwrap();
+            done.send(held.len()).unwrap();
+        });
+        let held = waited
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("holding the shared recipe did not finish");
+        assert_eq!(held, 1);
+    }
+
     #[test]
     fn a_recipe_s_key_holds_every_input_of_its_build() {
         let dir = tempfile::tempdir().unwrap();

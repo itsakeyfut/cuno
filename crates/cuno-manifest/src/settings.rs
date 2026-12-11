@@ -238,6 +238,9 @@ pub struct Settings {
     /// The workspace the project belongs to, or whose root the command ran
     /// in (`manifest.md`, "Workspaces (`[workspace]`)").
     pub workspace: Option<Workspace>,
+    /// Every member of the workspace, resolved with its dependencies: empty
+    /// until the dependencies are resolved, and outside a workspace.
+    pub members: Vec<ResolvedPackage>,
     /// The cuno home.
     pub home: PathBuf,
     /// The compiler named by each layer, for the selector to rank.
@@ -586,6 +589,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         index: user.index.clone(),
         vendor,
         workspace,
+        members: Vec::new(),
         project: project.map(|(project, manifest)| ResolvedPackage {
             project,
             manifest,
@@ -912,11 +916,25 @@ impl Manifest {
 /// build for one OS uses outside a profile: `[build]`, then
 /// `[platform.<OS>.build]`, as [`Manifest::build_settings`] layers them.
 /// `[build.<compiler>]` holds only flags, and a dependency's profiles are
-/// not used, so neither is read here.
-struct Compatibility {
-    runtime: Option<Runtime>,
-    exceptions: Option<bool>,
-    rtti: Option<bool>,
+/// not used, so neither is read here. A dependency is built with its
+/// root's, so two roots sharing it must agree on them
+/// (`docs/en/specs/manifest.md`, "What is shared").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Compatibility {
+    /// `runtime`, if written.
+    pub runtime: Option<Runtime>,
+    /// `exceptions`, if written.
+    pub exceptions: Option<bool>,
+    /// `rtti`, if written.
+    pub rtti: Option<bool>,
+}
+
+impl Manifest {
+    /// What a dependency of this package, as its root, is built with for
+    /// `os` ([`Compatibility`]).
+    pub fn compatibility(&self, os: Os) -> Compatibility {
+        Compatibility::of(self, os)
+    }
 }
 
 impl Compatibility {

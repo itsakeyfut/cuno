@@ -102,24 +102,22 @@ pub(crate) fn project_dir<'a>(settings: &'a Settings, package: &'a ResolvedPacka
         .map_or(package.root(), |w| w.root.as_path())
 }
 
-/// `package` resolved: in a workspace, together with every other member,
-/// into the one lock at the workspace's root, `package` standing for its
-/// member as the command has it (`cuno add` hands it changed); otherwise
-/// alone (`docs/en/specs/manifest.md`, "What is shared").
-pub(crate) fn resolve_package(
-    package: ResolvedPackage,
-    settings: &Settings,
+/// Every member of the workspace `settings` were read in, resolved
+/// together into the one lock at its root, `replaced` standing for its
+/// member as the command has it (`cuno add` hands it changed)
+/// (`docs/en/specs/manifest.md`, "What is shared").
+pub(crate) fn resolve_members(
+    workspace: &cuno_manifest::Workspace,
+    replaced: Option<&ResolvedPackage>,
     cwd: &Path,
     options: &ResolveOptions<'_>,
     shell: &mut Shell,
-) -> Result<Resolved, ConfigError> {
-    let Some(workspace) = &settings.workspace else {
-        return cuno_deps::resolve(package, options, shell);
-    };
-    let case = options.case;
+) -> Result<cuno_deps::ResolvedWorkspace, ConfigError> {
     let mut members = Vec::new();
     for member in &workspace.members {
-        if cuno_core::paths::same(&member.root, package.root(), case) {
+        if let Some(package) =
+            replaced.filter(|p| cuno_core::paths::same(&member.root, p.root(), options.case))
+        {
             members.push(package.clone());
             continue;
         }
@@ -132,13 +130,33 @@ pub(crate) fn resolve_package(
         .value;
         members.push(ResolvedPackage::new(member.root.clone(), manifest));
     }
-    cuno_deps::resolve_workspace(
-        members,
-        &workspace.root,
-        &package.manifest.package.name,
-        options,
-        shell,
-    )
+    cuno_deps::resolve_workspace(members, &workspace.root, options, shell)
+}
+
+/// `package` resolved: in a workspace, together with every other member,
+/// into the one lock at the workspace's root, `package` standing for its
+/// member as the command has it; otherwise alone.
+pub(crate) fn resolve_package(
+    package: ResolvedPackage,
+    settings: &Settings,
+    cwd: &Path,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<Resolved, ConfigError> {
+    let Some(workspace) = &settings.workspace else {
+        return cuno_deps::resolve(package, options, shell);
+    };
+    let all = resolve_members(workspace, Some(&package), cwd, options, shell)?;
+    let name = &package.manifest.package.name;
+    let root = (all.members.into_iter())
+        .find(|m| m.manifest.package.name == *name)
+        .expect("a package resolved in a workspace is one of its members");
+    Ok(Resolved {
+        root,
+        warnings: all.warnings,
+        lock: all.lock,
+        changes: all.changes,
+    })
 }
 
 /// Runs `body` with the options resolving takes, made from `settings` and

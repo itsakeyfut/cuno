@@ -380,9 +380,18 @@ pub(crate) fn dev_rules<'p>(
     host: HostOs,
     target: Target,
     env: &Env,
+    members: &[PathBuf],
 ) -> Result<DevRules<'p>, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
-    let dependencies = dependency_rules(package, target_dir, Profile::Dev, host, target, env)?;
+    let dependencies = dependency_rules(
+        package,
+        target_dir,
+        Profile::Dev,
+        host,
+        target,
+        env,
+        members,
+    )?;
     let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::Dev);
     let gen_dir =
         Layout::new(target_dir, Profile::Dev, root, host, target).gen_dir(&manifest.package.name);
@@ -431,6 +440,7 @@ pub(crate) fn dependency_rules<'p>(
     host: HostOs,
     target: Target,
     env: &Env,
+    members: &[PathBuf],
 ) -> Result<Vec<DependencyRules<'p>>, BuildError> {
     let layout = Layout::new(target_dir, profile, package.root(), host, target);
     let mut planned = Vec::new();
@@ -441,6 +451,16 @@ pub(crate) fn dependency_rules<'p>(
         let Some(rule) = rules.first() else { continue };
         let name = &dependency.manifest.package.name;
         let (message, help) = match package.manifest.dependencies.get(name) {
+            // A member of the workspace is the user's own package, whose
+            // rules run as the project's do (`manifest.md`, "What is
+            // shared"): the member itself, by where it is, never another
+            // package of its name fetched from elsewhere.
+            _ if members
+                .iter()
+                .any(|m| cuno_core::paths::same(m, dependency.root(), host.name_case())) =>
+            {
+                (None, String::new())
+            }
             Some(entry) if entry.allow_build => (None, String::new()),
             Some(_) => (
                 Some(format!(
@@ -628,6 +648,72 @@ mod tests {
             takes_color: false,
             dependency: Vec::new(),
         }
+    }
+
+    /// A dependency's rules run only with `allow-build`, unless it is a
+    /// member of the workspace, the user's own package, recognised by where
+    /// it is rather than by its name (`docs/en/specs/manifest.md`, "What is
+    /// shared").
+    ///
+    /// Mutation: refuse a member's rules too, let any dependency's run, or
+    /// recognise a member by its name; this test fails.
+    #[test]
+    fn a_member_s_rules_need_no_allow_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "engine/Cuno.toml",
+            "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n[lib]\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/x\", \"{in}\"]\noutputs = [\"{stem}.h\"]\n",
+        );
+        write("engine/data/a.txt", "");
+        write("engine/tools/x", "");
+        let manifest = |root: &Path| {
+            cuno_manifest::load_manifest(
+                &cuno_manifest::Project {
+                    root: root.to_owned(),
+                },
+                dir.path(),
+            )
+            .unwrap()
+            .value
+        };
+        let engine_root = dir.path().join("engine");
+        let engine = ResolvedPackage::new(&engine_root, manifest(&engine_root));
+        write(
+            "game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n[dependencies]\nengine = { path = \"../engine\" }\n",
+        );
+        let game_root = dir.path().join("game");
+        let mut game = ResolvedPackage::new(&game_root, manifest(&game_root));
+        game.dependencies.push(std::sync::Arc::new(engine));
+        let target_dir = cuno_manifest::OutputDir::for_tests(dir.path().join("target"));
+        let host = HostOs::current();
+        let target = Target::native(host).unwrap();
+        let env = Env::from_pairs([], NameCase::host());
+        let rules = |members: &[PathBuf]| {
+            dependency_rules(
+                &game,
+                &target_dir,
+                Profile::Dev,
+                host,
+                target,
+                &env,
+                members,
+            )
+            .map(|planned| planned.len())
+        };
+        assert!(rules(&[]).is_err());
+        assert_eq!(rules(&[engine_root.clone(), game_root.clone()]).unwrap(), 1);
+        // A package of a member's name from elsewhere is not the member: its
+        // rules still need `allow-build`.
+        // Even in a directory of the same name.
+        let elsewhere = dir.path().join("elsewhere").join("engine");
+        assert!(rules(&[elsewhere, game_root.clone()]).is_err());
     }
 
     /// A package's own generated-files directory goes second, after

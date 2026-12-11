@@ -10,6 +10,34 @@ use cuno_core::{CunoError, ExitClass};
 /// package body"), a `--bin` that names no executable, or a step that failed.
 #[derive(Debug)]
 pub enum BuildError {
+    /// Two members of a workspace built together use one dependency and
+    /// would build it with different binary-compatibility settings
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    MembersDisagree {
+        /// The dependency they share.
+        shared: String,
+        /// The setting that differs: `runtime`, `exceptions` or `rtti`.
+        setting: &'static str,
+        /// Each member, with its value of the setting as shown; boxed, so
+        /// the error stays small.
+        members: Box<[(String, String); 2]>,
+    },
+    /// A package two members of a workspace built together use would be
+    /// built differently for each: their profiles or build settings differ
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    BuiltDifferently {
+        /// The package.
+        package: String,
+    },
+    /// Two members of a workspace built together would make one output
+    /// differently, an executable of one name for instance
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    SameOutput {
+        /// The output.
+        output: PathBuf,
+        /// The packages whose steps make it.
+        packages: [String; 2],
+    },
     /// No entry file, nothing in `src/bin/`, no `[[bin]]`.
     NoExecutable {
         /// The default entry file looked for, as shown (`src/main.cpp`).
@@ -188,6 +216,25 @@ impl fmt::Display for BuildError {
             // The message and the rule's place in `Cuno.toml`, as any error
             // about the configuration shows them.
             BuildError::Rule(error) => write!(f, "{error}"),
+            BuildError::MembersDisagree {
+                shared,
+                setting,
+                members,
+            } => {
+                let [(a, x), (b, y)] = &**members;
+                write!(
+                    f,
+                    "the members `{a}` and `{b}` of the workspace both use `{shared}`, but would build it with `{setting}` {x} and {y}"
+                )
+            }
+            BuildError::BuiltDifferently { package } => write!(
+                f,
+                "`{package}` would be built differently for two members of the workspace built together"
+            ),
+            BuildError::SameOutput {
+                output,
+                packages: [a, b],
+            } => write!(f, "`{a}` and `{b}` would both make {}", output.display()),
             BuildError::NoExecutable { .. } => f.write_str("no executable to build"),
             BuildError::EmptyBody { kind } => write!(
                 f,
@@ -294,6 +341,9 @@ impl CunoError for BuildError {
             BuildError::Failed { .. } => ExitClass::Failure,
             BuildError::SeveralBins { .. } | BuildError::NoSuchBin { .. } => ExitClass::Usage,
             BuildError::NoExecutable { .. }
+            | BuildError::MembersDisagree { .. }
+            | BuildError::SameOutput { .. }
+            | BuildError::BuiltDifferently { .. }
             | BuildError::HeaderOnlyBody { .. }
             | BuildError::EmptyBody { .. }
             | BuildError::BinPathMissing { .. }
@@ -331,6 +381,16 @@ impl CunoError for BuildError {
     fn help(&self) -> Option<String> {
         match self {
             BuildError::Rule(error) => error.help.clone(),
+            BuildError::BuiltDifferently { .. } => Some(
+                "make the members' [profile] and [build] settings agree, or build them apart with -p"
+                    .to_owned(),
+            ),
+            BuildError::SameOutput { .. } => {
+                Some("give one of them another name, or build them apart with -p".to_owned())
+            }
+            BuildError::MembersDisagree { setting, .. } => Some(format!(
+                "set `{setting}` once in [workspace.build], or alike in both members"
+            )),
             BuildError::NoExecutable { default } => {
                 Some(format!("add {default}, or list one in [[bin]]"))
             }
