@@ -66,7 +66,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | 実行する（Ctrl+F5） | `cuno run`。作業ディレクトリはプロジェクトのルート |
 | 「コマンド引数」 | `cuno run -- <引数>` |
 | スタートアップ プロジェクトを選ぶ | `cuno run --bin <名前>` |
-| ソリューションに複数のプロジェクトを並べる | 未対応（M9、ワークスペース） |
+| ソリューションに複数のプロジェクトを並べる | ワークスペース（[ワークスペース](workspaces.md)） |
 | テスト エクスプローラー | `cuno test`。「ctest とテストフレームワークから」を参照 |
 | 環境が足りないときに調べる | `cuno doctor` |
 
@@ -162,7 +162,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `rustup` | `cuno toolchain list`（見つけたコンパイラ）と `cuno toolchain default`（既定のコンパイラ）。コンパイラのインストールは未対応（時期は未定） |
 | `rustup update`（ツール自体の更新） | `cuno self update` |
 | `cargo install --path .` | 未対応（M10、`cuno install`） |
-| ワークスペース | 未対応（M9） |
+| ワークスペース | `[workspace]`（[ワークスペース](workspaces.md)） |
 
 ## Premake から
 

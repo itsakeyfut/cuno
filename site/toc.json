@@ -13,6 +13,7 @@
         { "text": "Dependencies and recipes", "link": "guides/dependencies.md" },
         { "text": "Building a library", "link": "guides/libraries.md" },
         { "text": "Custom build rules", "link": "guides/custom-rules.md" },
+        { "text": "Workspaces", "link": "guides/workspaces.md" },
         { "text": "vendor", "link": "guides/vendoring.md" },
         { "text": "Migrating from other tools", "link": "guides/migration.md" },
         { "text": "Settings for game development", "link": "guides/game-development.md" }
@@ -57,6 +58,7 @@
         { "text": "依存ライブラリとレシピ", "link": "guides/dependencies.md" },
         { "text": "ライブラリを作る", "link": "guides/libraries.md" },
         { "text": "カスタムビルドルール", "link": "guides/custom-rules.md" },
+        { "text": "ワークスペース", "link": "guides/workspaces.md" },
         { "text": "vendor", "link": "guides/vendoring.md" },
         { "text": "ほかのツールからの移行", "link": "guides/migration.md" },
         { "text": "ゲーム開発向けの設定", "link": "guides/game-development.md" }

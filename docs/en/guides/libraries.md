@@ -114,4 +114,3 @@ int main() {
 
 - Changing the source directory with `[lib] sources`: Planned (no date set, [manifest.md](../specs/manifest.md#implemented-in-mvp)). For now, writing it is an error.
 - Choosing static or shared again from the dependent (the dependency's `link`): Planned (no date set, [dependencies.md](../specs/dependencies.md#linking)).
-- Workspaces that handle several packages together: Planned (M9, #516).

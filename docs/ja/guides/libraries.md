@@ -114,4 +114,3 @@ int main() {
 
 - `[lib] sources` でソースのディレクトリを変える: 予定（時期未定、[manifest.md](../specs/manifest.md#mvp-で実装する範囲)）。いまは書くとエラーになります。
 - 依存する側から、静的と共有を選び直す（依存の `link`）: 予定（時期未定、[dependencies.md](../specs/dependencies.md#リンク方式)）。
-- 複数のパッケージをまとめて扱うワークスペース: 予定（M9、#516）。

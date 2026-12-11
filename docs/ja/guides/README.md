@@ -22,6 +22,7 @@
 | [依存ライブラリとレシピ](dependencies.md) | `[dependencies]` の書き方、Git / URL / パスの依存、レシピで使う既存ライブラリ、features、システムライブラリ、`Cuno.lock`、`cuno add` / `remove` / `update` / `tree` | [dependencies.md](../specs/dependencies.md)、[commands.md](../specs/commands.md#cuno-add)、[commands.md](../specs/commands.md#cuno-remove-名前)、[commands.md](../specs/commands.md#cuno-update-名前)、[commands.md](../specs/commands.md#cuno-tree) |
 | [ライブラリを作る](libraries.md) | `cuno new --lib`、`[lib]`、静的ライブラリと共有ライブラリ、ほかのパッケージからのリンク | [manifest.md](../specs/manifest.md#lib)、[commands.md](../specs/commands.md#--lib-で生成するもの)、[project-layout.md](../specs/project-layout.md#ライブラリ)、[build.md](../specs/build.md#ライブラリの作成)、[dependencies.md](../specs/dependencies.md#リンク方式) |
 | [カスタムビルドルール](custom-rules.md) | ソースから別のファイルを作る処理（コード生成やシェーダーなど）を `Cuno.toml` に書く | [build.md](../specs/build.md#カスタムビルド処理3-層構造)、[build.md](../specs/build.md#カスタムルール) |
+| [ワークスペース](workspaces.md) | 複数のパッケージを 1 つにまとめる `[workspace]`、コマンドの対象と `-p`、共有するもの、受け継ぐ設定と依存 | [manifest.md](../specs/manifest.md#ワークスペースworkspace)、[commands.md](../specs/commands.md#cuno-build--cuno-check) |
 | [vendor](vendoring.md) | 依存をリポジトリに置く `cuno vendor`、ネットワークなしでのビルド、`cuno fetch` | [dependencies.md](../specs/dependencies.md#vendor依存をリポジトリに置く)、[commands.md](../specs/commands.md#cuno-vendor)、[commands.md](../specs/commands.md#cuno-fetch) |
 
 ## ほかのツールから移る

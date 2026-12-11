@@ -66,7 +66,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [manifest.md](../specs/
 | Run (Ctrl+F5) | `cuno run`. The working directory is the project root |
 | "Command Arguments" | `cuno run -- <args>` |
 | Choose the Startup Project | `cuno run --bin <name>` |
-| Put several projects in one solution | Not yet supported (M9, workspaces) |
+| Put several projects in one solution | A workspace ([Workspaces](workspaces.md)) |
 | Test Explorer | `cuno test`. See "From ctest and test frameworks" |
 | Investigate when the environment is incomplete | `cuno doctor` |
 
@@ -162,7 +162,7 @@ cuno takes Cargo as its model, so many things work the same way.
 | `rustup` | `cuno toolchain list` (the compilers found) and `cuno toolchain default` (the default compiler). Installing compilers is not yet supported (no milestone yet) |
 | `rustup update` (updating the tool itself) | `cuno self update` |
 | `cargo install --path .` | Not yet supported (M10, `cuno install`) |
-| Workspaces | Not yet supported (M9) |
+| Workspaces | `[workspace]` ([Workspaces](workspaces.md)) |
 
 ## From Premake
 
