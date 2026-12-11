@@ -398,7 +398,7 @@ Reason: silently using something other than what is recorded would report succes
 
 ### Resolution
 
-The dependencies of dependencies are also read, each from its own `Cuno.toml`, to build the whole dependency graph.
+The dependencies of dependencies are also read, each from its own `Cuno.toml`, to build the whole dependency graph. In a workspace, the dependencies of every member are resolved as one graph, with a single `Cuno.lock` at the root ([manifest.md](manifest.md#what-is-shared)).
 
 One version per library ("Versions" above): dependencies with the same name in the graph must have the same source (for a URL, the string as written; for a path, what the file system treats as the same place) and the same resolution (`commit`, `sha256`). If they differ, it is an error (exit code 3) showing both, each with the package that requires it.
 

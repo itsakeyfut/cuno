@@ -515,7 +515,7 @@ Linux では、`shared` のパッケージのソースは `-fPIC -fvisibility=hi
 
 **compile_commands.json を常に出力する**（clang-tidy とエディタ補完のため）。
 
-置き場所は**プロジェクト直下**（`<プロジェクト>/compile_commands.json`）。`cuno new` が `.gitignore` に追加する。
+置き場所は**プロジェクト直下**（`<プロジェクト>/compile_commands.json`）。`cuno new` が `.gitignore` に追加する。ワークスペースでは、ルートに 1 つ置き、全メンバーのソースを載せる（[manifest.md](manifest.md#共有するもの)）。
 
 - 理由: clangd が自動で探すのは「ソースの親ディレクトリ」とその `build/` サブディレクトリだけで、`target/` 内は探さない。直下に置けば、設定なしで clangd が動く（Rust の rust-analyzer と同じ体験）。利用者が書く設定ファイルではなく生成物なので、「設定ファイルを増やさない」方針には触れない。
 - 検討した他の方式: `target/` 内に置き cuno が `.clangd` を生成する（設定ファイルが増える）、利用者がエディタで場所を設定する（手間が利用者に移る）。

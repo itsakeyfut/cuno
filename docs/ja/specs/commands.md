@@ -84,6 +84,7 @@ cuno のコマンドと、その共通オプション・コマンド別オプシ
 | `-j, --jobs <数>` | 並列数。既定は CPU コア数 |
 | `--locked` | `Cuno.lock` を書き換える必要があればエラー（終了コード 3）。CI 用（[dependencies.md](dependencies.md#いつ取得し何を使うか)）。`fetch`・`tree` も受け付ける |
 | `--offline` | ネットワークを使わない。依存がキャッシュになければエラー（終了コード 3）。`add`・`remove`・`fetch`・`tree` も受け付ける |
+| `-p, --package <名前>` | ワークスペースで対象にするメンバー。繰り返せる。`fmt` も受け付ける。なければ、実行した場所で決まる（[manifest.md](manifest.md#探し方とコマンドの対象)） |
 
 `--color` の値:
 

@@ -497,6 +497,108 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `true` | リンク時最適化を使う。リンク時間が長くなるため opt-in |
 | `false` | 使わない。既定値（cargo と同じ） |
 
+## ワークスペース（`[workspace]`）
+
+複数のパッケージを 1 つにまとめ、設定・出力先・`Cuno.lock` を共有する。例（ゲーム）: `engine`（ライブラリ）・`game`・`editor` の 3 パッケージ（[project-layout.md](project-layout.md#成果物の数え方)）。
+
+```toml
+# リポジトリのルートの Cuno.toml
+[workspace]
+members = ["engine", "game", "editor"]   # メンバーのディレクトリ（このファイルからの相対パス）
+exclude = ["tools/scratch"]             # ワークスペースの中にあるが、メンバーにしないパッケージ（任意）
+
+[workspace.package]                     # メンバーがキーごとに受け継げる値
+version = "0.3.0"
+cxx-std = "c++20"
+
+[workspace.dependencies]                # メンバーが名前で使える依存
+sdl3 = "3.4"
+
+[workspace.build]                       # 全メンバーに重なる設定（下記）
+warnings-as-errors = true
+
+[workspace.lint]
+deny = ["bugprone-*"]
+```
+
+```toml
+# engine/Cuno.toml
+[package]
+name = "engine"
+version.workspace = true
+cxx-std.workspace = true
+
+[lib]
+
+[dependencies]
+sdl3 = { workspace = true }
+```
+
+### ルートとメンバー
+
+- `[workspace]` を持つ `Cuno.toml` はワークスペースのルートで、`[package]` を持てない。両方あればエラー（終了コード 3）。
+  - 理由: ルートで実行したコマンドが、ルートのパッケージだけを対象にするのか全メンバーを対象にするのかの規則が要らない。
+- `members` は、メンバーのディレクトリをルートからの相対パスで並べる（`*` などのパターンは使えない）。各ディレクトリには `[package]` を持つ `Cuno.toml` が要る。ないもの、ルートの外を指すもの、同じパッケージ名が 2 つあるものはエラー（終了コード 3）。
+- メンバーは、ほかのメンバーに今までどおり `path` で依存する。
+
+### 探し方とコマンドの対象
+
+カレントディレクトリから親へさかのぼって最初に見つけた `Cuno.toml` が `[package]` を持つときは、さらに親へさかのぼって `[workspace]` を持つ `Cuno.toml` を探す。見つかれば、そのパッケージはそのワークスペースのメンバーとして扱う。
+
+- `members` にも `exclude` にもないパッケージがワークスペースの中にあれば、エラー（終了コード 3）。`help:` で `members` か `exclude` に足すよう案内する。
+  - 理由: 足し忘れたパッケージが、ワークスペースの設定を受け継がないまま黙ってビルドされると、`Cuno.toml` と違う設定で成功してしまう。
+- `exclude` にあるパッケージは、ワークスペースとは関係のない単独のパッケージとして扱う。
+
+| 実行した場所 | 対象 |
+|---|---|
+| ワークスペースのルート（メンバーの外） | 全メンバー |
+| メンバーの中 | そのメンバー |
+
+ビルド系コマンド・`lint`・`fmt` は `-p <名前>`（`--package`、繰り返せる）で対象のメンバーを選べる。どこで実行しても同じ。メンバーでない名前はエラー（終了コード 3）。ワークスペースの外で `-p` を付けるのは使い方の誤り（終了コード 2）。
+
+`cuno run` の対象に実行ファイルを持つメンバーが 2 つ以上あれば、`-p` で選ぶよう案内するエラー（終了コード 2）。
+
+### 共有するもの
+
+- 出力先は、ワークスペースのルートの `target/` 1 つ（`.cuno/config.toml` の `target-dir` で変えられる）。メンバーの中で実行しても同じ。2 つのメンバーの実行ファイルが同じ名前ならエラー（終了コード 3）。
+- `Cuno.lock` は、ワークスペースのルートに 1 つ。全メンバーの依存を 1 つのグラフとして解決し、同じライブラリは 1 つの版にそろう（[dependencies.md](dependencies.md#解決)）。
+- `compile_commands.json` は、ワークスペースのルートに 1 つ。どのメンバーをビルドしても、全メンバーのソースを載せる。
+- `.cuno/config.toml` は、ワークスペースのルートのものを読む。メンバーの中の `.cuno/config.toml` は読まない。
+- メンバーのカスタムルール（[build.md](build.md#カスタムルール)）は、`allow-build` なしで実行する。メンバーは利用者自身のパッケージのため。
+
+### 受け継ぐ設定
+
+ワークスペースの表は、書けば全メンバーに受け継がれる。メンバーの同じ表がその上に重なり、リストは追加、単一の値は上書きする（[設定の重ね合わせ](#設定の重ね合わせ)と同じ扱い）。
+
+| ワークスペースの表 | メンバーの表 |
+|---|---|
+| `[workspace.build]` | `[build]` |
+| `[workspace.build.<compiler>]` | `[build.<compiler>]` |
+| `[workspace.toolchain]` | `[toolchain]` |
+| `[workspace.fmt]` | `[fmt]`（[dev-tools.md](dev-tools.md#fmt)） |
+| `[workspace.lint]` | `[lint]`（[dev-tools.md](dev-tools.md#lint)） |
+
+ビルドの設定の層は、次の順になる。
+
+1. `[workspace.build]`
+2. `[build]`
+3. `[platform.<OS>.build]`
+4. `[workspace.build.<compiler>]`
+5. `[build.<compiler>]`
+6. `[profile.<name>.build]`
+
+- 複数のリポジトリで共有する土台の設定を足すときは、ワークスペースより下（最初）の層として足す。
+- 理由: 共有したい設定（警告、lint の規則、コンパイラ）をメンバーごとに書き直さずに済む。メンバーごとに違うはずのものは表に書かないので、受け継いでも困らない。
+
+`[workspace.package]` の値は、メンバーが `<キー>.workspace = true` と書いたキーだけ受け継ぐ。書けるキーは `version`・`c-std`・`cxx-std`・`license`。
+
+- メンバーが受け継ぐと書いたキーがワークスペースにない、または書けるキー以外ならエラー（終了コード 3）。
+- 理由: 版や規格はパッケージごとに違いうるので、受け継ぐことをメンバーに書かせる。
+
+### `[workspace.dependencies]`
+
+`[dependencies]` と同じ書き方で、メンバーが名前で使える依存を書く。`path` はワークスペースのルートからの相対パス。メンバーは `<名前> = { workspace = true }` と書いて使い、`features` と `allow-build` だけを足せる（`features` はワークスペースのものに追加）。それ以外のキーを足すか、ワークスペースにない名前ならエラー（終了コード 3）。
+
 ## .cuno/config.toml
 
 ### 2 階層の設定
@@ -674,4 +776,4 @@ rr = "run --release"
 ## 未決
 
 - `[target.<ビルド対象環境>]` の全項目
-- ワークスペースの記述方法
+- ワークスペースの `members` にパターン（`*`）を書けるようにするか

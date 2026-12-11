@@ -497,6 +497,108 @@ Values of `opt-level` (for the flags, see [build.md](build.md#settings-and-flags
 | `true` | Uses link-time optimization. Opt-in because it lengthens link time |
 | `false` | Not used. Default (same as Cargo) |
 
+## Workspaces (`[workspace]`)
+
+Groups several packages into one, sharing settings, the output directory and `Cuno.lock`. Example (game): three packages, `engine` (library), `game` and `editor` ([project-layout.md](project-layout.md#counting-artifacts)).
+
+```toml
+# Cuno.toml at the repository root
+[workspace]
+members = ["engine", "game", "editor"]   # Member directories (relative to this file)
+exclude = ["tools/scratch"]             # Packages inside the workspace that are not members (optional)
+
+[workspace.package]                     # Values members can inherit key by key
+version = "0.3.0"
+cxx-std = "c++20"
+
+[workspace.dependencies]                # Dependencies members can use by name
+sdl3 = "3.4"
+
+[workspace.build]                       # Settings layered under every member (see below)
+warnings-as-errors = true
+
+[workspace.lint]
+deny = ["bugprone-*"]
+```
+
+```toml
+# engine/Cuno.toml
+[package]
+name = "engine"
+version.workspace = true
+cxx-std.workspace = true
+
+[lib]
+
+[dependencies]
+sdl3 = { workspace = true }
+```
+
+### Root and members
+
+- A `Cuno.toml` with `[workspace]` is the workspace root and cannot have `[package]`. Having both is an error (exit code 3).
+  - Reason: no rule is needed for whether a command run at the root targets only the root's package or every member.
+- `members` lists the member directories as paths relative to the root (patterns such as `*` are not accepted). Each directory needs a `Cuno.toml` with `[package]`. A missing one, one that points outside the root, or two with the same package name is an error (exit code 3).
+- A member depends on another member with `path`, as before.
+
+### Locating the workspace and choosing targets
+
+When the first `Cuno.toml` found searching upward from the current directory has `[package]`, cuno keeps searching upward for a `Cuno.toml` with `[workspace]`. If one is found, the package is treated as a member of that workspace.
+
+- A package inside the workspace that is in neither `members` nor `exclude` is an error (exit code 3). `help:` suggests adding it to `members` or `exclude`.
+  - Reason: if a forgotten package were silently built without inheriting the workspace's settings, the build would succeed with settings that differ from `Cuno.toml`.
+- A package in `exclude` is treated as a standalone package unrelated to the workspace.
+
+| Where it is run | Targets |
+|---|---|
+| The workspace root (outside any member) | Every member |
+| Inside a member | That member |
+
+Build commands, `lint` and `fmt` select member targets with `-p <name>` (`--package`, repeatable). The result is the same wherever they are run. A name that is not a member is an error (exit code 3). Passing `-p` outside a workspace is a usage error (exit code 2).
+
+If two or more of `cuno run`'s targets have executables, it is an error (exit code 2) that suggests choosing one with `-p`.
+
+### What is shared
+
+- The output directory is a single `target/` at the workspace root (changeable with `target-dir` in `.cuno/config.toml`). The same applies when run inside a member. Two members with executables of the same name are an error (exit code 3).
+- `Cuno.lock` is a single file at the workspace root. The dependencies of every member are resolved as one graph, and each library settles on one version ([dependencies.md](dependencies.md#resolution)).
+- `compile_commands.json` is a single file at the workspace root. Whichever member is built, it lists the sources of every member.
+- `.cuno/config.toml` is read from the workspace root. A `.cuno/config.toml` inside a member is not read.
+- A member's custom rules ([build.md](build.md#custom-rules)) run without `allow-build`, since members are the user's own packages.
+
+### Inherited settings
+
+A workspace table, when written, is inherited by every member. The member's table of the same name is layered on top: lists are appended, single values are overridden (as in [settings layering](#settings-layering)).
+
+| Workspace table | Member table |
+|---|---|
+| `[workspace.build]` | `[build]` |
+| `[workspace.build.<compiler>]` | `[build.<compiler>]` |
+| `[workspace.toolchain]` | `[toolchain]` |
+| `[workspace.fmt]` | `[fmt]` ([dev-tools.md](dev-tools.md#fmt)) |
+| `[workspace.lint]` | `[lint]` ([dev-tools.md](dev-tools.md#lint)) |
+
+The build settings are layered in this order:
+
+1. `[workspace.build]`
+2. `[build]`
+3. `[platform.<OS>.build]`
+4. `[workspace.build.<compiler>]`
+5. `[build.<compiler>]`
+6. `[profile.<name>.build]`
+
+- Base settings shared across several repositories, when added, are added as a layer below the workspace (first).
+- Reason: settings meant to be shared (warnings, lint rules, compilers) need not be rewritten for each member. What should differ per member is not written in these tables, so inheriting them does no harm.
+
+A value in `[workspace.package]` is inherited only for keys the member writes as `<key>.workspace = true`. The keys allowed are `version`, `c-std`, `cxx-std` and `license`.
+
+- A key the member says to inherit that is missing from the workspace, or is not an allowed key, is an error (exit code 3).
+- Reason: version and standard can differ per package, so the member has to say it inherits them.
+
+### `[workspace.dependencies]`
+
+Declares, in the same form as `[dependencies]`, dependencies members can use by name. `path` is relative to the workspace root. A member uses one by writing `<name> = { workspace = true }`, and can add only `features` and `allow-build` (`features` are appended to the workspace's). Adding any other key, or a name not in the workspace, is an error (exit code 3).
+
 ## .cuno/config.toml
 
 ### Two levels of settings
@@ -674,4 +776,4 @@ Command aliases (same as Cargo). Written as `alias = "expanded command"`. Existi
 ## Open questions
 
 - All items of `[target.<target>]`
-- How to describe workspaces
+- Whether workspace `members` may contain patterns (`*`)
