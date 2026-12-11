@@ -110,7 +110,7 @@ pub(crate) fn with_resolve_options<T>(
     let curl = cuno_fetch::Curl::find(env, host).map(cuno_fetch::Curl::allowing_files);
     // Built once for every profile, so beside them (`dependencies.md`,
     // "Building").
-    let recipes_dir = settings.target_dir.as_path().join("recipes");
+    let recipes_dir = cuno_build::layout::recipes_dir(&settings.target_dir);
     let options = ResolveOptions {
         case: host.name_case(),
         fetch_host: host,

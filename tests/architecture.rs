@@ -123,6 +123,41 @@ fn every_crate_is_in_the_architecture_table() {
     );
 }
 
+/// cuno-core's modules are those the spec lists, in the Modules column of
+/// its "What goes in `cuno-core`" table: the crate holds nothing the spec
+/// has not decided belongs there.
+///
+/// Mutation: add a module to `crates/cuno-core/src/lib.rs`, or take a
+/// module out of the spec's table; this test fails.
+#[test]
+fn cuno_core_holds_the_modules_the_spec_lists() {
+    let spec = spec();
+    let section = spec
+        .split_once("### What goes in `cuno-core`")
+        .expect("the spec lists what goes in cuno-core")
+        .1;
+    let section = section.split("\n#").next().unwrap();
+    let listed: std::collections::BTreeSet<String> = section
+        .lines()
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| Item"))
+        .flat_map(|row| backticked(row.split('|').nth(2).unwrap()))
+        .collect();
+    let lib = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-core/src/lib.rs"),
+    )
+    .unwrap();
+    let modules: std::collections::BTreeSet<String> = lib
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("pub ").unwrap_or(line);
+            line.strip_prefix("mod ")?
+                .strip_suffix(';')
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(listed, modules, "{SPEC}, \"What goes in `cuno-core`\"");
+}
+
 /// Mutation: make `allowed_from_spec` read "all" as an empty list, or drop
 /// the "(later)" rows; this test fails.
 #[test]

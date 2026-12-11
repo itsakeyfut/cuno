@@ -179,6 +179,13 @@ fn profile_dir_name(profile: Profile) -> &'static str {
     }
 }
 
+/// The directory in `target_dir` the recipes a project uses are copied
+/// into: built once for every profile, so beside the profiles' directories
+/// (`docs/en/specs/dependencies.md`, "Building").
+pub fn recipes_dir(target_dir: &cuno_manifest::OutputDir) -> PathBuf {
+    target_dir.as_path().join("recipes")
+}
+
 impl Layout {
     /// The layout of `profile`'s build of the project at `root` in
     /// `target_dir` on `host`, its files named for `target`.
@@ -439,6 +446,17 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
+    /// Mutation: name the directory otherwise, or put it in a profile's;
+    /// this test fails.
+    #[test]
+    fn recipes_are_copied_beside_the_profiles() {
+        let target = cuno_manifest::OutputDir::for_tests(Path::new("p").join("target"));
+        assert_eq!(
+            super::recipes_dir(&target),
+            Path::new("p").join("target").join("recipes")
+        );
+    }
+
     use super::*;
 
     /// A dependency's objects are named from its own directory, into the
