@@ -202,6 +202,25 @@ impl CompilerKind {
         }
     }
 
+    /// Whether a shared library built for `target` may be installed with an
+    /// import library named otherwise than cuno links it, so that the build
+    /// takes the one the linker would take for `-l<name>` in its place:
+    /// MinGW's `ld` accepts seven names ([`crate::flags::library_files`]);
+    /// the MSVC ABI's linkers take `<name>.lib` only, and Linux and macOS
+    /// have no import library (`docs/en/specs/dependencies.md`, "Building").
+    pub fn takes_import_library_by_other_names(self, target: Target) -> bool {
+        match target.os() {
+            TargetOs::Windows => match self {
+                CompilerKind::Gcc => true,
+                CompilerKind::Msvc
+                | CompilerKind::Clang
+                | CompilerKind::ClangCl
+                | CompilerKind::AppleClang => false,
+            },
+            TargetOs::Linux | TargetOs::Macos => false,
+        }
+    }
+
     /// The C++ driver beside `program`, named as `program` is: GCC's `gcc`
     /// read `g++` (`gcc-13` gives `g++-13`, `gcc.exe` `g++.exe`), Clang's
     /// `clang` read `clang++` (`clang-18` gives `clang++-18`), every other
@@ -555,6 +574,23 @@ mod tests {
 
     fn windows() -> Target {
         Target::native(HostOs::Windows).unwrap()
+    }
+
+    /// Only MinGW's GCC may find a shared library's import library under
+    /// another name, and only on Windows. Every kind and target is asked,
+    /// so a new one is too.
+    ///
+    /// Mutation: answer true for Clang on Windows, or for GCC on Linux or
+    /// macOS; this test fails.
+    #[test]
+    fn only_mingw_takes_an_import_library_by_other_names() {
+        let macos = Target::native(HostOs::Macos).unwrap();
+        for kind in CompilerKind::ALL {
+            let answers = [windows(), linux(), macos]
+                .map(|target| kind.takes_import_library_by_other_names(target));
+            let want = [kind == CompilerKind::Gcc, false, false];
+            assert_eq!(answers, want, "{}", kind.name());
+        }
     }
 
     fn linux() -> Target {
