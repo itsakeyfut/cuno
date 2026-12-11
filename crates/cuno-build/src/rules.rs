@@ -522,9 +522,7 @@ fn depends_on(package: &ResolvedPackage, rules: &DependencyRules<'_>) -> bool {
 /// in the same place by the library and by the packages that use it
 /// (`build.md`, "Default include paths"). A dependency with no public
 /// headers in the path gets it before the bundled headers, which `input`
-/// puts last; `include-dirs` are not in this list. The build and
-/// compile_commands.json both call this, so a header an editor finds is
-/// the one compiled.
+/// puts last; `include-dirs` are not in this list.
 fn include_dependency_generated(
     include_dirs: &mut Vec<PathBuf>,
     package: &ResolvedPackage,
@@ -542,9 +540,8 @@ fn include_dependency_generated(
 
 /// Puts the generated-files directory on a package's include path second,
 /// after `src/`, which `input` puts first for a package (`build.md`,
-/// "Compiling"): the build and compile_commands.json both call this, so a
-/// header an editor finds is the one compiled. A source in `src/` that
-/// includes a name found in both gets `src/`'s.
+/// "Compiling"). A source in `src/` that includes a name found in both
+/// gets `src/`'s.
 fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
     let at = include_dirs.len().min(1);
     include_dirs.insert(at, gen_dir.to_path_buf());
@@ -555,8 +552,9 @@ fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
 /// headers ([`include_dependency_generated`]), and its own second, after
 /// `src/`, when its rules planned steps ([`include_generated`]): `own` is
 /// its generated-files directory and those steps, if it has rules
-/// (`build.md`, "Default include paths"). The build and compile_commands.json both call this
-/// one function, so a header an editor finds is the one compiled.
+/// (`build.md`, "Default include paths"). The build and
+/// compile_commands.json both call this one function, so a header an
+/// editor finds is the one compiled.
 pub(crate) fn include_generated_dirs(
     include_dirs: &mut Vec<PathBuf>,
     package: &ResolvedPackage,
@@ -637,8 +635,9 @@ mod tests {
     /// or it has none; what the other directories are keeps its order
     /// (`build.md`, "Default include paths").
     ///
-    /// Mutation: add the directory without steps, never add it, or put it
-    /// first; this test fails.
+    /// Mutation: add the directory without steps, never add it, put it
+    /// first, or put a dependency's after its public headers; this test
+    /// fails.
     #[test]
     fn a_package_s_own_generated_files_come_after_src() {
         let manifest = cuno_manifest::parse_manifest(
@@ -667,5 +666,34 @@ mod tests {
         );
         assert_eq!(with(Some((gen_dir, &[]))), base());
         assert_eq!(with(None), base());
+
+        // A dependency's goes before its public headers, and the package's
+        // own still second, whichever is added first.
+        let lib_manifest = cuno_manifest::parse_manifest(
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n",
+            Path::new("lib/Cuno.toml"),
+            Path::new("lib"),
+        )
+        .unwrap()
+        .value;
+        let lib = ResolvedPackage::new("lib", lib_manifest);
+        let public = lib.manifest.lib.as_ref().unwrap().public_headers.clone();
+        let mut app = ResolvedPackage::new("root", package.manifest.clone());
+        app.dependencies.push(std::sync::Arc::new(lib));
+        let lib = &app.dependencies[0];
+        let theirs = DependencyRules {
+            package: lib,
+            steps: vec![rule_step("target/debug/gen/lib/y.h")],
+            gen_dir: PathBuf::from("target/debug/gen/lib"),
+        };
+        let mut dirs: Vec<PathBuf> = vec![PathBuf::from("src")];
+        dirs.extend(public.iter().cloned());
+        dirs.push(PathBuf::from("bundled"));
+        include_generated_dirs(&mut dirs, &app, &[theirs], Some((gen_dir, &steps)));
+        let mut want = vec![PathBuf::from("src"), gen_dir.to_path_buf()];
+        want.push(PathBuf::from("target/debug/gen/lib"));
+        want.extend(public.iter().cloned());
+        want.push(PathBuf::from("bundled"));
+        assert_eq!(dirs, want);
     }
 }

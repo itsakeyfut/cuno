@@ -579,8 +579,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // dependency: what they make may be included here.
     let dependency_rules = dependency_rules(package, target_dir, profile, host, target, tool.env)?;
     // Planned before any compile's settings, whose include path has their
-    // directory when they planned steps.
-    let rule_steps = crate::rules::plan(
+    // directory when they planned steps; a rule that cannot be planned is
+    // reported below, after the sources' and the dependencies' problems,
+    // as it always was.
+    let (rule_steps, rule_error) = match crate::rules::plan(
         &manifest.package.name,
         &rules,
         root,
@@ -588,7 +590,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         target_dir.as_path(),
         tool.env,
         host,
-    )?;
+    ) {
+        Ok(steps) => (steps, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
     let compile = |lang: Lang, purpose: Purpose| {
         let mut settings = compile_settings(
             Some(package),
@@ -728,6 +733,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         )?;
     }
     // Before any of the package's compiles, which wait for them all.
+    if let Some(error) = rule_error {
+        return Err(error);
+    }
     // What no rule makes any more goes before anything runs, so an include
     // cannot find it (`build.md`, "Custom rules").
     crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
