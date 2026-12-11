@@ -98,6 +98,7 @@ pub fn lint(
         &compiler,
         settings.jobs.get() as usize,
         &cuno_build::exec::SystemSpawner,
+        &settings.dependency_sources,
         shell,
     )
     .map_err(boxed)?;
