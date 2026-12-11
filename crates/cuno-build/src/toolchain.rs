@@ -100,10 +100,9 @@ pub struct ProbeCompile {
 
 /// The packages whose C++ the build compiles against the standard
 /// library, each with its own settings: the package itself when it is C++,
-/// and, with `dependencies`, every compiled (not header-only) C++
-/// dependency, direct or not (`toolchain.md`, "Minimum compiler
-/// versions").
-fn cxx_compilers(package: &ResolvedPackage, dependencies: bool) -> Vec<&ResolvedPackage> {
+/// and every C++ dependency `ready_for` compiles that is not header-only
+/// (`toolchain.md`, "Minimum compiler versions").
+fn cxx_compilers(package: &ResolvedPackage, ready_for: ReadyFor) -> Vec<&ResolvedPackage> {
     let compiled_cxx = |p: &&ResolvedPackage| {
         p.manifest.package.lang == Lang::Cxx
             && (p.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
@@ -111,10 +110,9 @@ fn cxx_compilers(package: &ResolvedPackage, dependencies: bool) -> Vec<&Resolved
     let own = (package.manifest.package.lang == Lang::Cxx).then_some(package);
     own.into_iter()
         .chain(
-            package
-                .dependencies_in_build_order()
+            ready_for
+                .compiled_dependencies(package)
                 .into_iter()
-                .filter(|_| dependencies)
                 .filter(compiled_cxx),
         )
         .collect()
@@ -133,7 +131,7 @@ pub fn probe_compiles(
     selected: &Selected,
     prepared: &Prepared,
     package: Option<&ResolvedPackage>,
-    dependencies: bool,
+    ready_for: ReadyFor,
     profile: Profile,
     cwd: &Path,
     target: Target,
@@ -163,7 +161,7 @@ pub fn probe_compiles(
     };
     match package {
         None => vec![compile(None, cwd)],
-        Some(package) => cxx_compilers(package, dependencies)
+        Some(package) => cxx_compilers(package, ready_for)
             .into_iter()
             .map(|of| compile(Some(of), package.root()))
             .collect(),
@@ -344,14 +342,20 @@ impl ReadyFor {
         }
     }
 
-    /// Whether the dependencies' C++ is compiled, so the standard library
-    /// is asked about their settings too: by a build, and by doctor, which
-    /// answers for one. A check builds no dependency (`toolchain.md`,
-    /// "Minimum compiler versions").
-    fn compiles_dependencies(self) -> bool {
+    /// The dependencies of `package` the command compiles, direct or not,
+    /// in build order: every one for a build, and for doctor, which answers
+    /// for one; for a check and lint, which compile no dependency, only
+    /// those from the recipe index, which they build all the same
+    /// (`toolchain.md`, "Minimum compiler versions"; `dependencies.md`,
+    /// "Building"). Every check of a package a command compiles takes its
+    /// packages from here.
+    pub fn compiled_dependencies(self, package: &ResolvedPackage) -> Vec<&ResolvedPackage> {
+        let all = package.dependencies_in_build_order();
         match self {
-            ReadyFor::Build | ReadyFor::Doctor => true,
-            ReadyFor::Check | ReadyFor::Lint => false,
+            ReadyFor::Build | ReadyFor::Doctor => all,
+            ReadyFor::Check | ReadyFor::Lint => {
+                all.into_iter().filter(|d| d.recipe().is_some()).collect()
+            }
         }
     }
 }
@@ -575,14 +579,7 @@ pub fn steps(
         && stl::applies(&selected, target)
     {
         let compiles = probe_compiles(
-            &selected,
-            &prepared,
-            package,
-            ready_for.compiles_dependencies(),
-            profile,
-            cwd,
-            target,
-            &bundled,
+            &selected, &prepared, package, ready_for, profile, cwd, target, &bundled,
         );
         let mut accepted = !compiles.is_empty();
         for compile in &compiles {
@@ -709,8 +706,11 @@ fn dependency_standards(
     let compiled = |dependency: &&ResolvedPackage| {
         (dependency.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
     };
+    // What a build compiles, whatever the command: a standard no build can
+    // use is said by the command run first, a check's or a lint's too
+    // (`toolchain.md`, "Language standards").
     package
-        .map_or_else(Vec::new, ResolvedPackage::dependencies_in_build_order)
+        .map_or_else(Vec::new, |p| ReadyFor::Build.compiled_dependencies(p))
         .into_iter()
         .filter(compiled)
         .flat_map(|dependency| {
@@ -962,7 +962,7 @@ mod tests {
                 &selected,
                 &prepared,
                 project,
-                true,
+                ReadyFor::Build,
                 Profile::Dev,
                 cwd,
                 Target::native(HostOs::Windows).unwrap(),
@@ -1031,7 +1031,7 @@ mod tests {
             &selected,
             &prepared,
             Some(&with_cxx),
-            false,
+            ReadyFor::Check,
             Profile::Dev,
             cwd,
             Target::native(HostOs::Windows).unwrap(),
@@ -1251,7 +1251,7 @@ mod tests {
             &selected,
             &prepared,
             None,
-            true,
+            ReadyFor::Build,
             Profile::Dev,
             cwd,
             linux,
@@ -1554,7 +1554,7 @@ mod tests {
             )
         };
         let names = |p: &ResolvedPackage| -> Vec<String> {
-            cxx_compilers(p, true)
+            cxx_compilers(p, ReadyFor::Build)
                 .iter()
                 .map(|p| p.manifest.package.name.clone())
                 .collect()
@@ -1739,16 +1739,104 @@ mod tests {
                 (ReadyFor::Doctor, true, false),
             ]
         );
-        // A check builds no dependency, so their C++ is not asked about.
-        let dependencies: Vec<bool> = [
-            ReadyFor::Build,
+    }
+
+    /// A check builds the recipes a package uses, so it asks the standard
+    /// library about a C++ one as a build does, and about no other
+    /// dependency (`toolchain.md`, "Minimum compiler versions").
+    ///
+    /// Mutation: let a check ask about no dependency, or about every one;
+    /// this test fails.
+    #[test]
+    fn a_check_asks_about_the_recipes_it_builds() {
+        let (selected, prepared) = (selected(), prepared());
+        let mut app = ResolvedPackage::new(
+            "C:/app",
+            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+        );
+        let lib = ResolvedPackage::new(
+            "C:/lib",
+            manifest("[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n"),
+        );
+        let mut sdl = ResolvedPackage::new(
+            "C:/sdl",
+            manifest("[package]\nname = \"sdl\"\nversion = \"3.4.0\"\n[lib]\n"),
+        );
+        sdl.kind = cuno_manifest::PackageKind::Recipe(Box::new(cuno_manifest::RecipeBuild {
+            source: PathBuf::from("C:/sdl/source"),
+            editable: false,
+            dir: PathBuf::from("C:/app/target/recipes/sdl"),
+            builds: PathBuf::from("C:/home/builds"),
+            options: Default::default(),
+            links: vec!["SDL3".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("cmake"),
+            ninja: PathBuf::from("ninja"),
+        }));
+        app.dependencies.push(std::sync::Arc::new(lib));
+        app.dependencies.push(std::sync::Arc::new(sdl));
+        let asked = probe_compiles(
+            &selected,
+            &prepared,
+            Some(&app),
             ReadyFor::Check,
-            ReadyFor::Lint,
-            ReadyFor::Doctor,
-        ]
-        .into_iter()
-        .map(ReadyFor::compiles_dependencies)
-        .collect();
-        assert_eq!(dependencies, [true, false, false, true]);
+            Profile::Dev,
+            Path::new("C:/here"),
+            Target::native(HostOs::Windows).unwrap(),
+            Path::new("C:/home/include"),
+        );
+        let named: Vec<Option<&str>> = asked
+            .iter()
+            .map(|c| c.dependency.as_ref().map(|(name, _)| name.as_str()))
+            .collect();
+        assert_eq!(named, [None, Some("sdl")]);
+    }
+
+    /// A build and doctor compile every dependency; a check and lint only
+    /// those from the recipe index, which they build. Every command is
+    /// asked, so a new one is too.
+    ///
+    /// Mutation: answer every dependency for a check or lint, none of them,
+    /// or only the direct ones for a build; this test fails.
+    #[test]
+    fn which_dependencies_each_command_compiles() {
+        let mut app = ResolvedPackage::new(
+            "C:/app",
+            manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+        );
+        let mut lib = ResolvedPackage::new(
+            "C:/lib",
+            manifest("[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n"),
+        );
+        let mut sdl = ResolvedPackage::new(
+            "C:/sdl",
+            manifest("[package]\nname = \"sdl\"\nversion = \"3.4.0\"\n[lib]\n"),
+        );
+        sdl.kind = cuno_manifest::PackageKind::Recipe(Box::new(cuno_manifest::RecipeBuild {
+            source: PathBuf::from("C:/sdl/source"),
+            editable: false,
+            dir: PathBuf::from("C:/app/target/recipes/sdl"),
+            builds: PathBuf::from("C:/home/builds"),
+            options: Default::default(),
+            links: vec!["SDL3".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("cmake"),
+            ninja: PathBuf::from("ninja"),
+        }));
+        // `sdl` only through `lib`, so a command that asked only the direct
+        // dependencies would miss it.
+        lib.dependencies.push(std::sync::Arc::new(sdl));
+        app.dependencies.push(std::sync::Arc::new(lib));
+        let names = |ready_for: ReadyFor| -> Vec<String> {
+            ready_for
+                .compiled_dependencies(&app)
+                .into_iter()
+                .map(|d| d.manifest.package.name.clone())
+                .collect()
+        };
+        assert_eq!(names(ReadyFor::Build), ["sdl", "lib"]);
+        assert_eq!(names(ReadyFor::Doctor), ["sdl", "lib"]);
+        assert_eq!(names(ReadyFor::Check), ["sdl"]);
+        assert_eq!(names(ReadyFor::Lint), ["sdl"]);
     }
 }
