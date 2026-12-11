@@ -848,6 +848,18 @@ impl<'a> Toolchain<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty file standing in for `gcc` on `PATH`: off Windows made
+    /// executable, since a file that cannot run is not found there
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    fn gcc_stand_in(path: &Path) {
+        std::fs::write(path, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
     use cuno_core::ExitClass;
     use cuno_core::NameCase;
     use cuno_manifest::Manifest;
@@ -1338,7 +1350,7 @@ mod tests {
     #[test]
     fn the_steps_go_on_only_when_the_sink_does() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("gcc"), "").unwrap();
+        gcc_stand_in(&dir.path().join("gcc"));
         let env = Env::from_pairs(
             [("PATH".into(), dir.path().as_os_str().to_owned())],
             NameCase::host(),
@@ -1644,7 +1656,7 @@ mod tests {
     #[test]
     fn a_dependency_s_standard_is_checked_too() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("gcc"), "").unwrap();
+        gcc_stand_in(&dir.path().join("gcc"));
         let env = Env::from_pairs(
             [("PATH".into(), dir.path().as_os_str().to_owned())],
             NameCase::host(),
