@@ -12,7 +12,7 @@ use cuno_build::exec::SystemSpawner;
 use cuno_build::pipeline::{self, Request, Toolchain};
 use cuno_build::{bundled, toolchain};
 use cuno_core::{CunoError, Env, ExitClass, Shell};
-use cuno_manifest::{ConfigError, Profile, Settings};
+use cuno_manifest::{ConfigError, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::{HostOs, SystemRunner, Target};
 
@@ -28,6 +28,10 @@ pub struct BuildArgs {
     pub target: Option<String>,
     /// `--locked` and `--offline`.
     pub fetching: crate::Fetching,
+    /// `-p`, the workspace members to build: none means where the command
+    /// ran decides (`docs/en/specs/manifest.md`, "Locating the workspace
+    /// and choosing targets").
+    pub packages: Vec<String>,
 }
 
 /// The settings of a command that needs a project: build, check, run, test
@@ -56,6 +60,99 @@ pub(crate) fn in_project(
             cwd: cwd.to_owned(),
         })),
         Err(error) => Err(boxed(error)),
+    }
+}
+
+/// The settings of a build command or `cuno clean`: as [`in_project`], but
+/// a workspace's root, which holds no package, is taken too: there the
+/// command acts on every member (`docs/en/specs/manifest.md`, "Locating
+/// the workspace and choosing targets").
+pub(crate) fn in_project_or_workspace(
+    resolved: Result<Settings, ConfigError>,
+    cwd: &Path,
+) -> Result<Settings, Box<dyn CunoError>> {
+    match cuno_manifest::find_project(cwd, cuno_core::NameCase::host()) {
+        Ok(Some(_)) => resolved.map_err(boxed),
+        Ok(None) => Err(Box::new(CommandError::NoProject {
+            cwd: cwd.to_owned(),
+        })),
+        Err(error) => Err(boxed(error)),
+    }
+}
+
+/// The packages a build command acts on, resolved: outside a workspace the
+/// project; in one, the members `-p` names, or the member the command ran
+/// in, or at the root every member (`docs/en/specs/manifest.md`, "Locating
+/// the workspace and choosing targets").
+fn chosen<'s>(
+    settings: &'s Settings,
+    packages: &[String],
+) -> Result<Vec<&'s ResolvedPackage>, Box<dyn CunoError>> {
+    let Some(workspace) = &settings.workspace else {
+        if !packages.is_empty() {
+            return Err(Box::new(CommandError::PackageOutsideWorkspace));
+        }
+        let project = settings
+            .project
+            .as_ref()
+            .expect("in_project found the project the settings were read from");
+        return Ok(vec![project]);
+    };
+    let member = |name: &str| {
+        settings
+            .members
+            .iter()
+            .find(|m| m.manifest.package.name == name)
+    };
+    if !packages.is_empty() {
+        let mut chosen = Vec::new();
+        for name in packages {
+            let Some(found) = member(name) else {
+                return Err(Box::new(CommandError::NotAMember {
+                    name: name.clone(),
+                    root: workspace.root.clone(),
+                    members: workspace.members.iter().map(|m| m.name.clone()).collect(),
+                }));
+            };
+            if !chosen
+                .iter()
+                .any(|c: &&ResolvedPackage| std::ptr::eq(*c, found))
+            {
+                chosen.push(found);
+            }
+        }
+        return Ok(chosen);
+    }
+    Ok(match &settings.project {
+        Some(project) => vec![member(&project.manifest.package.name).unwrap_or(project)],
+        None => settings.members.iter().collect(),
+    })
+}
+
+/// The one of `chosen` that `cuno run` runs: the only one with an
+/// executable to build. Two or more are a usage error naming them
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+fn runnable<'s>(
+    chosen: &[&'s ResolvedPackage],
+    settings: &Settings,
+    host: HostOs,
+) -> Result<&'s ResolvedPackage, Box<dyn CunoError>> {
+    let with_programs: Vec<&ResolvedPackage> = (chosen.iter().copied())
+        .filter(|p| {
+            cuno_build::sources::classify(p.root(), &p.manifest, &settings.target_dir, host)
+                .is_ok_and(|s| !s.bins.is_empty())
+        })
+        .collect();
+    match with_programs[..] {
+        [one] => Ok(one),
+        // None has one: the first, whose build says so.
+        [] => Ok(chosen[0]),
+        _ => Err(Box::new(CommandError::WhichToRun {
+            members: (with_programs.iter())
+                .map(|p| p.manifest.package.name.clone())
+                .collect(),
+        })),
     }
 }
 
@@ -111,7 +208,7 @@ pub fn build(
     let started = Instant::now();
     refuse_target(args.target.as_deref())?;
     let profile = profile_named(args.release, args.profile.as_deref())?;
-    let settings = in_project(settings, cwd)?;
+    let settings = in_project_or_workspace(settings, cwd)?;
     let settings = crate::with_dependencies(
         settings,
         args.fetching,
@@ -123,14 +220,10 @@ pub fn build(
         shell,
     )
     .map_err(boxed)?;
-    let package = settings
-        .project
-        .as_ref()
-        .expect("in_project found the project the settings were read from");
-    let (root, manifest) = (package.root(), &package.manifest);
-
-    // The compiler, its environment, and its pairing with the standard
-    // library, checked before anything is built (toolchain.md).
+    // The packages built: in a workspace those `-p` names, or where the
+    // command ran decides (`docs/en/specs/manifest.md`, "Locating the
+    // workspace and choosing targets").
+    let mut chosen = chosen(&settings, &args.packages)?;
     // `goal` is the command's; the pipeline gets its own, and the command's
     // is still read after the build, for what `cuno run` and `cuno test` do
     // with what was built.
@@ -151,108 +244,164 @@ pub fn build(
         ),
         Goal::Test { .. } => (pipeline::Goal::Test, None),
     };
+    // `cuno run` builds and runs one member: the one with an executable
+    // when several are chosen (commands.md, "`cuno run`").
+    if run.is_some() && chosen.len() > 1 {
+        chosen = vec![runnable(&chosen, &settings, host)?];
+    }
+    // The compiler, its environment, and its pairing with the standard
+    // library, checked for every member built before anything is built
+    // (toolchain.md); members built together share one compiler.
     let runner = SystemRunner::new();
-    let toolchain::Ready {
-        selected, prepared, ..
-    } = toolchain::ready(
-        pipeline_goal.ready_for(),
-        &settings,
-        package,
-        profile,
-        env,
-        host,
-        build_target,
-        temp,
-        &runner,
-        &SystemRegistry,
-        shell,
-    )?;
+    let mut readied = Vec::new();
+    for package in &chosen {
+        let toolchain::Ready {
+            selected, prepared, ..
+        } = toolchain::ready(
+            pipeline_goal.ready_for(),
+            &settings,
+            package,
+            profile,
+            env,
+            host,
+            build_target,
+            temp,
+            &runner,
+            &SystemRegistry,
+            shell,
+        )?;
+        readied.push((package.manifest.package.name.clone(), selected, prepared));
+    }
+    let (first_name, selected, prepared) = &readied[0];
+    if let Some((name, other, _)) = readied
+        .iter()
+        .find(|(_, s, _)| s.kind != selected.kind || s.executable != selected.executable)
+    {
+        return Err(Box::new(CommandError::DifferentCompilers {
+            members: [
+                (
+                    first_name.clone(),
+                    format!("{} {}", selected.kind.name(), selected.version),
+                ),
+                (
+                    name.clone(),
+                    format!("{} {}", other.kind.name(), other.version),
+                ),
+            ],
+        }));
+    }
     let jobs = settings.jobs.get() as usize;
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
-    let request = Request {
-        package,
-        target_dir: &settings.target_dir,
-        profile,
-        goal: pipeline_goal,
-        host,
-        target: build_target,
-        bundled: &bundled,
-        jobs,
-        started,
-        toolchain: Toolchain::new(&selected, &prepared),
-        spawner: &SystemSpawner,
-        sources: &settings.dependency_sources,
+    // A workspace's steps run in its root; its members' rules need no
+    // `allow-build` (`docs/en/specs/manifest.md`, "What is shared").
+    let members: Vec<String> = (settings.members.iter())
+        .map(|m| m.manifest.package.name.clone())
+        .collect();
+    let runs_in = |package: &ResolvedPackage| -> PathBuf {
+        settings
+            .workspace
+            .as_ref()
+            .map_or_else(|| package.root().to_owned(), |w| w.root.clone())
     };
+    let roots: Vec<PathBuf> = chosen.iter().map(|p| runs_in(p)).collect();
+    let requests: Vec<Request<'_>> = (chosen.iter().zip(&roots))
+        .map(|(package, runs_in)| Request {
+            package,
+            target_dir: &settings.target_dir,
+            profile,
+            goal: pipeline_goal,
+            host,
+            target: build_target,
+            bundled: &bundled,
+            jobs,
+            started,
+            toolchain: Toolchain::new(selected, prepared),
+            spawner: &SystemSpawner,
+            sources: &settings.dependency_sources,
+            runs_in,
+            members: &members,
+        })
+        .collect();
     // Beside compile_commands.json, so editors format and analyse as cuno
     // does (dev-tools.md, "Configuration"); a file that cannot be written
     // or is the user's, only costs the editor.
-    for warning in cuno_tools::write_editor_files(root, manifest) {
-        shell.warning(warning);
+    for package in &chosen {
+        for warning in cuno_tools::write_editor_files(package.root(), &package.manifest) {
+            shell.warning(warning);
+        }
     }
-    let built = pipeline::build(&request, shell).map_err(boxed)?;
+    let built = pipeline::build_members(&requests, shell).map_err(boxed)?;
     if let Goal::Test { filter, nocapture } = &goal {
-        let executables: Vec<cuno_test::TestExecutable> = built
-            .test_executables
-            .into_iter()
-            .map(|test| cuno_test::TestExecutable {
-                path: test.path,
-                tests_file: test.file.clone(),
-            })
-            .collect();
-        // Beside the test build's own output, so `cuno clean` removes
-        // whatever an interrupted run leaves; each run makes a directory of
-        // its own there (`build.md`, "Output directory").
-        let layout = cuno_build::layout::Layout::new(
-            &settings.target_dir,
-            profile,
-            root,
-            host,
-            build_target,
-        );
-        let scratch = layout.for_tests().test_dir();
-        // The shared libraries of shared dependencies sit beside the
-        // program's executables, not the tests'. On Windows the tests find
-        // the DLLs on `PATH`; on Linux each test executable records the
-        // directory itself, so the environment is left as given
-        // (`docs/en/specs/dependencies.md`, "Building together with
-        // dependencies").
-        let test_env = match build_target.os() {
-            cuno_toolchain::TargetOs::Windows => {
-                let mut path = std::ffi::OsString::from(layout.profile_dir());
-                if let Some(rest) = env.get("PATH") {
-                    path.push(";");
-                    path.push(rest);
-                }
-                env.with("PATH", path)
-            }
-            // macOS's test executables record it too (`@executable_path`).
-            cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
-        };
-        let summary = cuno_test::run(
-            &cuno_test::TestRun {
-                executables: &executables,
-                filter: filter.as_deref(),
-                nocapture: *nocapture,
-                jobs,
+        // Each member's tests, in its own root, in the members' order; 0
+        // only when every member's succeeded.
+        let mut succeeded = true;
+        for (package, built) in chosen.iter().zip(built) {
+            let root = package.root();
+            let executables: Vec<cuno_test::TestExecutable> = built
+                .test_executables
+                .into_iter()
+                .map(|test| cuno_test::TestExecutable {
+                    path: test.path,
+                    tests_file: test.file.clone(),
+                })
+                .collect();
+            // Beside the test build's own output, so `cuno clean` removes
+            // whatever an interrupted run leaves; each run makes a directory of
+            // its own there (`build.md`, "Output directory").
+            let layout = cuno_build::layout::Layout::new(
+                &settings.target_dir,
+                profile,
                 root,
-                cwd,
-                // The environment cuno was given, as `cuno run` passes it,
-                // with the DLLs' directory on `PATH` on Windows.
-                env: &test_env,
-                scratch: &scratch,
-                case: host.name_case(),
-                launcher: &cuno_test::SystemLauncher,
-                tests_dir: cuno_build::sources::TESTS_DIR,
-                scratch_command: cuno_build::pipeline::TEST_SCRATCH_COMMAND,
-                result_file: cuno_build::pipeline::test_result_file,
-            },
-            shell,
-        );
-        // commands.md, "`cuno test [filter]`": 0 only when every test that was
-        // to run ran and none failed.
-        return Ok(if summary.succeeded() { 0 } else { 1 });
+                host,
+                build_target,
+            );
+            let scratch = layout.for_tests().test_dir();
+            // The shared libraries of shared dependencies sit beside the
+            // program's executables, not the tests'. On Windows the tests find
+            // the DLLs on `PATH`; on Linux each test executable records the
+            // directory itself, so the environment is left as given
+            // (`docs/en/specs/dependencies.md`, "Building together with
+            // dependencies").
+            let test_env = match build_target.os() {
+                cuno_toolchain::TargetOs::Windows => {
+                    let mut path = std::ffi::OsString::from(layout.profile_dir());
+                    if let Some(rest) = env.get("PATH") {
+                        path.push(";");
+                        path.push(rest);
+                    }
+                    env.with("PATH", path)
+                }
+                // macOS's test executables record it too (`@executable_path`).
+                cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
+            };
+            let summary = cuno_test::run(
+                &cuno_test::TestRun {
+                    executables: &executables,
+                    filter: filter.as_deref(),
+                    nocapture: *nocapture,
+                    jobs,
+                    root,
+                    cwd,
+                    // The environment cuno was given, as `cuno run` passes it,
+                    // with the DLLs' directory on `PATH` on Windows.
+                    env: &test_env,
+                    scratch: &scratch,
+                    case: host.name_case(),
+                    launcher: &cuno_test::SystemLauncher,
+                    tests_dir: cuno_build::sources::TESTS_DIR,
+                    scratch_command: cuno_build::pipeline::TEST_SCRATCH_COMMAND,
+                    result_file: cuno_build::pipeline::test_result_file,
+                },
+                shell,
+            );
+            // commands.md, "`cuno test [filter]`": 0 only when every test that was
+            // to run ran and none failed.
+            succeeded &= summary.succeeded();
+        }
+        return Ok(if succeeded { 0 } else { 1 });
     }
-    let (Some(exe), Some(args)) = (built.exe, run) else {
+    let root = chosen[0].root();
+    let (Some(exe), Some(args)) = (built.into_iter().next().and_then(|b| b.exe), run) else {
         return Ok(0);
     };
     let shown = cuno_core::program::shown(&exe, cwd);
@@ -351,6 +500,27 @@ pub enum CommandError {
     },
     /// `--target`, reserved for cross-compiling.
     TargetNotSupported,
+    /// `-p` outside a workspace.
+    PackageOutsideWorkspace,
+    /// `-p` naming a package that is not a member.
+    NotAMember {
+        /// The name given.
+        name: String,
+        /// The workspace's root.
+        root: PathBuf,
+        /// Its members' names.
+        members: Vec<String>,
+    },
+    /// `cuno run` with several members holding an executable, and no `-p`.
+    WhichToRun {
+        /// Their names.
+        members: Vec<String>,
+    },
+    /// Members built together for which different compilers are selected.
+    DifferentCompilers {
+        /// Two of them, each with its compiler as shown.
+        members: [(String, String); 2],
+    },
     /// Run at a workspace's root, which holds no package.
     WorkspaceRoot {
         /// The workspace's root.
@@ -375,6 +545,25 @@ impl fmt::Display for CommandError {
             ),
             CommandError::UnknownProfile { name } => write!(f, "no profile named `{name}`"),
             CommandError::TargetNotSupported => f.write_str("--target is not supported yet"),
+            CommandError::PackageOutsideWorkspace => {
+                f.write_str("-p picks members of a workspace, and this project is in none")
+            }
+            CommandError::NotAMember { name, root, .. } => write!(
+                f,
+                "`{name}` is not a member of the workspace at {}",
+                root.display()
+            ),
+            CommandError::WhichToRun { members } => write!(
+                f,
+                "more than one member has a program to run: {}",
+                members.join(", ")
+            ),
+            CommandError::DifferentCompilers {
+                members: [(a, x), (b, y)],
+            } => write!(
+                f,
+                "the members `{a}` and `{b}` select different compilers ({x} and {y}), and are built together"
+            ),
             CommandError::WorkspaceRoot { root } => write!(
                 f,
                 "{} is a workspace's root, which holds no package of its own",
@@ -398,7 +587,12 @@ impl CunoError for CommandError {
             CommandError::NoProject { .. }
             | CommandError::UnknownProfile { .. }
             | CommandError::TargetNotSupported
-            | CommandError::WorkspaceRoot { .. } => ExitClass::Setup,
+            | CommandError::WorkspaceRoot { .. }
+            | CommandError::NotAMember { .. }
+            | CommandError::DifferentCompilers { .. } => ExitClass::Setup,
+            CommandError::PackageOutsideWorkspace | CommandError::WhichToRun { .. } => {
+                ExitClass::Usage
+            }
         }
     }
 
@@ -410,6 +604,14 @@ impl CunoError for CommandError {
             CommandError::UnknownProfile { .. } => Some(format!("use {}", profile_names())),
             CommandError::WorkspaceRoot { .. } => {
                 Some("run it in the directory of the member to build".to_owned())
+            }
+            CommandError::PackageOutsideWorkspace => Some("remove -p".to_owned()),
+            CommandError::NotAMember { members, .. } => {
+                Some(format!("its members are {}", members.join(", ")))
+            }
+            CommandError::WhichToRun { .. } => Some("choose one with -p".to_owned()),
+            CommandError::DifferentCompilers { .. } => {
+                Some("select one compiler for every member, or build them apart with -p".to_owned())
             }
             CommandError::TargetNotSupported | CommandError::CannotRun { .. } => None,
         }

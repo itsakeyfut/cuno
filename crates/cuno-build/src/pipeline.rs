@@ -41,7 +41,7 @@ pub fn write_compile_commands(
     bundled: &Path,
 ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
     let sources = sources::classify(package.root(), &package.manifest, target_dir, host)?;
-    let generated = dev_rules(package, target_dir, host, target, tool.env)?;
+    let generated = dev_rules(package, target_dir, host, target, tool.env, &[])?;
     let body: Vec<_> = (sources.body.iter().cloned())
         .chain(crate::rules::generated_sources(&generated.steps))
         .collect();
@@ -74,7 +74,7 @@ pub fn run_rules(
     sources: &std::collections::BTreeMap<String, String>,
     shell: &mut Shell,
 ) -> Result<(), BuildError> {
-    let rules = dev_rules(package, target_dir, host, target, tool.env)?;
+    let rules = dev_rules(package, target_dir, host, target, tool.env, &[])?;
     let case = host.name_case();
     let mut steps = Vec::new();
     for theirs in &rules.dependencies {
@@ -105,7 +105,8 @@ pub fn run_rules(
     }
     run_graph(
         &GraphRun {
-            package,
+            packages: &[package],
+            runs_in: package.root(),
             target_dir,
             tool,
             profile: Profile::Dev,
@@ -282,13 +283,23 @@ pub struct Request<'a> {
     /// name, for its `Compiling` line; the project itself has no entry
     /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
     pub sources: &'a std::collections::BTreeMap<String, String>,
+    /// Where the steps run: the workspace's root in one, the package's
+    /// otherwise (`docs/en/specs/manifest.md`, "What is shared").
+    pub runs_in: &'a Path,
+    /// The workspace's members, by name, whose rules run without
+    /// `allow-build`; empty outside a workspace.
+    pub members: &'a [String],
 }
 
 /// What [`run_graph`] runs a graph for.
 struct GraphRun<'a, 't> {
-    /// The project: its line, the package named when no step is to blame,
-    /// and the dependencies whose lines and recipe homes there are.
-    package: &'a ResolvedPackage,
+    /// The packages built, the members of a workspace or the one project:
+    /// their lines, the package named when no step is to blame (the
+    /// first), and the dependencies whose lines and recipe homes there are.
+    packages: &'a [&'a ResolvedPackage],
+    /// Where the steps run: the workspace's root, or the project's
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    runs_in: &'a Path,
     /// The output directory, marked cuno's.
     target_dir: &'a cuno_manifest::OutputDir,
     /// The compiler, named on the project's line, and what the build
@@ -325,13 +336,13 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         &tool.include,
         run.host.name_case(),
     );
-    let _recipes = hold_recipe_homes(run.package, tool, run.profile, run.target, shell)?;
+    let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
     let mut progress = cuno_core::progress::Progress::default();
     let result = exec::execute(
         graph,
         tool.env,
-        run.package.root(),
+        run.runs_in,
         run.jobs,
         run.spawner,
         Some(&records),
@@ -349,7 +360,7 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     let link = first.is_some_and(|step| fails_as_link(&step.kind));
     Err(BuildError::Failed {
         package: first.map_or_else(
-            || run.package.manifest.package.name.clone(),
+            || run.packages[0].manifest.package.name.clone(),
             |step| step.package.clone(),
         ),
         link,
@@ -396,20 +407,9 @@ struct PackageLines {
 
 impl PackageLines {
     fn new(run: &GraphRun<'_, '_>) -> PackageLines {
-        let project = &run.package.manifest.package;
         let mut lines = std::collections::BTreeMap::new();
-        lines.insert(
-            project.name.clone(),
-            format!(
-                "{} v{} ({} {})",
-                project.name,
-                project.version,
-                run.tool.selected.kind.name(),
-                run.tool.selected.version
-            ),
-        );
         // Names are unique in a resolved graph (dependencies.md).
-        for dependency in run.package.dependencies_in_build_order() {
+        for dependency in (run.packages.iter()).flat_map(|p| p.dependencies_in_build_order()) {
             let package = &dependency.manifest.package;
             let line = match run.sources.get(&package.name) {
                 Some(source) => format!("{} v{} ({source})", package.name, package.version),
@@ -417,13 +417,27 @@ impl PackageLines {
             };
             lines.insert(package.name.clone(), line);
         }
+        // After the dependencies: a member another member uses is shown as
+        // what is built, with the compiler.
+        for project in run.packages.iter().map(|p| &p.manifest.package) {
+            lines.insert(
+                project.name.clone(),
+                format!(
+                    "{} v{} ({} {})",
+                    project.name,
+                    project.version,
+                    run.tool.selected.kind.name(),
+                    run.tool.selected.version
+                ),
+            );
+        }
         PackageLines {
             verb: run.verb,
             lines,
             announced: std::collections::BTreeSet::new(),
             held: Vec::new(),
             dated_ahead: std::collections::BTreeSet::new(),
-            root: run.package.root().to_path_buf(),
+            root: run.runs_in.to_path_buf(),
             case: run.host.name_case(),
         }
     }
@@ -577,7 +591,15 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // The dependencies' rules, refused when not allowed before anything
     // runs, and run by every command, a check's too, which builds no
     // dependency: what they make may be included here.
-    let dependency_rules = dependency_rules(package, target_dir, profile, host, target, tool.env)?;
+    let dependency_rules = dependency_rules(
+        package,
+        target_dir,
+        profile,
+        host,
+        target,
+        tool.env,
+        request.members,
+    )?;
     // Planned before any compile's settings, whose include path has their
     // directory when they planned steps; a rule that cannot be planned is
     // reported below, after the sources' and the dependencies' problems,
@@ -622,7 +644,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let package = &manifest.package.name;
     // The plan takes the program or test variant itself; this one names
     // the executables the build leaves.
-    let layout = Layout::new(target_dir, profile, root, host, target);
+    let layout = Layout::new(target_dir, profile, root, host, target).running_in(request.runs_in);
     let layout = if test { layout.for_tests() } else { layout };
     // What the compiler's tools could not open, refused before anything
     // compiles (toolchain.md, "MinGW (GCC)"). `lib-dirs` and `lto` are the
@@ -761,7 +783,8 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             package,
             sources: &with_generated,
             products,
-            layout: &Layout::new(target_dir, profile, root, host, target),
+            layout: &Layout::new(target_dir, profile, root, host, target)
+                .running_in(request.runs_in),
             kind: tool.selected.kind,
             version: tool.selected.version,
             program: &tool.selected.executable,
@@ -996,6 +1019,7 @@ fn plan_dependency(
             request.host,
             request.target,
         )
+        .running_in(request.runs_in)
         .for_dependency(dependency.root()),
         kind: tool.selected.kind,
         version: tool.selected.version,
@@ -1076,64 +1100,94 @@ fn make_compiles_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
 /// Builds `request`, printing what a build prints to `shell`
 /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
 pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildError> {
+    let mut built = build_members(std::slice::from_ref(request), shell)?;
+    Ok(built.remove(0))
+}
+
+/// Builds every one of `requests`, a workspace's members, as one graph:
+/// each planned as a root is, and a step two of them plan, a dependency
+/// they share, kept once; then one `Finished` line. Members sharing a
+/// dependency that would build it with different binary-compatibility
+/// settings are refused before anything runs (`docs/en/specs/manifest.md`,
+/// "What is shared"). Every request shares the output directory, the
+/// profile, the toolchain and where its steps run. What each built comes
+/// back in their order.
+pub fn build_members(
+    requests: &[Request<'_>],
+    shell: &mut Shell,
+) -> Result<Vec<Built>, BuildError> {
+    let first = &requests[0];
     let Request {
-        package,
         target_dir,
         profile,
         host,
         target,
         bundled,
         ..
-    } = *request;
-    let (root, manifest) = (package.root(), &package.manifest);
-    let tool = &request.toolchain;
-    let Planned {
-        graph,
-        sources,
-        layout,
-        mode,
-        exe,
-        executables,
-        test,
-    } = plan(request, shell)?;
-    let package = &manifest.package.name;
-    let verb = match mode {
-        Mode::Compile => "Compiling",
-        Mode::Check => "Checking",
-    };
-
-    // Written before anything runs, so it is current even when a compile
-    // fails.
-    let written = dev_rules(request.package, target_dir, host, target, tool.env).map(|generated| {
-        compile_commands(
+    } = *first;
+    let tool = &first.toolchain;
+    same_compatibility(requests)?;
+    let mut graph = Graph::default();
+    // Each output in `graph`, so another member's step making it is kept once.
+    let mut made: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    let mut members = Vec::new();
+    let mut mode = Mode::Compile;
+    for request in requests {
+        let planned = plan(request, shell)?;
+        mode = planned.mode;
+        // Written before anything runs, so it is current even when a
+        // compile fails.
+        let written = dev_rules(
             request.package,
             target_dir,
             host,
             target,
-            tool,
-            bundled,
-            &sources,
-            &generated,
+            tool.env,
+            request.members,
         )
-    });
-    // The dev build's rules may fail to plan where this build's did not;
-    // compile_commands.json is the editors', so this build goes on.
-    let written = written.map_err(|e| e.to_string());
-    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
-        shell.warning(format!("could not write {}: {e}", compdb::FILE));
+        .map(|generated| {
+            compile_commands(
+                request.package,
+                target_dir,
+                host,
+                target,
+                tool,
+                bundled,
+                &planned.sources,
+                &generated,
+            )
+        });
+        // The dev build's rules may fail to plan where this build's did
+        // not; compile_commands.json is the editors', so this build goes on.
+        let written = written.map_err(|e| e.to_string());
+        if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
+            shell.warning(format!("could not write {}: {e}", compdb::FILE));
+        }
+        join(&mut graph, &mut made, planned.graph)?;
+        members.push((
+            planned.layout,
+            planned.exe,
+            planned.executables,
+            planned.test,
+        ));
     }
-
+    let verb = match mode {
+        Mode::Compile => "Compiling",
+        Mode::Check => "Checking",
+    };
+    let packages: Vec<&ResolvedPackage> = requests.iter().map(|r| r.package).collect();
     run_graph(
         &GraphRun {
-            package: request.package,
+            packages: &packages,
+            runs_in: first.runs_in,
             target_dir,
             tool,
             profile,
             host,
             target,
-            jobs: request.jobs,
-            spawner: request.spawner,
-            sources: request.sources,
+            jobs: first.jobs,
+            spawner: first.spawner,
+            sources: first.sources,
             verb,
         },
         &graph,
@@ -1141,12 +1195,14 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     )?;
     // Beside the executables of the profile, where the tests find them
     // too, as a shared dependency cuno built is.
-    place_recipe_shared_libraries(
-        request.package,
-        &Layout::new(target_dir, profile, root, host, target),
-    )?;
+    for request in requests {
+        place_recipe_shared_libraries(
+            request.package,
+            &Layout::new(target_dir, profile, request.package.root(), host, target),
+        )?;
+    }
 
-    let settings = manifest.profile_settings(profile);
+    let settings = first.package.manifest.profile_settings(profile);
     let optimized = match settings.opt_level {
         OptLevel::O0 => "unoptimized",
         OptLevel::O1 | OptLevel::O2 | OptLevel::O3 | OptLevel::Size => "optimized",
@@ -1161,23 +1217,119 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         format!(
             "`{}` profile [{optimized}{debuginfo}] in {:.2}s",
             profile.as_str(),
-            request.started.elapsed().as_secs_f64()
+            first.started.elapsed().as_secs_f64()
         ),
     );
-    // Only a test build leaves executables; a check of the tests links none.
-    let test_executables = executables
-        .into_iter()
-        .filter(|_| test)
-        .map(|exe| BuiltTest {
-            path: layout.test_exe(package, &exe.name),
-            name: exe.name,
-            file: exe.file.map(|f| f.path),
+    Ok((requests.iter().zip(members))
+        .map(|(request, (layout, exe, executables, test))| {
+            let package = &request.package.manifest.package.name;
+            // Only a test build leaves executables; a check of the tests
+            // links none.
+            let test_executables = executables
+                .into_iter()
+                .filter(|_| test)
+                .map(|exe| BuiltTest {
+                    path: layout.test_exe(package, &exe.name),
+                    name: exe.name,
+                    file: exe.file.map(|f| f.path),
+                })
+                .collect();
+            Built {
+                exe,
+                test_executables,
+            }
         })
-        .collect();
-    Ok(Built {
-        exe,
-        test_executables,
-    })
+        .collect())
+}
+
+/// `other`'s steps added to `graph`, except one that a step of `graph`
+/// already is, making the same output, which `made` records: that one, a
+/// dependency another member planned too, is the kept step, and what
+/// waited on it waits on that. A different step making the same output,
+/// two members' executables of one name, is an error
+/// (`docs/en/specs/manifest.md`, "What is shared").
+fn join(
+    graph: &mut Graph,
+    made: &mut std::collections::HashMap<PathBuf, usize>,
+    other: Graph,
+) -> Result<(), BuildError> {
+    let mut index = Vec::with_capacity(other.steps.len());
+    for mut step in other.steps {
+        for after in &mut step.after {
+            *after = index[*after];
+        }
+        if let Some(&kept) = made.get(&step.output) {
+            let kept_step = &graph.steps[kept];
+            if *kept_step != step {
+                return Err(BuildError::SameOutput {
+                    output: step.output,
+                    packages: [kept_step.package.clone(), step.package],
+                });
+            }
+            index.push(kept);
+            continue;
+        }
+        let at = graph.steps.len();
+        made.insert(step.output.clone(), at);
+        index.push(at);
+        graph.steps.push(step);
+    }
+    Ok(())
+}
+
+/// Refuses members built together that would build a dependency they share
+/// with different `runtime`, `exceptions` or `rtti`: a dependency is built
+/// with its root's, and once (`docs/en/specs/manifest.md`, "What is
+/// shared").
+fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
+    for (i, a) in requests.iter().enumerate() {
+        for b in &requests[i + 1..] {
+            let os = cuno_manifest::Os::from(a.target.os());
+            let (ours, theirs) = (
+                a.package.manifest.compatibility(os),
+                b.package.manifest.compatibility(os),
+            );
+            if ours == theirs {
+                continue;
+            }
+            let names = |p: &ResolvedPackage| -> Vec<String> {
+                (p.dependencies_in_build_order().iter())
+                    .map(|d| d.manifest.package.name.clone())
+                    .collect()
+            };
+            let theirs_use = names(b.package);
+            let Some(shared) = names(a.package)
+                .into_iter()
+                .find(|n| theirs_use.contains(n))
+            else {
+                continue;
+            };
+            // As `Cuno.toml` writes the value, or that it is not written.
+            fn shown<T: std::fmt::Debug>(value: Option<T>) -> String {
+                value.map_or_else(|| "unset".to_owned(), |v| format!("{v:?}").to_lowercase())
+            }
+            let (setting, x, y) = if ours.runtime != theirs.runtime {
+                ("runtime", shown(ours.runtime), shown(theirs.runtime))
+            } else if ours.exceptions != theirs.exceptions {
+                (
+                    "exceptions",
+                    shown(ours.exceptions),
+                    shown(theirs.exceptions),
+                )
+            } else {
+                ("rtti", shown(ours.rtti), shown(theirs.rtti))
+            };
+            return Err(BuildError::MembersDisagree {
+                shared,
+                setting,
+                members: Box::new([
+                    (a.package.manifest.package.name.clone(), x),
+                    (b.package.manifest.package.name.clone(), y),
+                ]),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The name of the file a `cuno test` run writes the result of the
@@ -1430,6 +1582,124 @@ pub(crate) mod tests {
              \x20  Compiling app v0.1.0 (clang 22.1.8)\n\
              app's warning\n\
              other's warning\n"
+        );
+    }
+
+    /// In a workspace a member's steps run in the workspace's root, so the
+    /// paths GCC is given are written from there, the member's directory
+    /// first (`docs/en/specs/manifest.md`, "What is shared").
+    ///
+    /// Mutation: lay a member out from its own root whatever `runs_in`
+    /// says; this test fails.
+    #[test]
+    fn a_member_s_paths_are_written_from_the_workspace_s_root() {
+        let (root, manifest) = package();
+        let package = ResolvedPackage::new(root.path(), manifest);
+        let gcc: &'static Selected = Box::leak(Box::new(Selected {
+            kind: CompilerKind::Gcc,
+            executable: PathBuf::from("gcc.exe"),
+            version: Version::find_in("14.2.0").unwrap(),
+            msvc: None,
+            source: cuno_toolchain::select::Source::CommandLine,
+        }));
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let fake = Fake::default();
+        let workspace = root.path().parent().unwrap();
+        let request = Request {
+            package: &package,
+            target_dir: &cuno_manifest::OutputDir::for_tests(workspace.join("target")),
+            profile: Profile::Dev,
+            goal: Goal::Build,
+            host: HostOs::Windows,
+            target: Target::native(HostOs::Windows).unwrap(),
+            bundled: Path::new(BUNDLED),
+            jobs: 1,
+            started: Instant::now(),
+            toolchain: Toolchain {
+                selected: gcc,
+                env: &env,
+                include: Vec::new(),
+                identity: Vec::new(),
+            },
+            spawner: &fake,
+            sources: &std::collections::BTreeMap::new(),
+            runs_in: workspace,
+            members: &[],
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        let planned = plan(&request, &mut shell).unwrap();
+        // The object, in the workspace's `target/`, from the workspace's root.
+        let object = Path::new("target/debug/obj/app/src/main.cpp.obj");
+        assert!(
+            (planned.graph.steps.iter()).any(|s| s.args.iter().any(|a| Path::new(a) == object)),
+            "{:?}",
+            planned
+                .graph
+                .steps
+                .iter()
+                .map(|s| &s.args)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Joining a second member's plan keeps a step the first already made
+    /// once, points what waited on it at the kept one, and refuses a
+    /// different step making the same output (`docs/en/specs/manifest.md`,
+    /// "What is shared").
+    ///
+    /// Mutation: append every step, or keep the first of two steps making
+    /// one output whatever they are; this test fails.
+    #[test]
+    fn a_shared_step_is_kept_once() {
+        let step = |package: &str, output: &str, after: &[usize]| Step {
+            output: PathBuf::from(output),
+            after: after.to_vec(),
+            ..step_of(package)
+        };
+        let mut graph = Graph::default();
+        let mut made = std::collections::HashMap::new();
+        join(
+            &mut graph,
+            &mut made,
+            Graph {
+                steps: vec![
+                    step("engine", "engine.lib", &[]),
+                    step("game", "game.exe", &[0]),
+                ],
+            },
+        )
+        .unwrap();
+        join(
+            &mut graph,
+            &mut made,
+            Graph {
+                steps: vec![
+                    step("engine", "engine.lib", &[]),
+                    step("editor", "editor.exe", &[0]),
+                ],
+            },
+        )
+        .unwrap();
+        let outputs: Vec<&Path> = graph.steps.iter().map(|s| s.output.as_path()).collect();
+        assert_eq!(
+            outputs,
+            [
+                Path::new("engine.lib"),
+                Path::new("game.exe"),
+                Path::new("editor.exe")
+            ]
+        );
+        assert_eq!(graph.steps[2].after, [0]);
+        let clash = join(
+            &mut graph,
+            &mut made,
+            Graph {
+                steps: vec![step("tool", "game.exe", &[])],
+            },
+        );
+        assert!(
+            matches!(clash, Err(BuildError::SameOutput { .. })),
+            "{clash:?}"
         );
     }
 
@@ -1756,6 +2026,8 @@ pub(crate) mod tests {
             },
             spawner: fake,
             sources: &std::collections::BTreeMap::new(),
+            runs_in: package.root(),
+            members: &[],
         };
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);
@@ -1985,6 +2257,8 @@ pub(crate) mod tests {
             },
             spawner: &fake,
             sources: &std::collections::BTreeMap::new(),
+            runs_in: package.root(),
+            members: &[],
         };
         let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
         match plan(&request, &mut shell) {

@@ -10,7 +10,7 @@ use cuno_core::{CunoError, ExitClass, Shell};
 use cuno_manifest::{ConfigError, Settings};
 use cuno_toolchain::{HostOs, Target};
 
-use crate::build::{in_project, profile_named};
+use crate::build::{in_project_or_workspace, profile_named};
 
 /// The options of `cuno clean`.
 #[derive(Debug, Default)]
@@ -39,7 +39,7 @@ pub fn clean(
         (false, None) => None,
         (release, name) => Some(profile_named(release, name.as_deref())?),
     };
-    let settings = in_project(resolved, cwd)?;
+    let settings = in_project_or_workspace(resolved, cwd)?;
     let root = settings
         .project
         .as_ref()

@@ -361,6 +361,9 @@ struct BuildOpts {
     /// How many steps to run at once (default: the number of cores)
     #[arg(short, long, value_name = "N")]
     jobs: Option<NonZeroU32>,
+    /// The workspace members to build (repeatable)
+    #[arg(short, long = "package", value_name = "NAME")]
+    package: Vec<String>,
     #[command(flatten)]
     fetch: FetchOpts,
 }
@@ -402,6 +405,7 @@ impl From<BuildOpts> for build::BuildArgs {
             profile: o.profile,
             target: o.target,
             fetching: o.fetch.into(),
+            packages: o.package,
         }
     }
 }

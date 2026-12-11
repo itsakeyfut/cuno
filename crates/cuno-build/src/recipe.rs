@@ -137,15 +137,16 @@ pub(crate) fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError>
 /// the order of their directories' names, the same in every cuno, so two
 /// cunos each holding one never wait for each other.
 pub(crate) fn hold_recipe_homes(
-    package: &ResolvedPackage,
+    packages: &[&ResolvedPackage],
     tool: &Toolchain<'_>,
     profile: Profile,
     target: Target,
     shell: &mut Shell,
 ) -> Result<Vec<std::fs::File>, BuildError> {
-    let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = package
-        .dependencies_in_build_order()
-        .into_iter()
+    // Every package's at once, each held once: a recipe two members of a
+    // workspace use is one home, which a second hold would wait on forever.
+    let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = (packages.iter())
+        .flat_map(|package| package.dependencies_in_build_order())
         .filter_map(|dependency| {
             let recipe = dependency.recipe()?;
             let (dir, key) = recipe_home(tool, profile, target, dependency, recipe);

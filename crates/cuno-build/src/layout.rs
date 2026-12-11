@@ -208,6 +208,14 @@ impl Layout {
         }
     }
 
+    /// The same layout with its steps run in `dir`, a workspace's root, whose
+    /// paths it then writes from (`docs/en/specs/manifest.md`, "What is
+    /// shared").
+    pub fn running_in(mut self, dir: &Path) -> Layout {
+        self.runs_in = paths::lexical(dir);
+        self
+    }
+
     /// The same build's layout of the dependency at `root`: its objects
     /// are named from its own directory, into the same output directory,
     /// and its paths are still written from where the steps run, the root

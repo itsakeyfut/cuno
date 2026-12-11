@@ -79,12 +79,11 @@ fn a_member_builds_into_the_workspace_s_target_and_lock() {
 }
 
 /// What a workspace refuses, each with exit code 3: a package inside it
-/// that no member or exclusion names, a member naming its own output
-/// directory, and, until every member is built from there, a build at the
-/// root (`docs/en/specs/manifest.md`, "Workspaces (`[workspace]`)").
+/// that no member or exclusion names, and a member naming its own output
+/// directory (`docs/en/specs/manifest.md`, "Workspaces (`[workspace]`)").
 ///
-/// Mutation: build the unlisted package alone, accept the member's
-/// `target-dir`, or build nothing at the root and succeed; this test fails.
+/// Mutation: build the unlisted package alone, or accept the member's
+/// `target-dir`; this test fails.
 #[test]
 fn what_a_workspace_refuses() {
     let p = workspace().file(
@@ -99,13 +98,6 @@ fn what_a_workspace_refuses() {
             .contains("neither its `members` nor its `exclude` names it"),
         "{}",
         stray.stderr
-    );
-    let root = cuno_in(&p, ".", &["build"]);
-    assert_eq!(root.code, Some(3), "{}", root.stderr);
-    assert!(
-        root.stderr.contains("holds no package of its own"),
-        "{}",
-        root.stderr
     );
 
     let p = workspace().file(
@@ -139,4 +131,131 @@ fn the_dependency_commands_keep_the_root_s_lock() {
     }
     let tree = cuno_in(&p, "game", &["tree"]);
     assert!(tree.stdout.contains("engine v0.1.0"), "{}", tree.stdout);
+}
+
+/// The workspace with `editor`, a second program using `engine`.
+fn three() -> Project {
+    workspace()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"engine\", \"game\", \"editor\"]\n",
+        )
+        .file(
+            "editor/Cuno.toml",
+            "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
+        )
+        .file(
+            "editor/src/main.cpp",
+            "#include <cstdio>\n#include <engine.h>\nint main() { std::printf(\"editor %d\\n\", engine_value()); }\n",
+        )
+        .file(
+            "game/tests/value.cpp",
+            "#include <cuno/test.hpp>\n#include <engine.h>\n\
+             static cuno::test::suite s = [] { cuno::test::test(\"value\", [] {\n\
+             cuno::test::expect(cuno::test::eq(engine_value(), 42)); }); };\n",
+        )
+}
+
+/// At the root, every member is built in one graph, `engine` once, into
+/// the root's `target/`; `-p` builds and runs the members it names; and
+/// `cuno test` runs every member's tests (`docs/en/specs/manifest.md`,
+/// "Locating the workspace and choosing targets", "What is shared").
+///
+/// Mutation: build only the first member at the root, compile `engine`
+/// once per member, run a member `-p` did not name, or test only one
+/// member; this test fails.
+#[test]
+fn the_root_builds_every_member_once() {
+    let Some(name) = compiler() else { return };
+    let p = three();
+    let run = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    for member in ["engine", "game", "editor"] {
+        assert!(
+            run.stderr.contains(&format!("Compiling {member} v0.1.0")),
+            "{}",
+            run.stderr
+        );
+    }
+    assert_eq!(
+        run.stderr.matches("Compiling engine").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.stderr.matches("Finished").count(), 1, "{}", run.stderr);
+    let game = cuno_in(&p, ".", &["-q", "run", "-p", "editor", "--compiler", name]);
+    assert_eq!(game.code, Some(0), "{}", game.stderr);
+    assert_eq!(game.stdout.trim(), "editor 42");
+    let test = cuno_in(&p, ".", &["test", "--compiler", name]);
+    assert_eq!(test.code, Some(0), "{}", test.stderr);
+    assert!(test.stderr.contains("test value ... ok"), "{}", test.stderr);
+}
+
+/// What choosing members refuses: `-p` naming no member (exit code 3) or
+/// used outside a workspace (exit code 2), and `cuno run` at the root
+/// with two members holding a program and no `-p` (exit code 2)
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+///
+/// Mutation: ignore an unknown `-p`, accept `-p` outside a workspace, or
+/// let `cuno run` pick a member; this test fails.
+#[test]
+fn what_choosing_members_refuses() {
+    let p = three();
+    let unknown = cuno_in(&p, ".", &["build", "-p", "nope"]);
+    assert_eq!(unknown.code, Some(3), "{}", unknown.stderr);
+    assert!(
+        unknown.stderr.contains("`nope` is not a member"),
+        "{}",
+        unknown.stderr
+    );
+    let which = cuno_in(&p, ".", &["run"]);
+    assert_eq!(which.code, Some(2), "{}", which.stderr);
+    assert!(
+        which
+            .stderr
+            .contains("more than one member has a program to run: game, editor"),
+        "{}",
+        which.stderr
+    );
+    let alone = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("src/main.cpp", "int main() {}\n");
+    let outside = cuno_in(&alone, ".", &["build", "-p", "app"]);
+    assert_eq!(outside.code, Some(2), "{}", outside.stderr);
+}
+
+/// Members built together that disagree on `runtime` for a dependency
+/// they share, or both make an executable of one name, are refused before
+/// anything is built (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: skip comparing the members' settings, or keep the first of
+/// two steps making one output; this test fails.
+#[test]
+fn members_that_cannot_share_a_build_are_refused() {
+    let Some(name) = compiler() else { return };
+    let p = three().file(
+        "editor/Cuno.toml",
+        "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[build]\nruntime = \"static\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
+    );
+    let differ = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(differ.code, Some(3), "{}", differ.stderr);
+    assert!(
+        differ
+            .stderr
+            .contains("both use `engine`, but would build it with `runtime`"),
+        "{}",
+        differ.stderr
+    );
+    let p = three().file(
+        "editor/Cuno.toml",
+        "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"game\"\npath = \"src/main.cpp\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
+    );
+    let clash = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(clash.code, Some(3), "{}", clash.stderr);
+    assert!(clash.stderr.contains("would both make"), "{}", clash.stderr);
 }
