@@ -657,3 +657,101 @@ fn fmt_uses_each_member_s_fmt() {
     );
     assert_eq!(read("engine/src/skip.cpp"), code);
 }
+
+/// `[workspace.build]` reaches every member's build, a member built as
+/// another's dependency included, and the root's compile_commands.json;
+/// its `warnings-as-errors` stops a member's build
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: leave the workspace's layer out, or read a member another
+/// uses by path without its workspace; this test fails.
+#[test]
+fn the_workspace_s_build_reaches_every_member() {
+    let Some(name) = compiler() else { return };
+    let root = "[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.build]\ndefines = [\"ENGINE_VALUE=42\"]\n";
+    let p = workspace().file("Cuno.toml", root).file(
+        "engine/src/engine.cpp",
+        "int engine_value() { return ENGINE_VALUE; }\n",
+    );
+    let run = cuno_in(&p, "game", &["run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42");
+    let file = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    assert_eq!(file.matches("ENGINE_VALUE=42").count(), 2, "{file}");
+    let p = p
+        .file("Cuno.toml", &format!("{root}warnings-as-errors = true\n"))
+        .file("game/src/extra.cpp", "int f(int x) { if (x) return 1; }\n");
+    let run = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+}
+
+/// `[workspace.toolchain] compiler` chooses the compiler of a member that
+/// chooses none, built alone (`docs/en/specs/manifest.md`, "Inherited
+/// settings").
+///
+/// Mutation: drop the workspace's compiler; this test fails.
+#[test]
+fn the_workspace_s_compiler_is_every_member_s() {
+    let here: Vec<&str> = COMPILERS
+        .iter()
+        .filter(|(_, c)| require(*c, Language::Cxx, "x.cpp", "x.exe").is_some())
+        .map(|(name, _)| *name)
+        .collect();
+    // The second, so that it is not the one chosen without a word.
+    let [_, second, ..] = here[..] else {
+        return;
+    };
+    let p = three().file(
+        "Cuno.toml",
+        &format!(
+            "[workspace]\nmembers = [\"engine\", \"game\", \"editor\"]\n[workspace.toolchain]\ncompiler = \"{second}\"\n"
+        ),
+    );
+    let run = cuno_in(&p, ".", &["build", "-p", "editor"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains(&format!("Compiling editor v0.1.0 ({second} ")),
+        "{}",
+        run.stderr
+    );
+}
+
+/// `[workspace.lint]` and `[workspace.fmt]` reach every member, an
+/// `exclude` there matched from the root (`docs/en/specs/manifest.md`,
+/// "Inherited settings").
+///
+/// Mutation: drop the workspace's lint or fmt table, or match its
+/// `exclude` from the member; this test fails.
+#[test]
+fn the_workspace_s_lint_and_fmt_reach_every_member() {
+    let code = "int value() {\nif (true) {\nreturn 1;\n}\nreturn 0;\n}\n";
+    let p = workspace()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"engine\", \"game\"]\n\
+             [workspace.lint]\npreset = \"none\"\ndeny = [\"modernize-use-nullptr\"]\n\
+             [workspace.fmt]\nindent-width = 2\nexclude = [\"engine/src/skip.cpp\"]\n",
+        )
+        .file("game/src/null.cpp", "int *pointer() { return 0; }\n")
+        .file("game/src/value.cpp", code)
+        .file("engine/src/skip.cpp", code);
+    if support::compilers::require_llvm_tool("clang-format").is_some() {
+        let run = cuno_in(&p, ".", &["fmt"]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        let read = |file: &str| std::fs::read_to_string(p.path().join(file)).unwrap();
+        assert!(
+            read("game/src/value.cpp").contains("\n  if (true) {"),
+            "{}",
+            read("game/src/value.cpp")
+        );
+        assert_eq!(read("engine/src/skip.cpp"), code);
+    }
+    let Some(name) = compiler() else { return };
+    if support::compilers::require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let run = cuno_in(&p, ".", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(run.stderr.contains("use nullptr"), "{}", run.stderr);
+}

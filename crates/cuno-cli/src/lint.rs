@@ -232,6 +232,7 @@ fn analyse(
         root,
         code.files.into_iter().map(|file| file.path).collect(),
         &manifest.lint.exclude,
+        manifest.lint.workspace_exclude.as_ref(),
         case,
     );
     // A link is the package's to analyse, as the build reads it. Whether a

@@ -121,10 +121,12 @@ pub(crate) fn resolve_members(
             members.push(package.clone());
             continue;
         }
-        let manifest = cuno_manifest::load_manifest(
+        let manifest = cuno_manifest::load_package(
             &cuno_manifest::Project {
                 root: member.root.clone(),
             },
+            Some(workspace),
+            options.case,
             cwd,
         )?
         .value;
@@ -195,6 +197,7 @@ pub(crate) fn with_resolve_options<T>(
         forget,
         prefetched,
         index: settings.index.as_deref(),
+        workspace: settings.workspace.as_ref(),
         recipes_dir: &recipes_dir,
         vendor: settings.vendor.as_deref(),
     };
@@ -248,14 +251,27 @@ fn unlocated(error: ConfigError) -> Box<dyn CunoError> {
 }
 
 /// The root package as `text`, a changed `Cuno.toml`, says it is.
+/// A member is read with what its workspace gives it, as it was first.
 fn reread(
     package: &ResolvedPackage,
+    settings: &Settings,
+    host: HostOs,
     file: &Path,
     text: &str,
     cwd: &Path,
 ) -> Result<ResolvedPackage, ConfigError> {
     let shown = cuno_manifest::shown_path(file, cwd);
-    let manifest = cuno_manifest::parse_manifest(text, &shown, package.root())?.value;
+    let project = cuno_manifest::Project {
+        root: package.root().to_owned(),
+    };
+    let manifest = cuno_manifest::parse_package(
+        text,
+        &shown,
+        &project,
+        settings.workspace.as_ref(),
+        host.name_case(),
+    )?
+    .value;
     Ok(ResolvedPackage::new(package.root(), manifest))
 }
 
@@ -425,7 +441,7 @@ pub(crate) fn add(
     let (changed, existed) =
         cuno_manifest::set_dependency(&text, &shown, &identified.name, &WrittenDependency { keys })
             .map_err(boxed)?;
-    let root = reread(package, &file, &changed, cwd).map_err(unlocated)?;
+    let root = reread(package, &settings, host, &file, &changed, cwd).map_err(unlocated)?;
     let prefetched: Vec<(String, LockedSource)> = identified
         .record
         .iter()
@@ -538,7 +554,7 @@ fn add_from_index(
     let (changed, existed) =
         cuno_manifest::set_dependency(&text, &shown, name, &WrittenDependency { keys })
             .map_err(boxed)?;
-    let root = reread(package, &file, &changed, cwd).map_err(unlocated)?;
+    let root = reread(package, settings, host, &file, &changed, cwd).map_err(unlocated)?;
     let resolved = resolve(
         root,
         settings,
@@ -595,7 +611,7 @@ pub(crate) fn remove(
     let text = read(&file).map_err(boxed)?;
     let shown = cuno_manifest::shown_path(&file, cwd);
     let changed = cuno_manifest::remove_dependencies(&text, &shown, &names).map_err(boxed)?;
-    let root = reread(package, &file, &changed, cwd).map_err(unlocated)?;
+    let root = reread(package, &settings, host, &file, &changed, cwd).map_err(unlocated)?;
     let fetching = Fetching {
         network: if offline {
             Network::Offline

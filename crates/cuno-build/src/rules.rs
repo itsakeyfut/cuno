@@ -673,10 +673,12 @@ mod tests {
         write("engine/data/a.txt", "");
         write("engine/tools/x", "");
         let manifest = |root: &Path| {
-            cuno_manifest::load_manifest(
+            cuno_manifest::load_package(
                 &cuno_manifest::Project {
                     root: root.to_owned(),
                 },
+                None,
+                cuno_core::NameCase::host(),
                 dir.path(),
             )
             .unwrap()

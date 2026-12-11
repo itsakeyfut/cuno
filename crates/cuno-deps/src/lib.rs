@@ -18,8 +18,8 @@ use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
     ConfigError, ConfigWarning, Dependency, DependencySource, LibKind, Location, MANIFEST,
-    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_manifest,
-    parse_manifest, shown_path,
+    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_package, parse_manifest,
+    shown_path,
 };
 use cuno_toolchain::Runner;
 
@@ -84,6 +84,10 @@ pub struct ResolveOptions<'a> {
     /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
     /// to learn a package's name, so that it is not fetched twice.
     pub prefetched: &'a [(String, LockedSource)],
+    /// The workspace being resolved, whose members a path dependency may
+    /// name: read with what it gives them (`docs/en/specs/manifest.md`,
+    /// "Inherited settings").
+    pub workspace: Option<&'a cuno_manifest::Workspace>,
     /// The directory `[index] path` names, read in place of the index
     /// bundled in cuno (`docs/en/specs/dependencies.md`, "The index and
     /// recipes").
@@ -226,7 +230,13 @@ pub fn identify(
             quoted: Vec::new(),
         });
     }
-    let manifest = load_manifest(&Project { root: dir }, options.cwd)?.value;
+    let manifest = load_package(
+        &Project { root: dir },
+        options.workspace,
+        options.case,
+        options.cwd,
+    )?
+    .value;
     Ok(Identified {
         name: manifest.package.name,
         version: manifest.package.version.to_string(),
@@ -1176,8 +1186,13 @@ impl Resolver<'_> {
                         "point it at the directory of a package",
                     ));
                 }
-                let manifest =
-                    load_manifest(&Project { root: dir.clone() }, self.options.cwd)?.value;
+                let manifest = load_package(
+                    &Project { root: dir.clone() },
+                    self.options.workspace,
+                    self.options.case,
+                    self.options.cwd,
+                )?
+                .value;
                 if manifest.package.name != *name {
                     return Err(entry.error(
                         format!(
@@ -2299,7 +2314,7 @@ mod tests {
     /// file names compare as `case`.
     fn resolve_in(dir: &Path, root: &str, case: NameCase) -> Result<Resolved, ConfigError> {
         let root = dir.join(root);
-        let manifest = load_manifest(&Project { root: root.clone() }, dir)
+        let manifest = load_package(&Project { root: root.clone() }, None, NameCase::host(), dir)
             .unwrap()
             .value;
         resolve_with(
@@ -2337,6 +2352,7 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: None,
+            workspace: None,
             recipes_dir: &dir.join("recipes"),
             vendor: None,
         };
@@ -2387,9 +2403,10 @@ mod tests {
             .iter()
             .map(|name| {
                 let root = ws.join(name);
-                let manifest = load_manifest(&Project { root: root.clone() }, dir)
-                    .unwrap()
-                    .value;
+                let manifest =
+                    load_package(&Project { root: root.clone() }, None, NameCase::host(), dir)
+                        .unwrap()
+                        .value;
                 ResolvedPackage::new(root, manifest)
             })
             .collect();
@@ -2410,6 +2427,7 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: None,
+            workspace: None,
             recipes_dir: &dir.join("recipes"),
             vendor: None,
         };
@@ -2509,9 +2527,14 @@ mod tests {
         let ws = dir.path().join("ws");
         let member = |name: &str| {
             let root = ws.join(name);
-            let manifest = load_manifest(&Project { root: root.clone() }, dir.path())
-                .unwrap()
-                .value;
+            let manifest = load_package(
+                &Project { root: root.clone() },
+                None,
+                NameCase::host(),
+                dir.path(),
+            )
+            .unwrap()
+            .value;
             ResolvedPackage::new(root, manifest)
         };
         let env = Env::from_process();
@@ -2531,6 +2554,7 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: None,
+            workspace: None,
             recipes_dir: &dir.path().join("recipes"),
             vendor: None,
         };
@@ -2923,9 +2947,14 @@ mod tests {
         )
         .unwrap();
         let root = dir.path().join("app");
-        let manifest = load_manifest(&Project { root: root.clone() }, dir.path())
-            .unwrap()
-            .value;
+        let manifest = load_package(
+            &Project { root: root.clone() },
+            None,
+            NameCase::host(),
+            dir.path(),
+        )
+        .unwrap()
+        .value;
         let env = Env::from_pairs(
             [("FAKE_SDK".into(), sdk.as_os_str().to_owned())],
             NameCase::Sensitive,
@@ -2946,6 +2975,7 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: Some(&idx),
+            workspace: None,
             recipes_dir: &dir.path().join("recipes"),
             vendor: None,
         };

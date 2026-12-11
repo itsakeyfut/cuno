@@ -8,19 +8,25 @@ use std::path::{Path, PathBuf};
 use cuno_core::{NameCase, paths};
 use serde::Deserialize;
 
+use crate::manifest::{
+    Inherited, RawBuild, RawFmt, RawLint, RawToolchain, parse_member, read_inherited,
+};
 use crate::read::Doc;
 use crate::{
-    ConfigError, Loaded, MANIFEST, ManifestIn, manifest_in, parse_manifest, resolve_path,
-    shown_path, wrong_case,
+    ConfigError, Loaded, MANIFEST, Manifest, ManifestIn, Project, manifest_in, parse_manifest,
+    resolve_path, shown_path, wrong_case,
 };
 
 /// A workspace, as its root's `Cuno.toml` lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     /// The directory holding its `Cuno.toml`.
     pub root: PathBuf,
     /// Its members, in the order `members` lists them.
     pub members: Vec<Member>,
+    /// What its root gives every member (`docs/en/specs/manifest.md`,
+    /// "Inherited settings").
+    pub inherited: Inherited,
 }
 
 /// One member of a workspace.
@@ -68,6 +74,10 @@ struct RawFile {
 struct RawWorkspace {
     members: Option<Vec<String>>,
     exclude: Option<Vec<String>>,
+    build: Option<RawBuild>,
+    toolchain: Option<RawToolchain>,
+    fmt: Option<RawFmt>,
+    lint: Option<RawLint>,
 }
 
 /// What a workspace root lists, before its members are read.
@@ -76,6 +86,7 @@ struct Listed {
     /// Each member's directory, with where `members` names it.
     members: Vec<(PathBuf, String)>,
     exclude: Vec<PathBuf>,
+    inherited: Inherited,
 }
 
 /// `dir`'s `Cuno.toml` read as a workspace root, with every member read:
@@ -124,7 +135,13 @@ pub fn read_workspace(
         if listed_in(&text, &shown_path(&manifest, cwd), member, case)?.is_some() {
             return Err(error("which is a workspace, not a package"));
         }
-        let package = parse_manifest(&text, &shown_path(&manifest, cwd), member)?.value;
+        let package = parse_member(
+            &text,
+            &shown_path(&manifest, cwd),
+            member,
+            &listed.inherited,
+        )?
+        .value;
         let name = package.package.name;
         if let Some(other) = members.iter().find(|m| m.name == name) {
             return Err(ConfigError {
@@ -148,6 +165,7 @@ pub fn read_workspace(
         value: Workspace {
             root: listed.root,
             members,
+            inherited: listed.inherited,
         },
         warnings,
     }))
@@ -212,6 +230,44 @@ pub fn find_workspace(
         }
     }
     Ok(None)
+}
+
+/// Reads `project`'s `Cuno.toml`, with what `workspace` gives it when it is
+/// one of its members, recognised by its directory (`docs/en/specs/manifest.md`,
+/// "Inherited settings"). Every package cuno reads is read here, so none
+/// can be read without asking which workspace it is in. `cwd` decides how
+/// the file is shown in messages.
+pub fn load_package(
+    project: &Project,
+    workspace: Option<&Workspace>,
+    case: NameCase,
+    cwd: &Path,
+) -> Result<Loaded<Manifest>, ConfigError> {
+    let path = project.manifest();
+    let text = std::fs::read_to_string(&path).map_err(|e| ConfigError {
+        message: format!("cannot read {}: {e}", path.display()),
+        location: None,
+        help: None,
+        quoted: Vec::new(),
+    })?;
+    parse_package(&text, &shown_path(&path, cwd), project, workspace, case)
+}
+
+/// Reads `text` as `project`'s `Cuno.toml`, which messages call `file`, as
+/// [`load_package`] reads the file.
+pub fn parse_package(
+    text: &str,
+    file: &Path,
+    project: &Project,
+    workspace: Option<&Workspace>,
+    case: NameCase,
+) -> Result<Loaded<Manifest>, ConfigError> {
+    let member =
+        workspace.filter(|w| (w.members.iter()).any(|m| paths::same(&m.root, &project.root, case)));
+    match member {
+        Some(workspace) => parse_member(text, file, &project.root, &workspace.inherited),
+        None => parse_manifest(text, file, &project.root),
+    }
 }
 
 /// `text`, the `Cuno.toml` in `root` that messages call `file`, as a
@@ -281,12 +337,21 @@ fn listed(
         .collect();
     // The rest of `[workspace]`, and anything beside it, is unknown in this
     // release, and warned about as any unknown key is.
-    let warnings = unknown.iter().map(|p| doc.unknown(p)).collect();
+    let (inherited, warnings) = read_inherited(
+        &doc,
+        root,
+        unknown,
+        workspace.build,
+        workspace.toolchain,
+        workspace.fmt,
+        workspace.lint,
+    )?;
     Ok(Some((
         Listed {
             root: root.to_owned(),
             members,
             exclude,
+            inherited,
         },
         warnings,
     )))
@@ -463,5 +528,130 @@ mod tests {
         // `inner` sits in the package `outer`, both inside the workspace and
         // named by neither list: the walk reaches the workspace.
         assert!(find(root, "outer/inner").is_err());
+    }
+
+    /// What the root's tables give a member, read from its directory:
+    /// build layers in the documented order, `[workspace.build]` first and
+    /// `[workspace.build.<compiler>]` before the member's flags; a path
+    /// from the root; the compiler and its version a member does not set;
+    /// fmt and lint values a member does not write, lists followed by its
+    /// own, `exclude` kept apart with the root. An excluded package gets
+    /// none of it (`manifest.md`, "Inherited settings").
+    ///
+    /// Mutation: leave the workspace's layer out, put it above the
+    /// member's, resolve its paths from the member, override a member's
+    /// value with the workspace's, or replace a list; this test fails.
+    #[test]
+    fn a_member_inherits_the_workspace_s_tables() {
+        use crate::{CompilerName, Os, Profile};
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\", \"game\"]\nexclude = [\"tools\"]\n\
+                 [workspace.build]\ndefines = [\"W\"]\ninclude-dirs = [\"inc\"]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n\
+                 [workspace.build.clang]\nflags = [\"-fw\"]\n\
+                 [workspace.toolchain]\ncompiler = \"clang\"\n[workspace.toolchain.version]\nclang = \">=17\"\n\
+                 [workspace.fmt]\nindent-width = 2\ncolumn-limit = 80\nexclude = [\"engine/gen/**\"]\n\
+                 [workspace.lint]\npreset = \"none\"\ndeny = [\"bugprone-*\"]\n",
+            ),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\
+                 [build]\ndefines = [\"B\"]\nwarnings = \"default\"\n[build.clang]\nflags = [\"-fm\"]\n\
+                 [platform.windows.build]\ndefines = [\"P\"]\n[profile.release.build]\ndefines = [\"R\"]\n\
+                 [toolchain]\ncompiler = \"msvc\"\n\
+                 [fmt]\nindent-width = 3\n[lint]\ndeny = [\"cert-*\"]\n",
+            ),
+            ("game/Cuno.toml", &package("game")),
+            ("tools/Cuno.toml", &package("tools")),
+        ]);
+        let root = dir.path();
+        let workspace = read_workspace(root, root, NameCase::host())
+            .unwrap()
+            .unwrap()
+            .value;
+        let load = |member: &str| {
+            let project = Project {
+                root: root.join(member),
+            };
+            load_package(&project, Some(&workspace), NameCase::host(), root)
+                .unwrap()
+                .value
+        };
+        let engine = load("engine");
+        let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::Release);
+        assert_eq!(built.defines, ["W", "B", "P", "R"]);
+        assert_eq!(built.flags, ["-fw", "-fm"]);
+        assert_eq!(built.warnings, cuno_toolchain::flags::Warnings::Default);
+        assert!(built.warnings_as_errors);
+        assert_eq!(built.include_dirs, [root.join("inc")]);
+        assert_eq!(engine.compiler.as_deref(), Some("msvc"));
+        assert!(engine.constraints.clang.is_some());
+        assert_eq!(engine.fmt.indent_width, Some(3));
+        assert_eq!(engine.fmt.column_limit, Some(80));
+        let excluded = engine.fmt.workspace_exclude.as_ref().unwrap();
+        assert_eq!(excluded.root, root);
+        assert!(engine.lint.exclude.is_empty());
+        assert_eq!(engine.lint.deny, ["bugprone-*", "cert-*"]);
+        assert_eq!(engine.lint.preset, crate::LintPreset::None);
+
+        let game = load("game");
+        assert_eq!(game.compiler.as_deref(), Some("clang"));
+        assert_eq!(
+            game.build_settings(Os::Linux, CompilerName::Gcc, Profile::Dev)
+                .defines,
+            ["W"]
+        );
+        let tools = load("tools");
+        assert_eq!(tools.compiler, None);
+        assert_eq!(tools.workspace_build, None);
+        assert_eq!(tools.fmt.indent_width, None);
+    }
+
+    /// A custom rule in `[workspace.build]` is refused at its place, and a
+    /// `target-dir` there is warned of and ignored (`manifest.md`,
+    /// "Inherited settings").
+    ///
+    /// Mutation: accept the rule; this test fails.
+    #[test]
+    fn the_workspace_s_build_holds_no_rule() {
+        let rule = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n\
+                 [[workspace.build.rule]]\ninputs = [\"*.txt\"]\ncommand = [\"x\"]\noutputs = [\"{stem}.h\"]\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+        ]);
+        let error = read_workspace(rule.path(), rule.path(), NameCase::host()).unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("custom rules cannot be written in [workspace.build]"),
+            "{}",
+            error.message
+        );
+        assert!(error.location.is_some());
+        assert_eq!(
+            error.help.as_deref(),
+            Some("write it in the member's [[build.rule]]")
+        );
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n[workspace.build]\ntarget-dir = \"out\"\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+        ]);
+        let read = read_workspace(dir.path(), dir.path(), NameCase::host())
+            .unwrap()
+            .unwrap();
+        assert!(
+            read.warnings
+                .iter()
+                .any(|w| w.message.contains("workspace.build.target-dir")),
+            "{:?}",
+            read.warnings
+        );
     }
 }
