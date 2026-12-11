@@ -44,6 +44,17 @@ impl Workspace {
     }
 }
 
+/// `path` as messages show it from `cwd`: `.` for `cwd` itself, which
+/// `shown_path` gives as nothing.
+fn shown(path: &Path, cwd: &Path) -> String {
+    let shown = shown_path(path, cwd);
+    if shown.as_os_str().is_empty() {
+        ".".to_owned()
+    } else {
+        shown.display().to_string()
+    }
+}
+
 /// A `Cuno.toml` as far as a workspace is concerned.
 #[derive(Deserialize)]
 struct RawFile {
@@ -93,7 +104,7 @@ pub fn read_workspace(
             message: format!(
                 "`members` in {} names {}, {why}",
                 shown.display(),
-                shown_path(member, cwd).display()
+                self::shown(member, cwd)
             ),
             location: None,
             help: Some(format!("correct `{at}`, or remove it")),
@@ -119,9 +130,9 @@ pub fn read_workspace(
             return Err(ConfigError {
                 message: format!(
                     "two members of the workspace at {} are named `{name}`: {} and {}",
-                    shown_path(dir, cwd).display(),
-                    shown_path(&other.root, cwd).display(),
-                    shown_path(member, cwd).display()
+                    self::shown(dir, cwd),
+                    self::shown(&other.root, cwd),
+                    self::shown(member, cwd)
                 ),
                 location: None,
                 help: Some("give each member its own `[package] name`".to_owned()),
@@ -185,8 +196,8 @@ pub fn find_workspace(
                 return Err(ConfigError {
                     message: format!(
                         "{} is inside the workspace at {}, but neither its `members` nor its `exclude` names it",
-                        shown_path(project_root, cwd).display(),
-                        shown_path(dir, cwd).display()
+                        self::shown(project_root, cwd),
+                        self::shown(dir, cwd)
                     ),
                     location: None,
                     help: Some(format!(
@@ -231,22 +242,34 @@ fn listed(
         let mut dirs = Vec::new();
         for (i, entry) in written.unwrap_or_default().into_iter().enumerate() {
             let at = format!("workspace.{key}.{i}");
-            let resolved = resolve_path(Path::new(&entry), root)
-                .map(|p| paths::lexical(&p))
-                .ok()
-                .filter(|p| {
-                    !entry.is_empty() && paths::within(p, root, case) && !paths::same(p, root, case)
-                });
-            let Some(dir) = resolved else {
-                return Err(doc.error(
+            let refused = |why: &str| {
+                doc.error(
                     &at,
-                    format!(
-                        "`{key}` in {} names `{entry}`, which is not a directory inside the workspace",
-                        file.display()
-                    ),
+                    format!("`{key}` in {} names `{entry}`, {why}", file.display()),
                     Some("write a path relative to the workspace's root, inside it".to_owned()),
-                ));
+                )
             };
+            let Some(dir) = resolve_path(Path::new(&entry), root)
+                .ok()
+                .map(|p| paths::lexical(&p))
+                .filter(|_| !entry.is_empty())
+            else {
+                return Err(refused("which is not a path inside the workspace"));
+            };
+            // Compared as the file system names them: a link to a
+            // directory elsewhere is outside (`cuno_core::paths`).
+            if paths::same(&dir, root, case) {
+                return Err(refused("which is the workspace's root"));
+            }
+            if !paths::within(&dir, root, case) {
+                return Err(refused("which is outside the workspace"));
+            }
+            if dirs
+                .iter()
+                .any(|(d, _): &(PathBuf, String)| paths::same(d, &dir, case))
+            {
+                return Err(refused("which it names before already"));
+            }
             dirs.push((dir, at));
         }
         Ok(dirs)
@@ -358,13 +381,26 @@ mod tests {
             )
             .contains("which has no Cuno.toml")
         );
-        assert!(
-            message(
-                &[("Cuno.toml", "[workspace]\nmembers = [\"../out\"]\n")],
-                ""
-            )
-            .contains("not a directory inside the workspace")
-        );
+        for (members, why) in [
+            ("\"../out\"", "which is outside the workspace"),
+            ("\".\"", "which is the workspace's root"),
+            ("\"\"", "which is not a path inside the workspace"),
+            ("\"game\", \"./game\"", "which it names before already"),
+        ] {
+            let root = format!("[workspace]\nmembers = [{members}]\n");
+            let game = package("game");
+            let files = [("Cuno.toml", &root[..]), ("game/Cuno.toml", &game[..])];
+            assert!(message(&files, "").contains(why), "{members}");
+        }
+        // `exclude` is held to the same rule.
+        let excluded = [("Cuno.toml", "[workspace]\nexclude = [\"../out\"]\n")];
+        assert!(message(&excluded, "").contains("`exclude`"));
+        // A member that is itself a workspace.
+        let nested = [
+            ("Cuno.toml", "[workspace]\nmembers = [\"inner\"]\n"),
+            ("inner/Cuno.toml", "[workspace]\nmembers = []\n"),
+        ];
+        assert!(message(&nested, "").contains("which is a workspace, not a package"));
         let twice = [
             ("Cuno.toml", ROOT),
             ("engine/Cuno.toml", &package("game")[..]),
@@ -380,5 +416,52 @@ mod tests {
         assert!(
             message(&stray, "stray").contains("neither its `members` nor its `exclude` names it")
         );
+    }
+
+    /// A path in a message is never empty: the directory a command runs in
+    /// is shown as `.` (`commands.md`, "Format").
+    ///
+    /// Mutation: show the package's own directory as `shown_path` gives it;
+    /// this test fails.
+    #[test]
+    fn a_message_names_the_directory_it_runs_in_as_dot() {
+        let dir = tree(&[
+            ("Cuno.toml", ROOT),
+            ("engine/Cuno.toml", &package("engine")),
+            ("game/Cuno.toml", &package("game")),
+            ("stray/Cuno.toml", &package("stray")),
+        ]);
+        let stray = dir.path().join("stray");
+        let error = find_workspace(&stray, &stray, NameCase::host()).unwrap_err();
+        assert!(
+            error.message.starts_with(". is inside the workspace at "),
+            "{}",
+            error.message
+        );
+    }
+
+    /// The walk up from a package passes a package it sits in, and an
+    /// excluded directory covers what is below it (`manifest.md`,
+    /// "Locating the workspace and choosing targets").
+    ///
+    /// Mutation: stop at the first package above, or exclude only the
+    /// directory named itself; this test fails.
+    #[test]
+    fn the_walk_passes_packages_and_exclusion_covers_below() {
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"game\"]\nexclude = [\"tools\"]\n",
+            ),
+            ("game/Cuno.toml", &package("game")),
+            ("tools/gen/Cuno.toml", &package("gen")),
+            ("outer/Cuno.toml", &package("outer")),
+            ("outer/inner/Cuno.toml", &package("inner")),
+        ]);
+        let root = dir.path();
+        assert_eq!(find(root, "tools/gen").unwrap(), None);
+        // `inner` sits in the package `outer`, both inside the workspace and
+        // named by neither list: the walk reaches the workspace.
+        assert!(find(root, "outer/inner").is_err());
     }
 }

@@ -1065,7 +1065,10 @@ mod tests {
         let f = Fixture::new();
         f.write("project/Cuno.toml", "[workspace]\nmembers = [\"game\"]\n");
         f.write("project/game/Cuno.toml", MANIFEST);
-        f.write("project/.cuno/config.toml", "[build]\njobs = 3\n");
+        f.write(
+            "project/.cuno/config.toml",
+            "[build]\njobs = 3\n[vendor]\ndir = \"vendor\"\n",
+        );
         f.write("project/game/.cuno/config.toml", "[build]\njobs = 5\n");
         let env = f.env(&[]);
         let cli = CliSettings::default();
@@ -1074,6 +1077,12 @@ mod tests {
         assert_eq!(member.project.as_ref().unwrap().root(), f.root.join("game"));
         assert_eq!(member.target_dir.as_path(), f.root.join("target"));
         assert_eq!(member.jobs.get(), 3);
+        // The root's vendored copies, inside the workspace if not inside
+        // the member.
+        assert_eq!(
+            member.vendor.as_deref(),
+            Some(f.root.join("vendor").as_path())
+        );
         let root = f.resolve(&f.root, &env, &cli).value;
         assert!(root.project.is_none());
         assert_eq!(root.workspace.as_ref().unwrap().members[0].name, "app");

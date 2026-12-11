@@ -436,12 +436,14 @@ pub fn resolve_workspace(
         .iter()
         .map(|m| m.manifest.package.name.clone())
         .collect();
-    let mut merged: BTreeMap<String, LockedPackage> = BTreeMap::new();
+    // Each package, with the member whose graph recorded it first.
+    let mut merged: BTreeMap<String, (String, LockedPackage)> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut chosen = None;
     let mut nothing = true;
     for member in members {
         nothing &= member.manifest.dependencies.is_empty();
+        let by = member.manifest.package.name.clone();
         let (resolved, lock, said) = resolve_graph(
             member,
             workspace_root,
@@ -462,11 +464,17 @@ pub fn resolve_workspace(
                 package
             };
             match merged.get(&package.name) {
-                Some(other) if *other != package => {
+                Some((first, other)) if *other != package => {
+                    let shown = |p: &LockedPackage| match shown_source(&p.source) {
+                        source if source.is_empty() => format!("v{}", p.version),
+                        source => format!("v{} ({source})", p.version),
+                    };
                     return Err(ConfigError {
                         message: format!(
-                            "two members of the workspace resolve `{}` differently",
-                            package.name
+                            "the members `{first}` and `{by}` of the workspace resolve `{}` differently: {} and {}",
+                            package.name,
+                            shown(other),
+                            shown(&package)
                         ),
                         location: None,
                         help: Some(
@@ -476,7 +484,7 @@ pub fn resolve_workspace(
                     });
                 }
                 _ => {
-                    merged.insert(package.name.clone(), package);
+                    merged.insert(package.name.clone(), (by.clone(), package));
                 }
             }
         }
@@ -485,7 +493,7 @@ pub fn resolve_workspace(
         }
     }
     let new = Lock {
-        packages: merged.into_values().collect(),
+        packages: merged.into_values().map(|(_, p)| p).collect(),
     };
     let changes = write_lock(workspace_root, nothing, old, &new, options)?;
     Ok(Resolved {
@@ -2334,6 +2342,82 @@ mod tests {
             .map(|p| p.manifest.package.name.as_str())
             .collect();
         assert_eq!(order, ["base", "geo"]);
+    }
+
+    /// Resolves the members `names` of the workspace at `dir/ws` together,
+    /// asking for the one named `selected`.
+    fn resolve_members(
+        dir: &Path,
+        names: &[&str],
+        selected: &str,
+    ) -> Result<Resolved, ConfigError> {
+        let ws = dir.join("ws");
+        let members = names
+            .iter()
+            .map(|name| {
+                let root = ws.join(name);
+                let manifest = load_manifest(&Project { root: root.clone() }, dir)
+                    .unwrap()
+                    .value;
+                ResolvedPackage::new(root, manifest)
+            })
+            .collect();
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let home = dir.join("home");
+        let options = ResolveOptions {
+            case: NameCase::Insensitive,
+            fetch_host: cuno_core::HostOs::Windows,
+            os: Os::Windows,
+            cwd: dir,
+            home: &home,
+            env: &env,
+            runner: &runner,
+            downloader: Err("no download in these tests".to_owned()),
+            network: Network::Online,
+            lock: LockMode::Write,
+            forget: Forget::Nothing,
+            prefetched: &[],
+            index: None,
+            recipes_dir: &dir.join("recipes"),
+            vendor: None,
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        resolve_workspace(members, &ws, selected, &options, &mut shell)
+    }
+
+    /// Two members needing one package from two places is an error naming
+    /// both members and what each resolved, and nothing is written
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    ///
+    /// Mutation: let the first member's record stand, or name neither
+    /// member; this test fails.
+    #[test]
+    fn members_resolving_one_package_two_ways_are_refused() {
+        let dir = packages(&[
+            (
+                "ws/game",
+                &app("[dependencies]\next = { path = \"../../ext1\" }\n"),
+            ),
+            (
+                "ws/engine",
+                &lib(
+                    "engine",
+                    "\n[dependencies]\next = { path = \"../../ext2\" }\n",
+                ),
+            ),
+            ("ext1", &lib("ext", "")),
+            ("ext2", &lib("ext", "")),
+        ]);
+        let error = resolve_members(dir.path(), &["engine", "game"], "app").unwrap_err();
+        assert!(
+            error.message.starts_with(
+                "the members `engine` and `app` of the workspace resolve `ext` differently: v1.0.0 (path ../ext2) and v1.0.0 (path ../ext1)"
+            ),
+            "{}",
+            error.message
+        );
+        assert!(!dir.path().join("ws").join(LOCKFILE).exists());
     }
 
     /// A workspace's members resolve together into one `Cuno.lock` at its
