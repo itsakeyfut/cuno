@@ -149,10 +149,9 @@ fn cuno_core_holds_the_modules_the_spec_lists() {
     let modules: std::collections::BTreeSet<String> = lib
         .lines()
         .filter_map(|line| {
-            let line = line.strip_prefix("pub ").unwrap_or(line);
-            line.strip_prefix("mod ")?
-                .strip_suffix(';')
-                .map(str::to_owned)
+            // `mod x;`, `pub mod x;`, `pub(crate) mod x;`, indented or not.
+            let (_, name) = line.trim().split_once("mod ")?;
+            name.strip_suffix(';').map(str::to_owned)
         })
         .collect();
     assert_eq!(listed, modules, "{SPEC}, \"What goes in `cuno-core`\"");

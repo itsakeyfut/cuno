@@ -446,17 +446,6 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
-    /// Mutation: name the directory otherwise, or put it in a profile's;
-    /// this test fails.
-    #[test]
-    fn recipes_are_copied_beside_the_profiles() {
-        let target = cuno_manifest::OutputDir::for_tests(Path::new("p").join("target"));
-        assert_eq!(
-            super::recipes_dir(&target),
-            Path::new("p").join("target").join("recipes")
-        );
-    }
-
     use super::*;
 
     /// A dependency's objects are named from its own directory, into the
@@ -967,5 +956,16 @@ mod tests {
     #[should_panic(expected = "a runtime object from a program's layout")]
     fn a_program_layout_has_no_runtime_object() {
         layout(Profile::Dev).runtime_object("app", "test_main.c");
+    }
+
+    /// Mutation: name the directory otherwise, or put it in a profile's;
+    /// this test fails.
+    #[test]
+    fn recipes_are_copied_beside_the_profiles() {
+        let target = cuno_manifest::OutputDir::for_tests(Path::new("p").join("target"));
+        assert_eq!(
+            recipes_dir(&target),
+            Path::new("p").join("target").join("recipes")
+        );
     }
 }
