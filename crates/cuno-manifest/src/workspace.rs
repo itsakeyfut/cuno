@@ -885,13 +885,17 @@ mod tests {
         let dir = tree(&[
             (
                 "Cuno.toml",
-                &format!("[workspace]\nmembers = [\"engine\", \"game\"]\n{root}"),
+                &format!("[workspace]\nmembers = [\"engine\", \"game\", \"tool\"]\n{root}"),
             ),
             (
                 "engine/Cuno.toml",
                 "[package]\nname = \"engine\"\nversion.workspace = true\ncxx-std = { workspace = true }\nlicense = \"Apache-2.0\"\n",
             ),
             ("game/Cuno.toml", &package("game")),
+            (
+                "tool/Cuno.toml",
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std.workspace = true\nlicense.workspace = true\n",
+            ),
         ]);
         let workspace = read_workspace(dir.path(), dir.path(), NameCase::host())
             .unwrap()
@@ -914,6 +918,11 @@ mod tests {
         let game = load("game");
         assert_eq!(game.version.to_string(), "0.1.0");
         assert_eq!((game.cxx_std, game.license), (None, None));
+        // A standard taken decides the language as one written does.
+        let tool = load("tool");
+        assert_eq!(tool.c_std.map(|s| s.as_str()), Some("c11"));
+        assert_eq!(tool.lang, crate::Lang::C);
+        assert_eq!(tool.license.as_deref(), Some("MIT"));
     }
 
     /// Each way of asking wrongly is an error at the member's key naming
@@ -978,6 +987,68 @@ mod tests {
                 error.message
             );
         }
+        let dir = tree(&[
+            ("Cuno.toml", "[workspace]\nmembers = [\"engine\"]\n"),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname.workspace = true\nversion = \"0.1.0\"\n",
+            ),
+        ]);
+        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        assert!(
+            error
+                .message
+                .ends_with("cannot be taken from the workspace"),
+            "{}",
+            error.message
+        );
+        let error = read(
+            "[workspace.package]\nversion = \"1.0.0\"\n",
+            "version = {}\n",
+        );
+        assert!(
+            error.message.contains("expected `{ workspace = true }`"),
+            "{}",
+            error.message
+        );
+        let error = read(
+            "[workspace.package]\nversion = \"1.0.0\"\n",
+            "version = { workspace = \"yes\" }\n",
+        );
+        assert!(
+            error.message.contains("expected a boolean"),
+            "{}",
+            error.message
+        );
+        for (root, at) in [
+            (
+                "[workspace.package]\nc-std = \"c++20\"\n",
+                "`c-std` is the standard of C",
+            ),
+            (
+                "[workspace.package]\ncxx-std = \"c11\"\n",
+                "`cxx-std` is the standard of C++",
+            ),
+        ] {
+            let error = read(root, "version = \"0.1.0\"\n");
+            assert!(error.message.contains(at), "{}", error.message);
+            assert_eq!(error.location.map(|l| l.line), Some(4), "{}", error.message);
+        }
+        let dir = tree(&[
+            ("Cuno.toml", "[workspace]\nmembers = [\"engine\"]\n"),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname = \"engine\"\nversion.workspace = true\n",
+            ),
+        ]);
+        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        assert_eq!(
+            error.help,
+            Some(format!(
+                "set `version` in [workspace.package] in {}",
+                dir.path().join(crate::MANIFEST).display()
+            ))
+        );
         let error = read(
             "[workspace.package]\nversion = \"1.0.0\"\n",
             "version = { workspace = true, x = 1 }\n",
@@ -1009,6 +1080,11 @@ mod tests {
                 .ends_with("is taken from a workspace, and the package is in none"),
             "{}",
             alone.message
+        );
+        assert_eq!(alone.location.map(|l| l.line), Some(3));
+        assert_eq!(
+            alone.help.as_deref(),
+            Some("write the value of `version`, or list the package in a workspace's `members`")
         );
     }
 }
