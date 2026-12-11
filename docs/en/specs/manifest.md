@@ -562,6 +562,9 @@ If two or more of `cuno run`'s targets have executables, it is an error (exit co
 
 - The output directory is a single `target/` at the workspace root (changeable with `target-dir` in `.cuno/config.toml`). The same applies when run inside a member. Two members with executables of the same name are an error (exit code 3).
 - `Cuno.lock` is a single file at the workspace root. The dependencies of every member are resolved as one graph, and each library settles on one version ([dependencies.md](dependencies.md#resolution)).
+  - Members are listed as entries with no source, as the root is for a single package. The workspace itself is not recorded.
+- Compiles, links and the other steps run in the workspace root (paths are given relative to it). A member's custom rules run in that member's root, and `cuno run` and its tests run in that member's root.
+  - Reason: whichever member is built, a dependency they share is built with the same commands, so switching members compiles nothing again.
 - `compile_commands.json` is a single file at the workspace root. Whichever member is built, it lists the sources of every member.
 - `.cuno/config.toml` is read from the workspace root. A `.cuno/config.toml` inside a member is not read.
 - A member's custom rules ([build.md](build.md#custom-rules)) run without `allow-build`, since members are the user's own packages.
