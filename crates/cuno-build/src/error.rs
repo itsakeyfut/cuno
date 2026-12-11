@@ -22,6 +22,14 @@ pub enum BuildError {
         /// the error stays small.
         members: Box<[(String, String); 2]>,
     },
+    /// One member's problem, in a command over a workspace's members, named
+    /// so the user knows which `Cuno.toml` to correct.
+    InMember {
+        /// The member.
+        package: String,
+        /// Its problem.
+        error: Box<BuildError>,
+    },
     /// A package two members of a workspace built together use would be
     /// built differently for each: their profiles or build settings differ
     /// (`docs/en/specs/manifest.md`, "What is shared").
@@ -227,6 +235,7 @@ impl fmt::Display for BuildError {
                     "the members `{a}` and `{b}` of the workspace both use `{shared}`, but would build it with `{setting}` {x} and {y}"
                 )
             }
+            BuildError::InMember { package, error } => write!(f, "`{package}`: {error}"),
             BuildError::BuiltDifferently { package } => write!(
                 f,
                 "`{package}` would be built differently for two members of the workspace built together"
@@ -338,6 +347,7 @@ impl CunoError for BuildError {
     fn exit_class(&self) -> ExitClass {
         match self {
             BuildError::Rule(_) => ExitClass::Setup,
+            BuildError::InMember { error, .. } => error.exit_class(),
             BuildError::Failed { .. } => ExitClass::Failure,
             BuildError::SeveralBins { .. } | BuildError::NoSuchBin { .. } => ExitClass::Usage,
             BuildError::NoExecutable { .. }
@@ -374,6 +384,7 @@ impl CunoError for BuildError {
     fn helps(&self) -> Vec<String> {
         match self {
             BuildError::Rule(error) => error.helps(),
+            BuildError::InMember { error, .. } => error.helps(),
             _ => self.help().into_iter().collect(),
         }
     }
@@ -381,6 +392,7 @@ impl CunoError for BuildError {
     fn help(&self) -> Option<String> {
         match self {
             BuildError::Rule(error) => error.help.clone(),
+            BuildError::InMember { error, .. } => error.help(),
             BuildError::BuiltDifferently { .. } => Some(
                 "make the members' [profile] and [build] settings agree, or build them apart with -p"
                     .to_owned(),

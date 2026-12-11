@@ -216,24 +216,43 @@ pub(crate) fn ready_members(
         )?;
         readied.push((package.manifest.package.name.clone(), ready));
     }
-    let (first_name, first) = &readied[0];
-    let (selected, other) = (
-        &first.selected,
-        readied.iter().find(|(_, r)| {
-            r.selected.kind != first.selected.kind
-                || r.selected.executable != first.selected.executable
-        }),
-    );
-    if let Some((name, other)) = other {
+    // Every member's selected compiler, the ones not readied by selection
+    // alone: a workspace uses one compiler, whichever members a command
+    // builds (`docs/en/specs/manifest.md`, "What is shared").
+    let mut selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
+        .map(|(name, ready)| (name.clone(), ready.selected.clone()))
+        .collect();
+    let others: Vec<&ResolvedPackage> = (settings.members.iter())
+        .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, *m)))
+        .collect();
+    if !others.is_empty() {
+        let detected = toolchain::detect(Some(settings), env, host, runner, true);
+        let found = detected.found(settings.msvc_path());
+        for member in others {
+            let mut choices = settings.compiler.clone();
+            choices.project = Some(cuno_toolchain::select::ProjectChoices {
+                config: (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
+                manifest: member.manifest.compiler.clone(),
+            });
+            let selected =
+                cuno_toolchain::select::select(&choices, found, &member.manifest.constraints, host)
+                    .map_err(boxed)?;
+            selections.push((member.manifest.package.name.clone(), selected));
+        }
+    }
+    let (first_name, first) = &selections[0];
+    if let Some((name, other)) =
+        (selections.iter()).find(|(_, s)| s.kind != first.kind || s.executable != first.executable)
+    {
         return Err(Box::new(CommandError::DifferentCompilers {
             members: [
                 (
                     first_name.clone(),
-                    format!("{} {}", selected.kind.name(), selected.version),
+                    format!("{} {}", first.kind.name(), first.version),
                 ),
                 (
                     name.clone(),
-                    format!("{} {}", other.selected.kind.name(), other.selected.version),
+                    format!("{} {}", other.kind.name(), other.version),
                 ),
             ],
         }));
@@ -641,7 +660,7 @@ impl fmt::Display for CommandError {
                 members: [(a, x), (b, y)],
             } => write!(
                 f,
-                "the members `{a}` and `{b}` select different compilers ({x} and {y}), and are built together"
+                "the members `{a}` and `{b}` select different compilers ({x} and {y}), and a workspace uses one"
             ),
             CommandError::WorkspaceRoot { root } => write!(
                 f,
@@ -694,7 +713,7 @@ impl CunoError for CommandError {
             }
             CommandError::WhichToRun { .. } => Some("choose one with -p".to_owned()),
             CommandError::DifferentCompilers { .. } => {
-                Some("select one compiler for every member, or build them apart with -p".to_owned())
+                Some("select one compiler in every member's [toolchain]".to_owned())
             }
             CommandError::TargetNotSupported | CommandError::CannotRun { .. } => None,
         }

@@ -100,6 +100,7 @@ pub fn lint(
         target,
         &compiler,
         &bundled,
+        shell,
     )
     .map_err(boxed)?
     .map_err(|e| boxed(CompdbError(e.to_string())))?;
@@ -124,15 +125,14 @@ pub fn lint(
     // clang-tidy, and its pairing with the standard library, before any
     // source is analysed (toolchain.md, "Minimum compiler versions").
     let clang_tidy = select::select_tool(Tool::ClangTidy, &llvm, host).map_err(boxed)?;
-    if let Some(tidy_compile) = toolchain::tidy_compile(
-        &selected,
-        &prepared,
-        Some(checked[0]),
-        cwd,
-        target,
-        &bundled,
-    ) {
-        toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, host, "lint", &runner)?;
+    // Each package analysed with its own settings: a C++ one whatever the
+    // first is (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
+    for package in &checked {
+        if let Some(tidy_compile) =
+            toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, target, &bundled)
+        {
+            toolchain::tidy_ready(&clang_tidy, &tidy_compile, temp, host, "lint", &runner)?;
+        }
     }
     let known = tidy::known_checks(&clang_tidy.path, &prepared.env, &runner).ok();
     let mut total = Totals::default();
@@ -148,6 +148,7 @@ pub fn lint(
                 known: known.as_deref(),
                 host,
                 temp,
+                database: &dir,
             },
             shell,
         )?;
@@ -190,6 +191,9 @@ struct Analysis<'a> {
     known: Option<&'a [String]>,
     host: HostOs,
     temp: &'a Path,
+    /// Where compile_commands.json is, which clang-tidy runs in: the
+    /// workspace's root in one, so a file a member holds is not read.
+    database: &'a Path,
 }
 
 /// Analyses `package`'s sources among those compile_commands.json
@@ -268,7 +272,7 @@ fn analyse(
         let tool = ClangTidy {
             program: run.clang_tidy,
             config: &config,
-            root,
+            root: run.database,
             env: run.env,
             jobs,
             fix,

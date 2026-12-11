@@ -48,15 +48,38 @@ pub fn write_compile_commands(
     target: Target,
     tool: &Toolchain<'_>,
     bundled: &Path,
+    shell: &mut Shell,
 ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
     let mut editors = Graph::default();
+    let in_workspace = packages.iter().any(|p| p.root() != dir);
     for package in packages {
-        let sources = sources::classify(package.root(), &package.manifest, target_dir, host)?;
-        let generated = dev_rules(package, target_dir, host, target, tool.env, members)?;
+        // In a workspace a problem is one member's: named, as the members'
+        // file cannot be written without it.
+        let named = |error: BuildError| match in_workspace {
+            true => BuildError::InMember {
+                package: package.manifest.package.name.clone(),
+                error: Box::new(error),
+            },
+            false => error,
+        };
+        let sources = sources::classify(package.root(), &package.manifest, target_dir, host)
+            .map_err(named)?;
+        let generated =
+            dev_rules(package, target_dir, host, target, tool.env, members).map_err(named)?;
         let body: Vec<_> = (sources.body.iter().cloned())
             .chain(crate::rules::generated_sources(&generated.steps))
             .collect();
-        sources::check_body(package.root(), &package.manifest, &body)?;
+        sources::check_body(package.root(), &package.manifest, &body).map_err(named)?;
+        // A file a member holds is read by editors before the root's
+        // (`docs/en/specs/manifest.md`, "What is shared").
+        let own = package.root().join(compdb::FILE);
+        if in_workspace && own.is_file() {
+            shell.warning(format!(
+                "{} is read by editors before the workspace's {}; remove it",
+                own.display(),
+                compdb::FILE
+            ));
+        }
         editors.append(editor_graph(
             package, target_dir, host, target, tool, bundled, &sources, &generated, dir,
         ));
@@ -1167,6 +1190,7 @@ pub fn build_members(
         target,
         tool,
         bundled,
+        shell,
     )
     .map_err(|e| e.to_string());
     if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
@@ -1505,6 +1529,8 @@ pub(crate) mod tests {
         tool: &Toolchain<'_>,
         bundled: &Path,
     ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
         write_compile_commands(
             &[package],
             package.root(),
@@ -1514,6 +1540,7 @@ pub(crate) mod tests {
             target,
             tool,
             bundled,
+            &mut shell,
         )
     }
 
