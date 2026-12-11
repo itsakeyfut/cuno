@@ -256,6 +256,12 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
     };
     let mut applied = std::collections::BTreeSet::new();
     let at = |what: &str| format!("{label} on {name}, {what}");
+    // A workspace's programs are its members', each chosen by its package
+    // (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+    // targets").
+    let workspace = std::fs::read_to_string(example.join("Cuno.toml"))
+        .is_ok_and(|text| text.starts_with("[workspace]"));
+    let choose = if workspace { "-p" } else { "--bin" };
     for command in ["build", "check"] {
         let run = project.cuno(&[command, "--compiler", name]);
         assert_eq!(run.code, Some(0), "{}: {}", at(command), run.stderr);
@@ -309,7 +315,7 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
                 support::pe::check(&exe, compiler, &expectations, &at(profile));
                 applied.insert(format!("{bin}.pe.txt"));
             }
-            let args = [&["-q", "run", "--compiler", name, "--bin", &bin][..], flags].concat();
+            let args = [&["-q", "run", "--compiler", name, choose, &bin][..], flags].concat();
             let run = project.cuno(&args);
             assert_eq!(run.code, Some(0), "{} `{bin}`: {}", at(profile), run.stderr);
             assert_eq!(
@@ -511,6 +517,7 @@ examples! {
     cpp_per_compiler_flags = "cpp/per-compiler-flags",
     cpp_several_bins = "cpp/several-bins",
     cpp_testing = "cpp/testing",
+    cpp_workspace = "cpp/workspace",
 }
 
 /// Every example under `examples/c/` and `examples/cpp/` has a test of its

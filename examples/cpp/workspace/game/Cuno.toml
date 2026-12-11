@@ -1,0 +1,7 @@
+[package]
+name = "game"
+version.workspace = true
+cxx-std.workspace = true
+
+[dependencies]
+engine = { workspace = true }
