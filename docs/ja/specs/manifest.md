@@ -610,7 +610,10 @@ sdl3 = { workspace = true }
 
 ### `[workspace.dependencies]`
 
-`[dependencies]` と同じ書き方で、メンバーが名前で使える依存を書く。`path` はワークスペースのルートからの相対パス。メンバーは `<名前> = { workspace = true }` と書いて使い、`features` と `allow-build` だけを足せる（`features` はワークスペースのものに追加）。それ以外のキーを足すか、ワークスペースにない名前ならエラー（終了コード 3）。
+`[dependencies]` と同じ書き方で、メンバーが名前で使える依存を書く。`path` はワークスペースのルートからの相対パス。メンバーは `<名前> = { workspace = true }` と書いて使い、`features` と `allow-build` だけを足せる（`features` はワークスペースのものに追加し、`allow-build` はメンバーが書けばその値を使う）。それ以外のキーを足すか、ワークスペースにない名前ならエラー（終了コード 3）。
+
+- 理由（`allow-build`）: メンバーが `false` と書いたのにカスタムルールが実行されることがないようにする。
+- 依存を解決するときのエラーは、ワークスペースの `Cuno.toml` のその依存の行を `workspace.dependencies.<名前>` として示す。メンバーが足した `features` の誤りは、メンバーの行を示す。
 
 ## .cuno/config.toml
 

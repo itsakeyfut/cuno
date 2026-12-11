@@ -671,17 +671,17 @@ fn resolver<'a>(
     }
 }
 
-/// The error for the first of `features`, as `at` writes them, that
-/// `name`'s recipe lacks (`dependencies.md`, "features (conditional features)").
+/// The error for the first of `dependency`'s features that `name`'s recipe
+/// lacks, where those features are written: a member's entry for those it
+/// adds to its workspace's (`dependencies.md`, "features (conditional
+/// features)"; `manifest.md`, "`[workspace.dependencies]`").
 fn unknown_feature(
     name: &str,
     recipe: &recipe::Recipe,
-    features: &[String],
-    at: &Location,
+    dependency: &Dependency,
 ) -> Option<ConfigError> {
-    let unknown = features
-        .iter()
-        .find(|f| !recipe.features.contains_key(*f))?;
+    let at = &dependency.features_location;
+    let unknown = (dependency.features.iter()).find(|f| !recipe.features.contains_key(*f))?;
     let known: Vec<&str> = recipe.features.keys().map(String::as_str).collect();
     Some(error(
         Some(at),
@@ -1131,12 +1131,7 @@ impl Resolver<'_> {
                                     error(Some(&dependency.location), message, "")
                                 })?;
                         if let Some(recipe) = &recipe
-                            && let Some(e) = unknown_feature(
-                                name,
-                                recipe,
-                                &dependency.features,
-                                &dependency.location,
-                            )
+                            && let Some(e) = unknown_feature(name, recipe, dependency)
                         {
                             return Err(e);
                         }
@@ -1617,12 +1612,7 @@ impl Resolver<'_> {
         // Those this package asks for, checked where they are written, and
         // those others did in an earlier pass; a header-only recipe has
         // none, so any it is asked for is an error too.
-        if let Some(e) = unknown_feature(
-            name,
-            &recipe,
-            &entry.dependency.features,
-            &entry.dependency.location,
-        ) {
+        if let Some(e) = unknown_feature(name, &recipe, entry.dependency) {
             return Err(e);
         }
         if recipe.kind == LibKind::HeaderOnly {
@@ -2119,12 +2109,14 @@ struct Entry<'a> {
 }
 
 impl Entry<'_> {
-    /// The error `` `dependencies.<name>` in <file> <what> ``, at the entry.
+    /// The error `` `<table>.<name>` in <file> <what> ``, at the entry:
+    /// `workspace.dependencies` for one a member takes from its workspace.
     fn error(&self, what: impl std::fmt::Display, help: impl Into<String>) -> ConfigError {
         error(
             Some(&self.dependency.location),
             format!(
-                "`dependencies.{}` in {} {what}",
+                "`{}.{}` in {} {what}",
+                self.dependency.table,
                 self.name,
                 self.dependency.location.file.display()
             ),

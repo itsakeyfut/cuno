@@ -868,3 +868,80 @@ fn a_member_is_built_at_the_workspace_s_version() {
         run.stderr
     );
 }
+
+/// Two members using `util = { workspace = true }` build the one package
+/// the workspace names, its `path` read from the root, and the root's
+/// `Cuno.lock` holds it once (`docs/en/specs/manifest.md`,
+/// "`[workspace.dependencies]`").
+///
+/// Mutation: resolve the workspace's `path` from the member, or re-read a
+/// member `cuno remove` rewrote without its workspace; this test fails.
+#[test]
+fn two_members_share_a_workspace_dependency() {
+    let Some(name) = compiler() else { return };
+    let uses = |member: &str| {
+        format!(
+            "[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n\n[dependencies]\nutil = {{ workspace = true }}\n"
+        )
+    };
+    let main = "#include <cstdio>\n#include <util.h>\nint main() { std::printf(\"%d\\n\", util_value()); }\n";
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"game\", \"editor\"]\nexclude = [\"libs\"]\n\n[workspace.dependencies]\nutil = { path = \"libs/util\" }\n",
+        )
+        .file(
+            "libs/util/Cuno.toml",
+            "[package]\nname = \"util\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("libs/util/include/util.h", "int util_value();\n")
+        .file("libs/util/src/util.cpp", "int util_value() { return 5; }\n")
+        .file("game/Cuno.toml", &uses("game"))
+        .file("game/src/main.cpp", main)
+        .file("editor/Cuno.toml", &uses("editor"))
+        .file("editor/src/main.cpp", main);
+    let run = cuno_in(&p, ".", &["run", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "5");
+    let build = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    let lock = std::fs::read_to_string(p.path().join("Cuno.lock")).unwrap();
+    assert_eq!(lock.matches("name = \"util\"").count(), 1, "{lock}");
+    // `cuno remove` in a member reads the rewritten Cuno.toml with its
+    // workspace, as the member was read first.
+    let p = p.file(
+        "game/Cuno.toml",
+        &format!("{}other = {{ path = \"../libs/util\" }}\n", uses("game")),
+    );
+    let removed = cuno_in(&p, "game", &["remove", "other"]);
+    assert_eq!(removed.code, Some(0), "{}", removed.stderr);
+}
+
+/// A problem resolving a dependency a member takes from the workspace is
+/// reported at the workspace's entry, by the workspace's table
+/// (`docs/en/specs/manifest.md`, "`[workspace.dependencies]`").
+///
+/// Mutation: name the entry as the member's `dependencies`; this test
+/// fails.
+#[test]
+fn a_taken_dependency_s_problem_names_the_workspace_s_entry() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"game\"]\n\n[workspace.dependencies]\nutil = { path = \"nonexist\" }\n",
+        )
+        .file(
+            "game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\nutil = { workspace = true }\n",
+        )
+        .file("game/src/main.cpp", "int main() {}\n");
+    let run = cuno_in(&p, "game", &["tree"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: `workspace.dependencies.util` in "),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("Cuno.toml:5:1"), "{}", run.stderr);
+}

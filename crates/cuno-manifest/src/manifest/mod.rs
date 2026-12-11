@@ -390,6 +390,8 @@ pub struct Inherited {
     root: PathBuf,
     /// `[workspace.package]`, checked, as written.
     package: BTreeMap<&'static str, String>,
+    /// `[workspace.dependencies]`, paths resolved from the root.
+    dependencies: BTreeMap<String, Dependency>,
     build: BuildTable,
     compiler_flags: BTreeMap<CompilerName, Vec<String>>,
     compiler: Option<String>,
@@ -890,6 +892,7 @@ pub(crate) fn read_inherited(
     root: &Path,
     unknown: Vec<String>,
     package: Option<RawWorkspacePackage>,
+    dependencies: Option<BTreeMap<String, toml::Value>>,
     build: Option<RawBuild>,
     toolchain: Option<RawToolchain>,
     fmt: Option<RawFmt>,
@@ -902,6 +905,11 @@ pub(crate) fn read_inherited(
         warnings: Vec::new(),
     };
     let package = check.workspace_package(package.unwrap_or_default())?;
+    let mut checked = BTreeMap::new();
+    for (name, dependency) in dependencies.unwrap_or_default() {
+        let parsed = check.dependency("workspace.dependencies", &name, dependency)?;
+        checked.insert(name, parsed);
+    }
     let mut build = build.unwrap_or_default();
     if build.rule.is_some() {
         return Err(doc.error(
@@ -932,6 +940,7 @@ pub(crate) fn read_inherited(
         Inherited {
             root: root.to_owned(),
             package,
+            dependencies: checked,
             build,
             compiler_flags,
             compiler: toolchain.compiler,
@@ -1241,7 +1250,12 @@ impl Check<'_> {
         let package = self.package(raw.package, inherited)?;
         let mut dependencies = BTreeMap::new();
         for (name, dependency) in raw.dependencies.unwrap_or_default() {
-            let parsed = self.dependency(&name, dependency)?;
+            let parsed = match &dependency {
+                toml::Value::Table(table) if table.contains_key("workspace") => {
+                    self.taken_dependency(&name, table, inherited)?
+                }
+                _ => self.dependency("dependencies", &name, dependency)?,
+            };
             dependencies.insert(name, parsed);
         }
         let toolchain = raw.toolchain.unwrap_or_default();

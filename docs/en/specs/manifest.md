@@ -610,7 +610,10 @@ A value in `[workspace.package]` is inherited only for keys the member writes as
 
 ### `[workspace.dependencies]`
 
-Declares, in the same form as `[dependencies]`, dependencies members can use by name. `path` is relative to the workspace root. A member uses one by writing `<name> = { workspace = true }`, and can add only `features` and `allow-build` (`features` are appended to the workspace's). Adding any other key, or a name not in the workspace, is an error (exit code 3).
+Declares, in the same form as `[dependencies]`, dependencies members can use by name. `path` is relative to the workspace root. A member uses one by writing `<name> = { workspace = true }`, and can add only `features` and `allow-build` (`features` are appended to the workspace's; `allow-build`, when a member writes it, is the member's value). Adding any other key, or a name not in the workspace, is an error (exit code 3).
+
+- Reason (`allow-build`): a member that writes `false` never has the dependency's custom rules run.
+- An error resolving such a dependency points at its entry in the workspace's `Cuno.toml`, named `workspace.dependencies.<name>`. An error in `features` a member added points at the member's entry.
 
 ## .cuno/config.toml
 
