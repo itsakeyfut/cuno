@@ -55,9 +55,11 @@ pub fn write_compile_commands(
 
 /// Runs the dev rules that are not up to date, the package's and those of
 /// the dependencies allowed to run theirs, and builds the recipes, as a
-/// build would, printing what they print to `shell`: `cuno lint` analyses
-/// sources that may include what they make (`build.md`, "Custom rules",
-/// "Commands that run rules"; `dependencies.md`, "Building").
+/// build would, and shows them to `shell` as a build does, under each
+/// package's `Compiling` line, a dependency's naming its source from
+/// `sources` (`commands.md`, "`cuno lint`"): `cuno lint` analyses sources
+/// that may include what they make (`build.md`, "Custom rules", "Commands
+/// that run rules"; `dependencies.md`, "Building").
 /// It refuses a dependency's rules that are not allowed and removes what
 /// no rule makes any more, as a build does; a rule that fails is
 /// [`BuildError::Failed`], naming its package, its output already printed.
@@ -71,29 +73,23 @@ pub fn run_rules(
     tool: &Toolchain<'_>,
     jobs: usize,
     spawner: &dyn Spawner,
+    sources: &std::collections::BTreeMap<String, String>,
     shell: &mut Shell,
 ) -> Result<(), BuildError> {
     let rules = dev_rules(package, target_dir, host, target, tool.env)?;
     let case = host.name_case();
     let mut steps = Vec::new();
-    // Where each package's steps start, in the order they are added, for
-    // naming the package whose step failed: the last that starts at or
-    // before it.
-    let mut owners = Vec::new();
     for theirs in &rules.dependencies {
         crate::rules::remove_orphans(&theirs.gen_dir, &theirs.steps, case)?;
-        owners.push((steps.len(), theirs.name().to_owned()));
         steps.extend(theirs.steps.iter().cloned());
     }
     crate::rules::remove_orphans(&rules.gen_dir, &rules.steps, case)?;
-    owners.push((steps.len(), package.manifest.package.name.clone()));
     steps.extend(rules.steps);
     // And the recipes, whose install writes headers a source includes
     // (`dependencies.md`, "Building"), as the dev build builds them.
     let mut graph = Graph { steps };
     for dependency in package.dependencies_in_build_order() {
         if let Some(recipe) = dependency.recipe() {
-            owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
             plan_recipe(
                 tool,
                 Profile::Dev,
@@ -109,46 +105,22 @@ pub fn run_rules(
     if graph.steps.is_empty() {
         return Ok(());
     }
-    // The rules write into the output directory, so it is marked cuno's as a
-    // build marks it; one it cannot mark is only one `cuno clean` refuses.
-    let _ = layout::claim(target_dir);
-    let records = Records::new(
-        tool.identity.iter().map(OsString::as_os_str),
-        &tool.include,
-        host.name_case(),
-    );
-    let _recipes = hold_recipe_homes(package, tool, Profile::Dev, target, shell)?;
-    let mut progress = cuno_core::progress::Progress::default();
-    let result = exec::execute(
-        &graph,
-        tool.env,
-        package.root(),
-        jobs,
-        spawner,
-        Some(&records),
-        &mut |event| {
-            show_progress(&mut progress, shell, &event);
-            match event {
-                Event::Started(step) => {
-                    if shell.verbose() {
-                        shell.status("Running", format!("`{}`", command_line(step)));
-                    }
-                }
-                Event::Finished(_, output) => {
-                    shell.tool_output(&output.stdout, false);
-                    shell.tool_output(&output.stderr, false);
-                }
-                Event::Replayed(_, saved) => shell.tool_output(saved, false),
-                Event::Line(..) | Event::DatedAhead(_) => {}
-            }
+    run_graph(
+        &GraphRun {
+            package,
+            target_dir,
+            tool,
+            profile: Profile::Dev,
+            host,
+            target,
+            jobs,
+            spawner,
+            sources,
+            verb: "Compiling",
         },
-    );
-    shell.progress(None);
-    result.map_err(|failed| BuildError::Failed {
-        package: owner_of(&owners, failed.0.first().copied())
-            .map_or_else(|| package.manifest.package.name.clone(), str::to_owned),
-        link: false,
-    })
+        &graph,
+        shell,
+    )
 }
 
 /// compile_commands.json from sources already classified, with the same
@@ -300,17 +272,215 @@ pub struct Request<'a> {
     pub sources: &'a std::collections::BTreeMap<String, String>,
 }
 
-/// The package step `index` belongs to: `owners` holds where each
-/// package's steps start in the graph, in the order they were planned, so
-/// the last start at or before the step is its package. `None` with no
-/// step.
-fn owner_of(owners: &[(usize, String)], index: Option<usize>) -> Option<&str> {
-    let index = index?;
-    owners
-        .iter()
-        .rev()
-        .find(|(start, _)| *start <= index)
-        .map(|(_, name)| name.as_str())
+/// What [`run_graph`] runs a graph for.
+struct GraphRun<'a, 't> {
+    /// The project: its line, the package named when no step is to blame,
+    /// and the dependencies whose lines and recipe homes there are.
+    package: &'a ResolvedPackage,
+    /// The output directory, marked cuno's.
+    target_dir: &'a cuno_manifest::OutputDir,
+    /// The compiler, named on the project's line, and what the build
+    /// records judge steps by.
+    tool: &'a Toolchain<'t>,
+    /// The profile whose recipe homes are held.
+    profile: Profile,
+    /// The host, whose way of comparing names the records and a header's
+    /// shown path use.
+    host: HostOs,
+    /// The target, whose recipe homes are held.
+    target: Target,
+    /// How many steps run at once.
+    jobs: usize,
+    /// What runs the steps.
+    spawner: &'a dyn Spawner,
+    /// Each dependency's source as `cuno tree` shows it, by name.
+    sources: &'a std::collections::BTreeMap<String, String>,
+    /// The word of each package's line: `Compiling` or `Checking`.
+    verb: &'static str,
+}
+
+/// Runs a planned graph as every command that builds does: marks the
+/// output directory cuno's (one it cannot mark is only one `cuno clean`
+/// refuses), judges steps by the build records, holds the recipe homes in
+/// cuno home until it is done (`dependencies.md`, "Building"), and shows
+/// what runs under each package's line ([`PackageLines`]). A step that
+/// fails is [`BuildError::Failed`], naming its package.
+fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result<(), BuildError> {
+    let tool = run.tool;
+    let _ = layout::claim(run.target_dir);
+    let records = Records::new(
+        tool.identity.iter().map(OsString::as_os_str),
+        &tool.include,
+        run.host.name_case(),
+    );
+    let _recipes = hold_recipe_homes(run.package, tool, run.profile, run.target, shell)?;
+    let mut lines = PackageLines::new(run);
+    let mut progress = cuno_core::progress::Progress::default();
+    let result = exec::execute(
+        graph,
+        tool.env,
+        run.package.root(),
+        run.jobs,
+        run.spawner,
+        Some(&records),
+        &mut |event| {
+            show_progress(&mut progress, shell, &event);
+            lines.show(event, shell);
+        },
+    );
+    shell.progress(None);
+    lines.finish(shell);
+    let Err(failed) = result else {
+        return Ok(());
+    };
+    let first = failed.0.first().map(|&i| &graph.steps[i]);
+    let link = first.is_some_and(|step| fails_as_link(&step.kind));
+    Err(BuildError::Failed {
+        package: first.map_or_else(
+            || run.package.manifest.package.name.clone(),
+            |step| step.package.clone(),
+        ),
+        link,
+    })
+}
+
+/// Whether a failed step of `kind` reads "could not link" rather than
+/// "could not compile" (`docs/en/specs/commands.md`, "`cuno build` /
+/// `cuno check`").
+fn fails_as_link(kind: &StepKind) -> bool {
+    match kind {
+        // A match, so a new kind has to say whether its failure is a
+        // link's (`architecture.md`, "Crate layout"). Making a library is
+        // the library's link.
+        StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => true,
+        // CMake's failure reads "could not compile", as a recipe's build
+        // is its compile (`dependencies.md`, "Building").
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Rule { .. }
+        | StepKind::Recipe { .. } => false,
+    }
+}
+
+/// What a running graph shows of its steps: each package's line, printed
+/// when its first step starts, so a package with nothing to do shows none;
+/// the output of each step under it; and once a file per run, a header
+/// dated in the future (`docs/en/specs/commands.md`, "`cuno build` /
+/// `cuno check`"; `build.md`, "Deciding what changed").
+struct PackageLines {
+    verb: &'static str,
+    /// Each package's line by its name: the project's names its compiler,
+    /// a dependency's its source as `cuno tree` shows it.
+    lines: std::collections::BTreeMap<String, String>,
+    announced: std::collections::BTreeSet<String>,
+    /// What up-to-date steps printed last time, each with whether cuno
+    /// asked its compiler for color, held under its package until that
+    /// package's line is printed, so it reads as the package's own.
+    held: Vec<(String, bool, Vec<u8>)>,
+    dated_ahead: std::collections::BTreeSet<PathBuf>,
+    root: PathBuf,
+    case: NameCase,
+}
+
+impl PackageLines {
+    fn new(run: &GraphRun<'_, '_>) -> PackageLines {
+        let project = &run.package.manifest.package;
+        let mut lines = std::collections::BTreeMap::new();
+        lines.insert(
+            project.name.clone(),
+            format!(
+                "{} v{} ({} {})",
+                project.name,
+                project.version,
+                run.tool.selected.kind.name(),
+                run.tool.selected.version
+            ),
+        );
+        // Names are unique in a resolved graph (dependencies.md).
+        for dependency in run.package.dependencies_in_build_order() {
+            let package = &dependency.manifest.package;
+            let line = match run.sources.get(&package.name) {
+                Some(source) => format!("{} v{} ({source})", package.name, package.version),
+                None => format!("{} v{}", package.name, package.version),
+            };
+            lines.insert(package.name.clone(), line);
+        }
+        PackageLines {
+            verb: run.verb,
+            lines,
+            announced: std::collections::BTreeSet::new(),
+            held: Vec::new(),
+            dated_ahead: std::collections::BTreeSet::new(),
+            root: run.package.root().to_path_buf(),
+            case: run.host.name_case(),
+        }
+    }
+
+    fn show(&mut self, event: Event<'_>, shell: &mut Shell) {
+        match event {
+            Event::Started(step) => {
+                let owner = &step.package;
+                if self.announced.insert(owner.clone()) {
+                    // Every planner names a package of the graph, so the
+                    // bare name is only a fallback that shows something.
+                    let line = self.lines.get(owner).unwrap_or(owner);
+                    shell.status(self.verb, line);
+                    let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+                        .into_iter()
+                        .partition(|(o, ..)| o == owner);
+                    self.held = others;
+                    for (_, asked, saved) in mine {
+                        shell.tool_output(&saved, asked);
+                    }
+                }
+                if shell.verbose() {
+                    shell.status("Running", format!("`{}`", command_line(step)));
+                }
+            }
+            // Color passes only from a step whose compiler cuno asked for
+            // it (commands.md, "Format").
+            Event::Finished(step, output) => {
+                let asked = !step.color.is_empty();
+                shell.tool_output(&output.stdout, asked);
+                shell.tool_output(&output.stderr, asked);
+            }
+            // Under its package's line, as a step of it that ran would
+            // show it (commands.md, "Format"): now if the line is out, else
+            // held until it is.
+            Event::Replayed(step, saved) => {
+                let asked = !step.color.is_empty();
+                if self.announced.contains(&step.package) {
+                    shell.tool_output(saved, asked);
+                } else {
+                    self.held
+                        .push((step.package.clone(), asked, saved.to_vec()));
+                }
+            }
+            // Once a file per run, though every step that reads it is left
+            // unrecorded (build.md, "Deciding what changed"). A header's
+            // path is as its compiler spelled it, so it is shown as the
+            // file system names it.
+            Event::DatedAhead(path) => {
+                let shown = cuno_core::paths::relative(path, &self.root, self.case)
+                    .unwrap_or_else(|| cuno_core::paths::lexical(path));
+                if self.dated_ahead.insert(shown.clone()) {
+                    shell.warning(format!(
+                        "{} is dated in the future, so what reads it is built again on every build until then",
+                        shown.display()
+                    ));
+                }
+            }
+            Event::Line(..) => {}
+        }
+    }
+
+    /// A package that ran nothing shows what it printed last time, with no
+    /// line of its own.
+    fn finish(&mut self, shell: &mut Shell) {
+        for (_, asked, saved) in std::mem::take(&mut self.held) {
+            shell.tool_output(&saved, asked);
+        }
+    }
 }
 
 /// What a build made that its command goes on to use.
@@ -342,9 +512,6 @@ pub struct BuiltTest {
 struct Planned {
     /// Every step, every product set joined.
     graph: Graph,
-    /// Each package's first step in `graph`, in order, the dependencies'
-    /// before the root's: the package a failed step is reported for.
-    owners: Vec<(usize, String)>,
     /// The package's sources, as classified.
     sources: Sources,
     /// Where the build's outputs go: the test build's layout for a test.
@@ -509,14 +676,11 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // all it reads.
     let mut graph = Graph::default();
     let mut built = Vec::new();
-    // Where each package's steps start, for naming the one that failed.
-    let mut owners = Vec::new();
     // The dependencies' rule steps, first, each at a range of the graph its
     // dependents' compiles wait for.
     let mut ranges = Vec::new();
     for theirs in &dependency_rules {
         crate::rules::remove_orphans(&theirs.gen_dir, &theirs.steps, host.name_case())?;
-        owners.push((graph.steps.len(), theirs.name().to_owned()));
         let start = graph.steps.len();
         graph.steps.extend(theirs.steps.iter().cloned());
         ranges.push(start..graph.steps.len());
@@ -533,7 +697,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         if !linking && dependency.recipe().is_none() {
             continue;
         }
-        owners.push((graph.steps.len(), dependency.manifest.package.name.clone()));
         plan_dependency(
             request,
             dependency,
@@ -543,10 +706,16 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             &ran,
         )?;
     }
-    owners.push((graph.steps.len(), package.clone()));
     // Before any of the package's compiles, which wait for them all.
-    let rule_steps =
-        crate::rules::plan(&rules, root, &gen_dir, target_dir.as_path(), tool.env, host)?;
+    let rule_steps = crate::rules::plan(
+        package,
+        &rules,
+        root,
+        &gen_dir,
+        target_dir.as_path(),
+        tool.env,
+        host,
+    )?;
     // What no rule makes any more goes before anything runs, so an include
     // cannot find it (`build.md`, "Custom rules").
     crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
@@ -604,7 +773,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     }
     Ok(Planned {
         graph,
-        owners,
         sources,
         layout,
         mode,
@@ -897,7 +1065,6 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
     let tool = &request.toolchain;
     let Planned {
         graph,
-        owners,
         sources,
         layout,
         mode,
@@ -913,7 +1080,6 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 
     // Written before anything runs, so it is current even when a compile
     // fails.
-    let include = &tool.include;
     let written = dev_rules(request.package, target_dir, host, target, tool.env).map(|generated| {
         compile_commands(
             request.package,
@@ -933,157 +1099,22 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
 
-    // So that `cuno clean` knows the output directory is cuno's; one it
-    // cannot mark is only one `cuno clean` will refuse. Normalized again, as
-    // the layout normalizes it, so a caller that hands a path as written
-    // still marks the directory the layout fills.
-    let _ = layout::claim(target_dir);
-    let records = Records::new(
-        tool.identity.iter().map(OsString::as_os_str),
-        include,
-        host.name_case(),
-    );
-    // Each package's line, printed when its first step starts, so a package
-    // with nothing to do shows none and a build with nothing to do only its
-    // Finished line: the project's names its compiler, a dependency its
-    // source as `cuno tree` shows it (commands.md, "`cuno build` / `cuno check`").
-    let own_line = format!(
-        "{package} v{} ({} {})",
-        manifest.package.version,
-        tool.selected.kind.name(),
-        tool.selected.version
-    );
-    // Names are unique in a resolved graph (dependencies.md), so a
-    // dependency is found, and its source looked up, by name; every owner
-    // but the project is one of `dependencies_in_build_order`, so its
-    // version is always there.
-    let dependency_line = |name: &str| {
-        let version = request
-            .package
-            .dependencies_in_build_order()
-            .into_iter()
-            .find(|d| d.manifest.package.name == name)
-            .map(|d| d.manifest.package.version.to_string())
-            .unwrap_or_default();
-        match request.sources.get(name) {
-            Some(source) => format!("{name} v{version} ({source})"),
-            None => format!("{name} v{version}"),
-        }
-    };
-    // The step's index in the graph: `exec` hands back one of
-    // `graph.steps`, so its address finds it.
-    let index_of = |step: &Step| graph.steps.iter().position(|s| std::ptr::eq(s, step));
-    let mut announced = std::collections::BTreeSet::new();
-    let mut dated_ahead = std::collections::BTreeSet::new();
-    // What up-to-date steps printed last time, each with whether cuno
-    // asked its compiler for color, held under its package until that
-    // package's line is printed, so it reads as the package's own.
-    let mut held: Vec<(String, bool, Vec<u8>)> = Vec::new();
-    // Until the build is done, so no other cuno builds a recipe this one is
-    // building in cuno home (`dependencies.md`, "Building").
-    let _recipes = hold_recipe_homes(request.package, tool, profile, target, shell)?;
-    let mut progress = cuno_core::progress::Progress::default();
-    let result = exec::execute(
-        &graph,
-        tool.env,
-        root,
-        request.jobs,
-        request.spawner,
-        Some(&records),
-        &mut |event| {
-            show_progress(&mut progress, shell, &event);
-            match event {
-                Event::Started(step) => {
-                    let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
-                    if announced.insert(owner.to_owned()) {
-                        let line = if owner == package {
-                            own_line.clone()
-                        } else {
-                            dependency_line(owner)
-                        };
-                        shell.status(verb, line);
-                        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut held)
-                            .into_iter()
-                            .partition(|(o, ..)| o == owner);
-                        held = others;
-                        for (_, asked, saved) in mine {
-                            shell.tool_output(&saved, asked);
-                        }
-                    }
-                    if shell.verbose() {
-                        shell.status("Running", format!("`{}`", command_line(step)));
-                    }
-                }
-                // Color passes only from a step whose compiler cuno asked
-                // for it (commands.md, "Format").
-                Event::Finished(step, output) => {
-                    let asked = !step.color.is_empty();
-                    shell.tool_output(&output.stdout, asked);
-                    shell.tool_output(&output.stderr, asked);
-                }
-                // Under its package's line, as a step of it that ran would
-                // show it (commands.md, "Format"): now if the line is out,
-                // else held until it is.
-                Event::Replayed(step, saved) => {
-                    let asked = !step.color.is_empty();
-                    let owner = owner_of(&owners, index_of(step)).unwrap_or(package);
-                    if announced.contains(owner) {
-                        shell.tool_output(saved, asked);
-                    } else {
-                        held.push((owner.to_owned(), asked, saved.to_vec()));
-                    }
-                }
-                // Once a file per build, though every step that reads it is
-                // left unrecorded (build.md, "Deciding what changed").
-                // A header's path is as its compiler spelled it, so it is shown
-                // as the file system names it.
-                Event::DatedAhead(path) => {
-                    let shown = cuno_core::paths::relative(path, root, host.name_case())
-                        .unwrap_or_else(|| cuno_core::paths::lexical(path));
-                    if dated_ahead.insert(shown.clone()) {
-                        shell.warning(format!(
-                        "{} is dated in the future, so what reads it is built again on every build until then",
-                        shown.display()
-                    ));
-                    }
-                }
-                Event::Line(..) => {}
-            }
+    run_graph(
+        &GraphRun {
+            package: request.package,
+            target_dir,
+            tool,
+            profile,
+            host,
+            target,
+            jobs: request.jobs,
+            spawner: request.spawner,
+            sources: request.sources,
+            verb,
         },
-    );
-    shell.progress(None);
-    // A package that ran nothing shows what it printed before the Finished
-    // line, with no line of its own.
-    for (_, asked, saved) in held {
-        shell.tool_output(&saved, asked);
-    }
-    if let Err(failed) = result {
-        let first = failed.0.first().copied();
-        // The package of the step that failed, a dependency's included.
-        let failed_package =
-            owner_of(&owners, first).map_or_else(|| package.clone(), str::to_owned);
-        let link = first
-            .as_ref()
-            // A match, so a new kind has to say whether its failure is a
-            // link's (`architecture.md`, "Crate layout").
-            .is_some_and(|&i| match graph.steps[i].kind {
-                // Making a library is the library's link: its failure reads
-                // "could not link".
-                StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
-                    true
-                }
-                // CMake's failure reads "could not compile", as a recipe's
-                // build is its compile (`dependencies.md`, "Building").
-                StepKind::Compile { .. }
-                | StepKind::Check { .. }
-                | StepKind::Rule { .. }
-                | StepKind::Recipe { .. } => false,
-            });
-        return Err(BuildError::Failed {
-            package: failed_package,
-            link,
-        });
-    }
+        &graph,
+        shell,
+    )?;
     // Beside the executables of the profile, where the tests find them
     // too, as a shared dependency cuno built is.
     place_recipe_shared_libraries(
@@ -1283,6 +1314,7 @@ pub(crate) mod tests {
 
     fn shown(program: &str, args: &[&str]) -> String {
         command_line(&Step {
+            package: "app".to_owned(),
             kind: StepKind::Link { bin: "app".into() },
             program: program.into(),
             args: args.iter().map(OsString::from).collect(),
@@ -1297,6 +1329,217 @@ pub(crate) mod tests {
             takes_color: false,
             dependency: Vec::new(),
         })
+    }
+
+    /// A step of `package`, for what [`PackageLines`] shows of it.
+    fn step_of(package: &str) -> Step {
+        Step {
+            package: package.to_owned(),
+            kind: StepKind::Link { bin: "x".into() },
+            program: "tool".into(),
+            args: Vec::new(),
+            output: PathBuf::new(),
+            after: Vec::new(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            takes_color: false,
+            dependency: Vec::new(),
+        }
+    }
+
+    /// The lines of a run whose project is `app` and whose dependency is
+    /// `lib`, shown on a screen a test reads back.
+    fn package_lines() -> (PackageLines, Shell, Screen) {
+        let screen = Screen::default();
+        let shell = Shell::new(
+            Box::new(screen.clone()),
+            Some(cuno_core::ColorChoice::Never),
+            &Env::from_pairs([], NameCase::Sensitive),
+            false,
+        );
+        let lines = PackageLines {
+            verb: "Compiling",
+            lines: [
+                ("app".to_owned(), "app v0.1.0 (clang 22.1.8)".to_owned()),
+                ("lib".to_owned(), "lib v1.0.0 (path ../lib)".to_owned()),
+            ]
+            .into(),
+            announced: Default::default(),
+            held: Vec::new(),
+            dated_ahead: Default::default(),
+            root: PathBuf::from("root"),
+            case: NameCase::Sensitive,
+        };
+        (lines, shell, screen)
+    }
+
+    fn screen_text(screen: &Screen) -> String {
+        String::from_utf8(screen.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// Output replayed from a package's up-to-date step is shown under that
+    /// package's line once it is printed, not under the line printed
+    /// before it; a package that runs nothing shows its output at the end
+    /// with no line (`commands.md`, "`cuno build` / `cuno check`").
+    ///
+    /// Mutation: print replayed output at once, attribute it to the package
+    /// announced first, or drop what is held at the end; this test fails.
+    #[test]
+    fn replayed_output_waits_for_its_package_s_line() {
+        let (mut lines, mut shell, screen) = package_lines();
+        let (app, lib) = (step_of("app"), step_of("lib"));
+        let other = step_of("other");
+        lines.show(Event::Replayed(&app, b"app's warning\n"), &mut shell);
+        lines.show(Event::Replayed(&other, b"other's warning\n"), &mut shell);
+        lines.show(Event::Started(&lib), &mut shell);
+        lines.show(Event::Replayed(&lib, b"lib's warning\n"), &mut shell);
+        lines.show(Event::Started(&app), &mut shell);
+        lines.finish(&mut shell);
+        assert_eq!(
+            screen_text(&screen),
+            "   Compiling lib v1.0.0 (path ../lib)\n\
+             lib's warning\n\
+             \x20  Compiling app v0.1.0 (clang 22.1.8)\n\
+             app's warning\n\
+             other's warning\n"
+        );
+    }
+
+    /// Making a program or a library fails as a link; compiling, checking,
+    /// a rule and a recipe's build fail as a compile. Every kind is asked.
+    ///
+    /// Mutation: answer a compile for a shared library's link, or a link
+    /// for a recipe; this test fails.
+    #[test]
+    fn which_failures_read_as_a_link() {
+        let path = PathBuf::new;
+        let kinds = [
+            (StepKind::Compile { source: path() }, false),
+            (StepKind::Check { source: path() }, false),
+            (StepKind::Link { bin: "a".into() }, true),
+            (StepKind::Archive { lib: "a".into() }, true),
+            (
+                StepKind::LinkShared {
+                    lib: "a".into(),
+                    import: None,
+                },
+                true,
+            ),
+            (
+                StepKind::Rule {
+                    input: path(),
+                    also: Vec::new(),
+                    dir: path(),
+                },
+                false,
+            ),
+            (
+                StepKind::Recipe {
+                    also: Vec::new(),
+                    clean: Vec::new(),
+                    stand_ins: Vec::new(),
+                    progress: None,
+                },
+                false,
+            ),
+        ];
+        for (kind, link) in kinds {
+            assert_eq!(fails_as_link(&kind), link, "{kind:?}");
+        }
+    }
+
+    /// Output replayed from a step whose compiler cuno asked for color keeps
+    /// its color when cuno colors; any other step's is a project's text,
+    /// shown escaped (`commands.md`, "Format").
+    ///
+    /// Mutation: replay every step's output as asked for color, or none;
+    /// this test fails.
+    #[test]
+    fn replayed_color_passes_only_from_a_step_asked_for_it() {
+        let screen = Screen::default();
+        let mut shell = Shell::new(
+            Box::new(screen.clone()),
+            Some(cuno_core::ColorChoice::Always),
+            &Env::from_pairs([], NameCase::Sensitive),
+            false,
+        );
+        let (mut lines, ..) = package_lines();
+        let red = b"\x1b[31mred\x1b[0m\n";
+        let mut asked = step_of("app");
+        asked.color = vec!["-fcolor-diagnostics".into()];
+        // Its line out first, so what is replayed is shown at once.
+        lines.show(Event::Started(&step_of("app")), &mut shell);
+        lines.show(Event::Replayed(&asked, red), &mut shell);
+        assert!(screen_text(&screen).contains("\x1b[31mred"));
+        let before = screen_text(&screen).len();
+        lines.show(Event::Replayed(&step_of("app"), red), &mut shell);
+        assert!(!screen_text(&screen)[before..].contains('\x1b'));
+    }
+
+    /// `cuno lint` runs the rules as a build does, and shows them as it
+    /// does: the package's line before the first step it runs, its output
+    /// under it (`commands.md`, "`cuno lint`").
+    ///
+    /// Mutation: run the rules without the package lines; this test fails.
+    #[test]
+    fn running_rules_shows_the_package_s_line() {
+        struct Says;
+        impl Spawner for Says {
+            fn run(&self, step: &Step, _env: &Env, _cwd: &Path) -> io::Result<Output> {
+                std::fs::create_dir_all(step.output.parent().unwrap())?;
+                std::fs::write(&step.output, "made")?;
+                Ok(Output {
+                    success: true,
+                    stdout: b"the rule says hello\n".to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"tools/tool.exe\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        for (file, text) in [("tools/tool.exe", ""), ("data/x.txt", "x")] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let env = Env::from_pairs([], NameCase::host());
+        let tool = Toolchain {
+            selected: clang(Version::find_in("22.1.8").unwrap()),
+            env: &env,
+            include: Vec::new(),
+            identity: vec![OsString::from("22.1.8")],
+        };
+        let screen = Screen::default();
+        let mut shell = Shell::new(
+            Box::new(screen.clone()),
+            Some(cuno_core::ColorChoice::Never),
+            &env,
+            false,
+        );
+        let host = HostOs::current();
+        run_rules(
+            &ResolvedPackage::new(root.path(), manifest),
+            &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
+            host,
+            Target::native(host).unwrap(),
+            &tool,
+            1,
+            &Says,
+            &std::collections::BTreeMap::new(),
+            &mut shell,
+        )
+        .unwrap();
+        assert_eq!(
+            screen_text(&screen),
+            "   Compiling app v0.1.0 (clang 22.1.8)\nthe rule says hello\n"
+        );
     }
 
     /// `-v` shows each argument as the Windows command line would read it
@@ -1530,7 +1773,8 @@ pub(crate) mod tests {
     ///
     /// Mutation: give no stand-ins to GCC, give them to another compiler,
     /// to Linux or to a static recipe, look in another directory, change
-    /// their order, or name only the first library's; this test fails.
+    /// their order, name only the first library's, or give a recipe's steps
+    /// another package; this test fails.
     #[test]
     fn a_mingw_recipe_names_what_stands_in_for_its_import_library() {
         let windows = Target::native(HostOs::Windows).unwrap();
@@ -1570,6 +1814,12 @@ pub(crate) mod tests {
             app.dependencies.push(std::sync::Arc::new(lib));
             let env = Env::from_pairs([], NameCase::Insensitive);
             let planned = planned_by(&app, target, env, selected);
+            // A recipe's steps are its package's, whose line they show under.
+            assert!(
+                (planned.graph.steps.iter())
+                    .filter(|s| matches!(s.kind, StepKind::Recipe { .. }))
+                    .all(|s| s.package == "g")
+            );
             // Each as `<directory>/<file>`, the directory being the install's.
             let names = |paths: &[PathBuf]| -> Vec<String> {
                 paths

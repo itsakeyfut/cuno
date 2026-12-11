@@ -119,6 +119,7 @@ mod tests {
         args.push(format!("C:/p/{source}").into());
         let dependency = dependency_args(kind, headers.file());
         Step {
+            package: "app".to_owned(),
             kind: StepKind::Compile {
                 source: format!("C:/p/{source}").into(),
             },

@@ -849,6 +849,7 @@ mod tests {
         std::fs::create_dir_all(&lib).unwrap();
         let expected = lib.join("libg.dll.a");
         let step = Step {
+            package: "app".to_owned(),
             kind: StepKind::Recipe {
                 also: Vec::new(),
                 clean: Vec::new(),
@@ -921,6 +922,7 @@ mod tests {
         std::fs::create_dir_all(&lib).unwrap();
         let (g, h) = (lib.join("libg.dll.a"), lib.join("libh.dll.a"));
         let step = Step {
+            package: "app".to_owned(),
             kind: StepKind::Recipe {
                 also: vec![h.clone()],
                 clean: Vec::new(),
@@ -964,6 +966,7 @@ mod tests {
     #[test]
     fn the_import_library_notice_is_not_shown() {
         let step = |kind| Step {
+            package: "app".to_owned(),
             kind,
             program: PathBuf::from("cl"),
             args: Vec::new(),
@@ -1010,6 +1013,7 @@ mod tests {
 
     fn step(name: &str, after: &[usize]) -> Step {
         Step {
+            package: "app".to_owned(),
             kind: StepKind::Compile {
                 source: PathBuf::from(name),
             },

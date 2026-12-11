@@ -676,6 +676,7 @@ mod tests {
         let output = root.path().join("a.obj");
         fs::write(&output, "obj").unwrap();
         let step = Step {
+            package: "app".to_owned(),
             kind: StepKind::Compile {
                 source: input.clone(),
             },
@@ -1119,6 +1120,7 @@ mod tests {
         let output = root.join("out");
         fs::write(&output, "out").unwrap();
         Step {
+            package: "app".to_owned(),
             kind,
             program: "cl.exe".into(),
             args: Vec::new(),

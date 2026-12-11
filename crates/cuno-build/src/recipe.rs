@@ -357,6 +357,7 @@ pub(crate) fn plan_recipe(
                 clean: Vec<PathBuf>,
                 stand_ins: Vec<(PathBuf, Vec<PathBuf>)>,
                 progress: Option<crate::graph::RecipeProgress>| Step {
+        package: name.clone(),
         kind: StepKind::Recipe {
             also,
             clean,
@@ -678,6 +679,7 @@ mod tests {
         );
         shell.set_width(Some(200));
         let step = |name: &str, stage| Step {
+            package: "app".to_owned(),
             kind: StepKind::Recipe {
                 also: Vec::new(),
                 clean: Vec::new(),
