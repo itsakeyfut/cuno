@@ -202,13 +202,14 @@ impl CompilerKind {
         }
     }
 
-    /// Whether a shared library built for `target` may be installed with an
-    /// import library named otherwise than cuno links it, so that the build
-    /// takes the one the linker would take for `-l<name>` in its place:
+    /// Whether its linker finds a shared library's import library for
+    /// `target` by several names, so that a recipe's install may name it
+    /// otherwise than cuno links it, and the build puts the one the linker
+    /// would take for `-l<name>` in its place (the recipe's stand-ins):
     /// MinGW's `ld` accepts seven names ([`crate::flags::library_files`]);
     /// the MSVC ABI's linkers take `<name>.lib` only, and Linux and macOS
     /// have no import library (`docs/en/specs/dependencies.md`, "Building").
-    pub fn takes_import_library_by_other_names(self, target: Target) -> bool {
+    pub fn finds_import_library_by_several_names(self, target: Target) -> bool {
         match target.os() {
             TargetOs::Windows => match self {
                 CompilerKind::Gcc => true,
@@ -583,11 +584,11 @@ mod tests {
     /// Mutation: answer true for Clang on Windows, or for GCC on Linux or
     /// macOS; this test fails.
     #[test]
-    fn only_mingw_takes_an_import_library_by_other_names() {
+    fn only_mingw_finds_an_import_library_by_several_names() {
         let macos = Target::native(HostOs::Macos).unwrap();
         for kind in CompilerKind::ALL {
             let answers = [windows(), linux(), macos]
-                .map(|target| kind.takes_import_library_by_other_names(target));
+                .map(|target| kind.finds_import_library_by_several_names(target));
             let want = [kind == CompilerKind::Gcc, false, false];
             assert_eq!(answers, want, "{}", kind.name());
         }

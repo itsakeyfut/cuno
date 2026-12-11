@@ -410,7 +410,7 @@ pub(crate) fn plan_recipe(
     // included, as `ld` takes one (`docs/en/specs/dependencies.md`,
     // "Building").
     let stand_ins: Vec<(PathBuf, Vec<PathBuf>)> =
-        if shared && kind.takes_import_library_by_other_names(target) {
+        if shared && kind.finds_import_library_by_several_names(target) {
             (recipe.links.iter())
                 .map(|link| {
                     let expected = file(link);
