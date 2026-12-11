@@ -236,14 +236,14 @@ Unlike compile_commands.json, the command after `--` has no compiler program nam
 | Command | What is checked | C package (only `c-std` in `[package]`) |
 |---|---|---|
 | Build commands | The selected Clang | Not checked (the C++ standard library is not used). But checked, with that dependency's settings, when a dependency's package language is C++ (header-only libraries excepted), since that dependency's sources are compiled with the C++ standard library |
-| `cuno lint` | clang-tidy | Not checked (what is analyzed is the package's own code; the same with a C++ dependency) |
+| `cuno lint` | clang-tidy | Not checked (what is analyzed is the package's own code; the same with a C++ dependency). The dependencies from the recipe index it builds are still checked with the selected Clang, as the build commands check them (below) |
 | `cuno doctor` (inside or outside a project) | The selected Clang and clang-tidy | The selected Clang is checked under the same condition as the build commands. clang-tidy is not checked |
 
 The check is made for each package whose language is C++, with that package's settings: the package itself (when it is C++), and each compiled dependency that is C++ (dependencies of dependencies included, header-only libraries excepted). The `.cpp` files of a package whose language is C are not covered by this check.
 
 - Reason: a dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build.
 
-`cuno check` compiles no dependency, so it makes no check with a dependency's settings.
+`cuno check` and `cuno lint` compile no dependency, so they make no check with a dependency's settings. Both still build the dependencies from the recipe index ([dependencies.md](dependencies.md#building)), so those are checked as the build commands check them.
 
 A check with a dependency's settings that fails is an error with the dependency's name and the place of its `Cuno.toml` before it.
 

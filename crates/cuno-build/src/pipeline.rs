@@ -27,6 +27,7 @@ use crate::rules::{
 };
 use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
+use crate::toolchain::ReadyFor;
 
 /// Writes compile_commands.json for the package at `root`, as every build
 /// writes it, without building, and returns the sources it holds commands
@@ -240,6 +241,18 @@ pub enum Goal<'a> {
     /// `cuno test`'s build: the test executables, every source compiled
     /// with `CUNO_TEST` (`docs/en/specs/testing.md`, "Execution").
     Test,
+}
+
+impl Goal<'_> {
+    /// What the toolchain is made ready for: a check builds no dependency
+    /// but the recipes, and every other goal builds them all
+    /// ([`ReadyFor::compiled_dependencies`]).
+    pub fn ready_for(self) -> ReadyFor {
+        match self {
+            Goal::Check { .. } => ReadyFor::Check,
+            Goal::Build | Goal::Run { .. } | Goal::Test => ReadyFor::Build,
+        }
+    }
 }
 
 /// One build.
@@ -689,14 +702,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         rules: &dependency_rules,
         ranges,
     };
-    let linking = !matches!(goal, Goal::Check { .. });
-    for dependency in request.package.dependencies_in_build_order() {
-        // A check compiles no dependency, as their headers are all it reads,
-        // except a recipe's: its headers are what its install writes, so a
-        // check builds it as a build would (`dependencies.md`, "Building").
-        if !linking && dependency.recipe().is_none() {
-            continue;
-        }
+    // A check compiles no dependency, as their headers are all it reads,
+    // except a recipe's: its headers are what its install writes, so a
+    // check builds it as a build would (`dependencies.md`, "Building").
+    for dependency in goal.ready_for().compiled_dependencies(request.package) {
         plan_dependency(
             request,
             dependency,
