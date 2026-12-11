@@ -409,25 +409,23 @@ pub(crate) fn plan_recipe(
     // would take it for `-l<name>`, a static archive `lib<name>.a`
     // included, as `ld` takes one (`docs/en/specs/dependencies.md`,
     // "Building").
-    let stand_ins: Vec<(PathBuf, Vec<PathBuf>)> = if shared
-        && target.os() == TargetOs::Windows
-        && kind == cuno_toolchain::compiler::CompilerKind::Gcc
-    {
-        (recipe.links.iter())
-            .map(|link| {
-                let expected = file(link);
-                // In `ld`'s order, without the name cuno expects itself.
-                let others = library_files(target, kind, link)
-                    .into_iter()
-                    .map(|name| install.join("lib").join(name))
-                    .filter(|other| *other != expected)
-                    .collect();
-                (expected, others)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let stand_ins: Vec<(PathBuf, Vec<PathBuf>)> =
+        if shared && kind.finds_import_library_by_several_names(target) {
+            (recipe.links.iter())
+                .map(|link| {
+                    let expected = file(link);
+                    // In `ld`'s order, without the name cuno expects itself.
+                    let others = library_files(target, kind, link)
+                        .into_iter()
+                        .map(|name| install.join("lib").join(name))
+                        .filter(|other| *other != expected)
+                        .collect();
+                    (expected, others)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     // The same files in the project's copy.
     let copied = |file: &Path| copy.join(file.strip_prefix(&install).expect("installed under it"));
     let install_step = graph.steps.len();

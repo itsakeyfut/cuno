@@ -1,7 +1,7 @@
 //! The compile step's arguments, row by row from `docs/en/specs/build.md`,
 //! "Settings and flags".
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
@@ -329,6 +329,24 @@ pub fn color_args(kind: CompilerKind, color: bool) -> Vec<OsString> {
     }
 }
 
+/// What an editor or a tool reading compile_commands.json needs beyond
+/// the build's own flags, because the build is given it in its
+/// environment: on macOS the SDK (`-isysroot <sdk>`) from `SDKROOT`
+/// (`docs/en/specs/toolchain.md`, "macOS (M8)"). `sdk` is the build
+/// environment's `SDKROOT`.
+pub fn editor_only_flags(kind: CompilerKind, target: Target, sdk: Option<&OsStr>) -> Vec<String> {
+    match target.os() {
+        TargetOs::Macos => match kind {
+            CompilerKind::AppleClang | CompilerKind::Clang => sdk
+                .map(|sdk| vec!["-isysroot".to_owned(), sdk.to_string_lossy().into_owned()])
+                .unwrap_or_default(),
+            // None builds for macOS (`CompilerKind::builds_for`).
+            CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc => Vec::new(),
+        },
+        TargetOs::Windows | TargetOs::Linux => Vec::new(),
+    }
+}
+
 /// The arguments that make `kind` write the headers a compile read into
 /// `file` (`build.md`, "Settings and flags"). They come after
 /// [`compile_args`], so they follow the user's `flags` and win over a
@@ -546,6 +564,31 @@ mod tests {
 
     fn windows() -> Target {
         Target::native(crate::HostOs::Windows).unwrap()
+    }
+
+    /// On macOS the Clangs' editor commands name the build's SDK, when it
+    /// has one; no other target or compiler gets anything. Every kind and
+    /// target is asked, so a new one is too.
+    ///
+    /// Mutation: drop `-isysroot` on macOS, or give it on Windows or Linux;
+    /// this test fails.
+    #[test]
+    fn only_macos_editors_are_told_the_sdk() {
+        let macos = Target::native(crate::HostOs::Macos).unwrap();
+        let sdk = Some(OsStr::new("/sdk"));
+        for kind in CompilerKind::ALL {
+            let named = match kind {
+                CompilerKind::AppleClang | CompilerKind::Clang => {
+                    vec!["-isysroot".to_owned(), "/sdk".to_owned()]
+                }
+                CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc => Vec::new(),
+            };
+            assert_eq!(editor_only_flags(kind, macos, sdk), named, "{kind:?}");
+            assert_eq!(editor_only_flags(kind, macos, None), Vec::<String>::new());
+            for target in [windows(), linux()] {
+                assert_eq!(editor_only_flags(kind, target, sdk), Vec::<String>::new());
+            }
+        }
     }
 
     fn linux() -> Target {

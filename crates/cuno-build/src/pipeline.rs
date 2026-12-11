@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use cuno_core::{NameCase, Shell};
 use cuno_manifest::{Lang, LibKind, OptLevel, PackageKind, Profile, ResolvedPackage};
-use cuno_toolchain::flags::{Mode, ToolContext};
-use cuno_toolchain::{HostOs, Target, TargetOs};
+use cuno_toolchain::flags::{Mode, ToolContext, editor_only_flags};
+use cuno_toolchain::{HostOs, Target};
 
 use crate::BuildError;
 use crate::compdb;
@@ -179,18 +179,11 @@ fn compile_commands(
         // The build is given the SDK in its environment; an editor or a
         // tool reading this file has none, so the command names it
         // (`docs/en/specs/toolchain.md`, "macOS (M8)").
-        match target.os() {
-            TargetOs::Macos => {
-                if let Some(sdk) = tool.env.get("SDKROOT") {
-                    settings.build.flags.push("-isysroot".to_owned());
-                    settings
-                        .build
-                        .flags
-                        .push(sdk.to_string_lossy().into_owned());
-                }
-            }
-            TargetOs::Windows | TargetOs::Linux => {}
-        }
+        settings.build.flags.extend(editor_only_flags(
+            tool.selected.kind,
+            target,
+            tool.env.get("SDKROOT"),
+        ));
         settings
     };
     // Never linked; the plan takes link settings all the same.
