@@ -731,6 +731,66 @@ pub(crate) fn with_dependencies(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<Settings, ConfigError> {
+    // A workspace resolves every member together, whichever are built
+    // (`docs/en/specs/manifest.md`, "What is shared").
+    if let Some(workspace) = settings.workspace.clone() {
+        let all = deps::with_resolve_options(
+            &settings,
+            fetching,
+            cuno_deps::Forget::Nothing,
+            &[],
+            env,
+            host,
+            target,
+            cwd,
+            |options| {
+                let all = deps::resolve_members(
+                    &workspace,
+                    settings.project.as_ref(),
+                    cwd,
+                    options,
+                    shell,
+                )?;
+                if tools == Tools::Fetch {
+                    for member in &all.members {
+                        cuno_deps::fetch_tools(member, options, shell)?;
+                    }
+                }
+                Ok::<_, ConfigError>(all)
+            },
+        )?;
+        for (verb, text) in &all.changes {
+            shell.status(verb, text);
+        }
+        for warning in &all.warnings {
+            shell.warning_lines(&warning.message, warning.detail());
+        }
+        if tools == Tools::Fetch {
+            // A library two members use is warned about once.
+            let mut said = std::collections::BTreeSet::new();
+            for member in &all.members {
+                for warning in cuno_deps::license_warnings(member) {
+                    if said.insert(warning.message()) {
+                        shell.warning(warning.message());
+                        shell.help(warning.help());
+                    }
+                }
+            }
+        }
+        settings.dependency_sources = (all.lock.packages.iter())
+            .map(|p| (p.name.clone(), cuno_deps::shown_source(&p.source)))
+            .filter(|(_, shown)| !shown.is_empty())
+            .collect();
+        let case = host.name_case();
+        settings.project = settings.project.take().map(|own| {
+            (all.members.iter())
+                .find(|m| cuno_core::paths::same(m.root(), own.root(), case))
+                .cloned()
+                .unwrap_or(own)
+        });
+        settings.members = all.members;
+        return Ok(settings);
+    }
     if let Some(package) = settings.project.take() {
         let resolved = deps::with_resolve_options(
             &settings,

@@ -126,6 +126,18 @@ pub struct Resolved {
     pub changes: Vec<(&'static str, String)>,
 }
 
+/// A workspace's members resolved together ([`resolve_workspace`]).
+pub struct ResolvedWorkspace {
+    /// Every member, with its dependencies, in the order given.
+    pub members: Vec<ResolvedPackage>,
+    /// What resolving warns about, as [`Resolved::warnings`].
+    pub warnings: Vec<ConfigWarning>,
+    /// The one lock at the workspace's root.
+    pub lock: Lock,
+    /// The status lines for what changed in it, as [`Resolved::changes`].
+    pub changes: Vec<(&'static str, String)>,
+}
+
 /// A source fetched to learn the package in it, for `cuno add`.
 pub struct Identified {
     /// Its `[package] name`.
@@ -422,15 +434,14 @@ pub fn resolve(
 /// that its one `Cuno.lock` there records them all: each member as the root
 /// of a single package is recorded, with no source, and the packages they
 /// use once (`docs/en/specs/manifest.md`, "What is shared"). A package two
-/// members resolve differently is an error. What comes back is the member
-/// named `selected`, with its dependencies, and the whole lock.
+/// members resolve differently is an error. What comes back is every
+/// member, in the order given, with its dependencies, and the whole lock.
 pub fn resolve_workspace(
     members: Vec<ResolvedPackage>,
     workspace_root: &Path,
-    selected: &str,
     options: &ResolveOptions<'_>,
     shell: &mut Shell,
-) -> Result<Resolved, ConfigError> {
+) -> Result<ResolvedWorkspace, ConfigError> {
     let old = lock::read(workspace_root, options.cwd)?;
     let names: BTreeSet<String> = members
         .iter()
@@ -439,7 +450,7 @@ pub fn resolve_workspace(
     // Each package, with the member whose graph recorded it first.
     let mut merged: BTreeMap<String, (String, LockedPackage)> = BTreeMap::new();
     let mut warnings = Vec::new();
-    let mut chosen = None;
+    let mut resolved_members = Vec::new();
     let mut nothing = true;
     for member in members {
         nothing &= member.manifest.dependencies.is_empty();
@@ -488,16 +499,14 @@ pub fn resolve_workspace(
                 }
             }
         }
-        if resolved.manifest.package.name == selected {
-            chosen = Some(resolved);
-        }
+        resolved_members.push(resolved);
     }
     let new = Lock {
         packages: merged.into_values().map(|(_, p)| p).collect(),
     };
     let changes = write_lock(workspace_root, nothing, old, &new, options)?;
-    Ok(Resolved {
-        root: chosen.expect("the selected package is a member of the workspace"),
+    Ok(ResolvedWorkspace {
+        members: resolved_members,
         warnings,
         lock: new,
         changes,
@@ -2344,13 +2353,8 @@ mod tests {
         assert_eq!(order, ["base", "geo"]);
     }
 
-    /// Resolves the members `names` of the workspace at `dir/ws` together,
-    /// asking for the one named `selected`.
-    fn resolve_members(
-        dir: &Path,
-        names: &[&str],
-        selected: &str,
-    ) -> Result<Resolved, ConfigError> {
+    /// Resolves the members `names` of the workspace at `dir/ws` together.
+    fn resolve_members(dir: &Path, names: &[&str]) -> Result<ResolvedWorkspace, ConfigError> {
         let ws = dir.join("ws");
         let members = names
             .iter()
@@ -2383,7 +2387,7 @@ mod tests {
             vendor: None,
         };
         let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
-        resolve_workspace(members, &ws, selected, &options, &mut shell)
+        resolve_workspace(members, &ws, &options, &mut shell)
     }
 
     /// Two members needing one package from two places is an error naming
@@ -2409,7 +2413,9 @@ mod tests {
             ("ext1", &lib("ext", "")),
             ("ext2", &lib("ext", "")),
         ]);
-        let error = resolve_members(dir.path(), &["engine", "game"], "app").unwrap_err();
+        let error = resolve_members(dir.path(), &["engine", "game"])
+            .err()
+            .unwrap();
         assert!(
             error.message.starts_with(
                 "the members `engine` and `app` of the workspace resolve `ext` differently: v1.0.0 (path ../ext2) and v1.0.0 (path ../ext1)"
@@ -2423,8 +2429,7 @@ mod tests {
     /// A workspace's members resolve together into one `Cuno.lock` at its
     /// root: each member recorded as a root is, a member another uses by
     /// path once, and a package outside the members by its path from the
-    /// workspace's root; the member asked for comes back with its
-    /// dependencies (`docs/en/specs/manifest.md`, "What is shared").
+    /// workspace's root; every member comes back with its dependencies (`docs/en/specs/manifest.md`, "What is shared").
     ///
     /// Mutation: write the lock in the member, record a path from the
     /// member, or record a member used by path as a path dependency; this
@@ -2477,12 +2482,16 @@ mod tests {
         let resolved = resolve_workspace(
             vec![member("engine"), member("game")],
             &ws,
-            "app",
             &options,
             &mut shell,
         )
         .unwrap();
-        assert_eq!(resolved.root.manifest.package.name, "app");
+        let names: Vec<&str> = (resolved.members.iter())
+            .map(|m| m.manifest.package.name.as_str())
+            .collect();
+        assert_eq!(names, ["engine", "app"]);
+        // `app` with its dependency on `engine`.
+        assert_eq!(resolved.members[1].dependencies.len(), 1);
         let sources: Vec<(&str, &LockedSource)> = resolved
             .lock
             .packages

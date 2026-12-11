@@ -32,7 +32,7 @@ pub use project::{
 };
 pub use rule::{Piece, Placeholder, Rule, Template, joined};
 pub use settings::{
-    CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, PackageKind, RecipeBuild,
-    ResolvedPackage, Settings, Term, resolve, resolve_user,
+    CliSettings, Compatibility, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, PackageKind,
+    RecipeBuild, ResolvedPackage, Settings, Term, resolve, resolve_user,
 };
 pub use workspace::{Member, Workspace, find_workspace, read_workspace};
