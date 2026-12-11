@@ -916,3 +916,32 @@ fn two_members_share_a_workspace_dependency() {
     let removed = cuno_in(&p, "game", &["remove", "other"]);
     assert_eq!(removed.code, Some(0), "{}", removed.stderr);
 }
+
+/// A problem resolving a dependency a member takes from the workspace is
+/// reported at the workspace's entry, by the workspace's table
+/// (`docs/en/specs/manifest.md`, "`[workspace.dependencies]`").
+///
+/// Mutation: name the entry as the member's `dependencies`; this test
+/// fails.
+#[test]
+fn a_taken_dependency_s_problem_names_the_workspace_s_entry() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"game\"]\n\n[workspace.dependencies]\nutil = { path = \"nonexist\" }\n",
+        )
+        .file(
+            "game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\nutil = { workspace = true }\n",
+        )
+        .file("game/src/main.cpp", "int main() {}\n");
+    let run = cuno_in(&p, "game", &["tree"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: `workspace.dependencies.util` in "),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("Cuno.toml:5:1"), "{}", run.stderr);
+}

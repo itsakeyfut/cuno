@@ -24,6 +24,12 @@ pub struct Dependency {
     /// (`docs/en/specs/dependencies.md`, "When sources are fetched and what
     /// is used").
     pub location: Location,
+    /// The table it is written in, as its errors name it: `dependencies`,
+    /// or `workspace.dependencies` for a member's taken from its workspace.
+    pub table: &'static str,
+    /// Where its `features` are written: a member's entry for those it
+    /// adds to its workspace's, else [`Dependency::location`].
+    pub features_location: Location,
     /// `allow-build`: whether its custom rules may run. Only the project's
     /// own `Cuno.toml` gives this permission (`docs/en/specs/build.md`,
     /// "Custom rules", "A dependency's rules").
@@ -282,11 +288,11 @@ impl Check<'_> {
     /// whatever is written; they and `KNOWN` list the same keys.
     pub(super) fn dependency(
         &mut self,
-        table: &str,
+        written_in: &'static str,
         name: &str,
         raw: toml::Value,
     ) -> Result<Dependency, ConfigError> {
-        let prefix = format!("{table}.{}", key(name));
+        let prefix = format!("{written_in}.{}", key(name));
         let table = match raw {
             // `name = "1.0"` is `name = { version = "1.0" }`.
             toml::Value::String(text) => RawDependencyTable {
@@ -555,6 +561,8 @@ impl Check<'_> {
             source,
             version,
             location: self.doc.locate(&prefix),
+            table: written_in,
+            features_location: self.doc.locate(&prefix),
             allow_build: table.allow_build.unwrap_or(false),
             features,
             system,
@@ -634,7 +642,7 @@ impl Check<'_> {
                     format!("`{path}` in {file} is not a list of feature names"),
                 ));
             };
-            if dependency.source != DependencySource::Index || dependency.system {
+            if dependency.source != DependencySource::Index {
                 return Err(self.doc.error(
                     &path,
                     format!(
@@ -643,6 +651,17 @@ impl Check<'_> {
                     Some("remove `features`".to_owned()),
                 ));
             }
+            if dependency.system {
+                return Err(self.doc.error(
+                    &path,
+                    format!(
+                        "`{path}` in {file} cannot be turned on in an installed library: the workspace's is `system = true`"
+                    ),
+                    Some("remove `features`".to_owned()),
+                ));
+            }
+            // Errors about them point here, where they are written.
+            dependency.features_location = self.doc.locate(&prefix);
             for feature in names {
                 if !dependency.features.contains(&feature) {
                     dependency.features.push(feature);
@@ -657,7 +676,9 @@ impl Check<'_> {
                     format!("`{path}` in {file} is neither true nor false"),
                 ));
             };
-            dependency.allow_build |= allow;
+            // The member's own word, whatever the workspace's says
+            // (`docs/en/specs/manifest.md`, "`[workspace.dependencies]`").
+            dependency.allow_build = allow;
         }
         Ok(dependency)
     }

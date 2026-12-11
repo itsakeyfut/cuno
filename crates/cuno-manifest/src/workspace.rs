@@ -1122,7 +1122,7 @@ mod tests {
     /// Mutation: accept any of these; this test fails.
     #[test]
     fn what_taking_a_dependency_refuses() {
-        let root = "[workspace.dependencies]\nutil = { path = \"libs/util\" }\n";
+        let root = "[workspace.dependencies]\nutil = { path = \"libs/util\" }\ngit = { git = \"https://example.com/g.git\" }\nvk = { version = \"1\", system = true }\n";
         for (engine, says, help) in [
             (
                 "nope = { workspace = true }\n",
@@ -1143,6 +1143,31 @@ mod tests {
                 "util = { workspace = true, features = [\"x\"] }\n",
                 "adds features to a dependency that takes none",
                 "remove `features`",
+            ),
+            (
+                "git = { workspace = true, features = [\"x\"] }\n",
+                "adds features to a dependency that takes none",
+                "remove `features`",
+            ),
+            (
+                "vk = { workspace = true, features = [\"x\"] }\n",
+                "cannot be turned on in an installed library",
+                "remove `features`",
+            ),
+            (
+                "util = { workspace = \"yes\" }\n",
+                "`dependencies.util.workspace` in",
+                "write `workspace = true`, or the dependency itself",
+            ),
+            (
+                "util = { workspace = true, path = \"x\" }\n",
+                "`path` cannot be added to `dependencies.util`",
+                "only `features` and `allow-build` can",
+            ),
+            (
+                "util = { workspace = true, system = true }\n",
+                "`system` cannot be added to `dependencies.util`",
+                "only `features` and `allow-build` can",
             ),
         ] {
             let dir = tree(&[
@@ -1179,6 +1204,99 @@ mod tests {
                 .ends_with("is taken from a workspace, and the package is in none"),
             "{}",
             alone.message
+        );
+    }
+
+    /// A member's `allow-build` is its own word, `true` or `false`, over
+    /// the workspace's; features it adds are located at its entry and the
+    /// entry itself at the workspace's, named as the workspace's table
+    /// (`manifest.md`, "`[workspace.dependencies]`").
+    ///
+    /// Mutation: let the workspace's `allow-build = true` win, locate the
+    /// member's features at the workspace's entry, or name the table as
+    /// the member's; this test fails.
+    #[test]
+    fn a_member_s_own_words_on_a_taken_dependency() {
+        let (dir, workspace) = with_root(
+            "[workspace.dependencies]\nutil = { path = \"libs/util\", allow-build = true }\nsdl3 = { version = \"3\" }\n",
+            "[dependencies]\nutil = { workspace = true, allow-build = false }\nsdl3 = { workspace = true, features = [\"b\"] }\n",
+        );
+        let m = engine(&dir, &workspace, NameCase::host(), "engine");
+        assert!(!m.dependencies["util"].allow_build);
+        let sdl3 = &m.dependencies["sdl3"];
+        assert_eq!(sdl3.table, "workspace.dependencies");
+        assert_eq!((sdl3.location.line, sdl3.features_location.line), (5, 6));
+        assert!(sdl3.features_location.file.ends_with("engine/Cuno.toml"));
+        let (dir, workspace) = with_root(
+            "[workspace.dependencies]\nutil = { path = \"libs/util\", allow-build = true }\n",
+            "[dependencies]\nutil = { workspace = true }\n",
+        );
+        let m = engine(&dir, &workspace, NameCase::host(), "engine");
+        assert!(m.dependencies["util"].allow_build);
+        assert_eq!(m.dependencies["util"].table, "workspace.dependencies");
+    }
+
+    /// The values a member adds are checked: `features` a list of names,
+    /// `allow-build` a boolean; an entry of `[workspace.dependencies]`
+    /// itself is checked at its place in the root's file; the help for a
+    /// name the workspace lacks names the root's `Cuno.toml`
+    /// (`manifest.md`, "`[workspace.dependencies]`").
+    ///
+    /// Mutation: accept a feature that is not a name, an `allow-build`
+    /// that is not a boolean, report a workspace entry as a member's, or
+    /// name the root's directory; this test fails.
+    #[test]
+    fn what_a_taken_dependency_s_values_must_be() {
+        let refused = |root: &str, engine: &str| {
+            let dir = tree(&[
+                (
+                    "Cuno.toml",
+                    &format!(
+                        "[workspace]\nmembers = [\"engine\"]\n[workspace.dependencies]\n{root}"
+                    ),
+                ),
+                (
+                    "engine/Cuno.toml",
+                    &format!("{}[dependencies]\n{engine}", package("engine")),
+                ),
+            ]);
+            let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+            (dir, error)
+        };
+        let (_, error) = refused(
+            "sdl3 = { version = \"3\" }\n",
+            "sdl3 = { workspace = true, features = \"x\" }\n",
+        );
+        assert!(
+            error.message.contains("is not a list of feature names"),
+            "{}",
+            error.message
+        );
+        let (_, error) = refused(
+            "util = { path = \"u\" }\n",
+            "util = { workspace = true, allow-build = 1 }\n",
+        );
+        assert!(
+            error.message.contains("is neither true nor false"),
+            "{}",
+            error.message
+        );
+        let (_, error) = refused("util = { path = \"u\", git = \"g\" }\n", "");
+        assert!(
+            error
+                .message
+                .starts_with("`workspace.dependencies.util` in"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.location.map(|l| l.line), Some(4));
+        let (dir, error) = refused("", "nope = { workspace = true }\n");
+        assert_eq!(
+            error.help,
+            Some(format!(
+                "add `nope` to [workspace.dependencies] in {}",
+                dir.path().join(crate::MANIFEST).display()
+            ))
         );
     }
 }
