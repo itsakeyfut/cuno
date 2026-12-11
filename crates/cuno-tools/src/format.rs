@@ -68,13 +68,28 @@ impl CunoError for FormatError {
 pub struct StyleRefused {
     /// What clang-format said, with the scratch file's path left out.
     pub reason: String,
+    /// Whether the package is a workspace's member, whose configuration
+    /// holds its workspace's `[workspace.fmt]` too.
+    pub member: bool,
+}
+
+impl StyleRefused {
+    /// Where the configuration was written.
+    fn written_in(&self) -> &'static str {
+        if self.member {
+            "[fmt] in Cuno.toml and [workspace.fmt] in the workspace's"
+        } else {
+            "[fmt] in Cuno.toml"
+        }
+    }
 }
 
 impl fmt::Display for StyleRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "clang-format refuses the configuration from [fmt] in Cuno.toml: {}",
+            "clang-format refuses the configuration from {}: {}",
+            self.written_in(),
             self.reason.trim().lines().next().unwrap_or_default()
         )
     }
@@ -88,7 +103,11 @@ impl CunoError for StyleRefused {
     }
 
     fn help(&self) -> Option<String> {
-        Some("correct [fmt.clang-format] in Cuno.toml".to_owned())
+        Some(if self.member {
+            "correct [fmt.clang-format] in Cuno.toml, or [workspace.fmt.clang-format] in the workspace's".to_owned()
+        } else {
+            "correct [fmt.clang-format] in Cuno.toml".to_owned()
+        })
     }
 
     /// The rest of what clang-format said, past the first line the message
@@ -114,6 +133,7 @@ pub fn check_style(tool: &ClangFormat<'_>, runner: &dyn Runner) -> Result<(), St
         .run(tool.program, &args, tool.env)
         .map_err(|e| StyleRefused {
             reason: e.to_string(),
+            member: false,
         })?;
     if output.success {
         return Ok(());
@@ -126,7 +146,10 @@ pub fn check_style(tool: &ClangFormat<'_>, runner: &dyn Runner) -> Result<(), St
         .unwrap_or(said.trim())
         .replace(&format!("{shown}:"), "line ")
         .replace(&shown, "the configuration");
-    Err(StyleRefused { reason })
+    Err(StyleRefused {
+        reason,
+        member: false,
+    })
 }
 
 /// What formatting found: the files whose formatting differs (rewritten
@@ -379,10 +402,28 @@ mod tests {
         let reason = "a.c:1:1: error: boom\nint x\n^\n".to_owned();
         let refused = StyleRefused {
             reason: reason.clone(),
+            member: false,
         };
         assert_eq!(
             refused.to_string(),
             "clang-format refuses the configuration from [fmt] in Cuno.toml: a.c:1:1: error: boom"
+        );
+        // A member's configuration holds its workspace's table too.
+        let member = StyleRefused {
+            reason: reason.clone(),
+            member: true,
+        };
+        assert!(
+            member
+                .to_string()
+                .contains("[workspace.fmt] in the workspace's"),
+            "{member}"
+        );
+        assert!(
+            member
+                .help()
+                .unwrap()
+                .contains("[workspace.fmt.clang-format]")
         );
         assert_eq!(refused.detail(), ["int x", "^"]);
         let failed = FormatError {

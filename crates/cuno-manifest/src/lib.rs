@@ -36,5 +36,5 @@ pub use settings::{
     RecipeBuild, ResolvedPackage, Settings, Term, resolve, resolve_user,
 };
 pub use workspace::{
-    Member, Workspace, find_workspace, load_package, parse_package, read_workspace,
+    Member, Workspace, find_workspace, load_package, member_of, parse_package, read_workspace,
 };

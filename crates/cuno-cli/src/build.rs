@@ -196,10 +196,10 @@ pub(crate) fn ready_members(
         // At the root no package is the project, so each member's own
         // compiler is put where the project's would be.
         let mut own = settings.clone();
-        own.compiler.project = Some(cuno_toolchain::select::ProjectChoices {
-            config: (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
-            manifest: package.manifest.compiler.clone(),
-        });
+        own.compiler.project =
+            Some((package.manifest).project_choices(
+                (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
+            ));
         own.constraints = package.manifest.constraints.clone();
         let ready = toolchain::ready(
             ready_for,
@@ -230,10 +230,9 @@ pub(crate) fn ready_members(
         let found = detected.found(settings.msvc_path());
         for member in others {
             let mut choices = settings.compiler.clone();
-            choices.project = Some(cuno_toolchain::select::ProjectChoices {
-                config: (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
-                manifest: member.manifest.compiler.clone(),
-            });
+            choices.project = Some((member.manifest).project_choices(
+                (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
+            ));
             let selected =
                 cuno_toolchain::select::select(&choices, found, &member.manifest.constraints, host)
                     .map_err(boxed)?;

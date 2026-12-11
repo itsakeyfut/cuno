@@ -183,6 +183,30 @@ pub fn find_workspace(
     cwd: &Path,
     case: NameCase,
 ) -> Result<Option<Loaded<Workspace>>, ConfigError> {
+    around(project_root, cwd, case, true)
+}
+
+/// The workspace `package_root`'s package is a member of, for a package
+/// read as a dependency: `None` when it is in none, excluded or not listed,
+/// since a dependency is not what a command acts on
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+pub fn member_of(
+    package_root: &Path,
+    cwd: &Path,
+    case: NameCase,
+) -> Result<Option<Workspace>, ConfigError> {
+    Ok(around(package_root, cwd, case, false)?.map(|w| w.value))
+}
+
+/// The nearest workspace above `project_root` listing it as a member; one
+/// that lists it in neither `members` nor `exclude` is an error when
+/// `unlisted_refused`, else no workspace.
+fn around(
+    project_root: &Path,
+    cwd: &Path,
+    case: NameCase,
+    unlisted_refused: bool,
+) -> Result<Option<Loaded<Workspace>>, ConfigError> {
     for dir in project_root.ancestors().skip(1) {
         match manifest_in(dir, case) {
             ManifestIn::Found(file) => {
@@ -210,6 +234,9 @@ pub fn find_workspace(
                     .any(|(m, _)| paths::same(m, project_root, case))
                 {
                     return read_workspace(dir, cwd, case);
+                }
+                if !unlisted_refused {
+                    return Ok(None);
                 }
                 return Err(ConfigError {
                     message: format!(
@@ -596,7 +623,8 @@ mod tests {
         assert_eq!(engine.lint.preset, crate::LintPreset::None);
 
         let game = load("game");
-        assert_eq!(game.compiler.as_deref(), Some("clang"));
+        assert_eq!(game.compiler, None);
+        assert_eq!(game.workspace_compiler.as_deref(), Some("clang"));
         assert_eq!(
             game.build_settings(Os::Linux, CompilerName::Gcc, Profile::Dev)
                 .defines,
@@ -653,5 +681,192 @@ mod tests {
             "{:?}",
             read.warnings
         );
+    }
+
+    /// The workspace's root and one member, `engine`, written as given.
+    fn with_root(root: &str, engine: &str) -> (tempfile::TempDir, Workspace) {
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                &format!("[workspace]\nmembers = [\"engine\"]\n{root}"),
+            ),
+            (
+                "engine/Cuno.toml",
+                &format!("{}{engine}", package("engine")),
+            ),
+        ]);
+        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host())
+            .unwrap()
+            .unwrap()
+            .value;
+        (dir, workspace)
+    }
+
+    fn engine(
+        dir: &tempfile::TempDir,
+        workspace: &Workspace,
+        case: NameCase,
+        as_: &str,
+    ) -> Manifest {
+        let project = Project {
+            root: dir.path().join(as_),
+        };
+        load_package(&project, Some(workspace), case, dir.path())
+            .unwrap()
+            .value
+    }
+
+    /// Every value a member does not write is the workspace's: each
+    /// compiler's version, the fmt style and tabs, clang-format and
+    /// check-options option by option, `allow` and `warn` followed by the
+    /// member's; lint's `exclude` kept apart from fmt's
+    /// (`manifest.md`, "Inherited settings").
+    ///
+    /// Mutation: drop any one of these, replace a table instead of merging
+    /// it, or give lint fmt's `exclude`; this test fails.
+    #[test]
+    fn every_value_a_member_leaves_out_is_the_workspace_s() {
+        let (dir, workspace) = with_root(
+            "[workspace.toolchain.version]\nmsvc = \">=19.40\"\nclang = \">=17\"\nclang-cl = \">=18\"\ngcc = \">=12\"\napple-clang = \">=15\"\n\
+             [workspace.fmt]\nstyle = \"google\"\nuse-tabs = true\nexclude = [\"x/**\"]\n\
+             [workspace.fmt.clang-format]\nA = 1\nB = 2\n\
+             [workspace.lint]\nallow = [\"a-*\"]\nwarn = [\"w-*\"]\nexclude = [\"engine/gen/**\"]\n\
+             [workspace.lint.check-options.c]\nX = 1\nY = 2\n",
+            "[toolchain.version]\ngcc = \">=13\"\n\
+             [fmt.clang-format]\nB = 3\n\
+             [lint]\nallow = [\"b-*\"]\nwarn = [\"v-*\"]\n[lint.check-options.c]\nY = 3\n",
+        );
+        let m = engine(&dir, &workspace, NameCase::host(), "engine");
+        let req =
+            |c: &str, text: &str| Some(cuno_toolchain::select::VersionReq::parse(c, text).unwrap());
+        assert_eq!(m.constraints.msvc, req("msvc", ">=19.40"));
+        assert_eq!(m.constraints.clang, req("clang", ">=17"));
+        assert_eq!(m.constraints.clang_cl, req("clang-cl", ">=18"));
+        assert_eq!(m.constraints.gcc, req("gcc", ">=13"));
+        assert_eq!(m.constraints.apple_clang, req("apple-clang", ">=15"));
+        assert_eq!(m.fmt.style, crate::FmtStyle::Google);
+        assert_eq!(m.fmt.use_tabs, Some(true));
+        let mut format = toml::Table::new();
+        format.insert("A".into(), 1.into());
+        format.insert("B".into(), 3.into());
+        assert_eq!(m.fmt.clang_format, format);
+        assert_eq!(m.lint.allow, ["a-*", "b-*"]);
+        assert_eq!(m.lint.warn, ["w-*", "v-*"]);
+        let options = &m.lint.check_options["c"];
+        assert_eq!((options["X"].as_str(), options["Y"].as_str()), ("1", "3"));
+        let lint = m.lint.workspace_exclude.unwrap();
+        assert_eq!(
+            lint.patterns,
+            [crate::Glob::parse("engine/gen/**").unwrap()]
+        );
+        let fmt = m.fmt.workspace_exclude.unwrap();
+        assert_eq!(fmt.patterns, [crate::Glob::parse("x/**").unwrap()]);
+    }
+
+    /// A workspace table's problem is reported at its own place in the
+    /// root's file, by its own name, and an unknown key there is warned of
+    /// (`manifest.md`, "Inherited settings").
+    ///
+    /// Mutation: name a problem as the member's table, or drop the unknown
+    /// keys' warnings; this test fails.
+    #[test]
+    fn a_workspace_table_s_problem_names_it() {
+        for (table, at) in [
+            (
+                "[workspace.fmt]\nindent-width = 0\n",
+                "workspace.fmt.indent-width",
+            ),
+            ("[workspace.fmt]\nstyle = \"nope\"\n", "workspace.fmt.style"),
+            (
+                "[workspace.fmt]\nexclude = [\"a\\\\b\"]\n",
+                "workspace.fmt.exclude",
+            ),
+            (
+                "[workspace.fmt.clang-format]\n\"a-b\" = 1\n",
+                "workspace.fmt.clang-format",
+            ),
+            (
+                "[workspace.lint]\npreset = \"nope\"\n",
+                "workspace.lint.preset",
+            ),
+            (
+                "[workspace.lint]\nallow = [\"a,b\"]\n",
+                "workspace.lint.allow",
+            ),
+            (
+                "[workspace.lint.check-options.\"-c\"]\nX = 1\n",
+                "workspace.lint.check-options",
+            ),
+        ] {
+            let dir = tree(&[
+                (
+                    "Cuno.toml",
+                    &format!("[workspace]\nmembers = [\"engine\"]\n{table}"),
+                ),
+                ("engine/Cuno.toml", &package("engine")),
+            ]);
+            let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+            assert!(error.message.contains(at), "{at}: {}", error.message);
+            assert!(error.location.is_some(), "{at}");
+        }
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n[workspace.toolchain.version]\nmsvc = \"garbage\"\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+        ]);
+        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        assert_eq!(error.location.map(|l| l.line), Some(4), "{}", error.message);
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n[workspace.fmt]\nstlye = 1\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+        ]);
+        let read = read_workspace(dir.path(), dir.path(), NameCase::host())
+            .unwrap()
+            .unwrap();
+        assert!(
+            read.warnings
+                .iter()
+                .any(|w| w.message.contains("workspace.fmt.stlye")),
+            "{:?}",
+            read.warnings
+        );
+    }
+
+    /// A dependency's build takes the root's `runtime` from the root's
+    /// workspace layer whether or not the dependency is a member, and a
+    /// member dependency's own workspace layer gives way to the root's
+    /// (`dependencies.md`, "Building together with dependencies").
+    ///
+    /// Mutation: apply only the dependency's layer, only the root's, or
+    /// keep the dependency's own values; this test fails.
+    #[test]
+    fn a_dependency_s_build_takes_the_root_s_workspace_layer() {
+        use crate::{CompilerName, Os, Profile, Runtime};
+        let (dir, workspace) = with_root("[workspace.build]\nruntime = \"static\"\n", "[lib]\n");
+        let member = engine(&dir, &workspace, NameCase::host(), "engine");
+        let alone = |text: &str| {
+            crate::parse_manifest(
+                &format!("{}{text}", package("dep")),
+                Path::new("Cuno.toml"),
+                dir.path(),
+            )
+            .unwrap()
+            .value
+        };
+        let runtime = |m: &Manifest| {
+            m.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev)
+                .runtime
+        };
+        // A dependency in no workspace, built for a member.
+        let (dep, _) = alone("[lib]\n").as_dependency_of(&member, Os::Windows);
+        assert_eq!(runtime(&dep), Runtime::Static);
+        // A member, built for a package in no workspace.
+        let (dep, _) = member.clone().as_dependency_of(&alone(""), Os::Windows);
+        assert_eq!(runtime(&dep), Runtime::Dynamic);
     }
 }

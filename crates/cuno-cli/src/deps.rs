@@ -197,7 +197,6 @@ pub(crate) fn with_resolve_options<T>(
         forget,
         prefetched,
         index: settings.index.as_deref(),
-        workspace: settings.workspace.as_ref(),
         recipes_dir: &recipes_dir,
         vendor: settings.vendor.as_deref(),
     };

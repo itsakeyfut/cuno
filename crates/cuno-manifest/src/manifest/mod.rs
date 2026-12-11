@@ -44,7 +44,11 @@ pub struct Manifest {
     /// `[toolchain] compiler`, as written; judged where the compiler is
     /// selected, since a name a higher layer overrides is not an error.
     pub compiler: Option<String>,
-    /// `[toolchain.version]` for the compilers cuno builds with.
+    /// A member's workspace's `[workspace.toolchain] compiler`, below its
+    /// own (`docs/en/specs/manifest.md`, "Inherited settings").
+    pub workspace_compiler: Option<String>,
+    /// `[toolchain.version]` for the compilers cuno builds with, over the
+    /// workspace's for a member.
     pub constraints: Constraints,
     /// `[build] target-dir`, resolved against the project root.
     pub target_dir: Option<LocatedDir>,
@@ -390,6 +394,18 @@ pub struct Inherited {
     constraints: Constraints,
     fmt: FmtLayer,
     lint: LintLayer,
+}
+
+impl Inherited {
+    /// `[workspace.toolchain] compiler`.
+    pub fn compiler(&self) -> Option<&str> {
+        self.compiler.as_deref()
+    }
+
+    /// `[workspace.toolchain.version]`.
+    pub fn constraints(&self) -> &Constraints {
+        &self.constraints
+    }
 }
 
 /// A `[fmt]` table as written, before it is laid over another.
@@ -1297,7 +1313,8 @@ impl Check<'_> {
 
         Ok(Manifest {
             package,
-            compiler: (toolchain.compiler).or_else(|| inherited.and_then(|i| i.compiler.clone())),
+            compiler: toolchain.compiler,
+            workspace_compiler: inherited.and_then(|i| i.compiler.clone()),
             constraints: constraints_over(inherited, constraints),
             target_dir,
             build,

@@ -721,8 +721,8 @@ fn the_workspace_s_compiler_is_every_member_s() {
 /// `exclude` there matched from the root (`docs/en/specs/manifest.md`,
 /// "Inherited settings").
 ///
-/// Mutation: drop the workspace's lint or fmt table, or match its
-/// `exclude` from the member; this test fails.
+/// Mutation: drop the workspace's lint or fmt table, match its `exclude`
+/// from the member, or drop lint's; this test fails.
 #[test]
 fn the_workspace_s_lint_and_fmt_reach_every_member() {
     let code = "int value() {\nif (true) {\nreturn 1;\n}\nreturn 0;\n}\n";
@@ -730,10 +730,11 @@ fn the_workspace_s_lint_and_fmt_reach_every_member() {
         .file(
             "Cuno.toml",
             "[workspace]\nmembers = [\"engine\", \"game\"]\n\
-             [workspace.lint]\npreset = \"none\"\ndeny = [\"modernize-use-nullptr\"]\n\
+             [workspace.lint]\npreset = \"none\"\ndeny = [\"modernize-use-nullptr\"]\nexclude = [\"engine/src/null.cpp\"]\n\
              [workspace.fmt]\nindent-width = 2\nexclude = [\"engine/src/skip.cpp\"]\n",
         )
         .file("game/src/null.cpp", "int *pointer() { return 0; }\n")
+        .file("engine/src/null.cpp", "int *other() { return 0; }\n")
         .file("game/src/value.cpp", code)
         .file("engine/src/skip.cpp", code);
     if support::compilers::require_llvm_tool("clang-format").is_some() {
@@ -753,5 +754,80 @@ fn the_workspace_s_lint_and_fmt_reach_every_member() {
     }
     let run = cuno_in(&p, ".", &["lint", "--compiler", name]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
-    assert!(run.stderr.contains("use nullptr"), "{}", run.stderr);
+    // `engine`'s is left out by the workspace's `exclude`.
+    assert_eq!(
+        run.stderr.matches("use nullptr").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+}
+
+/// A package depended on by path that is a member of another workspace is
+/// built with that workspace's tables, as it is built there
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: read a path dependency without its own workspace; this test
+/// fails.
+#[test]
+fn a_dependency_in_another_workspace_is_read_with_it() {
+    let Some(name) = compiler() else { return };
+    let p = Project::new()
+        .file("ws/Cuno.toml", "[workspace]\nmembers = [\"game\"]\n")
+        .file(
+            "ws/game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\nother = { path = \"../../ws2/other\" }\n",
+        )
+        .file(
+            "ws/game/src/main.cpp",
+            "#include <cstdio>\n#include <other.h>\nint main() { std::printf(\"%d\\n\", other_value()); }\n",
+        )
+        .file(
+            "ws2/Cuno.toml",
+            "[workspace]\nmembers = [\"other\"]\n[workspace.build]\ndefines = [\"OTHER_VALUE=7\"]\n",
+        )
+        .file(
+            "ws2/other/Cuno.toml",
+            "[package]\nname = \"other\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("ws2/other/include/other.h", "int other_value();\n")
+        .file("ws2/other/src/other.cpp", "int other_value() { return OTHER_VALUE; }\n");
+    let run = cuno_in(&p, "ws/game", &["run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "7");
+}
+
+/// At the root, where no package is the project, `cuno toolchain list`
+/// selects with `[workspace.toolchain]` as every member's build does, and
+/// a compiler cuno does not know is named as the workspace's
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: leave the workspace's compiler out at the root, or name it as
+/// the member's `[toolchain]`; this test fails.
+#[test]
+fn the_root_selects_with_the_workspace_s_toolchain() {
+    let Some(name) = compiler() else { return };
+    let p = workspace().file(
+        "Cuno.toml",
+        &format!("[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.toolchain]\ncompiler = \"{name}\"\n"),
+    );
+    let run = cuno_in(&p, ".", &["toolchain", "list"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stdout.contains("[workspace.toolchain] compiler"),
+        "{}",
+        run.stdout
+    );
+    let p = p.file(
+        "Cuno.toml",
+        "[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.toolchain]\ncompiler = \"nocc\"\n",
+    );
+    let run = cuno_in(&p, "game", &["build"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("[workspace.toolchain] compiler in the workspace's Cuno.toml names `nocc`"),
+        "{}",
+        run.stderr
+    );
 }

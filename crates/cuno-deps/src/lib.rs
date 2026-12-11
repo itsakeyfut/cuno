@@ -18,8 +18,8 @@ use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
     ConfigError, ConfigWarning, Dependency, DependencySource, LibKind, Location, MANIFEST,
-    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_package, parse_manifest,
-    shown_path,
+    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_package, member_of,
+    parse_manifest, shown_path,
 };
 use cuno_toolchain::Runner;
 
@@ -84,10 +84,6 @@ pub struct ResolveOptions<'a> {
     /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
     /// to learn a package's name, so that it is not fetched twice.
     pub prefetched: &'a [(String, LockedSource)],
-    /// The workspace being resolved, whose members a path dependency may
-    /// name: read with what it gives them (`docs/en/specs/manifest.md`,
-    /// "Inherited settings").
-    pub workspace: Option<&'a cuno_manifest::Workspace>,
     /// The directory `[index] path` names, read in place of the index
     /// bundled in cuno (`docs/en/specs/dependencies.md`, "The index and
     /// recipes").
@@ -230,9 +226,12 @@ pub fn identify(
             quoted: Vec::new(),
         });
     }
+    // A member of a workspace is read with what it gives it
+    // (`docs/en/specs/manifest.md`, "Inherited settings").
+    let workspace = member_of(&dir, options.cwd, options.case)?;
     let manifest = load_package(
         &Project { root: dir },
-        options.workspace,
+        workspace.as_ref(),
         options.case,
         options.cwd,
     )?
@@ -1186,9 +1185,13 @@ impl Resolver<'_> {
                         "point it at the directory of a package",
                     ));
                 }
+                // A member of a workspace, this one's or another's, is read
+                // with what it gives it, as when it is built there
+                // (`docs/en/specs/manifest.md`, "Inherited settings").
+                let workspace = member_of(&dir, self.options.cwd, self.options.case)?;
                 let manifest = load_package(
                     &Project { root: dir.clone() },
-                    self.options.workspace,
+                    workspace.as_ref(),
                     self.options.case,
                     self.options.cwd,
                 )?
@@ -2352,7 +2355,6 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: None,
-            workspace: None,
             recipes_dir: &dir.join("recipes"),
             vendor: None,
         };
@@ -2427,7 +2429,6 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: None,
-            workspace: None,
             recipes_dir: &dir.join("recipes"),
             vendor: None,
         };
@@ -2554,7 +2555,6 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: None,
-            workspace: None,
             recipes_dir: &dir.path().join("recipes"),
             vendor: None,
         };
@@ -2975,7 +2975,6 @@ mod tests {
             forget: Forget::Nothing,
             prefetched: &[],
             index: Some(&idx),
-            workspace: None,
             recipes_dir: &dir.path().join("recipes"),
             vendor: None,
         };

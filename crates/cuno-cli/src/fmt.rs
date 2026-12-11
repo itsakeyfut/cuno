@@ -118,7 +118,10 @@ pub fn fmt(
                     env,
                     jobs,
                 };
-                format::check_style(&tool, &runner).map_err(boxed)?;
+                // A member's configuration holds its workspace's table.
+                let member = settings.workspace.is_some();
+                format::check_style(&tool, &runner)
+                    .map_err(|refused| boxed(format::StyleRefused { member, ..refused }))?;
                 Ok(format::format(&files, &tool, check, &runner))
             });
         drop(scratch);

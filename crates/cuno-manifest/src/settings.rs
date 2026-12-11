@@ -557,9 +557,16 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let compiler = Choices {
         cli: cli.compiler.clone(),
         env: from_env("CUNO_COMPILER").map(|v| v.to_string_lossy().into_owned()),
-        project: local.map(|c| ProjectChoices {
-            config: c.compiler.clone(),
-            manifest: manifest.and_then(|m| m.compiler.clone()),
+        // At a workspace's root no package is the project: its
+        // `[workspace.toolchain]` is what every member asks for.
+        project: local.map(|c| match manifest {
+            Some(m) => m.project_choices(c.compiler.clone()),
+            None => ProjectChoices {
+                config: c.compiler.clone(),
+                manifest: None,
+                workspace: (workspace.as_ref())
+                    .and_then(|w| w.inherited.compiler().map(str::to_owned)),
+            },
         }),
         user: user.compiler.clone(),
     };
@@ -567,7 +574,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let settings = Settings {
         home,
         compiler,
-        constraints: manifest.map(|m| m.constraints.clone()).unwrap_or_default(),
+        constraints: (manifest.map(|m| m.constraints.clone()))
+            .or_else(|| (workspace.as_ref()).map(|w| w.inherited.constraints().clone()))
+            .unwrap_or_default(),
         paths,
         // One file serving both layers is the user's own config, read as
         // the project's above: its tool paths are the user's too.
@@ -687,6 +696,16 @@ impl Settings {
 }
 
 impl Manifest {
+    /// The compiler this package asks for, with `config`, the project
+    /// config's: its own `[toolchain] compiler`, then its workspace's.
+    pub fn project_choices(&self, config: Option<String>) -> ProjectChoices {
+        ProjectChoices {
+            config,
+            manifest: self.compiler.clone(),
+            workspace: self.workspace_compiler.clone(),
+        }
+    }
+
     /// This manifest, a dependency's, as its build uses it within the build
     /// of `root` for `os`, the OS the build targets (`dependencies.md`,
     /// "Building together with dependencies"): the root's profiles, and the
@@ -712,6 +731,7 @@ impl Manifest {
             // conditions, which selection reads, and its own output
             // directory, which a dependency's build does not use.
             compiler: _,
+            workspace_compiler: _,
             constraints: _,
             target_dir: _,
             // Its own flags (`dependencies.md`, "Building together with
@@ -931,8 +951,9 @@ impl Manifest {
 }
 
 /// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
-/// build for one OS uses outside a profile: `[build]`, then
-/// `[platform.<OS>.build]`, as [`Manifest::build_settings`] layers them.
+/// build for one OS uses outside a profile: a member's `[workspace.build]`,
+/// `[build]`, then `[platform.<OS>.build]`, as [`Manifest::build_settings`]
+/// layers them.
 /// `[build.<compiler>]` holds only flags, and a dependency's profiles are
 /// not used, so neither is read here. A dependency is built with its
 /// root's, so two roots sharing it must agree on them
