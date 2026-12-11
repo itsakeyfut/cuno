@@ -313,6 +313,15 @@ With Clang on macOS, when `debug-info = true` and `lto = true`, the link is give
 
 With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimization level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).
 
+#### Response files
+
+On Windows, the arguments of a link and of an archive ([Building a library](#building-a-library)) are written to a response file rather than the command line, and only `@<file>` is passed. This is always done, whatever the length. The file is written beside the output as `<output file name>.rsp`, rewritten each time the step runs. The color flags ([`--color`](commands.md#common-options)) stay on the command line.
+
+- Reason: a link's and an archive's arguments grow with the number of objects, and pass the length of command line Windows can give a process (32,767 characters) at a few hundred sources. It is always done so that every build goes through this path, and a quoting mistake is not first found in a large project.
+- The quoting inside the file follows the rules of the tool that reads it. MSVC (`cl`, `lib`), clang-cl and `llvm-lib` read Windows command-line rules; clang and GCC (the drivers and `ar`) read GNU rules (`\` and `"` escaped with `\`, each argument enclosed in `"`). clang reads GNU rules on Windows too (a single `\` is read as an escape, not a separator; checked with LLVM 22).
+- The `Running` line of `-v` shows the command with the file's contents expanded. `compile_commands.json` lists compiles only, so it does not change.
+- Linux and macOS do not use them: their command-line length limit is not small enough for the number of objects to pass it.
+
 ### Rationale
 
 - `/utf-8`: prevents UTF-8 sources from being read as CP932 on Japanese Windows.
