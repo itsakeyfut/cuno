@@ -192,6 +192,8 @@ pub fn find_llvm_tools(
         let mut candidates: Vec<(PathBuf, Origin)> = Vec::new();
         let mut configured = None;
         if let Some(path) = explicit.get(tool) {
+            // A path the user wrote is not passed over when it cannot run:
+            // it is used, and fails loudly, rather than silently replaced.
             if !path.is_file() {
                 return Err(ToolchainError::ConfiguredToolMissing {
                     setting: format!("[toolchain.paths] {}", tool.name()),
@@ -214,7 +216,9 @@ pub fn find_llvm_tools(
         candidates.extend(
             dirs.iter()
                 .map(|(dir, origin)| (dir.join(&file), origin.clone()))
-                .filter(|(path, _)| path.is_file()),
+                // As every program on `PATH` is found: off Windows, a file
+                // that cannot run is passed over (`toolchain.md`, "Detection").
+                .filter(|(path, _)| host.can_run(path)),
         );
         for (path, origin) in candidates {
             let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
@@ -352,7 +356,7 @@ mod tests {
         for (rel, file) in entries {
             let dir = root.join(rel);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(file), "").unwrap();
+            crate::test_files::runnable_file(&dir.join(file));
         }
     }
 
@@ -493,6 +497,31 @@ mod tests {
             HostOs::Linux,
             &ExplicitPaths::default(),
             &[vs(r, "VS")],
+            &ByDir,
+        )
+        .unwrap();
+        assert_eq!(clangs(&found), [(Origin::Path, "18.0.0".to_owned())]);
+    }
+
+    /// Off Windows a `clang` that cannot run is not a candidate: the one
+    /// after it on `PATH` is found (`docs/en/specs/toolchain.md`,
+    /// "Detection").
+    ///
+    /// Mutation: filter the candidates with `is_file` rather than
+    /// `HostOs::can_run`; this test fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_clang_that_cannot_run_is_passed_over() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        std::fs::create_dir_all(r.join("plain")).unwrap();
+        std::fs::write(r.join("plain").join("clang"), "").unwrap();
+        files(r, &[("v18", "clang")]);
+        let found = find_llvm_tools(
+            &env(r, &["plain", "v18"]),
+            HostOs::Linux,
+            &ExplicitPaths::default(),
+            &[],
             &ByDir,
         )
         .unwrap();

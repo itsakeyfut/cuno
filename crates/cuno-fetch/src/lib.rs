@@ -150,7 +150,7 @@ impl fmt::Display for Sha256Digest {
 /// there, so this is never an error.
 ///
 /// Elsewhere, the first runnable `tar` in an absolute directory of `PATH`
-/// (see `runnable`), or [`FetchError::NoTar`].
+/// (see `HostOs::can_run`), or [`FetchError::NoTar`].
 pub fn system_tar(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, FetchError> {
     match host {
         HostOs::Windows => {
@@ -171,47 +171,16 @@ pub fn system_tar(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, FetchEr
 /// The `unzip` that extracts a .zip off Windows, where GNU `tar` reads no
 /// zip (`docs/en/specs/dependencies.md`, "Fetching and the cache"): the
 /// first runnable `unzip` in an absolute directory of `PATH` in `env` (see
-/// `runnable`), or [`NoUnzip`]. Windows has no use for it: its own `tar`
+/// `HostOs::can_run`), or [`NoUnzip`]. Windows has no use for it: its own `tar`
 /// reads zips ([`system_tar`]).
 pub fn system_unzip(env: &cuno_core::Env, host: HostOs) -> Result<PathBuf, NoUnzip> {
     on_path(env, "unzip", host).ok_or(NoUnzip)
 }
 
 /// The first file named `name` in an absolute directory of `PATH` in `env`
-/// that can be run on `host`.
+/// that can be run on `host` (`docs/en/specs/toolchain.md`, "Detection").
 fn on_path(env: &cuno_core::Env, name: &str, host: HostOs) -> Option<PathBuf> {
-    env.search_dirs()
-        .into_iter()
-        .map(|dir| dir.join(name))
-        .find(|candidate| runnable(candidate, host))
-}
-
-/// Whether `path` is a file `host` can run: off Windows, one with an
-/// execute permission, so that a file that merely has the name (a
-/// non-executable `curl` early on `PATH`) does not hide the real one later
-/// on it, as a shell would not let it. On Windows any file: there is no
-/// such permission.
-pub(crate) fn runnable(path: &Path, host: HostOs) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    match host {
-        HostOs::Windows => meta.is_file(),
-        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => meta.is_file() && executable(&meta),
-    }
-}
-
-/// Whether the file's permissions let someone run it. On a file system
-/// with no such permission (a Unix host's case tested on Windows), any
-/// file.
-#[cfg(unix)]
-fn executable(meta: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode() & 0o111 != 0
-}
-#[cfg(not(unix))]
-fn executable(_: &std::fs::Metadata) -> bool {
-    true
+    env.find_program(&[name], host)
 }
 
 /// The SHA-256 of `bytes`: for naming what is cached by where it comes
@@ -332,7 +301,7 @@ mod tests {
     /// runnable one later on it, and alone is no `tar`.
     ///
     /// Mutation: take any file named `tar`, dropping the execute check in
-    /// `runnable`; this test fails on Linux (Windows has no such
+    /// `HostOs::can_run`; this test fails on Linux (Windows has no such
     /// permission).
     #[test]
     fn a_tar_that_cannot_run_is_passed_over() {

@@ -409,7 +409,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 | Key | Description |
 |---|---|
 | `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([dev-tools.md](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
-| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
+| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (by the rule in [toolchain.md](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
 | `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
 
 `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`).

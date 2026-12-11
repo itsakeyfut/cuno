@@ -3,6 +3,8 @@
 //! "Dependencies between crates"). One type for every crate: a match on it
 //! that does not say what a new host does fails to compile.
 
+use std::path::Path;
+
 use crate::NameCase;
 
 /// The host operating system.
@@ -44,13 +46,74 @@ impl HostOs {
         }
     }
 
-    /// `name` as an executable file name on this system.
+    /// `name` as an executable file name on this system: the one name a
+    /// compiler cuno detects is looked for by. A program found on `PATH` by
+    /// other names is looked for by [`HostOs::program_names`].
     pub fn executable(self, name: &str) -> String {
         match self {
             HostOs::Windows => format!("{name}.exe"),
             HostOs::Linux | HostOs::Macos | HostOs::Other(_) => name.to_owned(),
         }
     }
+
+    /// The file names a program written as `name` is looked for by on
+    /// `PATH` with [`Env::find_program`], in order: on Windows `<name>.exe`
+    /// before `<name>` unless `name` ends in `.exe` already; elsewhere
+    /// `name` alone (`docs/en/specs/toolchain.md`, "Detection"). This is
+    /// cuno's rule, not `CreateProcess`'s: that adds `.exe` only to a name
+    /// with no extension, where this adds it to `python3.12` too.
+    /// [`HostOs::executable`] is the single name of a compiler.
+    ///
+    /// [`Env::find_program`]: crate::Env::find_program
+    pub fn program_names(self, name: &str) -> Vec<String> {
+        match self {
+            HostOs::Windows => {
+                let is_exe = name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+                if is_exe {
+                    vec![name.to_owned()]
+                } else {
+                    vec![format!("{name}.exe"), name.to_owned()]
+                }
+            }
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => vec![name.to_owned()],
+        }
+    }
+
+    /// Whether `path` is a file this host can run: off Windows, one with
+    /// any execute permission bit set, so that a file that merely has the
+    /// name (a non-executable `git` early on `PATH`) does not hide the real
+    /// one later on it, as a shell would not let it. On Windows any file:
+    /// there is no such permission. A directory never is
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// The host is cuno's own machine, never a cross-compiling target.
+    pub fn can_run(self, path: &Path) -> bool {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        match self {
+            HostOs::Windows => meta.is_file(),
+            HostOs::Linux | HostOs::Macos | HostOs::Other(_) => {
+                meta.is_file() && has_execute_permission(&meta)
+            }
+        }
+    }
+}
+
+/// Whether any of the file's execute permission bits is set: whose they
+/// are is not asked, so a file only another user may run counts
+/// (`docs/en/specs/toolchain.md`, "Detection"). On a file system with no
+/// such permission (a Unix host's case tested on Windows), any file.
+#[cfg(unix)]
+fn has_execute_permission(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+#[cfg(not(unix))]
+fn has_execute_permission(_: &std::fs::Metadata) -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -77,5 +140,26 @@ mod tests {
         assert_eq!(HostOs::Macos.name_case(), NameCase::Insensitive);
         assert_eq!(HostOs::Linux.name_case(), NameCase::Sensitive);
         assert_eq!(HostOs::Other("freebsd").name_case(), NameCase::Sensitive);
+    }
+
+    /// On Windows a program is looked for as `CreateProcess` looks: the
+    /// name with `.exe` first, unless it has `.exe` already in any case;
+    /// elsewhere by its name alone (`docs/en/specs/toolchain.md`,
+    /// "Detection").
+    ///
+    /// Mutation: add `.exe` off Windows, drop the bare name on Windows, or
+    /// add `.exe` to a name that has it; this test fails.
+    #[test]
+    fn a_program_is_looked_for_by_the_names_its_system_gives_it() {
+        assert_eq!(HostOs::Windows.program_names("git"), ["git.exe", "git"]);
+        assert_eq!(
+            HostOs::Windows.program_names("python3.12"),
+            ["python3.12.exe", "python3.12"]
+        );
+        assert_eq!(HostOs::Windows.program_names("tool.EXE"), ["tool.EXE"]);
+        for host in [HostOs::Linux, HostOs::Macos, HostOs::Other("freebsd")] {
+            assert_eq!(host.program_names("git"), ["git"], "{host:?}");
+            assert_eq!(host.program_names("tool.exe"), ["tool.exe"], "{host:?}");
+        }
     }
 }

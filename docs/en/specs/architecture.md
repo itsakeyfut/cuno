@@ -147,7 +147,7 @@ A rule used by several commands is held in one place, by the crate below. Each c
 |---|---|
 | Interpreting command-line arguments, resolving settings, dispatching to each command, displaying errors and deciding the exit code | `cuno-cli` (using `cuno-core`'s classification) |
 | Collecting input from the process, and ending the process | `cuno` |
-| Error classification, output, cuno home, list of environment variables, path identity, starting a built program, scratch directory, host OS | `cuno-core` |
+| Error classification, output, cuno home, list of environment variables, how programs are looked up on `PATH`, path identity, starting a built program, scratch directory, host OS | `cuno-core` |
 | Finding the project, resolving paths the user wrote (in configuration files and command-line arguments), reading and validating `Cuno.toml` and the configuration files, the precedence of each value, layering the settings for the selected compiler, target and profile | `cuno-manifest` |
 | Kinds of compiler, detection, selection precedence, environment resolution on Windows, version conditions, flag translation, how the target is represented | `cuno-toolchain` |
 | Classifying sources (entry files, package body, tests), the output paths cuno decides, the build graph, building tests, compile_commands.json, bundled headers, preparing the compiler used for the build (connecting `cuno-toolchain`'s detection, selection and environment resolution with the check of the standard library against the build settings) | `cuno-build` |

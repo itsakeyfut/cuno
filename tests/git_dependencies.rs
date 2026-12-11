@@ -413,6 +413,36 @@ fn a_missing_git_is_named() {
     );
 }
 
+/// A file named `git` that cannot run, earlier on `PATH`, does not hide the
+/// git after it: the fetch uses the one a shell would run
+/// (`docs/en/specs/toolchain.md`, "Detection").
+///
+/// Mutation: in `Git::find`, keep the first file named `git` whether or not
+/// it can run; this test fails with `Permission denied`.
+#[cfg(unix)]
+#[test]
+fn a_git_that_cannot_run_earlier_on_path_is_passed_over() {
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let p = app(p, &format!("fmt = {{ git = \"{url}\" }}\n"));
+    let shadow = p.path().join("shadow");
+    std::fs::create_dir(&shadow).unwrap();
+    std::fs::write(shadow.join("git"), "").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(shadow).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["fetch"]).current_dir(p.path().join("app"));
+    let run = p.run_command_with(cmd, &[("PATH", path.to_str().unwrap())]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        lock(&p).is_some_and(|lock| lock.contains("name = \"fmt\"")),
+        "{:?}",
+        lock(&p)
+    );
+}
+
 /// Each way of naming a commit resolves: a branch, the default branch, a
 /// short `rev`, and a `rev` on no branch or tag that the server gives by its
 /// hash; two repositories get two places in the cache.

@@ -470,7 +470,7 @@ impl<'a> Cache<'a> {
     }
 
     fn git(&self, wanted: &Wanted<'_>) -> Result<Git<'a>, ConfigError> {
-        Git::find(self.env, self.runner).ok_or_else(|| ConfigError {
+        Git::find(self.env, self.fetch_host, self.runner).ok_or_else(|| ConfigError {
             message: format!(
                 "git is needed to fetch {}, but it was not found",
                 wanted.what()

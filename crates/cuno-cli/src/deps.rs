@@ -690,7 +690,7 @@ pub(crate) fn vendor(
     )
     .map_err(boxed)?;
     print_resolved(&resolved, false, shell);
-    let ignored_config = ignored_by_git(&root, &root.join(".cuno").join("config.toml"), env);
+    let ignored_config = ignored_by_git(&root, &root.join(".cuno").join("config.toml"), env, host);
     with_resolve_options(
         &settings,
         fetching,
@@ -745,9 +745,9 @@ pub(crate) fn vendor(
 /// Whether Git, run in `root`, ignores `file`; not when Git is not there or
 /// `root` is not in a repository. Git runs as for fetching
 /// (`dependencies.md`, "vendor (dependencies kept in the repository)").
-fn ignored_by_git(root: &Path, file: &Path, env: &Env) -> bool {
+fn ignored_by_git(root: &Path, file: &Path, env: &Env, host: HostOs) -> bool {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
-    cuno_deps::Git::find(env, &runner).is_some_and(|git| git.ignores(root, file))
+    cuno_deps::Git::find(env, host, &runner).is_some_and(|git| git.ignores(root, file))
 }
 
 /// `cuno tree`: resolves as a build does, then writes the graph to `out`.
