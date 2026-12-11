@@ -11,6 +11,7 @@ mod project;
 mod read;
 mod rule;
 mod settings;
+mod workspace;
 
 pub use config::{Config, Layer, LocatedDir, Tool, load_config, parse_config, write_user_compiler};
 pub use cuno_toolchain::flags::{
@@ -34,3 +35,4 @@ pub use settings::{
     CliSettings, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, PackageKind, RecipeBuild,
     ResolvedPackage, Settings, Term, resolve, resolve_user,
 };
+pub use workspace::{Member, Workspace, find_workspace, read_workspace};
