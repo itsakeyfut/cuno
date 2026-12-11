@@ -39,7 +39,19 @@ pub(crate) fn in_project(
     cwd: &Path,
 ) -> Result<Settings, Box<dyn CunoError>> {
     match cuno_manifest::find_project(cwd, cuno_core::NameCase::host()) {
-        Ok(Some(_)) => resolved.map_err(boxed),
+        Ok(Some(_)) => {
+            let settings = resolved.map_err(boxed)?;
+            // A workspace's root holds no package; building every member
+            // from it comes with #786.
+            if settings.project.is_none()
+                && let Some(workspace) = &settings.workspace
+            {
+                return Err(Box::new(CommandError::WorkspaceRoot {
+                    root: workspace.root.clone(),
+                }));
+            }
+            Ok(settings)
+        }
         Ok(None) => Err(Box::new(CommandError::NoProject {
             cwd: cwd.to_owned(),
         })),
@@ -339,6 +351,11 @@ pub enum CommandError {
     },
     /// `--target`, reserved for cross-compiling.
     TargetNotSupported,
+    /// Run at a workspace's root, which holds no package.
+    WorkspaceRoot {
+        /// The workspace's root.
+        root: PathBuf,
+    },
     /// The built executable could not be started.
     CannotRun {
         /// The executable.
@@ -358,6 +375,11 @@ impl fmt::Display for CommandError {
             ),
             CommandError::UnknownProfile { name } => write!(f, "no profile named `{name}`"),
             CommandError::TargetNotSupported => f.write_str("--target is not supported yet"),
+            CommandError::WorkspaceRoot { root } => write!(
+                f,
+                "{} is a workspace's root, which holds no package of its own",
+                root.display()
+            ),
             CommandError::CannotRun { exe, reason } => {
                 write!(f, "could not run {}: {reason}", exe.display())
             }
@@ -375,7 +397,8 @@ impl CunoError for CommandError {
             CommandError::CannotRun { .. } => ExitClass::Failure,
             CommandError::NoProject { .. }
             | CommandError::UnknownProfile { .. }
-            | CommandError::TargetNotSupported => ExitClass::Setup,
+            | CommandError::TargetNotSupported
+            | CommandError::WorkspaceRoot { .. } => ExitClass::Setup,
         }
     }
 
@@ -385,6 +408,9 @@ impl CunoError for CommandError {
                 Some("run it in a directory that holds a Cuno.toml, or below one".to_owned())
             }
             CommandError::UnknownProfile { .. } => Some(format!("use {}", profile_names())),
+            CommandError::WorkspaceRoot { .. } => {
+                Some("run it in the directory of the member to build".to_owned())
+            }
             CommandError::TargetNotSupported | CommandError::CannotRun { .. } => None,
         }
     }
