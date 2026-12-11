@@ -756,19 +756,14 @@ impl Manifest {
             exceptions: DEFAULT_EXCEPTIONS,
             rtti: DEFAULT_RTTI,
         };
-        let layers = [
-            Some(&self.build),
-            self.platform.get(&os),
-            self.profile_build.get(&profile),
-        ];
-        for (index, table) in layers.into_iter().enumerate() {
-            // `[build.<compiler>]` sits between the platform and the profile.
-            if index == 2
-                && let Some(flags) = self.compiler_flags.get(&compiler.flags_table())
-            {
-                out.flags.extend(flags.iter().cloned());
-            }
-            let Some(table) = table else { continue };
+        for layer in self.layers(os, Some(compiler), Some(profile)) {
+            let table = match layer {
+                BuildLayer::Table(table) => table,
+                BuildLayer::CompilerFlags(flags) => {
+                    out.flags.extend(flags.iter().cloned());
+                    continue;
+                }
+            };
             if let Some(v) = table.warnings {
                 out.warnings = v;
             }
@@ -800,15 +795,40 @@ impl Manifest {
     /// then `[platform.<os>.build]`'s, then `[profile.<profile>.build]`'s,
     /// added rather than replaced (`build.md`, "Custom rules").
     pub fn rules(&self, os: Os, profile: Profile) -> Vec<&Rule> {
-        [
-            Some(&self.build),
-            self.platform.get(&os),
-            self.profile_build.get(&profile),
-        ]
-        .into_iter()
-        .flatten()
-        .flat_map(|table| &table.rules)
-        .collect()
+        self.layers(os, None, Some(profile))
+            .into_iter()
+            .flat_map(|layer| match layer {
+                BuildLayer::Table(table) => &table.rules[..],
+                BuildLayer::CompilerFlags(_) => &[],
+            })
+            .collect()
+    }
+
+    /// The layers of build settings that apply, in the order a later one
+    /// wins over or appends to an earlier: `[build]`,
+    /// `[platform.<os>.build]`, `[build.<compiler>]` when a compiler is
+    /// given, `[profile.<profile>.build]` when a profile is; an absent one is
+    /// left out (`manifest.md`, "Settings layering"). Every walk of the
+    /// layers takes them from here, so the order is written once.
+    fn layers(
+        &self,
+        os: Os,
+        compiler: Option<CompilerName>,
+        profile: Option<Profile>,
+    ) -> Vec<BuildLayer<'_>> {
+        let mut layers = vec![BuildLayer::Table(&self.build)];
+        layers.extend(self.platform.get(&os).map(BuildLayer::Table));
+        layers.extend(
+            compiler
+                .and_then(|c| self.compiler_flags.get(&c.flags_table()))
+                .map(|flags| BuildLayer::CompilerFlags(flags)),
+        );
+        layers.extend(
+            profile
+                .and_then(|p| self.profile_build.get(&p))
+                .map(BuildLayer::Table),
+        );
+        layers
     }
 
     /// `[profile.<profile>]` over the built-in defaults of `dev` and
@@ -853,14 +873,30 @@ struct Compatibility {
 
 impl Compatibility {
     fn of(manifest: &Manifest, os: Os) -> Compatibility {
-        let platform = manifest.platform.get(&os);
-        let build = &manifest.build;
-        Compatibility {
-            runtime: platform.and_then(|t| t.runtime).or(build.runtime),
-            exceptions: platform.and_then(|t| t.exceptions).or(build.exceptions),
-            rtti: platform.and_then(|t| t.rtti).or(build.rtti),
+        let mut out = Compatibility {
+            runtime: None,
+            exceptions: None,
+            rtti: None,
+        };
+        for layer in manifest.layers(os, None, None) {
+            let BuildLayer::Table(table) = layer else {
+                continue;
+            };
+            out.runtime = table.runtime.or(out.runtime);
+            out.exceptions = table.exceptions.or(out.exceptions);
+            out.rtti = table.rtti.or(out.rtti);
         }
+        out
     }
+}
+
+/// One layer of build settings (`manifest.md`, "Settings layering").
+#[derive(Debug, PartialEq)]
+enum BuildLayer<'a> {
+    /// `[build]`, `[platform.<os>.build]` or `[profile.<profile>.build]`.
+    Table(&'a BuildTable),
+    /// `[build.<compiler>]`, which holds only flags.
+    CompilerFlags(&'a [String]),
 }
 
 /// `own`, a layer of a dependency's, with the keys that decide binary
@@ -1269,6 +1305,37 @@ mod tests {
         crate::parse_manifest(text, Path::new("Cuno.toml"), Path::new("r"))
             .unwrap()
             .value
+    }
+
+    /// The layers come in the documented order, `[build]`, the platform's,
+    /// the compiler's flags, the profile's, each only when it is written
+    /// and asked for (`manifest.md`, "Settings layering").
+    ///
+    /// Mutation: swap two layers, put the compiler's flags after the
+    /// profile's, or keep an absent or unasked one; this test fails.
+    #[test]
+    fn the_layers_come_in_the_documented_order() {
+        let m = layered();
+        let kinds = |layers: Vec<BuildLayer<'_>>| -> Vec<String> {
+            layers
+                .into_iter()
+                .map(|layer| match layer {
+                    BuildLayer::Table(table) => table.defines.iter().flatten().cloned().collect(),
+                    BuildLayer::CompilerFlags(flags) => flags.join(" "),
+                })
+                .collect()
+        };
+        let all = m.layers(
+            Os::Windows,
+            Some(CompilerName::Clang),
+            Some(Profile::Release),
+        );
+        assert_eq!(kinds(all), ["B", "W", "-fc", "R"]);
+        // No platform table for Linux, no `[profile.dev.build]`.
+        let some = m.layers(Os::Linux, Some(CompilerName::Clang), Some(Profile::Dev));
+        assert_eq!(kinds(some), ["B", "-fc"]);
+        // Neither compiler nor profile asked for.
+        assert_eq!(kinds(m.layers(Os::Windows, None, None)), ["B", "W"]);
     }
 
     /// Mutation: override a list instead of appending it, append a single value
