@@ -9,7 +9,8 @@ use cuno_core::{NameCase, paths};
 use serde::Deserialize;
 
 use crate::manifest::{
-    Inherited, RawBuild, RawFmt, RawLint, RawToolchain, parse_member, read_inherited,
+    Inherited, RawBuild, RawFmt, RawLint, RawToolchain, RawWorkspacePackage, parse_member,
+    read_inherited,
 };
 use crate::read::Doc;
 use crate::{
@@ -74,6 +75,7 @@ struct RawFile {
 struct RawWorkspace {
     members: Option<Vec<String>>,
     exclude: Option<Vec<String>>,
+    package: Option<RawWorkspacePackage>,
     build: Option<RawBuild>,
     toolchain: Option<RawToolchain>,
     fmt: Option<RawFmt>,
@@ -368,6 +370,7 @@ fn listed(
         &doc,
         root,
         unknown,
+        workspace.package,
         workspace.build,
         workspace.toolchain,
         workspace.fmt,
@@ -868,5 +871,220 @@ mod tests {
         // A member, built for a package in no workspace.
         let (dep, _) = member.clone().as_dependency_of(&alone(""), Os::Windows);
         assert_eq!(runtime(&dep), Runtime::Dynamic);
+    }
+
+    /// A member takes from `[workspace.package]` the keys it writes as
+    /// `<key>.workspace = true`, and only those (`manifest.md`, "Inherited
+    /// settings").
+    ///
+    /// Mutation: take every key of `[workspace.package]` without asking, or
+    /// none; this test fails.
+    #[test]
+    fn a_member_takes_the_package_values_it_asks_for() {
+        let root = "[workspace.package]\nversion = \"0.3.0\"\ncxx-std = \"c++20\"\nc-std = \"c11\"\nlicense = \"MIT\"\n";
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                &format!("[workspace]\nmembers = [\"engine\", \"game\", \"tool\"]\n{root}"),
+            ),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname = \"engine\"\nversion.workspace = true\ncxx-std = { workspace = true }\nlicense = \"Apache-2.0\"\n",
+            ),
+            ("game/Cuno.toml", &package("game")),
+            (
+                "tool/Cuno.toml",
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std.workspace = true\nlicense.workspace = true\n",
+            ),
+        ]);
+        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host())
+            .unwrap()
+            .unwrap()
+            .value;
+        let load = |member: &str| {
+            let project = Project {
+                root: dir.path().join(member),
+            };
+            load_package(&project, Some(&workspace), NameCase::host(), dir.path())
+                .unwrap()
+                .value
+                .package
+        };
+        let engine = load("engine");
+        assert_eq!(engine.version.to_string(), "0.3.0");
+        assert_eq!(engine.cxx_std.map(|s| s.as_str()), Some("c++20"));
+        assert_eq!(engine.c_std, None);
+        assert_eq!(engine.license.as_deref(), Some("Apache-2.0"));
+        let game = load("game");
+        assert_eq!(game.version.to_string(), "0.1.0");
+        assert_eq!((game.cxx_std, game.license), (None, None));
+        // A standard taken decides the language as one written does.
+        let tool = load("tool");
+        assert_eq!(tool.c_std.map(|s| s.as_str()), Some("c11"));
+        assert_eq!(tool.lang, crate::Lang::C);
+        assert_eq!(tool.license.as_deref(), Some("MIT"));
+    }
+
+    /// Each way of asking wrongly is an error at the member's key naming
+    /// it and the file: a key that cannot be taken, one the workspace does
+    /// not set, a package in no workspace, `workspace = false`, another
+    /// key beside `workspace`; and a `[workspace.package]` value that is
+    /// not one is refused at its place in the root's file
+    /// (`manifest.md`, "Inherited settings").
+    ///
+    /// Mutation: accept any of these; this test fails.
+    #[test]
+    fn what_taking_a_package_value_refuses() {
+        let read = |root: &str, engine: &str| {
+            let dir = tree(&[
+                (
+                    "Cuno.toml",
+                    &format!("[workspace]\nmembers = [\"engine\"]\n{root}"),
+                ),
+                (
+                    "engine/Cuno.toml",
+                    &format!("[package]\nname = \"engine\"\n{engine}"),
+                ),
+            ]);
+            read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err()
+        };
+        // `[package]` and `name` come first: the line of the key asked for.
+        for (root, engine, says, help, line) in [
+            (
+                "[workspace.package]\nversion = \"1.0.0\"\n",
+                "version = \"0.1.0\"\ndescription.workspace = true\n",
+                "`package.description` in",
+                "`version`, `c-std`, `cxx-std` and `license` can be",
+                4,
+            ),
+            (
+                "",
+                "version.workspace = true\n",
+                "whose [workspace.package] does not set it",
+                "set `version` in [workspace.package] in",
+                3,
+            ),
+            (
+                "[workspace.package]\nversion = \"1.0.0\"\n",
+                "version.workspace = false\n",
+                "`package.version.workspace` is false",
+                "write the value of `version` instead",
+                3,
+            ),
+        ] {
+            let error = read(root, engine);
+            assert!(error.message.contains(says), "{}", error.message);
+            assert!(error.message.contains("Cuno.toml"), "{}", error.message);
+            assert!(
+                error.help.as_deref().unwrap().starts_with(help),
+                "{:?}",
+                error.help
+            );
+            assert_eq!(
+                error.location.map(|l| l.line),
+                Some(line),
+                "{}",
+                error.message
+            );
+        }
+        let dir = tree(&[
+            ("Cuno.toml", "[workspace]\nmembers = [\"engine\"]\n"),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname.workspace = true\nversion = \"0.1.0\"\n",
+            ),
+        ]);
+        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        assert!(
+            error
+                .message
+                .ends_with("cannot be taken from the workspace"),
+            "{}",
+            error.message
+        );
+        let error = read(
+            "[workspace.package]\nversion = \"1.0.0\"\n",
+            "version = {}\n",
+        );
+        assert!(
+            error.message.contains("expected `{ workspace = true }`"),
+            "{}",
+            error.message
+        );
+        let error = read(
+            "[workspace.package]\nversion = \"1.0.0\"\n",
+            "version = { workspace = \"yes\" }\n",
+        );
+        assert!(
+            error.message.contains("expected a boolean"),
+            "{}",
+            error.message
+        );
+        for (root, at) in [
+            (
+                "[workspace.package]\nc-std = \"c++20\"\n",
+                "`c-std` is the standard of C",
+            ),
+            (
+                "[workspace.package]\ncxx-std = \"c11\"\n",
+                "`cxx-std` is the standard of C++",
+            ),
+        ] {
+            let error = read(root, "version = \"0.1.0\"\n");
+            assert!(error.message.contains(at), "{}", error.message);
+            assert_eq!(error.location.map(|l| l.line), Some(4), "{}", error.message);
+        }
+        let dir = tree(&[
+            ("Cuno.toml", "[workspace]\nmembers = [\"engine\"]\n"),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname = \"engine\"\nversion.workspace = true\n",
+            ),
+        ]);
+        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        assert_eq!(
+            error.help,
+            Some(format!(
+                "set `version` in [workspace.package] in {}",
+                dir.path().join(crate::MANIFEST).display()
+            ))
+        );
+        let error = read(
+            "[workspace.package]\nversion = \"1.0.0\"\n",
+            "version = { workspace = true, x = 1 }\n",
+        );
+        assert!(
+            error.message.contains("`x` cannot be written here"),
+            "{}",
+            error.message
+        );
+        let error = read(
+            "[workspace.package]\nversion = \"one\"\n",
+            "version.workspace = true\n",
+        );
+        assert!(
+            error.message.contains("`workspace.package.version`"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.location.map(|l| l.line), Some(4));
+        let alone = crate::parse_manifest(
+            "[package]\nname = \"alone\"\nversion.workspace = true\n",
+            Path::new("Cuno.toml"),
+            Path::new("."),
+        )
+        .unwrap_err();
+        assert!(
+            alone
+                .message
+                .ends_with("is taken from a workspace, and the package is in none"),
+            "{}",
+            alone.message
+        );
+        assert_eq!(alone.location.map(|l| l.line), Some(3));
+        assert_eq!(
+            alone.help.as_deref(),
+            Some("write the value of `version`, or list the package in a workspace's `members`")
+        );
     }
 }

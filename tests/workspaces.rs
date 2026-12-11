@@ -831,3 +831,40 @@ fn the_root_selects_with_the_workspace_s_toolchain() {
         run.stderr
     );
 }
+
+/// A member writing `version.workspace = true` is built at the workspace's
+/// version, and a package in no workspace asking for one is refused with
+/// exit code 3 (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: take no key from `[workspace.package]`; this test fails.
+#[test]
+fn a_member_is_built_at_the_workspace_s_version() {
+    let Some(name) = compiler() else { return };
+    let p = workspace()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.package]\nversion = \"0.3.0\"\n",
+        )
+        .file(
+            "game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion.workspace = true\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
+        );
+    let run = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("Compiling game v0.3.0"),
+        "{}",
+        run.stderr
+    );
+    let alone = Project::new().file(
+        "Cuno.toml",
+        "[package]\nname = \"alone\"\nversion.workspace = true\n",
+    );
+    let run = cuno_in(&alone, ".", &["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the package is in none"),
+        "{}",
+        run.stderr
+    );
+}

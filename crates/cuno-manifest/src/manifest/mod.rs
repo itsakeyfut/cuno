@@ -388,6 +388,8 @@ impl Default for Lint {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inherited {
     root: PathBuf,
+    /// `[workspace.package]`, checked, as written.
+    package: BTreeMap<&'static str, String>,
     build: BuildTable,
     compiler_flags: BTreeMap<CompilerName, Vec<String>>,
     compiler: Option<String>,
@@ -668,15 +670,74 @@ pub(crate) struct RawLint {
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
 struct RawPackage {
-    name: Option<String>,
+    name: Option<Inheritable>,
+    version: Option<Inheritable>,
+    #[serde(rename = "c-std")]
+    c_std: Option<Inheritable>,
+    #[serde(rename = "cxx-std")]
+    cxx_std: Option<Inheritable>,
+    description: Option<Inheritable>,
+    license: Option<Inheritable>,
+}
+
+/// A `[package]` value as written: a string, or `{ workspace = true }`,
+/// taking the workspace's (`docs/en/specs/manifest.md`, "Inherited
+/// settings").
+#[derive(Debug)]
+enum Inheritable {
+    Written(String),
+    /// `workspace = <bool>`.
+    FromWorkspace(bool),
+}
+
+impl<'de> Deserialize<'de> for Inheritable {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Inheritable, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Inheritable;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string, or `{ workspace = true }`")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Inheritable, E> {
+                Ok(Inheritable::Written(s.to_owned()))
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Inheritable, M::Error> {
+                let mut workspace = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key != "workspace" {
+                        return Err(serde::de::Error::custom(format!(
+                            "`{key}` cannot be written here: a value taken from the workspace is written `{{ workspace = true }}`"
+                        )));
+                    }
+                    workspace = Some(map.next_value::<bool>()?);
+                }
+                workspace
+                    .map(Inheritable::FromWorkspace)
+                    .ok_or_else(|| serde::de::Error::custom("expected `{ workspace = true }`"))
+            }
+        }
+        de.deserialize_any(Visit)
+    }
+}
+
+/// `[workspace.package]`, the values a member may take key by key.
+#[derive(Deserialize, Default)]
+#[serde(expecting = "a table")]
+pub(crate) struct RawWorkspacePackage {
     version: Option<String>,
     #[serde(rename = "c-std")]
     c_std: Option<String>,
     #[serde(rename = "cxx-std")]
     cxx_std: Option<String>,
-    description: Option<String>,
     license: Option<String>,
 }
+
+/// The `[package]` keys a member may take from `[workspace.package]`
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+const FROM_WORKSPACE: [&str; 4] = ["version", "c-std", "cxx-std", "license"];
 
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
@@ -828,6 +889,7 @@ pub(crate) fn read_inherited(
     doc: &Doc<'_>,
     root: &Path,
     unknown: Vec<String>,
+    package: Option<RawWorkspacePackage>,
     build: Option<RawBuild>,
     toolchain: Option<RawToolchain>,
     fmt: Option<RawFmt>,
@@ -839,6 +901,7 @@ pub(crate) fn read_inherited(
         unknown,
         warnings: Vec::new(),
     };
+    let package = check.workspace_package(package.unwrap_or_default())?;
     let mut build = build.unwrap_or_default();
     if build.rule.is_some() {
         return Err(doc.error(
@@ -868,6 +931,7 @@ pub(crate) fn read_inherited(
     Ok((
         Inherited {
             root: root.to_owned(),
+            package,
             build,
             compiler_flags,
             compiler: toolchain.compiler,
@@ -1174,7 +1238,7 @@ impl Check<'_> {
         raw: RawManifest,
         inherited: Option<&Inherited>,
     ) -> Result<Manifest, ConfigError> {
-        let package = self.package(raw.package)?;
+        let package = self.package(raw.package, inherited)?;
         let mut dependencies = BTreeMap::new();
         for (name, dependency) in raw.dependencies.unwrap_or_default() {
             let parsed = self.dependency(&name, dependency)?;
@@ -1433,7 +1497,11 @@ impl Check<'_> {
         })
     }
 
-    fn package(&mut self, raw: Option<RawPackage>) -> Result<Package, ConfigError> {
+    fn package(
+        &mut self,
+        raw: Option<RawPackage>,
+        inherited: Option<&Inherited>,
+    ) -> Result<Package, ConfigError> {
         let Some(raw) = raw else {
             return Err(ConfigError {
                 message: format!("{} has no `[package]` table", self.doc.file.display()),
@@ -1442,7 +1510,19 @@ impl Check<'_> {
                 quoted: Vec::new(),
             });
         };
-        let (lang, c_std, cxx_std) = self.standards(&raw)?;
+        let name = self.taken("name", raw.name, inherited)?;
+        let version = self.taken("version", raw.version, inherited)?;
+        let c_std = self.taken("c-std", raw.c_std, inherited)?;
+        let cxx_std = self.taken("cxx-std", raw.cxx_std, inherited)?;
+        let description = self.taken("description", raw.description, inherited)?;
+        let license = self.taken("license", raw.license, inherited)?;
+        let c_std = self.read_standard("package.c-std", "c-std", &c_std, Lang::C)?;
+        let cxx_std = self.read_standard("package.cxx-std", "cxx-std", &cxx_std, Lang::Cxx)?;
+        let lang = if c_std.is_some() && cxx_std.is_none() {
+            Lang::C
+        } else {
+            Lang::Cxx
+        };
         let missing = |key: &str| {
             self.doc.error(
                 "package",
@@ -1450,7 +1530,7 @@ impl Check<'_> {
                 None,
             )
         };
-        let name = raw.name.ok_or_else(|| missing("name"))?;
+        let name = name.ok_or_else(|| missing("name"))?;
         if !valid_package_name(&name) {
             return Err(self.doc.error(
                 "package.name",
@@ -1461,61 +1541,134 @@ impl Check<'_> {
                 Some("use letters, digits, `-` and `_`, starting with a letter".to_owned()),
             ));
         }
-        let version_text = raw.version.ok_or_else(|| missing("version"))?;
-        let version = semver::Version::parse(&version_text).map_err(|e| {
-            self.doc.error(
-                "package.version",
-                format!(
-                    "`package.version` \"{version_text}\" in {} is not a version: {e}",
-                    self.doc.file.display()
-                ),
-                Some("write a Semantic Versioning version, such as \"0.1.0\"".to_owned()),
-            )
-        })?;
+        let version_text = version.ok_or_else(|| missing("version"))?;
+        let version = self.version("package.version", &version_text)?;
         Ok(Package {
             name,
             version,
             lang,
             c_std,
             cxx_std,
-            description: raw.description,
-            license: raw.license,
+            description,
+            license,
         })
     }
 
-    /// The package's language and each language's standard as written
-    /// (`docs/en/specs/manifest.md`, "`[package]`"): from `c-std` and
-    /// `cxx-std`.
-    fn standards(
+    /// `[package] <key>` as written, or the workspace's for `{ workspace =
+    /// true }`: only the keys [`FROM_WORKSPACE`] names, and only from a
+    /// workspace that sets it (`docs/en/specs/manifest.md`, "Inherited
+    /// settings").
+    fn taken(
         &self,
-        raw: &RawPackage,
-    ) -> Result<(Lang, Option<Standard>, Option<Standard>), ConfigError> {
-        let c_std = self.read_standard("c-std", &raw.c_std, Lang::C)?;
-        let cxx_std = self.read_standard("cxx-std", &raw.cxx_std, Lang::Cxx)?;
-        let lang = if c_std.is_some() && cxx_std.is_none() {
-            Lang::C
-        } else {
-            Lang::Cxx
-        };
-        Ok((lang, c_std, cxx_std))
+        key: &str,
+        value: Option<Inheritable>,
+        inherited: Option<&Inherited>,
+    ) -> Result<Option<String>, ConfigError> {
+        let path = format!("package.{key}");
+        let file = self.doc.file.display();
+        match value {
+            None => Ok(None),
+            Some(Inheritable::Written(text)) => Ok(Some(text)),
+            Some(Inheritable::FromWorkspace(false)) => Err(self.doc.error(
+                &path,
+                format!("`{path}.workspace` is false in {file}"),
+                Some(format!("write the value of `{key}` instead")),
+            )),
+            Some(Inheritable::FromWorkspace(true)) if !FROM_WORKSPACE.contains(&key) => {
+                Err(self.doc.error(
+                    &path,
+                    format!("`{path}` in {file} cannot be taken from the workspace"),
+                    Some("`version`, `c-std`, `cxx-std` and `license` can be".to_owned()),
+                ))
+            }
+            Some(Inheritable::FromWorkspace(true)) => {
+                let Some(inherited) = inherited else {
+                    return Err(self.doc.error(
+                        &path,
+                        format!(
+                            "`{path}` in {file} is taken from a workspace, and the package is in none"
+                        ),
+                        Some(format!(
+                            "write the value of `{key}`, or list the package in a workspace's `members`"
+                        )),
+                    ));
+                };
+                match inherited.package.get(key) {
+                    Some(value) => Ok(Some(value.clone())),
+                    None => Err(self.doc.error(
+                        &path,
+                        format!(
+                            "`{path}` in {file} is taken from the workspace, whose [workspace.package] does not set it"
+                        ),
+                        Some(format!(
+                            "set `{key}` in [workspace.package] in {}",
+                            inherited.root.join(crate::MANIFEST).display()
+                        )),
+                    )),
+                }
+            }
+        }
+    }
+
+    /// `text`, the value at `path`, as a Semantic Versioning version.
+    fn version(&self, path: &str, text: &str) -> Result<semver::Version, ConfigError> {
+        semver::Version::parse(text).map_err(|e| {
+            self.doc.error(
+                path,
+                format!(
+                    "`{path}` \"{text}\" in {} is not a version: {e}",
+                    self.doc.file.display()
+                ),
+                Some("write a Semantic Versioning version, such as \"0.1.0\"".to_owned()),
+            )
+        })
+    }
+
+    /// `[workspace.package]`, each value checked as a member's would be at
+    /// its place in the root's file.
+    fn workspace_package(
+        &self,
+        raw: RawWorkspacePackage,
+    ) -> Result<BTreeMap<&'static str, String>, ConfigError> {
+        if let Some(text) = &raw.version {
+            self.version("workspace.package.version", text)?;
+        }
+        self.read_standard("workspace.package.c-std", "c-std", &raw.c_std, Lang::C)?;
+        self.read_standard(
+            "workspace.package.cxx-std",
+            "cxx-std",
+            &raw.cxx_std,
+            Lang::Cxx,
+        )?;
+        let RawWorkspacePackage {
+            version,
+            c_std,
+            cxx_std,
+            license,
+        } = raw;
+        Ok(FROM_WORKSPACE
+            .into_iter()
+            .zip([version, c_std, cxx_std, license])
+            .filter_map(|(key, value)| Some((key, value?)))
+            .collect())
     }
 
     /// `key`, the standard of `lang`'s sources, as written: a standard of
     /// the other language is an error naming the key it belongs to.
     fn read_standard(
         &self,
+        path: &str,
         key: &str,
         value: &Option<String>,
         lang: Lang,
     ) -> Result<Option<Standard>, ConfigError> {
-        let path = format!("package.{key}");
-        let Some(standard) = self.choice(&path, value.clone(), Standard::parse, Standard::ALL)?
+        let Some(standard) = self.choice(path, value.clone(), Standard::parse, Standard::ALL)?
         else {
             return Ok(None);
         };
         if standard.lang() != lang {
             return Err(self.doc.error(
-                &path,
+                path,
                 format!(
                     "`{key}` is the standard of {}, and \"{}\" is one of {}",
                     language_name(lang),
