@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use cuno_core::{NameCase, paths};
-use cuno_manifest::Glob;
+use cuno_manifest::{Glob, RootedExclude};
 
 /// The files a command works on.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -20,13 +20,26 @@ pub struct Targets {
 
 /// `code`, the package's code files, less those an `exclude` pattern
 /// matches, the links set apart. Patterns match the path relative to
-/// `root`, as [`relative`] writes it.
-pub fn select(root: &Path, code: Vec<PathBuf>, exclude: &[Glob], case: NameCase) -> Targets {
+/// `root`, as [`relative`] writes it; a workspace's, the path relative to
+/// its root (`docs/en/specs/manifest.md`, "Inherited settings").
+pub fn select(
+    root: &Path,
+    code: Vec<PathBuf>,
+    exclude: &[Glob],
+    workspace: Option<&RootedExclude>,
+    case: NameCase,
+) -> Targets {
     let mut targets = Targets::default();
     for path in code {
         let shown = relative(root, &path);
         if exclude.iter().any(|glob| glob.matches(&shown, case)) {
             continue;
+        }
+        if let Some(workspace) = workspace {
+            let shown = relative(&workspace.root, &path);
+            if (workspace.patterns.iter()).any(|glob| glob.matches(&shown, case)) {
+                continue;
+            }
         }
         let link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
         if link {
@@ -85,6 +98,7 @@ mod tests {
             &spelled,
             code.clone(),
             &[glob("SRC/vendor/**")],
+            None,
             NameCase::Insensitive,
         );
         assert_eq!(targets.files, [code[0].clone(), code[2].clone()]);
@@ -116,9 +130,38 @@ mod tests {
             root,
             vec![real.clone(), link.clone()],
             &[],
+            None,
             NameCase::Insensitive,
         );
         assert_eq!(targets.files, [real]);
         assert_eq!(targets.links, [link]);
+    }
+
+    /// A workspace's pattern matches the path from the workspace's root,
+    /// not from the member's (`docs/en/specs/manifest.md`, "Inherited
+    /// settings").
+    ///
+    /// Mutation: match the workspace's patterns from the member's root, or
+    /// ignore them; this test fails.
+    #[test]
+    fn a_workspace_s_exclude_matches_from_its_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let member = dir.path().join("engine");
+        let code: Vec<PathBuf> = ["src/a.cpp", "gen/b.cpp"]
+            .iter()
+            .map(|f| member.join(f))
+            .collect();
+        let workspace = RootedExclude {
+            root: dir.path().to_owned(),
+            patterns: vec![glob("engine/gen/**"), glob("src/**")],
+        };
+        let targets = select(
+            &member,
+            code.clone(),
+            &[],
+            Some(&workspace),
+            NameCase::Insensitive,
+        );
+        assert_eq!(targets.files, [code[0].clone()]);
     }
 }

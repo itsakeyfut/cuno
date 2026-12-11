@@ -657,3 +657,177 @@ fn fmt_uses_each_member_s_fmt() {
     );
     assert_eq!(read("engine/src/skip.cpp"), code);
 }
+
+/// `[workspace.build]` reaches every member's build, a member built as
+/// another's dependency included, and the root's compile_commands.json;
+/// its `warnings-as-errors` stops a member's build
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: leave the workspace's layer out, or read a member another
+/// uses by path without its workspace; this test fails.
+#[test]
+fn the_workspace_s_build_reaches_every_member() {
+    let Some(name) = compiler() else { return };
+    let root = "[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.build]\ndefines = [\"ENGINE_VALUE=42\"]\n";
+    let p = workspace().file("Cuno.toml", root).file(
+        "engine/src/engine.cpp",
+        "int engine_value() { return ENGINE_VALUE; }\n",
+    );
+    let run = cuno_in(&p, "game", &["run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42");
+    let file = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    assert_eq!(file.matches("ENGINE_VALUE=42").count(), 2, "{file}");
+    let p = p
+        .file("Cuno.toml", &format!("{root}warnings-as-errors = true\n"))
+        .file("game/src/extra.cpp", "int f(int x) { if (x) return 1; }\n");
+    let run = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+}
+
+/// `[workspace.toolchain] compiler` chooses the compiler of a member that
+/// chooses none, built alone (`docs/en/specs/manifest.md`, "Inherited
+/// settings").
+///
+/// Mutation: drop the workspace's compiler; this test fails.
+#[test]
+fn the_workspace_s_compiler_is_every_member_s() {
+    let here: Vec<&str> = COMPILERS
+        .iter()
+        .filter(|(_, c)| require(*c, Language::Cxx, "x.cpp", "x.exe").is_some())
+        .map(|(name, _)| *name)
+        .collect();
+    // The second, so that it is not the one chosen without a word.
+    let [_, second, ..] = here[..] else {
+        return;
+    };
+    let p = three().file(
+        "Cuno.toml",
+        &format!(
+            "[workspace]\nmembers = [\"engine\", \"game\", \"editor\"]\n[workspace.toolchain]\ncompiler = \"{second}\"\n"
+        ),
+    );
+    let run = cuno_in(&p, ".", &["build", "-p", "editor"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains(&format!("Compiling editor v0.1.0 ({second} ")),
+        "{}",
+        run.stderr
+    );
+}
+
+/// `[workspace.lint]` and `[workspace.fmt]` reach every member, an
+/// `exclude` there matched from the root (`docs/en/specs/manifest.md`,
+/// "Inherited settings").
+///
+/// Mutation: drop the workspace's lint or fmt table, match its `exclude`
+/// from the member, or drop lint's; this test fails.
+#[test]
+fn the_workspace_s_lint_and_fmt_reach_every_member() {
+    let code = "int value() {\nif (true) {\nreturn 1;\n}\nreturn 0;\n}\n";
+    let p = workspace()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"engine\", \"game\"]\n\
+             [workspace.lint]\npreset = \"none\"\ndeny = [\"modernize-use-nullptr\"]\nexclude = [\"engine/src/null.cpp\"]\n\
+             [workspace.fmt]\nindent-width = 2\nexclude = [\"engine/src/skip.cpp\"]\n",
+        )
+        .file("game/src/null.cpp", "int *pointer() { return 0; }\n")
+        .file("engine/src/null.cpp", "int *other() { return 0; }\n")
+        .file("game/src/value.cpp", code)
+        .file("engine/src/skip.cpp", code);
+    if support::compilers::require_llvm_tool("clang-format").is_some() {
+        let run = cuno_in(&p, ".", &["fmt"]);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        let read = |file: &str| std::fs::read_to_string(p.path().join(file)).unwrap();
+        assert!(
+            read("game/src/value.cpp").contains("\n  if (true) {"),
+            "{}",
+            read("game/src/value.cpp")
+        );
+        assert_eq!(read("engine/src/skip.cpp"), code);
+    }
+    let Some(name) = compiler() else { return };
+    if support::compilers::require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let run = cuno_in(&p, ".", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    // `engine`'s is left out by the workspace's `exclude`.
+    assert_eq!(
+        run.stderr.matches("use nullptr").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+}
+
+/// A package depended on by path that is a member of another workspace is
+/// built with that workspace's tables, as it is built there
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: read a path dependency without its own workspace; this test
+/// fails.
+#[test]
+fn a_dependency_in_another_workspace_is_read_with_it() {
+    let Some(name) = compiler() else { return };
+    let p = Project::new()
+        .file("ws/Cuno.toml", "[workspace]\nmembers = [\"game\"]\n")
+        .file(
+            "ws/game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\nother = { path = \"../../ws2/other\" }\n",
+        )
+        .file(
+            "ws/game/src/main.cpp",
+            "#include <cstdio>\n#include <other.h>\nint main() { std::printf(\"%d\\n\", other_value()); }\n",
+        )
+        .file(
+            "ws2/Cuno.toml",
+            "[workspace]\nmembers = [\"other\"]\n[workspace.build]\ndefines = [\"OTHER_VALUE=7\"]\n",
+        )
+        .file(
+            "ws2/other/Cuno.toml",
+            "[package]\nname = \"other\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("ws2/other/include/other.h", "int other_value();\n")
+        .file("ws2/other/src/other.cpp", "int other_value() { return OTHER_VALUE; }\n");
+    let run = cuno_in(&p, "ws/game", &["run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "7");
+}
+
+/// At the root, where no package is the project, `cuno toolchain list`
+/// selects with `[workspace.toolchain]` as every member's build does, and
+/// a compiler cuno does not know is named as the workspace's
+/// (`docs/en/specs/manifest.md`, "Inherited settings").
+///
+/// Mutation: leave the workspace's compiler out at the root, or name it as
+/// the member's `[toolchain]`; this test fails.
+#[test]
+fn the_root_selects_with_the_workspace_s_toolchain() {
+    let Some(name) = compiler() else { return };
+    let p = workspace().file(
+        "Cuno.toml",
+        &format!("[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.toolchain]\ncompiler = \"{name}\"\n"),
+    );
+    let run = cuno_in(&p, ".", &["toolchain", "list"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stdout.contains("[workspace.toolchain] compiler"),
+        "{}",
+        run.stdout
+    );
+    let p = p.file(
+        "Cuno.toml",
+        "[workspace]\nmembers = [\"engine\", \"game\"]\n[workspace.toolchain]\ncompiler = \"nocc\"\n",
+    );
+    let run = cuno_in(&p, "game", &["build"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("[workspace.toolchain] compiler in the workspace's Cuno.toml names `nocc`"),
+        "{}",
+        run.stderr
+    );
+}

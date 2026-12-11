@@ -42,10 +42,12 @@ pub fn fmt(
     if let Some(workspace) = &settings.workspace {
         let mut members = Vec::new();
         for member in &workspace.members {
-            let manifest = cuno_manifest::load_manifest(
+            let manifest = cuno_manifest::load_package(
                 &cuno_manifest::Project {
                     root: member.root.clone(),
                 },
+                Some(workspace),
+                host.name_case(),
                 cwd,
             )
             .map_err(boxed)?
@@ -83,6 +85,7 @@ pub fn fmt(
             root,
             code.files.into_iter().map(|file| file.path).collect(),
             &manifest.fmt.exclude,
+            manifest.fmt.workspace_exclude.as_ref(),
             host.name_case(),
         );
         for link in &links {
@@ -115,7 +118,10 @@ pub fn fmt(
                     env,
                     jobs,
                 };
-                format::check_style(&tool, &runner).map_err(boxed)?;
+                // A member's configuration holds its workspace's table.
+                let member = settings.workspace.is_some();
+                format::check_style(&tool, &runner)
+                    .map_err(|refused| boxed(format::StyleRefused { member, ..refused }))?;
                 Ok(format::format(&files, &tool, check, &runner))
             });
         drop(scratch);

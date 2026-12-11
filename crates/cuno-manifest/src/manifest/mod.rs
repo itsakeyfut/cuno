@@ -18,7 +18,7 @@ use serde::Deserialize;
 use crate::glob::Glob;
 use crate::read::{Doc, key};
 use crate::rule::{Placeholder, Rule, Template, output_error};
-use crate::{ConfigError, ConfigWarning, LocatedDir, Project, resolve_path, shown_path};
+use crate::{ConfigError, ConfigWarning, LocatedDir, resolve_path};
 
 mod dependency;
 
@@ -44,7 +44,11 @@ pub struct Manifest {
     /// `[toolchain] compiler`, as written; judged where the compiler is
     /// selected, since a name a higher layer overrides is not an error.
     pub compiler: Option<String>,
-    /// `[toolchain.version]` for the compilers cuno builds with.
+    /// A member's workspace's `[workspace.toolchain] compiler`, below its
+    /// own (`docs/en/specs/manifest.md`, "Inherited settings").
+    pub workspace_compiler: Option<String>,
+    /// `[toolchain.version]` for the compilers cuno builds with, over the
+    /// workspace's for a member.
     pub constraints: Constraints,
     /// `[build] target-dir`, resolved against the project root.
     pub target_dir: Option<LocatedDir>,
@@ -52,6 +56,12 @@ pub struct Manifest {
     pub build: BuildTable,
     /// `[build.<compiler>] flags`.
     pub compiler_flags: BTreeMap<CompilerName, Vec<String>>,
+    /// A member's workspace's `[workspace.build]`, the first layer; `None`
+    /// outside a workspace (`docs/en/specs/manifest.md`, "Inherited
+    /// settings").
+    pub workspace_build: Option<BuildTable>,
+    /// A member's workspace's `[workspace.build.<compiler>] flags`.
+    pub workspace_compiler_flags: BTreeMap<CompilerName, Vec<String>>,
     /// `[platform.<OS>.build]`.
     pub platform: BTreeMap<Os, BuildTable>,
     /// `[profile.<name>.build]`.
@@ -306,8 +316,20 @@ pub struct Fmt {
     pub use_tabs: Option<bool>,
     /// `exclude`: patterns of files not to format.
     pub exclude: Vec<Glob>,
+    /// A member's workspace's `[workspace.fmt] exclude`.
+    pub workspace_exclude: Option<RootedExclude>,
     /// `[fmt.clang-format]`, passed to clang-format as written.
     pub clang_format: toml::Table,
+}
+
+/// `exclude` patterns written in a workspace's table, matched against the
+/// path from its root (`docs/en/specs/manifest.md`, "Inherited settings").
+#[derive(Clone, Debug, PartialEq)]
+pub struct RootedExclude {
+    /// The workspace's root.
+    pub root: PathBuf,
+    /// The patterns.
+    pub patterns: Vec<Glob>,
 }
 
 impl Default for Fmt {
@@ -318,6 +340,7 @@ impl Default for Fmt {
             column_limit: None,
             use_tabs: None,
             exclude: Vec::new(),
+            workspace_exclude: None,
             clang_format: toml::Table::new(),
         }
     }
@@ -336,6 +359,8 @@ pub struct Lint {
     pub deny: Vec<String>,
     /// `exclude`: patterns of files not to analyse.
     pub exclude: Vec<Glob>,
+    /// A member's workspace's `[workspace.lint] exclude`.
+    pub workspace_exclude: Option<RootedExclude>,
     /// `check-options`: each check's options by name, each value the text
     /// clang-tidy reads (`docs/en/specs/dev-tools.md`, "check-options").
     pub check_options: BTreeMap<String, BTreeMap<String, String>>,
@@ -349,9 +374,60 @@ impl Default for Lint {
             warn: Vec::new(),
             deny: Vec::new(),
             exclude: Vec::new(),
+            workspace_exclude: None,
             check_options: BTreeMap::new(),
         }
     }
+}
+
+/// What a workspace's root gives its members: its `[workspace.build]`,
+/// `[workspace.build.<compiler>]`, `[workspace.toolchain]`,
+/// `[workspace.fmt]` and `[workspace.lint]`, checked as a member's tables
+/// are, paths resolved from its root (`docs/en/specs/manifest.md`,
+/// "Inherited settings").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Inherited {
+    root: PathBuf,
+    build: BuildTable,
+    compiler_flags: BTreeMap<CompilerName, Vec<String>>,
+    compiler: Option<String>,
+    constraints: Constraints,
+    fmt: FmtLayer,
+    lint: LintLayer,
+}
+
+impl Inherited {
+    /// `[workspace.toolchain] compiler`.
+    pub fn compiler(&self) -> Option<&str> {
+        self.compiler.as_deref()
+    }
+
+    /// `[workspace.toolchain.version]`.
+    pub fn constraints(&self) -> &Constraints {
+        &self.constraints
+    }
+}
+
+/// A `[fmt]` table as written, before it is laid over another.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct FmtLayer {
+    style: Option<FmtStyle>,
+    indent_width: Option<u32>,
+    column_limit: Option<u32>,
+    use_tabs: Option<bool>,
+    exclude: Vec<Glob>,
+    clang_format: toml::Table,
+}
+
+/// A `[lint]` table as written, before it is laid over another.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct LintLayer {
+    preset: Option<LintPreset>,
+    allow: Vec<String>,
+    warn: Vec<String>,
+    deny: Vec<String>,
+    exclude: Vec<Glob>,
+    check_options: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// `[test]`.
@@ -568,7 +644,7 @@ struct RawManifest {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
-struct RawFmt {
+pub(crate) struct RawFmt {
     style: Option<String>,
     indent_width: Option<u32>,
     column_limit: Option<u32>,
@@ -580,7 +656,7 @@ struct RawFmt {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
-struct RawLint {
+pub(crate) struct RawLint {
     preset: Option<String>,
     allow: Option<Vec<String>>,
     warn: Option<Vec<String>>,
@@ -604,7 +680,7 @@ struct RawPackage {
 
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
-struct RawToolchain {
+pub(crate) struct RawToolchain {
     compiler: Option<String>,
     version: Option<BTreeMap<String, String>>,
 }
@@ -614,7 +690,7 @@ struct RawToolchain {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
-struct RawBuild {
+pub(crate) struct RawBuild {
     warnings: Option<String>,
     warnings_as_errors: Option<bool>,
     defines: Option<Vec<String>>,
@@ -696,25 +772,33 @@ struct RawTest {
 
 // ---- reading ----
 
-/// Reads the project's `Cuno.toml`. `cwd` decides how the file is shown in
-/// messages.
-pub fn load_manifest(project: &Project, cwd: &Path) -> Result<Loaded<Manifest>, ConfigError> {
-    let path = project.manifest();
-    let text = std::fs::read_to_string(&path).map_err(|e| ConfigError {
-        message: format!("cannot read {}: {e}", path.display()),
-        location: None,
-        help: None,
-        quoted: Vec::new(),
-    })?;
-    parse_manifest(&text, &shown_path(&path, cwd), &project.root)
-}
-
 /// Reads `text` as `Cuno.toml`; `file` is how messages name it, and relative
 /// paths resolve against `root`.
 pub fn parse_manifest(
     text: &str,
     file: &Path,
     root: &Path,
+) -> Result<Loaded<Manifest>, ConfigError> {
+    parse(text, file, root, None)
+}
+
+/// Reads `text` as a workspace member's `Cuno.toml`, with what its
+/// workspace gives it under its own tables (`docs/en/specs/manifest.md`,
+/// "Inherited settings").
+pub(crate) fn parse_member(
+    text: &str,
+    file: &Path,
+    root: &Path,
+    inherited: &Inherited,
+) -> Result<Loaded<Manifest>, ConfigError> {
+    parse(text, file, root, Some(inherited))
+}
+
+fn parse(
+    text: &str,
+    file: &Path,
+    root: &Path,
+    inherited: Option<&Inherited>,
 ) -> Result<Loaded<Manifest>, ConfigError> {
     let doc = Doc::parse(text, file)?;
     let (raw, unknown): (RawManifest, _) = doc.deserialize()?;
@@ -724,7 +808,7 @@ pub fn parse_manifest(
         unknown,
         warnings: Vec::new(),
     };
-    let manifest = check.manifest(raw)?;
+    let manifest = check.manifest(raw, inherited)?;
     let mut warnings = check.warnings;
     warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
@@ -732,6 +816,164 @@ pub fn parse_manifest(
         value: manifest,
         warnings,
     })
+}
+
+/// The tables of a workspace's root its members inherit, checked as a
+/// member's are, at their places in `doc` and with paths resolved from
+/// `root`; `unknown` are the root's keys nothing read, returned among the
+/// warnings. A custom rule is refused (`docs/en/specs/manifest.md`,
+/// "Inherited settings").
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_inherited(
+    doc: &Doc<'_>,
+    root: &Path,
+    unknown: Vec<String>,
+    build: Option<RawBuild>,
+    toolchain: Option<RawToolchain>,
+    fmt: Option<RawFmt>,
+    lint: Option<RawLint>,
+) -> Result<(Inherited, Vec<ConfigWarning>), ConfigError> {
+    let mut check = Check {
+        doc,
+        root,
+        unknown,
+        warnings: Vec::new(),
+    };
+    let mut build = build.unwrap_or_default();
+    if build.rule.is_some() {
+        return Err(doc.error(
+            "workspace.build.rule",
+            format!(
+                "custom rules cannot be written in [workspace.build] ({})",
+                doc.file.display()
+            ),
+            Some("write it in the member's [[build.rule]]".to_owned()),
+        ));
+    }
+    if build.target_dir.take().is_some() {
+        check.ignored(
+            "workspace.build.target-dir",
+            "a workspace's output directory is `target-dir` in its .cuno/config.toml",
+        );
+    }
+    let compiler_flags = compiler_flags(&mut build);
+    let build = check.build_table("workspace.build", build)?;
+    let toolchain = toolchain.unwrap_or_default();
+    let constraints = check.constraints("workspace.toolchain", toolchain.version)?;
+    let fmt = check.fmt_layer("workspace.fmt", fmt.unwrap_or_default())?;
+    let lint = check.lint_layer("workspace.lint", lint.unwrap_or_default())?;
+    let mut warnings = check.warnings;
+    warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
+    warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
+    Ok((
+        Inherited {
+            root: root.to_owned(),
+            build,
+            compiler_flags,
+            compiler: toolchain.compiler,
+            constraints,
+            fmt,
+            lint,
+        },
+        warnings,
+    ))
+}
+
+/// The `[build.<compiler>] flags` of a build table, taken out of it.
+fn compiler_flags(build: &mut RawBuild) -> BTreeMap<CompilerName, Vec<String>> {
+    let mut flags = BTreeMap::new();
+    for (name, table) in [
+        (CompilerName::Msvc, build.msvc.take()),
+        (CompilerName::Clang, build.clang.take()),
+        (CompilerName::ClangCl, build.clang_cl.take()),
+        (CompilerName::Gcc, build.gcc.take()),
+        (CompilerName::Safec, build.safec.take()),
+    ] {
+        if let Some(written) = table.and_then(|f| f.flags) {
+            flags.insert(name, written);
+        }
+    }
+    flags
+}
+
+/// `[fmt]` over the workspace's `[workspace.fmt]`, if any: a value written
+/// wins, `[fmt.clang-format]` key by key; the workspace's `exclude` stays
+/// apart, matched from its root.
+fn fmt_over(inherited: Option<&Inherited>, own: FmtLayer) -> Fmt {
+    let empty = FmtLayer::default();
+    let base = inherited.map_or(&empty, |i| &i.fmt);
+    let mut clang_format = base.clang_format.clone();
+    clang_format.extend(own.clang_format);
+    Fmt {
+        style: own.style.or(base.style).unwrap_or(FmtStyle::Cuno),
+        indent_width: own.indent_width.or(base.indent_width),
+        column_limit: own.column_limit.or(base.column_limit),
+        use_tabs: own.use_tabs.or(base.use_tabs),
+        exclude: own.exclude,
+        workspace_exclude: inherited
+            .filter(|i| !i.fmt.exclude.is_empty())
+            .map(|i| RootedExclude {
+                root: i.root.clone(),
+                patterns: i.fmt.exclude.clone(),
+            }),
+        clang_format,
+    }
+}
+
+/// `[lint]` over the workspace's `[workspace.lint]`, if any: `preset`
+/// written wins, `allow`, `warn` and `deny` follow the workspace's, and
+/// `check-options` are taken option by option; the workspace's `exclude`
+/// stays apart, matched from its root.
+fn lint_over(inherited: Option<&Inherited>, own: LintLayer) -> Lint {
+    let empty = LintLayer::default();
+    let base = inherited.map_or(&empty, |i| &i.lint);
+    let after = |base: &[String], own: Vec<String>| -> Vec<String> {
+        base.iter().cloned().chain(own).collect()
+    };
+    let mut check_options = base.check_options.clone();
+    for (check, options) in own.check_options {
+        check_options.entry(check).or_default().extend(options);
+    }
+    Lint {
+        preset: own
+            .preset
+            .or(base.preset)
+            .unwrap_or(LintPreset::Recommended),
+        allow: after(&base.allow, own.allow),
+        warn: after(&base.warn, own.warn),
+        deny: after(&base.deny, own.deny),
+        exclude: own.exclude,
+        workspace_exclude: inherited.filter(|i| !i.lint.exclude.is_empty()).map(|i| {
+            RootedExclude {
+                root: i.root.clone(),
+                patterns: i.lint.exclude.clone(),
+            }
+        }),
+        check_options,
+    }
+}
+
+/// `[toolchain.version]` over the workspace's, compiler by compiler.
+fn constraints_over(inherited: Option<&Inherited>, own: Constraints) -> Constraints {
+    let Some(base) = inherited.map(|i| &i.constraints) else {
+        return own;
+    };
+    // Every field named, so a compiler added does not compile until it is
+    // taken over too.
+    let Constraints {
+        msvc,
+        clang,
+        clang_cl,
+        gcc,
+        apple_clang,
+    } = own;
+    Constraints {
+        msvc: msvc.or_else(|| base.msvc.clone()),
+        clang: clang.or_else(|| base.clang.clone()),
+        clang_cl: clang_cl.or_else(|| base.clang_cl.clone()),
+        gcc: gcc.or_else(|| base.gcc.clone()),
+        apple_clang: apple_clang.or_else(|| base.apple_clang.clone()),
+    }
 }
 
 struct Check<'a> {
@@ -780,11 +1022,12 @@ impl Check<'_> {
     /// "check-options").
     fn check_options(
         &self,
+        prefix: &str,
         written: Option<BTreeMap<String, toml::Table>>,
     ) -> Result<BTreeMap<String, BTreeMap<String, String>>, ConfigError> {
         let mut checks = BTreeMap::new();
         for (check, options) in written.unwrap_or_default() {
-            let at = format!("lint.check-options.{}", quoted_key(&check));
+            let at = format!("{prefix}.check-options.{}", quoted_key(&check));
             // A leading `-` would read as a negation, and an option is
             // one check's, so no `*`.
             let name = check.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -926,7 +1169,11 @@ impl Check<'_> {
         })
     }
 
-    fn manifest(&mut self, raw: RawManifest) -> Result<Manifest, ConfigError> {
+    fn manifest(
+        &mut self,
+        raw: RawManifest,
+        inherited: Option<&Inherited>,
+    ) -> Result<Manifest, ConfigError> {
         let package = self.package(raw.package)?;
         let mut dependencies = BTreeMap::new();
         for (name, dependency) in raw.dependencies.unwrap_or_default() {
@@ -934,7 +1181,7 @@ impl Check<'_> {
             dependencies.insert(name, parsed);
         }
         let toolchain = raw.toolchain.unwrap_or_default();
-        let constraints = self.constraints(toolchain.version)?;
+        let constraints = self.constraints("toolchain", toolchain.version)?;
 
         let mut build = raw.build.unwrap_or_default();
         let target_dir = build
@@ -948,18 +1195,7 @@ impl Check<'_> {
                 })
             })
             .transpose()?;
-        let mut compiler_flags = BTreeMap::new();
-        for (name, flags) in [
-            (CompilerName::Msvc, build.msvc.take()),
-            (CompilerName::Clang, build.clang.take()),
-            (CompilerName::ClangCl, build.clang_cl.take()),
-            (CompilerName::Gcc, build.gcc.take()),
-            (CompilerName::Safec, build.safec.take()),
-        ] {
-            if let Some(flags) = flags.and_then(|f| f.flags) {
-                compiler_flags.insert(name, flags);
-            }
-        }
+        let compiler_flags = compiler_flags(&mut build);
         let build = self.build_table("build", build)?;
 
         let mut platform = BTreeMap::new();
@@ -1072,13 +1308,40 @@ impl Check<'_> {
             },
         };
 
-        let raw_fmt = raw.fmt.unwrap_or_default();
+        let fmt = self.fmt_layer("fmt", raw.fmt.unwrap_or_default())?;
+        let lint = self.lint_layer("lint", raw.lint.unwrap_or_default())?;
+
+        Ok(Manifest {
+            package,
+            compiler: toolchain.compiler,
+            workspace_compiler: inherited.and_then(|i| i.compiler.clone()),
+            constraints: constraints_over(inherited, constraints),
+            target_dir,
+            build,
+            compiler_flags,
+            workspace_build: inherited.map(|i| i.build.clone()),
+            workspace_compiler_flags: (inherited.map(|i| i.compiler_flags.clone()))
+                .unwrap_or_default(),
+            platform,
+            profile_build,
+            profiles,
+            bins,
+            dependencies,
+            lib,
+            test,
+            fmt: fmt_over(inherited, fmt),
+            lint: lint_over(inherited, lint),
+        })
+    }
+
+    /// A `[fmt]` table, `prefix` its path: `[fmt]` or `[workspace.fmt]`.
+    fn fmt_layer(&mut self, prefix: &str, raw: RawFmt) -> Result<FmtLayer, ConfigError> {
         for (key, value) in [
-            ("indent-width", raw_fmt.indent_width),
-            ("column-limit", raw_fmt.column_limit),
+            ("indent-width", raw.indent_width),
+            ("column-limit", raw.column_limit),
         ] {
             if value == Some(0) {
-                let path = format!("fmt.{key}");
+                let path = format!("{prefix}.{key}");
                 return Err(self.error(
                     &path,
                     format!(
@@ -1088,56 +1351,43 @@ impl Check<'_> {
                 ));
             }
         }
-        let clang_format = raw_fmt.clang_format.unwrap_or_default();
-        if let Some((path, why)) = unreadable_by_clang_format("fmt.clang-format", &clang_format) {
+        let clang_format = raw.clang_format.unwrap_or_default();
+        let at = format!("{prefix}.clang-format");
+        if let Some((path, why)) = unreadable_by_clang_format(&at, &clang_format) {
             return Err(self.error(
                 &path,
                 format!("`{path}` in {} {why}", self.doc.file.display()),
             ));
         }
-        let fmt = Fmt {
-            style: self
-                .choice("fmt.style", raw_fmt.style, FmtStyle::parse, FmtStyle::ALL)?
-                .unwrap_or(FmtStyle::Cuno),
-            indent_width: raw_fmt.indent_width,
-            column_limit: raw_fmt.column_limit,
-            use_tabs: raw_fmt.use_tabs,
-            exclude: self.globs("fmt.exclude", raw_fmt.exclude)?,
+        Ok(FmtLayer {
+            style: self.choice(
+                &format!("{prefix}.style"),
+                raw.style,
+                FmtStyle::parse,
+                FmtStyle::ALL,
+            )?,
+            indent_width: raw.indent_width,
+            column_limit: raw.column_limit,
+            use_tabs: raw.use_tabs,
+            exclude: self.globs(&format!("{prefix}.exclude"), raw.exclude)?,
             clang_format,
-        };
-        let raw_lint = raw.lint.unwrap_or_default();
-        let lint = Lint {
-            preset: self
-                .choice(
-                    "lint.preset",
-                    raw_lint.preset,
-                    LintPreset::parse,
-                    LintPreset::ALL,
-                )?
-                .unwrap_or(LintPreset::Recommended),
-            allow: self.check_names("lint.allow", raw_lint.allow)?,
-            warn: self.check_names("lint.warn", raw_lint.warn)?,
-            deny: self.check_names("lint.deny", raw_lint.deny)?,
-            exclude: self.globs("lint.exclude", raw_lint.exclude)?,
-            check_options: self.check_options(raw_lint.check_options)?,
-        };
+        })
+    }
 
-        Ok(Manifest {
-            package,
-            compiler: toolchain.compiler,
-            constraints,
-            target_dir,
-            build,
-            compiler_flags,
-            platform,
-            profile_build,
-            profiles,
-            bins,
-            dependencies,
-            lib,
-            test,
-            fmt,
-            lint,
+    /// A `[lint]` table, `prefix` its path: `[lint]` or `[workspace.lint]`.
+    fn lint_layer(&mut self, prefix: &str, raw: RawLint) -> Result<LintLayer, ConfigError> {
+        Ok(LintLayer {
+            preset: self.choice(
+                &format!("{prefix}.preset"),
+                raw.preset,
+                LintPreset::parse,
+                LintPreset::ALL,
+            )?,
+            allow: self.check_names(&format!("{prefix}.allow"), raw.allow)?,
+            warn: self.check_names(&format!("{prefix}.warn"), raw.warn)?,
+            deny: self.check_names(&format!("{prefix}.deny"), raw.deny)?,
+            exclude: self.globs(&format!("{prefix}.exclude"), raw.exclude)?,
+            check_options: self.check_options(prefix, raw.check_options)?,
         })
     }
 
@@ -1284,11 +1534,12 @@ impl Check<'_> {
 
     fn constraints(
         &mut self,
+        prefix: &str,
         raw: Option<BTreeMap<String, String>>,
     ) -> Result<Constraints, ConfigError> {
         let mut constraints = Constraints::default();
         for (name, text) in raw.unwrap_or_default() {
-            let path = format!("toolchain.version.{}", key(&name));
+            let path = format!("{prefix}.version.{}", key(&name));
             let slot = match CompilerName::parse(&name).map(CompilerName::kind) {
                 Some(Some(kind)) => constraints.slot(kind),
                 // A compiler cuno cannot build with yet: harmless until it
@@ -2355,19 +2606,21 @@ indent-width = 2
     fn a_project_file_is_loaded_and_named_as_the_user_would() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Cuno.toml"), with("[build]\nnope = 1\n")).unwrap();
-        let project = Project {
+        let project = crate::Project {
             root: dir.path().to_owned(),
         };
-        let loaded = load_manifest(&project, dir.path()).unwrap();
+        let loaded =
+            crate::load_package(&project, None, cuno_core::NameCase::host(), dir.path()).unwrap();
         assert_eq!(loaded.value.package.name, "app");
         assert_eq!(
             loaded.warnings[0].lines(),
             "unknown key `build.nope` in Cuno.toml, ignored\n --> Cuno.toml:5:1"
         );
-        let missing = Project {
+        let missing = crate::Project {
             root: dir.path().join("none"),
         };
-        let err = load_manifest(&missing, dir.path()).unwrap_err();
+        let err = crate::load_package(&missing, None, cuno_core::NameCase::host(), dir.path())
+            .unwrap_err();
         assert!(err.message.starts_with("cannot read"), "{err}");
     }
 

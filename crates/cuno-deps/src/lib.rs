@@ -18,7 +18,7 @@ use cuno_core::paths::Place;
 use cuno_core::{Env, NameCase, Shell};
 use cuno_manifest::{
     ConfigError, ConfigWarning, Dependency, DependencySource, LibKind, Location, MANIFEST,
-    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_manifest,
+    Manifest, Os, PackageKind, Project, RecipeBuild, ResolvedPackage, load_package, member_of,
     parse_manifest, shown_path,
 };
 use cuno_toolchain::Runner;
@@ -226,7 +226,16 @@ pub fn identify(
             quoted: Vec::new(),
         });
     }
-    let manifest = load_manifest(&Project { root: dir }, options.cwd)?.value;
+    // A member of a workspace is read with what it gives it
+    // (`docs/en/specs/manifest.md`, "Inherited settings").
+    let workspace = member_of(&dir, options.cwd, options.case)?;
+    let manifest = load_package(
+        &Project { root: dir },
+        workspace.as_ref(),
+        options.case,
+        options.cwd,
+    )?
+    .value;
     Ok(Identified {
         name: manifest.package.name,
         version: manifest.package.version.to_string(),
@@ -1176,8 +1185,17 @@ impl Resolver<'_> {
                         "point it at the directory of a package",
                     ));
                 }
-                let manifest =
-                    load_manifest(&Project { root: dir.clone() }, self.options.cwd)?.value;
+                // A member of a workspace, this one's or another's, is read
+                // with what it gives it, as when it is built there
+                // (`docs/en/specs/manifest.md`, "Inherited settings").
+                let workspace = member_of(&dir, self.options.cwd, self.options.case)?;
+                let manifest = load_package(
+                    &Project { root: dir.clone() },
+                    workspace.as_ref(),
+                    self.options.case,
+                    self.options.cwd,
+                )?
+                .value;
                 if manifest.package.name != *name {
                     return Err(entry.error(
                         format!(
@@ -2299,7 +2317,7 @@ mod tests {
     /// file names compare as `case`.
     fn resolve_in(dir: &Path, root: &str, case: NameCase) -> Result<Resolved, ConfigError> {
         let root = dir.join(root);
-        let manifest = load_manifest(&Project { root: root.clone() }, dir)
+        let manifest = load_package(&Project { root: root.clone() }, None, NameCase::host(), dir)
             .unwrap()
             .value;
         resolve_with(
@@ -2387,9 +2405,10 @@ mod tests {
             .iter()
             .map(|name| {
                 let root = ws.join(name);
-                let manifest = load_manifest(&Project { root: root.clone() }, dir)
-                    .unwrap()
-                    .value;
+                let manifest =
+                    load_package(&Project { root: root.clone() }, None, NameCase::host(), dir)
+                        .unwrap()
+                        .value;
                 ResolvedPackage::new(root, manifest)
             })
             .collect();
@@ -2509,9 +2528,14 @@ mod tests {
         let ws = dir.path().join("ws");
         let member = |name: &str| {
             let root = ws.join(name);
-            let manifest = load_manifest(&Project { root: root.clone() }, dir.path())
-                .unwrap()
-                .value;
+            let manifest = load_package(
+                &Project { root: root.clone() },
+                None,
+                NameCase::host(),
+                dir.path(),
+            )
+            .unwrap()
+            .value;
             ResolvedPackage::new(root, manifest)
         };
         let env = Env::from_process();
@@ -2923,9 +2947,14 @@ mod tests {
         )
         .unwrap();
         let root = dir.path().join("app");
-        let manifest = load_manifest(&Project { root: root.clone() }, dir.path())
-            .unwrap()
-            .value;
+        let manifest = load_package(
+            &Project { root: root.clone() },
+            None,
+            NameCase::host(),
+            dir.path(),
+        )
+        .unwrap()
+        .value;
         let env = Env::from_pairs(
             [("FAKE_SDK".into(), sdk.as_os_str().to_owned())],
             NameCase::Sensitive,

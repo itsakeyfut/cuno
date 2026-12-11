@@ -27,6 +27,8 @@ pub enum Source {
     ProjectConfig,
     /// `[toolchain] compiler` in `Cuno.toml`.
     Manifest,
+    /// `[workspace.toolchain] compiler` in the workspace's `Cuno.toml`.
+    Workspace,
     /// The user-level `config.toml`.
     UserConfig,
     /// Nothing asked: the platform's default.
@@ -40,6 +42,7 @@ impl fmt::Display for Source {
             Source::Environment => "CUNO_COMPILER",
             Source::ProjectConfig => "compiler in .cuno/config.toml",
             Source::Manifest => "[toolchain] compiler in Cuno.toml",
+            Source::Workspace => "[workspace.toolchain] compiler in the workspace's Cuno.toml",
             Source::UserConfig => "compiler in the user-level config.toml",
             Source::Automatic => "automatic selection",
         })
@@ -67,6 +70,10 @@ pub struct ProjectChoices {
     pub config: Option<String>,
     /// `[toolchain] compiler` in `Cuno.toml`.
     pub manifest: Option<String>,
+    /// `[workspace.toolchain] compiler` in the workspace's `Cuno.toml`, for
+    /// a member or at its root (`docs/en/specs/manifest.md`, "Inherited
+    /// settings").
+    pub workspace: Option<String>,
 }
 
 impl Choices {
@@ -106,6 +113,10 @@ impl Choices {
             (
                 project.and_then(|p| p.manifest.as_deref()),
                 Source::Manifest,
+            ),
+            (
+                project.and_then(|p| p.workspace.as_deref()),
+                Source::Workspace,
             ),
             (self.user.as_deref(), Source::UserConfig),
         ]
@@ -847,12 +858,13 @@ mod tests {
         ];
         // Each level names a different compiler than the level below it;
         // whichever wins tells which level won.
-        let levels = ["clang", "clang-cl", "msvc", "clang", "clang-cl"];
+        let levels = ["clang", "clang-cl", "msvc", "clang", "msvc", "clang-cl"];
         let sources = [
             Source::CommandLine,
             Source::Environment,
             Source::ProjectConfig,
             Source::Manifest,
+            Source::Workspace,
             Source::UserConfig,
         ];
         for top in 0..=levels.len() {
@@ -863,8 +875,9 @@ mod tests {
                 project: Some(ProjectChoices {
                     config: given(2),
                     manifest: given(3),
+                    workspace: given(4),
                 }),
-                user: given(4),
+                user: given(5),
             };
             let selected =
                 pick(&choices, found(&installs, &llvm), &Constraints::default()).unwrap();
@@ -917,6 +930,10 @@ mod tests {
             (Source::Environment, "CUNO_COMPILER"),
             (Source::ProjectConfig, "compiler in .cuno/config.toml"),
             (Source::Manifest, "[toolchain] compiler in Cuno.toml"),
+            (
+                Source::Workspace,
+                "[workspace.toolchain] compiler in the workspace's Cuno.toml",
+            ),
             (Source::UserConfig, "compiler in the user-level config.toml"),
             (Source::Automatic, "automatic selection"),
         ];
@@ -937,10 +954,22 @@ mod tests {
                     project: Some(ProjectChoices {
                         config: None,
                         manifest: Some("nope".into()),
+                        workspace: None,
                     }),
                     ..Default::default()
                 },
                 "[toolchain] compiler in Cuno.toml",
+            ),
+            (
+                Choices {
+                    project: Some(ProjectChoices {
+                        config: None,
+                        manifest: None,
+                        workspace: Some("nope".into()),
+                    }),
+                    ..Default::default()
+                },
+                "[workspace.toolchain] compiler in the workspace's Cuno.toml",
             ),
         ] {
             let err = pick(&choices, found(&installs, &[]), &Constraints::default()).unwrap_err();

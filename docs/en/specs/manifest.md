@@ -595,6 +595,12 @@ The build settings are layered in this order:
 6. `[profile.<name>.build]`
 
 - Base settings shared across several repositories, when added, are added as a layer below the workspace (first).
+- A path written in a workspace table (`include-dirs`, `lib-dirs`) is read relative to the workspace root. The `exclude` patterns of `[workspace.fmt]` and `[workspace.lint]` are also matched against paths from the workspace root (for example `engine/src/gen/**`, or `*/src/third_party/**` for every member).
+  - Reason: one rule, that a path written in a file is read from that file's place (as `path` in `[workspace.dependencies]` is).
+- A package depended on by `path` that is a member of another workspace is read with that workspace's tables, so it is built with the same settings wherever it is built from.
+  - Reason: read without them, the same source would build successfully with other flags than inside its workspace.
+- `[workspace.build]` cannot hold custom rules (`[[workspace.build.rule]]`). Writing one is an error (exit code 3) whose help says to write it in the member's `[[build.rule]]`.
+  - Reason: a rule runs in its member's root, with that member's inputs and outputs, so copied into every member its outputs would collide or it would run in members it was not meant for.
 - Reason: settings meant to be shared (warnings, lint rules, compilers) need not be rewritten for each member. What should differ per member is not written in these tables, so inheriting them does no harm.
 
 A value in `[workspace.package]` is inherited only for keys the member writes as `<key>.workspace = true`. The keys allowed are `version`, `c-std`, `cxx-std` and `license`.

@@ -17,7 +17,7 @@ use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 use crate::{
     BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Layer, Loaded, Location,
     Manifest, OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, Workspace,
-    find_project, find_workspace, load_config, load_manifest, read_workspace, resolve_path,
+    find_project, find_workspace, load_config, load_package, read_workspace, resolve_path,
     shown_path,
 };
 
@@ -371,9 +371,11 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 None
             }
             None => {
-                let manifest = load_manifest(&found, cwd)?;
+                // The workspace first: a member is read with what it gives.
+                let around = find_workspace(&found.root, cwd, case)?;
+                let manifest = load_package(&found, around.as_ref().map(|w| &w.value), case, cwd)?;
                 warnings.extend(manifest.warnings);
-                if let Some(around) = find_workspace(&found.root, cwd, case)? {
+                if let Some(around) = around {
                     warnings.extend(around.warnings);
                     workspace = Some(around.value);
                 }
@@ -555,9 +557,16 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let compiler = Choices {
         cli: cli.compiler.clone(),
         env: from_env("CUNO_COMPILER").map(|v| v.to_string_lossy().into_owned()),
-        project: local.map(|c| ProjectChoices {
-            config: c.compiler.clone(),
-            manifest: manifest.and_then(|m| m.compiler.clone()),
+        // At a workspace's root no package is the project: its
+        // `[workspace.toolchain]` is what every member asks for.
+        project: local.map(|c| match manifest {
+            Some(m) => m.project_choices(c.compiler.clone()),
+            None => ProjectChoices {
+                config: c.compiler.clone(),
+                manifest: None,
+                workspace: (workspace.as_ref())
+                    .and_then(|w| w.inherited.compiler().map(str::to_owned)),
+            },
         }),
         user: user.compiler.clone(),
     };
@@ -565,7 +574,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let settings = Settings {
         home,
         compiler,
-        constraints: manifest.map(|m| m.constraints.clone()).unwrap_or_default(),
+        constraints: (manifest.map(|m| m.constraints.clone()))
+            .or_else(|| (workspace.as_ref()).map(|w| w.inherited.constraints().clone()))
+            .unwrap_or_default(),
         paths,
         // One file serving both layers is the user's own config, read as
         // the project's above: its tool paths are the user's too.
@@ -685,6 +696,16 @@ impl Settings {
 }
 
 impl Manifest {
+    /// The compiler this package asks for, with `config`, the project
+    /// config's: its own `[toolchain] compiler`, then its workspace's.
+    pub fn project_choices(&self, config: Option<String>) -> ProjectChoices {
+        ProjectChoices {
+            config,
+            manifest: self.compiler.clone(),
+            workspace: self.workspace_compiler.clone(),
+        }
+    }
+
     /// This manifest, a dependency's, as its build uses it within the build
     /// of `root` for `os`, the OS the build targets (`dependencies.md`,
     /// "Building together with dependencies"): the root's profiles, and the
@@ -710,11 +731,15 @@ impl Manifest {
             // conditions, which selection reads, and its own output
             // directory, which a dependency's build does not use.
             compiler: _,
+            workspace_compiler: _,
             constraints: _,
             target_dir: _,
             // Its own flags (`dependencies.md`, "Building together with
-            // dependencies").
+            // dependencies"), its workspace's as much as its own.
             compiler_flags: _,
+            workspace_compiler_flags: _,
+            // Taken from the root below, as `[build]` is.
+            workspace_build: _,
             // Taken from the root below.
             build: _,
             platform: _,
@@ -764,6 +789,12 @@ impl Manifest {
         }
 
         self.build = with_root(std::mem::take(&mut self.build), Some(&root.build));
+        // The root's workspace layer decides as its `[build]` does, whether
+        // or not the dependency is a member too.
+        if self.workspace_build.is_some() || root.workspace_build.is_some() {
+            let own = self.workspace_build.take().unwrap_or_default();
+            self.workspace_build = Some(with_root(own, root.workspace_build.as_ref()));
+        }
         let oses: BTreeSet<Os> = self
             .platform
             .keys()
@@ -857,24 +888,31 @@ impl Manifest {
     }
 
     /// The layers of build settings that apply, in the order a later one
-    /// wins over or appends to an earlier: `[build]`,
-    /// `[platform.<os>.build]`, `[build.<compiler>]` when a compiler is
-    /// given, `[profile.<profile>.build]` when a profile is; an absent one is
-    /// left out (`manifest.md`, "Settings layering"). Every walk of the
-    /// layers takes them from here, so the order is written once.
+    /// wins over or appends to an earlier: `[workspace.build]`, `[build]`,
+    /// `[platform.<os>.build]`, `[workspace.build.<compiler>]` and
+    /// `[build.<compiler>]` when a compiler is given,
+    /// `[profile.<profile>.build]` when a profile is; an absent one is left
+    /// out (`manifest.md`, "Settings layering", "Inherited settings").
+    /// Every walk of the layers takes them from here, so the order is
+    /// written once.
     fn layers(
         &self,
         os: Os,
         compiler: Option<CompilerName>,
         profile: Option<Profile>,
     ) -> Vec<BuildLayer<'_>> {
-        let mut layers = vec![BuildLayer::Table(&self.build)];
+        let mut layers: Vec<BuildLayer<'_>> = (self.workspace_build.iter())
+            .map(BuildLayer::Table)
+            .collect();
+        layers.push(BuildLayer::Table(&self.build));
         layers.extend(self.platform.get(&os).map(BuildLayer::Table));
-        layers.extend(
-            compiler
-                .and_then(|c| self.compiler_flags.get(&c.flags_table()))
-                .map(|flags| BuildLayer::CompilerFlags(flags)),
-        );
+        for flags in [&self.workspace_compiler_flags, &self.compiler_flags] {
+            layers.extend(
+                compiler
+                    .and_then(|c| flags.get(&c.flags_table()))
+                    .map(|flags| BuildLayer::CompilerFlags(flags)),
+            );
+        }
         layers.extend(
             profile
                 .and_then(|p| self.profile_build.get(&p))
@@ -913,8 +951,9 @@ impl Manifest {
 }
 
 /// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
-/// build for one OS uses outside a profile: `[build]`, then
-/// `[platform.<OS>.build]`, as [`Manifest::build_settings`] layers them.
+/// build for one OS uses outside a profile: a member's `[workspace.build]`,
+/// `[build]`, then `[platform.<OS>.build]`, as [`Manifest::build_settings`]
+/// layers them.
 /// `[build.<compiler>]` holds only flags, and a dependency's profiles are
 /// not used, so neither is read here. A dependency is built with its
 /// root's, so two roots sharing it must agree on them

@@ -22,10 +22,10 @@ pub use edit::{WrittenDependency, remove_dependencies, set_dependency, set_vendo
 pub use glob::Glob;
 pub use manifest::{
     Bin, BuildTable, CompilerName, Dependency, DependencyKey, DependencyRefusal, DependencySource,
-    Fmt, FmtStyle, Framework, GitReference, Lib, LibKind, Lint, LintPreset, Loaded, Manifest,
-    NOT_YET_DEPENDENCY_KEYS, Os, PUBLIC_HEADERS, Package, Profile, ProfileTable, Test, api_macro,
-    dependency_value_refusal, load_manifest, parse_manifest, standard_key, valid_package_name,
-    version_requirement,
+    Fmt, FmtStyle, Framework, GitReference, Inherited, Lib, LibKind, Lint, LintPreset, Loaded,
+    Manifest, NOT_YET_DEPENDENCY_KEYS, Os, PUBLIC_HEADERS, Package, Profile, ProfileTable,
+    RootedExclude, Test, api_macro, dependency_value_refusal, parse_manifest, standard_key,
+    valid_package_name, version_requirement,
 };
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,
@@ -35,4 +35,6 @@ pub use settings::{
     CliSettings, Compatibility, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, PackageKind,
     RecipeBuild, ResolvedPackage, Settings, Term, resolve, resolve_user,
 };
-pub use workspace::{Member, Workspace, find_workspace, read_workspace};
+pub use workspace::{
+    Member, Workspace, find_workspace, load_package, member_of, parse_package, read_workspace,
+};
