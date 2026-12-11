@@ -281,11 +281,13 @@ fn a_workspace_with_no_members_says_so() {
 }
 
 /// Each member's own `[toolchain] compiler` chooses its compiler wherever
-/// it is built from, and members built together for which different ones
-/// are chosen are refused (`docs/en/specs/manifest.md`, "What is shared").
+/// it is built from, and a workspace whose members choose different ones
+/// is refused, even for a member built alone: the root's
+/// compile_commands.json describes every member with one compiler
+/// (`docs/en/specs/manifest.md`, "What is shared").
 ///
-/// Mutation: ready every member with the root's settings, or skip the
-/// comparison; this test fails.
+/// Mutation: ready every member with the root's settings, skip the
+/// comparison, or compare only the members built; this test fails.
 #[test]
 fn a_member_s_own_compiler_is_used_from_the_root() {
     let here: Vec<&str> = COMPILERS
@@ -297,15 +299,22 @@ fn a_member_s_own_compiler_is_used_from_the_root() {
         return;
     };
     let with = |member: &str, compiler: &str| {
+        let rest = match member {
+            "engine" => "[lib]\nkind = \"static\"\n",
+            _ => "[dependencies]\nengine = { path = \"../engine\" }\n",
+        };
         (
             format!("{member}/Cuno.toml"),
             format!(
-                "[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"{compiler}\"\n\n[dependencies]\nengine = {{ path = \"../engine\" }}\n"
+                "[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"{compiler}\"\n\n{rest}"
             ),
         )
     };
-    let (file, text) = with("editor", second);
-    let p = three().file(&file, &text);
+    let mut p = three();
+    for member in ["engine", "game", "editor"] {
+        let (file, text) = with(member, second);
+        p = p.file(&file, &text);
+    }
     let editor = cuno_in(&p, ".", &["build", "-p", "editor"]);
     assert_eq!(editor.code, Some(0), "{}", editor.stderr);
     assert!(
@@ -317,12 +326,13 @@ fn a_member_s_own_compiler_is_used_from_the_root() {
     );
     let (game_file, game_text) = with("game", first);
     let p = p.file(&game_file, &game_text);
-    let both = cuno_in(&p, ".", &["build"]);
-    assert_eq!(both.code, Some(3), "{}", both.stderr);
+    // `game` is not built, and still refused.
+    let alone = cuno_in(&p, ".", &["build", "-p", "editor"]);
+    assert_eq!(alone.code, Some(3), "{}", alone.stderr);
     assert!(
-        both.stderr.contains("select different compilers"),
+        alone.stderr.contains("select different compilers"),
         "{}",
-        both.stderr
+        alone.stderr
     );
 }
 
@@ -412,4 +422,238 @@ fn members_run_and_test_in_their_own_root() {
     let clean = cuno_in(&p, ".", &["clean"]);
     assert_eq!(clean.code, Some(0), "{}", clean.stderr);
     assert!(!p.path().join("target").exists());
+}
+
+/// One compile_commands.json, at the root, describes every member
+/// whatever is built, its commands written from the root where the build
+/// runs them; no member has a file of its own
+/// (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: describe only the members built, write the file in the
+/// member, or lay the commands out from the member; this test fails.
+#[test]
+fn compile_commands_at_the_root_describes_every_member() {
+    let Some(name) = compiler() else { return };
+    let p = three();
+    let run = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let file = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&file).unwrap();
+    for source in ["engine.cpp", "main.cpp"] {
+        assert!(
+            entries
+                .iter()
+                .any(|e| e["file"].as_str().unwrap().ends_with(source)),
+            "{source}: {file}"
+        );
+    }
+    // `editor` too, though only `game` was built.
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["file"].as_str().unwrap().contains("editor")),
+        "{file}"
+    );
+    let root = p.path().display().to_string();
+    for entry in &entries {
+        assert_eq!(entry["directory"].as_str().unwrap(), root, "{file}");
+        // Absolute for some compilers, relative to the root for others:
+        // either way in the root's `target/`.
+        let output = p.path().join(entry["output"].as_str().unwrap());
+        assert!(output.starts_with(p.path().join("target")), "{file}");
+    }
+    for member in ["engine", "game", "editor"] {
+        assert!(!p.path().join(member).join("compile_commands.json").exists());
+    }
+}
+
+/// `cuno fmt` at the root formats every member's files, each with its own
+/// settings, and `-p` only the members it names
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+///
+/// Mutation: format only the first member, or ignore `-p`; this test fails.
+#[test]
+fn fmt_acts_on_the_chosen_members() {
+    if support::compilers::require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let p = three()
+        .file(
+            "engine/src/engine.cpp",
+            "int engine_value(){return   42;}\n",
+        )
+        .file("game/src/main.cpp", "int main(){return   0;}\n")
+        .file("editor/src/main.cpp", "int main(){return   0;}\n");
+    let all = cuno_in(&p, ".", &["fmt", "--check"]);
+    assert_eq!(all.code, Some(1), "{}", all.stderr);
+    for file in ["engine", "game", "editor"] {
+        assert!(
+            all.stderr.contains(&format!("`{file}")),
+            "{file}: {}",
+            all.stderr
+        );
+    }
+    let one = cuno_in(&p, ".", &["fmt", "--check", "-p", "game"]);
+    assert_eq!(one.code, Some(1), "{}", one.stderr);
+    assert!(one.stderr.contains("`game"), "{}", one.stderr);
+    assert!(!one.stderr.contains("`engine"), "{}", one.stderr);
+}
+
+/// `cuno lint` at the root analyses every member's sources against the
+/// root's compile_commands.json, counted on one line
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+///
+/// Mutation: analyse only the first member; this test fails.
+#[test]
+fn lint_analyses_every_member() {
+    let Some(name) = compiler() else { return };
+    if support::compilers::require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let p = three();
+    let run = cuno_in(&p, ".", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stderr.matches("Linted").count(), 1, "{}", run.stderr);
+    assert!(run.stderr.contains("Linted 4 files"), "{}", run.stderr);
+}
+
+/// A member's `[lint]` is its own: a member without checks is left out,
+/// another's findings are shown, a member's deny finding fails the whole
+/// run, and `-p` lints only the members it names
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
+///
+/// Mutation: lint a member whose checks are off, ignore `-p`, or leave a
+/// member's errors out of the exit code; this test fails.
+#[test]
+fn lint_follows_each_member_s_lint() {
+    let Some(name) = compiler() else { return };
+    if support::compilers::require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let null = "int *pointer() { return 0; }\n";
+    let p = three()
+        .file(
+            "engine/Cuno.toml",
+            "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[lint]\npreset = \"none\"\ndeny = [\"modernize-use-nullptr\"]\n",
+        )
+        .file("engine/src/null.cpp", null)
+        .file(
+            "editor/Cuno.toml",
+            "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n\n[lint]\npreset = \"none\"\n",
+        )
+        .file("editor/src/null.cpp", null);
+    let all = cuno_in(&p, ".", &["lint", "--compiler", name]);
+    assert_eq!(all.code, Some(1), "{}", all.stderr);
+    assert_eq!(
+        all.stderr.matches("use nullptr").count(),
+        1,
+        "{}",
+        all.stderr
+    );
+    assert!(all.stderr.contains("null.cpp"), "{}", all.stderr);
+    assert!(all.stderr.contains("1 error"), "{}", all.stderr);
+    let game = cuno_in(&p, ".", &["lint", "-p", "game", "--compiler", name]);
+    assert_eq!(game.code, Some(0), "{}", game.stderr);
+    assert!(!game.stderr.contains("use nullptr"), "{}", game.stderr);
+    let editor = cuno_in(&p, ".", &["lint", "-p", "editor", "--compiler", name]);
+    assert_eq!(editor.code, Some(0), "{}", editor.stderr);
+    assert!(
+        editor.stderr.contains("no checks are enabled"),
+        "{}",
+        editor.stderr
+    );
+}
+
+/// A `compile_commands.json` a member holds, which editors and clang-tidy
+/// read before the workspace's, is warned of and left; lint analyses
+/// against the root's all the same (`docs/en/specs/manifest.md`, "What is
+/// shared").
+///
+/// Mutation: run clang-tidy in the member's root, or drop the warning;
+/// this test fails.
+#[test]
+fn a_member_s_own_compile_commands_is_warned_of() {
+    let Some(name) = compiler() else { return };
+    if support::compilers::require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let p = three()
+        .file(
+            "game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n\n[lint]\npreset = \"none\"\nwarn = [\"modernize-use-nullptr\"]\n",
+        )
+        .file("game/src/null.cpp", "int *pointer() { return 0; }\n")
+        .file("game/compile_commands.json", "[]");
+    let run = cuno_in(&p, ".", &["lint", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(run.stderr.contains("use nullptr"), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("is read by editors before the workspace's"),
+        "{}",
+        run.stderr
+    );
+    assert!(p.path().join("game/compile_commands.json").is_file());
+}
+
+/// A member's problem that keeps the root's compile_commands.json from
+/// being written names the member, whichever member a command chose
+/// (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: report the problem without the member's name; this test
+/// fails.
+#[test]
+fn a_member_s_problem_names_the_member() {
+    let Some(name) = compiler() else { return };
+    let p = three().file(
+        "editor/Cuno.toml",
+        "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"x\"\npath = \"missing.cpp\"\n",
+    );
+    let build = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    assert!(
+        build
+            .stderr
+            .contains("could not write compile_commands.json: `editor`:"),
+        "{}",
+        build.stderr
+    );
+}
+
+/// `cuno fmt` formats each member with its own `[fmt]`, its exclusions
+/// included (`docs/en/specs/dev-tools.md`, "Target files").
+///
+/// Mutation: format every member with the first member's settings; this
+/// test fails.
+#[test]
+fn fmt_uses_each_member_s_fmt() {
+    if support::compilers::require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let code = "int value() {\nif (true) {\nreturn 1;\n}\nreturn 0;\n}\n";
+    let p = three()
+        .file(
+            "engine/Cuno.toml",
+            "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[fmt]\nindent-width = 2\nexclude = [\"src/skip.cpp\"]\n",
+        )
+        .file("engine/src/value.cpp", code)
+        .file("engine/src/skip.cpp", code)
+        .file("game/src/value.cpp", code);
+    let run = cuno_in(&p, ".", &["fmt"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let read = |file: &str| std::fs::read_to_string(p.path().join(file)).unwrap();
+    assert!(
+        read("engine/src/value.cpp").contains("\n  if (true) {"),
+        "{}",
+        read("engine/src/value.cpp")
+    );
+    assert!(
+        read("game/src/value.cpp").contains("\n    if (true) {"),
+        "{}",
+        read("game/src/value.cpp")
+    );
+    assert_eq!(read("engine/src/skip.cpp"), code);
 }

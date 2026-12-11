@@ -26,29 +26,66 @@ use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
 use crate::toolchain::ReadyFor;
 
-/// Writes compile_commands.json for the package at `root`, as every build
-/// writes it, without building, and returns the sources it holds commands
-/// for, each path once, in the plan's order: what `cuno lint` analyses (`docs/en/specs/dev-tools.md`),
-/// so lint can never analyse fewer sources than the file describes. The
-/// outer error is the package's layout, the inner one the write, which the
-/// caller reports as it decides.
+/// Writes compile_commands.json in `dir` for `packages`, as every build
+/// writes it, without building: a workspace's members, every one whatever
+/// is built, each laid out from `dir`, the workspace's root where its steps
+/// run; or the one package, at its root (`docs/en/specs/manifest.md`, "What
+/// is shared"). Returns the sources it holds commands for, each path once,
+/// in the plans' order: what `cuno lint` analyses
+/// (`docs/en/specs/dev-tools.md`), so lint can never analyse fewer sources
+/// than the file describes. `members` are the workspace's members, by
+/// directory, whose rules run without `allow-build`. The outer error is a
+/// package's layout, the inner one the write, which the caller reports as
+/// it decides.
+// The host and the target travel apart (`cuno_toolchain::Target`).
+#[allow(clippy::too_many_arguments)]
 pub fn write_compile_commands(
-    package: &ResolvedPackage,
+    packages: &[&ResolvedPackage],
+    dir: &Path,
+    members: &[PathBuf],
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
     tool: &Toolchain<'_>,
     bundled: &Path,
+    shell: &mut Shell,
 ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
-    let sources = sources::classify(package.root(), &package.manifest, target_dir, host)?;
-    let generated = dev_rules(package, target_dir, host, target, tool.env, &[])?;
-    let body: Vec<_> = (sources.body.iter().cloned())
-        .chain(crate::rules::generated_sources(&generated.steps))
-        .collect();
-    sources::check_body(package.root(), &package.manifest, &body)?;
-    Ok(compile_commands(
-        package, target_dir, host, target, tool, bundled, &sources, &generated,
-    ))
+    let mut editors = Graph::default();
+    let in_workspace = packages.iter().any(|p| p.root() != dir);
+    for package in packages {
+        // In a workspace a problem is one member's: named, as the members'
+        // file cannot be written without it.
+        let named = |error: BuildError| match in_workspace {
+            true => BuildError::InMember {
+                package: package.manifest.package.name.clone(),
+                error: Box::new(error),
+            },
+            false => error,
+        };
+        let sources = sources::classify(package.root(), &package.manifest, target_dir, host)
+            .map_err(named)?;
+        let generated =
+            dev_rules(package, target_dir, host, target, tool.env, members).map_err(named)?;
+        let body: Vec<_> = (sources.body.iter().cloned())
+            .chain(crate::rules::generated_sources(&generated.steps))
+            .collect();
+        sources::check_body(package.root(), &package.manifest, &body).map_err(named)?;
+        // A file a member holds is read by editors before the root's
+        // (`docs/en/specs/manifest.md`, "What is shared").
+        let own = package.root().join(compdb::FILE);
+        if in_workspace && own.is_file() {
+            shell.warning(format!(
+                "{} is read by editors before the workspace's {}; remove it",
+                own.display(),
+                compdb::FILE
+            ));
+        }
+        editors.append(editor_graph(
+            package, target_dir, host, target, tool, bundled, &sources, &generated, dir,
+        ));
+    }
+    let context = ToolContext::of(tool.selected, &tool.include, target);
+    Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
 }
 
 /// Runs the dev rules that are not up to date, the package's and those of
@@ -72,9 +109,10 @@ pub fn run_rules(
     jobs: usize,
     spawner: &dyn Spawner,
     sources: &std::collections::BTreeMap<String, String>,
+    members: &[PathBuf],
     shell: &mut Shell,
 ) -> Result<(), BuildError> {
-    let rules = dev_rules(package, target_dir, host, target, tool.env, &[])?;
+    let rules = dev_rules(package, target_dir, host, target, tool.env, members)?;
     let case = host.name_case();
     let mut steps = Vec::new();
     for theirs in &rules.dependencies {
@@ -122,11 +160,12 @@ pub fn run_rules(
     )
 }
 
-/// compile_commands.json from sources already classified, with the same
-/// settings whatever is built (`editor_settings`); the sources it describes.
+/// What compile_commands.json describes of `package`, from sources already
+/// classified, with the same settings whatever is built (`editor_settings`),
+/// laid out from `runs_in`, where the build's steps run.
 // The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
-fn compile_commands(
+fn editor_graph(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
@@ -135,7 +174,8 @@ fn compile_commands(
     bundled: &Path,
     sources: &Sources,
     rules: &DevRules<'_>,
-) -> std::io::Result<Vec<PathBuf>> {
+    runs_in: &Path,
+) -> Graph {
     let (root, manifest) = (package.root(), &package.manifest);
     let generated = crate::rules::generated_sources(&rules.steps);
     let mut with_generated = sources.clone();
@@ -167,13 +207,13 @@ fn compile_commands(
             mode: Mode::Compile,
         },
     );
-    let editors = graph::plan(&Plan {
+    graph::plan(&Plan {
         package: &manifest.package.name,
         sources: &with_generated,
         products: Products::CompileCommands,
         // The test build's objects: what compile_commands.json describes is
         // compiled with `CUNO_TEST` (build.md, "Output").
-        layout: &Layout::new(target_dir, Profile::Dev, root, host, target),
+        layout: &Layout::new(target_dir, Profile::Dev, root, host, target).running_in(runs_in),
         kind: tool.selected.kind,
         version: tool.selected.version,
         program: &tool.selected.executable,
@@ -184,9 +224,11 @@ fn compile_commands(
         // Never linked.
         dependency_libraries: &[],
         run_dirs: &[],
-    });
-    let context = ToolContext::of(tool.selected, &tool.include, target);
-    compdb::write(root, &editors, context)?;
+    })
+}
+
+/// The sources `editors` holds commands for, each path once, in order.
+fn described(editors: &Graph) -> Vec<PathBuf> {
     let mut described: Vec<PathBuf> = Vec::new();
     for step in &editors.steps {
         // Every kind answers, so a new kind of step that compiles a source
@@ -208,7 +250,7 @@ fn compile_commands(
             described.push(source.clone());
         }
     }
-    Ok(described)
+    described
 }
 
 pub use crate::toolchain::Toolchain;
@@ -538,8 +580,6 @@ pub struct BuiltTest {
 struct Planned {
     /// Every step, every product set joined.
     graph: Graph,
-    /// The package's sources, as classified.
-    sources: Sources,
     /// Where the build's outputs go: the test build's layout for a test.
     layout: Layout,
     /// Compiling or checking.
@@ -817,7 +857,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     }
     Ok(Planned {
         graph,
-        sources,
         layout,
         mode,
         exe,
@@ -1100,7 +1139,7 @@ fn make_compiles_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
 /// Builds `request`, printing what a build prints to `shell`
 /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
 pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildError> {
-    let mut built = build_members(std::slice::from_ref(request), shell)?;
+    let mut built = build_members(std::slice::from_ref(request), &[request.package], shell)?;
     Ok(built.remove(0))
 }
 
@@ -1110,10 +1149,12 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 /// dependency that would build it with different binary-compatibility
 /// settings are refused before anything runs (`docs/en/specs/manifest.md`,
 /// "What is shared"). Every request shares the output directory, the
-/// profile, the toolchain and where its steps run. What each built comes
-/// back in their order.
+/// profile, the toolchain and where its steps run. compile_commands.json
+/// describes `described`: every member of the workspace, whatever is built.
+/// What each built comes back in their order.
 pub fn build_members(
     requests: &[Request<'_>],
+    described: &[&ResolvedPackage],
     shell: &mut Shell,
 ) -> Result<Vec<Built>, BuildError> {
     let first = &requests[0];
@@ -1132,37 +1173,31 @@ pub fn build_members(
     let mut made: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
     let mut members = Vec::new();
     let mut mode = Mode::Compile;
+    let mut plans = Vec::new();
     for request in requests {
-        let planned = plan(request, shell)?;
+        plans.push(plan(request, shell)?);
+    }
+    // Written once the plans are made and before anything runs, so it is
+    // current even when a compile fails. The dev build's rules may fail to
+    // plan where this build's did not; compile_commands.json is the
+    // editors', so this build goes on.
+    let written = write_compile_commands(
+        described,
+        first.runs_in,
+        first.members,
+        target_dir,
+        host,
+        target,
+        tool,
+        bundled,
+        shell,
+    )
+    .map_err(|e| e.to_string());
+    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
+        shell.warning(format!("could not write {}: {e}", compdb::FILE));
+    }
+    for planned in plans {
         mode = planned.mode;
-        // Written before anything runs, so it is current even when a
-        // compile fails.
-        let written = dev_rules(
-            request.package,
-            target_dir,
-            host,
-            target,
-            tool.env,
-            request.members,
-        )
-        .map(|generated| {
-            compile_commands(
-                request.package,
-                target_dir,
-                host,
-                target,
-                tool,
-                bundled,
-                &planned.sources,
-                &generated,
-            )
-        });
-        // The dev build's rules may fail to plan where this build's did
-        // not; compile_commands.json is the editors', so this build goes on.
-        let written = written.map_err(|e| e.to_string());
-        if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
-            shell.warning(format!("could not write {}: {e}", compdb::FILE));
-        }
         join(&mut graph, &mut made, planned.graph)?;
         members.push((
             planned.layout,
@@ -1484,6 +1519,30 @@ fn command_line(step: &Step) -> String {
 pub(crate) mod tests {
     use super::*;
     use cuno_core::{Env, Verbosity};
+
+    /// [`write_compile_commands`] for one package, outside a workspace.
+    fn write_compile_commands_of(
+        package: &ResolvedPackage,
+        target_dir: &cuno_manifest::OutputDir,
+        host: HostOs,
+        target: Target,
+        tool: &Toolchain<'_>,
+        bundled: &Path,
+    ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
+        write_compile_commands(
+            &[package],
+            package.root(),
+            &[],
+            target_dir,
+            host,
+            target,
+            tool,
+            bundled,
+            &mut shell,
+        )
+    }
 
     /// A writer a test reads back after the shell wrote to it.
     #[derive(Clone, Default)]
@@ -1841,6 +1900,7 @@ pub(crate) mod tests {
             1,
             &Says,
             &std::collections::BTreeMap::new(),
+            &[],
             &mut shell,
         )
         .unwrap();
@@ -2575,7 +2635,7 @@ pub(crate) mod tests {
             ],
             identity: Vec::new(),
         };
-        write_compile_commands(
+        write_compile_commands_of(
             &package,
             &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
             HostOs::Windows,
@@ -2988,7 +3048,7 @@ defines = [\"X=1\"]
             identity: vec![OsString::from("22.1.8")],
         };
         let write = |root: &Path, manifest: &Manifest| {
-            write_compile_commands(
+            write_compile_commands_of(
                 &ResolvedPackage::new(root, manifest.clone()),
                 &cuno_manifest::OutputDir::for_tests(root.join("target")),
                 HostOs::Windows,
@@ -3027,7 +3087,7 @@ defines = [\"X=1\"]
             identity: vec![OsString::from("22.1.8")],
         };
         for (host, names) in [(HostOs::Macos, true), (HostOs::Linux, false)] {
-            write_compile_commands(
+            write_compile_commands_of(
                 &ResolvedPackage::new(root.path(), manifest.clone()),
                 &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
                 host,
@@ -3065,7 +3125,7 @@ defines = [\"X=1\"]
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
-        let returned = write_compile_commands(
+        let returned = write_compile_commands_of(
             &ResolvedPackage::new(root.path(), manifest.clone()),
             &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
             HostOs::Windows,
