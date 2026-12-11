@@ -24,5 +24,6 @@ pub use error::{CunoError, ExitClass};
 pub use home::{HomeError, cuno_home, user_home};
 pub use host::HostOs;
 pub use shell::{
-    ColorChoice, Shell, Style, Verbosity, colors, escaped_message, escaped_text, without_color,
+    ColorChoice, OutsideText, Shell, Style, Verbosity, colors, escaped_message, escaped_text,
+    without_color,
 };

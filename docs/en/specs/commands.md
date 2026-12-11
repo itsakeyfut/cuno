@@ -1146,7 +1146,9 @@ cuno's messages include the following.
 - The line giving why a test of `cuno test` could not be started
 - `cuno self uninstall`'s confirmation question
 
-The data written to standard output (`cuno tree`, the list of `cuno toolchain list`, `compile_commands.json`) is for other tools to read and is written as it is.
+The data written to standard output (`cuno tree`, the list of `cuno toolchain list`, `compile_commands.json`) is for other tools to read and is written as it is. When standard output is a terminal, though, the values in it that cuno did not write (a dependency's source path, a license, a compiler's path, and the like) are escaped by the rule above.
+
+- Reason: through a pipe or into a file, the tool reading it gets the values as they are. On a terminal, a project's value cannot rewrite the terminal.
 
 The output of the programs `cuno test` and `cuno run` run (the test names and the reasons for failure `cuno test` reads from it included) is shown as it is.
 

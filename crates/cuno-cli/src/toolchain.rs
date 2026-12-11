@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use cuno_core::{CunoError, Env, Shell};
+use cuno_core::{CunoError, Env, OutsideText, Shell};
 use cuno_manifest::Settings;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::llvm::Tool;
@@ -36,31 +36,33 @@ struct Row {
 #[derive(Debug, PartialEq, Eq)]
 enum Detail {
     /// The copy selecting it would use: its version and executable.
-    Copy { version: String, path: String },
+    Copy { version: String, path: OutsideText },
     /// No copy can be used, and why: `not found` or `not usable: …`.
-    Unavailable(String),
+    Unavailable(OutsideText),
 }
 
 impl Detail {
     fn copy(version: &Version, path: &Path) -> Detail {
         Detail::Copy {
             version: version.to_string(),
-            path: path.display().to_string(),
+            path: path.display().to_string().into(),
         }
     }
 
     fn unusable(error: &ToolchainError) -> Detail {
-        Detail::Unavailable(format!("not usable: {}", error.summary()))
+        Detail::Unavailable(format!("not usable: {}", error.summary()).into())
     }
 
     fn not_found() -> Detail {
-        Detail::Unavailable("not found".to_owned())
+        Detail::Unavailable("not found".into())
     }
 }
 
 /// The list as printed: the names padded to the longest, then the versions
-/// padded to the longest, each column followed by two spaces.
-fn render(rows: &[Row]) -> String {
+/// padded to the longest, each column followed by two spaces. What cuno
+/// did not write is escaped when the output is a `terminal` (`commands.md`,
+/// "Format").
+fn render(rows: &[Row], terminal: bool) -> String {
     let name_width = rows.iter().map(|r| r.name.len()).max().unwrap_or(0);
     let version_width = rows
         .iter()
@@ -75,9 +77,9 @@ fn render(rows: &[Row]) -> String {
         out += &format!("{:name_width$}  ", row.name);
         match &row.detail {
             Detail::Copy { version, path } => {
-                out += &format!("{version:version_width$}  {path}");
+                out += &format!("{version:version_width$}  {}", path.shown(terminal));
             }
-            Detail::Unavailable(why) => out += why,
+            Detail::Unavailable(why) => out += &why.shown(terminal),
         }
         if let Some(note) = &row.note {
             out += &format!("  ({note})");
@@ -179,6 +181,7 @@ pub fn list(
     env: &Env,
     host: HostOs,
     out: &mut dyn Write,
+    terminal: bool,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let runner = SystemRunner::new();
@@ -195,7 +198,7 @@ pub fn list(
         shell.warning(&error);
     }
     // A list nobody reads (a closed pipe) is no failure of cuno's.
-    let _ = out.write_all(render(&rows).as_bytes());
+    let _ = out.write_all(render(&rows, terminal).as_bytes());
     let _ = out.flush();
     Ok(0)
 }
@@ -317,7 +320,7 @@ mod tests {
             None,
             HostOs::Windows,
         );
-        (render(&rows), unknown)
+        (render(&rows, false), unknown)
     }
 
     /// Each line gives its own copy's version and path, each tool its own,
@@ -418,7 +421,7 @@ mod tests {
             name,
             detail: Detail::Copy {
                 version: version.to_owned(),
-                path: path.to_owned(),
+                path: path.into(),
             },
             note: None,
         };
@@ -429,17 +432,53 @@ mod tests {
             copy("clang", "22.1.8", "C:/clang.exe"),
             Row {
                 name: "gcc",
-                detail: Detail::Unavailable("not found".to_owned()),
+                detail: Detail::Unavailable("not found".into()),
                 note: None,
             },
             copy("clang-format", "22.1.8", "C:/clang-format.exe"),
         ];
         assert_eq!(
-            render(&rows),
+            render(&rows, false),
             "msvc          19.52.37029  C:/cl.exe  (selected: automatic selection)\n\
              clang         22.1.8       C:/clang.exe\n\
              gcc           not found\n\
              clang-format  22.1.8       C:/clang-format.exe\n"
+        );
+    }
+
+    /// A path and a reason cuno did not write are printed escaped on a
+    /// terminal, where a directory named with an escape sequence or a bidi
+    /// control cannot rewrite it, and as they are into a pipe or a file
+    /// (`commands.md`, "Format").
+    ///
+    /// Mutation: pass the path or the reason to the output as it is on a
+    /// terminal, or escape it elsewhere; this test fails.
+    #[test]
+    fn a_path_from_outside_is_printed_escaped() {
+        let rows = [
+            Row {
+                name: "clang",
+                detail: Detail::Copy {
+                    version: "22.1.8".to_owned(),
+                    path: "C:/\u{1b}[2J\u{202e}/clang.exe".into(),
+                },
+                note: None,
+            },
+            Row {
+                name: "gcc",
+                detail: Detail::Unavailable("not usable: \u{1b}]0;x\u{7}".into()),
+                note: None,
+            },
+        ];
+        assert_eq!(
+            render(&rows, true),
+            "clang  22.1.8  C:/\\x1b[2J\\u{202e}/clang.exe\n\
+             gcc    not usable: \\x1b]0;x\\x07\n"
+        );
+        assert_eq!(
+            render(&rows, false),
+            "clang  22.1.8  C:/\u{1b}[2J\u{202e}/clang.exe\n\
+             gcc    not usable: \u{1b}]0;x\u{7}\n"
         );
     }
 }

@@ -111,6 +111,35 @@ fn compiler_here() -> bool {
 /// own `Cuno.toml` may have.
 const APP: &str = "# the app\r\n[package]\r\nname = \"app\" # its name\r\nversion = \"0.1.0\"\r\n";
 
+/// A path dependency's directory is named by the project, not by cuno.
+/// Into a pipe, as here, `cuno tree` writes it as it is, for the tool that
+/// reads it; on a terminal it would be escaped (`render_tree`'s test)
+/// (`docs/en/specs/commands.md`, "Format").
+///
+/// Mutation: escape the data whatever the output; this test fails.
+#[test]
+fn a_dependency_s_path_is_written_as_it_is_into_a_pipe() {
+    let dir = "li\u{202e}b";
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &format!("{APP}\r\n[dependencies]\r\nlib = {{ path = \"../{dir}\" }}\r\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            &format!("{dir}/Cuno.toml"),
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\nkind = \"header-only\"\n",
+        )
+        .file(&format!("{dir}/include/lib.h"), "#pragma once\n");
+    let tree = cuno_in(&p, "app", &["tree"]);
+    assert_eq!(tree.code, Some(0), "{}", tree.stderr);
+    assert!(
+        tree.stdout.contains("lib v0.1.0 (path ../li\u{202e}b)"),
+        "{}",
+        tree.stdout
+    );
+}
+
 /// A source holding credentials is refused with exit code 3 and a help
 /// line, from `Cuno.toml` and from `cuno add`, and the secret is printed
 /// nowhere, `http://` included, whose own error would show the URL

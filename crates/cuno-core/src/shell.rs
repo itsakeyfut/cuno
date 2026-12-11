@@ -498,6 +498,39 @@ const HIDDEN: [char; 29] = [
     '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
 ];
 
+/// Text that came from outside cuno, such as a path a project chose or a
+/// license a dependency wrote, in data cuno prints to standard output. It
+/// is written only through [`OutsideText::shown`], which asks whether the
+/// output is a terminal, so a printer that holds one cannot forget to
+/// decide (`docs/en/specs/commands.md`, "Format").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutsideText(String);
+
+impl From<String> for OutsideText {
+    fn from(text: String) -> OutsideText {
+        OutsideText(text)
+    }
+}
+
+impl From<&str> for OutsideText {
+    fn from(text: &str) -> OutsideText {
+        OutsideText(text.to_owned())
+    }
+}
+
+impl OutsideText {
+    /// The text as it is written to an output that is a `terminal` or not:
+    /// escaped as [`escaped_text`] does on a terminal, so it cannot rewrite
+    /// it, and as it is elsewhere, for the tool that reads it.
+    pub fn shown(&self, terminal: bool) -> Cow<'_, str> {
+        if terminal {
+            escaped_text(&self.0)
+        } else {
+            Cow::Borrowed(&self.0)
+        }
+    }
+}
+
 /// `text`, one line of cuno's own that may hold a value cuno did not write,
 /// with every control character but a tab, newlines included, and every one
 /// of the characters that hide text (`HIDDEN`), written as `\xNN` below U+0080 and `\u{NN}` above
@@ -558,6 +591,23 @@ mod tests {
     use super::*;
     use crate::env::NameCase;
     use std::sync::{Arc, Mutex};
+
+    /// Text from outside cuno is written escaped on a terminal, an escape
+    /// sequence and a bidi control included, and as it is elsewhere, for a
+    /// tool to read (`commands.md`, "Format").
+    ///
+    /// Mutation: write it as it is on a terminal, or escaped elsewhere;
+    /// this test fails.
+    #[test]
+    fn outside_text_is_escaped_on_a_terminal_only() {
+        let text = OutsideText::from("MIT\u{1b}[2J\u{202e}");
+        assert_eq!(text.shown(true), "MIT\\x1b[2J\\u{202e}");
+        assert_eq!(text.shown(false), "MIT\u{1b}[2J\u{202e}");
+        assert_eq!(
+            OutsideText::from(String::from("plain")).shown(true),
+            "plain"
+        );
+    }
 
     /// A writer the test can read back after the `Shell` has written to it.
     #[derive(Clone, Default)]

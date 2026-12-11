@@ -594,9 +594,12 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
     ] {
         assert!(tree.stdout.contains(line), "{line}: {}", tree.stdout);
     }
-    assert!(!tree.stdout.contains('\u{1b}'), "{}", tree.stdout);
+    // Into a pipe, as here, the license is written as it is, for the tool
+    // that reads it; on a terminal it would be escaped
+    // (`docs/en/specs/commands.md`, "Format").
     assert!(
-        !tree.stdout.contains("\nerror: injected"),
+        tree.stdout
+            .contains("odd v0.1.0 (path ../odd) MIT\u{1b}[2J\nerror: injected"),
         "{}",
         tree.stdout
     );
