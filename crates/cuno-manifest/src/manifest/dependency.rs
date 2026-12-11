@@ -282,10 +282,11 @@ impl Check<'_> {
     /// whatever is written; they and `KNOWN` list the same keys.
     pub(super) fn dependency(
         &mut self,
+        table: &str,
         name: &str,
         raw: toml::Value,
     ) -> Result<Dependency, ConfigError> {
-        let prefix = format!("dependencies.{}", key(name));
+        let prefix = format!("{table}.{}", key(name));
         let table = match raw {
             // `name = "1.0"` is `name = { version = "1.0" }`.
             toml::Value::String(text) => RawDependencyTable {
@@ -558,6 +559,107 @@ impl Check<'_> {
             features,
             system,
         })
+    }
+
+    /// A member's `<name> = { workspace = true }`: the workspace's entry of
+    /// that name, with the `features` the member adds after its own and
+    /// `allow-build` if the member gives it; nothing else may be written
+    /// beside `workspace` (`docs/en/specs/manifest.md`,
+    /// "`[workspace.dependencies]`").
+    pub(super) fn taken_dependency(
+        &mut self,
+        name: &str,
+        table: &toml::Table,
+        inherited: Option<&super::Inherited>,
+    ) -> Result<Dependency, ConfigError> {
+        let prefix = format!("dependencies.{}", key(name));
+        let file = self.doc.file.display().to_string();
+        if table.get("workspace") != Some(&toml::Value::Boolean(true)) {
+            let path = format!("{prefix}.workspace");
+            return Err(self.doc.error(
+                &path,
+                format!("`{path}` in {file} is not true"),
+                Some("write `workspace = true`, or the dependency itself".to_owned()),
+            ));
+        }
+        if let Some(other) = table
+            .keys()
+            .find(|k| !["workspace", "features", "allow-build"].contains(&k.as_str()))
+        {
+            let path = format!("{prefix}.{}", key(other));
+            return Err(self.doc.error(
+                &path,
+                format!(
+                    "`{other}` cannot be added to `{prefix}` in {file}, which is taken from the workspace"
+                ),
+                Some("only `features` and `allow-build` can".to_owned()),
+            ));
+        }
+        let Some(inherited) = inherited else {
+            return Err(self.doc.error(
+                &prefix,
+                format!(
+                    "`{prefix}` in {file} is taken from a workspace, and the package is in none"
+                ),
+                Some(
+                    "write the dependency itself, or list the package in a workspace's `members`"
+                        .to_owned(),
+                ),
+            ));
+        };
+        let Some(dependency) = inherited.dependencies.get(name) else {
+            return Err(self.doc.error(
+                &prefix,
+                format!(
+                    "`{prefix}` in {file} is taken from the workspace, whose [workspace.dependencies] does not have it"
+                ),
+                Some(format!(
+                    "add `{name}` to [workspace.dependencies] in {}",
+                    inherited.root.join(crate::MANIFEST).display()
+                )),
+            ));
+        };
+        let mut dependency = dependency.clone();
+        if let Some(value) = table.get("features") {
+            let path = format!("{prefix}.features");
+            let names = value.as_array().and_then(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            });
+            let Some(names) = names else {
+                return Err(self.error(
+                    &path,
+                    format!("`{path}` in {file} is not a list of feature names"),
+                ));
+            };
+            if dependency.source != DependencySource::Index || dependency.system {
+                return Err(self.doc.error(
+                    &path,
+                    format!(
+                        "`{path}` in {file} adds features to a dependency that takes none: the workspace's is not built from a recipe"
+                    ),
+                    Some("remove `features`".to_owned()),
+                ));
+            }
+            for feature in names {
+                if !dependency.features.contains(&feature) {
+                    dependency.features.push(feature);
+                }
+            }
+        }
+        if let Some(value) = table.get("allow-build") {
+            let path = format!("{prefix}.allow-build");
+            let Some(allow) = value.as_bool() else {
+                return Err(self.error(
+                    &path,
+                    format!("`{path}` in {file} is neither true nor false"),
+                ));
+            };
+            dependency.allow_build |= allow;
+        }
+        Ok(dependency)
     }
 }
 

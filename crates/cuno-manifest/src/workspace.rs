@@ -76,6 +76,7 @@ struct RawWorkspace {
     members: Option<Vec<String>>,
     exclude: Option<Vec<String>>,
     package: Option<RawWorkspacePackage>,
+    dependencies: Option<std::collections::BTreeMap<String, toml::Value>>,
     build: Option<RawBuild>,
     toolchain: Option<RawToolchain>,
     fmt: Option<RawFmt>,
@@ -371,6 +372,7 @@ fn listed(
         root,
         unknown,
         workspace.package,
+        workspace.dependencies,
         workspace.build,
         workspace.toolchain,
         workspace.fmt,
@@ -1085,6 +1087,98 @@ mod tests {
         assert_eq!(
             alone.help.as_deref(),
             Some("write the value of `version`, or list the package in a workspace's `members`")
+        );
+    }
+
+    /// A member's `<name> = { workspace = true }` is the workspace's entry,
+    /// its `path` read from the root; `features` a member adds follow the
+    /// workspace's, once each, and `allow-build` is added
+    /// (`manifest.md`, "`[workspace.dependencies]`").
+    ///
+    /// Mutation: resolve the workspace's `path` from the member, drop the
+    /// member's features, or its `allow-build`; this test fails.
+    #[test]
+    fn a_member_uses_a_workspace_dependency_by_name() {
+        let (dir, workspace) = with_root(
+            "[workspace.dependencies]\nutil = { path = \"libs/util\" }\nsdl3 = { version = \"3\", features = [\"a\"] }\n",
+            "[dependencies]\nutil = { workspace = true, allow-build = true }\nsdl3 = { workspace = true, features = [\"b\", \"a\"] }\n",
+        );
+        let m = engine(&dir, &workspace, NameCase::host(), "engine");
+        let util = &m.dependencies["util"];
+        assert_eq!(
+            util.source,
+            crate::DependencySource::Path(paths::lexical(&dir.path().join("libs/util")))
+        );
+        assert!(util.allow_build);
+        assert_eq!(m.dependencies["sdl3"].features, ["a", "b"]);
+    }
+
+    /// Each way of taking a dependency wrongly is an error at the member's
+    /// entry: a name the workspace does not have, a key beside `workspace`
+    /// other than `features` and `allow-build`, `workspace = false`,
+    /// features for a dependency not built from a recipe, a package in no
+    /// workspace (`manifest.md`, "`[workspace.dependencies]`").
+    ///
+    /// Mutation: accept any of these; this test fails.
+    #[test]
+    fn what_taking_a_dependency_refuses() {
+        let root = "[workspace.dependencies]\nutil = { path = \"libs/util\" }\n";
+        for (engine, says, help) in [
+            (
+                "nope = { workspace = true }\n",
+                "whose [workspace.dependencies] does not have it",
+                "add `nope` to [workspace.dependencies] in",
+            ),
+            (
+                "util = { workspace = true, version = \"1\" }\n",
+                "`version` cannot be added to `dependencies.util`",
+                "only `features` and `allow-build` can",
+            ),
+            (
+                "util = { workspace = false }\n",
+                "`dependencies.util.workspace` in",
+                "write `workspace = true`, or the dependency itself",
+            ),
+            (
+                "util = { workspace = true, features = [\"x\"] }\n",
+                "adds features to a dependency that takes none",
+                "remove `features`",
+            ),
+        ] {
+            let dir = tree(&[
+                (
+                    "Cuno.toml",
+                    &format!("[workspace]\nmembers = [\"engine\"]\n{root}"),
+                ),
+                (
+                    "engine/Cuno.toml",
+                    &format!("{}[dependencies]\n{engine}", package("engine")),
+                ),
+            ]);
+            let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+            assert!(error.message.contains(says), "{}", error.message);
+            assert!(
+                error.help.as_deref().unwrap().starts_with(help),
+                "{:?}",
+                error.help
+            );
+            assert_eq!(error.location.map(|l| l.line), Some(5), "{}", error.message);
+        }
+        let alone = crate::parse_manifest(
+            &format!(
+                "{}[dependencies]\nutil = {{ workspace = true }}\n",
+                package("alone")
+            ),
+            Path::new("Cuno.toml"),
+            Path::new("."),
+        )
+        .unwrap_err();
+        assert!(
+            alone
+                .message
+                .ends_with("is taken from a workspace, and the package is in none"),
+            "{}",
+            alone.message
         );
     }
 }
