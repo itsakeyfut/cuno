@@ -88,7 +88,56 @@ fn resolve(
         host,
         target,
         cwd,
-        |options| cuno_deps::resolve(package, options, shell),
+        |options| resolve_package(package, settings, cwd, options, shell),
+    )
+}
+
+/// Where the project's `Cuno.lock`, `vendor/` and `.cuno/config.toml` are:
+/// its workspace's root in one (`docs/en/specs/manifest.md`, "What is
+/// shared").
+pub(crate) fn project_dir<'a>(settings: &'a Settings, package: &'a ResolvedPackage) -> &'a Path {
+    settings
+        .workspace
+        .as_ref()
+        .map_or(package.root(), |w| w.root.as_path())
+}
+
+/// `package` resolved: in a workspace, together with every other member,
+/// into the one lock at the workspace's root, `package` standing for its
+/// member as the command has it (`cuno add` hands it changed); otherwise
+/// alone (`docs/en/specs/manifest.md`, "What is shared").
+pub(crate) fn resolve_package(
+    package: ResolvedPackage,
+    settings: &Settings,
+    cwd: &Path,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<Resolved, ConfigError> {
+    let Some(workspace) = &settings.workspace else {
+        return cuno_deps::resolve(package, options, shell);
+    };
+    let case = options.case;
+    let mut members = Vec::new();
+    for member in &workspace.members {
+        if cuno_core::paths::same(&member.root, package.root(), case) {
+            members.push(package.clone());
+            continue;
+        }
+        let manifest = cuno_manifest::load_manifest(
+            &cuno_manifest::Project {
+                root: member.root.clone(),
+            },
+            cwd,
+        )?
+        .value;
+        members.push(ResolvedPackage::new(member.root.clone(), manifest));
+    }
+    cuno_deps::resolve_workspace(
+        members,
+        &workspace.root,
+        &package.manifest.package.name,
+        options,
+        shell,
     )
 }
 
@@ -164,15 +213,11 @@ fn write(file: &Path, text: &str) -> Result<(), ConfigError> {
 
 /// `Cuno.lock` as `resolved` decided it, once `Cuno.toml` is written: only
 /// when it changed.
-fn write_lock(
-    package: &ResolvedPackage,
-    resolved: &Resolved,
-    cwd: &Path,
-) -> Result<(), Box<dyn CunoError>> {
+fn write_lock(lock_dir: &Path, resolved: &Resolved, cwd: &Path) -> Result<(), Box<dyn CunoError>> {
     if resolved.changes.is_empty() {
         return Ok(());
     }
-    cuno_deps::write_lockfile(package.root(), &resolved.lock, cwd).map_err(boxed)
+    cuno_deps::write_lockfile(lock_dir, &resolved.lock, cwd).map_err(boxed)
 }
 
 /// An error about the changed `Cuno.toml`, which is not on disk: without a
@@ -354,7 +399,7 @@ pub(crate) fn add(
         host,
         target,
         cwd,
-        |options| cuno_deps::identify(&source, package.root(), options, shell),
+        |options| cuno_deps::identify(&source, project_dir(&settings, package), options, shell),
     )
     .map_err(boxed)?;
     let text = read(&file).map_err(boxed)?;
@@ -386,7 +431,7 @@ pub(crate) fn add(
     )
     .map_err(unlocated)?;
     write(&file, &changed).map_err(boxed)?;
-    write_lock(package, &resolved, cwd)?;
+    write_lock(project_dir(&settings, package), &resolved, cwd)?;
     if existed {
         shell.status("Replacing", format!("{} in Cuno.toml", identified.name));
     } else {
@@ -490,7 +535,7 @@ fn add_from_index(
     )
     .map_err(unlocated)?;
     write(&file, &changed).map_err(boxed)?;
-    write_lock(package, &resolved, cwd)?;
+    write_lock(project_dir(settings, package), &resolved, cwd)?;
     if existed {
         shell.status("Replacing", format!("{name} in Cuno.toml"));
     } else {
@@ -555,7 +600,7 @@ pub(crate) fn remove(
     )
     .map_err(unlocated)?;
     write(&file, &changed).map_err(boxed)?;
-    write_lock(package, &resolved, cwd)?;
+    write_lock(project_dir(&settings, package), &resolved, cwd)?;
     for name in &names {
         shell.status("Removing", format!("{name} from Cuno.toml"));
     }
@@ -672,7 +717,7 @@ pub(crate) fn vendor(
     // This is what fills vendor/, so it fetches.
     settings.vendor = None;
     let (package, _) = project(&settings);
-    let root = package.root().to_owned();
+    let root = project_dir(&settings, package).to_owned();
     let dir = root.join("vendor");
     // An edit is told of before anything is fetched.
     cuno_deps::vendored_unedited(&dir).map_err(boxed)?;

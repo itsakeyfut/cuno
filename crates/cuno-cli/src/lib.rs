@@ -742,34 +742,7 @@ pub(crate) fn with_dependencies(
             target,
             cwd,
             |options| {
-                // A workspace's members resolve together, into one lock at
-                // its root (`docs/en/specs/manifest.md`, "What is shared").
-                let resolved = match &settings.workspace {
-                    Some(workspace) => {
-                        let mut members = Vec::new();
-                        for member in &workspace.members {
-                            let manifest = cuno_manifest::load_manifest(
-                                &cuno_manifest::Project {
-                                    root: member.root.clone(),
-                                },
-                                cwd,
-                            )?
-                            .value;
-                            members.push(cuno_manifest::ResolvedPackage::new(
-                                member.root.clone(),
-                                manifest,
-                            ));
-                        }
-                        cuno_deps::resolve_workspace(
-                            members,
-                            &workspace.root,
-                            &package.manifest.package.name,
-                            options,
-                            shell,
-                        )?
-                    }
-                    None => cuno_deps::resolve(package, options, shell)?,
-                };
+                let resolved = deps::resolve_package(package, &settings, cwd, options, shell)?;
                 if tools == Tools::Fetch {
                     cuno_deps::fetch_tools(&resolved.root, options, shell)?;
                 }

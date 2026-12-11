@@ -120,3 +120,23 @@ fn what_a_workspace_refuses() {
         own.stderr
     );
 }
+
+/// The dependency commands inside a member resolve the whole workspace
+/// too: `cuno fetch`, `cuno update` and `cuno tree` write and read the one
+/// `Cuno.lock` at the root, never one in the member, so `--locked` agrees
+/// with a build's (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: resolve the member alone in the dependency commands, or write
+/// their lock in the member; this test fails.
+#[test]
+fn the_dependency_commands_keep_the_root_s_lock() {
+    let p = workspace();
+    for command in [&["fetch"][..], &["update"], &["tree", "--locked"]] {
+        let run = cuno_in(&p, "game", command);
+        assert_eq!(run.code, Some(0), "{command:?}: {}", run.stderr);
+        assert!(p.path().join("Cuno.lock").is_file(), "{command:?}");
+        assert!(!p.path().join("game/Cuno.lock").exists(), "{command:?}");
+    }
+    let tree = cuno_in(&p, "game", &["tree"]);
+    assert!(tree.stdout.contains("engine v0.1.0"), "{}", tree.stdout);
+}
