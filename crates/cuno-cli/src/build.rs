@@ -98,21 +98,36 @@ fn chosen<'s>(
             .expect("in_project found the project the settings were read from");
         return Ok(vec![project]);
     };
-    let member = |name: &str| {
-        settings
-            .members
-            .iter()
-            .find(|m| m.manifest.package.name == name)
-    };
+    acted_on(
+        workspace,
+        &settings.members,
+        settings.project.as_ref(),
+        packages,
+    )
+    .map_err(|e| Box::new(e) as Box<dyn CunoError>)
+}
+
+/// The members of `workspace` a command acts on, of `members` as resolved:
+/// those `packages` (`-p`) names, else `project`'s when it ran inside one,
+/// else every one (`docs/en/specs/manifest.md`, "Locating the workspace
+/// and choosing targets"). The one rule, for what is built and for what
+/// is fetched for it ("What is shared").
+pub(crate) fn acted_on<'m>(
+    workspace: &cuno_manifest::Workspace,
+    members: &'m [ResolvedPackage],
+    project: Option<&'m ResolvedPackage>,
+    packages: &[String],
+) -> Result<Vec<&'m ResolvedPackage>, CommandError> {
+    let member = |name: &str| members.iter().find(|m| m.manifest.package.name == name);
     if !packages.is_empty() {
         let mut chosen = Vec::new();
         for name in packages {
             let Some(found) = member(name) else {
-                return Err(Box::new(CommandError::NotAMember {
+                return Err(CommandError::NotAMember {
                     name: name.clone(),
                     root: workspace.root.clone(),
                     members: workspace.members.iter().map(|m| m.name.clone()).collect(),
-                }));
+                });
             };
             if !chosen
                 .iter()
@@ -123,9 +138,9 @@ fn chosen<'s>(
         }
         return Ok(chosen);
     }
-    Ok(match &settings.project {
+    Ok(match project {
         Some(project) => vec![member(&project.manifest.package.name).unwrap_or(project)],
-        None => settings.members.iter().collect(),
+        None => members.iter().collect(),
     })
 }
 
@@ -316,6 +331,7 @@ pub fn build(
         settings,
         args.fetching,
         crate::Tools::Fetch,
+        &args.packages,
         env,
         host,
         build_target,
@@ -722,6 +738,50 @@ impl CunoError for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A command acts on the members `-p` names, else on the member it ran
+    /// in, else on every member; what it fetches follows the same rule
+    /// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+    /// targets", "What is shared").
+    ///
+    /// Mutation: act on every member whatever `-p` or the place says; this
+    /// test fails.
+    #[test]
+    fn a_command_acts_on_the_members_chosen() {
+        let package = |name: &str| {
+            let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+            let root = Path::new("w").join(name);
+            let manifest = cuno_manifest::parse_manifest(&text, Path::new("Cuno.toml"), &root)
+                .unwrap()
+                .value;
+            ResolvedPackage::new(root, manifest)
+        };
+        let members = vec![package("game"), package("editor")];
+        let workspace = cuno_manifest::Workspace {
+            root: "w".into(),
+            members: (members.iter())
+                .map(|m| cuno_manifest::Member {
+                    name: m.manifest.package.name.clone(),
+                    root: m.root().to_owned(),
+                })
+                .collect(),
+            inherited: cuno_manifest::Inherited::default(),
+        };
+        let names = |chosen: Vec<&ResolvedPackage>| -> Vec<String> {
+            chosen
+                .iter()
+                .map(|m| m.manifest.package.name.clone())
+                .collect()
+        };
+        let at_root = acted_on(&workspace, &members, None, &[]).unwrap();
+        assert_eq!(names(at_root), ["game", "editor"]);
+        let named = acted_on(&workspace, &members, None, &["editor".to_owned()]).unwrap();
+        assert_eq!(names(named), ["editor"]);
+        let inside = package("game");
+        let within = acted_on(&workspace, &members, Some(&inside), &[]).unwrap();
+        assert_eq!(names(within), ["game"]);
+        assert!(acted_on(&workspace, &members, None, &["nope".to_owned()]).is_err());
+    }
 
     /// `--profile` takes every profile `Profile` has, by the name
     /// `Cuno.toml` writes it with, and no other; the help lists them all.

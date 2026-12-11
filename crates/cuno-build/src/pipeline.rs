@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cuno_core::{NameCase, Shell};
-use cuno_manifest::{Lang, LibKind, OptLevel, PackageKind, Profile, ResolvedPackage};
+use cuno_manifest::{
+    Lang, LibKind, OptLevel, PackageKind, Profile, ProfileSettings, ResolvedPackage,
+};
 use cuno_toolchain::flags::{Mode, ToolContext, editor_only_flags};
 use cuno_toolchain::{HostOs, Target};
 
@@ -1237,20 +1239,16 @@ pub fn build_members(
         )?;
     }
 
-    let settings = first.package.manifest.profile_settings(profile);
-    let optimized = match settings.opt_level {
-        OptLevel::O0 => "unoptimized",
-        OptLevel::O1 | OptLevel::O2 | OptLevel::O3 | OptLevel::Size => "optimized",
-    };
-    let debuginfo = if settings.debug_info {
-        " + debuginfo"
-    } else {
-        ""
-    };
+    let settings: Vec<ProfileSettings> = (requests.iter())
+        .map(|r| r.package.manifest.profile_settings(profile))
+        .collect();
+    let bracket = bracket(&settings)
+        .map(|b| format!("{b} "))
+        .unwrap_or_default();
     shell.status(
         "Finished",
         format!(
-            "`{}` profile [{optimized}{debuginfo}] in {:.2}s",
+            "`{}` profile {bracket}in {:.2}s",
             profile.as_str(),
             first.started.elapsed().as_secs_f64()
         ),
@@ -1515,9 +1513,61 @@ fn command_line(step: &Step) -> String {
 // Crate-visible so recipe.rs's tests share these fixtures (`package`,
 // `clang`, `Screen` and the Unix recipe fixtures) rather than copy them.
 // Recipe tests that check what `plan` makes of a recipe stay here.
+/// The `Finished` line's bracket, `[optimized + debuginfo]` and the like,
+/// for the packages built together: `None` when they differ in it
+/// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+fn bracket(settings: &[ProfileSettings]) -> Option<String> {
+    let of = |s: &ProfileSettings| {
+        let optimized = match s.opt_level {
+            OptLevel::O0 => "unoptimized",
+            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 | OptLevel::Size => "optimized",
+        };
+        let debuginfo = if s.debug_info { " + debuginfo" } else { "" };
+        format!("[{optimized}{debuginfo}]")
+    };
+    let first = of(settings.first()?);
+    settings.iter().all(|s| of(s) == first).then_some(first)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The `Finished` bracket is the packages' when they agree on it,
+    /// whatever else differs, and none when they differ
+    /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+    ///
+    /// Mutation: take the first package's bracket, or compare every
+    /// setting; this test fails.
+    #[test]
+    fn the_finished_bracket_is_left_out_when_packages_differ() {
+        let of = |opt_level, debug_info, lto| ProfileSettings {
+            opt_level,
+            debug_info,
+            debug_assertions: true,
+            lto,
+        };
+        let dev = of(OptLevel::O0, true, false);
+        assert_eq!(
+            bracket(&[dev]).as_deref(),
+            Some("[unoptimized + debuginfo]")
+        );
+        // `lto` is not shown, so it does not part them.
+        assert_eq!(
+            bracket(&[dev, of(OptLevel::O0, true, true)]).as_deref(),
+            Some("[unoptimized + debuginfo]")
+        );
+        assert_eq!(
+            bracket(&[
+                of(OptLevel::O2, false, false),
+                of(OptLevel::O3, false, false)
+            ])
+            .as_deref(),
+            Some("[optimized]")
+        );
+        assert_eq!(bracket(&[dev, of(OptLevel::O2, true, false)]), None);
+        assert_eq!(bracket(&[dev, of(OptLevel::O0, false, false)]), None);
+    }
     use cuno_core::{Env, Verbosity};
 
     /// [`write_compile_commands`] for one package, outside a workspace.
