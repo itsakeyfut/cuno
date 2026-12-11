@@ -545,8 +545,15 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     }
     owners.push((graph.steps.len(), package.clone()));
     // Before any of the package's compiles, which wait for them all.
-    let rule_steps =
-        crate::rules::plan(&rules, root, &gen_dir, target_dir.as_path(), tool.env, host)?;
+    let rule_steps = crate::rules::plan(
+        package,
+        &rules,
+        root,
+        &gen_dir,
+        target_dir.as_path(),
+        tool.env,
+        host,
+    )?;
     // What no rule makes any more goes before anything runs, so an include
     // cannot find it (`build.md`, "Custom rules").
     crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
@@ -1283,6 +1290,7 @@ pub(crate) mod tests {
 
     fn shown(program: &str, args: &[&str]) -> String {
         command_line(&Step {
+            package: "app".to_owned(),
             kind: StepKind::Link { bin: "app".into() },
             program: program.into(),
             args: args.iter().map(OsString::from).collect(),

@@ -21,11 +21,12 @@ use crate::sources::{Source, language};
 /// command names with `{depfile}`.
 const DEPFILE_SUFFIX: &str = ".cuno-deps";
 
-/// The steps of `rules`, run in `root` with the build's `env`, writing
+/// The steps of `package`'s `rules`, run in `root` with the build's `env`, writing
 /// into `gen_dir`. A file in `target_dir` is never an input. What the spec
 /// finds when planning is refused before anything runs (`build.md`,
 /// "Custom rules", "Errors").
 pub fn plan(
+    package: &str,
     rules: &[&Rule],
     root: &Path,
     gen_dir: &Path,
@@ -118,6 +119,7 @@ pub fn plan(
                 .next()
                 .expect("the manifest refuses a rule with no outputs");
             steps.push(Step {
+                package: package.to_owned(),
                 kind: StepKind::Rule {
                     input: input_path.clone(),
                     also: outputs.collect(),
@@ -384,7 +386,15 @@ pub(crate) fn dev_rules<'p>(
     let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::Dev);
     let gen_dir =
         Layout::new(target_dir, Profile::Dev, root, host, target).gen_dir(&manifest.package.name);
-    let steps = crate::rules::plan(&rules, root, &gen_dir, target_dir.as_path(), env, host)?;
+    let steps = crate::rules::plan(
+        &manifest.package.name,
+        &rules,
+        root,
+        &gen_dir,
+        target_dir.as_path(),
+        env,
+        host,
+    )?;
     Ok(DevRules {
         steps,
         gen_dir,
@@ -462,6 +472,7 @@ pub(crate) fn dependency_rules<'p>(
         }
         let gen_dir = layout.gen_dir(name);
         let steps = crate::rules::plan(
+            name,
             &rules,
             dependency.root(),
             &gen_dir,

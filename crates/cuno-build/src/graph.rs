@@ -149,6 +149,10 @@ pub enum Library<'a> {
 pub struct Step {
     /// What it does.
     pub kind: StepKind,
+    /// The `[package] name` of the package that planned it, whose line its
+    /// output is shown under and whose failure it is
+    /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+    pub package: String,
     /// The program run (the compiler driver, for links too).
     pub program: PathBuf,
     /// Its arguments.
@@ -400,6 +404,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         let args = compile_args(&settings.input(), &source.path, Some(&named));
         let dependency = dependency_args(p.kind, headers.file());
         steps.push(Step {
+            package: p.package.to_owned(),
             kind,
             program: p.program.to_owned(),
             args,
@@ -568,6 +573,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         Some(Library::Static(name)) => {
             let file = layout.library(&static_library_file(layout.target(), p.kind, name));
             steps.push(Step {
+                package: p.package.to_owned(),
                 kind: StepKind::Archive {
                     lib: name.to_owned(),
                 },
@@ -616,6 +622,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 run_dirs: p.run_dirs,
             };
             steps.push(Step {
+                package: p.package.to_owned(),
                 kind: StepKind::LinkShared {
                     lib: name.to_owned(),
                     import,
@@ -661,6 +668,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             run_dirs: p.run_dirs,
         };
         steps.push(Step {
+            package: p.package.to_owned(),
             kind: StepKind::Link { bin: name },
             program: p.kind.link_driver(layout.target(), p.program, cxx),
             args: link_args(&input, &with_dependencies(&objects), &from_root(&exe)),
