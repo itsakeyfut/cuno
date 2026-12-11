@@ -522,10 +522,8 @@ fn depends_on(package: &ResolvedPackage, rules: &DependencyRules<'_>) -> bool {
 /// in the same place by the library and by the packages that use it
 /// (`build.md`, "Default include paths"). A dependency with no public
 /// headers in the path gets it before the bundled headers, which `input`
-/// puts last; `include-dirs` are not in this list. The build and
-/// compile_commands.json both call this, so a header an editor finds is
-/// the one compiled.
-pub(crate) fn include_dependency_generated(
+/// puts last; `include-dirs` are not in this list.
+fn include_dependency_generated(
     include_dirs: &mut Vec<PathBuf>,
     package: &ResolvedPackage,
     rules: &[DependencyRules<'_>],
@@ -542,12 +540,33 @@ pub(crate) fn include_dependency_generated(
 
 /// Puts the generated-files directory on a package's include path second,
 /// after `src/`, which `input` puts first for a package (`build.md`,
-/// "Compiling"): the build and compile_commands.json both call this, so a
-/// header an editor finds is the one compiled. A source in `src/` that
-/// includes a name found in both gets `src/`'s.
-pub(crate) fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
+/// "Compiling"). A source in `src/` that includes a name found in both
+/// gets `src/`'s.
+fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
     let at = include_dirs.len().min(1);
     include_dirs.insert(at, gen_dir.to_path_buf());
+}
+
+/// Puts the generated-files directories on `package`'s include path: each
+/// dependency's whose rules it may use, before that dependency's public
+/// headers ([`include_dependency_generated`]), and its own second, after
+/// `src/`, when its rules planned steps ([`include_generated`]): `own` is
+/// its generated-files directory and those steps, if it has rules
+/// (`build.md`, "Default include paths"). The build and
+/// compile_commands.json both call this one function, so a header an
+/// editor finds is the one compiled.
+pub(crate) fn include_generated_dirs(
+    include_dirs: &mut Vec<PathBuf>,
+    package: &ResolvedPackage,
+    dependencies: &[DependencyRules<'_>],
+    own: Option<(&Path, &[Step])>,
+) {
+    include_dependency_generated(include_dirs, package, dependencies);
+    if let Some((gen_dir, steps)) = own
+        && !steps.is_empty()
+    {
+        include_generated(include_dirs, gen_dir);
+    }
 }
 
 /// The dependencies' rule steps once in the graph: each dependency's
@@ -580,5 +599,101 @@ impl RanRules<'_, '_> {
             .zip(&self.ranges)
             .find(|(rules, _)| rules.name() == package.manifest.package.name)
             .map(|(rules, range)| (rules, range.clone().collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule step that makes `output`.
+    fn rule_step(output: &str) -> Step {
+        Step {
+            package: "app".to_owned(),
+            kind: StepKind::Rule {
+                input: PathBuf::from("data/x.txt"),
+                also: Vec::new(),
+                dir: PathBuf::from("root"),
+            },
+            program: PathBuf::from("tool"),
+            args: Vec::new(),
+            output: PathBuf::from(output),
+            after: Vec::new(),
+            echo: None,
+            headers: None,
+            reads: Vec::new(),
+            searched: Vec::new(),
+            looked_for: Vec::new(),
+            color: Vec::new(),
+            takes_color: false,
+            dependency: Vec::new(),
+        }
+    }
+
+    /// A package's own generated-files directory goes second, after
+    /// `src/`, when its rules planned steps, and nowhere when they did not
+    /// or it has none; what the other directories are keeps its order
+    /// (`build.md`, "Default include paths").
+    ///
+    /// Mutation: add the directory without steps, never add it, put it
+    /// first, or put a dependency's after its public headers; this test
+    /// fails.
+    #[test]
+    fn a_package_s_own_generated_files_come_after_src() {
+        let manifest = cuno_manifest::parse_manifest(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+            Path::new("root/Cuno.toml"),
+            Path::new("root"),
+        )
+        .unwrap()
+        .value;
+        let package = ResolvedPackage::new("root", manifest);
+        let base = || vec![PathBuf::from("src"), PathBuf::from("bundled")];
+        let gen_dir = Path::new("target/debug/gen/app");
+        let steps = [rule_step("target/debug/gen/app/x.h")];
+        let with = |own: Option<(&Path, &[Step])>| {
+            let mut dirs = base();
+            include_generated_dirs(&mut dirs, &package, &[], own);
+            dirs
+        };
+        assert_eq!(
+            with(Some((gen_dir, &steps))),
+            [
+                PathBuf::from("src"),
+                gen_dir.to_path_buf(),
+                PathBuf::from("bundled")
+            ]
+        );
+        assert_eq!(with(Some((gen_dir, &[]))), base());
+        assert_eq!(with(None), base());
+
+        // A dependency's goes before its public headers, and the package's
+        // own still second, whichever is added first.
+        let lib_manifest = cuno_manifest::parse_manifest(
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n",
+            Path::new("lib/Cuno.toml"),
+            Path::new("lib"),
+        )
+        .unwrap()
+        .value;
+        let lib = ResolvedPackage::new("lib", lib_manifest);
+        let public = lib.manifest.lib.as_ref().unwrap().public_headers.clone();
+        let mut app = ResolvedPackage::new("root", package.manifest.clone());
+        app.dependencies.push(std::sync::Arc::new(lib));
+        let lib = &app.dependencies[0];
+        let theirs = DependencyRules {
+            package: lib,
+            steps: vec![rule_step("target/debug/gen/lib/y.h")],
+            gen_dir: PathBuf::from("target/debug/gen/lib"),
+        };
+        let mut dirs: Vec<PathBuf> = vec![PathBuf::from("src")];
+        dirs.extend(public.iter().cloned());
+        dirs.push(PathBuf::from("bundled"));
+        include_generated_dirs(&mut dirs, &app, &[theirs], Some((gen_dir, &steps)));
+        let mut want = vec![PathBuf::from("src"), gen_dir.to_path_buf()];
+        want.push(PathBuf::from("target/debug/gen/lib"));
+        want.extend(public.iter().cloned());
+        want.push(PathBuf::from("bundled"));
+        assert_eq!(dirs, want);
     }
 }
