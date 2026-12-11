@@ -243,7 +243,7 @@ The check is made for each package whose language is C++, with that package's se
 
 - Reason: a dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build.
 
-`cuno check` compiles no dependency, so it makes no check with a dependency's settings.
+`cuno check` and `cuno lint` compile no dependency, so they make no check with a dependency's settings. Both still build the dependencies from the recipe index ([dependencies.md](dependencies.md#building)), so those are checked as the build commands check them.
 
 A check with a dependency's settings that fails is an error with the dependency's name and the place of its `Cuno.toml` before it.
 
