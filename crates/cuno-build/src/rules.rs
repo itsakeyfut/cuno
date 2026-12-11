@@ -139,6 +139,7 @@ pub fn plan(
                 color: Vec::new(),
                 takes_color: false,
                 dependency: Vec::new(),
+                response: None,
             });
         }
     }
@@ -647,6 +648,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         }
     }
 

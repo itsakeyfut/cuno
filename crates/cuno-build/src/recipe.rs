@@ -377,6 +377,7 @@ pub(crate) fn plan_recipe(
         color: Vec::new(),
         takes_color: false,
         dependency: Vec::new(),
+        response: None,
     };
     let configure = graph.steps.len();
     // A configure starts from nothing: what an earlier version, compiler or
@@ -702,6 +703,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         };
         let ok = exec::Output {
             success: true,

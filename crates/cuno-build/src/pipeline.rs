@@ -1623,6 +1623,7 @@ pub(crate) mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         })
     }
 
@@ -1643,6 +1644,7 @@ pub(crate) mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         }
     }
 

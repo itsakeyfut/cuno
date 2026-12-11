@@ -692,6 +692,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         };
         let records = fresh();
         records
@@ -1134,6 +1135,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         }
     }
 

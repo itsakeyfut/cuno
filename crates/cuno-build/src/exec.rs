@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use cuno_core::Env;
 
 use crate::deps;
-use crate::graph::{Graph, Step, StepKind};
+use crate::graph::{Graph, Quoting, Step, StepKind};
 use crate::state::{NotRecorded, Records};
 
 /// What a step's process did.
@@ -52,12 +52,123 @@ pub trait Spawner: Sync {
 /// Runs steps as real processes, with no input and both outputs captured.
 pub struct SystemSpawner;
 
+/// The process `step` runs, in `cwd`: its color flags first, so a color
+/// flag of the user's own, later, wins; then its arguments, or `@` and the
+/// response file it writes them to beside its output
+/// (`docs/en/specs/build.md`, "Response files").
+fn command(step: &Step, cwd: &Path) -> io::Result<Command> {
+    let mut command = Command::new(&step.program);
+    command.args(&step.color);
+    match step.response {
+        None => {
+            command.args(step.run_args());
+        }
+        Some(quoting) => {
+            let mut file = step.output.clone().into_os_string();
+            file.push(".rsp");
+            let file = PathBuf::from(file);
+            std::fs::write(&file, response_file(step.run_args(), quoting))?;
+            // Named from where the step runs when it is below it, as the
+            // other paths a GCC step is given are.
+            let named = file.strip_prefix(cwd).unwrap_or(&file);
+            let mut at = std::ffi::OsString::from("@");
+            at.push(named);
+            command.arg(at);
+        }
+    }
+    Ok(command)
+}
+
+/// `args` written as a response file read with `quoting`, on one line,
+/// since cl and clang-cl give `/link` only the rest of its own line:
+/// Windows' rules in UTF-16 with a byte-order mark, which MSVC's tools and
+/// LLVM's read whatever the code page, or GNU's in UTF-8
+/// (`docs/en/specs/build.md`, "Response files").
+pub fn response_file<'a>(
+    args: impl Iterator<Item = &'a std::ffi::OsString>,
+    quoting: Quoting,
+) -> Vec<u8> {
+    let units = |arg: &std::ffi::OsStr| -> Vec<u16> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            arg.encode_wide().collect()
+        }
+        #[cfg(not(windows))]
+        {
+            arg.to_string_lossy().encode_utf16().collect()
+        }
+    };
+    let mut text: Vec<u16> = Vec::new();
+    for (i, arg) in args.enumerate() {
+        if i > 0 {
+            text.push(u16::from(b' '));
+        }
+        let arg = units(arg);
+        match quoting {
+            Quoting::Windows => windows_quoted(&arg, &mut text),
+            Quoting::Gnu => gnu_quoted(&arg, &mut text),
+        }
+    }
+    text.push(u16::from(b'\n'));
+    match quoting {
+        Quoting::Windows => [0xFEFF_u16]
+            .iter()
+            .chain(&text)
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect(),
+        Quoting::Gnu => String::from_utf16_lossy(&text).into_bytes(),
+    }
+}
+
+/// `arg` as Windows' command-line rules read it back: as it is when it
+/// holds no space, tab or quote, else in quotes, a quote and the
+/// backslashes before it escaped with a backslash each.
+fn windows_quoted(arg: &[u16], out: &mut Vec<u16>) {
+    let [quote, backslash, space, tab] = (*b"\"\\ \t").map(u16::from);
+    if !arg.is_empty() && !arg.iter().any(|&c| c == quote || c == space || c == tab) {
+        out.extend_from_slice(arg);
+        return;
+    }
+    out.push(quote);
+    let mut backslashes = 0;
+    for &c in arg {
+        if c == backslash {
+            backslashes += 1;
+            continue;
+        }
+        // Backslashes are literal unless a quote follows.
+        let doubled = if c == quote {
+            backslashes * 2 + 1
+        } else {
+            backslashes
+        };
+        out.extend(std::iter::repeat_n(backslash, doubled));
+        out.push(c);
+        backslashes = 0;
+    }
+    // Before the closing quote, so none escapes it.
+    out.extend(std::iter::repeat_n(backslash, backslashes * 2));
+    out.push(quote);
+}
+
+/// `arg` as GNU's rules read it back: in quotes, each backslash and quote
+/// escaped with a backslash.
+fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
+    let [quote, backslash] = (*b"\"\\").map(u16::from);
+    out.push(quote);
+    for &c in arg {
+        if c == quote || c == backslash {
+            out.push(backslash);
+        }
+        out.push(c);
+    }
+    out.push(quote);
+}
+
 impl Spawner for SystemSpawner {
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
-        let output = Command::new(&step.program)
-            // First, so a color flag of the user's own, later, wins.
-            .args(&step.color)
-            .args(step.run_args())
+        let output = command(step, cwd)?
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -79,9 +190,7 @@ impl Spawner for SystemSpawner {
         on_line: &mut dyn FnMut(&[u8]),
     ) -> io::Result<Output> {
         use std::io::{BufRead, Read};
-        let mut child = Command::new(&step.program)
-            .args(&step.color)
-            .args(step.run_args())
+        let mut child = command(step, cwd)?
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -691,6 +800,45 @@ fn is_echo(line: &[u8], name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// A response file holds each argument as its tool reads it back, on
+    /// one line: Windows' rules (a backslash literal unless a quote
+    /// follows) in UTF-16 with a byte-order mark, GNU's (every backslash
+    /// and quote escaped) in UTF-8 (`docs/en/specs/build.md`, "Response
+    /// files").
+    ///
+    /// Mutation: GNU-quote for Windows, leave a Windows backslash before a
+    /// quote single, drop the byte-order mark, or write one argument to a
+    /// line; this test fails.
+    #[test]
+    fn a_response_file_is_quoted_as_its_tool_reads_it() {
+        let args: Vec<std::ffi::OsString> = [
+            "plain",
+            r"dir with space\a b.obj",
+            r#"say "hi""#,
+            r"trail\ ing\",
+            "",
+            "日本語.obj",
+            "/link",
+        ]
+        .iter()
+        .map(Into::into)
+        .collect();
+        let windows = response_file(args.iter(), Quoting::Windows);
+        assert_eq!(&windows[..2], [0xFF, 0xFE], "the byte-order mark");
+        let units: Vec<u16> = (windows[2..].chunks(2))
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "plain \"dir with space\\a b.obj\" \"say \\\"hi\\\"\" \"trail\\ ing\\\\\" \"\" 日本語.obj /link\n"
+        );
+        let gnu = String::from_utf8(response_file(args.iter(), Quoting::Gnu)).unwrap();
+        assert_eq!(
+            gnu,
+            "\"plain\" \"dir with space\\\\a b.obj\" \"say \\\"hi\\\"\" \"trail\\\\ ing\\\\\" \"\" \"日本語.obj\" \"/link\"\n"
+        );
+    }
+
     /// A recipe step shown on the progress line runs through the streaming
     /// spawner with `NINJA_STATUS` set to the form `ninja_stage` reads; one
     /// not shown runs as before (`docs/en/specs/dependencies.md`,
@@ -871,6 +1019,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         };
         let env = Env::default();
         // Both stand-ins: the first in the order is taken.
@@ -944,6 +1093,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         };
         let env = Env::default();
         let installs = Installs(vec![
@@ -980,6 +1130,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         };
         let shared = step(StepKind::LinkShared {
             lib: "app".into(),
@@ -1029,6 +1180,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
         }
     }
 
@@ -1377,6 +1529,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: None,
             ..step("clang", &[])
         };
         let spawner = Compiles {
