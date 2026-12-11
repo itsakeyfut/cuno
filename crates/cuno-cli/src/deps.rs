@@ -760,6 +760,7 @@ pub(crate) fn tree(
     target: Target,
     cwd: &Path,
     out: &mut dyn Write,
+    terminal: bool,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let settings = in_project(settings, cwd)?;
@@ -779,7 +780,7 @@ pub(crate) fn tree(
     .map_err(boxed)?;
     print_resolved(&resolved, true, shell);
     // A tree nobody reads (a closed pipe) is no failure of cuno's.
-    let _ = out.write_all(render_tree(&resolved).as_bytes());
+    let _ = out.write_all(render_tree(&resolved, terminal).as_bytes());
     let _ = out.flush();
     Ok(0)
 }
@@ -787,12 +788,14 @@ pub(crate) fn tree(
 /// The graph of `resolved` as `cuno tree` prints it: the root, then each
 /// package under the one that depends on it, children in name order; a
 /// package shown before is marked `(*)`, and what lies below it left out.
-fn render_tree(resolved: &Resolved) -> String {
-    fn line(package: &ResolvedPackage, resolved: &Resolved) -> String {
+/// What cuno did not write is escaped when the output is a `terminal`
+/// (`commands.md`, "Format").
+fn render_tree(resolved: &Resolved, terminal: bool) -> String {
+    fn line(package: &ResolvedPackage, resolved: &Resolved, terminal: bool) -> String {
         let name = &package.manifest.package.name;
         // Where it came from, a path the project chose included, its
         // features and its license are not cuno's: each is printed through
-        // `OutsideText`, escaped (`commands.md`, "Format").
+        // `OutsideText`, escaped on a terminal (`commands.md`, "Format").
         let source: OutsideText = resolved
             .lock
             .get(name)
@@ -802,14 +805,18 @@ fn render_tree(resolved: &Resolved) -> String {
         // A recipe's features turned on (`dependencies.md`, "features (conditional features)").
         let features = match package.recipe().map(|r| r.features.as_slice()) {
             Some(features) if !features.is_empty() => {
-                format!(" [{}]", OutsideText::from(features.join(", ")))
+                format!(
+                    " [{}]",
+                    OutsideText::from(features.join(", ")).shown(terminal)
+                )
             }
             _ => String::new(),
         };
         // Its license, as written (`dependencies.md`, "Linking").
         let license = (package.manifest.package.license.as_ref())
-            .map(|l| format!(" {}", OutsideText::from(l.as_str())))
+            .map(|l| format!(" {}", OutsideText::from(l.as_str()).shown(terminal)))
             .unwrap_or_default();
+        let source = source.shown(terminal);
         format!(
             "{name} v{} ({source}){features}{license}",
             package.manifest.package.version
@@ -818,6 +825,7 @@ fn render_tree(resolved: &Resolved) -> String {
     fn below(
         package: &ResolvedPackage,
         resolved: &Resolved,
+        terminal: bool,
         indent: &str,
         seen: &mut std::collections::BTreeSet<String>,
         out: &mut String,
@@ -832,16 +840,25 @@ fn render_tree(resolved: &Resolved) -> String {
             };
             let name = child.manifest.package.name.clone();
             if seen.insert(name) {
-                out.push_str(&format!("{indent}{branch}{}\n", line(child, resolved)));
-                below(child, resolved, &format!("{indent}{next}"), seen, out);
+                let line = line(child, resolved, terminal);
+                out.push_str(&format!("{indent}{branch}{line}\n"));
+                below(
+                    child,
+                    resolved,
+                    terminal,
+                    &format!("{indent}{next}"),
+                    seen,
+                    out,
+                );
             } else {
-                out.push_str(&format!("{indent}{branch}{} (*)\n", line(child, resolved)));
+                let line = line(child, resolved, terminal);
+                out.push_str(&format!("{indent}{branch}{line} (*)\n"));
             }
         }
     }
     let root = &resolved.root;
     let license = (root.manifest.package.license.as_ref())
-        .map(|l| format!(" {}", OutsideText::from(l.as_str())))
+        .map(|l| format!(" {}", OutsideText::from(l.as_str()).shown(terminal)))
         .unwrap_or_default();
     let mut out = format!(
         "{} v{}{license}\n",
@@ -850,9 +867,92 @@ fn render_tree(resolved: &Resolved) -> String {
     below(
         root,
         resolved,
+        terminal,
         "",
         &mut std::collections::BTreeSet::new(),
         &mut out,
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cuno tree` escapes what cuno did not write, a dependency's source
+    /// path, its features and the licenses of the root and a dependency,
+    /// on a terminal, and writes them as they are into a pipe or a file
+    /// (`docs/en/specs/commands.md`, "Format").
+    ///
+    /// Mutation: write the source, the features or a license as it is on a
+    /// terminal, or escaped elsewhere; this test fails.
+    #[test]
+    fn the_tree_escapes_what_cuno_did_not_write_on_a_terminal() {
+        let manifest = |toml: &str| {
+            cuno_manifest::parse_manifest(toml, Path::new("Cuno.toml"), Path::new("."))
+                .unwrap()
+                .value
+        };
+        let odd = "\u{1b}[2J\u{202e}";
+        // Set after reading: TOML holds no raw control character.
+        let licensed = |toml: &str, license: String| {
+            let mut manifest = manifest(toml);
+            manifest.package.license = Some(license);
+            manifest
+        };
+        let mut lib = ResolvedPackage::new(
+            "lib",
+            licensed(
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n[lib]\n",
+                format!("MIT{odd}"),
+            ),
+        );
+        lib.kind = cuno_manifest::PackageKind::Recipe(Box::new(cuno_manifest::RecipeBuild {
+            source: PathBuf::from("lib/source"),
+            editable: false,
+            dir: PathBuf::from("app/target/recipes/lib"),
+            builds: PathBuf::from("home/builds"),
+            options: Default::default(),
+            links: vec!["lib".to_owned()],
+            features: vec![format!("f{odd}")],
+            cmake: PathBuf::from("cmake"),
+            ninja: PathBuf::from("ninja"),
+        }));
+        let mut root = ResolvedPackage::new(
+            "app",
+            licensed(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+                format!("Apache-2.0{odd}"),
+            ),
+        );
+        root.dependencies.push(std::sync::Arc::new(lib));
+        let resolved = Resolved {
+            root,
+            warnings: Vec::new(),
+            lock: cuno_deps::Lock {
+                packages: vec![cuno_deps::LockedPackage {
+                    name: "lib".to_owned(),
+                    version: "0.1.0".to_owned(),
+                    dependencies: Vec::new(),
+                    source: cuno_deps::LockedSource::Path(format!("../li{odd}b")),
+                }],
+            },
+            changes: Vec::new(),
+        };
+        let escaped = "\\x1b[2J\\u{202e}";
+        assert_eq!(
+            render_tree(&resolved, true),
+            format!(
+                "app v0.1.0 Apache-2.0{escaped}\n\
+                 └── lib v0.1.0 (path ../li{escaped}b) [f{escaped}] MIT{escaped}\n"
+            )
+        );
+        assert_eq!(
+            render_tree(&resolved, false),
+            format!(
+                "app v0.1.0 Apache-2.0{odd}\n\
+                 └── lib v0.1.0 (path ../li{odd}b) [f{odd}] MIT{odd}\n"
+            )
+        );
+    }
 }

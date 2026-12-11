@@ -111,13 +111,14 @@ fn compiler_here() -> bool {
 /// own `Cuno.toml` may have.
 const APP: &str = "# the app\r\n[package]\r\nname = \"app\" # its name\r\nversion = \"0.1.0\"\r\n";
 
-/// A path dependency's directory is named by the project, not by cuno,
-/// so `cuno tree` prints it escaped: a bidi control in it cannot reorder
-/// the line (`docs/en/specs/commands.md`, "Format").
+/// A path dependency's directory is named by the project, not by cuno.
+/// Into a pipe, as here, `cuno tree` writes it as it is, for the tool that
+/// reads it; on a terminal it would be escaped (`render_tree`'s test)
+/// (`docs/en/specs/commands.md`, "Format").
 ///
-/// Mutation: print the source as a plain string; this test fails.
+/// Mutation: escape the data whatever the output; this test fails.
 #[test]
-fn a_dependency_s_path_is_printed_escaped() {
+fn a_dependency_s_path_is_written_as_it_is_into_a_pipe() {
     let dir = "li\u{202e}b";
     let p = Project::new()
         .file(
@@ -133,11 +134,10 @@ fn a_dependency_s_path_is_printed_escaped() {
     let tree = cuno_in(&p, "app", &["tree"]);
     assert_eq!(tree.code, Some(0), "{}", tree.stderr);
     assert!(
-        tree.stdout.contains("lib v0.1.0 (path ../li\\u{202e}b)"),
+        tree.stdout.contains("lib v0.1.0 (path ../li\u{202e}b)"),
         "{}",
         tree.stdout
     );
-    assert!(!tree.stdout.contains('\u{202e}'), "{}", tree.stdout);
 }
 
 /// A source holding credentials is refused with exit code 3 and a help

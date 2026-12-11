@@ -532,6 +532,7 @@ pub fn run(process: Process) -> i32 {
         build_target: &build_target,
         temp: &temp,
         cores,
+        stdout_is_terminal,
     };
     let input = Input {
         stdin: stdin.as_mut(),
@@ -608,6 +609,9 @@ struct Values<'a> {
     temp: &'a Path,
     exe: &'a Result<PathBuf, String>,
     cores: NonZeroU32,
+    /// Whether standard output is a terminal, where data escapes what cuno
+    /// did not write (`docs/en/specs/commands.md`, "Format").
+    stdout_is_terminal: bool,
 }
 
 impl Values<'_> {
@@ -1128,6 +1132,7 @@ fn dispatch(
                     build_target,
                     &cwd,
                     stdout.as_mut(),
+                    given.stdout_is_terminal,
                     shell,
                 ),
                 Command::Fetch { fetch } => {
@@ -1153,9 +1158,14 @@ fn dispatch(
             )
             .map_err(build::boxed)?;
             return match command {
-                ToolchainCommand::List => {
-                    toolchain::list(&settings, env, given.host, stdout.as_mut(), shell)
-                }
+                ToolchainCommand::List => toolchain::list(
+                    &settings,
+                    env,
+                    given.host,
+                    stdout.as_mut(),
+                    given.stdout_is_terminal,
+                    shell,
+                ),
                 ToolchainCommand::Default { compiler } => {
                     toolchain::default(&compiler, &settings, env, given.host, shell)
                 }
