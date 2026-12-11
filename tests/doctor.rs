@@ -329,8 +329,7 @@ fn a_broken_configuration_is_reported_and_diagnosis_goes_on() {
         "    Finished no problems found\n",
         "    Finished 1 problem found\n",
     );
-    let first =
-        "error: invalid type: integer `1`, expected a string in Cuno.toml\n --> Cuno.toml:2:8\n";
+    let first = "error: invalid type: integer `1`, expected a string, or `{ workspace = true }` in Cuno.toml\n --> Cuno.toml:2:8\n";
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert_eq!(run.stderr, format!("{first}{expected}"));
 }
