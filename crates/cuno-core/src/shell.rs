@@ -498,6 +498,32 @@ const HIDDEN: [char; 29] = [
     '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
 ];
 
+/// Text that came from outside cuno, such as a path a project chose or a
+/// license a dependency wrote, for data cuno prints: writing it with `{}`
+/// escapes it as [`escaped_text`] does, and there is no way to the text as
+/// it is, so a printer that holds one cannot print it raw
+/// (`docs/en/specs/commands.md`, "Format").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutsideText(String);
+
+impl From<String> for OutsideText {
+    fn from(text: String) -> OutsideText {
+        OutsideText(text)
+    }
+}
+
+impl From<&str> for OutsideText {
+    fn from(text: &str) -> OutsideText {
+        OutsideText(text.to_owned())
+    }
+}
+
+impl Display for OutsideText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&escaped_text(&self.0))
+    }
+}
+
 /// `text`, one line of cuno's own that may hold a value cuno did not write,
 /// with every control character but a tab, newlines included, and every one
 /// of the characters that hide text (`HIDDEN`), written as `\xNN` below U+0080 and `\u{NN}` above
@@ -558,6 +584,20 @@ mod tests {
     use super::*;
     use crate::env::NameCase;
     use std::sync::{Arc, Mutex};
+
+    /// Text from outside cuno is written escaped, an escape sequence and a
+    /// bidi control included, and only so (`commands.md`, "Format").
+    ///
+    /// Mutation: let `OutsideText` write its text as it is; this test fails.
+    #[test]
+    fn outside_text_is_written_escaped() {
+        let text = OutsideText::from("MIT\u{1b}[2J\u{202e}");
+        assert_eq!(text.to_string(), "MIT\\x1b[2J\\u{202e}");
+        assert_eq!(
+            OutsideText::from(String::from("plain")).to_string(),
+            "plain"
+        );
+    }
 
     /// A writer the test can read back after the `Shell` has written to it.
     #[derive(Clone, Default)]

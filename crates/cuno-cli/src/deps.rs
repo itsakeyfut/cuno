@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use cuno_core::{CunoError, Env, Shell};
+use cuno_core::{CunoError, Env, OutsideText, Shell};
 use cuno_deps::{Forget, LockMode, LockedSource, Network, ResolveOptions, Resolved};
 use cuno_manifest::{
     ConfigError, DependencyKey, DependencySource, GitReference, MANIFEST, ResolvedPackage,
@@ -790,20 +790,25 @@ pub(crate) fn tree(
 fn render_tree(resolved: &Resolved) -> String {
     fn line(package: &ResolvedPackage, resolved: &Resolved) -> String {
         let name = &package.manifest.package.name;
-        let source = resolved
+        // Where it came from, a path the project chose included, its
+        // features and its license are not cuno's: each is printed through
+        // `OutsideText`, escaped (`commands.md`, "Format").
+        let source: OutsideText = resolved
             .lock
             .get(name)
             .map(|p| cuno_deps::shown_source(&p.source))
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into();
         // A recipe's features turned on (`dependencies.md`, "features (conditional features)").
         let features = match package.recipe().map(|r| r.features.as_slice()) {
-            Some(features) if !features.is_empty() => format!(" [{}]", features.join(", ")),
+            Some(features) if !features.is_empty() => {
+                format!(" [{}]", OutsideText::from(features.join(", ")))
+            }
             _ => String::new(),
         };
         // Its license, as written (`dependencies.md`, "Linking").
-        // Written by whoever wrote the dependency, so escaped as one line.
         let license = (package.manifest.package.license.as_ref())
-            .map(|l| format!(" {}", cuno_core::escaped_text(l)))
+            .map(|l| format!(" {}", OutsideText::from(l.as_str())))
             .unwrap_or_default();
         format!(
             "{name} v{} ({source}){features}{license}",
@@ -836,7 +841,7 @@ fn render_tree(resolved: &Resolved) -> String {
     }
     let root = &resolved.root;
     let license = (root.manifest.package.license.as_ref())
-        .map(|l| format!(" {}", cuno_core::escaped_text(l)))
+        .map(|l| format!(" {}", OutsideText::from(l.as_str())))
         .unwrap_or_default();
     let mut out = format!(
         "{} v{}{license}\n",

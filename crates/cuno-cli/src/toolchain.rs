@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use cuno_core::{CunoError, Env, Shell};
+use cuno_core::{CunoError, Env, OutsideText, Shell};
 use cuno_manifest::Settings;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::llvm::Tool;
@@ -36,25 +36,25 @@ struct Row {
 #[derive(Debug, PartialEq, Eq)]
 enum Detail {
     /// The copy selecting it would use: its version and executable.
-    Copy { version: String, path: String },
+    Copy { version: String, path: OutsideText },
     /// No copy can be used, and why: `not found` or `not usable: …`.
-    Unavailable(String),
+    Unavailable(OutsideText),
 }
 
 impl Detail {
     fn copy(version: &Version, path: &Path) -> Detail {
         Detail::Copy {
             version: version.to_string(),
-            path: path.display().to_string(),
+            path: path.display().to_string().into(),
         }
     }
 
     fn unusable(error: &ToolchainError) -> Detail {
-        Detail::Unavailable(format!("not usable: {}", error.summary()))
+        Detail::Unavailable(format!("not usable: {}", error.summary()).into())
     }
 
     fn not_found() -> Detail {
-        Detail::Unavailable("not found".to_owned())
+        Detail::Unavailable("not found".into())
     }
 }
 
@@ -77,7 +77,7 @@ fn render(rows: &[Row]) -> String {
             Detail::Copy { version, path } => {
                 out += &format!("{version:version_width$}  {path}");
             }
-            Detail::Unavailable(why) => out += why,
+            Detail::Unavailable(why) => out += &why.to_string(),
         }
         if let Some(note) = &row.note {
             out += &format!("  ({note})");
@@ -418,7 +418,7 @@ mod tests {
             name,
             detail: Detail::Copy {
                 version: version.to_owned(),
-                path: path.to_owned(),
+                path: path.into(),
             },
             note: None,
         };
@@ -429,7 +429,7 @@ mod tests {
             copy("clang", "22.1.8", "C:/clang.exe"),
             Row {
                 name: "gcc",
-                detail: Detail::Unavailable("not found".to_owned()),
+                detail: Detail::Unavailable("not found".into()),
                 note: None,
             },
             copy("clang-format", "22.1.8", "C:/clang-format.exe"),
@@ -440,6 +440,35 @@ mod tests {
              clang         22.1.8       C:/clang.exe\n\
              gcc           not found\n\
              clang-format  22.1.8       C:/clang-format.exe\n"
+        );
+    }
+
+    /// A path and a reason cuno did not write are printed escaped: a
+    /// directory named with an escape sequence or a bidi control cannot
+    /// rewrite the terminal (`commands.md`, "Format").
+    ///
+    /// Mutation: let `OutsideText` write its text as it is; this test fails.
+    #[test]
+    fn a_path_from_outside_is_printed_escaped() {
+        let rows = [
+            Row {
+                name: "clang",
+                detail: Detail::Copy {
+                    version: "22.1.8".to_owned(),
+                    path: "C:/\u{1b}[2J\u{202e}/clang.exe".into(),
+                },
+                note: None,
+            },
+            Row {
+                name: "gcc",
+                detail: Detail::Unavailable("not usable: \u{1b}]0;x\u{7}".into()),
+                note: None,
+            },
+        ];
+        assert_eq!(
+            render(&rows),
+            "clang  22.1.8  C:/\\x1b[2J\\u{202e}/clang.exe\n\
+             gcc    not usable: \\x1b]0;x\\x07\n"
         );
     }
 }
