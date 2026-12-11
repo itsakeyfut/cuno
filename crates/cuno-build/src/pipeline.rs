@@ -1261,6 +1261,13 @@ fn join(
         if let Some(&kept) = made.get(&step.output) {
             let kept_step = &graph.steps[kept];
             if *kept_step != step {
+                // One package's step, planned otherwise for another member:
+                // a dependency they share, built with each root's profile.
+                if kept_step.package == step.package {
+                    return Err(BuildError::BuiltDifferently {
+                        package: step.package,
+                    });
+                }
                 return Err(BuildError::SameOutput {
                     output: step.output,
                     packages: [kept_step.package.clone(), step.package],
@@ -1292,9 +1299,12 @@ fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
             if ours == theirs {
                 continue;
             }
+            // What each builds: itself and its dependencies, so a member
+            // that is another's dependency counts as shared too.
             let names = |p: &ResolvedPackage| -> Vec<String> {
                 (p.dependencies_in_build_order().iter())
                     .map(|d| d.manifest.package.name.clone())
+                    .chain([p.manifest.package.name.clone()])
                     .collect()
             };
             let theirs_use = names(b.package);
@@ -1673,9 +1683,12 @@ pub(crate) mod tests {
             &mut graph,
             &mut made,
             Graph {
+                // `engine.lib` second here, so what waits on it is moved to
+                // where the first member put it.
                 steps: vec![
+                    step("editor", "editor.res", &[]),
                     step("engine", "engine.lib", &[]),
-                    step("editor", "editor.exe", &[0]),
+                    step("editor", "editor.exe", &[0, 1]),
                 ],
             },
         )
@@ -1686,10 +1699,11 @@ pub(crate) mod tests {
             [
                 Path::new("engine.lib"),
                 Path::new("game.exe"),
+                Path::new("editor.res"),
                 Path::new("editor.exe")
             ]
         );
-        assert_eq!(graph.steps[2].after, [0]);
+        assert_eq!(graph.steps[3].after, [2, 0]);
         let clash = join(
             &mut graph,
             &mut made,

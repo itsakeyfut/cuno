@@ -259,3 +259,157 @@ fn members_that_cannot_share_a_build_are_refused() {
     assert_eq!(clash.code, Some(3), "{}", clash.stderr);
     assert!(clash.stderr.contains("would both make"), "{}", clash.stderr);
 }
+
+/// A workspace with no members has nothing to build at its root: an error
+/// saying so (exit code 3), not a crash (`docs/en/specs/manifest.md`, "Root
+/// and members").
+///
+/// Mutation: let the build go on with no member; this test fails (cuno
+/// panics, exit code 101).
+#[test]
+fn a_workspace_with_no_members_says_so() {
+    let p = Project::new().file("Cuno.toml", "[workspace]\nmembers = []\n");
+    for command in ["build", "check", "test", "run"] {
+        let run = cuno_in(&p, ".", &[command]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("has no members to build"),
+            "{}",
+            run.stderr
+        );
+    }
+}
+
+/// Each member's own `[toolchain] compiler` chooses its compiler wherever
+/// it is built from, and members built together for which different ones
+/// are chosen are refused (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: ready every member with the root's settings, or skip the
+/// comparison; this test fails.
+#[test]
+fn a_member_s_own_compiler_is_used_from_the_root() {
+    let here: Vec<&str> = COMPILERS
+        .iter()
+        .filter(|(_, c)| require(*c, Language::Cxx, "x.cpp", "x.exe").is_some())
+        .map(|(name, _)| *name)
+        .collect();
+    let [first, second, ..] = here[..] else {
+        return;
+    };
+    let with = |member: &str, compiler: &str| {
+        (
+            format!("{member}/Cuno.toml"),
+            format!(
+                "[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"{compiler}\"\n\n[dependencies]\nengine = {{ path = \"../engine\" }}\n"
+            ),
+        )
+    };
+    let (file, text) = with("editor", second);
+    let p = three().file(&file, &text);
+    let editor = cuno_in(&p, ".", &["build", "-p", "editor"]);
+    assert_eq!(editor.code, Some(0), "{}", editor.stderr);
+    assert!(
+        editor
+            .stderr
+            .contains(&format!("Compiling editor v0.1.0 ({second} ")),
+        "{}",
+        editor.stderr
+    );
+    let (game_file, game_text) = with("game", first);
+    let p = p.file(&game_file, &game_text);
+    let both = cuno_in(&p, ".", &["build"]);
+    assert_eq!(both.code, Some(3), "{}", both.stderr);
+    assert!(
+        both.stderr.contains("select different compilers"),
+        "{}",
+        both.stderr
+    );
+}
+
+/// A dependency two members share that would be built two ways is named:
+/// a member another uses, with other binary-compatibility settings, or a
+/// dependency each member's profile would build otherwise
+/// (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: leave a member out of what the members share, or report a
+/// differently built dependency as two packages making one output; this
+/// test fails.
+#[test]
+fn a_dependency_built_two_ways_is_named() {
+    let Some(name) = compiler() else { return };
+    let p = three().file(
+        "engine/Cuno.toml",
+        "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[build]\nruntime = \"static\"\n",
+    );
+    let member = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(member.code, Some(3), "{}", member.stderr);
+    assert!(
+        member
+            .stderr
+            .contains("both use `engine`, but would build it with `runtime`"),
+        "{}",
+        member.stderr
+    );
+    let p = three().file(
+        "editor/Cuno.toml",
+        "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[profile.dev]\nopt-level = 2\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
+    );
+    let profile = cuno_in(&p, ".", &["build", "--compiler", name]);
+    assert_eq!(profile.code, Some(3), "{}", profile.stderr);
+    assert!(
+        profile
+            .stderr
+            .contains("`engine` would be built differently"),
+        "{}",
+        profile.stderr
+    );
+}
+
+/// A member's program runs in that member's directory, `-p` naming one
+/// member twice runs it once, a failing test in one member fails
+/// `cuno test` though another's pass, and `cuno clean` at the root removes
+/// the workspace's output (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutation: run the program where cuno ran, count `-p editor -p editor`
+/// as two members, let the last member's tests decide the exit code, or
+/// refuse `cuno clean` at the root; this test fails.
+#[test]
+fn members_run_and_test_in_their_own_root() {
+    let Some(name) = compiler() else { return };
+    let p = three()
+        .file(
+            "editor/src/main.cpp",
+            "#include <cstdio>\n#include <filesystem>\n#include <engine.h>\n\
+             int main() { std::printf(\"%s\\n\", std::filesystem::current_path().filename().string().c_str()); }\n",
+        )
+        .file(
+            // In the first member, so a later member's passing tests cannot
+            // decide the exit code.
+            "engine/tests/fails.cpp",
+            "#include <cuno/test.hpp>\n\
+             static cuno::test::suite s = [] { cuno::test::test(\"fails\", [] {\n\
+             cuno::test::expect(cuno::test::eq(1, 2)); }); };\n",
+        );
+    let run = cuno_in(
+        &p,
+        ".",
+        &[
+            "-q",
+            "run",
+            "-p",
+            "editor",
+            "-p",
+            "editor",
+            "--compiler",
+            name,
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "editor");
+    let test = cuno_in(&p, ".", &["test", "--compiler", name]);
+    assert_eq!(test.code, Some(1), "{}", test.stderr);
+    assert!(test.stderr.contains("test value ... ok"), "{}", test.stderr);
+    let clean = cuno_in(&p, ".", &["clean"]);
+    assert_eq!(clean.code, Some(0), "{}", clean.stderr);
+    assert!(!p.path().join("target").exists());
+}

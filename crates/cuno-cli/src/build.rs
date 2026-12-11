@@ -224,6 +224,12 @@ pub fn build(
     // command ran decides (`docs/en/specs/manifest.md`, "Locating the
     // workspace and choosing targets").
     let mut chosen = chosen(&settings, &args.packages)?;
+    if chosen.is_empty() {
+        let root = settings.workspace.as_ref().map(|w| w.root.clone());
+        return Err(Box::new(CommandError::NoMembers {
+            root: root.expect("only a workspace's root has no package to build"),
+        }));
+    }
     // `goal` is the command's; the pipeline gets its own, and the command's
     // is still read after the build, for what `cuno run` and `cuno test` do
     // with what was built.
@@ -255,11 +261,23 @@ pub fn build(
     let runner = SystemRunner::new();
     let mut readied = Vec::new();
     for package in &chosen {
+        // Each member's own `[toolchain]` chooses its compiler, as it would
+        // built from inside it: at the root no package is the project.
+        let mut own = settings.clone();
+        own.compiler.project = Some(cuno_toolchain::select::ProjectChoices {
+            config: settings
+                .compiler
+                .project
+                .as_ref()
+                .and_then(|p| p.config.clone()),
+            manifest: package.manifest.compiler.clone(),
+        });
+        own.constraints = package.manifest.constraints.clone();
         let toolchain::Ready {
             selected, prepared, ..
         } = toolchain::ready(
             pipeline_goal.ready_for(),
-            &settings,
+            &own,
             package,
             profile,
             env,
@@ -502,6 +520,11 @@ pub enum CommandError {
     TargetNotSupported,
     /// `-p` outside a workspace.
     PackageOutsideWorkspace,
+    /// A workspace with no members, built from its root.
+    NoMembers {
+        /// The workspace's root.
+        root: PathBuf,
+    },
     /// `-p` naming a package that is not a member.
     NotAMember {
         /// The name given.
@@ -548,6 +571,11 @@ impl fmt::Display for CommandError {
             CommandError::PackageOutsideWorkspace => {
                 f.write_str("-p picks members of a workspace, and this project is in none")
             }
+            CommandError::NoMembers { root } => write!(
+                f,
+                "the workspace at {} has no members to build",
+                root.display()
+            ),
             CommandError::NotAMember { name, root, .. } => write!(
                 f,
                 "`{name}` is not a member of the workspace at {}",
@@ -589,6 +617,7 @@ impl CunoError for CommandError {
             | CommandError::TargetNotSupported
             | CommandError::WorkspaceRoot { .. }
             | CommandError::NotAMember { .. }
+            | CommandError::NoMembers { .. }
             | CommandError::DifferentCompilers { .. } => ExitClass::Setup,
             CommandError::PackageOutsideWorkspace | CommandError::WhichToRun { .. } => {
                 ExitClass::Usage
@@ -606,6 +635,9 @@ impl CunoError for CommandError {
                 Some("run it in the directory of the member to build".to_owned())
             }
             CommandError::PackageOutsideWorkspace => Some("remove -p".to_owned()),
+            CommandError::NoMembers { .. } => {
+                Some("list the packages' directories in `members`".to_owned())
+            }
             CommandError::NotAMember { members, .. } => {
                 Some(format!("its members are {}", members.join(", ")))
             }

@@ -22,6 +22,13 @@ pub enum BuildError {
         /// the error stays small.
         members: Box<[(String, String); 2]>,
     },
+    /// A package two members of a workspace built together use would be
+    /// built differently for each: their profiles or build settings differ
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    BuiltDifferently {
+        /// The package.
+        package: String,
+    },
     /// Two members of a workspace built together would make one output
     /// differently, an executable of one name for instance
     /// (`docs/en/specs/manifest.md`, "What is shared").
@@ -220,6 +227,10 @@ impl fmt::Display for BuildError {
                     "the members `{a}` and `{b}` of the workspace both use `{shared}`, but would build it with `{setting}` {x} and {y}"
                 )
             }
+            BuildError::BuiltDifferently { package } => write!(
+                f,
+                "`{package}` would be built differently for two members of the workspace built together"
+            ),
             BuildError::SameOutput {
                 output,
                 packages: [a, b],
@@ -332,6 +343,7 @@ impl CunoError for BuildError {
             BuildError::NoExecutable { .. }
             | BuildError::MembersDisagree { .. }
             | BuildError::SameOutput { .. }
+            | BuildError::BuiltDifferently { .. }
             | BuildError::HeaderOnlyBody { .. }
             | BuildError::EmptyBody { .. }
             | BuildError::BinPathMissing { .. }
@@ -369,6 +381,10 @@ impl CunoError for BuildError {
     fn help(&self) -> Option<String> {
         match self {
             BuildError::Rule(error) => error.help.clone(),
+            BuildError::BuiltDifferently { .. } => Some(
+                "make the members' [profile] and [build] settings agree, or build them apart with -p"
+                    .to_owned(),
+            ),
             BuildError::SameOutput { .. } => {
                 Some("give one of them another name, or build them apart with -p".to_owned())
             }
