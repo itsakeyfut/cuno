@@ -400,6 +400,112 @@ pub fn resolve(
     shell: &mut Shell,
 ) -> Result<Resolved, ConfigError> {
     let old = lock::read(root.root(), options.cwd)?;
+    let dir = root.root().to_owned();
+    let (root, new, warnings) = resolve_graph(
+        root,
+        &dir,
+        old.as_ref().map(|(lock, _)| lock),
+        options,
+        shell,
+    )?;
+    let nothing = root.manifest.dependencies.is_empty();
+    let changes = write_lock(&dir, nothing, old, &new, options)?;
+    Ok(Resolved {
+        root,
+        warnings,
+        lock: new,
+        changes,
+    })
+}
+
+/// Every member of the workspace at `workspace_root` resolved together, so
+/// that its one `Cuno.lock` there records them all: each member as the root
+/// of a single package is recorded, with no source, and the packages they
+/// use once (`docs/en/specs/manifest.md`, "What is shared"). A package two
+/// members resolve differently is an error. What comes back is the member
+/// named `selected`, with its dependencies, and the whole lock.
+pub fn resolve_workspace(
+    members: Vec<ResolvedPackage>,
+    workspace_root: &Path,
+    selected: &str,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<Resolved, ConfigError> {
+    let old = lock::read(workspace_root, options.cwd)?;
+    let names: BTreeSet<String> = members
+        .iter()
+        .map(|m| m.manifest.package.name.clone())
+        .collect();
+    let mut merged: BTreeMap<String, LockedPackage> = BTreeMap::new();
+    let mut warnings = Vec::new();
+    let mut chosen = None;
+    let mut nothing = true;
+    for member in members {
+        nothing &= member.manifest.dependencies.is_empty();
+        let (resolved, lock, said) = resolve_graph(
+            member,
+            workspace_root,
+            old.as_ref().map(|(lock, _)| lock),
+            options,
+            shell,
+        )?;
+        warnings.extend(said);
+        for package in lock.packages {
+            // A member another member uses by path is recorded once, as a
+            // member.
+            let package = if names.contains(&package.name) {
+                LockedPackage {
+                    source: LockedSource::Root,
+                    ..package
+                }
+            } else {
+                package
+            };
+            match merged.get(&package.name) {
+                Some(other) if *other != package => {
+                    return Err(ConfigError {
+                        message: format!(
+                            "two members of the workspace resolve `{}` differently",
+                            package.name
+                        ),
+                        location: None,
+                        help: Some(
+                            "ask for one version and one source of it in every member".to_owned(),
+                        ),
+                        quoted: Vec::new(),
+                    });
+                }
+                _ => {
+                    merged.insert(package.name.clone(), package);
+                }
+            }
+        }
+        if resolved.manifest.package.name == selected {
+            chosen = Some(resolved);
+        }
+    }
+    let new = Lock {
+        packages: merged.into_values().collect(),
+    };
+    let changes = write_lock(workspace_root, nothing, old, &new, options)?;
+    Ok(Resolved {
+        root: chosen.expect("the selected package is a member of the workspace"),
+        warnings,
+        lock: new,
+        changes,
+    })
+}
+
+/// `root` with its dependencies resolved, the lock of its graph and the
+/// warnings resolving gave, with nothing written. Paths are recorded from
+/// `lock_dir`, where the lock is kept; `old` is the lock read there.
+fn resolve_graph(
+    root: ResolvedPackage,
+    lock_dir: &Path,
+    old: Option<&Lock>,
+    options: &ResolveOptions<'_>,
+    shell: &mut Shell,
+) -> Result<(ResolvedPackage, Lock, Vec<ConfigWarning>), ConfigError> {
     // A library from the index whose requirements the first version chosen
     // did not all meet is pinned to one that does, and the walk runs again
     // (`dependencies.md`, "The index and recipes"). Each pass pins one more
@@ -418,12 +524,7 @@ pub fn resolve(
     let mut seen = Seen::default();
     let mut deciding = true;
     for _ in 0..PASSES {
-        let mut resolver = resolver(
-            &root,
-            options,
-            old.as_ref().map(|(lock, _)| lock),
-            pins.clone(),
-        );
+        let mut resolver = resolver(&root, lock_dir, options, old, pins.clone());
         resolver.deciding = deciding;
         resolver.feature_pins = feature_pins.clone();
         resolver.seen = std::mem::take(&mut seen);
@@ -460,16 +561,14 @@ pub fn resolve(
         }
         let new = resolver.lock(&root);
         let warnings = resolver.warnings;
-        let changes = write_lock(&root, old, &new, options)?;
-        return Ok(Resolved {
-            root: ResolvedPackage {
+        return Ok((
+            ResolvedPackage {
                 dependencies,
                 ..root
             },
+            new,
             warnings,
-            lock: new,
-            changes,
-        });
+        ));
     }
     Err(ConfigError {
         message: format!("the libraries from the recipe index were not settled in {PASSES} passes"),
@@ -484,6 +583,7 @@ const PASSES: usize = 32;
 
 fn resolver<'a>(
     root: &ResolvedPackage,
+    lock_dir: &Path,
     options: &'a ResolveOptions<'a>,
     old: Option<&'a Lock>,
     pins: BTreeMap<String, semver::Version>,
@@ -491,6 +591,7 @@ fn resolver<'a>(
     Resolver {
         root_name: root.manifest.package.name.clone(),
         root_dir: root.root().to_owned(),
+        lock_dir: lock_dir.to_owned(),
         root_manifest: root.manifest.clone(),
         options,
         cache: Cache::new(
@@ -627,16 +728,18 @@ fn reached(lock: Option<&Lock>, name: &str) -> BTreeSet<String> {
 /// records were forgotten (`cuno update`), `Updating` with the previous
 /// and new record, otherwise `Locking`; `Removing` for one gone.
 fn write_lock(
-    root: &ResolvedPackage,
+    dir: &Path,
+    nothing_used: bool,
     old: Option<(Lock, String)>,
     new: &Lock,
     options: &ResolveOptions<'_>,
 ) -> Result<Vec<(&'static str, String)>, ConfigError> {
     // Compared as packages, not as text: a lock git checked out with other
-    // line endings is the same lock.
+    // line endings is the same lock. With no lock yet, a root that uses
+    // nothing needs none.
     let unchanged = match &old {
         Some((lock, _)) => lock == new,
-        None => root.manifest.dependencies.is_empty(),
+        None => nothing_used,
     };
     if unchanged {
         return Ok(Vec::new());
@@ -645,7 +748,7 @@ fn write_lock(
     match options.lock {
         LockMode::ReadOnly => return Ok(Vec::new()),
         LockMode::Locked => return Err(needs_update(&changes(&old, new))),
-        LockMode::Write => write_lockfile(root.root(), new, options.cwd)?,
+        LockMode::Write => write_lockfile(dir, new, options.cwd)?,
         LockMode::Deferred => {}
     }
     let mut lines = Vec::new();
@@ -763,6 +866,9 @@ struct Done {
 struct Resolver<'a> {
     root_name: String,
     root_dir: PathBuf,
+    /// Where the lock is kept, which a path is recorded from: the root's
+    /// directory, or its workspace's.
+    lock_dir: PathBuf,
     root_manifest: Manifest,
     options: &'a ResolveOptions<'a>,
     cache: Cache<'a>,
@@ -1096,7 +1202,7 @@ impl Resolver<'_> {
                 // A path inside a fetched source stays inside it
                 // (`dependencies.md`, "Writing `[dependencies]`").
                 let Some(fetched) = &origin.fetched else {
-                    let relative = relative_path(path, &self.root_dir, self.options.case);
+                    let relative = relative_path(path, &self.lock_dir, self.options.case);
                     let origin = Origin {
                         source: LockedSource::Path(relative),
                         fetched: None,
@@ -2228,6 +2334,87 @@ mod tests {
             .map(|p| p.manifest.package.name.as_str())
             .collect();
         assert_eq!(order, ["base", "geo"]);
+    }
+
+    /// A workspace's members resolve together into one `Cuno.lock` at its
+    /// root: each member recorded as a root is, a member another uses by
+    /// path once, and a package outside the members by its path from the
+    /// workspace's root; the member asked for comes back with its
+    /// dependencies (`docs/en/specs/manifest.md`, "What is shared").
+    ///
+    /// Mutation: write the lock in the member, record a path from the
+    /// member, or record a member used by path as a path dependency; this
+    /// test fails.
+    #[test]
+    fn a_workspace_s_members_share_one_lock() {
+        let dir = packages(&[
+            (
+                "ws/game",
+                &app("[dependencies]\nengine = { path = \"../engine\" }\n"),
+            ),
+            (
+                "ws/engine",
+                &lib(
+                    "engine",
+                    "\n[dependencies]\nbase = { path = \"../libs/base\" }\n",
+                ),
+            ),
+            ("ws/libs/base", &lib("base", "")),
+        ]);
+        let ws = dir.path().join("ws");
+        let member = |name: &str| {
+            let root = ws.join(name);
+            let manifest = load_manifest(&Project { root: root.clone() }, dir.path())
+                .unwrap()
+                .value;
+            ResolvedPackage::new(root, manifest)
+        };
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let home = dir.path().join("home");
+        let options = ResolveOptions {
+            case: NameCase::Insensitive,
+            fetch_host: cuno_core::HostOs::Windows,
+            os: Os::Windows,
+            cwd: dir.path(),
+            home: &home,
+            env: &env,
+            runner: &runner,
+            downloader: Err("no download in these tests".to_owned()),
+            network: Network::Online,
+            lock: LockMode::Write,
+            forget: Forget::Nothing,
+            prefetched: &[],
+            index: None,
+            recipes_dir: &dir.path().join("recipes"),
+            vendor: None,
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        let resolved = resolve_workspace(
+            vec![member("engine"), member("game")],
+            &ws,
+            "app",
+            &options,
+            &mut shell,
+        )
+        .unwrap();
+        assert_eq!(resolved.root.manifest.package.name, "app");
+        let sources: Vec<(&str, &LockedSource)> = resolved
+            .lock
+            .packages
+            .iter()
+            .map(|p| (p.name.as_str(), &p.source))
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                ("app", &LockedSource::Root),
+                ("base", &LockedSource::Path("libs/base".to_owned())),
+                ("engine", &LockedSource::Root),
+            ]
+        );
+        assert!(ws.join(LOCKFILE).is_file());
+        assert!(!ws.join("game").join(LOCKFILE).exists());
     }
 
     /// A source on this machine or a share is told from one on a server: a
