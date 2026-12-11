@@ -565,6 +565,8 @@ If two or more of `cuno run`'s targets have executables, it is an error (exit co
   - Members are listed as entries with no source, as the root is for a single package. The workspace itself is not recorded.
 - Compiles, links and the other steps run in the workspace root (paths are given relative to it). A member's custom rules run in that member's root, and `cuno run` and its tests run in that member's root.
   - Reason: whichever member is built, a dependency they share is built with the same commands, so switching members compiles nothing again.
+- A dependency two members built together share is built once. A dependency is built with the binary-compatibility settings (`runtime`, `exceptions`, `rtti`) of the package that uses it ([dependencies.md](dependencies.md#building-together-with-dependencies)), so if those two members differ in these values, it is an error (exit code 3) before anything is built. It names the members, the setting and the values, and suggests making them agree in `[workspace.build]`.
+  - Reason: with one output directory, a dependency built with different settings would leave one of the members linked against a build that does not match it.
 - `compile_commands.json` is a single file at the workspace root. Whichever member is built, it lists the sources of every member.
 - `.cuno/config.toml` is read from the workspace root. A `.cuno/config.toml` inside a member is not read.
 - A member's custom rules ([build.md](build.md#custom-rules)) run without `allow-build`, since members are the user's own packages.
