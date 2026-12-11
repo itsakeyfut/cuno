@@ -950,6 +950,25 @@ fn check_and_lint_run_an_allowed_dependency_s_rules() {
     assert!(p.path().join("target/debug/gen/lib/answer.h").is_file());
 }
 
+/// `cuno lint` shows the rules it runs as a build does: each package's
+/// line, a dependency's with its source as `cuno tree` shows it, before
+/// its first step (`docs/en/specs/commands.md`, "`cuno lint`"). The rules
+/// run before clang-tidy is looked for, so this holds without it.
+///
+/// Mutation: run lint's rules without the dependencies' sources, or
+/// without the package lines; this test fails.
+#[test]
+fn lint_shows_the_packages_whose_rules_it_runs() {
+    let Some(name) = compiler() else { return };
+    let p = dependent(", allow-build = true");
+    let run = p.cuno(&["lint", "--compiler", name]);
+    assert!(
+        run.stderr.contains("   Compiling lib v0.1.0 (path lib)\n"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// A dependency with rules and no `allow-build = true` in the project's
 /// own `[dependencies]` stops a build, a check and lint before anything
 /// runs, with exit code 3, naming it and how to allow it.

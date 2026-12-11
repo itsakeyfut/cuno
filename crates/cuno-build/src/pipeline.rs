@@ -55,9 +55,11 @@ pub fn write_compile_commands(
 
 /// Runs the dev rules that are not up to date, the package's and those of
 /// the dependencies allowed to run theirs, and builds the recipes, as a
-/// build would, printing what they print to `shell`: `cuno lint` analyses
-/// sources that may include what they make (`build.md`, "Custom rules",
-/// "Commands that run rules"; `dependencies.md`, "Building").
+/// build would, and shows them to `shell` as a build does, under each
+/// package's `Compiling` line, a dependency's naming its source from
+/// `sources` (`commands.md`, "`cuno lint`"): `cuno lint` analyses sources
+/// that may include what they make (`build.md`, "Custom rules", "Commands
+/// that run rules"; `dependencies.md`, "Building").
 /// It refuses a dependency's rules that are not allowed and removes what
 /// no rule makes any more, as a build does; a rule that fails is
 /// [`BuildError::Failed`], naming its package, its output already printed.
@@ -272,14 +274,24 @@ pub struct Request<'a> {
 
 /// What [`run_graph`] runs a graph for.
 struct GraphRun<'a, 't> {
-    /// The project, whose dependencies' recipe homes are held.
+    /// The project: its line, the package named when no step is to blame,
+    /// and the dependencies whose lines and recipe homes there are.
     package: &'a ResolvedPackage,
+    /// The output directory, marked cuno's.
     target_dir: &'a cuno_manifest::OutputDir,
+    /// The compiler, named on the project's line, and what the build
+    /// records judge steps by.
     tool: &'a Toolchain<'t>,
+    /// The profile whose recipe homes are held.
     profile: Profile,
+    /// The host, whose way of comparing names the records and a header's
+    /// shown path use.
     host: HostOs,
+    /// The target, whose recipe homes are held.
     target: Target,
+    /// How many steps run at once.
     jobs: usize,
+    /// What runs the steps.
     spawner: &'a dyn Spawner,
     /// Each dependency's source as `cuno tree` shows it, by name.
     sources: &'a std::collections::BTreeMap<String, String>,
@@ -322,18 +334,7 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         return Ok(());
     };
     let first = failed.0.first().map(|&i| &graph.steps[i]);
-    let link = first.is_some_and(|step| match step.kind {
-        // A match, so a new kind has to say whether its failure is a
-        // link's (`architecture.md`, "Crate layout"). Making a library is
-        // the library's link: its failure reads "could not link".
-        StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => true,
-        // CMake's failure reads "could not compile", as a recipe's build
-        // is its compile (`dependencies.md`, "Building").
-        StepKind::Compile { .. }
-        | StepKind::Check { .. }
-        | StepKind::Rule { .. }
-        | StepKind::Recipe { .. } => false,
-    });
+    let link = first.is_some_and(|step| fails_as_link(&step.kind));
     Err(BuildError::Failed {
         package: first.map_or_else(
             || run.package.manifest.package.name.clone(),
@@ -341,6 +342,24 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         ),
         link,
     })
+}
+
+/// Whether a failed step of `kind` reads "could not link" rather than
+/// "could not compile" (`docs/en/specs/commands.md`, "`cuno build` /
+/// `cuno check`").
+fn fails_as_link(kind: &StepKind) -> bool {
+    match kind {
+        // A match, so a new kind has to say whether its failure is a
+        // link's (`architecture.md`, "Crate layout"). Making a library is
+        // the library's link.
+        StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => true,
+        // CMake's failure reads "could not compile", as a recipe's build
+        // is its compile (`dependencies.md`, "Building").
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Rule { .. }
+        | StepKind::Recipe { .. } => false,
+    }
 }
 
 /// What a running graph shows of its steps: each package's line, printed
@@ -402,6 +421,8 @@ impl PackageLines {
             Event::Started(step) => {
                 let owner = &step.package;
                 if self.announced.insert(owner.clone()) {
+                    // Every planner names a package of the graph, so the
+                    // bare name is only a fallback that shows something.
                     let line = self.lines.get(owner).unwrap_or(owner);
                     shell.status(self.verb, line);
                     let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
@@ -1386,6 +1407,77 @@ pub(crate) mod tests {
              app's warning\n\
              other's warning\n"
         );
+    }
+
+    /// Making a program or a library fails as a link; compiling, checking,
+    /// a rule and a recipe's build fail as a compile. Every kind is asked.
+    ///
+    /// Mutation: answer a compile for a shared library's link, or a link
+    /// for a recipe; this test fails.
+    #[test]
+    fn which_failures_read_as_a_link() {
+        let path = PathBuf::new;
+        let kinds = [
+            (StepKind::Compile { source: path() }, false),
+            (StepKind::Check { source: path() }, false),
+            (StepKind::Link { bin: "a".into() }, true),
+            (StepKind::Archive { lib: "a".into() }, true),
+            (
+                StepKind::LinkShared {
+                    lib: "a".into(),
+                    import: None,
+                },
+                true,
+            ),
+            (
+                StepKind::Rule {
+                    input: path(),
+                    also: Vec::new(),
+                    dir: path(),
+                },
+                false,
+            ),
+            (
+                StepKind::Recipe {
+                    also: Vec::new(),
+                    clean: Vec::new(),
+                    stand_ins: Vec::new(),
+                    progress: None,
+                },
+                false,
+            ),
+        ];
+        for (kind, link) in kinds {
+            assert_eq!(fails_as_link(&kind), link, "{kind:?}");
+        }
+    }
+
+    /// Output replayed from a step whose compiler cuno asked for color keeps
+    /// its color when cuno colors; any other step's is a project's text,
+    /// shown escaped (`commands.md`, "Format").
+    ///
+    /// Mutation: replay every step's output as asked for color, or none;
+    /// this test fails.
+    #[test]
+    fn replayed_color_passes_only_from_a_step_asked_for_it() {
+        let screen = Screen::default();
+        let mut shell = Shell::new(
+            Box::new(screen.clone()),
+            Some(cuno_core::ColorChoice::Always),
+            &Env::from_pairs([], NameCase::Sensitive),
+            false,
+        );
+        let (mut lines, ..) = package_lines();
+        let red = b"\x1b[31mred\x1b[0m\n";
+        let mut asked = step_of("app");
+        asked.color = vec!["-fcolor-diagnostics".into()];
+        // Its line out first, so what is replayed is shown at once.
+        lines.show(Event::Started(&step_of("app")), &mut shell);
+        lines.show(Event::Replayed(&asked, red), &mut shell);
+        assert!(screen_text(&screen).contains("\x1b[31mred"));
+        let before = screen_text(&screen).len();
+        lines.show(Event::Replayed(&step_of("app"), red), &mut shell);
+        assert!(!screen_text(&screen)[before..].contains('\x1b'));
     }
 
     /// `cuno lint` runs the rules as a build does, and shows them as it
