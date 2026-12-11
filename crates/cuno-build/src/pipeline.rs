@@ -21,10 +21,7 @@ use crate::graph::{
 };
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
-use crate::rules::{
-    DevRules, RanRules, dependency_rules, dev_rules, include_dependency_generated,
-    include_generated,
-};
+use crate::rules::{DevRules, RanRules, dependency_rules, dev_rules, include_generated_dirs};
 use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
 use crate::toolchain::ReadyFor;
@@ -145,10 +142,12 @@ fn compile_commands(
     let for_editors = |lang, _: Purpose| {
         let mut settings =
             editor_settings(Some(package), tool.selected.kind, lang, target, bundled);
-        include_dependency_generated(&mut settings.include_dirs, package, &rules.dependencies);
-        if !rules.steps.is_empty() {
-            include_generated(&mut settings.include_dirs, &rules.gen_dir);
-        }
+        include_generated_dirs(
+            &mut settings.include_dirs,
+            package,
+            &rules.dependencies,
+            Some((&rules.gen_dir, &rules.steps)),
+        );
         // The build is given the SDK in its environment; an editor or a
         // tool reading this file has none, so the command names it
         // (`docs/en/specs/toolchain.md`, "macOS (M8)").
@@ -579,6 +578,17 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // runs, and run by every command, a check's too, which builds no
     // dependency: what they make may be included here.
     let dependency_rules = dependency_rules(package, target_dir, profile, host, target, tool.env)?;
+    // Planned before any compile's settings, whose include path has their
+    // directory when they planned steps.
+    let rule_steps = crate::rules::plan(
+        &manifest.package.name,
+        &rules,
+        root,
+        &gen_dir,
+        target_dir.as_path(),
+        tool.env,
+        host,
+    )?;
     let compile = |lang: Lang, purpose: Purpose| {
         let mut settings = compile_settings(
             Some(package),
@@ -590,10 +600,12 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             purpose.test,
             purpose.mode,
         );
-        include_dependency_generated(&mut settings.include_dirs, package, &dependency_rules);
-        if !rules.is_empty() {
-            include_generated(&mut settings.include_dirs, &gen_dir);
-        }
+        include_generated_dirs(
+            &mut settings.include_dirs,
+            package,
+            &dependency_rules,
+            Some((&gen_dir, &rule_steps)),
+        );
         settings
     };
 
@@ -716,15 +728,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         )?;
     }
     // Before any of the package's compiles, which wait for them all.
-    let rule_steps = crate::rules::plan(
-        package,
-        &rules,
-        root,
-        &gen_dir,
-        target_dir.as_path(),
-        tool.env,
-        host,
-    )?;
     // What no rule makes any more goes before anything runs, so an include
     // cannot find it (`build.md`, "Custom rules").
     crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
@@ -737,7 +740,8 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         .extend(crate::rules::generated_sources(&rule_steps));
     sources::check_body(root, &request.package.manifest, &with_generated.body)?;
     let rules_start = graph.steps.len();
-    graph.steps.extend(rule_steps);
+    // Cloned: the compiles' settings still read whether there are any.
+    graph.steps.extend(rule_steps.iter().cloned());
     let mut rule_indices: Vec<usize> = (rules_start..graph.steps.len()).collect();
     rule_indices.extend(ran.waits_for(request.package));
     rule_indices.extend(recipe_installs(request.package, &built));
@@ -941,10 +945,13 @@ fn plan_dependency(
             false,
             purpose.mode,
         );
-        include_dependency_generated(&mut settings.include_dirs, dependency, ran.rules);
-        if let Some((rules, _)) = &own {
-            include_generated(&mut settings.include_dirs, &rules.gen_dir);
-        }
+        include_generated_dirs(
+            &mut settings.include_dirs,
+            dependency,
+            ran.rules,
+            own.as_ref()
+                .map(|(rules, _)| (rules.gen_dir.as_path(), &rules.steps[..])),
+        );
         settings
     };
     let mut link = compile(
