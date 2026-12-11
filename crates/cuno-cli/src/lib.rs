@@ -742,7 +742,7 @@ pub(crate) fn with_dependencies(
             target,
             cwd,
             |options| {
-                let resolved = cuno_deps::resolve(package, options, shell)?;
+                let resolved = deps::resolve_package(package, &settings, cwd, options, shell)?;
                 if tools == Tools::Fetch {
                     cuno_deps::fetch_tools(&resolved.root, options, shell)?;
                 }

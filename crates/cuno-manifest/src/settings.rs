@@ -16,8 +16,9 @@ use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
 use crate::{
     BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Layer, Loaded, Location,
-    Manifest, OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, find_project,
-    load_config, load_manifest, resolve_path, shown_path,
+    Manifest, OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, Workspace,
+    find_project, find_workspace, load_config, load_manifest, read_workspace, resolve_path,
+    shown_path,
 };
 
 /// What the binary gathers from the process for [`resolve`].
@@ -231,8 +232,12 @@ impl AsRef<Path> for OutputDir {
 /// Every setting, resolved once for the commands to share.
 #[derive(Clone, Debug)]
 pub struct Settings {
-    /// The project and its `Cuno.toml`; `None` outside a project.
+    /// The project and its `Cuno.toml`; `None` outside a project, and at a
+    /// workspace's root, which holds no package.
     pub project: Option<ResolvedPackage>,
+    /// The workspace the project belongs to, or whose root the command ran
+    /// in (`manifest.md`, "Workspaces (`[workspace]`)").
+    pub workspace: Option<Workspace>,
     /// The cuno home.
     pub home: PathBuf,
     /// The compiler named by each layer, for the selector to rank.
@@ -350,29 +355,69 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let home = home_dir(env, host)?;
     let mut warnings: Vec<ConfigWarning> = Vec::new();
 
+    // The nearest `Cuno.toml` is a package's, or a workspace root's; a
+    // package's may belong to a workspace above it, whose root then holds
+    // the project's `.cuno/config.toml` and output directory
+    // (`manifest.md`, "Workspaces (`[workspace]`)").
+    let mut workspace = None;
     let project = match find_project(cwd, case)? {
-        Some(project) => {
-            let manifest = load_manifest(&project, cwd)?;
-            warnings.extend(manifest.warnings);
-            let config = project.config();
-            let config = load_config(
-                &config,
-                &shown_path(&config, cwd),
-                &project.root,
-                Layer::Project,
-            )?;
+        Some(found) => match read_workspace(&found.root, cwd, case)? {
+            Some(root) => {
+                warnings.extend(root.warnings);
+                workspace = Some(root.value);
+                None
+            }
+            None => {
+                let manifest = load_manifest(&found, cwd)?;
+                warnings.extend(manifest.warnings);
+                if let Some(around) = find_workspace(&found.root, cwd, case)? {
+                    warnings.extend(around.warnings);
+                    workspace = Some(around.value);
+                }
+                Some((found, manifest.value))
+            }
+        },
+        None => None,
+    };
+    // Where the project's own files are: the workspace's root in one.
+    let project_root: Option<PathBuf> = workspace
+        .as_ref()
+        .map(|w| w.root.clone())
+        .or_else(|| project.as_ref().map(|(p, _)| p.root.clone()));
+    let local = match &project_root {
+        Some(root) => {
+            let file = root.join(".cuno").join("config.toml");
+            let config = load_config(&file, &shown_path(&file, cwd), root, Layer::Project)?;
             warnings.extend(config.warnings);
-            Some((project, manifest.value, config.value))
+            Some((file, config.value))
         }
         None => None,
     };
+    // One output directory for a workspace: a member names none of its own
+    // (`manifest.md`, "What is shared").
+    if let (Some(_), Some((found, manifest))) = (&workspace, &project)
+        && let Some(dir) = &manifest.target_dir
+    {
+        return Err(ConfigError {
+            message: format!(
+                "`build.target-dir` in {} is not used in a workspace, which has one output directory",
+                shown_path(&found.manifest(), cwd).display()
+            ),
+            location: Some(dir.location.clone()),
+            help: Some(
+                "remove it, and set `target-dir` in the workspace root's .cuno/config.toml"
+                    .to_owned(),
+            ),
+            quoted: Vec::new(),
+        });
+    }
     let user_file = home.join("config.toml");
     // A project whose `.cuno` is the cuno home (one at the user's home
     // directory) has one file for both layers: it is read once, as the
     // project's.
-    let same_file = project
+    let same_file = local
         .as_ref()
-        .is_some_and(|(p, _, _)| paths::same(&p.config(), &user_file, case));
+        .is_some_and(|(file, _)| paths::same(file, &user_file, case));
     let user = if same_file {
         Config::default()
     } else {
@@ -381,15 +426,17 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         user.value
     };
 
-    let manifest = project.as_ref().map(|(_, m, _)| m);
-    let local = project.as_ref().map(|(_, _, c)| c);
+    let manifest = project.as_ref().map(|(_, m)| m);
+    let local_file = local.as_ref().map(|(file, _)| file.clone());
+    let local = local.as_ref().map(|(_, c)| c);
     let from_env = |name| env.set_value(name).map(|value| value.to_owned());
 
     // Every layer that sets an output directory, highest first: command
     // line, environment, project config, Cuno.toml, user config. Each is
     // checked, winning or not, and the first wins (build.md, "Output
     // directory"): the order they are pushed in is the precedence.
-    let guarded = project.as_ref().map_or(cwd, |(p, _, _)| &p.root);
+    let guarded = project_root.as_deref().unwrap_or(cwd);
+    let in_project = project_root.is_some();
     let mut layers: Vec<(PathBuf, String)> = Vec::new();
     let from_command = [
         ("--target-dir", cli.target_dir.clone()),
@@ -414,18 +461,18 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         let resolved = resolve_path(&dir, cwd)
             .map_err(|_| invalid("which depends on the current drive".to_owned()))?;
         let resolved = plain_output_dir(&resolved, name, None)?;
-        check_output_dir(&resolved, name, None, guarded, project.is_some(), case)?;
+        check_output_dir(&resolved, name, None, guarded, in_project, case)?;
         layers.push((resolved, name.to_owned()));
     }
-    let project_files = project.as_ref().map(|(p, m, c)| {
-        [
-            (c.target_dir.clone(), p.config()),
-            (m.target_dir.clone(), p.manifest()),
-        ]
-    });
-    let files = project_files
+    let config_file = local
+        .zip(local_file)
+        .map(|(c, file)| (c.target_dir.clone(), file));
+    let manifest_file = project
+        .as_ref()
+        .map(|(p, m)| (m.target_dir.clone(), p.manifest()));
+    let files = config_file
         .into_iter()
-        .flatten()
+        .chain(manifest_file)
         .map(|(dir, file)| (dir, file, true))
         .chain([(user.target_dir.clone(), user_file.clone(), false)]);
     for (dir, file, carried_by_project) in files {
@@ -445,7 +492,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             &source,
             Some(&dir.location),
             guarded,
-            project.is_some(),
+            in_project,
             case,
         )?;
         // A file a cloned project carries must not make `cuno clean`
@@ -483,10 +530,10 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
 
     // Inside the project: a dependency's copy the project does not hold
     // would not travel with it (`manifest.md`, "`[vendor]`").
-    let vendor = match (local.and_then(|c| c.vendor.clone()), project.as_ref()) {
-        (Some(dir), Some((project, _, _))) => {
+    let vendor = match (local.and_then(|c| c.vendor.clone()), project_root.as_ref()) {
+        (Some(dir), Some(project_root)) => {
             let resolved = paths::lexical(&dir.path);
-            if !paths::within(&resolved, &project.root, case) {
+            if !paths::within(&resolved, project_root, case) {
                 return Err(ConfigError {
                     message: format!(
                         "`vendor.dir` in .cuno/config.toml points outside the project: {}",
@@ -505,9 +552,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     let compiler = Choices {
         cli: cli.compiler.clone(),
         env: from_env("CUNO_COMPILER").map(|v| v.to_string_lossy().into_owned()),
-        project: project.as_ref().map(|(_, m, c)| ProjectChoices {
+        project: local.map(|c| ProjectChoices {
             config: c.compiler.clone(),
-            manifest: m.compiler.clone(),
+            manifest: manifest.and_then(|m| m.compiler.clone()),
         }),
         user: user.compiler.clone(),
     };
@@ -538,7 +585,8 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         dependency_sources: BTreeMap::new(),
         index: user.index.clone(),
         vendor,
-        project: project.map(|(project, manifest, _)| ResolvedPackage {
+        workspace,
+        project: project.map(|(project, manifest)| ResolvedPackage {
             project,
             manifest,
             dependencies: Vec::new(),
@@ -1002,6 +1050,61 @@ mod tests {
             })
             .unwrap()
         }
+    }
+
+    /// In a workspace, a member and the root both read the root's
+    /// `.cuno/config.toml` and put their output in the root's `target/`; a
+    /// member's own `.cuno/config.toml` is not read, and a member naming an
+    /// output directory of its own is refused (`manifest.md`, "What is
+    /// shared").
+    ///
+    /// Mutation: read the member's own `.cuno/config.toml`, put the output
+    /// in the member, or accept its `target-dir`; this test fails.
+    #[test]
+    fn a_workspace_shares_its_root_s_config_and_output() {
+        let f = Fixture::new();
+        f.write("project/Cuno.toml", "[workspace]\nmembers = [\"game\"]\n");
+        f.write("project/game/Cuno.toml", MANIFEST);
+        f.write(
+            "project/.cuno/config.toml",
+            "[build]\njobs = 3\n[vendor]\ndir = \"vendor\"\n",
+        );
+        f.write("project/game/.cuno/config.toml", "[build]\njobs = 5\n");
+        let env = f.env(&[]);
+        let cli = CliSettings::default();
+        let member = f.resolve(&f.root.join("game"), &env, &cli).value;
+        assert_eq!(member.workspace.as_ref().unwrap().root, f.root);
+        assert_eq!(member.project.as_ref().unwrap().root(), f.root.join("game"));
+        assert_eq!(member.target_dir.as_path(), f.root.join("target"));
+        assert_eq!(member.jobs.get(), 3);
+        // The root's vendored copies, inside the workspace if not inside
+        // the member.
+        assert_eq!(
+            member.vendor.as_deref(),
+            Some(f.root.join("vendor").as_path())
+        );
+        let root = f.resolve(&f.root, &env, &cli).value;
+        assert!(root.project.is_none());
+        assert_eq!(root.workspace.as_ref().unwrap().members[0].name, "app");
+        assert_eq!(root.target_dir.as_path(), f.root.join("target"));
+
+        f.write(
+            "project/game/Cuno.toml",
+            &format!("{MANIFEST}[build]\ntarget-dir = \"out\"\n"),
+        );
+        let err = resolve(Inputs {
+            cwd: &f.root.join("game"),
+            env: &env,
+            host: HostOs::current(),
+            cli: &cli,
+            cores: CORES,
+        })
+        .unwrap_err();
+        assert!(
+            err.message.contains("is not used in a workspace"),
+            "{}",
+            err.message
+        );
     }
 
     /// Mutation: swap any two levels of the output directory's precedence,

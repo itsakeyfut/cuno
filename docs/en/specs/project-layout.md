@@ -41,7 +41,7 @@ sources = ["Private"]
 ## Counting artifacts
 
 - 1 package = **at most 1 library + multiple executables**.
-- If multiple libraries are needed, split them into multiple packages in a **workspace**.
+- If multiple libraries are needed, split them into multiple packages in a **workspace** (how to write one: [manifest.md](manifest.md#workspaces-workspace)).
   - Example (game): three packages, `engine` (library), `game`, and `editor`, in one workspace.
 - Creation: `cuno new` creates an executable (default); `cuno new --lib` creates a library.
 - Only a package that writes `[lib]` builds a library ([below](#libraries)). Without it, the package builds executables only, as before, and integration tests in `tests/` work by linking the package body ("Source collection and linking" below).
@@ -293,5 +293,4 @@ A package without `[lib]` is as before: no executable is an error.
 ## Open questions
 
 - The full set of `Cuno.toml` keys for specifying the layout
-- How to describe workspaces
 - Handling of DLLs for hot reloading (to be handled Later as shared libraries + reload support on the executable side)

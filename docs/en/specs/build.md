@@ -515,7 +515,7 @@ On Linux, the sources of a `shared` package are compiled with `-fPIC -fvisibilit
 
 **compile_commands.json is always generated** (for clang-tidy and editor completion).
 
-It is placed **at the project root** (`<project>/compile_commands.json`). `cuno new` adds it to `.gitignore`.
+It is placed **at the project root** (`<project>/compile_commands.json`). `cuno new` adds it to `.gitignore`. In a workspace, a single one is placed at the root and lists the sources of every member ([manifest.md](manifest.md#what-is-shared)).
 
 - Reason: clangd only searches automatically in "the parent directories of the source" and their `build/` subdirectories, not inside `target/`. Placing it at the root lets clangd work with no configuration (the same experience as Rust's rust-analyzer). It is a generated artifact, not a configuration file users write, so it does not conflict with the "don't add configuration files" policy.
 - Other approaches considered: placing it inside `target/` and having cuno generate `.clangd` (adds a configuration file); having users configure the location in their editor (shifts the effort to users).
