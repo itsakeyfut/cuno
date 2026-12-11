@@ -294,8 +294,8 @@ pub fn build(
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     // A workspace's steps run in its root; its members' rules need no
     // `allow-build` (`docs/en/specs/manifest.md`, "What is shared").
-    let members: Vec<String> = (settings.members.iter())
-        .map(|m| m.manifest.package.name.clone())
+    let members: Vec<PathBuf> = (settings.members.iter())
+        .map(|m| m.root().to_owned())
         .collect();
     let runs_in = |package: &ResolvedPackage| -> PathBuf {
         settings

@@ -443,9 +443,10 @@ pub fn resolve_workspace(
     shell: &mut Shell,
 ) -> Result<ResolvedWorkspace, ConfigError> {
     let old = lock::read(workspace_root, options.cwd)?;
-    let names: BTreeSet<String> = members
+    // Each member's directory, by its name.
+    let roots: BTreeMap<String, PathBuf> = members
         .iter()
-        .map(|m| m.manifest.package.name.clone())
+        .map(|m| (m.manifest.package.name.clone(), m.root().to_owned()))
         .collect();
     // Each package, with the member whose graph recorded it first.
     let mut merged: BTreeMap<String, (String, LockedPackage)> = BTreeMap::new();
@@ -465,14 +466,40 @@ pub fn resolve_workspace(
         warnings.extend(said);
         for package in lock.packages {
             // A member another member uses by path is recorded once, as a
-            // member.
-            let package = if names.contains(&package.name) {
-                LockedPackage {
-                    source: LockedSource::Root,
-                    ..package
+            // member. Another package of a member's name, fetched or at
+            // another path, is not the member, and is refused: it would
+            // otherwise pass for the user's own package.
+            let package = match roots.get(&package.name) {
+                Some(root) => {
+                    let is_member = match &package.source {
+                        LockedSource::Root => true,
+                        LockedSource::Path(path) => {
+                            cuno_core::paths::same(&workspace_root.join(path), root, options.case)
+                        }
+                        _ => false,
+                    };
+                    if !is_member {
+                        return Err(ConfigError {
+                            message: format!(
+                                "`{by}` uses a package named `{}` from {}, but the workspace's member of that name is at {}",
+                                package.name,
+                                shown_source(&package.source),
+                                root.display()
+                            ),
+                            location: None,
+                            help: Some(
+                                "use the member by its path, or rename one of the packages"
+                                    .to_owned(),
+                            ),
+                            quoted: Vec::new(),
+                        });
+                    }
+                    LockedPackage {
+                        source: LockedSource::Root,
+                        ..package
+                    }
                 }
-            } else {
-                package
+                None => package,
             };
             match merged.get(&package.name) {
                 Some((first, other)) if *other != package => {
@@ -2424,6 +2451,35 @@ mod tests {
             error.message
         );
         assert!(!dir.path().join("ws").join(LOCKFILE).exists());
+    }
+
+    /// A package that only shares a member's name, from another place, is
+    /// not the member: it is refused rather than recorded as one, since a
+    /// member's rules run without `allow-build` (`docs/en/specs/manifest.md`,
+    /// "What is shared").
+    ///
+    /// Mutation: record any package of a member's name as the member; this
+    /// test fails.
+    #[test]
+    fn a_package_named_like_a_member_is_not_the_member() {
+        let dir = packages(&[
+            (
+                "ws/game",
+                &app("[dependencies]\nengine = { path = \"../../other\" }\n"),
+            ),
+            ("ws/engine", &lib("engine", "")),
+            ("other", &lib("engine", "")),
+        ]);
+        let error = resolve_members(dir.path(), &["engine", "game"])
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("uses a package named `engine` from path ../other"),
+            "{}",
+            error.message
+        );
     }
 
     /// A workspace's members resolve together into one `Cuno.lock` at its

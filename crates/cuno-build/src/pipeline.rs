@@ -286,9 +286,9 @@ pub struct Request<'a> {
     /// Where the steps run: the workspace's root in one, the package's
     /// otherwise (`docs/en/specs/manifest.md`, "What is shared").
     pub runs_in: &'a Path,
-    /// The workspace's members, by name, whose rules run without
-    /// `allow-build`; empty outside a workspace.
-    pub members: &'a [String],
+    /// The workspace's members, by their directories, whose rules run
+    /// without `allow-build`; empty outside a workspace.
+    pub members: &'a [PathBuf],
 }
 
 /// What [`run_graph`] runs a graph for.

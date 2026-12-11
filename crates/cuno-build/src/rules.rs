@@ -380,7 +380,7 @@ pub(crate) fn dev_rules<'p>(
     host: HostOs,
     target: Target,
     env: &Env,
-    members: &[String],
+    members: &[PathBuf],
 ) -> Result<DevRules<'p>, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
     let dependencies = dependency_rules(
@@ -440,7 +440,7 @@ pub(crate) fn dependency_rules<'p>(
     host: HostOs,
     target: Target,
     env: &Env,
-    members: &[String],
+    members: &[PathBuf],
 ) -> Result<Vec<DependencyRules<'p>>, BuildError> {
     let layout = Layout::new(target_dir, profile, package.root(), host, target);
     let mut planned = Vec::new();
@@ -452,8 +452,15 @@ pub(crate) fn dependency_rules<'p>(
         let name = &dependency.manifest.package.name;
         let (message, help) = match package.manifest.dependencies.get(name) {
             // A member of the workspace is the user's own package, whose
-            // rules run as the project's do (`manifest.md`, "What is shared").
-            _ if members.contains(name) => (None, String::new()),
+            // rules run as the project's do (`manifest.md`, "What is
+            // shared"): the member itself, by where it is, never another
+            // package of its name fetched from elsewhere.
+            _ if members
+                .iter()
+                .any(|m| cuno_core::paths::same(m, dependency.root(), host.name_case())) =>
+            {
+                (None, String::new())
+            }
             Some(entry) if entry.allow_build => (None, String::new()),
             Some(_) => (
                 Some(format!(
@@ -644,11 +651,12 @@ mod tests {
     }
 
     /// A dependency's rules run only with `allow-build`, unless it is a
-    /// member of the workspace, the user's own package
-    /// (`docs/en/specs/manifest.md`, "What is shared").
+    /// member of the workspace, the user's own package, recognised by where
+    /// it is rather than by its name (`docs/en/specs/manifest.md`, "What is
+    /// shared").
     ///
-    /// Mutation: refuse a member's rules too, or let any dependency's run;
-    /// this test fails.
+    /// Mutation: refuse a member's rules too, let any dependency's run, or
+    /// recognise a member by its name; this test fails.
     #[test]
     fn a_member_s_rules_need_no_allow_build() {
         let dir = tempfile::tempdir().unwrap();
@@ -687,7 +695,7 @@ mod tests {
         let host = HostOs::current();
         let target = Target::native(host).unwrap();
         let env = Env::from_pairs([], NameCase::host());
-        let rules = |members: &[String]| {
+        let rules = |members: &[PathBuf]| {
             dependency_rules(
                 &game,
                 &target_dir,
@@ -700,7 +708,12 @@ mod tests {
             .map(|planned| planned.len())
         };
         assert!(rules(&[]).is_err());
-        assert_eq!(rules(&["engine".to_owned(), "game".to_owned()]).unwrap(), 1);
+        assert_eq!(rules(&[engine_root.clone(), game_root.clone()]).unwrap(), 1);
+        // A package of a member's name from elsewhere is not the member: its
+        // rules still need `allow-build`.
+        // Even in a directory of the same name.
+        let elsewhere = dir.path().join("elsewhere").join("engine");
+        assert!(rules(&[elsewhere, game_root.clone()]).is_err());
     }
 
     /// A package's own generated-files directory goes second, after
