@@ -599,7 +599,7 @@ error: could not find Cuno.toml in <directory> or any parent directory
 
 `-v` では、各手順（コンパイル、リンク）を始める前に、`Running` の行に実行するコマンドを示す。
 
-終わりに `Finished` の行。角括弧の中は、`opt-level` が `0` なら `unoptimized`、それ以外は `optimized` で、`debug-info` が有効なら `+ debuginfo` を続ける。
+終わりに `Finished` の行。角括弧の中は、`opt-level` が `0` なら `unoptimized`、それ以外は `optimized` で、`debug-info` が有効なら `+ debuginfo` を続ける。ワークスペースで一緒にビルドしたメンバーのあいだでこれが違うときは、角括弧を出さない（``Finished `dev` profile in 1.34s``）。
 
 `-q` では、エラーと警告とコンパイラの出力だけを表示する。
 

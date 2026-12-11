@@ -599,7 +599,7 @@ Reason: which dependencies were compiled, and when something fails, whose step i
 
 With `-v`, a `Running` line shows the command before each step (a compile, a link) starts.
 
-A `Finished` line comes at the end. Inside the brackets is `unoptimized` when `opt-level` is `0` and `optimized` otherwise, followed by `+ debuginfo` when `debug-info` is on.
+A `Finished` line comes at the end. Inside the brackets is `unoptimized` when `opt-level` is `0` and `optimized` otherwise, followed by `+ debuginfo` when `debug-info` is on. When the workspace members built together differ in this, the brackets are left out (``Finished `dev` profile in 1.34s``).
 
 With `-q`, only errors, warnings and the compilers' output are shown.
 
