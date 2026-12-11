@@ -499,6 +499,10 @@ clang-tidy's summary lines (`N warnings generated.` and the like) are not printe
 
 - Reason: keeping the findings in their original form lets editors and CI read them as they are. Rebuilding them risks missing findings when a clang-tidy version changes how they are shown.
 
+Before analyzing, the rules and recipe builds that are not up to date run, as in a build ([build.md](build.md#custom-rules)). They are shown as `cuno build` shows them: for each package that runs something, one `Compiling` line before its first step starts, with the output of that package's steps under it (including output an up-to-date step printed before and did not run again to print) ([`cuno build` / `cuno check`](#cuno-build--cuno-check)). When nothing runs, no line is printed. No `Finished` line is printed.
+
+- Reason: a warning a dependency's rule prints can be read as that package's. Showing it as a build does lets one implementation print both.
+
 The sources analyzed are those with a command in compile_commands.json (the package body, entry files and the sources in `tests/`). Sources that are not built yet, such as those in `examples/` and `benches/`, are not analyzed. A header is analyzed through the sources that include it.
 
 Each file is analyzed and counted once (also when two `[[bin]]` name the same file). Files are analyzed and shown in path order (as `cuno fmt` does, without regard to case on Windows).
