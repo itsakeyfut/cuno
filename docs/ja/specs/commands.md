@@ -184,7 +184,7 @@ help: write an absolute path, or a path relative to the current directory
 | `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）と、`--std` の言語のキー（`c-std` か `cxx-std`。`--std` がなければ `cxx-std = "c++20"`）。`--compiler` を指定したときだけ `[toolchain]` の `compiler`。指定しなければコンパイラは書かない（自動選択に任せる） |
 | `src/main.cpp`（C は `src/main.c`） | `src/calc.cpp` の関数を呼び、結果を出力する `main`。出力は規格に合わせる。C++17 / C++20 は `std::cout << ... << '\n'`、C++23 は `std::println`。ただし標準ライブラリが `std::println` を持たないとき（`__cpp_lib_print` がない。GCC 13 の libstdc++ など）は `std::cout << std::format(...)` を使うよう、サンプル自身が `#if` で分ける。C は `printf` |
 | `src/calc.cpp` / `src/calc.h`（C は `.c` / `.h`） | 小さな関数と、そのソース内テスト（[testing.md](testing.md)）。標準ヘッダ（`math.h` 等）と同じ名前を避ける（`src/` はインクルードパスに入るため、衝突すると標準ライブラリ側の `#include <math.h>` がこちらを読み込んでしまう） |
-| `.gitignore` | `target/`、`.cuno/`、`compile_commands.json`、`.clang-format`、`.clang-tidy`（後の 3 つは cuno の生成物。[dev-tools.md](dev-tools.md)） |
+| `.gitignore` | `target/`、`.cuno/`、`compile_commands.json`、`.clang-format`、`.clang-tidy`、`/*.sln`（後の 4 つは cuno の生成物。[dev-tools.md](dev-tools.md)、[`cuno ide vs`](#cuno-ide-vs)） |
 
 空の `tests/` / `examples/` / `benches/` は作らない。
 
@@ -1139,16 +1139,26 @@ app v0.1.0
 
 ### `cuno ide vs`
 
-Visual Studio のソリューションを、出力先の `ide/vs/` に書く（`target/ide/vs/<名前>.sln` と、プロジェクトごとの `<名前>.vcxproj`）。ソリューションの名前は、パッケージならパッケージ名、ワークスペースならルートのディレクトリの名前（ワークスペースには名前がないため）。ワークスペースなら、すべてのメンバーを 1 つのソリューションに入れる。メンバーのないワークスペースは、`cuno build` と同じエラー。書いたら次の行を表示する。
+Visual Studio のソリューション `<名前>.sln` をプロジェクト（ワークスペースならそのルート）の直下に、プロジェクトごとの `<名前>.vcxproj` を出力先の `ide/vs/` に書く。
+
+- 理由: 利用者が開くのはソリューションだけで、リポジトリを開いたときに直下で見つかる。`.vcxproj` は開くものではないので、出力先に置き、リポジトリを汚さない。
+- `.sln` は、そのマシンの cuno の絶対パスを書いた `.vcxproj` を指すので、コミットするものではない。`cuno new` と `cuno init` の `.gitignore` に `/*.sln` を書く。プロジェクトの直下に `.gitignore` があり、`/*.sln` か `*.sln`、`/<名前>.sln`、`<名前>.sln` のどの行もなければ、次の警告を出す。
+
+  ```text
+  warning: <名前>.sln is not in .gitignore, though it names this machine's cuno
+  help: add /*.sln to .gitignore
+  ```
+
+ソリューションの名前は、パッケージならパッケージ名、ワークスペースならルートのディレクトリの名前（ワークスペースには名前がないため）。ワークスペースなら、すべてのメンバーを 1 つのソリューションに入れる。メンバーのないワークスペースは、`cuno build` と同じエラー。書いたら次の行を表示する。
 
 ```text
-   Generated target/ide/vs/<名前>.sln
+   Generated <名前>.sln
 ```
 
 - 各プロジェクトは、Visual Studio の Makefile プロジェクト（ビルドを外のコマンドに任せる形）。構成は `Debug` と `Release` の 2 つで、それぞれ cuno の `dev` と `release` のプロファイル。
-  - ビルドは `cuno build`（`Release` では `--release`）、リビルドも同じ（cuno は何が古いかを自分で判定する）。VS のクリーンは何もしない（`cuno clean` はこのソリューションのある出力先ごと消すため）。
+  - ビルドは `cuno build`（`Release` では `--release`）、リビルドも同じ（cuno は何が古いかを自分で判定する）。VS のクリーンは何もしない（`cuno clean` は、VS が開いているプロジェクトのファイルのある出力先ごと消すため）。
   - cuno は、ソリューションを書いた cuno の実行ファイルの絶対パスで呼ぶ。作業ディレクトリはパッケージのルート。
-  - 理由: ビルドのフラグを決めるのは cuno だけにし、`Cuno.toml` と違う設定でビルドされることをなくす。出力先はコミットされず、そのマシンのパスを書ける。
+  - 理由: ビルドのフラグを決めるのは cuno だけにし、`Cuno.toml` と違う設定でビルドされることをなくす。`.vcxproj` は出力先にあってコミットされず、そのマシンのパスを書ける。
 - プロジェクトの名前は実行ファイルの名前（実行ファイルのないパッケージはパッケージ名）。ほかのプロジェクトと同じ名前になるとき（大文字と小文字の違いだけを含む。Windows では同じファイルのため）は `<パッケージ>-<実行ファイル>` にし、それもぶつかれば末尾に `-2`、`-3` … を付ける。
 - 実行ファイルを持つパッケージは、その実行ファイルごとに 1 つのプロジェクトで、デバッガはそのプロファイルの実行ファイルを、パッケージのルートを作業ディレクトリにして起動する（F5）。実行ファイルを持たないパッケージ（ライブラリだけ）は、ビルドだけのプロジェクトを 1 つ持つ。
 - IntelliSense のために、各プロジェクトに、そのパッケージの MSVC でのコンパイルと同じインクルードパス・定義・規格を書く。ソースとヘッダはプロジェクトのファイルとして並べる。
@@ -1173,7 +1183,7 @@ Visual Studio のソリューションを、出力先の `ide/vs/` に書く（`
   error: cuno ide vs makes a Visual Studio solution, which runs on Windows only
   ```
 
-`cuno clean` の後は、もう一度 `cuno ide vs` を実行する。
+`cuno clean` は出力先の `.vcxproj` を消すが、直下の `.sln` は消さない。その後は、もう一度 `cuno ide vs` を実行する（それまで、Visual Studio ではプロジェクトを読み込めない）。
 
 ### `cuno ide vscode`
 

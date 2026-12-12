@@ -286,8 +286,9 @@ fn git_is_initialised_where_it_should_be() {
     assert_eq!(
         lf(&std::fs::read_to_string(p.path().join("fresh/.gitignore")).unwrap()),
         "# What cuno makes, which is not edited by hand: the build's output, its\n\
-         # local settings, and the files it writes for editors, fmt and lint.\n\
-         target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n"
+         # local settings, and the files it writes for editors, fmt, lint and\n\
+         # Visual Studio (cuno ide vs).\n\
+         target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n/*.sln\n"
     );
 
     std::fs::create_dir_all(p.path().join("repo/.git")).unwrap();

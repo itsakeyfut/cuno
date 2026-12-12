@@ -329,11 +329,11 @@ clang-format / clang-tidy が見つからない、または最低バージョン
 
 ビルド設定の正は常に `Cuno.toml`。IDE 用ファイルは生成物にすぎない。
 
-IDE 用の生成物は `target/` 内に置き、リポジトリを汚さない。例外として compile_commands.json・`.clang-format`・`.clang-tidy`・`.vscode/` の `tasks.json` と `launch.json` はプロジェクト直下に置く。
+IDE 用の生成物は `target/` 内に置き、リポジトリを汚さない。例外として compile_commands.json・`.clang-format`・`.clang-tidy`・`cuno ide vs` の `.sln`・`.vscode/` の `tasks.json` と `launch.json` はプロジェクト直下に置く。
 
-- 理由: clangd や VS Code 等のエディタが自動で見つけられるようにするため。
+- 理由: clangd や VS Code 等のエディタが自動で見つけられ、利用者が Visual Studio のソリューションを迷わず開けるようにするため。
 
-compile_commands.json・`.clang-format`・`.clang-tidy` は `.gitignore` に追加する。`.vscode/` のファイルは追加しない。
+compile_commands.json・`.clang-format`・`.clang-tidy`・`.sln` は `.gitignore` に追加する。`.vscode/` のファイルは追加しない。
 
 - 理由: `.vscode/` のファイルは、パスを `${workspaceFolder}` からの相対で書き、cuno を `PATH` から呼ぶので、コミットしてチームで使える（[commands.md](commands.md#cuno-ide-vscode)）。
 

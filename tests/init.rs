@@ -10,8 +10,9 @@ use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
 const GITIGNORE: &str = "# What cuno makes, which is not edited by hand: the build's output, its\n\
-                         # local settings, and the files it writes for editors, fmt and lint.\n\
-                         target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n";
+                         # local settings, and the files it writes for editors, fmt, lint and\n\
+                         # Visual Studio (cuno ide vs).\n\
+                         target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n/*.sln\n";
 
 /// The compiler a test builds with when what it tests is no compiler's:
 /// the host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
@@ -555,11 +556,11 @@ fn an_existing_gitignore_gains_only_the_missing_lines() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(
         read(&p.path().join(".gitignore")),
-        "build/\r\ntarget/\r\n.cuno/\r\ncompile_commands.json\r\n.clang-format\r\n.clang-tidy\r\n"
+        "build/\r\ntarget/\r\n.cuno/\r\ncompile_commands.json\r\n.clang-format\r\n.clang-tidy\r\n/*.sln\r\n"
     );
 
     // No newline at its end, which nothing should add when nothing is missing.
-    let complete = "target/  \n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy";
+    let complete = "target/  \n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n/*.sln";
     let p = Project::new()
         .file(".gitignore", complete)
         .file("src/main.cpp", "int main() { return 0; }\n");

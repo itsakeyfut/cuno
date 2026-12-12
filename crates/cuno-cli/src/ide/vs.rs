@@ -349,16 +349,18 @@ pub(crate) fn vcxproj(project: &Project, cuno: &Path) -> String {
     out
 }
 
-/// The `.sln` listing `projects`, the first of which VS starts.
-pub(crate) fn sln(projects: &[Project]) -> String {
+/// The `.sln` listing `projects`, whose files are in `dir` (written from
+/// the solution's own directory, or whole where it is elsewhere), the first
+/// of which VS starts.
+pub(crate) fn sln(projects: &[Project], dir: &str) -> String {
     let mut out = String::from("\nMicrosoft Visual Studio Solution File, Format Version 12.00\n");
     let _ = writeln!(out, "# {MARK}");
     out.push_str("# Visual Studio Version 17\nVisualStudioVersion = 17.0.31903.59\nMinimumVisualStudioVersion = 10.0.40219.1\n");
     for project in projects {
         let _ = writeln!(
             out,
-            "Project(\"{{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}}\") = \"{0}\", \"{0}.vcxproj\", \"{{{1}}}\"\nEndProject",
-            project.name, project.guid
+            "Project(\"{{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}}\") = \"{0}\", \"{2}\\{0}.vcxproj\", \"{{{1}}}\"\nEndProject",
+            project.name, project.guid, dir
         );
     }
     out.push_str("Global\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n\t\tDebug|x64 = Debug|x64\n\t\tRelease|x64 = Release|x64\n\tEndGlobalSection\n\tGlobalSection(ProjectConfigurationPlatforms) = postSolution\n");
@@ -500,16 +502,43 @@ pub(crate) fn vs(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "cuno".to_owned()),
     };
-    let solution = dir.join(format!("{name}.sln"));
-    write(solution.clone(), sln(&projects))?;
+    // At the root, where it is looked for; its projects stay in the output
+    // directory (`commands.md`, "`cuno ide vs`").
+    let solution = root.join(format!("{name}.sln"));
+    let from_root = windows(dir.strip_prefix(&root).unwrap_or(&dir));
+    write(solution.clone(), sln(&projects, &from_root))?;
+    // It names this machine's cuno, through its projects: not to commit.
+    let unignored = unignored(&root, &name);
     for warning in warnings {
         shell.warning(warning);
     }
     if selected_is_not_debuggable(&described) {
         shell.help("select msvc or clang-cl in [toolchain] compiler");
     }
+    if let Some(warning) = unignored {
+        shell.warning(warning);
+        shell.help("add /*.sln to .gitignore");
+    }
     shell.status("Generated", shown(&solution));
     Ok(0)
+}
+
+/// The warning that `root`'s `.gitignore` does not ignore `<name>.sln`, if
+/// it does not: one is there and holds none of `/*.sln`, `*.sln`,
+/// `/<name>.sln` and `<name>.sln`. With no `.gitignore` nothing is said.
+fn unignored(root: &Path, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(root.join(".gitignore")).ok()?;
+    let ignored = text.lines().map(str::trim).any(|line| {
+        [
+            "/*.sln".to_owned(),
+            "*.sln".to_owned(),
+            format!("/{name}.sln"),
+            format!("{name}.sln"),
+        ]
+        .contains(&line.to_owned())
+    });
+    (!ignored)
+        .then(|| format!("{name}.sln is not in .gitignore, though it names this machine's cuno"))
 }
 
 /// Whether the compiler `metadata` reports is one VS's debugger cannot
@@ -621,7 +650,11 @@ mod tests {
     #[test]
     fn a_solution_maps_each_configuration() {
         let project = odd();
-        let text = sln(std::slice::from_ref(&project));
+        let text = sln(std::slice::from_ref(&project), "target\\ide\\vs");
+        assert!(
+            text.contains(r#""a$b", "target\ide\vs\a$b.vcxproj""#),
+            "{text}"
+        );
         for configuration in ["Debug", "Release"] {
             for line in [
                 format!(
