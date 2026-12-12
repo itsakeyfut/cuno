@@ -478,9 +478,7 @@ pub(crate) fn vs(
     // Only a file cuno wrote is written again; one without its mark is
     // somebody's and kept.
     let mut write = |path: PathBuf, text: String| -> Result<(), Box<dyn CunoError>> {
-        if let Ok(held) = std::fs::read_to_string(&path)
-            && !held.lines().take(3).any(|l| l.contains(MARK))
-        {
+        if super::kept(&path, |held| held.lines().take(3).any(|l| l.contains(MARK))) {
             warnings.push(format!(
                 "{} was not written: it is not one cuno generated",
                 shown(&path)

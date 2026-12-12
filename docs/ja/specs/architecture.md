@@ -95,7 +95,7 @@ help: set TMPDIR to a directory that exists and can be written
 | `deps` | `add`、`remove`、`update`、`tree`、`fetch` |
 | `doctor` | `doctor` |
 | `fmt` | `fmt` |
-| `ide` | `ide vs` |
+| `ide` | `ide vs`, `ide vscode` |
 | `lint` | `lint` |
 | `metadata` | `metadata` |
 | `new` | `new`、`init` |
