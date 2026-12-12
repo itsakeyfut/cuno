@@ -4,6 +4,7 @@
 //! fetched into the cache and pinned in `Cuno.lock`. The build receives the
 //! result as data, through `cuno-cli` (`docs/en/specs/architecture.md`).
 
+mod base;
 mod cache;
 mod git;
 mod id;
@@ -23,6 +24,7 @@ use cuno_manifest::{
 };
 use cuno_toolchain::Runner;
 
+pub use base::GitBases;
 pub use cache::Network;
 
 /// What `Cuno.lock` records as the index of a recipe dependency: cuno's
@@ -34,7 +36,7 @@ pub use lock::LOCKFILE;
 use cache::{Archived, Cache, Expected, Wanted};
 pub use cuno_fetch::Sha256Digest;
 pub use id::CommitId;
-pub use lock::{Lock, LockedPackage, LockedSource};
+pub use lock::{Lock, LockedBase, LockedPackage, LockedSource};
 
 /// What resolving may do to `Cuno.lock` (`docs/en/specs/dependencies.md`,
 /// "When sources are fetched and what is used").
@@ -84,6 +86,9 @@ pub struct ResolveOptions<'a> {
     /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
     /// to learn a package's name, so that it is not fetched twice.
     pub prefetched: &'a [(String, LockedSource)],
+    /// What gives the file of a base from Git a package read names
+    /// (`docs/en/specs/manifest.md`, "Fetching and recording").
+    pub bases: &'a dyn cuno_manifest::BaseFiles,
     /// The directory `[index] path` names, read in place of the index
     /// bundled in cuno (`docs/en/specs/dependencies.md`, "The index and
     /// recipes").
@@ -228,12 +233,13 @@ pub fn identify(
     }
     // A member of a workspace is read with what it gives it
     // (`docs/en/specs/manifest.md`, "Inherited settings").
-    let workspace = member_of(&dir, options.cwd, options.case)?;
+    let workspace = member_of(&dir, options.cwd, options.case, options.bases)?;
     let manifest = load_package(
         &Project { root: dir },
         workspace.as_ref(),
         options.case,
         options.cwd,
+        options.bases,
     )?
     .value;
     Ok(Identified {
@@ -539,6 +545,7 @@ pub fn resolve_workspace(
     }
     let new = Lock {
         packages: merged.into_values().map(|(_, p)| p).collect(),
+        base: None,
     };
     let changes = write_lock(workspace_root, nothing, old, &new, options)?;
     Ok(ResolvedWorkspace {
@@ -787,6 +794,12 @@ fn write_lock(
     new: &Lock,
     options: &ResolveOptions<'_>,
 ) -> Result<Vec<(&'static str, String)>, ConfigError> {
+    // The base is recorded where it is fetched, before the graph is
+    // resolved; resolving keeps what the file holds.
+    let new = &Lock {
+        base: old.as_ref().and_then(|(lock, _)| lock.base.clone()),
+        ..new.clone()
+    };
     // Compared as packages, not as text: a lock git checked out with other
     // line endings is the same lock. With no lock yet, a root that uses
     // nothing needs none.
@@ -838,6 +851,18 @@ fn write_lock(
 /// Writes `lock` as the `Cuno.lock` beside the `Cuno.toml` in `root`.
 pub fn write_lockfile(root: &Path, lock: &Lock, cwd: &Path) -> Result<(), ConfigError> {
     let file = root.join(LOCKFILE);
+    // A base recorded in the file is kept by a lock that does not say.
+    let kept;
+    let lock = match (&lock.base, lock::read(root, cwd)) {
+        (None, Ok(Some((old, _)))) if old.base.is_some() => {
+            kept = Lock {
+                base: old.base,
+                ..lock.clone()
+            };
+            &kept
+        }
+        _ => lock,
+    };
     std::fs::write(&file, lock.render()).map_err(|e| ConfigError {
         message: format!("cannot write {}: {e}", shown_path(&file, cwd).display()),
         location: None,
@@ -1183,12 +1208,18 @@ impl Resolver<'_> {
                 // A member of a workspace, this one's or another's, is read
                 // with what it gives it, as when it is built there
                 // (`docs/en/specs/manifest.md`, "Inherited settings").
-                let workspace = member_of(&dir, self.options.cwd, self.options.case)?;
+                let workspace = member_of(
+                    &dir,
+                    self.options.cwd,
+                    self.options.case,
+                    self.options.bases,
+                )?;
                 let manifest = load_package(
                     &Project { root: dir.clone() },
                     workspace.as_ref(),
                     self.options.case,
                     self.options.cwd,
+                    self.options.bases,
                 )?
                 .value;
                 if manifest.package.name != *name {
@@ -1458,7 +1489,10 @@ impl Resolver<'_> {
                 .map(|done| locked(&done.package, done.origin.source.clone())),
         );
         packages.sort_by(|a, b| a.name.cmp(&b.name));
-        Lock { packages }
+        Lock {
+            packages,
+            base: None,
+        }
     }
 
     /// Whether `a` and `b` are one directory, as the host compares names.
@@ -2309,9 +2343,15 @@ mod tests {
     /// file names compare as `case`.
     fn resolve_in(dir: &Path, root: &str, case: NameCase) -> Result<Resolved, ConfigError> {
         let root = dir.join(root);
-        let manifest = load_package(&Project { root: root.clone() }, None, NameCase::host(), dir)
-            .unwrap()
-            .value;
+        let manifest = load_package(
+            &Project { root: root.clone() },
+            None,
+            NameCase::host(),
+            dir,
+            &cuno_manifest::NoBases,
+        )
+        .unwrap()
+        .value;
         resolve_with(
             ResolvedPackage::new(root, manifest),
             dir,
@@ -2346,6 +2386,7 @@ mod tests {
             lock,
             forget: Forget::Nothing,
             prefetched: &[],
+            bases: &cuno_manifest::NoBases,
             index: None,
             recipes_dir: &dir.join("recipes"),
             vendor: None,
@@ -2397,10 +2438,15 @@ mod tests {
             .iter()
             .map(|name| {
                 let root = ws.join(name);
-                let manifest =
-                    load_package(&Project { root: root.clone() }, None, NameCase::host(), dir)
-                        .unwrap()
-                        .value;
+                let manifest = load_package(
+                    &Project { root: root.clone() },
+                    None,
+                    NameCase::host(),
+                    dir,
+                    &cuno_manifest::NoBases,
+                )
+                .unwrap()
+                .value;
                 ResolvedPackage::new(root, manifest)
             })
             .collect();
@@ -2420,6 +2466,7 @@ mod tests {
             lock: LockMode::Write,
             forget: Forget::Nothing,
             prefetched: &[],
+            bases: &cuno_manifest::NoBases,
             index: None,
             recipes_dir: &dir.join("recipes"),
             vendor: None,
@@ -2525,6 +2572,7 @@ mod tests {
                 None,
                 NameCase::host(),
                 dir.path(),
+                &cuno_manifest::NoBases,
             )
             .unwrap()
             .value;
@@ -2546,6 +2594,7 @@ mod tests {
             lock: LockMode::Write,
             forget: Forget::Nothing,
             prefetched: &[],
+            bases: &cuno_manifest::NoBases,
             index: None,
             recipes_dir: &dir.path().join("recipes"),
             vendor: None,
@@ -2944,6 +2993,7 @@ mod tests {
             None,
             NameCase::host(),
             dir.path(),
+            &cuno_manifest::NoBases,
         )
         .unwrap()
         .value;
@@ -2966,6 +3016,7 @@ mod tests {
             lock: LockMode::Write,
             forget: Forget::Nothing,
             prefetched: &[],
+            bases: &cuno_manifest::NoBases,
             index: Some(&idx),
             recipes_dir: &dir.path().join("recipes"),
             vendor: None,

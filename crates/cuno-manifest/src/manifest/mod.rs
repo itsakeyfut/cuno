@@ -50,6 +50,8 @@ pub struct Manifest {
     /// Its base's `[toolchain] compiler`, below the workspace's
     /// (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
     pub base_compiler: Option<String>,
+    /// Its base's file, as messages show it.
+    pub base_file: Option<PathBuf>,
     /// `[toolchain.version]` for the compilers cuno builds with, over the
     /// workspace's for a member.
     pub constraints: Constraints,
@@ -400,6 +402,8 @@ pub struct Inherited {
     compiler: Option<String>,
     /// The base's `[toolchain] compiler`, below the workspace's own.
     base_compiler: Option<String>,
+    /// The base's file, as messages show it.
+    base_file: Option<PathBuf>,
     constraints: Constraints,
     fmt: FmtLayer,
     lint: LintLayer,
@@ -422,6 +426,7 @@ impl Inherited {
             build,
             compiler_flags,
             base_compiler: base.base_compiler,
+            base_file: base.base_file,
             constraints,
             fmt,
             lint,
@@ -432,6 +437,11 @@ impl Inherited {
     /// The base's `[toolchain] compiler`.
     pub fn base_compiler(&self) -> Option<&str> {
         self.base_compiler.as_deref()
+    }
+
+    /// The base's file, as messages show it.
+    pub fn base_file(&self) -> Option<&Path> {
+        self.base_file.as_deref()
     }
 
     /// `[workspace.toolchain] compiler`.
@@ -862,6 +872,42 @@ pub(crate) struct RawBase {
     path: Option<PathBuf>,
 }
 
+/// A base settings file from Git, as `[base]` names it
+/// (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitBase {
+    /// The repository, as written.
+    pub url: String,
+    /// The `tag`, `rev` or `branch` written for it.
+    pub reference: GitReference,
+    /// The file in it, a relative path that stays inside it.
+    pub file: PathBuf,
+}
+
+/// What gives the file of a base from Git: fetched into the cache and
+/// recorded in `Cuno.lock`, by a crate that may fetch
+/// (`docs/en/specs/manifest.md`, "Fetching and recording").
+pub trait BaseFiles {
+    /// The file of `base`, named by the `Cuno.toml` in `dir`, beside which
+    /// `Cuno.lock` records it.
+    fn file(&self, base: &GitBase, dir: &Path) -> Result<PathBuf, ConfigError>;
+}
+
+/// No base from Git can be given: for what reads a `Cuno.toml` that cannot
+/// name one, such as a recipe's or a base's own.
+pub struct NoBases;
+
+impl BaseFiles for NoBases {
+    fn file(&self, base: &GitBase, _: &Path) -> Result<PathBuf, ConfigError> {
+        Err(ConfigError {
+            message: format!("a base from Git ({}) cannot be read here", base.url),
+            location: None,
+            help: None,
+            quoted: Vec::new(),
+        })
+    }
+}
+
 /// A base settings file: only the tables a base may hold.
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
@@ -989,7 +1035,7 @@ pub fn parse_manifest(
     file: &Path,
     root: &Path,
 ) -> Result<Loaded<Manifest>, ConfigError> {
-    parse(text, file, root, None)
+    parse(text, file, root, None, &NoBases)
 }
 
 /// Reads `text` as a workspace member's `Cuno.toml`, with what its
@@ -1000,8 +1046,20 @@ pub(crate) fn parse_member(
     file: &Path,
     root: &Path,
     inherited: &Inherited,
+    bases: &dyn BaseFiles,
 ) -> Result<Loaded<Manifest>, ConfigError> {
-    parse(text, file, root, Some(inherited))
+    parse(text, file, root, Some(inherited), bases)
+}
+
+/// Reads `text` as a `Cuno.toml` in no workspace, a base from Git it
+/// names given by `bases`.
+pub(crate) fn parse_alone(
+    text: &str,
+    file: &Path,
+    root: &Path,
+    bases: &dyn BaseFiles,
+) -> Result<Loaded<Manifest>, ConfigError> {
+    parse(text, file, root, None, bases)
 }
 
 fn parse(
@@ -1009,10 +1067,12 @@ fn parse(
     file: &Path,
     root: &Path,
     inherited: Option<&Inherited>,
+    bases: &dyn BaseFiles,
 ) -> Result<Loaded<Manifest>, ConfigError> {
     let doc = Doc::parse(text, file)?;
     let (raw, unknown): (RawManifest, _) = doc.deserialize()?;
     let mut check = Check {
+        bases,
         doc: &doc,
         root,
         unknown,
@@ -1037,6 +1097,7 @@ fn parse(
 pub(crate) fn read_inherited(
     doc: &Doc<'_>,
     root: &Path,
+    bases: Option<&dyn BaseFiles>,
     unknown: Vec<String>,
     base: Option<RawBase>,
     package: Option<RawWorkspacePackage>,
@@ -1049,6 +1110,7 @@ pub(crate) fn read_inherited(
     let mut check = Check {
         doc,
         root,
+        bases: bases.unwrap_or(&NoBases),
         unknown,
         warnings: Vec::new(),
     };
@@ -1081,7 +1143,11 @@ pub(crate) fn read_inherited(
     let constraints = check.constraints("workspace.toolchain", toolchain.version)?;
     let fmt = check.fmt_layer("workspace.fmt", fmt.unwrap_or_default())?;
     let lint = check.lint_layer("workspace.lint", lint.unwrap_or_default())?;
-    let base = base.map(|named| check.base("base", named)).transpose()?;
+    // Read only when the workspace is: finding out whether a directory is
+    // one fetches nothing.
+    let base = (base.filter(|_| bases.is_some()))
+        .map(|named| check.base("base", named))
+        .transpose()?;
     let mut warnings = check.warnings;
     warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
@@ -1093,6 +1159,7 @@ pub(crate) fn read_inherited(
         compiler_flags,
         compiler: toolchain.compiler,
         base_compiler: None,
+        base_file: None,
         constraints,
         fmt,
         lint,
@@ -1151,6 +1218,8 @@ pub(crate) fn read_base(
     let mut check = Check {
         doc: &doc,
         root: dir,
+        // A base names no base.
+        bases: &NoBases,
         unknown,
         warnings: Vec::new(),
     };
@@ -1172,6 +1241,7 @@ pub(crate) fn read_base(
             compiler_flags,
             compiler: None,
             base_compiler: toolchain.compiler,
+            base_file: Some(file.to_owned()),
             constraints,
             fmt,
             lint,
@@ -1291,6 +1361,8 @@ fn constraints_over(inherited: Option<&Inherited>, own: Constraints) -> Constrai
 struct Check<'a> {
     doc: &'a Doc<'a>,
     root: &'a Path,
+    /// What gives the file of a base from Git.
+    bases: &'a dyn BaseFiles,
     /// The dotted paths of keys nothing read; turned into warnings at the end.
     unknown: Vec<String>,
     warnings: Vec<ConfigWarning>,
@@ -1479,7 +1551,7 @@ impl Check<'_> {
     /// (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
     fn base(&mut self, at: &str, raw: RawBase) -> Result<Inherited, ConfigError> {
         let file = self.doc.file.display().to_string();
-        if raw.git.is_some() {
+        if let Some(url) = raw.git {
             if raw.path.is_some() {
                 return Err(self.doc.error(
                     at,
@@ -1487,7 +1559,7 @@ impl Check<'_> {
                     Some("write one of them".to_owned()),
                 ));
             }
-            return Err(self.not_yet(&format!("{at}.git"), "a base from Git"));
+            return self.git_base(at, url, raw.tag, raw.rev, raw.branch, raw.file);
         }
         for (key, written) in [
             ("tag", raw.tag.is_some()),
@@ -1534,6 +1606,107 @@ impl Check<'_> {
         let shown = shown_beside(self.doc.file, &written);
         let dir = path.parent().unwrap_or(Path::new("."));
         let (base, warnings) = read_base(&text, &shown, dir)?;
+        self.warnings.extend(warnings);
+        Ok(base)
+    }
+
+    /// A base from Git: its reference and file checked as a dependency's
+    /// are, its file given by `bases` and read
+    /// (`docs/en/specs/manifest.md`, "Where it can point", "Fetching and
+    /// recording").
+    #[allow(clippy::too_many_arguments)]
+    fn git_base(
+        &mut self,
+        at: &str,
+        url: String,
+        tag: Option<String>,
+        rev: Option<String>,
+        branch: Option<String>,
+        named: Option<String>,
+    ) -> Result<Inherited, ConfigError> {
+        let file = self.doc.file.display().to_string();
+        for (key, value) in [
+            (DependencyKey::Git, Some(&url)),
+            (DependencyKey::Tag, tag.as_ref()),
+            (DependencyKey::Rev, rev.as_ref()),
+            (DependencyKey::Branch, branch.as_ref()),
+        ] {
+            let Some(value) = value else { continue };
+            if let Some(refusal) = dependency_value_refusal(key, value) {
+                let path = format!("{at}.{}", key.as_str());
+                return Err(self.doc.error(
+                    &path,
+                    format!("`{path}` in {file} {}", refusal.said_of(value)),
+                    refusal.help(key).map(str::to_owned),
+                ));
+            }
+        }
+        let reference = match (tag, rev, branch) {
+            (Some(tag), None, None) => GitReference::Tag(tag),
+            (None, Some(rev), None) => GitReference::Rev(rev),
+            (None, None, Some(branch)) => GitReference::Branch(branch),
+            (None, None, None) => GitReference::DefaultBranch,
+            _ => {
+                return Err(self.doc.error(
+                    at,
+                    format!("`{at}` in {file} gives more than one of `tag`, `rev` and `branch`"),
+                    Some("write at most one of them".to_owned()),
+                ));
+            }
+        };
+        // In the repository: relative, and no `..` leaving it.
+        let named = PathBuf::from(named.unwrap_or_else(|| "cuno-base.toml".to_owned()));
+        let mut depth = 0_i32;
+        let inside = !named.as_os_str().is_empty()
+            && !named.has_root()
+            && named.components().all(|part| match part {
+                std::path::Component::Normal(_) => {
+                    depth += 1;
+                    true
+                }
+                std::path::Component::CurDir => true,
+                std::path::Component::ParentDir => {
+                    depth -= 1;
+                    depth >= 0
+                }
+                _ => false,
+            });
+        if !inside {
+            let path = format!("{at}.file");
+            return Err(self.doc.error(
+                &path,
+                format!(
+                    "`{path}` in {file} names \"{}\", which is not a file inside the repository",
+                    named.display()
+                ),
+                Some("write a path relative to the repository's top, inside it".to_owned()),
+            ));
+        }
+        let base = GitBase {
+            url,
+            reference,
+            file: named,
+        };
+        let at_git = format!("{at}.git");
+        let path = (self.bases.file(&base, self.root)).map_err(|e| ConfigError {
+            location: e
+                .location
+                .clone()
+                .or_else(|| Some(self.doc.locate(&at_git))),
+            ..e
+        })?;
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            self.doc.error(
+                &at_git,
+                format!(
+                    "cannot read the base {} in {}: {e}",
+                    base.file.display(),
+                    base.url
+                ),
+                None,
+            )
+        })?;
+        let (base, warnings) = read_base(&text, &path, path.parent().unwrap_or(Path::new(".")))?;
         self.warnings.extend(warnings);
         Ok(base)
     }
@@ -1717,6 +1890,7 @@ impl Check<'_> {
             compiler: toolchain.compiler,
             workspace_compiler: inherited.and_then(|i| i.compiler.clone()),
             base_compiler: inherited.and_then(|i| i.base_compiler.clone()),
+            base_file: inherited.and_then(|i| i.base_file.clone()),
             constraints: constraints_over(inherited, constraints),
             target_dir,
             build,
@@ -3119,8 +3293,14 @@ indent-width = 2
         let project = crate::Project {
             root: dir.path().to_owned(),
         };
-        let loaded =
-            crate::load_package(&project, None, cuno_core::NameCase::host(), dir.path()).unwrap();
+        let loaded = crate::load_package(
+            &project,
+            None,
+            cuno_core::NameCase::host(),
+            dir.path(),
+            &crate::NoBases,
+        )
+        .unwrap();
         assert_eq!(loaded.value.package.name, "app");
         assert_eq!(
             loaded.warnings[0].lines(),
@@ -3129,8 +3309,14 @@ indent-width = 2
         let missing = crate::Project {
             root: dir.path().join("none"),
         };
-        let err = crate::load_package(&missing, None, cuno_core::NameCase::host(), dir.path())
-            .unwrap_err();
+        let err = crate::load_package(
+            &missing,
+            None,
+            cuno_core::NameCase::host(),
+            dir.path(),
+            &crate::NoBases,
+        )
+        .unwrap_err();
         assert!(err.message.starts_with("cannot read"), "{err}");
     }
 

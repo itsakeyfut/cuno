@@ -682,6 +682,7 @@ mod tests {
                 None,
                 cuno_core::NameCase::host(),
                 dir.path(),
+                &cuno_manifest::NoBases,
             )
             .unwrap()
             .value

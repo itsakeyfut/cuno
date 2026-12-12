@@ -9,13 +9,13 @@ use cuno_core::{NameCase, paths};
 use serde::Deserialize;
 
 use crate::manifest::{
-    Inherited, RawBase, RawBuild, RawFmt, RawLint, RawToolchain, RawWorkspacePackage, parse_member,
-    read_inherited,
+    BaseFiles, Inherited, RawBase, RawBuild, RawFmt, RawLint, RawToolchain, RawWorkspacePackage,
+    parse_alone, parse_member, read_inherited,
 };
 use crate::read::Doc;
 use crate::{
-    ConfigError, Loaded, MANIFEST, Manifest, ManifestIn, Project, manifest_in, parse_manifest,
-    resolve_path, shown_path, wrong_case,
+    ConfigError, Loaded, MANIFEST, Manifest, ManifestIn, Project, manifest_in, resolve_path,
+    shown_path, wrong_case,
 };
 
 /// A workspace, as its root's `Cuno.toml` lists it.
@@ -101,6 +101,7 @@ pub fn read_workspace(
     dir: &Path,
     cwd: &Path,
     case: NameCase,
+    bases: &dyn BaseFiles,
 ) -> Result<Option<Loaded<Workspace>>, ConfigError> {
     let file = dir.join(MANIFEST);
     let text = std::fs::read_to_string(&file).map_err(|e| ConfigError {
@@ -110,7 +111,7 @@ pub fn read_workspace(
         quoted: Vec::new(),
     })?;
     let shown = shown_path(&file, cwd);
-    let Some((listed, warnings)) = listed(&text, &shown, dir, case)? else {
+    let Some((listed, warnings)) = listed(&text, &shown, dir, case, Some(bases))? else {
         return Ok(None);
     };
     let mut members: Vec<Member> = Vec::new();
@@ -144,6 +145,7 @@ pub fn read_workspace(
             &shown_path(&manifest, cwd),
             member,
             &listed.inherited,
+            bases,
         )?
         .value;
         let name = package.package.name;
@@ -186,8 +188,9 @@ pub fn find_workspace(
     project_root: &Path,
     cwd: &Path,
     case: NameCase,
+    bases: &dyn BaseFiles,
 ) -> Result<Option<Loaded<Workspace>>, ConfigError> {
-    around(project_root, cwd, case, true)
+    around(project_root, cwd, case, true, bases)
 }
 
 /// The workspace `package_root`'s package is a member of, for a package
@@ -198,8 +201,9 @@ pub fn member_of(
     package_root: &Path,
     cwd: &Path,
     case: NameCase,
+    bases: &dyn BaseFiles,
 ) -> Result<Option<Workspace>, ConfigError> {
-    Ok(around(package_root, cwd, case, false)?.map(|w| w.value))
+    Ok(around(package_root, cwd, case, false, bases)?.map(|w| w.value))
 }
 
 /// The nearest workspace above `project_root` listing it as a member; one
@@ -210,6 +214,7 @@ fn around(
     cwd: &Path,
     case: NameCase,
     unlisted_refused: bool,
+    bases: &dyn BaseFiles,
 ) -> Result<Option<Loaded<Workspace>>, ConfigError> {
     for dir in project_root.ancestors().skip(1) {
         match manifest_in(dir, case) {
@@ -221,7 +226,7 @@ fn around(
                     quoted: Vec::new(),
                 })?;
                 let shown = shown_path(&file, cwd);
-                let Some((listed, _)) = listed(&text, &shown, dir, case)? else {
+                let Some((listed, _)) = listed(&text, &shown, dir, case, None)? else {
                     // A package's: a package may sit inside another.
                     continue;
                 };
@@ -237,7 +242,7 @@ fn around(
                     .iter()
                     .any(|(m, _)| paths::same(m, project_root, case))
                 {
-                    return read_workspace(dir, cwd, case);
+                    return read_workspace(dir, cwd, case, bases);
                 }
                 if !unlisted_refused {
                     return Ok(None);
@@ -273,6 +278,7 @@ pub fn load_package(
     workspace: Option<&Workspace>,
     case: NameCase,
     cwd: &Path,
+    bases: &dyn BaseFiles,
 ) -> Result<Loaded<Manifest>, ConfigError> {
     let path = project.manifest();
     let text = std::fs::read_to_string(&path).map_err(|e| ConfigError {
@@ -281,7 +287,14 @@ pub fn load_package(
         help: None,
         quoted: Vec::new(),
     })?;
-    parse_package(&text, &shown_path(&path, cwd), project, workspace, case)
+    parse_package(
+        &text,
+        &shown_path(&path, cwd),
+        project,
+        workspace,
+        case,
+        bases,
+    )
 }
 
 /// Reads `text` as `project`'s `Cuno.toml`, which messages call `file`, as
@@ -292,12 +305,13 @@ pub fn parse_package(
     project: &Project,
     workspace: Option<&Workspace>,
     case: NameCase,
+    bases: &dyn BaseFiles,
 ) -> Result<Loaded<Manifest>, ConfigError> {
     let member =
         workspace.filter(|w| (w.members.iter()).any(|m| paths::same(&m.root, &project.root, case)));
     match member {
-        Some(workspace) => parse_member(text, file, &project.root, &workspace.inherited),
-        None => parse_manifest(text, file, &project.root),
+        Some(workspace) => parse_member(text, file, &project.root, &workspace.inherited, bases),
+        None => parse_alone(text, file, &project.root, bases),
     }
 }
 
@@ -309,6 +323,7 @@ fn listed(
     file: &Path,
     root: &Path,
     case: NameCase,
+    bases: Option<&dyn BaseFiles>,
 ) -> Result<Option<(Listed, Vec<crate::ConfigWarning>)>, ConfigError> {
     let doc = Doc::parse(text, file)?;
     let (raw, unknown): (RawFile, Vec<String>) = doc.deserialize()?;
@@ -371,6 +386,7 @@ fn listed(
     let (inherited, warnings) = read_inherited(
         &doc,
         root,
+        bases,
         unknown,
         raw.base,
         workspace.package,
@@ -399,7 +415,7 @@ fn listed_in(
     root: &Path,
     case: NameCase,
 ) -> Result<Option<()>, ConfigError> {
-    Ok(listed(text, file, root, case)?.map(|_| ()))
+    Ok(listed(text, file, root, case, None)?.map(|_| ()))
 }
 
 #[cfg(test)]
@@ -424,7 +440,8 @@ mod tests {
     const ROOT: &str = "[workspace]\nmembers = [\"engine\", \"game\"]\nexclude = [\"tools\"]\n";
 
     fn find(root: &Path, from: &str) -> Result<Option<Workspace>, ConfigError> {
-        find_workspace(&root.join(from), root, NameCase::host()).map(|w| w.map(|w| w.value))
+        find_workspace(&root.join(from), root, NameCase::host(), &crate::NoBases)
+            .map(|w| w.map(|w| w.value))
     }
 
     /// A member finds its workspace, which lists every member by its
@@ -464,7 +481,8 @@ mod tests {
         let message = |files: &[(&str, &str)], from: &str| {
             let dir = tree(files);
             let error = match from {
-                "" => read_workspace(dir.path(), dir.path(), NameCase::host()).map(|_| ()),
+                "" => read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+                    .map(|_| ()),
                 from => find(dir.path(), from).map(|_| ()),
             };
             error.unwrap_err().message
@@ -531,7 +549,7 @@ mod tests {
             ("stray/Cuno.toml", &package("stray")),
         ]);
         let stray = dir.path().join("stray");
-        let error = find_workspace(&stray, &stray, NameCase::host()).unwrap_err();
+        let error = find_workspace(&stray, &stray, NameCase::host(), &crate::NoBases).unwrap_err();
         assert!(
             error.message.starts_with(". is inside the workspace at "),
             "{}",
@@ -600,7 +618,7 @@ mod tests {
             ("tools/Cuno.toml", &package("tools")),
         ]);
         let root = dir.path();
-        let workspace = read_workspace(root, root, NameCase::host())
+        let workspace = read_workspace(root, root, NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap()
             .value;
@@ -608,9 +626,15 @@ mod tests {
             let project = Project {
                 root: root.join(member),
             };
-            load_package(&project, Some(&workspace), NameCase::host(), root)
-                .unwrap()
-                .value
+            load_package(
+                &project,
+                Some(&workspace),
+                NameCase::host(),
+                root,
+                &crate::NoBases,
+            )
+            .unwrap()
+            .value
         };
         let engine = load("engine");
         let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::Release);
@@ -658,7 +682,8 @@ mod tests {
             ),
             ("engine/Cuno.toml", &package("engine")),
         ]);
-        let error = read_workspace(rule.path(), rule.path(), NameCase::host()).unwrap_err();
+        let error = read_workspace(rule.path(), rule.path(), NameCase::host(), &crate::NoBases)
+            .unwrap_err();
         assert!(
             error
                 .message
@@ -678,7 +703,7 @@ mod tests {
             ),
             ("engine/Cuno.toml", &package("engine")),
         ]);
-        let read = read_workspace(dir.path(), dir.path(), NameCase::host())
+        let read = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap();
         assert!(
@@ -702,7 +727,7 @@ mod tests {
                 &format!("{}{engine}", package("engine")),
             ),
         ]);
-        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host())
+        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap()
             .value;
@@ -718,7 +743,7 @@ mod tests {
         let project = Project {
             root: dir.path().join(as_),
         };
-        load_package(&project, Some(workspace), case, dir.path())
+        load_package(&project, Some(workspace), case, dir.path(), &crate::NoBases)
             .unwrap()
             .value
     }
@@ -812,7 +837,8 @@ mod tests {
                 ),
                 ("engine/Cuno.toml", &package("engine")),
             ]);
-            let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+            let error = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+                .unwrap_err();
             assert!(error.message.contains(at), "{at}: {}", error.message);
             assert!(error.location.is_some(), "{at}");
         }
@@ -823,7 +849,8 @@ mod tests {
             ),
             ("engine/Cuno.toml", &package("engine")),
         ]);
-        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        let error =
+            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err();
         assert_eq!(error.location.map(|l| l.line), Some(4), "{}", error.message);
         let dir = tree(&[
             (
@@ -832,7 +859,7 @@ mod tests {
             ),
             ("engine/Cuno.toml", &package("engine")),
         ]);
-        let read = read_workspace(dir.path(), dir.path(), NameCase::host())
+        let read = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap();
         assert!(
@@ -901,7 +928,7 @@ mod tests {
                 "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std.workspace = true\nlicense.workspace = true\n",
             ),
         ]);
-        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host())
+        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap()
             .value;
@@ -909,10 +936,16 @@ mod tests {
             let project = Project {
                 root: dir.path().join(member),
             };
-            load_package(&project, Some(&workspace), NameCase::host(), dir.path())
-                .unwrap()
-                .value
-                .package
+            load_package(
+                &project,
+                Some(&workspace),
+                NameCase::host(),
+                dir.path(),
+                &crate::NoBases,
+            )
+            .unwrap()
+            .value
+            .package
         };
         let engine = load("engine");
         assert_eq!(engine.version.to_string(), "0.3.0");
@@ -950,7 +983,7 @@ mod tests {
                     &format!("[package]\nname = \"engine\"\n{engine}"),
                 ),
             ]);
-            read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err()
+            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err()
         };
         // `[package]` and `name` come first: the line of the key asked for.
         for (root, engine, says, help, line) in [
@@ -998,7 +1031,8 @@ mod tests {
                 "[package]\nname.workspace = true\nversion = \"0.1.0\"\n",
             ),
         ]);
-        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        let error =
+            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err();
         assert!(
             error
                 .message
@@ -1045,7 +1079,8 @@ mod tests {
                 "[package]\nname = \"engine\"\nversion.workspace = true\n",
             ),
         ]);
-        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        let error =
+            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err();
         assert_eq!(
             error.help,
             Some(format!(
@@ -1182,7 +1217,8 @@ mod tests {
                     &format!("{}[dependencies]\n{engine}", package("engine")),
                 ),
             ]);
-            let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+            let error = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+                .unwrap_err();
             assert!(error.message.contains(says), "{}", error.message);
             assert!(
                 error.help.as_deref().unwrap().starts_with(help),
@@ -1262,7 +1298,8 @@ mod tests {
                     &format!("{}[dependencies]\n{engine}", package("engine")),
                 ),
             ]);
-            let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+            let error = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+                .unwrap_err();
             (dir, error)
         };
         let (_, error) = refused(
@@ -1343,6 +1380,7 @@ mod tests {
             None,
             NameCase::host(),
             root,
+            &crate::NoBases,
         )
         .unwrap()
         .value;
@@ -1360,7 +1398,7 @@ mod tests {
         );
         assert_eq!(alone.lint.deny, ["bugprone-*", "cert-*"]);
 
-        let workspace = read_workspace(&root.join("ws"), root, NameCase::host())
+        let workspace = read_workspace(&root.join("ws"), root, NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap()
             .value;
@@ -1371,6 +1409,7 @@ mod tests {
             Some(&workspace),
             NameCase::host(),
             root,
+            &crate::NoBases,
         )
         .unwrap()
         .value;
@@ -1404,6 +1443,7 @@ mod tests {
                 None,
                 NameCase::host(),
                 dir.path(),
+                &crate::NoBases,
             )
             .unwrap_err();
             (dir, error)
@@ -1454,13 +1494,14 @@ mod tests {
                 None,
                 NameCase::host(),
                 dir.path(),
+                &crate::NoBases,
             )
             .unwrap_err()
         };
         for (base, says) in [
             (
                 "git = \"https://example.com/b.git\"\n",
-                "is not available yet",
+                "cannot be read here",
             ),
             (
                 "git = \"g\"\npath = \"b.toml\"\n",
@@ -1480,7 +1521,8 @@ mod tests {
                 "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n[base]\npath = \"../b.toml\"\n",
             ),
         ]);
-        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        let error =
+            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err();
         assert!(error.message.contains("is a member's"), "{}", error.message);
         assert_eq!(error.location.map(|l| l.line), Some(4));
     }
@@ -1510,7 +1552,7 @@ mod tests {
             ("engine/Cuno.toml", &package("engine")),
         ]);
         let root = dir.path();
-        let workspace = read_workspace(root, root, NameCase::host())
+        let workspace = read_workspace(root, root, NameCase::host(), &crate::NoBases)
             .unwrap()
             .unwrap()
             .value;
@@ -1521,6 +1563,7 @@ mod tests {
             Some(&workspace),
             NameCase::host(),
             root,
+            &crate::NoBases,
         )
         .unwrap()
         .value;
@@ -1554,8 +1597,14 @@ mod tests {
             ),
         ]);
         let app = dir.path().join("app");
-        let loaded =
-            load_package(&Project { root: app.clone() }, None, NameCase::host(), &app).unwrap();
+        let loaded = load_package(
+            &Project { root: app.clone() },
+            None,
+            NameCase::host(),
+            &app,
+            &crate::NoBases,
+        )
+        .unwrap();
         let warning = loaded
             .warnings
             .iter()
@@ -1585,6 +1634,7 @@ mod tests {
                 None,
                 NameCase::host(),
                 dir.path(),
+                &crate::NoBases,
             )
             .unwrap_err();
             (error.message, error.help)
@@ -1619,6 +1669,72 @@ mod tests {
                 Some(help) => assert!(given.as_deref().unwrap().starts_with(help), "{given:?}"),
                 None => assert!(message.contains("none.toml"), "{message}"),
             }
+        }
+    }
+
+    /// What a test gives for a base from Git: always one file, and the
+    /// reference it was asked for.
+    struct Given(PathBuf, std::cell::RefCell<Option<crate::GitReference>>);
+
+    impl BaseFiles for Given {
+        fn file(&self, base: &crate::GitBase, _: &Path) -> Result<PathBuf, ConfigError> {
+            *self.1.borrow_mut() = Some(base.reference.clone());
+            Ok(self.0.clone())
+        }
+    }
+
+    /// A base from Git is read through what is given for it, with the
+    /// reference written; its `file` must stay in the repository, at most
+    /// one of `tag`, `rev` and `branch` is written, and a value git would
+    /// read as an option is refused (`manifest.md`, "Where it can point").
+    ///
+    /// Mutation: read a Git base without asking, or accept any of these;
+    /// this test fails.
+    #[test]
+    fn a_base_from_git_is_read_through_what_gives_it() {
+        let dir = tree(&[("fetched/cuno-base.toml", "[build]\ndefines = [\"G\"]\n")]);
+        let given = Given(
+            dir.path().join("fetched/cuno-base.toml"),
+            std::cell::RefCell::new(None),
+        );
+        let read = |base: &str| {
+            let text = format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\n{base}");
+            crate::parse_package(
+                &text,
+                Path::new("Cuno.toml"),
+                &Project {
+                    root: dir.path().to_owned(),
+                },
+                None,
+                NameCase::host(),
+                &given,
+            )
+        };
+        let m = read("git = \"https://example.com/b.git\"\nbranch = \"main\"\n")
+            .unwrap()
+            .value;
+        assert_eq!(m.workspace_build.unwrap().defines.unwrap(), ["G"]);
+        assert_eq!(
+            *given.1.borrow(),
+            Some(crate::GitReference::Branch("main".into()))
+        );
+        for (base, says) in [
+            (
+                "git = \"g\"\nfile = \"../x.toml\"\n",
+                "not a file inside the repository",
+            ),
+            (
+                "git = \"g\"\nfile = \"/x.toml\"\n",
+                "not a file inside the repository",
+            ),
+            (
+                "git = \"g\"\ntag = \"v1\"\nrev = \"abc\"\n",
+                "more than one of `tag`, `rev` and `branch`",
+            ),
+            ("git = \"-x\"\n", "`base.git` in"),
+        ] {
+            let error = read(base).unwrap_err();
+            assert!(error.message.contains(says), "{says}: {}", error.message);
         }
     }
 }

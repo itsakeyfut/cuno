@@ -854,3 +854,135 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// A repository at `p/base` holding `cuno-base.toml` with `text`, committed
+/// and tagged `v1`. Returns its `file://` URL.
+fn base_repository(p: &Project, text: &str) -> String {
+    let root = p.path().join("base");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("cuno-base.toml"), text).unwrap();
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "--quiet", "-m", "one"]);
+    git(&root, &["tag", "v1"]);
+    support::file_url(&root)
+}
+
+/// A base from Git is fetched, its settings used, and its commit recorded
+/// in `Cuno.lock`; a commit the tag moves to upstream is not used until
+/// `cuno update` (`docs/en/specs/manifest.md`, "Fetching and recording").
+///
+/// Mutation: ignore the commit recorded, record none, or drop it when the
+/// graph is written; this test fails.
+#[test]
+fn a_base_from_git_is_fetched_and_pinned() {
+    if require(COMPILER.1, Language::Cxx, "x.cpp", "x.exe").is_none() {
+        return;
+    }
+    let p = Project::new();
+    let url = base_repository(&p, "[build]\ndefines = [\"BASE=1\"]\n");
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[base]\ngit = \"{url}\"\ntag = \"v1\"\n\n[dependencies]\nhdr = {{ path = \"../hdr\" }}\n"
+            ),
+        )
+        .file(
+            "hdr/Cuno.toml",
+            "[package]\nname = \"hdr\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+        )
+        .file("hdr/include/hdr/hdr.h", "#pragma once\n")
+        .file(
+            "app/src/main.cpp",
+            "#include <cstdio>\nint main() { std::printf(\"%d\\n\", BASE); }\n",
+        );
+    let run = cuno(&p, &["run", "-q", "--compiler", CC]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "1");
+    // The graph written after the base is recorded keeps it.
+    let locked = lock(&p).expect("Cuno.lock records the base");
+    assert!(
+        locked.contains("\n[base]\n") && locked.contains("commit = "),
+        "{locked}"
+    );
+    assert!(locked.contains("name = \"hdr\""), "{locked}");
+    // Nothing for `--locked` to refuse: the base and the graph are as
+    // recorded.
+    let locked_run = cuno(&p, &["build", "--locked", "--compiler", CC]);
+    assert_eq!(locked_run.code, Some(0), "{}", locked_run.stderr);
+
+    let root = p.path().join("base");
+    std::fs::write(
+        root.join("cuno-base.toml"),
+        "[build]\ndefines = [\"BASE=2\"]\n",
+    )
+    .unwrap();
+    git(&root, &["commit", "--quiet", "-am", "two"]);
+    git(&root, &["tag", "--force", "v1"]);
+    let pinned = cuno(&p, &["run", "-q", "--compiler", CC]);
+    assert_eq!(pinned.stdout.trim(), "1", "{}", pinned.stderr);
+    let update = cuno(&p, &["update"]);
+    assert_eq!(update.code, Some(0), "{}", update.stderr);
+    let moved = cuno(&p, &["run", "-q", "--compiler", CC]);
+    assert_eq!(moved.stdout.trim(), "2", "{}", moved.stderr);
+}
+
+/// `cuno fmt` fetches a base it has not got and formats with its `[fmt]`,
+/// and a `file` the repository does not hold is an error (exit code 3)
+/// (`docs/en/specs/manifest.md`, "Fetching and recording").
+///
+/// Mutation: let `cuno fmt` read no base from Git; this test fails.
+#[test]
+fn fmt_fetches_a_base_it_has_not_got() {
+    if support::compilers::require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let p = Project::new();
+    let url = base_repository(&p, "[fmt]\nindent-width = 2\n");
+    let manifest = |extra: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[base]\ngit = \"{url}\"\ntag = \"v1\"\n{extra}"
+        )
+    };
+    let p = p.file("app/Cuno.toml", &manifest("")).file(
+        "app/src/main.cpp",
+        "int main() {\nif (true) {\nreturn 0;\n}\n}\n",
+    );
+    let run = cuno(&p, &["fmt"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let formatted = std::fs::read_to_string(p.path().join("app/src/main.cpp")).unwrap();
+    assert!(formatted.contains("\n  if (true) {"), "{formatted}");
+    let p = p.file("app/Cuno.toml", &manifest("file = \"missing.toml\"\n"));
+    let missing = cuno(&p, &["fmt"]);
+    assert_eq!(missing.code, Some(3), "{}", missing.stderr);
+    assert!(
+        missing.stderr.contains("has no missing.toml"),
+        "{}",
+        missing.stderr
+    );
+}
+
+/// `--offline` with a base from Git that is not cached is an error (exit
+/// code 3) naming it (`docs/en/specs/manifest.md`, "Fetching and
+/// recording").
+///
+/// Mutation: fetch a base offline; this test fails.
+#[test]
+fn an_uncached_base_offline_is_an_error() {
+    let p = Project::new();
+    let url = base_repository(&p, "[build]\nwarnings = \"pedantic\"\n");
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[base]\ngit = \"{url}\"\n"),
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let run = cuno(&p, &["build", "--offline", "--compiler", CC]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the network may not be used"),
+        "{}",
+        run.stderr
+    );
+}
