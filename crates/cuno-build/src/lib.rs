@@ -20,3 +20,7 @@ mod state;
 pub mod toolchain;
 
 pub use error::BuildError;
+/// The settings an editor's view of a package is compiled with, which
+/// `cuno ide vs` gives IntelliSense as `compile_commands.json` gives
+/// clangd (`docs/en/specs/commands.md`, "`cuno ide vs`").
+pub use input::{CompileSettings, editor_settings};

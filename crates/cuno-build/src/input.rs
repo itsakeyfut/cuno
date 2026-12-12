@@ -63,7 +63,7 @@ impl CompileSettings {
 }
 
 /// The settings compile_commands.json's commands are made with, whatever is
-/// built: [`compile_settings`] in the `dev` profile, compiled, with
+/// built: `compile_settings` in the `dev` profile, compiled, with
 /// `CUNO_TEST` defined (`docs/en/specs/build.md`, "Output"). One function,
 /// as the pipeline writes the file with them and `cuno doctor`'s clang-tidy
 /// check analyses with them, which a second copy of the three values would

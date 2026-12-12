@@ -1,7 +1,9 @@
 # What cuno makes, which is not edited by hand: the build's output, its
-# local settings, and the files it writes for editors, fmt and lint.
+# local settings, and the files it writes for editors, fmt, lint and
+# Visual Studio (cuno ide vs).
 target/
 .cuno/
 compile_commands.json
 .clang-format
 .clang-tidy
+/*.sln

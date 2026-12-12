@@ -329,11 +329,11 @@ Our own implementation is not planned for now.
 
 The source of truth for build settings is always `Cuno.toml`. IDE files are merely generated files.
 
-Generated IDE files are placed inside `target/` so they do not clutter the repository. As exceptions, compile_commands.json, `.clang-format`, `.clang-tidy`, and `tasks.json` and `launch.json` in `.vscode/` are placed in the project root.
+Generated IDE files are placed inside `target/` so they do not clutter the repository. As exceptions, compile_commands.json, `.clang-format`, `.clang-tidy`, the `.sln` of `cuno ide vs`, and `tasks.json` and `launch.json` in `.vscode/` are placed in the project root.
 
-- Reason: so that editors such as clangd and VS Code can find them automatically.
+- Reason: so that editors such as clangd and VS Code can find them automatically, and the user can open the Visual Studio solution without searching for it.
 
-compile_commands.json, `.clang-format` and `.clang-tidy` are added to `.gitignore`. The files in `.vscode/` are not.
+compile_commands.json, `.clang-format`, `.clang-tidy` and the `.sln` are added to `.gitignore`. The files in `.vscode/` are not.
 
 - Reason: the files in `.vscode/` write their paths relative to `${workspaceFolder}` and call cuno from `PATH`, so they can be committed and shared by a team ([commands.md](commands.md#cuno-ide-vscode)).
 

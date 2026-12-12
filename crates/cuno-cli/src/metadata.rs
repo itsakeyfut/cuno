@@ -352,7 +352,7 @@ fn library(
 /// trust"): the one every member selects, `None` when none can be, or
 /// when members select different ones, which the build refuses and
 /// `warnings` says as it does.
-fn selected(
+pub(crate) fn selected(
     settings: &Settings,
     env: &Env,
     host: HostOs,
