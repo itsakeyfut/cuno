@@ -3045,7 +3045,7 @@ mod tests {
         assert_eq!((windows.runtime, windows.rtti), (None, Some(false)));
         assert_eq!(fmt.platform[&Os::Linux].runtime, None);
         assert_eq!(fmt.profiles, loaded.root.manifest.profiles);
-        let release = &fmt.profile_build[&cuno_manifest::Profile::Release];
+        let release = &fmt.profile_build[&cuno_manifest::Profile::RELEASE];
         assert_eq!((&release.defines, release.exceptions), (&None, Some(false)));
         let said: Vec<&str> = loaded.warnings.iter().map(|w| w.message.as_str()).collect();
         // Windows' runtime is the root's, and Linux's layer is not built.

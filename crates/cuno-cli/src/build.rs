@@ -325,7 +325,7 @@ pub fn build(
 ) -> Result<i32, Box<dyn CunoError>> {
     let started = Instant::now();
     refuse_target(args.target.as_deref())?;
-    let profile = profile_named(args.release, args.profile.as_deref())?;
+    let profile = profile_named(args.release, args.profile.as_deref());
     let settings = in_project_or_workspace(settings, cwd)?;
     let settings = crate::with_dependencies(
         settings,
@@ -368,6 +368,7 @@ pub fn build(
     if run.is_some() && chosen.len() > 1 {
         chosen = vec![runnable(&chosen, &settings, host)?];
     }
+    require_profile(profile, &chosen, settings.workspace.is_some())?;
     // The compiler, its environment, and its pairing with the standard
     // library, checked for every member built before anything is built
     // (toolchain.md); members built together share one compiler.
@@ -545,33 +546,61 @@ pub fn build(
     Ok(terminated.exit_code())
 }
 
-/// The profile `--release` or `--profile` names, `dev` by default; only the
-/// two built in are accepted (`build.md`, "Profiles").
-pub(crate) fn profile_named(
-    release: bool,
-    name: Option<&str>,
-) -> Result<Profile, Box<dyn CunoError>> {
-    if release {
-        return Ok(Profile::Release);
+/// The profile `--release` or `--profile` names, `dev` by default. Each
+/// package built is checked for it ([`require_profile`]) once the settings are
+/// read (`build.md`, "Profiles").
+pub(crate) fn profile_named(release: bool, name: Option<&str>) -> Profile {
+    match (release, name) {
+        (true, _) => Profile::RELEASE,
+        (false, None) => Profile::DEV,
+        (false, Some(name)) => Profile::named(name),
     }
-    let Some(name) = name else {
-        return Ok(Profile::Dev);
-    };
-    Profile::parse(name).ok_or_else(|| {
-        Box::new(CommandError::UnknownProfile {
-            name: name.to_owned(),
-        }) as Box<dyn CunoError>
-    })
 }
 
-/// The profiles there are, as `--profile` takes them: `dev or release`.
-fn profile_names() -> String {
-    let names: Vec<&str> = Profile::ALL.iter().map(|(_, name)| *name).collect();
-    match names.split_last() {
+/// That each of `packages` has `profile`; a workspace's member that does
+/// not is named, as each member defines its own (`build.md`, "Profiles").
+pub(crate) fn require_profile(
+    profile: Profile,
+    packages: &[&ResolvedPackage],
+    workspace: bool,
+) -> Result<(), Box<dyn CunoError>> {
+    match packages.iter().find(|p| !p.manifest.has_profile(profile)) {
+        None => Ok(()),
+        Some(package) => Err(unknown_profile(
+            profile,
+            workspace.then(|| package.manifest.package.name.clone()),
+            &[package],
+        )),
+    }
+}
+
+/// The error for `--profile` naming `profile`: with `package`, the
+/// workspace's member being built that lacks it; without, no package of
+/// the project has it. The help lists the profiles of `having`: that
+/// member for a build, every package for `cuno clean`.
+pub(crate) fn unknown_profile(
+    profile: Profile,
+    package: Option<String>,
+    having: &[&ResolvedPackage],
+) -> Box<dyn CunoError> {
+    let mut names: Vec<&str> = Profile::BUILT_IN.iter().map(|p| p.as_str()).collect();
+    for package in having {
+        for custom in package.manifest.profiles.keys() {
+            if !names.contains(&custom.as_str()) {
+                names.push(custom.as_str());
+            }
+        }
+    }
+    let names = match names.split_last() {
         Some((last, [])) => (*last).to_owned(),
         Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
         None => String::new(),
-    }
+    };
+    Box::new(CommandError::UnknownProfile {
+        name: profile.as_str().to_owned(),
+        package,
+        names,
+    })
 }
 
 /// `--target`, which the build commands and lint take and nothing yet
@@ -596,10 +625,14 @@ pub enum CommandError {
         /// Where it was run.
         cwd: PathBuf,
     },
-    /// `--profile` names a profile cuno does not have.
+    /// `--profile` names a profile a package built does not have.
     UnknownProfile {
         /// The name given.
         name: String,
+        /// The member without it, in a workspace.
+        package: Option<String>,
+        /// The profiles that member has, as the help lists them.
+        names: String,
     },
     /// `--target`, reserved for cross-compiling.
     TargetNotSupported,
@@ -658,7 +691,16 @@ impl fmt::Display for CommandError {
                 "could not find Cuno.toml in {} or any parent directory",
                 cwd.display()
             ),
-            CommandError::UnknownProfile { name } => write!(f, "no profile named `{name}`"),
+            CommandError::UnknownProfile {
+                name,
+                package: None,
+                ..
+            } => write!(f, "no profile named `{name}`"),
+            CommandError::UnknownProfile {
+                name,
+                package: Some(package),
+                ..
+            } => write!(f, "no profile named `{name}` in `{package}`"),
             CommandError::TargetNotSupported => f.write_str("--target is not supported yet"),
             CommandError::PackageOutsideWorkspace => {
                 f.write_str("-p picks members of a workspace, and this project is in none")
@@ -726,7 +768,7 @@ impl CunoError for CommandError {
             CommandError::NoProject { .. } => {
                 Some("run it in a directory that holds a Cuno.toml, or below one".to_owned())
             }
-            CommandError::UnknownProfile { .. } => Some(format!("use {}", profile_names())),
+            CommandError::UnknownProfile { names, .. } => Some(format!("use {names}")),
             CommandError::WorkspaceRoot { .. } => {
                 Some("run it in the directory of the member to build".to_owned())
             }
@@ -796,20 +838,56 @@ mod tests {
         assert!(acted_on(&workspace, &members, None, &["nope".to_owned()]).is_err());
     }
 
-    /// `--profile` takes every profile `Profile` has, by the name
-    /// `Cuno.toml` writes it with, and no other; the help lists them all.
+    /// `--release` is `release`, no option `dev`, and `--profile` the
+    /// profile it names; each package built must have it, a workspace's
+    /// member that does not is named, and the help lists the profiles that
+    /// package has (`build.md`, "Profiles").
     ///
-    /// Mutation: write a profile name in `profile_named` instead of asking
-    /// `Profile`, or leave one out of `profile_names`; this test fails.
+    /// Mutation: let `--release` lose to `--profile`, accept a profile a
+    /// package does not define, name the member outside a workspace, or
+    /// leave a custom profile out of the help or list a built-in one twice;
+    /// this test fails.
     #[test]
-    fn every_profile_is_taken_by_its_name() {
-        for (profile, name) in Profile::ALL {
-            assert_eq!(profile_named(false, Some(name)).unwrap(), *profile);
-            assert!(profile_names().contains(name), "{name}");
+    fn a_profile_is_one_each_package_built_has() {
+        let package = |name: &str, profiles: &str| {
+            let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{profiles}");
+            let root = Path::new("w").join(name);
+            let manifest = cuno_manifest::parse_manifest(&text, Path::new("Cuno.toml"), &root)
+                .unwrap()
+                .value;
+            ResolvedPackage::new(root, manifest)
+        };
+        assert_eq!(profile_named(false, None), Profile::DEV);
+        assert_eq!(profile_named(true, None), Profile::RELEASE);
+        assert_eq!(profile_named(true, Some("dev")), Profile::RELEASE);
+        assert_eq!(profile_named(false, Some("release")), Profile::RELEASE);
+        assert_eq!(
+            profile_named(false, Some("profiling")).as_str(),
+            "profiling"
+        );
+
+        let game = package(
+            "game",
+            "[profile.release]\nlto = true\n[profile.profiling]\ninherits = \"release\"\n",
+        );
+        let editor = package("editor", "");
+        let profiling = Profile::named("profiling");
+        assert!(require_profile(profiling, &[&game], false).is_ok());
+        for profile in Profile::BUILT_IN {
+            assert!(require_profile(profile, &[&game, &editor], true).is_ok());
         }
-        assert_eq!(profile_named(false, None).unwrap(), Profile::Dev);
-        assert_eq!(profile_named(true, Some("dev")).unwrap(), Profile::Release);
-        assert!(profile_named(false, Some("bench")).is_err());
-        assert_eq!(profile_names(), "dev or release");
+        let refused = require_profile(profiling, &[&game, &editor], true).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "no profile named `profiling` in `editor`"
+        );
+        assert_eq!(refused.help().as_deref(), Some("use dev or release"));
+        let refused = require_profile(Profile::named("bench"), &[&game], false).unwrap_err();
+        assert_eq!(refused.to_string(), "no profile named `bench`");
+        assert_eq!(
+            refused.help().as_deref(),
+            Some("use dev, release or profiling")
+        );
+        assert_eq!(refused.exit_class(), ExitClass::Setup);
     }
 }

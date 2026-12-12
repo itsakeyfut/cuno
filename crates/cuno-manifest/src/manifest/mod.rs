@@ -240,6 +240,9 @@ pub struct ProfileTable {
     pub debug_assertions: Option<bool>,
     /// `lto`.
     pub lto: Option<bool>,
+    /// `inherits`: the profile this one builds on; only a custom profile
+    /// has one.
+    pub inherits: Option<Profile>,
 }
 
 /// One `[[bin]]`, its defaults filled in.
@@ -700,15 +703,56 @@ impl From<TargetOs> for Os {
     }
 }
 
-choices!(
-    /// A profile; only the two built in exist so far.
-    Profile {
-        /// The default.
-        Dev = "dev",
-        /// `--release`.
-        Release = "release",
+/// A profile, by its name: `dev`, `release`, or one a `Cuno.toml` defines
+/// with `inherits` (`docs/en/specs/build.md`, "Profiles"). A build in a
+/// workspace has one profile, which each member defines for itself, so
+/// what a profile sets is read from each package's manifest, not from here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Profile(&'static str);
+
+impl Profile {
+    /// The default.
+    pub const DEV: Profile = Profile("dev");
+    /// `--release`.
+    pub const RELEASE: Profile = Profile("release");
+    /// The profiles every package has.
+    pub const BUILT_IN: [Profile; 2] = [Profile::DEV, Profile::RELEASE];
+
+    /// The profile named `name`, whether or not a manifest defines it
+    /// ([`Manifest::has_profile`] asks that). A custom name is leaked to
+    /// keep `Profile` `Copy`, which every build step is handed: once per
+    /// call, bounded by the profile names one run reads, and harmless to
+    /// repeat, as profiles compare by their text.
+    pub fn named(name: &str) -> Profile {
+        Profile::BUILT_IN
+            .into_iter()
+            .find(|p| p.0 == name)
+            .unwrap_or_else(|| Profile(Box::leak(name.to_owned().into_boxed_str())))
     }
-);
+
+    /// The name, as `Cuno.toml` and `--profile` write it.
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+
+    /// Whether this is `dev` or `release`.
+    pub fn is_built_in(self) -> bool {
+        Profile::BUILT_IN.contains(&self)
+    }
+}
+
+/// The names a custom profile cannot take, compared without regard to
+/// case, as Windows' and macOS's file systems compare them: those cuno
+/// writes directly in the output directory, which is where a profile
+/// builds, then those Windows lets no file take (`docs/en/specs/build.md`,
+/// "Profiles"). The tests `a_profile_s_directory_is_its_own` (cuno-build)
+/// and `the_ide_directory_is_reserved_from_profiles` (cuno-cli) hold the
+/// first part to the directories cuno writes.
+pub const RESERVED_PROFILE_NAMES: [&str; 27] = [
+    "debug", "release", "recipes", "ide", "cross", "con", "prn", "aux", "nul", "com1", "com2",
+    "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5",
+    "lpt6", "lpt7", "lpt8", "lpt9",
+];
 choices!(
     /// `[fmt] style`.
     FmtStyle {
@@ -1508,6 +1552,133 @@ impl Check<'_> {
         self.doc.error(path, message, None)
     }
 
+    /// `[profile.<name>] inherits`, read: none on `dev` and `release`,
+    /// one on every other profile, naming one `Cuno.toml` has or a built-in
+    /// one; a custom profile's name checked as well
+    /// (`docs/en/specs/build.md`, "Profiles").
+    fn inherits(
+        &self,
+        prefix: &str,
+        profile: Profile,
+        value: Option<toml::Value>,
+        defined: &BTreeMap<String, RawProfile>,
+    ) -> Result<Option<Profile>, ConfigError> {
+        let file = self.doc.file.display();
+        if profile.is_built_in() {
+            return match value {
+                None => Ok(None),
+                Some(_) => Err(self.error(
+                    &format!("{prefix}.inherits"),
+                    format!(
+                        "`{prefix}` cannot have `inherits` in {file}: `{}` is built in",
+                        profile.as_str()
+                    ),
+                )),
+            };
+        }
+        let name = profile.as_str();
+        let well_formed = name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !well_formed {
+            return Err(self.error(
+                prefix,
+                format!(
+                    "`{name}` in {file} is not a profile name: it starts with an ASCII letter and holds only ASCII letters, digits, `-` and `_`"
+                ),
+            ));
+        }
+        if RESERVED_PROFILE_NAMES
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(name))
+        {
+            return Err(self.error(
+                prefix,
+                format!(
+                    "`{name}` in {file} cannot name a profile: `{}` is reserved for a directory in the output directory",
+                    name.to_ascii_lowercase()
+                ),
+            ));
+        }
+        let path = format!("{prefix}.inherits");
+        let Some(value) = value else {
+            return Err(self.error(
+                prefix,
+                format!("`{prefix}` in {file} has no `inherits`; a custom profile builds on `dev`, `release` or another one"),
+            ));
+        };
+        let Some(parent) = value.as_str() else {
+            return Err(self.error(&path, format!("`{path}` in {file} is not a profile name")));
+        };
+        if parent == name {
+            return Err(self.error(&path, format!("`{path}` in {file} names its own profile")));
+        }
+        let parent = Profile::named(parent);
+        if !parent.is_built_in() && !defined.contains_key(parent.as_str()) {
+            return Err(self.error(
+                &path,
+                format!(
+                    "`{path}` in {file} names `{}`, which is not a profile",
+                    parent.as_str()
+                ),
+            ));
+        }
+        Ok(Some(parent))
+    }
+
+    /// That no two profiles differ only in case: they would build in one
+    /// directory on Windows and macOS (`docs/en/specs/build.md`,
+    /// "Profiles").
+    fn distinct_in_any_case(
+        &self,
+        profiles: &BTreeMap<Profile, ProfileTable>,
+    ) -> Result<(), ConfigError> {
+        let names: Vec<&str> = profiles.keys().map(|p| p.as_str()).collect();
+        for (i, name) in names.iter().enumerate() {
+            if let Some(other) = names[..i].iter().find(|o| o.eq_ignore_ascii_case(name)) {
+                let prefix = format!("profile.{}", key(name));
+                return Err(self.error(
+                    &prefix,
+                    format!(
+                        "`{prefix}` in {} differs from `profile.{}` only in case; they would build in one directory",
+                        self.doc.file.display(),
+                        key(other)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// That `profile`'s `inherits` reach `dev` or `release` without coming
+    /// back to a profile on the way.
+    fn inheritance_ends(
+        &self,
+        profile: Profile,
+        profiles: &BTreeMap<Profile, ProfileTable>,
+    ) -> Result<(), ConfigError> {
+        let mut seen = vec![profile];
+        let mut at = profile;
+        while let Some(parent) = profiles.get(&at).and_then(|t| t.inherits) {
+            if seen.contains(&parent) {
+                let path = format!("profile.{}.inherits", key(profile.as_str()));
+                let chain: Vec<&str> = seen.iter().chain([&parent]).map(|p| p.as_str()).collect();
+                return Err(self.error(
+                    &path,
+                    format!(
+                        "`{path}` in {} forms a cycle: {}",
+                        self.doc.file.display(),
+                        chain.join(" -> ")
+                    ),
+                ));
+            }
+            seen.push(parent);
+            at = parent;
+        }
+        Ok(())
+    }
+
     fn not_yet(&self, path: &str, what: &str) -> ConfigError {
         self.doc.error(
             path,
@@ -1798,15 +1969,16 @@ impl Check<'_> {
 
         let mut profiles = BTreeMap::new();
         let mut profile_build = BTreeMap::new();
-        for (name, table) in raw.profile.unwrap_or_default() {
-            let prefix = format!("profile.{}", key(&name));
-            let Some(profile) = Profile::parse(&name) else {
-                return Err(self.not_yet(&prefix, "a profile other than `dev` and `release`"));
-            };
-            if table.inherits.is_some() {
-                return Err(self.not_yet(&format!("{prefix}.inherits"), "`inherits`"));
-            }
-            let opt_level = self.opt_level(&format!("{prefix}.opt-level"), table.opt_level)?;
+        let raw_profiles = raw.profile.unwrap_or_default();
+        // Two passes: `inherits` needs every name defined, so the tables
+        // are read borrowed first, and their `build` moved out after.
+        for (name, table) in &raw_profiles {
+            let prefix = format!("profile.{}", key(name));
+            let profile = Profile::named(name);
+            let inherits =
+                self.inherits(&prefix, profile, table.inherits.clone(), &raw_profiles)?;
+            let opt_level =
+                self.opt_level(&format!("{prefix}.opt-level"), table.opt_level.clone())?;
             profiles.insert(
                 profile,
                 ProfileTable {
@@ -1814,15 +1986,22 @@ impl Check<'_> {
                     debug_info: table.debug_info,
                     debug_assertions: table.debug_assertions,
                     lto: table.lto,
+                    inherits,
                 },
             );
+        }
+        for (name, table) in raw_profiles {
             if let Some(build) = table.build {
                 profile_build.insert(
-                    profile,
-                    self.nested_build(&format!("{prefix}.build"), build)?,
+                    Profile::named(&name),
+                    self.nested_build(&format!("profile.{}.build", key(&name)), build)?,
                 );
             }
         }
+        for profile in profiles.keys() {
+            self.inheritance_ends(*profile, &profiles)?;
+        }
+        self.distinct_in_any_case(&profiles)?;
 
         let bins = raw
             .bin
@@ -2790,16 +2969,17 @@ indent-width = 2
             Some(vec!["NOMINMAX".into()])
         );
         assert_eq!(
-            m.profile_build[&Profile::Dev].defines,
+            m.profile_build[&Profile::DEV].defines,
             Some(vec!["GAME_DEBUG".into()])
         );
         assert_eq!(
-            m.profiles[&Profile::Release],
+            m.profiles[&Profile::RELEASE],
             ProfileTable {
                 opt_level: Some(OptLevel::Size),
                 debug_info: Some(true),
                 debug_assertions: Some(false),
                 lto: Some(true),
+                inherits: None,
             }
         );
         assert_eq!(
@@ -3178,15 +3358,87 @@ indent-width = 2
                 5,
                 "is neither a table nor a version",
             ),
-            (
-                "[profile.bench]\nopt-level = 3\n",
-                4,
-                "other than `dev` and `release`",
-            ),
+            ("[profile.bench]\nopt-level = 3\n", 4, "has no `inherits`"),
             (
                 "[profile.release]\ninherits = \"dev\"\n",
                 5,
-                "`inherits` is not available yet",
+                "cannot have `inherits`",
+            ),
+            (
+                "[profile.dev]\ninherits = \"release\"\n",
+                5,
+                "cannot have `inherits`",
+            ),
+            (
+                "[profile.p]\ninherits = \"nope\"\n",
+                5,
+                "names `nope`, which is not a profile",
+            ),
+            ("[profile.p]\ninherits = 3\n", 5, "is not a profile name"),
+            (
+                "[profile.p]\ninherits = \"p\"\n",
+                5,
+                "names its own profile",
+            ),
+            (
+                "[profile.a]\ninherits = \"b\"\n[profile.b]\ninherits = \"a\"\n",
+                5,
+                "forms a cycle: a -> b -> a",
+            ),
+            (
+                "[profile.Debug]\ninherits = \"dev\"\n",
+                4,
+                "`debug` is reserved",
+            ),
+            (
+                "[profile.recipes]\ninherits = \"dev\"\n",
+                4,
+                "`recipes` is reserved",
+            ),
+            (
+                "[profile.IDE]\ninherits = \"dev\"\n",
+                4,
+                "`ide` is reserved",
+            ),
+            (
+                "[profile.Cross]\ninherits = \"dev\"\n",
+                4,
+                "`cross` is reserved",
+            ),
+            (
+                "[profile.NUL]\ninherits = \"dev\"\n",
+                4,
+                "`nul` is reserved",
+            ),
+            (
+                "[profile.com7]\ninherits = \"dev\"\n",
+                4,
+                "`com7` is reserved",
+            ),
+            (
+                "[profile.Fast]\ninherits = \"release\"\n[profile.fast]\ninherits = \"dev\"\n",
+                6,
+                "`profile.fast` in Cuno.toml differs from `profile.Fast` only in case",
+            ),
+            (
+                "[profile.\"日本\"]\ninherits = \"dev\"\n",
+                4,
+                "is not a profile name: it starts",
+            ),
+            (
+                "[profile.\"pé\"]\ninherits = \"dev\"\n",
+                4,
+                "is not a profile name: it starts",
+            ),
+            (
+                "[profile.1x]\ninherits = \"dev\"\n",
+                4,
+                "is not a profile name: it starts",
+            ),
+            (
+                "[profile.\"a b\"]\ninherits = \"dev\"\n",
+                4,
+                "is not a profile name: it starts",
             ),
         ];
         let cases = whole
@@ -3258,7 +3510,7 @@ indent-width = 2
         assert_eq!(m.target_dir, None);
         assert_eq!(m.platform.len(), 1);
         assert_eq!(m.platform[&Os::Linux], BuildTable::default());
-        assert_eq!(m.profile_build[&Profile::Dev], BuildTable::default());
+        assert_eq!(m.profile_build[&Profile::DEV], BuildTable::default());
         assert!(m.compiler_flags.is_empty());
         assert_eq!(m.constraints, Constraints::default());
     }
@@ -3368,13 +3620,13 @@ indent-width = 2
             )))
             .unwrap()
             .value;
-            assert_eq!(m.profiles[&Profile::Dev].opt_level, Some(level), "{text}");
-            assert_eq!(m.profiles[&Profile::Release], ProfileTable::default());
+            assert_eq!(m.profiles[&Profile::DEV].opt_level, Some(level), "{text}");
+            assert_eq!(m.profiles[&Profile::RELEASE], ProfileTable::default());
             assert_eq!(
-                m.profile_build[&Profile::Release].defines,
+                m.profile_build[&Profile::RELEASE].defines,
                 Some(vec!["R".into()])
             );
-            assert!(!m.profile_build.contains_key(&Profile::Dev));
+            assert!(!m.profile_build.contains_key(&Profile::DEV));
         }
     }
 
@@ -3818,11 +4070,11 @@ indent-width = 2
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            programs(Os::Windows, Profile::Release),
+            programs(Os::Windows, Profile::RELEASE),
             ["glslc", "rc", "pack"]
         );
-        assert_eq!(programs(Os::Windows, Profile::Dev), ["glslc", "rc"]);
-        assert_eq!(programs(Os::Linux, Profile::Dev), ["glslc", "x"]);
+        assert_eq!(programs(Os::Windows, Profile::DEV), ["glslc", "rc"]);
+        assert_eq!(programs(Os::Linux, Profile::DEV), ["glslc", "x"]);
     }
 
     /// Every case the spec makes an error when the settings are read is

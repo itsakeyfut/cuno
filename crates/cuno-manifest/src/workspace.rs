@@ -637,7 +637,7 @@ mod tests {
             .value
         };
         let engine = load("engine");
-        let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::Release);
+        let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::RELEASE);
         assert_eq!(built.defines, ["W", "B", "P", "R"]);
         assert_eq!(built.flags, ["-fw", "-fm"]);
         assert_eq!(built.warnings, cuno_toolchain::flags::Warnings::Default);
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(game.compiler, None);
         assert_eq!(game.workspace_compiler.as_deref(), Some("clang"));
         assert_eq!(
-            game.build_settings(Os::Linux, CompilerName::Gcc, Profile::Dev)
+            game.build_settings(Os::Linux, CompilerName::Gcc, Profile::DEV)
                 .defines,
             ["W"]
         );
@@ -893,7 +893,7 @@ mod tests {
             .value
         };
         let runtime = |m: &Manifest| {
-            m.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev)
+            m.build_settings(Os::Windows, CompilerName::Msvc, Profile::DEV)
                 .runtime
         };
         // A dependency in no workspace, built for a member.
@@ -1384,7 +1384,7 @@ mod tests {
         )
         .unwrap()
         .value;
-        let built = alone.build_settings(Os::Windows, CompilerName::Clang, Profile::Dev);
+        let built = alone.build_settings(Os::Windows, CompilerName::Clang, Profile::DEV);
         assert_eq!(built.defines, ["B", "P"]);
         assert_eq!(built.flags, ["-fb", "-fp"]);
         assert_eq!(built.warnings, cuno_toolchain::flags::Warnings::Default);
@@ -1413,7 +1413,7 @@ mod tests {
         )
         .unwrap()
         .value;
-        let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::Dev);
+        let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::DEV);
         assert_eq!(built.defines, ["B", "W", "M"]);
         assert_eq!(built.flags, ["-fb", "-fw"]);
         assert_eq!(engine.base_compiler.as_deref(), Some("clang"));
@@ -1567,7 +1567,7 @@ mod tests {
         )
         .unwrap()
         .value;
-        let built = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev);
+        let built = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::DEV);
         assert_eq!(built.runtime, Runtime::Static);
         assert!(!built.exceptions && !built.rtti);
         assert_eq!(built.links, ["a", "w"]);

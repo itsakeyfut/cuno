@@ -913,7 +913,7 @@ mod tests {
         let sources = sources();
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             target,
@@ -922,7 +922,7 @@ mod tests {
             compile_settings(
                 None,
                 kind,
-                Profile::Dev,
+                Profile::DEV,
                 lang,
                 target,
                 Path::new(BUNDLED),
@@ -1042,7 +1042,7 @@ mod tests {
         assert_eq!(archive.after, body);
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -1415,7 +1415,7 @@ mod tests {
         let mut build = compile_settings(
             None,
             CompilerKind::Clang,
-            Profile::Dev,
+            Profile::DEV,
             Lang::Cxx,
             Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
@@ -1456,7 +1456,7 @@ mod tests {
         let mut build = compile_settings(
             None,
             CompilerKind::Gcc,
-            Profile::Dev,
+            Profile::DEV,
             Lang::Cxx,
             Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
@@ -1499,7 +1499,7 @@ mod tests {
         let mut build = compile_settings(
             None,
             CompilerKind::Gcc,
-            Profile::Dev,
+            Profile::DEV,
             Lang::C,
             linux,
             Path::new(BUNDLED),
@@ -1528,7 +1528,7 @@ mod tests {
     fn gcc_s_paths_are_named_from_the_root() {
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -1538,7 +1538,7 @@ mod tests {
                 compile_settings(
                     None,
                     kind,
-                    Profile::Dev,
+                    Profile::DEV,
                     lang,
                     Target::native(HostOs::Windows).unwrap(),
                     Path::new(BUNDLED),
@@ -1678,7 +1678,7 @@ mod tests {
     fn gcc_links_cxx_with_g_plus_plus_and_looks_for_every_name() {
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -1688,7 +1688,7 @@ mod tests {
             compile_settings(
                 None,
                 kind,
-                Profile::Dev,
+                Profile::DEV,
                 lang,
                 Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
@@ -1765,7 +1765,7 @@ mod tests {
         let sources = sources();
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -1775,7 +1775,7 @@ mod tests {
             let mut settings = compile_settings(
                 None,
                 kind,
-                Profile::Dev,
+                Profile::DEV,
                 lang,
                 Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
@@ -1832,7 +1832,7 @@ mod tests {
             let sources = sources();
             let layout = Layout::new(
                 &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-                Profile::Dev,
+                Profile::DEV,
                 Path::new("C:/p"),
                 HostOs::Windows,
                 Target::native(HostOs::Windows).unwrap(),
@@ -1841,7 +1841,7 @@ mod tests {
                 compile_settings(
                     None,
                     kind,
-                    Profile::Dev,
+                    Profile::DEV,
                     lang,
                     Target::native(HostOs::Windows).unwrap(),
                     Path::new(BUNDLED),
@@ -1947,7 +1947,7 @@ mod tests {
     fn dependency_libraries_follow_the_objects_on_every_link() {
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -1957,7 +1957,7 @@ mod tests {
             compile_settings(
                 None,
                 kind,
-                Profile::Dev,
+                Profile::DEV,
                 lang,
                 Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
@@ -2056,7 +2056,7 @@ mod tests {
     fn test_plan(products: Products<'_>, sources: &Sources) -> Graph {
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -2067,7 +2067,7 @@ mod tests {
             compile_settings(
                 None,
                 kind,
-                Profile::Dev,
+                Profile::DEV,
                 lang,
                 Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),

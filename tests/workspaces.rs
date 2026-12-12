@@ -1061,3 +1061,44 @@ fn two_packages_build_with_one_base() {
     let run = build("c");
     assert_eq!(run.code, Some(0), "{}", run.stderr);
 }
+
+/// Each member defines its own custom profile: a member built with one it
+/// does not define is named, and a member's dependency builds with the
+/// profile of the member that uses it (`docs/en/specs/build.md`,
+/// "Profiles").
+///
+/// Mutation: accept a profile only some members define, or build a
+/// dependency without the profile of the member using it; this test
+/// fails.
+#[test]
+fn a_member_without_the_profile_is_named() {
+    let p = workspace().file(
+        "game/Cuno.toml",
+        "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n\n[profile.profiling]\ninherits = \"release\"\n",
+    );
+    let refused = cuno_in(&p, ".", &["build", "--profile", "profiling"]);
+    assert_eq!(refused.code, Some(3), "{}", refused.stderr);
+    assert!(
+        refused.stderr.ends_with(
+            "error: no profile named `profiling` in `engine`\nhelp: use dev or release\n"
+        ),
+        "{}",
+        refused.stderr
+    );
+    let Some(compiler) = compiler() else { return };
+    let run = cuno_in(
+        &p,
+        ".",
+        &[
+            "build",
+            "-p",
+            "game",
+            "--profile",
+            "profiling",
+            "--compiler",
+            compiler,
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(p.path().join("target/profiling").is_dir());
+}

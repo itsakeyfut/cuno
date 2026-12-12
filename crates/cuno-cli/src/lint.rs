@@ -64,7 +64,7 @@ pub fn lint(
         &checked,
         &settings,
         toolchain::ReadyFor::Lint,
-        Profile::Dev,
+        Profile::DEV,
         env,
         host,
         target,

@@ -123,7 +123,6 @@ Items and values outside MVP fall into two categories by how they are handled wh
 - `compiler = "safec"` (including when specified via `--compiler`, `CUNO_COMPILER`, or config.toml)
   - It is an error only when it is the compiler selected. If a higher layer overrides it with another compiler, it is not an error (just as `[toolchain.version]` checks only the constraint of the compiler used).
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
-- Custom profiles (`inherits`, and `--profile` other than `dev` / `release`)
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link`, `default-features`, `optional` and `package` in `[dependencies]`
@@ -456,7 +455,7 @@ Values of `framework`:
 
 ### `[profile.<name>]`
 
-`dev` (default) and `release` are built in. Custom profiles are created by inheriting an existing one with `inherits` ([build.md](build.md)).
+`dev` (default) and `release` are built in. Custom profiles are created by inheriting an existing one with `inherits` ([build.md](build.md#profiles)).
 
 | Item | `dev` default | `release` default | Description |
 |---|---|---|---|

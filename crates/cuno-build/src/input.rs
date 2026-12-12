@@ -79,7 +79,7 @@ pub fn editor_settings(
     compile_settings(
         package,
         kind,
-        Profile::Dev,
+        Profile::DEV,
         lang,
         target,
         bundled,
@@ -287,22 +287,22 @@ defines = ["RELEASE_ONLY"]
     #[test]
     fn every_layer_for_this_host_compiler_and_profile_applies() {
         let m = manifest(LAYERED);
-        let dev = settings(&m, CompilerKind::ClangCl, Profile::Dev, Lang::Cxx);
+        let dev = settings(&m, CompilerKind::ClangCl, Profile::DEV, Lang::Cxx);
         assert_eq!(dev.build.defines, ["SHARED", "ON_WINDOWS"]);
         assert_eq!(dev.build.flags, ["/DCLANG_CL_ONLY"]);
         assert_eq!(
             dev.include_dirs,
             [PathBuf::from("C:/p/src"), PathBuf::from(BUNDLED)]
         );
-        assert_eq!(dev.profile, m.profile_settings(Profile::Dev));
+        assert_eq!(dev.profile, m.profile_settings(Profile::DEV));
 
-        let release = settings(&m, CompilerKind::Msvc, Profile::Release, Lang::Cxx);
+        let release = settings(&m, CompilerKind::Msvc, Profile::RELEASE, Lang::Cxx);
         assert_eq!(
             release.build.defines,
             ["SHARED", "ON_WINDOWS", "RELEASE_ONLY"]
         );
         assert_eq!(release.build.flags, ["/DMSVC_ONLY"]);
-        assert_eq!(release.profile, m.profile_settings(Profile::Release));
+        assert_eq!(release.profile, m.profile_settings(Profile::RELEASE));
     }
 
     /// A library from the recipe index, reached directly or through a
@@ -342,7 +342,7 @@ defines = ["RELEASE_ONLY"]
             compile_settings(
                 Some(p),
                 CompilerKind::Gcc,
-                Profile::Dev,
+                Profile::DEV,
                 Lang::Cxx,
                 Target::native(HostOs::Windows).unwrap(),
                 Path::new(BUNDLED),
@@ -387,7 +387,7 @@ defines = ["RELEASE_ONLY"]
         let m = manifest(
             "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\n\n[build]\ndefines = [\"USER\"]\n\n[lib]\npublic-headers = [\"b\", \"a\"]\n",
         );
-        let lib = settings(&m, CompilerKind::Gcc, Profile::Dev, Lang::Cxx);
+        let lib = settings(&m, CompilerKind::Gcc, Profile::DEV, Lang::Cxx);
         assert_eq!(lib.build.defines, ["USER", "MY_LIB_API="]);
         assert_eq!(
             lib.include_dirs,
@@ -395,7 +395,7 @@ defines = ["RELEASE_ONLY"]
         );
 
         let program = manifest("[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\n");
-        let program = settings(&program, CompilerKind::Gcc, Profile::Dev, Lang::Cxx);
+        let program = settings(&program, CompilerKind::Gcc, Profile::DEV, Lang::Cxx);
         assert!(
             program.build.defines.is_empty(),
             "{:?}",
@@ -404,7 +404,7 @@ defines = ["RELEASE_ONLY"]
         let outside = compile_settings(
             None,
             CompilerKind::Gcc,
-            Profile::Dev,
+            Profile::DEV,
             Lang::Cxx,
             Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
@@ -423,9 +423,9 @@ defines = ["RELEASE_ONLY"]
     #[test]
     fn each_language_gets_its_own_standard() {
         let m = manifest(LAYERED);
-        let cxx = settings(&m, CompilerKind::Msvc, Profile::Dev, Lang::Cxx);
+        let cxx = settings(&m, CompilerKind::Msvc, Profile::DEV, Lang::Cxx);
         assert_eq!((cxx.lang, cxx.standard), (Lang::Cxx, Standard::Cxx17));
-        let c = settings(&m, CompilerKind::Msvc, Profile::Dev, Lang::C);
+        let c = settings(&m, CompilerKind::Msvc, Profile::DEV, Lang::C);
         assert_eq!((c.lang, c.standard), (Lang::C, Standard::C17));
         let flags: Vec<_> = compile_flags(&c.input())
             .into_iter()
@@ -446,7 +446,7 @@ defines = ["RELEASE_ONLY"]
         let s = compile_settings(
             None,
             CompilerKind::Clang,
-            Profile::Dev,
+            Profile::DEV,
             Lang::Cxx,
             Target::native(HostOs::Windows).unwrap(),
             Path::new(BUNDLED),
@@ -495,7 +495,7 @@ defines = ["RELEASE_ONLY"]
             compile_settings(
                 Some(p),
                 CompilerKind::Gcc,
-                Profile::Dev,
+                Profile::DEV,
                 Lang::Cxx,
                 Target::native(host).unwrap(),
                 Path::new(BUNDLED),
@@ -549,7 +549,7 @@ defines = ["RELEASE_ONLY"]
             let settings = compile_settings(
                 Some(&lib),
                 CompilerKind::Gcc,
-                Profile::Dev,
+                Profile::DEV,
                 Lang::Cxx,
                 Target::native(HostOs::Linux).unwrap(),
                 Path::new(BUNDLED),
@@ -572,7 +572,7 @@ defines = ["RELEASE_ONLY"]
         let other = compile_settings(
             Some(&ResolvedPackage::new("C:/p", m.clone())),
             CompilerKind::Clang,
-            Profile::Dev,
+            Profile::DEV,
             Lang::Cxx,
             Target::native(HostOs::Linux).unwrap(),
             Path::new(BUNDLED),

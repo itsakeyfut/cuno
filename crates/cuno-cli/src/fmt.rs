@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use cuno_build::sources;
 use cuno_build::toolchain;
 use cuno_core::{CunoError, Env, Shell};
-use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
+use cuno_manifest::{ConfigError, Settings};
 use cuno_toolchain::llvm::Tool;
 use cuno_toolchain::select;
 use cuno_toolchain::{HostOs, SystemRunner};
@@ -39,24 +39,7 @@ pub fn fmt(
     }
     // fmt resolves no dependency: a workspace's members are read as they
     // are written.
-    if let Some(workspace) = &settings.workspace {
-        let mut members = Vec::new();
-        for member in &workspace.members {
-            let manifest = cuno_manifest::load_package(
-                &cuno_manifest::Project {
-                    root: member.root.clone(),
-                },
-                Some(workspace),
-                host.name_case(),
-                cwd,
-                &crate::quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd),
-            )
-            .map_err(boxed)?
-            .value;
-            members.push(ResolvedPackage::new(member.root.clone(), manifest));
-        }
-        settings.members = members;
-    }
+    settings.members = crate::members_as_written(&settings, env, host, cwd)?;
     let chosen = chosen_members(&settings, packages)?;
     // Files are named from the workspace's root in one, from the package's
     // otherwise.

@@ -95,7 +95,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
     let request = Request {
         package,
         target_dir: &settings.target_dir,
-        profile: Profile::Dev,
+        profile: Profile::DEV,
         goal: Goal::Test,
         host,
         target,
@@ -535,7 +535,7 @@ fn ready_asks_the_registry_it_is_given() {
             cuno_build::toolchain::ReadyFor::Build,
             &settings,
             package,
-            Profile::Dev,
+            Profile::DEV,
             &env,
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),

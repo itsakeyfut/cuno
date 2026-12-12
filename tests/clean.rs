@@ -322,3 +322,55 @@ fn make_link(link: &std::path::Path, to: &std::path::Path) {
 fn make_link(link: &std::path::Path, to: &std::path::Path) {
     std::os::unix::fs::symlink(to, link).unwrap();
 }
+
+/// `--profile` takes a custom profile the project defines and removes its
+/// directory alone.
+///
+/// Mutation: refuse a profile `Cuno.toml` defines, or remove another
+/// profile's directory; this test fails.
+#[test]
+fn a_custom_profile_s_output_is_removed_alone() {
+    let project = built()
+        .file(
+            "Cuno.toml",
+            &format!("{MANIFEST}[profile.profiling]\ninherits = \"release\"\n"),
+        )
+        .file("target/profiling/app.exe", "");
+    let run = project.cuno(&["clean", "--profile", "profiling"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!project.path().join("target/profiling").exists());
+    assert!(project.path().join("target/release/app.exe").is_file());
+    assert!(project.path().join("target/debug/app.exe").is_file());
+}
+
+/// At a workspace's root, `--profile` takes a custom profile any member
+/// defines, read from the members as written; one none defines is refused
+/// with every member's profiles in the help.
+///
+/// Mutation: look only at the root's package, which a workspace's root
+/// does not have, require every member to define it, or leave the
+/// members' profiles out of the help; this test fails.
+#[test]
+fn a_member_s_custom_profile_is_cleaned_from_the_root() {
+    let project = Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"g\", \"e\"]\n")
+        .file(
+            "g/Cuno.toml",
+            "[package]\nname = \"g\"\nversion = \"0.1.0\"\n[profile.prof]\ninherits = \"release\"\n",
+        )
+        .file("g/src/main.cpp", "int main() {}\n")
+        .file("e/Cuno.toml", "[package]\nname = \"e\"\nversion = \"0.1.0\"\n")
+        .file("e/src/main.cpp", "int main() {}\n")
+        .file(MARKER, "")
+        .file("target/prof/g.exe", "")
+        .file("target/debug/g.exe", "");
+    project.cuno(&["clean", "--profile", "nope"]).assert(
+        3,
+        "",
+        "error: no profile named `nope`\nhelp: use dev, release or prof\n",
+    );
+    let run = project.cuno(&["clean", "--profile", "prof"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!project.path().join("target/prof").exists());
+    assert!(project.path().join("target/debug/g.exe").is_file());
+}

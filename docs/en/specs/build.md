@@ -585,7 +585,8 @@ warning: could not write compile_commands.json: <reason>
 The default is `target/`. Its contents are organized by target.
 
 - Normal: `target/<profile name>/`. However, the `dev` profile uses `debug/`, as in Cargo (`target/debug/`, `target/release/`; custom profiles keep their name, e.g. `target/profiling/`).
-- When cross-compiling: `target/<target>/<profile name>/`
+- When cross-compiling: `target/cross/<target>/<profile name>/`
+  - Reason: grouping them under `cross` keeps a custom profile named like a target (`aarch64-linux-android` and so on) from pointing to the same directory.
 - Test builds: `target/<profile name>/test/<package name>/` (below).
 - Intermediate files (objects, etc.): `target/<profile name>/obj/<package name>/`. Prevents collisions when multiple projects share the output directory.
 - Libraries (`[lib]`): `target/<profile name>/lib/`; the DLL alone in `target/<profile name>/` ([project-layout.md](project-layout.md#libraries); for their names, see "Building a library" above).
@@ -701,15 +702,29 @@ The path length above is measured on the path as written through the link. `cuno
 
 `dev` (default) and `release` are built in. Switch with `--release`.
 
-In MVP, `--profile` accepts only `dev` / `release`. Anything else is an error (exit code 3). Custom profiles are "Later".
-
-Custom profiles can be created by inheriting an existing one (same as Cargo).
+Custom profiles can be created by inheriting an existing one. Use one with `--profile <name>`.
 
 ```toml
 [profile.profiling]
 inherits = "release"   # Profile to inherit from (dev / release / another custom profile)
 debug-info = true
+
+[profile.profiling.build]
+defines = ["PROFILING"]
 ```
+
+- A custom profile requires `inherits`. Without it, it is an error (exit code 3). `inherits` cannot be written in `dev` and `release`. A chain of inheritance ends at `dev` or `release`. A cycle, or a profile that does not exist, is an error (exit code 3).
+- Values are layered starting from the parent. For `opt-level`, `debug-info`, `debug-assertions` and `lto`, what is written overrides the parent's value. `[profile.<name>.build]` is also layered on top of the parent's `[profile.<parent>.build]` (the same layering as the other layers; [manifest.md](manifest.md#settings-layering)).
+  - Reason: if definitions written in `release` were silently dropped in a profile that inherits from it, the build would use flags different from what `Cuno.toml` intends.
+- The output directory is `target/<name>/` (`debug` for `dev`, `release` for `release`). A name is ASCII letters, digits, `-` and `_`, and starts with a letter. The following names cannot be used (case-insensitive). A name that breaks these rules is an error (exit code 3).
+  - Names of the directories cuno writes directly under the output directory: `debug`, `release`, `recipes`, `ide`, `cross`
+  - Names Windows does not allow for files: `con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`
+- Two profiles that differ only in case (`Fast` and `fast`) cannot both be defined in one `Cuno.toml`. Doing so is an error (exit code 3).
+  - Reason (for this item and the one above): if two builds with different settings overwrote each other in the same place, every switch would rebuild everything, and stale artifacts could be used. The default file systems of Windows and macOS are case-insensitive, so `Fast` and `fast` become the same directory. So that the same `Cuno.toml` reads the same on every OS, cuno refuses these on every OS.
+- In a workspace, each member defines a custom profile in its own `Cuno.toml`. If any member being built does not have the profile, it is an error (exit code 3) that names the member.
+  - Reason: this matches `dev` / `release`, whose settings are per member. Building a member that lacks the profile with another profile without a word would use flags other than `Cuno.toml` means.
+- Dependencies are also built with the root's profile (with its inheritance resolved) ([dependencies.md](dependencies.md#building-together-with-dependencies)). CMake builds of recipes, as before, do not depend on the profile.
+- A profile given to `--profile` that does not exist is an error (exit code 3), which shows the ones that exist (`help: use dev, release or profiling`).
 
 For descriptions of each item and its values, see `[profile.<name>]` in [manifest.md](manifest.md).
 

@@ -130,7 +130,7 @@ pub fn run_rules(
         if let Some(recipe) = dependency.recipe() {
             plan_recipe(
                 tool,
-                Profile::Dev,
+                Profile::DEV,
                 host,
                 target,
                 dependency,
@@ -149,7 +149,7 @@ pub fn run_rules(
             runs_in: package.root(),
             target_dir,
             tool,
-            profile: Profile::Dev,
+            profile: Profile::DEV,
             host,
             target,
             jobs,
@@ -215,7 +215,7 @@ fn editor_graph(
         products: Products::CompileCommands,
         // The test build's objects: what compile_commands.json describes is
         // compiled with `CUNO_TEST` (build.md, "Output").
-        layout: &Layout::new(target_dir, Profile::Dev, root, host, target).running_in(runs_in),
+        layout: &Layout::new(target_dir, Profile::DEV, root, host, target).running_in(runs_in),
         kind: tool.selected.kind,
         version: tool.selected.version,
         program: &tool.selected.executable,
@@ -1741,7 +1741,7 @@ pub(crate) mod tests {
         let request = Request {
             package: &package,
             target_dir: &cuno_manifest::OutputDir::for_tests(workspace.join("target")),
-            profile: Profile::Dev,
+            profile: Profile::DEV,
             goal: Goal::Build,
             host: HostOs::Windows,
             target: Target::native(HostOs::Windows).unwrap(),
@@ -2125,7 +2125,7 @@ pub(crate) mod tests {
         fn default() -> Self {
             Options {
                 goal: Goal::Build,
-                profile: Profile::Dev,
+                profile: Profile::DEV,
                 jobs: 1,
                 verbose: false,
                 quiet: true,
@@ -2380,7 +2380,7 @@ pub(crate) mod tests {
         let request = Request {
             package,
             target_dir: &cuno_manifest::OutputDir::for_tests(package.root().join("target")),
-            profile: Profile::Dev,
+            profile: Profile::DEV,
             goal: Goal::Build,
             host: HostOs::Windows,
             target,
@@ -2481,7 +2481,7 @@ pub(crate) mod tests {
         app.dependencies.push(std::sync::Arc::new(mini));
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
-            Profile::Dev,
+            Profile::DEV,
             root.path(),
             HostOs::Linux,
             Target::native(HostOs::Linux).unwrap(),
@@ -3041,7 +3041,7 @@ pub(crate) mod tests {
             &fake,
             Options {
                 goal: Goal::Test,
-                profile: Profile::Release,
+                profile: Profile::RELEASE,
                 ..Options::default()
             },
         )
@@ -3288,7 +3288,7 @@ defines = [\"X=1\"]
         let host = HostOs::current();
         let layout = Layout::new(
             &target,
-            Profile::Dev,
+            Profile::DEV,
             &root.join("p"),
             host,
             Target::native(host).unwrap(),
