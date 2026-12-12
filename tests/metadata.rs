@@ -37,11 +37,50 @@ fn cuno_in(p: &Project, dir: &str, args: &[&str]) -> Run {
     p.run_command(cmd)
 }
 
+/// `cuno metadata`'s run and JSON in `dir` of `p`, with `args`, which
+/// must succeed.
+fn metadata_with(p: &Project, dir: &str, args: &[&str]) -> (Run, Value) {
+    let mut all = vec!["metadata"];
+    all.extend_from_slice(args);
+    let run = cuno_in(p, dir, &all);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let json = serde_json::from_str(&run.stdout).unwrap_or_else(|e| panic!("{e}: {}", run.stdout));
+    (run, json)
+}
+
 /// `cuno metadata`'s JSON in `dir` of `p`, which must succeed.
 fn metadata(p: &Project, dir: &str) -> Value {
-    let run = cuno_in(p, dir, &["metadata"]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    serde_json::from_str(&run.stdout).unwrap_or_else(|e| panic!("{e}: {}", run.stdout))
+    metadata_with(p, dir, &[]).1
+}
+
+/// The executable `name` as this system names it.
+fn exe(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The packages of `json`, by name.
+fn package<'j>(json: &'j Value, name: &str) -> &'j Value {
+    json["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap_or_else(|| panic!("no package {name}: {json}"))
+}
+
+/// The kinds and names of `package`'s targets.
+fn targets(package: &Value) -> Vec<(String, String)> {
+    package["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["kind"].as_str().unwrap().to_owned(),
+                t["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// `path` written as the JSON writes paths.
@@ -49,12 +88,14 @@ fn shown(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
-/// A package with a program, a library and an integration test is
-/// described with each, every output where `cuno build` writes it, the
-/// compiler a build selects, and the format's version.
+/// A package with two programs named apart from it, a library and an
+/// integration test is described with each, every output of both profiles
+/// exactly where `cuno build` and `cuno test` write it, with `/`, the
+/// compiler a build selects with its version, and the format's version.
 ///
-/// Mutation: drop a field, a target kind or a profile's output, or name an
-/// output `cuno build` does not write; this test fails.
+/// Mutation: drop a field, a target kind or a profile; name a program's
+/// output after the package; give release the dev output; leave `\` in a
+/// path; or report no version; this test fails.
 #[test]
 fn metadata_describes_a_package() {
     let Some(compiler) = compiler() else {
@@ -71,71 +112,143 @@ fn metadata_describes_a_package() {
         .file("app/include/app.h", "int app_value(void);\n")
         .file("app/src/app.c", "int app_value(void) { return 3; }\n")
         .file(
-            "app/src/main.c",
+            "app/src/bin/first.c",
             "#include <app.h>\nint main(void) { return app_value() - 3; }\n",
         )
+        .file("app/src/bin/second.c", "int main(void) { return 0; }\n")
         .file(
             "app/tests/smoke.c",
             "#include <cuno/test.h>\ncuno_test(\"smoke\") {}\n",
         );
     let json = metadata(&p, "app");
     let root = p.path().join("app");
+    let target = root.join("target");
     assert_eq!(json["version"], 1);
     assert_eq!(json["workspace_root"], Value::Null);
-    assert_eq!(json["target_directory"], shown(&root.join("target")));
+    assert_eq!(json["target_directory"], shown(&target));
     assert_eq!(json["compiler"]["name"], compiler);
-    assert!(json["compiler"]["version"].is_string());
-    let packages = json["packages"].as_array().unwrap();
-    assert_eq!(packages.len(), 1);
-    let app = &packages[0];
-    assert_eq!(app["name"], "app");
+    let version = json["compiler"]["version"].as_str().unwrap();
+    assert!(
+        version.starts_with(|c: char| c.is_ascii_digit()),
+        "{version}"
+    );
+    let app = package(&json, "app");
     assert_eq!(app["version"], "0.2.0");
     assert_eq!(app["root"], shown(&root));
     assert_eq!(app["manifest_path"], shown(&root.join("Cuno.toml")));
     assert_eq!(app["source"], "root");
-    let targets = app["targets"].as_array().unwrap();
-    let kinds: Vec<&str> = targets
-        .iter()
-        .map(|t| t["kind"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, ["bin", "lib", "test"]);
-    assert_eq!(targets[0]["name"], "app");
-    assert_eq!(targets[0]["src"], shown(&root.join("src").join("main.c")));
-    assert_eq!(targets[2]["name"], "smoke");
     assert_eq!(
-        targets[2]["src"],
-        shown(&root.join("tests").join("smoke.c"))
+        targets(app),
+        [
+            ("bin".to_owned(), "first".to_owned()),
+            ("bin".to_owned(), "second".to_owned()),
+            ("lib".to_owned(), "app".to_owned()),
+            ("test".to_owned(), "smoke".to_owned()),
+        ]
     );
-    for target in targets {
+    let t = &app["targets"];
+    assert_eq!(t[0]["src"], shown(&root.join("src/bin/first.c")));
+    for (profile, dir) in [("dev", "debug"), ("release", "release")] {
         assert_eq!(
-            target["outputs"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .collect::<Vec<_>>(),
-            ["dev", "release"],
-            "{target}"
+            t[0]["outputs"][profile],
+            shown(&target.join(dir).join(exe("first"))),
+            "{profile}"
+        );
+        assert_eq!(
+            t[1]["outputs"][profile],
+            shown(&target.join(dir).join(exe("second"))),
+            "{profile}"
         );
     }
-    // What cuno build and cuno test write is where the metadata says.
-    let built = cuno_in(&p, "app", &["build"]);
-    assert_eq!(built.code, Some(0), "{}", built.stderr);
-    let tested = cuno_in(&p, "app", &["test"]);
-    assert_eq!(tested.code, Some(0), "{}", tested.stderr);
-    for target in targets {
-        let dev = target["outputs"]["dev"].as_str().unwrap();
-        assert!(Path::new(dev).is_file(), "{dev}");
+    assert_eq!(t[3]["src"], shown(&root.join("tests/smoke.c")));
+    for target in t.as_array().unwrap() {
+        for output in target["outputs"].as_object().unwrap().values() {
+            assert!(!output.as_str().unwrap().contains('\\'), "{output}");
+        }
+    }
+    // What cuno build and cuno test write is where the metadata says, in
+    // both profiles.
+    for args in [
+        &["build"][..],
+        &["build", "--release"],
+        &["test"],
+        &["test", "--release"],
+    ] {
+        let run = cuno_in(&p, "app", args);
+        assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
+    }
+    for target in t.as_array().unwrap() {
+        for profile in ["dev", "release"] {
+            let output = target["outputs"][profile].as_str().unwrap();
+            assert!(Path::new(output).is_file(), "{output}");
+        }
     }
 }
 
+/// A shared library's output is its DLL or `.so` beside the executables,
+/// where `cuno build` puts it; a library of headers alone has none.
+///
+/// Mutation: name the shared library otherwise, or give a header-only one
+/// outputs; this test fails.
+#[test]
+fn metadata_names_each_kind_of_library_s_file() {
+    let Some(compiler) = compiler() else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "lib/Cuno.toml",
+            &format!(
+                "[package]\nname = \"dyn\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"shared\"\n\n\
+                 [toolchain]\ncompiler = \"{compiler}\"\n"
+            ),
+        )
+        .file("lib/include/dyn.h", "DYN_API int dyn(void);\n")
+        .file("lib/src/dyn.c", "#include <dyn.h>\nint dyn(void) { return 1; }\n")
+        .file(
+            "hdr/Cuno.toml",
+            "[package]\nname = \"hdr\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"header-only\"\n",
+        )
+        .file("hdr/include/hdr.h", "#define HDR 1\n");
+    let json = metadata(&p, "lib");
+    let output = json["packages"][0]["targets"][0]["outputs"]["dev"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let built = cuno_in(&p, "lib", &["build"]);
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
+    assert!(Path::new(&output).is_file(), "{output}");
+    let file = Path::new(&output)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        [".dll", ".so", ".dylib"].iter().any(|e| file.ends_with(e)),
+        "{file}"
+    );
+    let json = metadata(&p, "hdr");
+    assert_eq!(
+        targets(&json["packages"][0]),
+        [("lib".to_owned(), "hdr".to_owned())]
+    );
+    assert!(
+        json["packages"][0]["targets"][0]["outputs"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// A workspace lists its members, then each dependency once, a
-/// dependency's own before it; a member another uses is `root`, one from
-/// outside names where it is, and a dependency's only target is its
-/// library.
+/// dependency's own before it, with its version and where it is; a member
+/// that another depends on is `root` and, as a dependency of the member
+/// described, its library alone; `-p` narrows the members, and a member's
+/// directory gives the workspace's root.
 ///
 /// Mutation: leave out a member or a dependency, list a dependency before
-/// what it depends on, or give a dependency targets other than its
-/// library; this test fails.
+/// what it depends on, describe a dependency's programs, ignore `-p`, or
+/// drop a dependency's version; this test fails.
 #[test]
 fn metadata_describes_a_workspace_and_its_dependencies() {
     let p = Project::new()
@@ -148,6 +261,7 @@ fn metadata_describes_a_workspace_and_its_dependencies() {
             "[package]\nname = \"engine\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\n",
         )
         .file("ws/engine/src/engine.c", "int engine(void) { return 1; }\n")
+        .file("ws/engine/src/bin/tool.c", "int main(void) { return 0; }\n")
         .file(
             "ws/game/Cuno.toml",
             "[package]\nname = \"game\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\n\
@@ -166,66 +280,275 @@ fn metadata_describes_a_workspace_and_its_dependencies() {
             "[package]\nname = \"bits\"\nversion = \"0.3.0\"\nc-std = \"c17\"\n\n[lib]\n",
         )
         .file("bits/src/bits.c", "int bits(void) { return 3; }\n");
-    let json = metadata(&p, "ws");
-    assert_eq!(json["workspace_root"], shown(&p.path().join("ws")));
-    let names: Vec<&str> = json["packages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["engine", "game", "bits", "math"]);
-    let package = |name: &str| {
+    let names = |json: &Value| -> Vec<String> {
         json["packages"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["name"] == name)
-            .unwrap()
-            .clone()
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
     };
-    let game = package("game");
-    let sources: Vec<(String, String)> = game["dependencies"]
+    let json = metadata(&p, "ws");
+    let ws = shown(&p.path().join("ws"));
+    assert_eq!(json["workspace_root"], ws);
+    assert_eq!(names(&json), ["engine", "game", "bits", "math"]);
+    assert_eq!(
+        targets(package(&json, "engine")),
+        [
+            ("bin".to_owned(), "tool".to_owned()),
+            ("lib".to_owned(), "engine".to_owned()),
+        ]
+    );
+    let game = package(&json, "game");
+    let dependencies: Vec<(String, String, String)> = game["dependencies"]
         .as_array()
         .unwrap()
         .iter()
         .map(|d| {
             (
                 d["name"].as_str().unwrap().to_owned(),
+                d["version"].as_str().unwrap().to_owned(),
                 d["source"].as_str().unwrap().to_owned(),
             )
         })
         .collect();
-    assert_eq!(sources[0], ("engine".to_owned(), "root".to_owned()));
-    assert_eq!(sources[1].0, "math");
-    assert!(sources[1].1.starts_with("path "), "{sources:?}");
-    let math = package("math");
-    assert_eq!(math["source"], sources[1].1);
-    let kinds: Vec<&str> = math["targets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["kind"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, ["lib"]);
+    assert_eq!(
+        dependencies[0],
+        ("engine".into(), "0.1.0".into(), "root".into())
+    );
+    assert_eq!(dependencies[1].0, "math");
+    assert_eq!(dependencies[1].1, "2.0.0");
+    assert_eq!(dependencies[1].2, "path ../math");
+    let math = package(&json, "math");
+    assert_eq!(math["source"], "path ../math");
+    assert_eq!(targets(math), [("lib".to_owned(), "math".to_owned())]);
     assert_eq!(math["dependencies"][0]["name"], "bits");
+    assert_eq!(math["dependencies"][0]["version"], "0.3.0");
+
+    // Narrowed to `game`: `engine` is its dependency, its library alone.
+    let (_, json) = metadata_with(&p, "ws", &["-p", "game"]);
+    assert_eq!(names(&json), ["game", "engine", "bits", "math"]);
+    assert_eq!(package(&json, "engine")["source"], "root");
+    assert_eq!(
+        targets(package(&json, "engine")),
+        [("lib".to_owned(), "engine".to_owned())]
+    );
+    // From inside a member, the workspace is still the workspace.
+    let json = metadata(&p, "ws/game");
+    assert_eq!(json["workspace_root"], ws);
+    assert_eq!(names(&json)[0], "game");
+}
+
+/// A member with no program and no library, which `cuno build` refuses,
+/// is described with no targets and the build's reason as a warning; the
+/// others are described as ever.
+///
+/// Mutation: fail the whole command for one such member, or give it
+/// targets; this test fails.
+#[test]
+fn metadata_describes_a_half_made_member() {
+    let p = Project::new()
+        .file(
+            "ws/Cuno.toml",
+            "[workspace]\nmembers = [\"made\", \"new\"]\n",
+        )
+        .file(
+            "ws/made/Cuno.toml",
+            "[package]\nname = \"made\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file("ws/made/src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "ws/new/Cuno.toml",
+            "[package]\nname = \"new\"\nversion = \"0.1.0\"\n",
+        );
+    let (run, json) = metadata_with(&p, "ws", &[]);
+    assert!(
+        package(&json, "new")["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        run.stderr.contains("warning: `new` has no targets here: "),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(
+        targets(package(&json, "made")),
+        [("bin".to_owned(), "made".to_owned())]
+    );
 }
 
 /// With no compiler that meets the project's constraints, the metadata
-/// still describes the project, its compiler `null`.
+/// still describes the project, its compiler `null`, and a library then
+/// has no outputs, as its files' names depend on the compiler.
 ///
-/// Mutation: make a compiler that cannot be selected an error; this test
-/// fails.
+/// Mutation: make a compiler that cannot be selected an error, or name a
+/// library's files with no compiler; this test fails.
 #[test]
 fn metadata_has_no_compiler_where_none_can_be_selected() {
     let p = Project::new()
         .file(
             "app/Cuno.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[toolchain]\ncompiler = \"msvc\"\n\n\
-             [toolchain.version]\nmsvc = \">=999\"\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\n\n\
+             [toolchain]\ncompiler = \"msvc\"\n\n[toolchain.version]\nmsvc = \">=999\"\n",
         )
-        .file("app/src/main.c", "int main(void) { return 0; }\n");
+        .file("app/src/app.c", "int app(void) { return 0; }\n");
     let json = metadata(&p, "app");
     assert_eq!(json["compiler"], Value::Null);
-    assert_eq!(json["packages"][0]["name"], "app");
+    let lib = &json["packages"][0]["targets"][0];
+    assert_eq!(lib["kind"], "lib");
+    assert!(lib["outputs"].as_object().unwrap().is_empty());
+}
+
+/// Members that select different compilers, which `cuno build` refuses,
+/// give a `null` compiler and the build's message as a warning.
+///
+/// Mutation: report the first member's compiler; this test fails.
+#[test]
+fn metadata_has_no_compiler_where_members_differ() {
+    let found: Vec<&str> = COMPILERS
+        .iter()
+        .filter(|(_, c)| require(*c, Language::C, "x.c", "x.exe").is_some())
+        .map(|(name, _)| *name)
+        .collect();
+    let [first, second, ..] = found[..] else {
+        return;
+    };
+    let member = |name: &str, compiler: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [toolchain]\ncompiler = \"{compiler}\"\n"
+        )
+    };
+    let p = Project::new()
+        .file("ws/Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n")
+        .file("ws/a/Cuno.toml", &member("a", first))
+        .file("ws/a/src/main.c", "int main(void) { return 0; }\n")
+        .file("ws/b/Cuno.toml", &member("b", second))
+        .file("ws/b/src/main.c", "int main(void) { return 0; }\n");
+    let (run, json) = metadata_with(&p, "ws", &["-p", "a"]);
+    assert_eq!(json["compiler"], Value::Null);
+    assert!(
+        run.stderr.contains("select different compilers"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// The tools a project's own `.cuno/config.toml` names are not run: the
+/// compiler is chosen as if those lines were not there, and that is said
+/// (`docs/en/specs/manifest.md`, "A project's settings and trust").
+///
+/// Mutation: choose with the project's tools; this test fails.
+#[test]
+fn metadata_runs_no_tool_the_project_names() {
+    let Some(compiler) = compiler() else {
+        return;
+    };
+    let tool = if compiler == "msvc" { "msvc" } else { compiler };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [toolchain]\ncompiler = \"{compiler}\"\n"
+            ),
+        )
+        .file(
+            "app/.cuno/config.toml",
+            &format!("[toolchain.paths]\n{tool} = \"C:/no/such/{tool}\"\n"),
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let (run, json) = metadata_with(&p, "app", &[]);
+    assert_eq!(json["compiler"]["name"], compiler, "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("warning: cuno metadata does not run the tools .cuno/config.toml names"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// `--offline` reaches resolution: a dependency not in the cache is an
+/// error naming the network, not a fetch.
+///
+/// Mutation: resolve as if no flag were given; this test fails.
+#[test]
+fn metadata_takes_offline() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\n\
+             far = { url = \"https://127.0.0.1:9/far.zip\" }\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let run = cuno_in(&p, "app", &["metadata", "--offline"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the network may not be used"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stdout.is_empty(), "{}", run.stdout);
+}
+
+/// A library CMake builds from a recipe is named by the recipe's `links`,
+/// not by cuno, so its library target names no files; nothing is built to
+/// describe it.
+///
+/// Mutation: name a recipe library's files as cuno names its own; this
+/// test fails.
+#[test]
+fn metadata_names_no_files_of_a_library_cmake_builds() {
+    use support::archive::{sha256, tar};
+    let Some(compiler) = compiler() else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [toolchain]\ncompiler = \"{compiler}\"\n\n[dependencies]\nmini = \"1\"\n"
+            ),
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "pack/mini-1.0.0/CMakeLists.txt",
+            "message(FATAL_ERROR \"metadata built the recipe\")\n",
+        );
+    tar(
+        &p.path().join("pack"),
+        &["-czf", "../mini-1.0.0.tar.gz", "mini-1.0.0"],
+    );
+    let archive = p.path().join("mini-1.0.0.tar.gz");
+    let dir = p.path().join("idx/mi");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.toml"),
+        format!(
+            "name = \"mini\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"minilib\"]\n\n\
+             [[version]]\nversion = \"1.0.0\"\nurl = \"{}\"\nsha256 = \"{}\"\n",
+            support::file_url(&archive),
+            sha256(&archive)
+        ),
+    )
+    .unwrap();
+    let idx = shown(&p.path().join("idx"));
+    std::fs::write(
+        p.home().join("config.toml"),
+        format!("[index]\npath = \"{idx}\"\n"),
+    )
+    .unwrap();
+    let json = metadata(&p, "app");
+    let mini = package(&json, "mini");
+    assert_eq!(mini["source"], "index");
+    assert_eq!(targets(mini), [("lib".to_owned(), "mini".to_owned())]);
+    assert!(
+        mini["targets"][0]["outputs"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
 }

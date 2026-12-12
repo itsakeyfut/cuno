@@ -731,6 +731,14 @@ warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is c
 - Reason: `fmt` uses neither the compiler nor the project's flags, so leaving out the tool locations means nothing at all is run from the project's settings. A format check is often run before reading someone else's changes.
 - A user who wants the clang-format shipped in a repository writes its path in their own user-level settings as an absolute path (a relative path in the user-level settings is resolved from the cuno home directory).
 
+`cuno metadata` does not use `[toolchain.paths]` from the layers kept in the project either. It chooses the compiler it reports from the user-level settings and auto-detection alone. If a layer kept in the project names a tool in `[toolchain.paths]`, cuno prints the following warning. The exit code is unchanged.
+
+```text
+warning: cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there
+```
+
+- Reason: an IDE or editor extension may run `cuno metadata` merely because a folder was opened. Nothing the project names is run before the user has checked its settings. Finding a compiler's version requires running that compiler.
+
 The build commands' trust has an exception too: `target-dir` in a layer kept in the project is limited to the project ([build.md](build.md#output-directory)). `cuno clean` deletes the output directory without running anything, so it is treated apart from building.
 
 ### Items

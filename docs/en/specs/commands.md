@@ -1127,12 +1127,15 @@ Writes information about the project (the whole workspace, in a workspace) as JS
 - All paths are absolute, with `/` as the separator.
 - `workspace_root` is the workspace root in a workspace, and `null` otherwise. `packages` lists the workspace members (narrowed with `-p`) and every dependency, dependencies of dependencies first.
 - `source` is `root` for the root or a member, and for a dependency the same source as `cuno tree` shows (`index`, `path <path>`, etc.).
-- The `kind` of a `targets` entry is `bin` (executable), `lib` (library; `outputs` are the library files; for a header-only library `outputs` is empty) or `test` (an integration test in `tests/`). A dependency's `targets` hold only `lib`.
+- The `kind` of a `targets` entry is `bin` (executable), `lib` (library; `outputs` are the library files) or `test` (an integration test in `tests/`). A dependency's `targets` hold only `lib` (also when the dependency is another member of the workspace).
+  - A library's `outputs` are empty when it is header-only, when it comes from a recipe that CMake builds (the file names are decided by the recipe's `links`, and cuno does not name them), when it is installed (`system = true`; cuno does not write it), or when no compiler can be selected (the file names depend on the kind of compiler).
+- A member with neither an executable nor a library (one `cuno build` rejects with an error, such as a package still being written) gets empty `targets`; cuno prints the same reason as `cuno build` as a warning and continues.
+  - Reason: an editor needs the shape of the project most while it is still being written. One member of a workspace must not make the whole workspace unreadable.
 - `outputs` are the output paths per profile (where `cuno build` writes them; [project-layout.md](project-layout.md)).
-- `compiler` is the compiler the build selects (the same as `Selected` in `cuno doctor`). When none can be selected, it is `null`, not an error.
+- `compiler` is the compiler the build selects, except that `[toolchain.paths]` from the layers kept in the project is not used ([manifest.md](manifest.md#a-projects-settings-and-trust)). When none can be selected (none is found, none meets the conditions, or the workspace members select different ones), it is `null`, not an error. When the members select different ones, cuno prints the same text as `cuno build`'s error as a warning.
   - Reason: so that an editor can learn the shape of the project even on a machine without a compiler.
 
-The exit code is 0 on success, and 3 when `Cuno.toml` cannot be read, the dependencies cannot be resolved, and the like.
+The exit code is 0 on success, and 3 when `Cuno.toml` cannot be read, the dependencies cannot be resolved, standard output cannot be written, and the like. When the reader closes first (`| head`, etc.), it is 0.
 
 ### `cuno ide vs`
 

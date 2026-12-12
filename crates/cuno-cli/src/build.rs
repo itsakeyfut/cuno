@@ -629,6 +629,13 @@ pub enum CommandError {
         /// Two of them, each with its compiler as shown.
         members: [(String, String); 2],
     },
+    /// What a command prints could not be written (`cuno metadata`).
+    Unwritable {
+        /// What it was.
+        what: &'static str,
+        /// Why.
+        reason: String,
+    },
     /// Run at a workspace's root, which holds no package.
     WorkspaceRoot {
         /// The workspace's root.
@@ -677,6 +684,9 @@ impl fmt::Display for CommandError {
                 f,
                 "the members `{a}` and `{b}` select different compilers ({x} and {y}), and a workspace uses one"
             ),
+            CommandError::Unwritable { what, reason } => {
+                write!(f, "cannot write {what}: {reason}")
+            }
             CommandError::WorkspaceRoot { root } => write!(
                 f,
                 "{} is a workspace's root, which holds no package of its own",
@@ -703,7 +713,8 @@ impl CunoError for CommandError {
             | CommandError::WorkspaceRoot { .. }
             | CommandError::NotAMember { .. }
             | CommandError::NoMembers { .. }
-            | CommandError::DifferentCompilers { .. } => ExitClass::Setup,
+            | CommandError::DifferentCompilers { .. }
+            | CommandError::Unwritable { .. } => ExitClass::Setup,
             CommandError::PackageOutsideWorkspace | CommandError::WhichToRun { .. } => {
                 ExitClass::Usage
             }
@@ -730,7 +741,9 @@ impl CunoError for CommandError {
             CommandError::DifferentCompilers { .. } => {
                 Some("select one compiler in every member's [toolchain]".to_owned())
             }
-            CommandError::TargetNotSupported | CommandError::CannotRun { .. } => None,
+            CommandError::TargetNotSupported
+            | CommandError::CannotRun { .. }
+            | CommandError::Unwritable { .. } => None,
         }
     }
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use cuno_build::layout::Layout;
 use cuno_core::{Env, Shell};
-use cuno_manifest::{ConfigError, LibKind, Profile, ResolvedPackage, Settings};
+use cuno_manifest::{ConfigError, LibKind, PackageKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{shared_library_files, static_library_file};
 use cuno_toolchain::{HostOs, Target};
@@ -98,6 +98,7 @@ pub(crate) fn describe(
     compiler: Option<(CompilerKind, String)>,
     host: HostOs,
     target: Target,
+    warnings: &mut Vec<String>,
 ) -> Result<Metadata, Box<dyn CunoError>> {
     let members = crate::build::chosen(settings, packages)?;
     let mut described = Vec::new();
@@ -106,10 +107,11 @@ pub(crate) fn describe(
         let package = package(
             settings,
             member,
-            "root",
+            true,
             compiler.as_ref().map(|c| c.0),
             host,
             target,
+            warnings,
         )
         .map_err(boxed)?;
         seen.push(package.name.clone());
@@ -121,9 +123,9 @@ pub(crate) fn describe(
             member,
             &mut seen,
             &mut described,
-            host,
-            target,
+            (host, target),
             compiler.as_ref().map(|c| c.0),
+            warnings,
         )
         .map_err(boxed)?;
     }
@@ -161,9 +163,9 @@ fn dependencies_of(
     package: &ResolvedPackage,
     seen: &mut Vec<String>,
     out: &mut Vec<Package>,
-    host: HostOs,
-    target: Target,
+    (host, target): (HostOs, Target),
     kind: Option<CompilerKind>,
+    warnings: &mut Vec<String>,
 ) -> Result<(), cuno_build::BuildError> {
     for dependency in &package.dependencies {
         let name = &dependency.manifest.package.name;
@@ -171,34 +173,60 @@ fn dependencies_of(
             continue;
         }
         seen.push(name.clone());
-        dependencies_of(settings, dependency, seen, out, host, target, kind)?;
-        let source = source_of(settings, name);
+        dependencies_of(
+            settings,
+            dependency,
+            seen,
+            out,
+            (host, target),
+            kind,
+            warnings,
+        )?;
         out.push(self::package(
-            settings, dependency, &source, kind, host, target,
+            settings, dependency, false, kind, host, target, warnings,
         )?);
     }
     Ok(())
 }
 
-/// `resolved` described, from `source`: a member's programs, library and
-/// tests, a dependency's library alone (`commands.md`, "`cuno metadata`").
+/// `resolved` described: a `member`'s programs, library and tests, a
+/// dependency's library alone, even one that is a member of the workspace
+/// (`commands.md`, "`cuno metadata`"). A member whose sources the build
+/// would refuse has no targets, and the reason goes to `warnings`.
 fn package(
     settings: &Settings,
     resolved: &ResolvedPackage,
-    source: &str,
+    member: bool,
     kind: Option<CompilerKind>,
     host: HostOs,
     target: Target,
+    warnings: &mut Vec<String>,
 ) -> Result<Package, cuno_build::BuildError> {
     let manifest = &resolved.manifest;
     let name = manifest.package.name.clone();
-    let member = source == "root";
+    let source = source_of(settings, &name);
     let layout =
         |profile| Layout::new(&settings.target_dir, profile, resolved.root(), host, target);
     let mut targets = Vec::new();
-    if member {
-        let sources =
-            cuno_build::sources::classify(resolved.root(), manifest, &settings.target_dir, host)?;
+    let sources = if member {
+        // An editor wants the shape most while the package is half made.
+        let classified =
+            cuno_build::sources::classify(resolved.root(), manifest, &settings.target_dir, host)
+                .and_then(|s| {
+                    cuno_build::sources::check_body(resolved.root(), manifest, &s.body)?;
+                    Ok(s)
+                });
+        match classified {
+            Ok(sources) => Some(sources),
+            Err(error) => {
+                warnings.push(format!("`{name}` has no targets here: {error}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if let Some(sources) = sources {
         for bin in &sources.bins {
             targets.push(TargetInfo {
                 kind: "bin",
@@ -211,7 +239,14 @@ fn package(
             });
         }
         if let Some(lib) = &manifest.lib {
-            targets.push(library(&name, lib.kind, kind, &layout, target));
+            targets.push(library(
+                &name,
+                lib.kind,
+                &resolved.kind,
+                kind,
+                &layout,
+                target,
+            ));
         }
         // Named as the build names them (`build.md`, "Output directory").
         let exes = cuno_build::sources::test_executables(resolved.root(), &name, &sources, host)?;
@@ -237,8 +272,15 @@ fn package(
                     .collect(),
             });
         }
-    } else if let Some(lib) = &manifest.lib {
-        targets.push(library(&name, lib.kind, kind, &layout, target));
+    } else if !member && let Some(lib) = &manifest.lib {
+        targets.push(library(
+            &name,
+            lib.kind,
+            &resolved.kind,
+            kind,
+            &layout,
+            target,
+        ));
     }
     let dependencies = resolved
         .dependencies
@@ -254,7 +296,7 @@ fn package(
         version: manifest.package.version.to_string(),
         root: shown(resolved.root()),
         manifest_path: shown(&resolved.root().join(cuno_manifest::MANIFEST)),
-        source: source.to_owned(),
+        source,
         targets,
         dependencies,
     })
@@ -265,11 +307,20 @@ fn package(
 fn library(
     name: &str,
     lib: LibKind,
+    package: &PackageKind,
     kind: Option<CompilerKind>,
     layout: &dyn Fn(Profile) -> Layout,
     target: Target,
 ) -> TargetInfo {
+    // cuno names the files of what it compiles itself; a library CMake
+    // builds is named by its recipe's `links`, and an installed one is not
+    // cuno's at all.
+    let compiled = match package {
+        PackageKind::Sources | PackageKind::Listed(_) => true,
+        PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => false,
+    };
     let outputs = match (lib, kind) {
+        _ if !compiled => BTreeMap::new(),
         (LibKind::HeaderOnly, _) | (_, None) => BTreeMap::new(),
         (LibKind::Static, Some(kind)) => PROFILES
             .iter()
@@ -296,25 +347,91 @@ fn library(
     }
 }
 
-/// The compiler a build of the first member `packages` names would select,
-/// as `cuno doctor` reports it; `None` when none can be.
+/// The compiler a build would select, chosen without the tools the
+/// project's own layer names (`manifest.md`, "A project's settings and
+/// trust"): the one every member selects, `None` when none can be, or
+/// when members select different ones, which the build refuses and
+/// `warnings` says as it does.
 fn selected(
     settings: &Settings,
-    packages: &[String],
     env: &Env,
     host: HostOs,
+    warnings: &mut Vec<String>,
 ) -> Option<cuno_toolchain::select::Selected> {
-    let members = crate::build::chosen(settings, packages).ok()?;
-    let member = members.first()?;
     let runner = cuno_toolchain::SystemRunner::new();
     let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, true);
     let found = detected.found(settings.msvc_path());
-    let mut choices = settings.compiler.clone();
-    choices.project = Some(
-        (member.manifest)
-            .project_choices((settings.compiler.project.as_ref()).and_then(|p| p.config.clone())),
-    );
-    cuno_toolchain::select::select(&choices, found, &member.manifest.constraints, host).ok()
+    let config = (settings.compiler.project.as_ref()).and_then(|p| p.config.clone());
+    // Every member, as a workspace uses one compiler whichever is built
+    // (`manifest.md`, "What is shared"); a workspace of none asks of its
+    // settings alone.
+    let packages: Vec<&ResolvedPackage> = if settings.workspace.is_some() {
+        settings.members.iter().collect()
+    } else {
+        settings.project.iter().collect()
+    };
+    if packages.is_empty() {
+        return cuno_toolchain::select::select(
+            &settings.compiler,
+            found,
+            &settings.constraints,
+            host,
+        )
+        .ok();
+    }
+    let mut chosen: Option<(String, cuno_toolchain::select::Selected)> = None;
+    for package in packages {
+        let mut choices = settings.compiler.clone();
+        choices.project = Some(package.manifest.project_choices(config.clone()));
+        let selected =
+            cuno_toolchain::select::select(&choices, found, &package.manifest.constraints, host)
+                .ok()?;
+        let name = package.manifest.package.name.clone();
+        match &chosen {
+            None => chosen = Some((name, selected)),
+            Some((first, other))
+                if other.kind != selected.kind || other.executable != selected.executable =>
+            {
+                warnings.push(
+                    crate::build::CommandError::DifferentCompilers {
+                        members: [
+                            (
+                                first.clone(),
+                                format!("{} {}", other.kind.name(), other.version),
+                            ),
+                            (
+                                name,
+                                format!("{} {}", selected.kind.name(), selected.version),
+                            ),
+                        ],
+                    }
+                    .to_string(),
+                );
+                return None;
+            }
+            Some(_) => {}
+        }
+    }
+    chosen.map(|(_, s)| s)
+}
+
+/// What `cuno metadata` says when it leaves out the tools the project's
+/// own layer names (`manifest.md`, "A project's settings and trust").
+pub(crate) const PROJECT_TOOLS_IGNORED: &str = "cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there";
+
+/// `text` written to `out`. A reader that stops early (`| head`) is no
+/// failure of cuno's; any other write that fails leaves a tool waiting for
+/// JSON with none, and is an error (`commands.md`, "`cuno metadata`").
+fn written(out: &mut dyn Write, text: &str) -> Result<(), crate::build::CommandError> {
+    match writeln!(out, "{text}").and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(crate::build::CommandError::Unwritable {
+                what: "the metadata",
+                reason: e.to_string(),
+            })
+        }
+        _ => Ok(()),
+    }
 }
 
 /// `cuno metadata`: the JSON on `out`.
@@ -344,12 +461,56 @@ pub(crate) fn metadata(
         shell,
     )
     .map_err(boxed)?;
+    // An editor may run this on opening a folder, before anyone has read
+    // its settings: no tool the project names is run.
+    if settings.paths != settings.user_paths {
+        shell.warning(PROJECT_TOOLS_IGNORED);
+    }
+    let (settings, _) = settings.without_project_tools(host.name_case());
+    let mut warnings = Vec::new();
     let compiler =
-        selected(&settings, packages, env, host).map(|s| (s.kind, s.version.to_string()));
-    let metadata = describe(&settings, packages, compiler, host, target)?;
-    let text = serde_json::to_string_pretty(&metadata).expect("the metadata is JSON");
-    // Output nobody reads (a closed pipe) is no failure of cuno's.
-    let _ = writeln!(out, "{text}");
-    let _ = out.flush();
+        selected(&settings, env, host, &mut warnings).map(|s| (s.kind, s.version.to_string()));
+    let metadata = describe(&settings, packages, compiler, host, target, &mut warnings);
+    for warning in warnings {
+        shell.warning(warning);
+    }
+    let text = serde_json::to_string_pretty(&metadata?).expect("the metadata is JSON");
+    written(out, &text).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A writer that fails every write with `kind`.
+    struct Failing(std::io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A reader that closed early is no failure; any other write that
+    /// fails is one, saying why (`docs/en/specs/commands.md`, "`cuno
+    /// metadata`").
+    ///
+    /// Mutation: ignore every write error, or none; this test fails.
+    #[test]
+    fn only_a_closed_reader_is_no_failure() {
+        assert!(written(&mut Failing(std::io::ErrorKind::BrokenPipe), "{}").is_ok());
+        let error = written(&mut Failing(std::io::ErrorKind::StorageFull), "{}").unwrap_err();
+        assert!(
+            error.to_string().starts_with("cannot write the metadata: "),
+            "{error}"
+        );
+        assert_eq!(error.exit_class(), cuno_core::ExitClass::Setup);
+        let mut out = Vec::new();
+        written(&mut out, "{}").unwrap();
+        assert_eq!(out, b"{}\n");
+    }
 }
