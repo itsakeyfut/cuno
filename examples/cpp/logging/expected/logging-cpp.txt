@@ -1,0 +1,4 @@
+[app] [debug] loading 3 assets
+[app] [info] window 1280x720
+[app] [warning] vsync is off
+[app] [error] lost device 0

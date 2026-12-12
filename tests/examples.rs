@@ -505,6 +505,8 @@ examples! {
     cpp_entt = "cpp/entt" ignore "fetches EnTT; run with --ignored",
     // Fetches nlohmann/json: run by hand with --ignored.
     cpp_json = "cpp/json" ignore "fetches nlohmann/json; run with --ignored",
+    // Fetches spdlog: run by hand with --ignored.
+    cpp_logging = "cpp/logging" ignore "fetches spdlog; run with --ignored",
     cpp_c_in_cpp = "cpp/c-in-cpp",
     cpp_std_release = "cpp/std-release",
     cpp_fmt_lint = "cpp/fmt-lint",

@@ -1,0 +1,16 @@
+name = "spdlog"
+kind = "header-only"
+# `include/spdlog/spdlog.h` in the archive: `#include <spdlog/spdlog.h>`.
+# spdlog is header-only unless SPDLOG_COMPILED_LIB is defined, and formats
+# with the copy of fmt it carries.
+include = "include"
+license = "MIT"
+
+# spdlog publishes no source archive of its own; the tag's archive is the
+# source.
+[upstream]
+git = "https://github.com/gabime/spdlog"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/gabime/spdlog/archive/refs/tags/{tag}.tar.gz"
+verified = "1.17.0"
+verified-sha256 = "d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744"
