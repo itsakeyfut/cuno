@@ -2107,3 +2107,46 @@ fn a_macos_lto_build_keeps_its_debug_information() {
         }
     }
 }
+
+/// On Windows a link and an archive whose arguments pass the 32,767
+/// characters a command line holds still build: they go through a
+/// response file, read by each compiler's tools, here under a directory
+/// whose name holds a space and characters outside ASCII
+/// (`docs/en/specs/build.md`, "Response files").
+///
+/// Mutation: pass the arguments on the command line; the link fails with
+/// os error 206 and this test fails.
+#[test]
+#[cfg(windows)]
+fn a_link_and_an_archive_past_the_command_line_limit_build() {
+    const COUNT: usize = 320;
+    let dir = "src/game_engine_subsystem_rendering_pipeline_components";
+    let source =
+        |i: usize| format!("{dir}/very_long_translation_unit_name_for_render_component_{i}.cpp");
+    let last = COUNT - 1;
+    let main = format!(
+        "#include <cstdio>\nint f_{last}();\nint main() {{ std::printf(\"%d\\n\", f_{last}()); }}\n"
+    );
+    for (name, compiler) in COMPILERS.into_iter().chain([("gcc", Compiler::Gcc)]) {
+        if !here(compiler) {
+            continue;
+        }
+        for library in ["", "[lib]\nkind = \"static\"\n"] {
+            let mut project = Project::new()
+                .file("日本 語/Cuno.toml", &format!("{MANIFEST}{library}"))
+                .file("日本 語/src/main.cpp", &main);
+            for i in 0..COUNT {
+                project = project.file(
+                    &format!("日本 語/{}", source(i)),
+                    &format!("int f_{i}() {{ return {i}; }}\n"),
+                );
+            }
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+            cmd.args(["run", "-q", "--compiler", name])
+                .current_dir(project.path().join("日本 語"));
+            let run = project.run_command(cmd);
+            assert_eq!(run.code, Some(0), "{name} {library:?}: {}", run.stderr);
+            assert_eq!(printed(&run), format!("{last}\n"), "{name} {library:?}");
+        }
+    }
+}

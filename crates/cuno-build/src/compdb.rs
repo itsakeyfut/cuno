@@ -135,6 +135,7 @@ mod tests {
             color: Vec::new(),
             takes_color: false,
             dependency,
+            response: None,
         }
     }
 

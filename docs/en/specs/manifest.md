@@ -250,7 +250,7 @@ Values of `compiler`:
 | `include-dirs` | `[]` | Additional include paths |
 | `links` | `[]` | System libraries to link (below) |
 | `lib-dirs` | `[]` | Library search paths |
-| `link-flags` | `[]` | Flags passed to the linker as-is (escape hatch) |
+| `link-flags` | `[]` | Flags passed to the linker as-is (escape hatch). An empty string is an error (exit code 3) |
 | `runtime` | `"dynamic"` | How the C runtime is linked |
 | `exceptions` | `true` | Whether to use C++ exceptions (ignored for C) |
 | `rtti` | `true` | Whether to use C++ RTTI (ignored for C) |

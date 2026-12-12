@@ -195,6 +195,21 @@ pub struct Step {
     /// the build's own bookkeeping rather than what a source means. Empty
     /// for a link.
     pub dependency: Vec<OsString>,
+    /// How a response file holding the arguments is quoted, for a step
+    /// whose arguments go through one: a link or an archive on Windows,
+    /// whose arguments grow with the objects (`docs/en/specs/build.md`,
+    /// "Response files"); `None` runs the arguments as they are.
+    pub response: Option<Quoting>,
+}
+
+/// The rules a tool reads a response file with (`docs/en/specs/build.md`,
+/// "Response files").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quoting {
+    /// Windows' command-line rules: MSVC's tools, clang-cl and `llvm-lib`.
+    Windows,
+    /// GNU's: GCC, clang (on Windows too) and `ar`.
+    Gnu,
 }
 
 impl Step {
@@ -424,6 +439,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             color: color_args(p.kind, p.color),
             takes_color: !color_args(p.kind, true).is_empty(),
             dependency,
+            response: None,
         });
         cxx.push(source.lang == Lang::Cxx);
         steps.len() - 1
@@ -591,6 +607,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 color: Vec::new(),
                 takes_color: false,
                 dependency: Vec::new(),
+                response: response(layout.target(), p.kind, Linking::Archive),
             });
         }
         // The DLL beside the executables, where Windows looks for it; the
@@ -646,6 +663,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 color: Vec::new(),
                 takes_color: false,
                 dependency: Vec::new(),
+                response: response(layout.target(), p.kind, Linking::Link),
             });
         }
     }
@@ -689,9 +707,36 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
+            response: response(layout.target(), p.kind, Linking::Link),
         });
     }
     Graph { steps }
+}
+
+/// What a step whose arguments grow with the objects does.
+#[derive(Clone, Copy)]
+enum Linking {
+    /// A link, run through the compiler's driver.
+    Link,
+    /// An archive, run with [`archiver`]'s tool.
+    Archive,
+}
+
+/// How a link or an archive for `target` built with `kind` passes its
+/// arguments: through a response file quoted as its tool reads one, on
+/// Windows, where they would pass the command-line limit; `None` elsewhere
+/// (`docs/en/specs/build.md`, "Response files").
+fn response(target: Target, kind: CompilerKind, linking: Linking) -> Option<Quoting> {
+    if target.os() != cuno_toolchain::TargetOs::Windows {
+        return None;
+    }
+    Some(match (kind, linking) {
+        (CompilerKind::Msvc | CompilerKind::ClangCl, _) => Quoting::Windows,
+        // `llvm-lib` reads Windows rules; the clang driver reads GNU ones
+        // on Windows too.
+        (CompilerKind::Clang, Linking::Archive) => Quoting::Windows,
+        (CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang, _) => Quoting::Gnu,
+    })
 }
 
 /// The libraries of `links` found in `lib-dirs` for `target`: for each,
@@ -910,6 +955,53 @@ mod tests {
             dependency_libraries: &[],
             run_dirs: &[],
         })
+    }
+
+    /// On Windows a link, a DLL's link and an archive pass their arguments
+    /// in a response file quoted as their tool reads one, and a compile
+    /// never; elsewhere none does (`docs/en/specs/build.md`, "Response
+    /// files").
+    ///
+    /// Mutation: give a compile a response file, quote one compiler's as
+    /// another's, or use one on Linux; this test fails.
+    #[test]
+    fn links_and_archives_on_windows_go_through_a_response_file() {
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let of = |graph: &Graph, linking: fn(&StepKind) -> bool| -> Vec<Option<Quoting>> {
+            graph
+                .steps
+                .iter()
+                .filter(|s| linking(&s.kind))
+                .map(|s| s.response)
+                .collect()
+        };
+        let link = |k: &StepKind| matches!(k, StepKind::Link { .. } | StepKind::LinkShared { .. });
+        let archive = |k: &StepKind| matches!(k, StepKind::Archive { .. });
+        let compile = |k: &StepKind| matches!(k, StepKind::Compile { .. });
+        for (kind, links, archives) in [
+            (CompilerKind::Msvc, Quoting::Windows, Quoting::Windows),
+            (CompilerKind::ClangCl, Quoting::Windows, Quoting::Windows),
+            (CompilerKind::Clang, Quoting::Gnu, Quoting::Windows),
+            (CompilerKind::Gcc, Quoting::Gnu, Quoting::Gnu),
+        ] {
+            let shared = planned_for(windows, kind, Mode::Compile, Some(Library::Shared("app")));
+            let staticly = planned_for(windows, kind, Mode::Compile, Some(Library::Static("app")));
+            assert!(
+                of(&shared, link).iter().all(|q| *q == Some(links)),
+                "{kind:?}"
+            );
+            assert!(!of(&shared, link).is_empty());
+            assert_eq!(of(&staticly, archive), [Some(archives)], "{kind:?}");
+            assert!(of(&shared, compile).iter().all(Option::is_none), "{kind:?}");
+        }
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let graph = planned_for(
+            linux,
+            CompilerKind::Gcc,
+            Mode::Compile,
+            Some(Library::Static("app")),
+        );
+        assert!(graph.steps.iter().all(|s| s.response.is_none()));
     }
 
     /// A static library is one archive step after the body's compiles, of
