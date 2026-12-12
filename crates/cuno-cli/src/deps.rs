@@ -181,7 +181,14 @@ pub(crate) fn with_resolve_options<T>(
     // Built once for every profile, so beside them (`dependencies.md`,
     // "Building").
     let recipes_dir = cuno_build::layout::recipes_dir(&settings.target_dir);
-    let bases = crate::quiet_bases(&settings.home, fetching.network, env, host, cwd);
+    let bases = crate::quiet_bases(
+        &settings.home,
+        fetching.network,
+        fetching.lock,
+        env,
+        host,
+        cwd,
+    );
     let options = ResolveOptions {
         case: host.name_case(),
         fetch_host: host,
@@ -267,7 +274,14 @@ fn reread(
     let project = cuno_manifest::Project {
         root: package.root().to_owned(),
     };
-    let bases = crate::quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd);
+    let bases = crate::quiet_bases(
+        &settings.home,
+        cuno_deps::Network::Online,
+        cuno_deps::LockMode::ReadOnly,
+        env,
+        host,
+        cwd,
+    );
     let manifest = cuno_manifest::parse_package(
         text,
         &shown,

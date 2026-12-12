@@ -986,3 +986,24 @@ fn an_uncached_base_offline_is_an_error() {
         run.stderr
     );
 }
+
+/// `--locked` with a base from Git that `Cuno.lock` does not record is an
+/// error (exit code 3): the base is not resolved anew
+/// (`docs/en/specs/manifest.md`, "Fetching and recording").
+///
+/// Mutation: resolve and record a base under `--locked`; this test fails.
+#[test]
+fn an_unrecorded_base_under_locked_is_an_error() {
+    let p = Project::new();
+    let url = base_repository(&p, "[build]\nwarnings = \"pedantic\"\n");
+    let p = p
+        .file(
+            "app/Cuno.toml",
+            &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[base]\ngit = \"{url}\"\n"),
+        )
+        .file("app/src/main.cpp", "int main() {}\n");
+    let run = cuno(&p, &["build", "--locked", "--compiler", CC]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains("--locked was given"), "{}", run.stderr);
+    assert!(lock(&p).is_none());
+}

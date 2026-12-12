@@ -649,10 +649,13 @@ impl Values<'_> {
 /// A reader of bases from Git for a package read after the settings were:
 /// its own base was fetched and recorded then, and a base another
 /// workspace names is that workspace's to record, so nothing is written and
-/// nothing shown (`docs/en/specs/manifest.md`, "Fetching and recording").
+/// nothing shown; under `--locked` (`lock`), one not recorded is refused,
+/// never resolved anew (`docs/en/specs/manifest.md`, "Fetching and
+/// recording").
 pub(crate) fn quiet_bases<'a>(
     home: &Path,
     network: cuno_deps::Network,
+    lock: cuno_deps::LockMode,
     env: &'a cuno_core::Env,
     host: cuno_toolchain::HostOs,
     cwd: &'a Path,
@@ -660,7 +663,10 @@ pub(crate) fn quiet_bases<'a>(
     cuno_deps::GitBases::new(
         Ok(home.to_owned()),
         network,
-        cuno_deps::LockMode::ReadOnly,
+        match lock {
+            cuno_deps::LockMode::Locked => cuno_deps::LockMode::Locked,
+            _ => cuno_deps::LockMode::ReadOnly,
+        },
         false,
         env,
         Box::new(cuno_toolchain::SystemRunner::with_limit(
