@@ -1,0 +1,8 @@
+[package]
+name = "imgui-vulkan"
+version = "0.1.0"
+
+[dependencies]
+glfw = "3.5.1"
+imgui = { version = "1.93.1", features = ["glfw", "vulkan"] }
+vulkan = { version = "1", system = true }

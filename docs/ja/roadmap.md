@@ -147,6 +147,7 @@ cuno 形式のパッケージ同士を依存として使えるようにします
 - 独自プロファイル（`inherits`）、`[alias]`
 - ワークスペース（複数パッケージ）
 - 複数のリポジトリで共通の設定（`[fmt]`・`[lint]`・`[build]` の土台）を共有する仕組み
+- レシピを 4 つ足す: nlohmann/json、spdlog、Dear ImGui、tinygltf。そのために、上流にビルドがないライブラリを、ソースを並べて cuno がビルドするレシピで書けるようにする
 - 公開サイト：cuno のホームページ（紹介・インストールの案内）と、利用者向けのガイドに仕様をリファレンスとして添えたドキュメント。英語と日本語で、GitHub Pages に置く。v0.5.0 のリリース後、M9 の最初に行う
   - 理由: M8 で 3 つの OS を揃え、使ってもらう準備ができたため。機能を足す前に、使い方を読める場所を作る
 
@@ -181,28 +182,24 @@ M8 の後にレシピインデックスへ足すライブラリの候補を、�
 
 ゲーム開発でよく使うもの:
 
-1. Dear ImGui（上流に CMake のビルドがない。描画と入力のバックエンドを選ぶ）
-2. SDL_image・SDL_ttf・SDL_mixer（ほかのレシピへの依存: sdl3）
-3. miniaudio（ヘッダだけ）
-4. assimp（設定が多い）
-5. freetype（ほかのレシピへの依存: zlib。使わないなら切れる）
-6. Jolt Physics（CMake のファイルがソースの直下にない）
-7. raylib（Windows のシステムライブラリのリンク。今の書き方で足りるかは未確認）
-8. tinyobjloader
-9. tinygltf（上流に使えるビルドがない。C の v3 をソースから cuno がビルドする）
+1. SDL_image・SDL_ttf・SDL_mixer（ほかのレシピへの依存: sdl3）
+2. miniaudio（ヘッダだけ）
+3. assimp（設定が多い）
+4. freetype（ほかのレシピへの依存: zlib。使わないなら切れる）
+5. Jolt Physics（CMake のファイルがソースの直下にない）
+6. raylib（Windows のシステムライブラリのリンク。今の書き方で足りるかは未確認）
+7. tinyobjloader
 
 C/C++ で広く使うもの:
 
-10. nlohmann/json（ヘッダだけ）
-11. fmt
-12. spdlog（ヘッダだけで使う。ライブラリとしてビルドするなら、使う側のコンパイルに渡す定義が要る）
-13. zlib
-14. libpng（ほかのレシピへの依存: zlib）
-15. yaml-cpp（使う側のコンパイルに渡す定義）
-16. tinyxml2
-17. CLI11（ヘッダだけ）
-18. Eigen（ヘッダだけ）
-19. curl（設定が多い。TLS は OS のものを使う）
+8. fmt
+9. zlib
+10. libpng（ほかのレシピへの依存: zlib）
+11. yaml-cpp（使う側のコンパイルに渡す定義）
+12. tinyxml2
+13. CLI11（ヘッダだけ）
+14. Eigen（ヘッダだけ）
+15. curl（設定が多い。TLS は OS のものを使う）
 
 同梱するレシピが満たす条件は [dependencies.md](specs/dependencies.md#インデックスとレシピ) に書いています。
 

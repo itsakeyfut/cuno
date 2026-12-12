@@ -1,0 +1,35 @@
+name = "imgui"
+kind = "static"
+# Dear ImGui ships no build of its own: cuno compiles these sources, at
+# the archive's top, into a static library. `#include <imgui.h>`.
+build-system = "sources"
+sources = ["imgui.cpp", "imgui_demo.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp"]
+include = "."
+license = "MIT"
+
+# A backend each: its source and header in backends/, and the library it
+# drives. `#include <imgui_impl_glfw.h>`.
+[features.glfw]
+sources = ["backends/imgui_impl_glfw.cpp"]
+include = "backends"
+dependencies = { glfw = "3" }
+
+[features.sdl3]
+sources = ["backends/imgui_impl_sdl3.cpp"]
+include = "backends"
+dependencies = { sdl3 = "3" }
+
+# The Vulkan SDK is used as installed.
+[features.vulkan]
+sources = ["backends/imgui_impl_vulkan.cpp"]
+include = "backends"
+dependencies = { vulkan = { version = "1", system = true } }
+
+# The docking branch's tags (v1.93.1-docking) read as prereleases, which
+# are not chosen unless named.
+[upstream]
+git = "https://github.com/ocornut/imgui"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/ocornut/imgui/archive/refs/tags/{tag}.tar.gz"
+verified = "1.93.1"
+verified-sha256 = "ab054563b427b32d3096a1bd975813d355aaabecfeb537f13cfda9d1dedfe2af"
