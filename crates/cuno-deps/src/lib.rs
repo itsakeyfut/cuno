@@ -1860,9 +1860,6 @@ impl Resolver<'_> {
             .fetch_archive(&Wanted { name, url: &url }, Some(expected), shell)
     }
 
-    /// The package a header-only recipe gives: its headers where its
-    /// `include` is in the archive, nothing built or linked, and so no
-    /// CMake fetched (`dependencies.md`, "The index and recipes").
     /// The library `name` v`version`'s recipe lists the sources of, from
     /// `archived`, with `features` on: a static library cuno compiles as it
     /// does a package of its own format, whose manifest it writes with the
@@ -1923,18 +1920,19 @@ impl Resolver<'_> {
             "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"static\"\n\n\
              [build]\nwarnings = \"default\"\n\n[dependencies]\n"
         );
-        for (dependency, wanted) in on.iter().flat_map(|f| &f.dependencies) {
-            let line = if wanted.system {
+        // By name: `recipe::read` refuses two features asking for one
+        // library differently.
+        let wanted: BTreeMap<&String, &recipe::ListedDependency> =
+            on.iter().flat_map(|f| &f.dependencies).collect();
+        for (dependency, wanted) in wanted {
+            text.push_str(&if wanted.system {
                 format!(
                     "{dependency} = {{ version = \"{}\", system = true }}\n",
                     wanted.version
                 )
             } else {
                 format!("{dependency} = \"{}\"\n", wanted.version)
-            };
-            if !text.contains(&line) {
-                text.push_str(&line);
-            }
+            });
         }
         let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
         // The manifest is cuno's, on no disk: what goes wrong with a
@@ -1968,6 +1966,9 @@ impl Resolver<'_> {
         Ok((resolved, origin))
     }
 
+    /// The package a header-only recipe gives: its headers where its
+    /// `include` is in the archive, nothing built or linked, and so no
+    /// CMake fetched (`dependencies.md`, "The index and recipes").
     fn header_only_package(
         &mut self,
         name: &str,

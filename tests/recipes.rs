@@ -2950,28 +2950,34 @@ fn an_upstream_recipe_finds_its_releases() {
 }
 
 /// A recipe of listed sources (`build-system = "sources"`) is compiled by
-/// cuno from those files alone, not its archive's `src/`; a feature adds
-/// its sources, its include directory and a recipe it depends on, which is
-/// resolved, locked and shown like any dependency; without the feature,
-/// none of that is built (`docs/en/specs/dependencies.md`, "The index and
-/// recipes").
+/// cuno from those files alone, not its archive's `src/`, at the compiler's
+/// default warnings; a feature adds its sources, its include directory and
+/// the recipes it depends on, each resolved, locked and shown like any
+/// dependency, though one's name ends another's; without the feature, none
+/// of that is built. Its headers reach the dependent as system headers, and
+/// `cuno tree` shows its features and license (`docs/en/specs/
+/// dependencies.md`, "The index and recipes").
 ///
 /// Mutation: compile the archive's `src/` instead of the list, drop a
 /// feature's sources or its include, leave its dependencies out of the
-/// written manifest, or compile a feature's sources while it is off; this
-/// test fails.
+/// written manifest or tell them apart by line text, compile a feature's
+/// sources while it is off, count the library as the user's own, compile
+/// it with the package's warnings, or drop its license; this test fails.
 #[test]
 fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
-    let Some(&(name, _)) = COMPILERS
+    let Some(&(name, compiler)) = COMPILERS
         .iter()
         .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
     else {
         return;
     };
-    let hdr = Source {
-        name: "hdr",
+    let header = |name: &'static str, value: u32| Source {
+        name,
         version: "1.0.0",
-        files: vec![("hdr.h", "#define HDR_VALUE 4\n".to_owned())],
+        files: vec![(
+            if name == "hdr" { "hdr.h" } else { "ahdr.h" },
+            format!("#define {}_VALUE {value}\n", name.to_ascii_uppercase()),
+        )],
     };
     let listed = Source {
         name: "lst",
@@ -2985,7 +2991,9 @@ fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
             ("extra/lst_extra.h", "int lst_extra(void);\n".to_owned()),
             (
                 "extra/lst_extra.c",
-                "#include <hdr.h>\nint lst_extra(void) { return HDR_VALUE; }\n".to_owned(),
+                "#include <ahdr.h>\n#include <hdr.h>\n\
+                 int lst_extra(void) { return AHDR_VALUE + HDR_VALUE; }\n"
+                    .to_owned(),
             ),
             (
                 "src/not_listed.c",
@@ -3002,25 +3010,27 @@ fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
                 ),
             )
             .file("app/src/main.c", main);
-        let hdr_versions = pack(&p, &hdr, None);
+        let mut recipes = Vec::new();
+        for (dir, short) in [("hd", "hdr"), ("ah", "ahdr")] {
+            let versions = pack(&p, &header(short, if short == "hdr" { 4 } else { 2 }), None);
+            recipes.push((
+                dir,
+                format!("{short}.toml"),
+                format!("name = \"{short}\"\nkind = \"header-only\"\ninclude = \".\"\n{versions}"),
+            ));
+        }
         let lst_versions = pack(&p, &listed, None);
-        for (dir, file, text) in [
-            (
-                "hd",
-                "hdr.toml",
-                format!("name = \"hdr\"\nkind = \"header-only\"\ninclude = \".\"\n{hdr_versions}"),
+        recipes.push((
+            "ls",
+            "lst.toml".to_owned(),
+            format!(
+                "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+                 sources = [\"core/lst.c\"]\ninclude = \"inc\"\nlicense = \"MIT\"\n\n\
+                 [features.extra]\nsources = [\"extra/lst_extra.c\"]\ninclude = \"extra\"\n\
+                 dependencies = {{ ahdr = \"1\", hdr = \"1\" }}\n{lst_versions}"
             ),
-            (
-                "ls",
-                "lst.toml",
-                format!(
-                    "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
-                     sources = [\"core/lst.c\"]\ninclude = \"inc\"\nlicense = \"MIT\"\n\n\
-                     [features.extra]\nsources = [\"extra/lst_extra.c\"]\ninclude = \"extra\"\n\
-                     dependencies = {{ hdr = \"1\" }}\n{lst_versions}"
-                ),
-            ),
-        ] {
+        ));
+        for (dir, file, text) in recipes {
             let dir = p.path().join("idx").join(dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join(file), text).unwrap();
@@ -3034,14 +3044,57 @@ fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
         "#include <stdio.h>\n#include <lst.h>\n#include <lst_extra.h>\n\n\
          int main(void) {\n    printf(\"%d\\n\", lst_core() + lst_extra());\n    return 0;\n}\n",
     );
+    let built = cuno(&p, &["build", "-v", "--compiler", name], None);
+    assert_eq!(built.code, Some(0), "{name}: {}", built.stderr);
+    // The library's own compiles, at the compiler's default warnings.
+    let own: Vec<&str> = (built.stdout.lines().chain(built.stderr.lines()))
+        .filter(|l| l.contains("lst.c") || l.contains("lst_extra.c"))
+        .collect();
+    assert!(!own.is_empty(), "{name}: {}", built.stderr);
+    for line in &own {
+        assert!(
+            !line.contains("/W4") && !line.contains("-Wall"),
+            "{name}: {line}"
+        );
+    }
     let ran = cuno(&p, &["run", "--compiler", name], None);
     assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
-    assert_eq!(ran.stdout.trim(), "7", "{name}");
+    assert_eq!(ran.stdout.trim(), "9", "{name}");
     let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
     assert!(lock.contains("name = \"hdr\""), "{lock}");
+    assert!(lock.contains("name = \"ahdr\""), "{lock}");
+    // The dependent's compile takes its headers as system headers.
+    let flag = if matches!(compiler, Compiler::Msvc | Compiler::ClangCl) {
+        "/external:I"
+    } else {
+        "-isystem"
+    };
+    let commands = std::fs::read_to_string(p.path().join("app/compile_commands.json")).unwrap();
+    let inc = Path::new("lst-1.0.0").join("inc").display().to_string();
+    let entries: serde_json::Value = serde_json::from_str(&commands).unwrap();
+    let args: Vec<String> = entries[0]["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect();
+    let system: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            if a == flag {
+                args.get(i + 1)
+            } else {
+                a.strip_prefix(flag).map(|_| a)
+            }
+        })
+        .collect();
+    assert!(system.iter().any(|d| d.contains(&inc)), "{name}: {args:?}");
     let tree = cuno(&p, &["tree"], None);
     assert!(
-        tree.stdout.contains("lst v1.0.0 (index) [extra]"),
+        tree.stdout
+            .lines()
+            .any(|l| l.contains("lst v1.0.0 (index) [extra]") && l.trim_end().ends_with("MIT")),
         "{}",
         tree.stdout
     );
@@ -3064,12 +3117,187 @@ fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
     assert!(!lock.contains("name = \"hdr\""), "{lock}");
 }
 
+/// A feature of a listed library that a dependent reached later asks for
+/// is built in, though an earlier one asked for none: the library is
+/// built once with every feature asked of it (`docs/en/specs/
+/// dependencies.md`, "features (conditional features)").
+///
+/// Mutation: read the features a listed library was built with as none,
+/// or leave the features gathered across the graph off it; this test
+/// fails.
+#[test]
+fn a_listed_feature_a_later_dependent_asks_for_is_built_in() {
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nlst = \"1\"\nmid = { path = \"../mid\" }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <lst.h>\n#include <mid.h>\n\n\
+             int main(void) {\n    printf(\"%d\\n\", lst_core() + mid());\n    return 0;\n}\n",
+        )
+        .file(
+            "mid/Cuno.toml",
+            "[package]\nname = \"mid\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\n\n\
+             [dependencies]\nlst = { version = \"1\", features = [\"extra\"] }\n",
+        )
+        .file("mid/include/mid.h", "int mid(void);\n")
+        .file(
+            "mid/src/mid.c",
+            "#include <lst_extra.h>\n#include <mid.h>\nint mid(void) { return lst_extra(); }\n",
+        );
+    let source = Source {
+        name: "lst",
+        version: "1.0.0",
+        files: vec![
+            ("lst.h", "int lst_core(void);\n".to_owned()),
+            ("lst.c", "int lst_core(void) { return 3; }\n".to_owned()),
+            ("extra/lst_extra.h", "int lst_extra(void);\n".to_owned()),
+            (
+                "extra/lst_extra.c",
+                "int lst_extra(void) { return 4; }\n".to_owned(),
+            ),
+        ],
+    };
+    let versions = pack(&p, &source, None);
+    let dir = p.path().join("idx/ls");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lst.toml"),
+        format!(
+            "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+             sources = [\"lst.c\"]\ninclude = \".\"\n\n\
+             [features.extra]\nsources = [\"extra/lst_extra.c\"]\ninclude = \"extra\"\n{versions}"
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let ran = cuno(&p, &["run", "--compiler", name], None);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "7", "{name}");
+    let tree = cuno(&p, &["tree"], None);
+    assert!(
+        tree.stdout.contains("lst v1.0.0 (index) [extra]"),
+        "{}",
+        tree.stdout
+    );
+}
+
+/// A listed recipe's `[platform.<OS>]` libraries reach the dependent's
+/// link on that OS, and a feature's dependency on an installed library is
+/// used as installed (`system = true`), its headers reaching the
+/// library's compile (`docs/en/specs/dependencies.md`, "The index and
+/// recipes").
+///
+/// Mutation: leave the platform links off the library, or write the
+/// feature's installed dependency as one to build; this test fails.
+#[test]
+fn a_listed_recipe_links_its_os_libraries_and_uses_an_installed_one() {
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nlst = { version = \"1\", features = [\"sdk\"] }\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <lst.h>\n\n\
+             int main(void) {\n    printf(\"%d\\n\", lst());\n    return 0;\n}\n",
+        );
+    let source = Source {
+        name: "lst",
+        version: "1.0.0",
+        files: vec![
+            ("lst.h", "int lst(void);\n".to_owned()),
+            (
+                "lst.c",
+                "#include <fake.h>\nint lst(void) { return FAKE_VALUE; }\n".to_owned(),
+            ),
+        ],
+    };
+    let versions = pack(&p, &source, None);
+    let write = |platform: &str| {
+        for (dir, file, text) in [
+            (
+                "ls",
+                "lst.toml",
+                format!(
+                    "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+                     sources = [\"lst.c\"]\ninclude = \".\"\n\n\
+                     [features.sdk]\ndependencies = {{ fake = {{ version = \"1\", system = true }} }}\n\
+                     {platform}{versions}"
+                ),
+            ),
+            (
+                "fa",
+                "fake.toml",
+                format!(
+                    "name = \"fake\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"{SYSTEM_LINK}\"]\n\n\
+                     [system]\nenv = \"FAKE_SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n"
+                ),
+            ),
+        ] {
+            let dir = p.path().join("idx").join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    };
+    let sdk = p.path().join("sdk").join("1.2.3");
+    std::fs::create_dir_all(sdk.join("Include")).unwrap();
+    std::fs::create_dir_all(sdk.join("Lib")).unwrap();
+    std::fs::write(sdk.join("Include/fake.h"), "#define FAKE_VALUE 5\n").unwrap();
+    let sdk = sdk.display().to_string();
+    set_index(&p);
+    let run = |p: &Project| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["run", "--compiler", name])
+            .current_dir(p.path().join("app"));
+        p.run_command_with(cmd, &[("FAKE_SDK", sdk.as_str())])
+    };
+
+    write("");
+    let ran = run(&p);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "5", "{name}");
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(
+        lock.contains("name = \"fake\"\nversion = \"1.2.3\"\nsystem = true\n"),
+        "{lock}"
+    );
+
+    write(&format!(
+        "\n[platform.{HOST_OS}]\nlinks = [\"{SYSTEM_LINK}\", \"cuno_no_such_library\"]\n"
+    ));
+    let ran = run(&p);
+    assert_ne!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert!(
+        ran.stderr.contains("cuno_no_such_library"),
+        "{name}: {}",
+        ran.stderr
+    );
+}
+
 /// A source a recipe lists that its archive lacks stops the build before
-/// anything is compiled, naming the library, its version and the file
+/// anything is compiled, naming the library, its version and the file,
+/// and so does an include directory it lacks
 /// (`docs/en/specs/dependencies.md`, "The index and recipes").
 ///
-/// Mutation: skip the check, so that the compiler fails later naming no
-/// recipe; this test fails.
+/// Mutation: skip either check, so that the compiler fails later naming
+/// no recipe; this test fails.
 #[test]
 fn a_listed_source_the_archive_lacks_is_an_error() {
     let p = Project::new()
@@ -3100,6 +3328,23 @@ fn a_listed_source_the_archive_lacks_is_an_error() {
     assert!(
         built.stderr.contains(
             "error: the source of `lst` v1.0.0 has no file gone/missing.c, which its recipe lists in sources"
+        ),
+        "{}",
+        built.stderr
+    );
+    std::fs::write(
+        dir.join("lst.toml"),
+        format!(
+            "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+             sources = [\"lst.c\"]\ninclude = \"nope\"\n{versions}"
+        ),
+    )
+    .unwrap();
+    let built = cuno(&p, &["build"], None);
+    assert_eq!(built.code, Some(3), "{}", built.stderr);
+    assert!(
+        built.stderr.contains(
+            "error: the source of `lst` v1.0.0 has no directory nope, which its recipe names as include"
         ),
         "{}",
         built.stderr

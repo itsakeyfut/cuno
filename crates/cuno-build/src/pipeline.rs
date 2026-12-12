@@ -982,7 +982,7 @@ fn plan_dependency(
     let name = &dependency.manifest.package.name;
     let mut sources = if !scanned {
         // A library its recipe lists the sources of is those alone, each
-        // a C or C++ source as the recipe was read.
+        // a C or C++ source, which `recipe::read` checked.
         let listed = match &dependency.kind {
             PackageKind::Listed(listed) => listed.sources.as_slice(),
             _ => &[],
@@ -991,11 +991,9 @@ fn plan_dependency(
             bins: Vec::new(),
             body: listed
                 .iter()
-                .filter_map(|path| {
-                    Some(sources::Source {
-                        lang: sources::language(path)?,
-                        path: path.clone(),
-                    })
+                .map(|path| sources::Source {
+                    lang: sources::language(path).expect("a recipe lists only C and C++ sources"),
+                    path: path.clone(),
                 })
                 .collect(),
             integration_tests: Vec::new(),

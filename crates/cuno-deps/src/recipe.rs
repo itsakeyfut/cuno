@@ -567,6 +567,11 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
                         feature.dependencies.insert(dependency.clone(), read);
                     }
                 }
+                ("sources", _) => return Err(format!("has sources that are not a list{at}")),
+                ("include", _) => return Err(format!("has an include that is not text{at}")),
+                ("dependencies", _) => {
+                    return Err(format!("has dependencies that are not a table{at}"));
+                }
                 _ => {
                     return Err(format!(
                         "has {key}, which is not sources, include or dependencies{at}"
@@ -575,6 +580,35 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
             }
         }
         features.insert(name.clone(), feature);
+    }
+    // One library a feature asks for is written once in the manifest
+    // cuno writes, so every feature asks for it alike.
+    let mut asked: BTreeMap<&String, (&String, &ListedDependency)> = BTreeMap::new();
+    for (name, feature) in &features {
+        for (dependency, wanted) in &feature.dependencies {
+            if let Some((other, before)) = asked.insert(dependency, (name, wanted))
+                && before != wanted
+            {
+                return Err(format!(
+                    "has features `{other}` and `{name}` that ask for `{dependency}` differently"
+                ));
+            }
+        }
+    }
+    // Spelled apart only by case, two sources are one file on Windows,
+    // compiled twice into one object.
+    let all: Vec<&String> = (sources.iter())
+        .chain(features.values().flat_map(|f| &f.sources))
+        .collect();
+    for (i, a) in all.iter().enumerate() {
+        if let Some(b) = all[i + 1..]
+            .iter()
+            .find(|b| *b != a && b.eq_ignore_ascii_case(a))
+        {
+            return Err(format!(
+                "lists \"{a}\" and \"{b}\", which differ only in case"
+            ));
+        }
     }
     Ok(Listed { sources, features })
 }
@@ -588,7 +622,8 @@ fn check_sources(sources: &[String], at: &str) -> Result<(), String> {
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
         let compiled = matches!(extension.as_deref(), Some("c" | "cpp" | "cc" | "cxx"));
-        if !inside_archive(source) || !compiled {
+        // A backslash separates directories on Windows alone.
+        if !inside_archive(source) || !compiled || source.contains('\\') {
             return Err(format!(
                 "lists the source \"{source}\", which is not a C or C++ source inside the archive{at}"
             ));
@@ -841,8 +876,6 @@ pub(crate) fn is_identifier(text: &str) -> bool {
 }
 
 impl Recipe {
-    /// Whether it builds from source: it has versions written, or finds
-    /// them upstream; one with neither is only ever the installed one.
     /// The names of its features, in name order.
     pub fn feature_names(&self) -> Vec<&str> {
         match &self.listed {
@@ -851,6 +884,8 @@ impl Recipe {
         }
     }
 
+    /// Whether it builds from source: it has versions written, or finds
+    /// them upstream; one with neither is only ever the installed one.
     pub fn builds(&self) -> bool {
         !self.versions.is_empty() || self.upstream.is_some()
     }
@@ -1291,6 +1326,14 @@ mod tests {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
         let base = "name = \"l\"\nkind = \"static\"\nbuild-system = \"sources\"\nsources = [\"a.cpp\"]\ninclude = \".\"\n";
         assert!(parse(&format!("{base}{V}")).is_ok());
+        // One library asked for alike by two features, and a source listed
+        // by the recipe and a feature alike, are taken once each.
+        assert!(
+            parse(&format!(
+                "{base}{V}[features.f]\nsources = [\"a.cpp\"]\ndependencies = {{ g = \"1\" }}\n[features.h]\ndependencies = {{ g = \"1\" }}\n"
+            ))
+            .is_ok()
+        );
         for (text, says) in [
             (
                 format!("{}{V}", base.replace("\"static\"", "\"shared\"")),
@@ -1363,6 +1406,36 @@ mod tests {
                         .replace("include = \".\"\n", "")
                 ),
                 "has sources, though CMake builds it",
+            ),
+            (
+                format!("{base}{V}[features.f]\nsources = \"x.c\"\n"),
+                "has sources that are not a list, in feature `f`",
+            ),
+            (
+                format!("{base}{V}[features.f]\ninclude = [\"a\"]\n"),
+                "has an include that is not text, in feature `f`",
+            ),
+            (
+                format!("{base}{V}[features.f]\ndependencies = \"x\"\n"),
+                "has dependencies that are not a table, in feature `f`",
+            ),
+            (
+                format!(
+                    "{base}{V}[features.f]\ndependencies = {{ g = \"1\" }}\n[features.h]\ndependencies = {{ g = \"2\" }}\n"
+                ),
+                "has features `f` and `h` that ask for `g` differently",
+            ),
+            (
+                format!("{base}{V}[features.f]\nsources = [\"A.CPP\"]\n"),
+                "lists \"a.cpp\" and \"A.CPP\", which differ only in case",
+            ),
+            (
+                format!("{}{V}", base.replace("\"a.cpp\"", r#""b\\c.c""#)),
+                "which is not a C or C++ source inside the archive",
+            ),
+            (
+                format!("{}{V}", base.replace("\"sources\"\n", "\"meson\"\n")),
+                "has build-system \"meson\", which is not one cuno builds with (cmake, sources)",
             ),
             (
                 format!(
