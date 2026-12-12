@@ -2948,3 +2948,209 @@ fn an_upstream_recipe_finds_its_releases() {
         unlisted.stderr
     );
 }
+
+/// A recipe of listed sources (`build-system = "sources"`) is compiled by
+/// cuno from those files alone, not its archive's `src/`; a feature adds
+/// its sources, its include directory and a recipe it depends on, which is
+/// resolved, locked and shown like any dependency; without the feature,
+/// none of that is built (`docs/en/specs/dependencies.md`, "The index and
+/// recipes").
+///
+/// Mutation: compile the archive's `src/` instead of the list, drop a
+/// feature's sources or its include, leave its dependencies out of the
+/// written manifest, or compile a feature's sources while it is off; this
+/// test fails.
+#[test]
+fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let hdr = Source {
+        name: "hdr",
+        version: "1.0.0",
+        files: vec![("hdr.h", "#define HDR_VALUE 4\n".to_owned())],
+    };
+    let listed = Source {
+        name: "lst",
+        version: "1.0.0",
+        files: vec![
+            ("inc/lst.h", "int lst_core(void);\n".to_owned()),
+            (
+                "core/lst.c",
+                "int lst_core(void) { return 3; }\n".to_owned(),
+            ),
+            ("extra/lst_extra.h", "int lst_extra(void);\n".to_owned()),
+            (
+                "extra/lst_extra.c",
+                "#include <hdr.h>\nint lst_extra(void) { return HDR_VALUE; }\n".to_owned(),
+            ),
+            (
+                "src/not_listed.c",
+                "#error the archive's src/ is not what the recipe lists\n".to_owned(),
+            ),
+        ],
+    };
+    let setup = |dependency: &str, main: &str| {
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                &format!(
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nlst = {dependency}\n"
+                ),
+            )
+            .file("app/src/main.c", main);
+        let hdr_versions = pack(&p, &hdr, None);
+        let lst_versions = pack(&p, &listed, None);
+        for (dir, file, text) in [
+            (
+                "hd",
+                "hdr.toml",
+                format!("name = \"hdr\"\nkind = \"header-only\"\ninclude = \".\"\n{hdr_versions}"),
+            ),
+            (
+                "ls",
+                "lst.toml",
+                format!(
+                    "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+                     sources = [\"core/lst.c\"]\ninclude = \"inc\"\nlicense = \"MIT\"\n\n\
+                     [features.extra]\nsources = [\"extra/lst_extra.c\"]\ninclude = \"extra\"\n\
+                     dependencies = {{ hdr = \"1\" }}\n{lst_versions}"
+                ),
+            ),
+        ] {
+            let dir = p.path().join("idx").join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        set_index(&p);
+        p
+    };
+
+    let p = setup(
+        "{ version = \"1\", features = [\"extra\"] }",
+        "#include <stdio.h>\n#include <lst.h>\n#include <lst_extra.h>\n\n\
+         int main(void) {\n    printf(\"%d\\n\", lst_core() + lst_extra());\n    return 0;\n}\n",
+    );
+    let ran = cuno(&p, &["run", "--compiler", name], None);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "7", "{name}");
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(lock.contains("name = \"hdr\""), "{lock}");
+    let tree = cuno(&p, &["tree"], None);
+    assert!(
+        tree.stdout.contains("lst v1.0.0 (index) [extra]"),
+        "{}",
+        tree.stdout
+    );
+    assert!(
+        tree.stdout.contains("hdr v1.0.0 (index)"),
+        "{}",
+        tree.stdout
+    );
+
+    // Off, the feature's source is not compiled: it would not find hdr.h.
+    let p = setup(
+        "\"1\"",
+        "#include <stdio.h>\n#include <lst.h>\n\n\
+         int main(void) {\n    printf(\"%d\\n\", lst_core());\n    return 0;\n}\n",
+    );
+    let ran = cuno(&p, &["run", "--compiler", name], None);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "3", "{name}");
+    let lock = std::fs::read_to_string(p.path().join("app/Cuno.lock")).unwrap();
+    assert!(!lock.contains("name = \"hdr\""), "{lock}");
+}
+
+/// A source a recipe lists that its archive lacks stops the build before
+/// anything is compiled, naming the library, its version and the file
+/// (`docs/en/specs/dependencies.md`, "The index and recipes").
+///
+/// Mutation: skip the check, so that the compiler fails later naming no
+/// recipe; this test fails.
+#[test]
+fn a_listed_source_the_archive_lacks_is_an_error() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nlst = \"1\"\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let source = Source {
+        name: "lst",
+        version: "1.0.0",
+        files: vec![("lst.c", "int lst(void) { return 1; }\n".to_owned())],
+    };
+    let versions = pack(&p, &source, None);
+    let dir = p.path().join("idx/ls");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lst.toml"),
+        format!(
+            "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+             sources = [\"lst.c\", \"gone/missing.c\"]\ninclude = \".\"\n{versions}"
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let built = cuno(&p, &["build"], None);
+    assert_eq!(built.code, Some(3), "{}", built.stderr);
+    assert!(
+        built.stderr.contains(
+            "error: the source of `lst` v1.0.0 has no file gone/missing.c, which its recipe lists in sources"
+        ),
+        "{}",
+        built.stderr
+    );
+}
+
+/// What goes wrong with a dependency a feature brings is shown at the
+/// entry in the user's `Cuno.toml` that turned the feature on, not in the
+/// manifest cuno writes for the library, which is on no disk
+/// (`docs/en/specs/dependencies.md`, "The index and recipes").
+///
+/// Mutation: keep the written manifest's locations; this test fails.
+#[test]
+fn a_feature_dependency_is_shown_at_the_entry_turning_it_on() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nlst = { version = \"1\", features = [\"f\"] }\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let source = Source {
+        name: "lst",
+        version: "1.0.0",
+        files: vec![("lst.c", "int lst(void) { return 1; }\n".to_owned())],
+    };
+    let versions = pack(&p, &source, None);
+    let dir = p.path().join("idx/ls");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lst.toml"),
+        format!(
+            "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+             sources = [\"lst.c\"]\ninclude = \".\"\n\n\
+             [features.f]\ndependencies = {{ nothere = \"1\" }}\n{versions}"
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let built = cuno(&p, &["build"], None);
+    assert_eq!(built.code, Some(3), "{}", built.stderr);
+    assert!(
+        built
+            .stderr
+            .contains("the recipe index has no recipe for `nothere`"),
+        "{}",
+        built.stderr
+    );
+    assert!(
+        built.stderr.contains("--> Cuno.toml:7:1"),
+        "{}",
+        built.stderr
+    );
+}

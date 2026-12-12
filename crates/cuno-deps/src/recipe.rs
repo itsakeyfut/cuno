@@ -35,8 +35,12 @@ pub struct Recipe {
     /// etc.)").
     pub system: Option<System>,
     /// Each feature's settings, laid over the options when it is on
-    /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
+    /// (`docs/en/specs/dependencies.md`, "features (conditional features)");
+    /// none for a recipe of listed sources, whose features are in `listed`.
     pub features: BTreeMap<String, BTreeMap<String, String>>,
+    /// What cuno compiles, for a recipe of `build-system = "sources"`
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    pub listed: Option<Listed>,
     /// Its versions, as written in `[[version]]`; an `[upstream]` recipe
     /// has none written, and is given upstream's while resolving.
     pub versions: Vec<RecipeVersion>,
@@ -59,6 +63,35 @@ pub struct Upstream {
     pub url_pattern: String,
     /// The release built on every OS and compiler, when one was.
     pub verified: Option<Verified>,
+}
+
+/// A recipe's sources, which cuno compiles into a static library itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// The sources, relative to the archive's top.
+    pub sources: Vec<String>,
+    /// Each feature's sources, include directory and dependencies.
+    pub features: BTreeMap<String, ListedFeature>,
+}
+
+/// What a feature of a recipe of listed sources adds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListedFeature {
+    /// Its sources, relative to the archive's top.
+    pub sources: Vec<String>,
+    /// Its header directory, relative to the archive's top.
+    pub include: Option<String>,
+    /// The libraries of the index it needs, by name.
+    pub dependencies: BTreeMap<String, ListedDependency>,
+}
+
+/// A library of the index a feature needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedDependency {
+    /// Its version requirement, as written.
+    pub version: String,
+    /// Whether the installed one is used (`system = true`).
+    pub system: bool,
 }
 
 /// The release of an `[upstream]` recipe built on every OS and compiler,
@@ -180,7 +213,8 @@ struct RawRecipe {
     #[serde(default)]
     options: BTreeMap<String, String>,
     #[serde(default)]
-    features: BTreeMap<String, BTreeMap<String, String>>,
+    features: BTreeMap<String, toml::Table>,
+    sources: Option<Vec<String>>,
     system: Option<RawSystem>,
     #[serde(default)]
     platform: BTreeMap<String, RawPlatform>,
@@ -329,11 +363,13 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             return Err(format!("names no library in [platform.{os}] `links`"));
         }
     }
+    let mut listed = None;
     if kind == LibKind::HeaderOnly {
         // Nothing is built, so nothing of a build may be said; what it
         // links is a system library an OS needs, in `[platform.<OS>]`.
         let written = [
             ("build-system", raw.build_system.is_some()),
+            ("sources", raw.sources.is_some()),
             ("links", !raw.links.is_empty()),
             ("options", !raw.options.is_empty()),
             ("features", !raw.features.is_empty()),
@@ -351,13 +387,14 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
                 "has include \"{include}\", which is not a directory inside the archive"
             ));
         }
+    } else if raw.build_system.as_deref() == Some("sources") {
+        listed = Some(listed_of(&raw, kind)?);
     } else {
-        // Only what a recipe has needed so far: a library CMake builds.
         match raw.build_system.as_deref() {
             Some("cmake") => {}
             Some(other) => {
                 return Err(format!(
-                    "has build-system \"{other}\", which is not one cuno builds with (cmake)"
+                    "has build-system \"{other}\", which is not one cuno builds with (cmake, sources)"
                 ));
             }
             None => return Err("names no build-system".to_owned()),
@@ -366,7 +403,12 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             return Err("names no library in `links`".to_owned());
         }
         if raw.include.is_some() {
-            return Err("has include, which only a header-only recipe has".to_owned());
+            return Err(
+                "has include, which only a header-only recipe or one of sources has".to_owned(),
+            );
+        }
+        if raw.sources.is_some() {
+            return Err("has sources, though CMake builds it".to_owned());
         }
     }
     let mut versions: Vec<RecipeVersion> = Vec::new();
@@ -400,16 +442,32 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     if let Some(why) = raw.options.keys().find_map(|k| refused_option(k)) {
         return Err(why);
     }
-    for (feature, settings) in &raw.features {
-        if let Some(why) = settings.keys().find_map(|k| refused_option(k)) {
-            return Err(format!("{why}, in feature `{feature}`"));
+    // A CMake recipe's features are CMake settings, each text.
+    let features: BTreeMap<String, BTreeMap<String, String>> = if listed.is_some() {
+        BTreeMap::new()
+    } else {
+        let mut features = BTreeMap::new();
+        for (feature, table) in &raw.features {
+            let mut settings = BTreeMap::new();
+            for (key, value) in table {
+                let Some(value) = value.as_str() else {
+                    return Err(format!(
+                        "sets {key} to a value that is not text, in feature `{feature}`"
+                    ));
+                };
+                settings.insert(key.clone(), value.to_owned());
+            }
+            if let Some(why) = settings.keys().find_map(|k| refused_option(k)) {
+                return Err(format!("{why}, in feature `{feature}`"));
+            }
+            features.insert(feature.clone(), settings);
         }
-    }
+        features
+    };
     // With both on, the value would not be decided.
-    for (a, settings) in &raw.features {
-        for (b, others) in raw
-            .features
-            .range::<String, _>((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded))
+    for (a, settings) in &features {
+        for (b, others) in
+            features.range::<String, _>((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded))
         {
             if let Some(key) = settings
                 .iter()
@@ -437,9 +495,134 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         options: raw.options,
         license: raw.license,
         system,
-        features: raw.features,
+        features,
+        listed,
         versions,
         upstream,
+    })
+}
+
+/// What a recipe of `build-system = "sources"` compiles, or what is wrong
+/// with it (`docs/en/specs/dependencies.md`, "The index and recipes"): a
+/// static library of sources inside the archive, linking only an OS's
+/// system libraries, its features adding sources and other recipes.
+fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
+    if kind != LibKind::Static {
+        return Err(format!(
+            "has build-system \"sources\" and kind \"{}\", though cuno builds a static library of them",
+            kind.as_str()
+        ));
+    }
+    let written = [
+        ("links", !raw.links.is_empty()),
+        ("options", !raw.options.is_empty()),
+        ("[system]", raw.system.is_some()),
+    ];
+    if let Some((field, _)) = written.iter().find(|(_, w)| *w) {
+        return Err(format!(
+            "has build-system \"sources\" and {field}, which only a recipe CMake builds has"
+        ));
+    }
+    let include = (raw.include.as_deref())
+        .ok_or_else(|| "has build-system \"sources\" and names no `include`".to_owned())?;
+    if !inside_archive(include) {
+        return Err(format!(
+            "has include \"{include}\", which is not a directory inside the archive"
+        ));
+    }
+    let sources = raw.sources.clone().unwrap_or_default();
+    if sources.is_empty() {
+        return Err("has build-system \"sources\" and lists no sources".to_owned());
+    }
+    check_sources(&sources, "")?;
+    let mut features = BTreeMap::new();
+    for (name, table) in &raw.features {
+        let at = format!(", in feature `{name}`");
+        let mut feature = ListedFeature::default();
+        for (key, value) in table {
+            match (key.as_str(), value) {
+                ("sources", toml::Value::Array(items)) => {
+                    for item in items {
+                        let Some(source) = item.as_str() else {
+                            return Err(format!("lists a source that is not text{at}"));
+                        };
+                        feature.sources.push(source.to_owned());
+                    }
+                    check_sources(&feature.sources, &at)?;
+                }
+                ("include", toml::Value::String(include)) => {
+                    if !inside_archive(include) {
+                        return Err(format!(
+                            "has include \"{include}\", which is not a directory inside the archive{at}"
+                        ));
+                    }
+                    feature.include = Some(include.clone());
+                }
+                ("dependencies", toml::Value::Table(dependencies)) => {
+                    for (dependency, value) in dependencies {
+                        let read = dependency_of(value).map_err(|why| {
+                            format!("has the dependency `{dependency}`, {why}{at}")
+                        })?;
+                        feature.dependencies.insert(dependency.clone(), read);
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "has {key}, which is not sources, include or dependencies{at}"
+                    ));
+                }
+            }
+        }
+        features.insert(name.clone(), feature);
+    }
+    Ok(Listed { sources, features })
+}
+
+/// Why `sources` cannot be compiled from the archive, if they cannot:
+/// each a C or C++ source inside it.
+fn check_sources(sources: &[String], at: &str) -> Result<(), String> {
+    for source in sources {
+        let extension = Path::new(source)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        let compiled = matches!(extension.as_deref(), Some("c" | "cpp" | "cc" | "cxx"));
+        if !inside_archive(source) || !compiled {
+            return Err(format!(
+                "lists the source \"{source}\", which is not a C or C++ source inside the archive{at}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A feature's dependency `value`, or why it is not one it may write: a
+/// requirement, or a table of one and `system = true`.
+fn dependency_of(value: &toml::Value) -> Result<ListedDependency, String> {
+    let (requirement, system) = match value {
+        toml::Value::String(requirement) => (requirement.as_str(), false),
+        toml::Value::Table(table) => {
+            if let Some(key) = table
+                .keys()
+                .find(|k| !matches!(k.as_str(), "version" | "system"))
+            {
+                return Err(format!("whose `{key}` a recipe cannot write"));
+            }
+            if !matches!(table.get("system"), None | Some(toml::Value::Boolean(true))) {
+                return Err("whose `system` is not true".to_owned());
+            }
+            match table.get("version").and_then(toml::Value::as_str) {
+                Some(requirement) => (requirement, table.contains_key("system")),
+                None => return Err("which has no version".to_owned()),
+            }
+        }
+        _ => return Err("which is neither a version nor a table".to_owned()),
+    };
+    semver::VersionReq::parse(requirement)
+        .map_err(|e| format!("whose version \"{requirement}\" is not a requirement: {e}"))?;
+    Ok(ListedDependency {
+        version: requirement.to_owned(),
+        system,
     })
 }
 
@@ -659,6 +842,14 @@ pub(crate) fn is_identifier(text: &str) -> bool {
 impl Recipe {
     /// Whether it builds from source: it has versions written, or finds
     /// them upstream; one with neither is only ever the installed one.
+    /// The names of its features, in name order.
+    pub fn feature_names(&self) -> Vec<&str> {
+        match &self.listed {
+            Some(listed) => listed.features.keys().map(String::as_str).collect(),
+            None => self.features.keys().map(String::as_str).collect(),
+        }
+    }
+
     pub fn builds(&self) -> bool {
         !self.versions.is_empty() || self.upstream.is_some()
     }
@@ -1035,6 +1226,148 @@ mod tests {
             (
                 format!("{}{V}", base.replace("\"src\"", "\"/src\"")),
                 "not a directory inside the archive",
+            ),
+        ] {
+            let why = parse(&text).unwrap_err();
+            assert!(why.contains(says), "{text:?}: {why}");
+        }
+    }
+
+    /// A recipe of listed sources reads its sources, its include and each
+    /// feature's sources, include and dependencies on other recipes, a
+    /// requirement or an installed one; its CMake features stay empty
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    ///
+    /// Mutation: read a feature's sources, include or dependency wrongly,
+    /// or read its table as CMake settings; this test fails.
+    #[test]
+    fn a_listed_recipe_is_read() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let recipe = parse(&format!(
+            "name = \"l\"\nkind = \"static\"\nbuild-system = \"sources\"\nsources = [\"a.cpp\", \"b/c.c\"]\ninclude = \".\"\n\
+             [features.g]\nsources = [\"g.cc\"]\ninclude = \"backends\"\ndependencies = {{ glfw = \"3\", vulkan = {{ version = \"1\", system = true }} }}\n{V}"
+        ))
+        .unwrap();
+        assert!(recipe.features.is_empty());
+        assert_eq!(recipe.feature_names(), ["g"]);
+        let listed = recipe.listed.expect("listed");
+        assert_eq!(listed.sources, ["a.cpp", "b/c.c"]);
+        let g = &listed.features["g"];
+        assert_eq!(g.sources, ["g.cc"]);
+        assert_eq!(g.include.as_deref(), Some("backends"));
+        assert_eq!(
+            g.dependencies["glfw"],
+            ListedDependency {
+                version: "3".to_owned(),
+                system: false
+            }
+        );
+        assert_eq!(
+            g.dependencies["vulkan"],
+            ListedDependency {
+                version: "1".to_owned(),
+                system: true
+            }
+        );
+    }
+
+    /// A recipe of listed sources is a static library of C and C++ sources
+    /// inside the archive with an include, linking only an OS's system
+    /// libraries; each other thing it writes is refused, and so is a
+    /// feature key or dependency it cannot have, sources on a recipe of
+    /// another kind, and a CMake feature setting that is not text
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
+    ///
+    /// Mutation: drop any of the checks; this test fails.
+    #[test]
+    fn a_listed_recipe_writes_nothing_it_cannot_have() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let base = "name = \"l\"\nkind = \"static\"\nbuild-system = \"sources\"\nsources = [\"a.cpp\"]\ninclude = \".\"\n";
+        assert!(parse(&format!("{base}{V}")).is_ok());
+        for (text, says) in [
+            (
+                format!("{}{V}", base.replace("\"static\"", "\"shared\"")),
+                "kind \"shared\"",
+            ),
+            (format!("{base}links = [\"l\"]\n{V}"), "and links"),
+            (format!("{base}{V}[options]\nX = \"1\"\n"), "and options"),
+            (
+                format!(
+                    "{base}{V}[system]\nenv = \"E\"\ninclude = \"i\"\nlib = \"l\"\nversion = \"directory\"\n"
+                ),
+                "and [system]",
+            ),
+            (
+                format!("{}{V}", base.replace("include = \".\"\n", "")),
+                "names no `include`",
+            ),
+            (
+                format!("{}{V}", base.replace("[\"a.cpp\"]", "[]")),
+                "lists no sources",
+            ),
+            (
+                format!("{}{V}", base.replace("\"a.cpp\"", "\"../a.cpp\"")),
+                "\"../a.cpp\", which is not a C or C++ source inside the archive",
+            ),
+            (
+                format!("{}{V}", base.replace("\"a.cpp\"", "\"a.h\"")),
+                "\"a.h\", which is not a C or C++ source",
+            ),
+            (
+                format!("{base}{V}[features.f]\nX = \"1\"\n"),
+                "has X, which is not sources, include or dependencies, in feature `f`",
+            ),
+            (
+                format!("{base}{V}[features.f]\nsources = [\"/f.c\"]\n"),
+                "\"/f.c\", which is not a C or C++ source inside the archive, in feature `f`",
+            ),
+            (
+                format!("{base}{V}[features.f]\ninclude = \"..\"\n"),
+                "not a directory inside the archive, in feature `f`",
+            ),
+            (
+                format!("{base}{V}[features.f]\ndependencies = {{ g = \"not a version\" }}\n"),
+                "has the dependency `g`, whose version \"not a version\" is not a requirement",
+            ),
+            (
+                format!(
+                    "{base}{V}[features.f]\ndependencies = {{ g = {{ version = \"1\", path = \"x\" }} }}\n"
+                ),
+                "has the dependency `g`, whose `path` a recipe cannot write",
+            ),
+            (
+                format!(
+                    "{base}{V}[features.f]\ndependencies = {{ g = {{ version = \"1\", system = false }} }}\n"
+                ),
+                "whose `system` is not true",
+            ),
+            (
+                format!("{base}{V}[features.f]\ndependencies = {{ g = {{ system = true }} }}\n"),
+                "has the dependency `g`, which has no version",
+            ),
+            (
+                format!("{base}{V}[features.f]\ndependencies = {{ g = 1 }}\n"),
+                "which is neither a version nor a table",
+            ),
+            (
+                format!(
+                    "{}{V}",
+                    base.replace("\"sources\"\n", "\"cmake\"\nlinks = [\"l\"]\n")
+                        .replace("include = \".\"\n", "")
+                ),
+                "has sources, though CMake builds it",
+            ),
+            (
+                format!(
+                    "name = \"h\"\nkind = \"header-only\"\ninclude = \".\"\nsources = [\"a.c\"]\n{V}"
+                ),
+                "is header-only and has sources",
+            ),
+            (
+                format!(
+                    "name = \"c\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"c\"]\n{V}[features.f]\nX = 1\n"
+                ),
+                "sets X to a value that is not text, in feature `f`",
             ),
         ] {
             let why = parse(&text).unwrap_err();

@@ -688,8 +688,8 @@ fn unknown_feature(
     dependency: &Dependency,
 ) -> Option<ConfigError> {
     let at = &dependency.features_location;
-    let unknown = (dependency.features.iter()).find(|f| !recipe.features.contains_key(*f))?;
-    let known: Vec<&str> = recipe.features.keys().map(String::as_str).collect();
+    let known = recipe.feature_names();
+    let unknown = (dependency.features.iter()).find(|f| !known.contains(&f.as_str()))?;
     Some(error(
         Some(at),
         format!("the recipe of `{name}` has no feature `{unknown}`"),
@@ -1146,8 +1146,12 @@ impl Resolver<'_> {
                     // Features it was not built with, checked here, where
                     // they are written: built again with those it has and
                     // these, once the pass ends.
-                    let built: BTreeSet<String> = (self.done[name].package.recipe().into_iter())
-                        .flat_map(|r| r.features.iter().cloned())
+                    let built: BTreeSet<String> = self.done[name]
+                        .package
+                        .kind
+                        .features()
+                        .iter()
+                        .cloned()
                         .collect();
                     if !dependency.features.iter().all(|f| built.contains(f)) {
                         let recipe =
@@ -1652,6 +1656,13 @@ impl Resolver<'_> {
         if recipe.kind == LibKind::HeaderOnly {
             return self.header_only_package(name, &recipe, &version, archived);
         }
+        if recipe.listed.is_some() {
+            let mut features: BTreeSet<String> =
+                entry.dependency.features.iter().cloned().collect();
+            features.extend(self.feature_pins.get(name).into_iter().flatten().cloned());
+            let at = entry.dependency.location.clone();
+            return self.listed_package(name, &recipe, &version, archived, features, at);
+        }
         // Fetched by a command that builds, not here.
         let tools = self.cache.pinned_tools()?;
         let cmake = self.cache.tool_exe(tools.cmake);
@@ -1852,6 +1863,111 @@ impl Resolver<'_> {
     /// The package a header-only recipe gives: its headers where its
     /// `include` is in the archive, nothing built or linked, and so no
     /// CMake fetched (`dependencies.md`, "The index and recipes").
+    /// The library `name` v`version`'s recipe lists the sources of, from
+    /// `archived`, with `features` on: a static library cuno compiles as it
+    /// does a package of its own format, whose manifest it writes with the
+    /// features' dependencies, and whose headers are the recipe's include
+    /// and the features' (`dependencies.md`, "The index and recipes").
+    fn listed_package(
+        &mut self,
+        name: &str,
+        recipe: &recipe::Recipe,
+        version: &str,
+        archived: Archived,
+        features: BTreeSet<String>,
+        at: cuno_manifest::Location,
+    ) -> Result<(ResolvedPackage, Origin), ConfigError> {
+        let plain = |message: String| ConfigError {
+            message,
+            location: None,
+            help: None,
+            quoted: Vec::new(),
+        };
+        let listed = (recipe.listed.as_ref()).expect("a recipe of listed sources");
+        let root = archived.package.clone();
+        let on: Vec<&recipe::ListedFeature> = features
+            .iter()
+            .filter_map(|f| listed.features.get(f))
+            .collect();
+        let mut sources = Vec::new();
+        for source in listed
+            .sources
+            .iter()
+            .chain(on.iter().flat_map(|f| &f.sources))
+        {
+            let path = cuno_core::paths::lexical(&root.join(source));
+            // The pass that only decides versions fetches no archive.
+            if !self.deciding && !path.is_file() {
+                return Err(plain(format!(
+                    "the source of `{name}` v{version} has no file {source}, which its recipe lists in sources"
+                )));
+            }
+            if !sources.contains(&path) {
+                sources.push(path);
+            }
+        }
+        let mut headers = Vec::new();
+        let includes = (recipe.include.iter()).chain(on.iter().filter_map(|f| f.include.as_ref()));
+        for include in includes {
+            let dir = cuno_core::paths::lexical(&root.join(include));
+            if !self.deciding && !dir.is_dir() {
+                return Err(plain(format!(
+                    "the source of `{name}` v{version} has no directory {include}, which its recipe names as include"
+                )));
+            }
+            if !headers.contains(&dir) {
+                headers.push(dir);
+            }
+        }
+        let mut text = format!(
+            "[package]\nname = \"{name}\"\nversion = \"{version}\"\n\n[lib]\nkind = \"static\"\n\n\
+             [build]\nwarnings = \"default\"\n\n[dependencies]\n"
+        );
+        for (dependency, wanted) in on.iter().flat_map(|f| &f.dependencies) {
+            let line = if wanted.system {
+                format!(
+                    "{dependency} = {{ version = \"{}\", system = true }}\n",
+                    wanted.version
+                )
+            } else {
+                format!("{dependency} = \"{}\"\n", wanted.version)
+            };
+            if !text.contains(&line) {
+                text.push_str(&line);
+            }
+        }
+        let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
+        // The manifest is cuno's, on no disk: what goes wrong with a
+        // dependency a feature brings is shown at the entry that turned the
+        // feature on.
+        for dependency in manifest.dependencies.values_mut() {
+            dependency.location = at.clone();
+            dependency.features_location = at.clone();
+        }
+        if let Some(lib) = &mut manifest.lib {
+            lib.public_headers = headers;
+        }
+        manifest.package.license = recipe.license.clone();
+        // The system libraries its `[platform.<OS>]` names for this OS.
+        if !recipe.links.is_empty() {
+            manifest.build.links = Some(recipe.links.clone());
+        }
+        let manifest = self.as_dependency(manifest);
+        let mut resolved = ResolvedPackage::new(root, manifest);
+        resolved.kind = PackageKind::Listed(Box::new(cuno_manifest::ListedSources {
+            sources,
+            features: features.into_iter().collect(),
+        }));
+        let origin = Origin {
+            source: LockedSource::Index {
+                index: CUNO_INDEX.to_owned(),
+                sha256: archived.sha256,
+            },
+            fetched: Some(archived.root),
+        };
+        Ok((resolved, origin))
+    }
+
     fn header_only_package(
         &mut self,
         name: &str,
