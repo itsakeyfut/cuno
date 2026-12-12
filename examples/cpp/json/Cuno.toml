@@ -1,0 +1,6 @@
+[package]
+name = "json-cpp"
+version = "0.1.0"
+
+[dependencies]
+nlohmann_json = "3.12.0"

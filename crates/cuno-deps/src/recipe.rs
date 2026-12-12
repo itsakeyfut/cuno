@@ -265,11 +265,15 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 7] = [
+const BUNDLED: [(&str, &str); 8] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("entt", include_str!("../index/en/entt.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
     ("glm", include_str!("../index/gl/glm.toml")),
+    (
+        "nlohmann_json",
+        include_str!("../index/nl/nlohmann_json.toml"),
+    ),
     ("sdl3", include_str!("../index/sd/sdl3.toml")),
     ("stb", include_str!("../index/st/stb.toml")),
     ("vulkan", include_str!("../index/vu/vulkan.toml")),
@@ -792,6 +796,12 @@ mod tests {
                 "1.0.3",
                 "1.0.3",
                 "6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001",
+            ),
+            (
+                "nlohmann_json",
+                "3.12.0",
+                "v3.12.0",
+                "b8cb0ef2dd7f57f18933997c9934bb1fa962594f701cd5a8d3c2c80541559372",
             ),
             (
                 "sdl3",
