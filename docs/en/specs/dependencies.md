@@ -283,7 +283,9 @@ A stage 2 recipe dependency records `version`, the fetched source's `sha256`, an
 
 A dependency on an installed library (`system = true`) records `version`, the version found, and `system = true` ("System libraries (Vulkan SDK, etc.)" below). Features are not recorded ("features (conditional features)" below).
 
-A `Cuno.lock` holding a system library is written as `version = 3`, one holding a recipe dependency as `version = 2`, and one holding neither stays `version = 1`.
+A base from Git ([manifest.md](manifest.md#shared-base-base)) is recorded in a `[base]` table: `git`, whichever of `tag`, `rev` and `branch` was written, and the `commit` used. Rewriting `Cuno.lock` while resolving the graph keeps this record.
+
+A `Cuno.lock` recording a base is written as `version = 4`, one holding a system library as `version = 3`, one holding a recipe dependency as `version = 2`, and one holding none of these stays `version = 1`.
 
 - Reason: a project that uses no recipe can still be read by an older cuno.
 

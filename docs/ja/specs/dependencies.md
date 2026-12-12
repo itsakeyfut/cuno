@@ -283,7 +283,9 @@ sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 インストール済みのものを使う依存（`system = true`）は、見つけた版の `version` と `system = true` を記録する（下の「システムライブラリ（Vulkan SDK 等）」）。features は記録しない（下の「features（条件付き機能）」）。
 
-システムライブラリを含む `Cuno.lock` は `version = 3`、レシピの依存を含むものは `version = 2`、どちらも含まないものは `version = 1` のまま書く。
+Git の土台（[manifest.md](manifest.md#共有する土台base)）は、`[base]` の表に `git`、`tag`・`rev`・`branch` のうち書いたもの、使った `commit` を記録する。依存の解決で `Cuno.lock` を書き直しても、この記録は残す。
+
+土台を記録した `Cuno.lock` は `version = 4`、システムライブラリを含むものは `version = 3`、レシピの依存を含むものは `version = 2`、どれも含まないものは `version = 1` のまま書く。
 
 - 理由: レシピを使わないプロジェクトは、古い cuno でもそのまま読める。
 
