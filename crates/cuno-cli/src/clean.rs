@@ -6,11 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use cuno_build::layout::{Layout, is_claimed};
-use cuno_core::{CunoError, ExitClass, Shell};
+use cuno_core::{CunoError, Env, ExitClass, Shell};
 use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
 use cuno_toolchain::{HostOs, Target};
 
-use crate::build::{in_project_or_workspace, no_profile, profile_named};
+use crate::build::{in_project_or_workspace, profile_named, unknown_profile};
 
 /// The options of `cuno clean`.
 #[derive(Debug, Default)]
@@ -30,6 +30,7 @@ pub struct CleanArgs {
 pub fn clean(
     args: CleanArgs,
     resolved: Result<Settings, ConfigError>,
+    env: &Env,
     cwd: &Path,
     host: HostOs,
     target: Target,
@@ -41,12 +42,12 @@ pub fn clean(
     };
     let settings = in_project_or_workspace(resolved, cwd)?;
     // A profile any package of the project defines names a directory it
-    // can have built.
+    // can have built; a workspace's members are read for theirs.
     if let Some(profile) = profile {
-        let packages: Vec<&ResolvedPackage> =
-            settings.project.iter().chain(&settings.members).collect();
+        let members = crate::members_as_written(&settings, env, host, cwd)?;
+        let packages: Vec<&ResolvedPackage> = settings.project.iter().chain(&members).collect();
         if !packages.iter().any(|p| p.manifest.has_profile(profile)) {
-            return Err(no_profile(profile, None, &packages));
+            return Err(unknown_profile(profile, None, &packages));
         }
     }
     let root = settings

@@ -718,9 +718,11 @@ impl Profile {
     /// The profiles every package has.
     pub const BUILT_IN: [Profile; 2] = [Profile::DEV, Profile::RELEASE];
 
-    /// The profile named `name`. A custom profile's name is kept for the
-    /// rest of the run: a run reads a few, and a `Copy` profile is what
-    /// every build step is handed.
+    /// The profile named `name`, whether or not a manifest defines it
+    /// ([`Manifest::has_profile`] asks that). A custom name is leaked to
+    /// keep `Profile` `Copy`, which every build step is handed: once per
+    /// call, bounded by the profile names one run reads, and harmless to
+    /// repeat, as profiles compare by their text.
     pub fn named(name: &str) -> Profile {
         Profile::BUILT_IN
             .into_iter()
@@ -739,10 +741,18 @@ impl Profile {
     }
 }
 
-/// The names a custom profile cannot take, without regard to case: those
-/// cuno writes directly in the output directory, which is where a profile
-/// builds (`docs/en/specs/build.md`, "Profiles").
-pub const RESERVED_PROFILE_NAMES: [&str; 4] = ["debug", "release", "recipes", "ide"];
+/// The names a custom profile cannot take, compared without regard to
+/// case, as Windows' and macOS's file systems compare them: those cuno
+/// writes directly in the output directory, which is where a profile
+/// builds, then those Windows lets no file take (`docs/en/specs/build.md`,
+/// "Profiles"). The tests `a_profile_s_directory_is_its_own` (cuno-build)
+/// and `the_ide_directory_is_reserved_from_profiles` (cuno-cli) hold the
+/// first part to the directories cuno writes.
+pub const RESERVED_PROFILE_NAMES: [&str; 27] = [
+    "debug", "release", "recipes", "ide", "cross", "con", "prn", "aux", "nul", "com1", "com2",
+    "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5",
+    "lpt6", "lpt7", "lpt8", "lpt9",
+];
 choices!(
     /// `[fmt] style`.
     FmtStyle {
@@ -1586,7 +1596,7 @@ impl Check<'_> {
             return Err(self.error(
                 prefix,
                 format!(
-                    "`{name}` in {file} cannot name a profile: cuno writes `{}` in the output directory",
+                    "`{name}` in {file} cannot name a profile: `{}` is reserved for a directory in the output directory",
                     name.to_ascii_lowercase()
                 ),
             ));
@@ -1617,6 +1627,30 @@ impl Check<'_> {
         Ok(Some(parent))
     }
 
+    /// That no two profiles differ only in case: they would build in one
+    /// directory on Windows and macOS (`docs/en/specs/build.md`,
+    /// "Profiles").
+    fn distinct_in_any_case(
+        &self,
+        profiles: &BTreeMap<Profile, ProfileTable>,
+    ) -> Result<(), ConfigError> {
+        let names: Vec<&str> = profiles.keys().map(|p| p.as_str()).collect();
+        for (i, name) in names.iter().enumerate() {
+            if let Some(other) = names[..i].iter().find(|o| o.eq_ignore_ascii_case(name)) {
+                let prefix = format!("profile.{}", key(name));
+                return Err(self.error(
+                    &prefix,
+                    format!(
+                        "`{prefix}` in {} differs from `profile.{}` only in case; they would build in one directory",
+                        self.doc.file.display(),
+                        key(other)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// That `profile`'s `inherits` reach `dev` or `release` without coming
     /// back to a profile on the way.
     fn inheritance_ends(
@@ -1633,7 +1667,7 @@ impl Check<'_> {
                 return Err(self.error(
                     &path,
                     format!(
-                        "`{path}` in {} goes round: {}",
+                        "`{path}` in {} forms a cycle: {}",
                         self.doc.file.display(),
                         chain.join(" -> ")
                     ),
@@ -1936,6 +1970,8 @@ impl Check<'_> {
         let mut profiles = BTreeMap::new();
         let mut profile_build = BTreeMap::new();
         let raw_profiles = raw.profile.unwrap_or_default();
+        // Two passes: `inherits` needs every name defined, so the tables
+        // are read borrowed first, and their `build` moved out after.
         for (name, table) in &raw_profiles {
             let prefix = format!("profile.{}", key(name));
             let profile = Profile::named(name);
@@ -1965,6 +2001,7 @@ impl Check<'_> {
         for profile in profiles.keys() {
             self.inheritance_ends(*profile, &profiles)?;
         }
+        self.distinct_in_any_case(&profiles)?;
 
         let bins = raw
             .bin
@@ -3346,22 +3383,52 @@ indent-width = 2
             (
                 "[profile.a]\ninherits = \"b\"\n[profile.b]\ninherits = \"a\"\n",
                 5,
-                "goes round: a -> b -> a",
+                "forms a cycle: a -> b -> a",
             ),
             (
                 "[profile.Debug]\ninherits = \"dev\"\n",
                 4,
-                "cuno writes `debug`",
+                "`debug` is reserved",
             ),
             (
                 "[profile.recipes]\ninherits = \"dev\"\n",
                 4,
-                "cuno writes `recipes`",
+                "`recipes` is reserved",
             ),
             (
                 "[profile.IDE]\ninherits = \"dev\"\n",
                 4,
-                "cuno writes `ide`",
+                "`ide` is reserved",
+            ),
+            (
+                "[profile.Cross]\ninherits = \"dev\"\n",
+                4,
+                "`cross` is reserved",
+            ),
+            (
+                "[profile.NUL]\ninherits = \"dev\"\n",
+                4,
+                "`nul` is reserved",
+            ),
+            (
+                "[profile.com7]\ninherits = \"dev\"\n",
+                4,
+                "`com7` is reserved",
+            ),
+            (
+                "[profile.Fast]\ninherits = \"release\"\n[profile.fast]\ninherits = \"dev\"\n",
+                6,
+                "`profile.fast` in Cuno.toml differs from `profile.Fast` only in case",
+            ),
+            (
+                "[profile.\"日本\"]\ninherits = \"dev\"\n",
+                4,
+                "is not a profile name: it starts",
+            ),
+            (
+                "[profile.\"pé\"]\ninherits = \"dev\"\n",
+                4,
+                "is not a profile name: it starts",
             ),
             (
                 "[profile.1x]\ninherits = \"dev\"\n",

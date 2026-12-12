@@ -1131,7 +1131,7 @@ Writes information about the project (the whole workspace, in a workspace) as JS
   - A library's `outputs` are empty when it is header-only, when it comes from a recipe that CMake builds (the file names are decided by the recipe's `links`, and cuno does not name them), when it is installed (`system = true`; cuno does not write it), or when no compiler can be selected (the file names depend on the kind of compiler).
 - A member with neither an executable nor a library (one `cuno build` rejects with an error, such as a package still being written) gets empty `targets`; cuno prints the same reason as `cuno build` as a warning and continues.
   - Reason: an editor needs the shape of the project most while it is still being written. One member of a workspace must not make the whole workspace unreadable.
-- `outputs` are the output paths per profile (where `cuno build` writes them; [project-layout.md](project-layout.md)).
+- `outputs` are the output paths for each of `dev` and `release` (custom profiles are not included; where `cuno build` writes them; [project-layout.md](project-layout.md)).
 - `compiler` is the compiler the build selects, except that `[toolchain.paths]` from the layers kept in the project is not used ([manifest.md](manifest.md#a-projects-settings-and-trust)). When none can be selected (none is found, none meets the conditions, or the workspace members select different ones), it is `null`, not an error. When the members select different ones, cuno prints the same text as `cuno build`'s error as a warning.
   - Reason: so that an editor can learn the shape of the project even on a machine without a compiler.
 

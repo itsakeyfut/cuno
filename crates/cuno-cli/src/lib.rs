@@ -682,6 +682,40 @@ impl Values<'_> {
 /// that project's to record, so only a commit recorded is used, nothing is
 /// written and nothing shown (`docs/en/specs/manifest.md`, "Fetching and
 /// recording").
+/// A workspace's members read as they are written, no dependency
+/// resolved, for a command that needs their settings and builds nothing;
+/// none outside a workspace.
+pub(crate) fn members_as_written(
+    settings: &Settings,
+    env: &cuno_core::Env,
+    host: cuno_toolchain::HostOs,
+    cwd: &Path,
+) -> Result<Vec<cuno_manifest::ResolvedPackage>, Box<dyn CunoError>> {
+    let Some(workspace) = &settings.workspace else {
+        return Ok(Vec::new());
+    };
+    let bases = quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd);
+    let mut members = Vec::new();
+    for member in &workspace.members {
+        let manifest = cuno_manifest::load_package(
+            &cuno_manifest::Project {
+                root: member.root.clone(),
+            },
+            Some(workspace),
+            host.name_case(),
+            cwd,
+            &bases,
+        )
+        .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
+        .value;
+        members.push(cuno_manifest::ResolvedPackage::new(
+            member.root.clone(),
+            manifest,
+        ));
+    }
+    Ok(members)
+}
+
 pub(crate) fn quiet_bases<'a>(
     home: &Path,
     network: cuno_deps::Network,
@@ -1107,6 +1141,7 @@ fn dispatch(
             clean::clean(
                 clean::CleanArgs { release, profile },
                 resolved,
+                given.env,
                 &cwd,
                 given.host,
                 given.build_target()?,

@@ -8,7 +8,8 @@ use std::fmt;
 
 use cuno_core::{CunoError, ExitClass};
 
-/// The directory in the output directory the IDEs' files go in.
+/// The directory in the output directory the IDEs' files go in, a name no
+/// profile may take: change it with `cuno_manifest::RESERVED_PROFILE_NAMES`.
 pub(crate) const IDE_DIR: &str = "ide";
 
 /// Whether the file at `path` is somebody else's, to be kept rather than

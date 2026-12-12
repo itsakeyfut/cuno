@@ -86,7 +86,8 @@ fn shown(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
-/// The profiles every output is given for.
+/// The profiles every output is given for: the built-in two, not a
+/// package's custom ones (`docs/en/specs/commands.md`, "`cuno metadata`").
 const PROFILES: [(&str, Profile); 2] = [("dev", Profile::DEV), ("release", Profile::RELEASE)];
 
 /// The metadata of `settings`'s project, the members `packages` names in a

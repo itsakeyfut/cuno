@@ -184,7 +184,8 @@ fn profile_dir_name(profile: Profile) -> &'static str {
 
 /// The directory in `target_dir` the recipes a project uses are copied
 /// into: built once for every profile, so beside the profiles' directories
-/// (`docs/en/specs/dependencies.md`, "Building").
+/// (`docs/en/specs/dependencies.md`, "Building"). Its name is one no
+/// profile may take (`cuno_manifest::RESERVED_PROFILE_NAMES`).
 pub fn recipes_dir(target_dir: &cuno_manifest::OutputDir) -> PathBuf {
     target_dir.as_path().join("recipes")
 }

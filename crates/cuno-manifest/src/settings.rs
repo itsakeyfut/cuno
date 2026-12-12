@@ -977,8 +977,16 @@ impl Manifest {
     /// `profile` and the profiles it inherits, the built-in one it ends at
     /// first and `profile` last: the order their settings are laid on one
     /// another (`build.md`, "Profiles"). Reading the manifest refused a
-    /// chain that does not end.
+    /// chain that does not end; a profile the manifest lacks panics, so the
+    /// caller asks [`Manifest::has_profile`] first.
     pub fn lineage(&self, profile: Profile) -> Vec<Profile> {
+        // Read as `dev` otherwise: success with the wrong flags.
+        assert!(
+            self.has_profile(profile),
+            "{} has no profile `{}`",
+            self.package.name,
+            profile.as_str()
+        );
         let mut chain = vec![profile];
         while let Some(parent) = self
             .profiles
@@ -1505,34 +1513,37 @@ mod tests {
     /// profile's in turn, and their `[profile.<name>.build]` the same way
     /// (`build.md`, "Profiles").
     ///
-    /// Mutation: lay only the profile's own table, take `dev`'s defaults
+    /// A name may hold `-` and `_`.
+    ///
+    /// Mutation: lay only the profile's own table, refuse `-` or `_` in a
+    /// name, take `dev`'s defaults
     /// for a chain ending at `release`, or lay the build tables in the
     /// other order; this test fails.
     #[test]
     fn a_custom_profile_lays_its_chain_in_order() {
         let m = manifest(
             "app",
-            "[profile.release]\nopt-level = 2\n[profile.release.build]\ndefines = [\"R\"]\n\
-             [profile.fast]\ninherits = \"release\"\nlto = true\n[profile.fast.build]\ndefines = [\"F\"]\n\
-             [profile.probe]\ninherits = \"fast\"\nopt-level = 1\n[profile.probe.build]\ndefines = [\"P\"]\n",
+            "[profile.release]\nopt-level = 2\ndebug-info = true\n[profile.release.build]\ndefines = [\"R\"]\n\
+             [profile.my-fast_2]\ninherits = \"release\"\nlto = true\n[profile.my-fast_2.build]\ndefines = [\"F\"]\n\
+             [profile.probe]\ninherits = \"my-fast_2\"\nopt-level = 1\n[profile.probe.build]\ndefines = [\"P\"]\n",
         );
         let probe = Profile::named("probe");
         assert_eq!(
             m.lineage(probe),
-            [Profile::RELEASE, Profile::named("fast"), probe]
+            [Profile::RELEASE, Profile::named("my-fast_2"), probe]
         );
         assert_eq!(m.lineage(Profile::DEV), [Profile::DEV]);
         assert_eq!(
             m.profile_settings(probe),
             ProfileSettings {
                 opt_level: OptLevel::O1,
-                debug_info: false,
+                debug_info: true,
                 debug_assertions: false,
                 lto: true,
             }
         );
         assert_eq!(
-            m.profile_settings(Profile::named("fast")).opt_level,
+            m.profile_settings(Profile::named("my-fast_2")).opt_level,
             OptLevel::O2
         );
         assert_eq!(
@@ -1594,6 +1605,45 @@ mod tests {
         assert_eq!(windows.platform[&Os::Windows].exceptions, None);
         assert_eq!(windows.platform[&Os::Windows].runtime, None);
         assert_eq!(windows.platform[&Os::Linux].rtti, Some(false));
+    }
+
+    /// A dependency builds with the root's custom profile, chain and all:
+    /// it has the profile, its settings are the root's, and so is what its
+    /// `[profile.<name>.build]` decides of binary compatibility
+    /// (`build.md`, "Profiles").
+    ///
+    /// Mutation: give a dependency only the built-in profiles, or only
+    /// their build tables; this test fails.
+    #[test]
+    fn a_dependency_takes_the_root_s_custom_profile() {
+        let root = manifest(
+            "app",
+            "[profile.release]\nopt-level = 2\n\
+             [profile.fast]\ninherits = \"release\"\nlto = true\n\
+             [profile.fast.build]\nruntime = \"static\"\n",
+        );
+        let fast = Profile::named("fast");
+        let (dep, _) = manifest("dep", "").as_dependency_of(&root, Os::Windows);
+        assert!(dep.has_profile(fast));
+        assert_eq!(dep.profile_settings(fast), root.profile_settings(fast));
+        assert_eq!(dep.profile_settings(fast).opt_level, OptLevel::O2);
+        assert!(dep.profile_settings(fast).lto);
+        assert_eq!(
+            dep.build_settings(Os::Windows, CompilerName::Msvc, fast)
+                .runtime,
+            Runtime::Static
+        );
+    }
+
+    /// Asking a manifest for a profile it does not have is a mistake in
+    /// cuno, not a request for `dev`'s settings: callers check
+    /// [`Manifest::has_profile`] first.
+    ///
+    /// Mutation: drop the check in `lineage`; this test fails.
+    #[test]
+    #[should_panic(expected = "has no profile `nope`")]
+    fn a_profile_the_manifest_lacks_is_not_read_as_dev() {
+        manifest("app", "").profile_settings(Profile::named("nope"));
     }
 
     fn layered() -> Manifest {

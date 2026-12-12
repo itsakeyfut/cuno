@@ -368,7 +368,7 @@ pub fn build(
     if run.is_some() && chosen.len() > 1 {
         chosen = vec![runnable(&chosen, &settings, host)?];
     }
-    profile_in(profile, &chosen, settings.workspace.is_some())?;
+    require_profile(profile, &chosen, settings.workspace.is_some())?;
     // The compiler, its environment, and its pairing with the standard
     // library, checked for every member built before anything is built
     // (toolchain.md); members built together share one compiler.
@@ -547,7 +547,7 @@ pub fn build(
 }
 
 /// The profile `--release` or `--profile` names, `dev` by default. Each
-/// package built is checked for it ([`profile_in`]) once the settings are
+/// package built is checked for it ([`require_profile`]) once the settings are
 /// read (`build.md`, "Profiles").
 pub(crate) fn profile_named(release: bool, name: Option<&str>) -> Profile {
     match (release, name) {
@@ -559,14 +559,14 @@ pub(crate) fn profile_named(release: bool, name: Option<&str>) -> Profile {
 
 /// That each of `packages` has `profile`; a workspace's member that does
 /// not is named, as each member defines its own (`build.md`, "Profiles").
-pub(crate) fn profile_in(
+pub(crate) fn require_profile(
     profile: Profile,
     packages: &[&ResolvedPackage],
     workspace: bool,
 ) -> Result<(), Box<dyn CunoError>> {
     match packages.iter().find(|p| !p.manifest.has_profile(profile)) {
         None => Ok(()),
-        Some(package) => Err(no_profile(
+        Some(package) => Err(unknown_profile(
             profile,
             workspace.then(|| package.manifest.package.name.clone()),
             &[package],
@@ -574,9 +574,11 @@ pub(crate) fn profile_in(
     }
 }
 
-/// `--profile` naming `profile`, which `package` (or, unnamed, none of
-/// `having`) has; the help lists the profiles `having` define.
-pub(crate) fn no_profile(
+/// The error for `--profile` naming `profile`: with `package`, the
+/// workspace's member being built that lacks it; without, no package of
+/// the project has it. The help lists the profiles of `having`: that
+/// member for a build, every package for `cuno clean`.
+pub(crate) fn unknown_profile(
     profile: Profile,
     package: Option<String>,
     having: &[&ResolvedPackage],
@@ -843,7 +845,8 @@ mod tests {
     ///
     /// Mutation: let `--release` lose to `--profile`, accept a profile a
     /// package does not define, name the member outside a workspace, or
-    /// leave a custom profile out of the help; this test fails.
+    /// leave a custom profile out of the help or list a built-in one twice;
+    /// this test fails.
     #[test]
     fn a_profile_is_one_each_package_built_has() {
         let package = |name: &str, profiles: &str| {
@@ -863,20 +866,23 @@ mod tests {
             "profiling"
         );
 
-        let game = package("game", "[profile.profiling]\ninherits = \"release\"\n");
+        let game = package(
+            "game",
+            "[profile.release]\nlto = true\n[profile.profiling]\ninherits = \"release\"\n",
+        );
         let editor = package("editor", "");
         let profiling = Profile::named("profiling");
-        assert!(profile_in(profiling, &[&game], false).is_ok());
+        assert!(require_profile(profiling, &[&game], false).is_ok());
         for profile in Profile::BUILT_IN {
-            assert!(profile_in(profile, &[&game, &editor], true).is_ok());
+            assert!(require_profile(profile, &[&game, &editor], true).is_ok());
         }
-        let refused = profile_in(profiling, &[&game, &editor], true).unwrap_err();
+        let refused = require_profile(profiling, &[&game, &editor], true).unwrap_err();
         assert_eq!(
             refused.to_string(),
             "no profile named `profiling` in `editor`"
         );
         assert_eq!(refused.help().as_deref(), Some("use dev or release"));
-        let refused = profile_in(Profile::named("bench"), &[&game], false).unwrap_err();
+        let refused = require_profile(Profile::named("bench"), &[&game], false).unwrap_err();
         assert_eq!(refused.to_string(), "no profile named `bench`");
         assert_eq!(
             refused.help().as_deref(),
