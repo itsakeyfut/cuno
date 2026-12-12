@@ -125,15 +125,27 @@ fn outside(name: &str) -> bool {
         || name.split(['/', '\\']).any(|part| part == "..")
 }
 
+/// The file naming the links left out of extracting into `into`: beside
+/// it, so that it is not extracted among the archive's files.
+fn exclusions_file(into: &Path) -> PathBuf {
+    let mut name = into.as_os_str().to_owned();
+    name.push(".links");
+    PathBuf::from(name)
+}
+
 /// The symbolic links an archive holds, by name: each line of `verbose`
 /// (`tar -tvf`) beginning `l` is a link, whose name is the same line of
 /// `names` (`tar -tf`), which lists in the same order. `Err` with a link's
-/// name that `--exclude` would read as a pattern rather than as itself.
+/// name that cannot be left out as itself: one `tar` would read as a
+/// pattern, or one it does not list as it is, which it does for a name
+/// outside printable ASCII (in the console's code page) and escapes a
+/// backslash or a newline in.
 fn links_in(names: &str, verbose: &str) -> Result<Vec<String>, String> {
     let mut links = Vec::new();
     for (name, line) in names.lines().zip(verbose.lines()) {
         if line.starts_with('l') {
-            if name.contains(['*', '?', '[']) {
+            let listed_as_is = name.chars().all(|c| matches!(c, ' '..='~'));
+            if !listed_as_is || name.contains(['*', '?', '[', '\\']) {
                 return Err(name.to_owned());
             }
             links.push(name.to_owned());
@@ -472,9 +484,14 @@ impl<'a> Cache<'a> {
                 help: Some("cuno cannot use this archive on Windows".to_owned()),
                 quoted: Vec::new(),
             })?;
-            for link in links {
-                excluded.push("--exclude".into());
-                excluded.push(link.into());
+            if !links.is_empty() {
+                // In a file: hundreds of names would pass the command
+                // line's length.
+                let list = exclusions_file(into);
+                let text: String = links.iter().map(|l| format!("{l}\n")).collect();
+                std::fs::write(&list, text).map_err(|e| unwritable(&list, e))?;
+                excluded.push("-X".into());
+                excluded.push(list.into_os_string());
             }
         }
         let into_dir = into.as_os_str();
@@ -491,8 +508,13 @@ impl<'a> Cache<'a> {
                 into_dir,
             ],
         };
-        self.run_extractor(wanted, extractor, extract, into)
-            .map(drop)
+        let extracted = self
+            .run_extractor(wanted, extractor, extract, into)
+            .map(drop);
+        if !excluded.is_empty() {
+            let _ = std::fs::remove_file(exclusions_file(into));
+        }
+        extracted
     }
 
     /// `sources/git/<kind>/<first 16 digits of the SHA-256 of the URL>`.
@@ -1820,5 +1842,17 @@ mod tests {
             Err("x/a*".to_owned())
         );
         assert_eq!(links_in(names, ""), Ok(Vec::new()));
+        // Listed otherwise than they are named: in the console's code page,
+        // or with an escape.
+        for name in ["x/\u{fffd}lnk", "x/bs\\\\lnk", "x/nl\\nlnk"] {
+            assert_eq!(
+                links_in(
+                    &format!("{name}\n"),
+                    "lrwxrwxrwx 0 root root 0 Nov 07 18:05 l -> b\n"
+                ),
+                Err(name.to_owned()),
+                "{name}"
+            );
+        }
     }
 }

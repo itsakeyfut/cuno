@@ -161,7 +161,7 @@ help: cuno reads .zip and .tar.gz archives
 
 If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
 
-- On Windows, the symbolic links an archive holds are not extracted (everything else is). The archive's contents are listed before extracting, and it is extracted without the links. A link whose name holds `*`, `?` or `[` cannot be left out, so nothing is extracted and it is an error (exit code 3). On Linux and macOS, links are extracted too.
+- On Windows, the symbolic links an archive holds are not extracted (everything else is). The archive's contents are listed before extracting, and it is extracted without the links (the names left out are handed to `tar` in a file, so that any number of them works). A link with one of the following names cannot be left out, so nothing is extracted and it is an error (exit code 3): one holding `*`, `?`, `[` or `\` (which `tar` reads as a pattern), and one holding a character outside printable ASCII (Windows' `tar` lists in the console's code page, not as the name is). A character the code page has a substitute for (`é` listed as `e`, for instance) cannot be told apart, and becomes `tar`'s extraction error. On Linux and macOS, links are extracted too.
 
   ```text
   error: <URL> holds the link <name>, which cuno cannot leave out on Windows
