@@ -619,7 +619,7 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
         }
     }
     let defines = raw.defines.clone().unwrap_or_default();
-    for define in &defines {
+    for (i, define) in defines.iter().enumerate() {
         let name = define
             .split_once('=')
             .map_or(define.as_str(), |(name, _)| name);
@@ -628,6 +628,25 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
         if !identifier {
             return Err(format!(
                 "defines \"{define}\", whose name is not a C identifier"
+            ));
+        }
+        // A compiler stops a value at a line's end, and says nothing.
+        if define.chars().any(char::is_control) {
+            return Err(format!(
+                "defines {define:?}, whose value holds a control character"
+            ));
+        }
+        // cuno defines it itself, after these, and would win.
+        if name == cuno_manifest::api_macro(&raw.name) {
+            return Err(format!(
+                "defines {name}, which cuno defines for every library"
+            ));
+        }
+        // The compiler takes the last, and only some say so.
+        let named = |d: &String| d.split_once('=').map_or(d.as_str(), |(n, _)| n) == name;
+        if let Some(other) = defines[..i].iter().find(|d| named(d) && *d != define) {
+            return Err(format!(
+                "defines {name} twice, as \"{other}\" and \"{define}\""
             ));
         }
     }
@@ -1489,17 +1508,19 @@ mod tests {
     /// `defines`, each a C identifier with or without a value, are read on
     /// a recipe of listed sources alone: one CMake builds or a header-only
     /// one is refused for writing them, and so is a name that is not an
-    /// identifier (`docs/en/specs/dependencies.md`, "The index and
+    /// identifier, a value with a control character, the library's
+    /// `<NAME>_API`, and one name given two values; one written twice
+    /// alike is taken (`docs/en/specs/dependencies.md`, "The index and
     /// recipes").
     ///
     /// Mutation: accept `defines` on another recipe, drop them while
-    /// reading, or skip the identifier check; this test fails.
+    /// reading, or skip any of the checks; this test fails.
     #[test]
     fn defines_are_read_only_on_a_listed_recipe() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
         let base = "name = \"l\"\nkind = \"static\"\nbuild-system = \"sources\"\nsources = [\"a.c\"]\ninclude = \".\"\n";
-        let recipe = parse(&format!("{base}defines = [\"A\", \"_B=1\"]\n{V}")).unwrap();
-        assert_eq!(recipe.listed.unwrap().defines, ["A", "_B=1"]);
+        let recipe = parse(&format!("{base}defines = [\"A\", \"_B=1\", \"A\"]\n{V}")).unwrap();
+        assert_eq!(recipe.listed.unwrap().defines, ["A", "_B=1", "A"]);
         for (text, says) in [
             (
                 format!("{base}defines = [\"1A\"]\n{V}"),
@@ -1508,6 +1529,18 @@ mod tests {
             (
                 format!("{base}defines = [\"=1\"]\n{V}"),
                 "whose name is not a C identifier",
+            ),
+            (
+                format!("{base}defines = [\"A=x\\nb\"]\n{V}"),
+                "whose value holds a control character",
+            ),
+            (
+                format!("{base}defines = [\"L_API=1\"]\n{V}"),
+                "defines L_API, which cuno defines for every library",
+            ),
+            (
+                format!("{base}defines = [\"A=1\", \"A=2\"]\n{V}"),
+                "defines A twice, as \"A=1\" and \"A=2\"",
             ),
             (
                 format!(

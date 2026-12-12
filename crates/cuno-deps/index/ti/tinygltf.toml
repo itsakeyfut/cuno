@@ -16,7 +16,8 @@ license = "MIT"
 links = ["m"]
 
 # The tag's archive is the source. Tags of v2, the C++ header-only line,
-# match too: a requirement that picks one finds no tiny_gltf_v3.c.
+# match too, and so does 3.0.0, still laid out as v2: a requirement that
+# picks one finds no tiny_gltf_v3.c.
 [upstream]
 git = "https://github.com/syoyo/tinygltf"
 tag-pattern = "v{version}"
