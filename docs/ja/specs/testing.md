@@ -124,6 +124,17 @@ cuno_test("add works") {
 
 - **有効化 define**: テストビルド時、cuno が `CUNO_TEST` を定義する。MSVC で C のファイルをコンパイルするときは、そのファイルに固有の値を `CUNO_TEST_UNIT` として定義する（下記「登録」の MSVC の C の説明）。
 - **通常ビルドでの警告**: テストが原因の警告（未使用の関数など）を出さない。
+  - 約束するのは、次のフラグで警告を出さないこと。cuno の `warnings = "pedantic"` のフラグ（[build.md](build.md#設定とフラグの対応)）と、利用者がよく有効にする警告。このフラグで警告をエラーにして（MSVC と clang-cl は `/WX`、Clang と GCC は `-Werror`）、`CUNO_TEST` の有無、C と C++ のそれぞれでヘッダを確かめる。
+
+    | コンパイラ | C | C++ |
+    |---|---|---|
+    | MSVC | `/W4` `/permissive-` | `/W4` `/permissive-` |
+    | clang-cl | `/W4` `-Wpedantic` | `/W4` `-Wpedantic` |
+    | Clang・Apple Clang | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wbad-function-cast` | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wold-style-cast` `-Wzero-as-null-pointer-constant` |
+    | GCC | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wbad-function-cast` | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wold-style-cast` `-Wzero-as-null-pointer-constant` `-Wuseless-cast` |
+
+  - これ以外のフラグで出る警告は約束の外で、不具合として扱わない。足すときは、この表に足し、ヘッダのテストもそれで確かめる。
+    - 理由: 範囲がないと、見つかった警告を 1 つずつ追いかけることになり、いつ終わるかが決まらない。
 - **通常ビルドとランタイム**: 通常ビルドは同梱のランタイムをリンクしない。
   - C++20 以降の入口は、通常ビルドでは、ランタイムの関数を何もしない形で自分で持つ（GCC は、最適化しないとき、呼ばれない suite の中のテストもコンパイルし、ランタイムを参照するため）。
   - そのため、`CUNO_TEST` なしでコンパイルしたオブジェクトとランタイムを 1 つのプログラムにリンクすると、GCC では同じ名前の定義が重なってリンクエラーになる。cuno のビルドはこの組み合わせを作らない（テストビルドはすべてのソースを `CUNO_TEST` でコンパイルする）。

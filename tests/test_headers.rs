@@ -4,10 +4,8 @@
 //! build of a file holding tests compiles none of them.
 //! See docs/en/specs/testing.md.
 //!
-//! Every compile here turns warnings into errors at a high level (`/W4`;
-//! `-Wall -Wextra -Wpedantic -Wdouble-promotion`, with `-Wold-style-cast`
-//! and `-Wzero-as-null-pointer-constant` in C++), since the spec promises
-//! the headers raise none.
+//! Every compile here turns warnings into errors under the flags the spec
+//! promises the headers are silent under ([`PROMISED`]), and no others.
 
 mod support;
 
@@ -26,6 +24,72 @@ const COMPILERS: &[Compiler] = &[
     Compiler::ClangCl,
     Compiler::Gcc,
 ];
+
+/// The warning flags the headers promise to be silent under, by compiler,
+/// in C and then in C++: the table in `docs/en/specs/testing.md`, "Common
+/// rules", which [`the_promised_warning_flags_are_the_spec_s`] holds this
+/// equal to.
+const PROMISED: &[(&str, &[&str], &[&str])] = &[
+    ("MSVC", &["/W4", "/permissive-"], &["/W4", "/permissive-"]),
+    ("clang-cl", &["/W4", "-Wpedantic"], &["/W4", "-Wpedantic"]),
+    (
+        "Clang, Apple Clang",
+        &[
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Wdouble-promotion",
+            "-Wbad-function-cast",
+        ],
+        &[
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Wdouble-promotion",
+            "-Wold-style-cast",
+            "-Wzero-as-null-pointer-constant",
+        ],
+    ),
+    (
+        "GCC",
+        &[
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Wdouble-promotion",
+            "-Wbad-function-cast",
+        ],
+        &[
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Wdouble-promotion",
+            "-Wold-style-cast",
+            "-Wzero-as-null-pointer-constant",
+            "-Wuseless-cast",
+        ],
+    ),
+];
+
+/// The promised flags for `compiler` in `language`. On macOS `gcc` is
+/// Apple Clang, and takes Clang's.
+fn promised(compiler: Compiler, language: Language) -> &'static [&'static str] {
+    let row = match compiler {
+        Compiler::Msvc => "MSVC",
+        Compiler::ClangCl => "clang-cl",
+        Compiler::Clang | Compiler::AppleClang => "Clang, Apple Clang",
+        Compiler::Gcc if cfg!(target_os = "macos") => "Clang, Apple Clang",
+        Compiler::Gcc => "GCC",
+    };
+    let (_, c, cxx) = PROMISED
+        .iter()
+        .find(|(name, _, _)| *name == row)
+        .expect("every compiler has a row");
+    match language {
+        Language::C => c,
+        Language::Cxx => cxx,
+    }
+}
 
 /// The headers in this repository, which cuno embeds and writes to the cuno
 /// home unchanged (`crates/cuno-build/src/bundled.rs`).
@@ -82,7 +146,8 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
     let include = headers();
     match compiler {
         Compiler::Msvc | Compiler::ClangCl => {
-            cmd.args(["/nologo", "/c", "/W4", "/WX", "/utf-8"]);
+            cmd.args(["/nologo", "/c", "/WX", "/utf-8"]);
+            cmd.args(promised(compiler, flags.std.language()));
             cmd.arg(format!("/I{}", include.display()));
             cmd.arg(match flags.std {
                 Std::C11 => "/std:c11",
@@ -116,27 +181,15 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
             cmd.arg(source).arg(format!("/Fo{object}"));
         }
         Compiler::Clang | Compiler::AppleClang | Compiler::Gcc => {
-            cmd.args(["-c", "-Wall", "-Wextra", "-Werror", "-I"]);
+            cmd.args(["-c", "-Werror"]);
+            cmd.args(promised(compiler, flags.std.language()));
+            cmd.arg("-I");
             cmd.arg(&include);
             cmd.arg(match flags.std {
                 Std::C11 => "-std=c11",
                 Std::Cxx17 => "-std=c++17",
                 Std::Cxx20 => "-std=c++20",
             });
-            // `warnings = "pedantic"`'s set, and warnings a user may well
-            // turn on, which a header has to pass in their builds too, in C
-            // and C++ alike where the language has them.
-            cmd.args(["-Wpedantic", "-Wdouble-promotion"]);
-            if cxx {
-                cmd.args(["-Wold-style-cast", "-Wzero-as-null-pointer-constant"]);
-                // GCC's alone: Clang has no such warning, and on macOS
-                // `gcc` is Apple Clang.
-                if compiler == Compiler::Gcc && !cfg!(target_os = "macos") {
-                    cmd.arg("-Wuseless-cast");
-                }
-            } else {
-                cmd.arg("-Wbad-function-cast");
-            }
             if cxx && !flags.exceptions {
                 cmd.arg("-fno-exceptions");
             }
@@ -1815,4 +1868,49 @@ fn an_approximation_compares_each_type_s_own_value() {
             );
         }
     }
+}
+
+/// The table of flags the spec promises the headers are silent under, by
+/// compiler, as `(name, C flags, C++ flags)`.
+fn spec_table() -> Vec<(String, Vec<String>, Vec<String>)> {
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/en/specs/testing.md");
+    let text = std::fs::read_to_string(&spec).expect("the spec is in the repository");
+    let after = text
+        .split("| Compiler | C | C++ |")
+        .nth(1)
+        .expect("testing.md has the table of promised flags");
+    let flags = |cell: &str| -> Vec<String> {
+        cell.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    };
+    after
+        .lines()
+        .skip(2)
+        .map(str::trim)
+        .take_while(|l| l.starts_with('|'))
+        .map(|row| {
+            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            (cells[0].to_owned(), flags(cells[1]), flags(cells[2]))
+        })
+        .collect()
+}
+
+/// The headers are compiled under exactly the warning flags the spec
+/// promises they are silent under, per compiler and language.
+///
+/// Mutation: drop or add a flag in `PROMISED`, or in the spec's table;
+/// this test fails.
+#[test]
+fn the_promised_warning_flags_are_the_spec_s() {
+    let code: Vec<(String, Vec<String>, Vec<String>)> = PROMISED
+        .iter()
+        .map(|(name, c, cxx)| {
+            let owned = |f: &[&str]| f.iter().map(|s| (*s).to_owned()).collect();
+            ((*name).to_owned(), owned(c), owned(cxx))
+        })
+        .collect();
+    assert_eq!(code, spec_table());
 }

@@ -124,6 +124,17 @@ cuno_test("add works") {
 
 - **Enabling define**: In test builds, cuno defines `CUNO_TEST`. When compiling a C file with MSVC, it also defines a value unique to that file as `CUNO_TEST_UNIT` (see MSVC's C under "Registration" below).
 - **Warnings in normal builds**: No warnings caused by tests (unused functions, etc.) are emitted.
+  - What is promised is no warning under the following flags: those of cuno's `warnings = "pedantic"` ([build.md](build.md#settings-and-flags)) and warnings users often turn on. The header is checked under these flags with warnings made errors (`/WX` for MSVC and clang-cl, `-Werror` for Clang and GCC), with and without `CUNO_TEST`, in C and in C++.
+
+    | Compiler | C | C++ |
+    |---|---|---|
+    | MSVC | `/W4` `/permissive-` | `/W4` `/permissive-` |
+    | clang-cl | `/W4` `-Wpedantic` | `/W4` `-Wpedantic` |
+    | Clang, Apple Clang | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wbad-function-cast` | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wold-style-cast` `-Wzero-as-null-pointer-constant` |
+    | GCC | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wbad-function-cast` | `-Wall` `-Wextra` `-Wpedantic` `-Wdouble-promotion` `-Wold-style-cast` `-Wzero-as-null-pointer-constant` `-Wuseless-cast` |
+
+  - A warning under any other flag is outside the promise and is not treated as a defect. To widen it, add the flag to this table, and the header's tests check it too.
+    - Reason: without a bound, each warning found is chased one at a time, and nothing says when the work is done.
 - **Normal builds and the runtime**: Normal builds do not link the bundled runtime.
   - In normal builds, the C++20-and-later entry point carries its own do-nothing versions of the runtime's functions (because GCC, when not optimizing, also compiles the tests inside a suite that is never called, and they refer to the runtime).
   - So linking objects compiled without `CUNO_TEST` and the runtime into one program makes the definitions of the same names collide under GCC, which is a link error. cuno's builds never produce this combination (a test build compiles every source with `CUNO_TEST`).
