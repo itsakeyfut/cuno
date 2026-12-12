@@ -986,3 +986,40 @@ fn the_finished_line_follows_the_members_built() {
         game.stderr
     );
 }
+
+/// The compiler a base names is the one selected, for a package and at a
+/// workspace's root, and is named as the base's (`docs/en/specs/manifest.md`,
+/// "Shared base (`[base]`)").
+///
+/// Mutation: leave the base's compiler out of a package's choices, or out
+/// of the root's; this test fails.
+#[test]
+fn the_base_s_compiler_is_selected() {
+    let Some(name) = compiler() else { return };
+    let base = format!("[toolchain]\ncompiler = \"{name}\"\n");
+    let p = Project::new()
+        .file("company/cuno-base.toml", &base)
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\npath = \"../company/cuno-base.toml\"\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n")
+        .file(
+            "ws/Cuno.toml",
+            "[workspace]\nmembers = [\"m\"]\n[base]\npath = \"../company/cuno-base.toml\"\n",
+        )
+        .file(
+            "ws/m/Cuno.toml",
+            "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+        )
+        .file("ws/m/src/main.cpp", "int main() {}\n");
+    for dir in ["app", "ws"] {
+        let run = cuno_in(&p, dir, &["toolchain", "list"]);
+        assert_eq!(run.code, Some(0), "{dir}: {}", run.stderr);
+        assert!(
+            run.stdout.contains("[toolchain] compiler in the base"),
+            "{dir}: {}",
+            run.stdout
+        );
+    }
+}

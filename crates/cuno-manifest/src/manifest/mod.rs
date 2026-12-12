@@ -1180,6 +1180,29 @@ pub(crate) fn read_base(
     ))
 }
 
+/// `written`, a path from the file messages call `file`, as messages show
+/// it: from the same place, `.` and `..` resolved without losing a `..`
+/// that leaves it.
+fn shown_beside(file: &Path, written: &Path) -> PathBuf {
+    use std::path::Component;
+    if written.is_absolute() {
+        return written.to_owned();
+    }
+    let mut shown = PathBuf::new();
+    for part in (file.parent().unwrap_or(Path::new("")).components()).chain(written.components()) {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(shown.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                shown.pop();
+            }
+            other => shown.push(other),
+        }
+    }
+    shown
+}
+
 /// The `[build.<compiler>] flags` of a build table, taken out of it.
 fn compiler_flags(build: &mut RawBuild) -> BTreeMap<CompilerName, Vec<String>> {
     let mut flags = BTreeMap::new();
@@ -1481,26 +1504,34 @@ impl Check<'_> {
                 ));
             }
         }
-        let Some(written) = raw.path else {
+        let Some(written) = raw.path.filter(|p| !p.as_os_str().is_empty()) else {
             return Err(self.doc.error(
                 at,
                 format!("`{at}` in {file} names no base"),
                 Some("write `path`, the base file's path from this Cuno.toml".to_owned()),
             ));
         };
-        let path = self.path(&format!("{at}.path"), &written)?;
+        let at_path = format!("{at}.path");
+        let path = self.path(&at_path, &written)?;
+        if path.is_dir() {
+            return Err(self.doc.error(
+                &at_path,
+                format!(
+                    "`{at_path}` in {file} names {}, a directory",
+                    path.display()
+                ),
+                Some("name the base file itself".to_owned()),
+            ));
+        }
         let text = std::fs::read_to_string(&path).map_err(|e| {
             self.doc.error(
-                &format!("{at}.path"),
+                &at_path,
                 format!("cannot read the base {}: {e}", path.display()),
                 None,
             )
         })?;
         // Shown as this file is, from where cuno runs.
-        let shown = (self.doc.file.parent()).map_or_else(
-            || written.clone(),
-            |dir| cuno_core::paths::lexical(&dir.join(&written)),
-        );
+        let shown = shown_beside(self.doc.file, &written);
         let dir = path.parent().unwrap_or(Path::new("."));
         let (base, warnings) = read_base(&text, &shown, dir)?;
         self.warnings.extend(warnings);

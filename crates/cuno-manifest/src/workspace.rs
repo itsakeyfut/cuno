@@ -1484,4 +1484,141 @@ mod tests {
         assert!(error.message.contains("is a member's"), "{}", error.message);
         assert_eq!(error.location.map(|l| l.line), Some(4));
     }
+
+    /// Under a workspace, every table of its base reaches a member beneath
+    /// the workspace's: single values, lists after the base's, the
+    /// compiler versions, fmt and lint (`manifest.md`, "Inherited
+    /// settings").
+    ///
+    /// Mutation: drop any of the base's values when the workspace's are
+    /// laid over it; this test fails.
+    #[test]
+    fn a_workspace_s_base_reaches_its_members() {
+        use crate::{CompilerName, Os, Profile, Runtime};
+        let dir = tree(&[
+            (
+                "b.toml",
+                "[build]\nruntime = \"static\"\nexceptions = false\nrtti = false\nlinks = [\"a\"]\nlink-flags = [\"/A\"]\n\
+                 warnings = \"pedantic\"\nwarnings-as-errors = true\n\
+                 [toolchain.version]\nclang = \">=17\"\n[fmt]\nindent-width = 3\n[lint]\nwarn = [\"bugprone-*\"]\n",
+            ),
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n[base]\npath = \"b.toml\"\n\
+                 [workspace.build]\nlinks = [\"w\"]\n[workspace.lint]\nwarn = [\"cert-*\"]\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+        ]);
+        let root = dir.path();
+        let workspace = read_workspace(root, root, NameCase::host())
+            .unwrap()
+            .unwrap()
+            .value;
+        let m = load_package(
+            &Project {
+                root: root.join("engine"),
+            },
+            Some(&workspace),
+            NameCase::host(),
+            root,
+        )
+        .unwrap()
+        .value;
+        let built = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev);
+        assert_eq!(built.runtime, Runtime::Static);
+        assert!(!built.exceptions && !built.rtti);
+        assert_eq!(built.links, ["a", "w"]);
+        assert_eq!(built.link_flags, ["/A"]);
+        assert_eq!(built.warnings, cuno_toolchain::flags::Warnings::Pedantic);
+        assert!(built.warnings_as_errors);
+        assert!(m.constraints.clang.is_some());
+        assert_eq!(m.fmt.indent_width, Some(3));
+        assert_eq!(m.lint.warn, ["bugprone-*", "cert-*"]);
+    }
+
+    /// A base is shown from where cuno runs, a `..` leaving the package's
+    /// directory kept, and a warning about a key inside it names it; an
+    /// empty `path`, a directory, a file that is not there, and `rev`,
+    /// `branch` or `file` without `git` are each named
+    /// (`manifest.md`, "Shared base (`[base]`)").
+    ///
+    /// Mutation: drop a leading `..` from the shown path, drop the base's
+    /// warnings, or accept any of these; this test fails.
+    #[test]
+    fn a_base_is_named_where_it_is() {
+        let dir = tree(&[
+            ("b.toml", "[build]\nbogus = 1\n"),
+            (
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\npath = \"../b.toml\"\n",
+            ),
+        ]);
+        let app = dir.path().join("app");
+        let loaded =
+            load_package(&Project { root: app.clone() }, None, NameCase::host(), &app).unwrap();
+        let warning = loaded
+            .warnings
+            .iter()
+            .find(|w| w.message.contains("build.bogus"))
+            .expect("the base's unknown key is warned of");
+        let at = warning.location.as_ref().unwrap();
+        assert_eq!(
+            at.file,
+            Path::new("..").join("b.toml"),
+            "{}",
+            warning.message
+        );
+        assert_eq!(at.line, 2);
+
+        let named = |base: &str| {
+            let dir = tree(&[
+                ("sub/x.txt", ""),
+                (
+                    "app/Cuno.toml",
+                    &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\n{base}"),
+                ),
+            ]);
+            let error = load_package(
+                &Project {
+                    root: dir.path().join("app"),
+                },
+                None,
+                NameCase::host(),
+                dir.path(),
+            )
+            .unwrap_err();
+            (error.message, error.help)
+        };
+        for (base, says, help) in [
+            ("path = \"\"\n", "names no base", Some("write `path`")),
+            (
+                "path = \"../sub\"\n",
+                "a directory",
+                Some("name the base file itself"),
+            ),
+            ("path = \"../none.toml\"\n", "cannot read the base", None),
+            (
+                "path = \"b.toml\"\nrev = \"abc\"\n",
+                "`base.rev` in",
+                Some("remove `rev`"),
+            ),
+            (
+                "path = \"b.toml\"\nbranch = \"main\"\n",
+                "`base.branch` in",
+                Some("remove `branch`"),
+            ),
+            (
+                "path = \"b.toml\"\nfile = \"x.toml\"\n",
+                "`base.file` in",
+                Some("remove `file`"),
+            ),
+        ] {
+            let (message, given) = named(base);
+            assert!(message.contains(says), "{says}: {message}");
+            match help {
+                Some(help) => assert!(given.as_deref().unwrap().starts_with(help), "{given:?}"),
+                None => assert!(message.contains("none.toml"), "{message}"),
+            }
+        }
+    }
 }
