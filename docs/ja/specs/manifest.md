@@ -731,6 +731,14 @@ warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is c
 - 理由: `fmt` はコンパイラもプロジェクトのフラグも使わないので、ツールの場所を外せば、プロジェクトの設定から何も実行されなくなる。整形の確認は、他人の変更を読む前に流すことが多い。
 - リポジトリに同梱された clang-format を使いたい利用者は、そのパスを自分のユーザー単位の設定に絶対パスで書く（ユーザー単位の設定の相対パスは管理ディレクトリから解決される）。
 
+`cuno metadata` も、プロジェクトに置かれた層の `[toolchain.paths]` を使わない。報告するコンパイラは、ユーザー単位の設定と自動検出だけで選ぶ。プロジェクトに置かれた層が `[toolchain.paths]` にツールを書いていれば、次の警告を出す。終了コードは変えない。
+
+```text
+warning: cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there
+```
+
+- 理由: IDE やエディタの拡張は、フォルダーを開いただけで `cuno metadata` を実行することがある。利用者が設定を確かめる前に、プロジェクトが名指すものを実行しない。コンパイラの版を調べるには、そのコンパイラを実行する必要がある。
+
 ビルド系コマンドの信用にも例外があり、プロジェクトに置かれた層の `target-dir` はプロジェクトの中に限る（[build.md](build.md#出力先ディレクトリ)）。`cuno clean` は何も実行せずに出力先を削除するため、ビルドとは別の扱いにする。
 
 ### 項目

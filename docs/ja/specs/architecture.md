@@ -96,6 +96,7 @@ help: set TMPDIR to a directory that exists and can be written
 | `doctor` | `doctor` |
 | `fmt` | `fmt` |
 | `lint` | `lint` |
+| `metadata` | `metadata` |
 | `new` | `new`、`init` |
 | `toolchain` | `toolchain list`、`toolchain default` |
 | `self_cmd` | `self update`、`self uninstall` |

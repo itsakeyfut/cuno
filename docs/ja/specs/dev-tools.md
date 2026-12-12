@@ -323,17 +323,19 @@ clang-format / clang-tidy が見つからない、または最低バージョン
 | 対象 | 方式 | 時期 |
 |---|---|---|
 | clangd を使うエディタ（VS Code / CLion / Neovim 等） | compile_commands.json を常に出力（[build.md](build.md)） | MVP |
-| Visual Studio | `cuno ide vs` で .sln を生成。VS からのビルドは cuno を呼ぶ。VS のデバッガを使える | 後 |
-| VS Code | `cuno ide vscode` で launch.json / tasks.json を生成 | 後 |
-| IDE プラグイン等 | `cuno metadata` の JSON でプロジェクト情報を提供 | 後 |
+| Visual Studio | `cuno ide vs` で .sln を生成。VS からのビルドは cuno を呼ぶ。VS のデバッガを使える（[commands.md](commands.md#cuno-ide-vs)） | M9 |
+| VS Code | `cuno ide vscode` で launch.json / tasks.json を生成（[commands.md](commands.md#cuno-ide-vscode)） | M9 |
+| IDE プラグイン等 | `cuno metadata` の JSON でプロジェクト情報を提供（[commands.md](commands.md#cuno-metadata)） | M9 |
 
 ビルド設定の正は常に `Cuno.toml`。IDE 用ファイルは生成物にすぎない。
 
-IDE 用の生成物は `target/` 内に置き、リポジトリを汚さない。例外として compile_commands.json・`.clang-format`・`.clang-tidy` はプロジェクト直下に置く。
+IDE 用の生成物は `target/` 内に置き、リポジトリを汚さない。例外として compile_commands.json・`.clang-format`・`.clang-tidy`・`.vscode/` の `tasks.json` と `launch.json` はプロジェクト直下に置く。
 
-- 理由: clangd 等のエディタが自動で見つけられるようにするため。
+- 理由: clangd や VS Code 等のエディタが自動で見つけられるようにするため。
 
-いずれも `.gitignore` に追加する。
+compile_commands.json・`.clang-format`・`.clang-tidy` は `.gitignore` に追加する。`.vscode/` のファイルは追加しない。
+
+- 理由: `.vscode/` のファイルは、パスを `${workspaceFolder}` からの相対で書き、cuno を `PATH` から呼ぶので、コミットしてチームで使える（[commands.md](commands.md#cuno-ide-vscode)）。
 
 ## 未決
 

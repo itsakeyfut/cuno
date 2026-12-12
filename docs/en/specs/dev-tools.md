@@ -323,17 +323,19 @@ Our own implementation is not planned for now.
 | Target | Approach | Timeline |
 |---|---|---|
 | Editors that use clangd (VS Code / CLion / Neovim, etc.) | Always output compile_commands.json ([build.md](build.md)) | MVP |
-| Visual Studio | `cuno ide vs` generates a .sln. Builds from VS call cuno. The VS debugger can be used | Later |
-| VS Code | `cuno ide vscode` generates launch.json / tasks.json | Later |
-| IDE plugins, etc. | Provide project information as JSON via `cuno metadata` | Later |
+| Visual Studio | `cuno ide vs` generates a .sln. Builds from VS call cuno. The VS debugger can be used ([commands.md](commands.md#cuno-ide-vs)) | M9 |
+| VS Code | `cuno ide vscode` generates launch.json / tasks.json ([commands.md](commands.md#cuno-ide-vscode)) | M9 |
+| IDE plugins, etc. | Provide project information as JSON via `cuno metadata` ([commands.md](commands.md#cuno-metadata)) | M9 |
 
 The source of truth for build settings is always `Cuno.toml`. IDE files are merely generated files.
 
-Generated IDE files are placed inside `target/` so they do not clutter the repository. As exceptions, compile_commands.json, `.clang-format`, and `.clang-tidy` are placed in the project root.
+Generated IDE files are placed inside `target/` so they do not clutter the repository. As exceptions, compile_commands.json, `.clang-format`, `.clang-tidy`, and `tasks.json` and `launch.json` in `.vscode/` are placed in the project root.
 
-- Reason: so that editors such as clangd can find them automatically.
+- Reason: so that editors such as clangd and VS Code can find them automatically.
 
-All of them are added to `.gitignore`.
+compile_commands.json, `.clang-format` and `.clang-tidy` are added to `.gitignore`. The files in `.vscode/` are not.
+
+- Reason: the files in `.vscode/` write their paths relative to `${workspaceFolder}` and call cuno from `PATH`, so they can be committed and shared by a team ([commands.md](commands.md#cuno-ide-vscode)).
 
 ## Open questions
 

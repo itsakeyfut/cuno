@@ -17,7 +17,7 @@ This page defines cuno's commands, their common and per-command options, the out
 | Development tools | `fmt` | Format. `--check` only verifies that files are formatted (for CI) | MVP |
 | | `lint` | Static analysis. `--fix` applies automatic fixes | MVP |
 | | `doc` | Generate documentation | Future |
-| | `ide vs` / `ide vscode` | Generate IDE files ([dev-tools.md](dev-tools.md)) | Later |
+| | `ide vs` / `ide vscode` | Generate IDE files ([dev-tools.md](dev-tools.md)) | M9 |
 | Dependencies | `add` / `remove` | Add / remove dependencies | Dependency management stage 1 |
 | | `update` | Update the lock file | Dependency management stage 1 |
 | | `tree` | Display the dependency tree | Dependency management stage 1 |
@@ -29,7 +29,7 @@ This page defines cuno's commands, their common and per-command options, the out
 | Distribution | `install` | Install built executables | Later |
 | | `package` / `publish` | Package / publish | Future (Dependency management stage 3) |
 | cuno itself | `self update` / `self uninstall` | Update or uninstall cuno itself ([distribution.md](distribution.md#self-update)) | M5 |
-| Information | `metadata` | Output project information as JSON (for IDE and external tool integration) | Later |
+| Information | `metadata` | Output project information as JSON (for IDE and external tool integration) | M9 |
 
 See [dependencies.md](dependencies.md) for the stages of dependency management.
 
@@ -1094,6 +1094,95 @@ The exit code is 0 on success, and 3 when it cannot copy, such as when a depende
 Fetches every dependency and writes `Cuno.lock`. Does not build. Use it before working offline.
 
 Makes the same checks as the build (name, `version`, `[lib]`, conflicts). Only the fetching and `Cuno.lock` status lines are displayed, and if there is nothing to fetch, nothing is displayed.
+
+### `cuno metadata`
+
+Writes information about the project (the whole workspace, in a workspace) as JSON to standard output. It lets IDE and editor extensions and external tools learn the shape of the project without reading `Cuno.toml` themselves. The dependency graph is resolved as for `cuno tree` (fetching when needed; `--offline` and `--locked` are as for a build). Does not build.
+
+```json
+{
+  "version": 1,
+  "workspace_root": null,
+  "target_directory": "C:/work/app/target",
+  "compiler": { "name": "msvc", "version": "19.52.37029" },
+  "packages": [
+    {
+      "name": "app",
+      "version": "0.1.0",
+      "root": "C:/work/app",
+      "manifest_path": "C:/work/app/Cuno.toml",
+      "source": "root",
+      "targets": [
+        { "kind": "bin", "name": "app", "src": "C:/work/app/src/main.cpp",
+          "outputs": { "dev": "C:/work/app/target/debug/app.exe", "release": "C:/work/app/target/release/app.exe" } }
+      ],
+      "dependencies": [ { "name": "glm", "version": "1.0.3", "source": "index" } ]
+    }
+  ]
+}
+```
+
+- `version` is the version of the format, currently `1`. Adding fields does not change it; it is raised when a field changes meaning or is removed.
+  - Reason: so that a reader can refuse a shape it does not know instead of misreading it.
+- All paths are absolute, with `/` as the separator.
+- `workspace_root` is the workspace root in a workspace, and `null` otherwise. `packages` lists the workspace members (narrowed with `-p`) and every dependency, dependencies of dependencies first.
+- `source` is `root` for the root or a member, and for a dependency the same source as `cuno tree` shows (`index`, `path <path>`, etc.).
+- The `kind` of a `targets` entry is `bin` (executable), `lib` (library; `outputs` are the library files) or `test` (an integration test in `tests/`). A dependency's `targets` hold only `lib` (also when the dependency is another member of the workspace).
+  - A library's `outputs` are empty when it is header-only, when it comes from a recipe that CMake builds (the file names are decided by the recipe's `links`, and cuno does not name them), when it is installed (`system = true`; cuno does not write it), or when no compiler can be selected (the file names depend on the kind of compiler).
+- A member with neither an executable nor a library (one `cuno build` rejects with an error, such as a package still being written) gets empty `targets`; cuno prints the same reason as `cuno build` as a warning and continues.
+  - Reason: an editor needs the shape of the project most while it is still being written. One member of a workspace must not make the whole workspace unreadable.
+- `outputs` are the output paths per profile (where `cuno build` writes them; [project-layout.md](project-layout.md)).
+- `compiler` is the compiler the build selects, except that `[toolchain.paths]` from the layers kept in the project is not used ([manifest.md](manifest.md#a-projects-settings-and-trust)). When none can be selected (none is found, none meets the conditions, or the workspace members select different ones), it is `null`, not an error. When the members select different ones, cuno prints the same text as `cuno build`'s error as a warning.
+  - Reason: so that an editor can learn the shape of the project even on a machine without a compiler.
+
+The exit code is 0 on success, and 3 when `Cuno.toml` cannot be read, the dependencies cannot be resolved, standard output cannot be written, and the like. When the reader closes first (`| head`, etc.), it is 0.
+
+### `cuno ide vs`
+
+Writes a Visual Studio solution to `ide/vs/` in the output directory (`target/ide/vs/<name>.sln` and one `<name>.vcxproj` per project). In a workspace, every member goes into one solution. After writing, it shows the following line.
+
+```text
+   Generated target/ide/vs/<name>.sln
+```
+
+- Each project is a Visual Studio Makefile project (one that leaves the build to an external command). There are two configurations, `Debug` and `Release`, which are cuno's `dev` and `release` profiles.
+  - Build runs `cuno build` (`--release` for `Release`), and so does Rebuild (cuno decides by itself what is out of date). Clean in VS does nothing (because `cuno clean` deletes the output directory, this solution included).
+  - cuno is called by the absolute path of the cuno executable that wrote the solution. The working directory is the package root.
+  - Reason: cuno alone decides the build flags, so nothing is ever built with settings that differ from `Cuno.toml`. The output directory is not committed, so it can hold paths of that machine.
+- A package with executables gets one project per executable, and the debugger (F5) starts that profile's executable with the package root as the working directory. A package without executables (a library only) gets one build-only project.
+- For IntelliSense, each project carries the same include paths, definitions and standard as that package's MSVC compilation. Sources and headers are listed as files of the project.
+- cuno writes only what it generated (marked as cuno's at the top). Every run rewrites the same content. The `.vcxproj.user` that Visual Studio creates alongside (the user's settings, such as command-line arguments) is not rewritten.
+- When the selected compiler is neither MSVC nor clang-cl, cuno writes the solution and warns, because the Visual Studio debugger cannot read the debug information of clang (GNU style) or GCC.
+
+  ```text
+  warning: Visual Studio's debugger cannot read the debug information <compiler> writes
+  help: select msvc or clang-cl, with --compiler or [toolchain] default
+  ```
+
+- On anything other than Windows, it is an error (exit code 2).
+
+  ```text
+  error: cuno ide vs makes a Visual Studio solution, which runs on Windows only
+  ```
+
+After `cuno clean`, run `cuno ide vs` again.
+
+### `cuno ide vscode`
+
+Writes VS Code's `.vscode/tasks.json` and `.vscode/launch.json` to the project (the workspace root, in a workspace). After writing, it shows the following line for each file.
+
+```text
+   Generated .vscode/tasks.json
+```
+
+- `tasks.json` holds tasks that call `cuno build` (the default build task), `cuno test` and `cuno run`. They carry the setting that puts compiler errors into VS Code's Problems list (`$msCompile` for MSVC and clang-cl, `$gcc` otherwise).
+- `launch.json` holds, per executable, a configuration that runs `cuno build` and then starts the `dev` profile's executable under the debugger. The working directory is the package root. The debugger is `cppvsdbg` for MSVC and clang-cl, and `cppdbg` otherwise (lldb on macOS, gdb elsewhere); both come from VS Code's C/C++ extension.
+- Paths are written relative to `${workspaceFolder}`, and cuno is called from `PATH`. The files can be committed and used on other machines.
+- Only files whose first line is cuno's mark (`// Generated by cuno; ...`) are rewritten. A hand-written file without the mark is not rewritten, and cuno warns (as for `.clang-format` and the like; [dev-tools.md](dev-tools.md#configuration)).
+
+  ```text
+  warning: .vscode/launch.json was not written: it is not one cuno generated
+  ```
 
 ## Output
 
