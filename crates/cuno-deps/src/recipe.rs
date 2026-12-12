@@ -70,6 +70,8 @@ pub struct Upstream {
 pub struct Listed {
     /// The sources, relative to the archive's top.
     pub sources: Vec<String>,
+    /// The definitions given to its own compiles alone.
+    pub defines: Vec<String>,
     /// Each feature's sources, include directory and dependencies.
     pub features: BTreeMap<String, ListedFeature>,
 }
@@ -215,6 +217,7 @@ struct RawRecipe {
     #[serde(default)]
     features: BTreeMap<String, toml::Table>,
     sources: Option<Vec<String>>,
+    defines: Option<Vec<String>>,
     system: Option<RawSystem>,
     #[serde(default)]
     platform: BTreeMap<String, RawPlatform>,
@@ -299,7 +302,7 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 10] = [
+const BUNDLED: [(&str, &str); 11] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("entt", include_str!("../index/en/entt.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
@@ -312,6 +315,7 @@ const BUNDLED: [(&str, &str); 10] = [
     ("sdl3", include_str!("../index/sd/sdl3.toml")),
     ("spdlog", include_str!("../index/sp/spdlog.toml")),
     ("stb", include_str!("../index/st/stb.toml")),
+    ("tinygltf", include_str!("../index/ti/tinygltf.toml")),
     ("vulkan", include_str!("../index/vu/vulkan.toml")),
 ];
 
@@ -371,6 +375,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         let written = [
             ("build-system", raw.build_system.is_some()),
             ("sources", raw.sources.is_some()),
+            ("defines", raw.defines.is_some()),
             ("links", !raw.links.is_empty()),
             ("options", !raw.options.is_empty()),
             ("features", !raw.features.is_empty()),
@@ -410,6 +415,9 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         }
         if raw.sources.is_some() {
             return Err("has sources, though CMake builds it".to_owned());
+        }
+        if raw.defines.is_some() {
+            return Err("has defines, though CMake builds it".to_owned());
         }
     }
     let mut versions: Vec<RecipeVersion> = Vec::new();
@@ -610,7 +618,43 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
             ));
         }
     }
-    Ok(Listed { sources, features })
+    let defines = raw.defines.clone().unwrap_or_default();
+    for (i, define) in defines.iter().enumerate() {
+        let name = define
+            .split_once('=')
+            .map_or(define.as_str(), |(name, _)| name);
+        let identifier = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !identifier {
+            return Err(format!(
+                "defines \"{define}\", whose name is not a C identifier"
+            ));
+        }
+        // A compiler stops a value at a line's end, and says nothing.
+        if define.chars().any(char::is_control) {
+            return Err(format!(
+                "defines {define:?}, whose value holds a control character"
+            ));
+        }
+        // cuno defines it itself, after these, and would win.
+        if name == cuno_manifest::api_macro(&raw.name) {
+            return Err(format!(
+                "defines {name}, which cuno defines for every library"
+            ));
+        }
+        // The compiler takes the last, and only some say so.
+        let named = |d: &String| d.split_once('=').map_or(d.as_str(), |(n, _)| n) == name;
+        if let Some(other) = defines[..i].iter().find(|d| named(d) && *d != define) {
+            return Err(format!(
+                "defines {name} twice, as \"{other}\" and \"{define}\""
+            ));
+        }
+    }
+    Ok(Listed {
+        sources,
+        defines,
+        features,
+    })
 }
 
 /// Why `sources` cannot be compiled from the archive, if they cannot:
@@ -1044,6 +1088,12 @@ mod tests {
                 "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427",
             ),
             (
+                "tinygltf",
+                "3.1.0",
+                "v3.1.0",
+                "6e3043d1353d31daa4a06b17606bc9f4c46bf8f047bddffe1a63a6a79446182e",
+            ),
+            (
                 "spdlog",
                 "1.17.0",
                 "v1.17.0",
@@ -1448,6 +1498,61 @@ mod tests {
                     "name = \"c\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"c\"]\n{V}[features.f]\nX = 1\n"
                 ),
                 "sets X to a value that is not text, in feature `f`",
+            ),
+        ] {
+            let why = parse(&text).unwrap_err();
+            assert!(why.contains(says), "{text:?}: {why}");
+        }
+    }
+
+    /// `defines`, each a C identifier with or without a value, are read on
+    /// a recipe of listed sources alone: one CMake builds or a header-only
+    /// one is refused for writing them, and so is a name that is not an
+    /// identifier, a value with a control character, the library's
+    /// `<NAME>_API`, and one name given two values; one written twice
+    /// alike is taken (`docs/en/specs/dependencies.md`, "The index and
+    /// recipes").
+    ///
+    /// Mutation: accept `defines` on another recipe, drop them while
+    /// reading, or skip any of the checks; this test fails.
+    #[test]
+    fn defines_are_read_only_on_a_listed_recipe() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let base = "name = \"l\"\nkind = \"static\"\nbuild-system = \"sources\"\nsources = [\"a.c\"]\ninclude = \".\"\n";
+        let recipe = parse(&format!("{base}defines = [\"A\", \"_B=1\", \"A\"]\n{V}")).unwrap();
+        assert_eq!(recipe.listed.unwrap().defines, ["A", "_B=1", "A"]);
+        for (text, says) in [
+            (
+                format!("{base}defines = [\"1A\"]\n{V}"),
+                "defines \"1A\", whose name is not a C identifier",
+            ),
+            (
+                format!("{base}defines = [\"=1\"]\n{V}"),
+                "whose name is not a C identifier",
+            ),
+            (
+                format!("{base}defines = [\"A=x\\nb\"]\n{V}"),
+                "whose value holds a control character",
+            ),
+            (
+                format!("{base}defines = [\"L_API=1\"]\n{V}"),
+                "defines L_API, which cuno defines for every library",
+            ),
+            (
+                format!("{base}defines = [\"A=1\", \"A=2\"]\n{V}"),
+                "defines A twice, as \"A=1\" and \"A=2\"",
+            ),
+            (
+                format!(
+                    "name = \"c\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"c\"]\ndefines = [\"A\"]\n{V}"
+                ),
+                "has defines, though CMake builds it",
+            ),
+            (
+                format!(
+                    "name = \"h\"\nkind = \"header-only\"\ninclude = \".\"\ndefines = [\"A\"]\n{V}"
+                ),
+                "is header-only and has defines",
             ),
         ] {
             let why = parse(&text).unwrap_err();

@@ -3466,3 +3466,57 @@ fn an_archive_holding_links_is_used_without_them() {
         .collect();
     assert!(leftover.is_empty(), "{leftover:?}");
 }
+
+/// A listed recipe's `defines` reach its own compiles and no dependent's:
+/// its source stops without the definition, the dependent's with it
+/// (`docs/en/specs/dependencies.md`, "The index and recipes").
+///
+/// Mutation: leave the definitions off the library, or give them to its
+/// dependents; this test fails.
+#[test]
+fn a_listed_recipe_defines_reach_only_its_own_compiles() {
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nlst = \"1\"\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <lst.h>\n#ifdef LST_OWN\n#error the library's definition reached its dependent\n#endif\n\n\
+             int main(void) {\n    printf(\"%d\\n\", lst());\n    return 0;\n}\n",
+        );
+    let source = Source {
+        name: "lst",
+        version: "1.0.0",
+        files: vec![
+            ("lst.h", "int lst(void);\n".to_owned()),
+            (
+                "lst.c",
+                "#ifndef LST_OWN\n#error the library is compiled without its definition\n#endif\n\
+                 int lst(void) { return LST_VALUE; }\n"
+                    .to_owned(),
+            ),
+        ],
+    };
+    let versions = pack(&p, &source, None);
+    let dir = p.path().join("idx/ls");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lst.toml"),
+        format!(
+            "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+             sources = [\"lst.c\"]\ninclude = \".\"\ndefines = [\"LST_OWN\", \"LST_VALUE=6\"]\n{versions}"
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let ran = cuno(&p, &["run", "--compiler", name], None);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "6", "{name}");
+}

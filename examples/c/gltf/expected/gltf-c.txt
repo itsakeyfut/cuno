@@ -1,0 +1,4 @@
+meshes: 1, nodes: 1
+mesh TriangleMesh: 1 primitive(s)
+node Triangle
+image 2x1, 3 channels

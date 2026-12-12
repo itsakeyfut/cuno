@@ -1,0 +1,26 @@
+name = "tinygltf"
+kind = "static"
+# tinygltf v3 is C: one source, its JSON reader beside it, and no build of
+# its own that makes a library. `#include <tiny_gltf_v3.h>`. Images are
+# not decoded; the stb recipe does that beside it.
+build-system = "sources"
+sources = ["tiny_gltf_v3.c"]
+include = "."
+# tg3_parse_file reads files with stdio only when built with the first;
+# the second keeps Windows' C runtime from warning that fopen is unsafe.
+defines = ["TINYGLTF3_ENABLE_FS", "_CRT_SECURE_NO_WARNINGS"]
+license = "MIT"
+
+# Its math needs libm, which a C program on Linux does not link otherwise.
+[platform.linux]
+links = ["m"]
+
+# The tag's archive is the source. Tags of v2, the C++ header-only line,
+# match too, and so does 3.0.0, still laid out as v2: a requirement that
+# picks one finds no tiny_gltf_v3.c.
+[upstream]
+git = "https://github.com/syoyo/tinygltf"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/syoyo/tinygltf/archive/refs/tags/{tag}.tar.gz"
+verified = "3.1.0"
+verified-sha256 = "6e3043d1353d31daa4a06b17606bc9f4c46bf8f047bddffe1a63a6a79446182e"

@@ -98,14 +98,29 @@ fn files(dir: &Path, under: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// `example` copied into a project of its own.
+/// `example` copied into a project of its own, files that are not text
+/// (an image an example reads) byte for byte.
 fn copied(example: &Path) -> Project {
     let mut names = Vec::new();
     files(example, example, &mut names);
-    names.into_iter().fold(Project::new(), |project, name| {
-        let text = std::fs::read_to_string(example.join(&name)).unwrap();
-        project.file(&name, &text)
-    })
+    let mut binary = Vec::new();
+    let project =
+        names.into_iter().fold(
+            Project::new(),
+            |project, name| match std::fs::read_to_string(example.join(&name)) {
+                Ok(text) => project.file(&name, &text),
+                Err(_) => {
+                    binary.push(name);
+                    project
+                }
+            },
+        );
+    for name in binary {
+        let to = project.path().join(&name);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(example.join(&name), to).unwrap();
+    }
+    project
 }
 
 /// What `bin` should print, built by `compiler` in `profile` on this
@@ -497,6 +512,8 @@ examples! {
     c_box2d = "c/box2d" ignore "fetches and builds Box2D; run with --ignored",
     // Fetches stb: run by hand with --ignored.
     c_stb = "c/stb" ignore "fetches stb; run with --ignored",
+    // Fetches tinygltf and stb: run by hand with --ignored.
+    c_gltf = "c/gltf" ignore "fetches tinygltf and stb; run with --ignored",
     c_testing = "c/testing",
     cpp_bin_path = "cpp/bin-path",
     // Fetches glm: run by hand with --ignored.
