@@ -96,6 +96,7 @@ The command modules are limited to those in the following table. `tests/architec
 | `doctor` | `doctor` |
 | `fmt` | `fmt` |
 | `lint` | `lint` |
+| `metadata` | `metadata` |
 | `new` | `new`, `init` |
 | `toolchain` | `toolchain list`, `toolchain default` |
 | `self_cmd` | `self update`, `self uninstall` |
