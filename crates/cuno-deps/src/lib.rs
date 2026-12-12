@@ -24,7 +24,7 @@ use cuno_manifest::{
 };
 use cuno_toolchain::Runner;
 
-pub use base::GitBases;
+pub use base::{GitBases, forget_base};
 pub use cache::Network;
 
 /// What `Cuno.lock` records as the index of a recipe dependency: cuno's

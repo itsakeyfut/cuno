@@ -1737,4 +1737,97 @@ mod tests {
             assert!(error.message.contains(says), "{says}: {}", error.message);
         }
     }
+
+    /// What a test gives that must not be asked: a membership check reads
+    /// no base.
+    struct Unasked;
+
+    impl BaseFiles for Unasked {
+        fn file(&self, base: &crate::GitBase, _: &Path) -> Result<PathBuf, ConfigError> {
+            panic!("asked for {}", base.url)
+        }
+    }
+
+    /// A base from Git is asked for by its file, `cuno-base.toml` unless
+    /// written; what is given is read with its warnings and named as the
+    /// base's file; an error from giving it is located at `[base] git`; a
+    /// tag or branch git would read as an option is refused; and finding
+    /// out whether a package is in a workspace asks for no base
+    /// (`manifest.md`, "Shared base (`[base]`)").
+    ///
+    /// Mutation: ask for another file, drop the base's warnings or file,
+    /// leave an error unlocated, accept such a tag or branch, or read a
+    /// base to check membership; this test fails.
+    #[test]
+    fn a_git_base_is_asked_for_and_named() {
+        struct Asked(PathBuf, std::cell::RefCell<Option<PathBuf>>);
+        impl BaseFiles for Asked {
+            fn file(&self, base: &crate::GitBase, _: &Path) -> Result<PathBuf, ConfigError> {
+                *self.1.borrow_mut() = Some(base.file.clone());
+                Ok(self.0.clone())
+            }
+        }
+        struct Fails;
+        impl BaseFiles for Fails {
+            fn file(&self, _: &crate::GitBase, _: &Path) -> Result<PathBuf, ConfigError> {
+                Err(ConfigError {
+                    message: "could not fetch".into(),
+                    location: None,
+                    help: None,
+                    quoted: Vec::new(),
+                })
+            }
+        }
+        let dir = tree(&[("fetched/cuno-base.toml", "[build]\nbogus = 1\n")]);
+        let fetched = dir.path().join("fetched/cuno-base.toml");
+        let asked = Asked(fetched.clone(), std::cell::RefCell::new(None));
+        let read = |base: &str, bases: &dyn BaseFiles| {
+            let text = format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\n{base}");
+            crate::parse_package(
+                &text,
+                Path::new("Cuno.toml"),
+                &Project {
+                    root: dir.path().to_owned(),
+                },
+                None,
+                NameCase::host(),
+                bases,
+            )
+        };
+        let loaded = read("git = \"https://example.com/b.git\"\n", &asked).unwrap();
+        assert_eq!(*asked.1.borrow(), Some(PathBuf::from("cuno-base.toml")));
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("build.bogus")),
+            "{:?}",
+            loaded.warnings
+        );
+        assert_eq!(loaded.value.base_file.as_deref(), Some(fetched.as_path()));
+        let error = read("git = \"g\"\n", &Fails).unwrap_err();
+        assert_eq!(error.location.map(|l| l.line), Some(5));
+        for base in [
+            "git = \"g\"\ntag = \"-x\"\n",
+            "git = \"g\"\nbranch = \"-x\"\n",
+        ] {
+            assert!(read(base, &asked).is_err(), "{base}");
+        }
+        let excluded = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\nexclude = [\"tools\"]\n[base]\ngit = \"https://example.com/b.git\"\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+            ("tools/Cuno.toml", &package("tools")),
+        ]);
+        let found = member_of(
+            &excluded.path().join("tools"),
+            excluded.path(),
+            NameCase::host(),
+            &Unasked,
+        )
+        .unwrap();
+        assert_eq!(found, None);
+    }
 }

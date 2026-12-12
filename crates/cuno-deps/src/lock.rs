@@ -744,4 +744,38 @@ mod tests {
             assert!(read(dir.path(), dir.path()).is_err(), "{text}");
         }
     }
+
+    /// Every reference a base may be written with reads back as written,
+    /// and a record with two is a lock cuno cannot read
+    /// (`docs/en/specs/manifest.md`, "Fetching and recording").
+    ///
+    /// Mutation: read one reference as another, or accept two; this test
+    /// fails.
+    #[test]
+    fn a_base_s_reference_reads_back_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let commit = CommitId::parse(&"b".repeat(40)).unwrap();
+        for reference in [
+            GitReference::Rev("abc".into()),
+            GitReference::Branch("main".into()),
+            GitReference::DefaultBranch,
+        ] {
+            let lock = Lock {
+                packages: Vec::new(),
+                base: Some(LockedBase {
+                    url: "u".into(),
+                    reference,
+                    commit: commit.clone(),
+                }),
+            };
+            std::fs::write(dir.path().join(LOCKFILE), lock.render()).unwrap();
+            assert_eq!(read(dir.path(), dir.path()).unwrap().unwrap().0, lock);
+        }
+        let two = format!(
+            "version = 4\n[base]\ngit = \"u\"\ntag = \"v1\"\nbranch = \"main\"\ncommit = \"{}\"\n",
+            commit.as_str()
+        );
+        std::fs::write(dir.path().join(LOCKFILE), two).unwrap();
+        assert!(read(dir.path(), dir.path()).is_err());
+    }
 }

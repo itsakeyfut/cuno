@@ -668,9 +668,12 @@ A base file can hold only `[build]`, `[build.<compiler>]`, `[toolchain]`, `[fmt]
 
 ### Fetching and recording
 
-- A `git` base is fetched and kept in the cache as a Git dependency is ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)), and the commit used is recorded in `Cuno.lock`. When there is a record, that commit is used; `cuno update` chooses again.
-- The base is part of the settings, so every command that reads `Cuno.toml` (`cuno fmt`, `cuno lint` and `cuno doctor` included) fetches it if it is not in the cache. With `--offline` it is not fetched, and if it is not in the cache it is an error (exit code 3).
+- A `git` base is fetched and kept in the cache as a Git dependency is ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)), and the commit used is recorded in `Cuno.lock`. When there is a record, that commit is used; `cuno update` (with no name) chooses again. When `Cuno.toml` no longer points at a base, the record is removed.
+- The base is part of the settings, so every command that reads `Cuno.toml` (`cuno fmt` and `cuno lint` included) fetches it if it is not in the cache. With `--offline` it is not fetched, and if it is not in the cache it is an error (exit code 3). With `--locked`, a missing record, or one that would have to change, is an error (exit code 3).
   - Reason: every command runs with the same settings.
+- `cuno doctor` does not fetch a base either ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)). One not in the cache is shown as a problem whose help is to fetch it with `cuno fetch`.
+- When a package depended on by `path`, or a member of another workspace, points at a base from Git, the commit recorded in the `Cuno.lock` beside its `Cuno.toml` is used. With no record it is an error (exit code 3) whose help is to build that package once to record it. That `Cuno.lock` is not written.
+  - Reason: another project's record is not rewritten, and a moving tag is not followed unseen.
 - A fetched base is trusted as chosen by the project, as dependencies are ([a project's settings and trust](#a-projects-settings-and-trust)). Only the project's `Cuno.toml` points at a base; it cannot be written in `.cuno/config.toml` or the user-level settings.
 
 ## .cuno/config.toml

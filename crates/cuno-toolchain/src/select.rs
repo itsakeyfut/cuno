@@ -1076,6 +1076,16 @@ mod tests {
                 Path::new("company/cuno-base.toml").display()
             )
         );
+        // One cuno cannot build with yet is named the same way.
+        let mut unsupported = choices.clone();
+        if let Some(p) = unsupported.project.as_mut() {
+            p.base = Some("safec".into());
+        }
+        let err = pick(&unsupported, found(&installs, &[]), &Constraints::default()).unwrap_err();
+        let ToolchainError::UnsupportedCompiler { source, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(source.ends_with("cuno-base.toml"), "{source}");
     }
 
     /// Mutation: include previews or incomplete installations, take the

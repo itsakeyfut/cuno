@@ -647,15 +647,13 @@ impl Values<'_> {
 /// comes back before any configuration file is applied, so it is shown as
 /// `--color` and `NO_COLOR` alone decide.
 /// A reader of bases from Git for a package read after the settings were:
-/// its own base was fetched and recorded then, and a base another
-/// workspace names is that workspace's to record, so nothing is written and
-/// nothing shown; under `--locked` (`lock`), one not recorded is refused,
-/// never resolved anew (`docs/en/specs/manifest.md`, "Fetching and
+/// its own base was recorded then, and a base another project names is
+/// that project's to record, so only a commit recorded is used, nothing is
+/// written and nothing shown (`docs/en/specs/manifest.md`, "Fetching and
 /// recording").
 pub(crate) fn quiet_bases<'a>(
     home: &Path,
     network: cuno_deps::Network,
-    lock: cuno_deps::LockMode,
     env: &'a cuno_core::Env,
     host: cuno_toolchain::HostOs,
     cwd: &'a Path,
@@ -663,11 +661,9 @@ pub(crate) fn quiet_bases<'a>(
     cuno_deps::GitBases::new(
         Ok(home.to_owned()),
         network,
-        match lock {
-            cuno_deps::LockMode::Locked => cuno_deps::LockMode::Locked,
-            _ => cuno_deps::LockMode::ReadOnly,
-        },
+        cuno_deps::LockMode::ReadOnly,
         false,
+        true,
         env,
         Box::new(cuno_toolchain::SystemRunner::with_limit(
             cuno_deps::GIT_TIMEOUT,
@@ -724,18 +720,22 @@ fn resolve_settings(
     } else {
         ColorChoice::Never
     };
+    // Told as the command tells: `-q` leaves its status lines out.
+    let mut told = Shell::new(Box::new(printed.clone()), Some(color), env, false);
+    told.set_verbosity(shell.verbosity());
     let bases = cuno_deps::GitBases::new(
         cuno_core::cuno_home(env, host).map_err(|e| e.to_string()),
         fetching.network,
         fetching.lock,
         forget,
+        false,
         env,
         Box::new(cuno_toolchain::SystemRunner::with_limit(
             cuno_deps::GIT_TIMEOUT,
         )),
         host,
         cwd,
-        Shell::new(Box::new(printed.clone()), Some(color), env, false),
+        told,
     );
     let loaded = cuno_manifest::resolve(Inputs {
         cwd,
@@ -745,9 +745,20 @@ fn resolve_settings(
         cores,
         bases: &bases,
     });
+    let asked = bases.asked();
     drop(bases);
     shell.raw(&printed.0.borrow());
     let loaded = loaded?;
+    // A base the lock records that the Cuno.toml beside it names no more.
+    let lock_dir = (loaded.value.workspace.as_ref().map(|w| w.root.clone()))
+        .or_else(|| loaded.value.project.as_ref().map(|p| p.root().to_owned()));
+    if let Some(dir) = lock_dir
+        && !asked
+            .iter()
+            .any(|a| cuno_core::paths::same(a, &dir, host.name_case()))
+    {
+        cuno_deps::forget_base(&dir, fetching.lock, cwd)?;
+    }
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
         shell.warning_lines(&warning.message, warning.detail());
@@ -1276,6 +1287,18 @@ fn dispatch(
                     (Fetching::from(*fetch), false)
                 }
                 Command::Update { name } => (Fetching::default(), name.is_none()),
+                // Written as the command writes Cuno.lock, after Cuno.toml.
+                Command::Add { offline, .. } | Command::Remove { offline, .. } => (
+                    Fetching {
+                        network: if *offline {
+                            cuno_deps::Network::Offline
+                        } else {
+                            cuno_deps::Network::Online
+                        },
+                        lock: cuno_deps::LockMode::Write,
+                    },
+                    false,
+                ),
                 _ => (Fetching::default(), false),
             };
             let resolved = resolve_settings(

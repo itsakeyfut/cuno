@@ -49,14 +49,7 @@ pub fn fmt(
                 Some(workspace),
                 host.name_case(),
                 cwd,
-                &crate::quiet_bases(
-                    &settings.home,
-                    cuno_deps::Network::Online,
-                    cuno_deps::LockMode::ReadOnly,
-                    env,
-                    host,
-                    cwd,
-                ),
+                &crate::quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd),
             )
             .map_err(boxed)?
             .value;
