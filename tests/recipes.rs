@@ -3399,3 +3399,57 @@ fn a_feature_dependency_is_shown_at_the_entry_turning_it_on() {
         built.stderr
     );
 }
+
+/// An archive holding a symbolic link is extracted on Windows without the
+/// link, which Windows' `tar` cannot create, and the library in it builds
+/// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+///
+/// Mutation: extract the links too on Windows; this test fails.
+#[test]
+fn an_archive_holding_a_link_is_used_without_it() {
+    use support::archive::{TarEntry, tar_gz_of};
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nlst = \"1\"\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <lst.h>\n\n\
+             int main(void) {\n    printf(\"%d\\n\", lst());\n    return 0;\n}\n",
+        );
+    let archive = p.path().join("lst-1.0.0.tar.gz");
+    std::fs::write(
+        &archive,
+        tar_gz_of(&[
+            TarEntry::File("lst-1.0.0/lst.h", b"int lst(void);\n"),
+            TarEntry::File("lst-1.0.0/lst.c", b"int lst(void) { return 8; }\n"),
+            TarEntry::File("lst-1.0.0/old/Makefile.dev", b"all:\n"),
+            TarEntry::Link("lst-1.0.0/old/Makefile", "Makefile.dev"),
+        ]),
+    )
+    .unwrap();
+    let dir = p.path().join("idx/ls");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lst.toml"),
+        format!(
+            "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+             sources = [\"lst.c\"]\ninclude = \".\"\n\n\
+             [[version]]\nversion = \"1.0.0\"\nurl = \"{}\"\nsha256 = \"{}\"\n",
+            support::file_url(&archive),
+            sha256(&archive)
+        ),
+    )
+    .unwrap();
+    set_index(&p);
+    let ran = cuno(&p, &["run", "--compiler", name], None);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "8", "{name}");
+}

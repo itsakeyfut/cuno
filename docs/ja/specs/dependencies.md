@@ -161,6 +161,14 @@ help: cuno reads .zip and .tar.gz archives
 
 展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
 
+- Windows では、圧縮ファイルの中のシンボリックリンクを展開しない（ほかのものは展開する）。展開する前に中身を一覧し、リンクを除いて展開する。名前に `*`・`?`・`[` を含むリンクは除けないので、何も展開せずにエラー（終了コード 3）。Linux と macOS ではリンクも展開する。
+
+  ```text
+  error: <URL> holds the link <名前>, which cuno cannot leave out on Windows
+  help: cuno cannot use this archive on Windows
+  ```
+
+  - 理由: Windows の `tar` は、権限がないとシンボリックリンクを作れず、展開のすべてを失敗にする。ライブラリに関係のないリンク（tinygltf の `attic/` の中など）で、そのライブラリが使えなくなる。飛ばしたリンクをライブラリが使っていれば、そのファイルがないというコンパイルのエラーになる。
 - `tar` には、その動きを変える環境変数（`TAR_READER_OPTIONS` など）を渡さない。`tar` は、`..` や絶対パスで展開先の外に書くものを拒む（既定の動き）。
 - Linux の `unzip` にも、その動きを変える環境変数（`UNZIP`・`UNZIPOPT`・`ZIPINFO`・`ZIPINFOOPT`）を渡さない。展開する前に中身の名前を一覧し、`..` や絶対パス、ドライブで展開先の外を指す名前があれば、何も展開せずにエラー（終了コード 3）。
 
