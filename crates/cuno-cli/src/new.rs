@@ -962,12 +962,8 @@ version = \"0.1.0\"
         ),
     ] {
         if let Some(text) = cuno_tools::hand_written(&dir, file) {
-            let taken = import(&text).map_err(|e| {
-                boxed(InitError::Unimportable {
-                    file,
-                    reason: e.reason,
-                })
-            })?;
+            let unimportable = |reason| boxed(InitError::Unimportable { file, reason });
+            let taken = import(&text.map_err(unimportable)?).map_err(|e| unimportable(e.reason))?;
             written[0].1.push('\n');
             written[0].1.push_str(&taken.rendered(table));
             imported.push((file, table, taken.refused));
@@ -1031,8 +1027,12 @@ version = \"0.1.0\"
         }
     }
     for (file, table, refused) in &imported {
-        for what in refused {
-            shell.warning(format!("{what} in {file} is not taken in"));
+        for refused in refused {
+            let what = &refused.what;
+            match &refused.why {
+                Some(why) => shell.warning(format!("{what} in {file} is not taken in: {why}")),
+                None => shell.warning(format!("{what} in {file} is not taken in")),
+            }
         }
         // Its content is in Cuno.toml now; cuno's own takes its place.
         let path = dir.join(file);

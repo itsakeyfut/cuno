@@ -297,18 +297,20 @@ warning: git init failed: <git の出力>
 - 理由: 残すとエディタは手書きのファイルを読み続け、`cuno fmt` / `cuno lint` と結果が食い違う。両方を同期すると正が 2 つになる。元の内容は `Cuno.toml` に移り、Git で管理していれば履歴から戻せる。
 - `.clang-format` の対応。
   - `BasedOnStyle` は `style` に（大文字と小文字を区別しない。`llvm`・`google`・`microsoft`・`mozilla`・`webkit`・`chromium`・`gnu`）。書いていなければ clang-format の既定と同じ `style = "llvm"`。
-  - `IndentWidth`・`ColumnLimit` は `indent-width`・`column-limit` に。`UseTab: Never` は `use-tabs = false`、`UseTab: ForIndentation` は `use-tabs = true`。
+  - `IndentWidth`・`ColumnLimit` は `indent-width`・`column-limit` に。`UseTab: Never` は `use-tabs = false`、`UseTab: ForIndentation` は `use-tabs = true`。`TabWidth` を書いていなければ、そのスタイルのタブ幅（`microsoft` は 4、ほかは 8）を `[fmt.clang-format]` に書く。
   - それ以外のキー（`UseTab` のほかの値を含む）は、書かれたとおり `[fmt.clang-format]` に（入れ子の表やリストもそのまま）。
-  - `Language` で分けた複数のドキュメントでは、`Language: Cpp` のもの（なければ `Language` のないもの）を取り込む。
+  - `Language` で分けた複数のドキュメントは、clang-format と同じに読む。`Language: Cpp` のものを、先頭の `Language` のないものに重ねて取り込む。ただし `Language: Cpp` のものが `BasedOnStyle` を書いていれば、先頭のものは使わない。`Language: Cpp` のものがなければ、先頭の `Language` のないものを取り込む。
 - `.clang-tidy` の対応。
-  - `preset = "none"` にし、`Checks` の `-` で始まるパターンは `allow` に、それ以外は `warn` に。`WarningsAsErrors` のパターンは `deny` に入れ、同じパターンを `warn` からは除く。
+  - `preset = "none"` にし、`Checks` の `-` で始まるパターンは `allow` に、それ以外は `warn` に。
+  - `WarningsAsErrors` のパターンが丸ごと含む `warn` のパターンは、すべて `deny` に移す。`warn` のパターンより狭いパターンは、そのまま `deny` に足す。
   - `CheckOptions` は `[lint.check-options.<チェック>]` に（`<チェック>.<オプション>` の名前を最後の `.` で分ける）。
 - 次のものは取り込まず、1 つずつ名前を挙げて警告する。
   - `[fmt.clang-format]`・`allow` などが受け付けない名前や値。
   - `BasedOnStyle: InheritParentConfig` と、ほかの `Language` のドキュメント。
   - `HeaderFilterRegex`・`ExtraArgs`・`FormatStyle` など、`[lint]` にない `.clang-tidy` のキー。
-  - `Checks` で、後のより広いパターンが前のより狭いパターンを打ち消す並び。cuno は狭いほうを優先するため、同じ結果にならない。
-- 読めない YAML と、エイリアス（`*名前`）を使うもの、1 MiB より大きいもの、表やリストの入れ子が 32 段より深いものはエラー（終了コード 3）で、何も書かない。
+  - `Checks` で、向きの違う 2 つのパターンが重なり、cuno が書かれた順と逆に並べるもの（cuno は広いパターンを先に置く。[dev-tools.md](dev-tools.md#allow--warn--deny)）。後のパターンが前のものを丸ごと含めば前のものを、そうでなければ後のものを取り込まない。前者は clang-tidy と同じ結果になる。
+  - `WarningsAsErrors` で、`Checks` がどれも有効にしないパターン、`Checks` のパターンの一部だけにかかるパターン、`allow` に入るチェックにもかかる狭いパターン、`-` で始まるパターン（cuno はエラーから外す指定を持たない）。
+- 先頭の BOM は読み飛ばす。UTF-8 でないファイル、読めない YAML と、エイリアス（`*名前`）を使うもの、1 MiB より大きいもの、表やリストの入れ子が 32 段より深いものはエラー（終了コード 3）で、何も書かない。
   - 理由: `cuno init` は手元に取得したリポジトリで実行されうる。エイリアスは数行で際限なく展開できる。
 - 取り込んだファイルごとに、状態の行 `Imported .clang-format into [fmt]`（`.clang-tidy` なら `into [lint]`）を出す（`-q` では出さない）。
 - `CMakeLists.txt` などほかのビルドツールの設定は読まない。

@@ -55,9 +55,10 @@ pub fn write_editor_files(root: &Path, manifest: &Manifest) -> Vec<EditorFileWar
 }
 
 /// The text of the `.clang-format` or `.clang-tidy` (`file`) at `root`
-/// when the user wrote it: a plain file without cuno's first line. `None`
-/// when there is none, cuno wrote it, or it is a link or not a file.
-pub fn hand_written(root: &Path, file: &str) -> Option<String> {
+/// when the user wrote it: a plain file without cuno's first line, or why
+/// it cannot be read as text. `None` when there is none, cuno wrote it, or
+/// it is a link or not a file.
+pub fn hand_written(root: &Path, file: &str) -> Option<Result<String, String>> {
     let marker = match file {
         format::FILE => format::MARKER,
         tidy::FILE => tidy::MARKER,
@@ -65,7 +66,11 @@ pub fn hand_written(root: &Path, file: &str) -> Option<String> {
     };
     let path = root.join(file);
     match write::generated(&path, marker) {
-        Err(write::Refusal::HandWritten) => std::fs::read_to_string(&path).ok(),
+        Err(write::Refusal::HandWritten) => Some(match std::fs::read(&path) {
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".to_owned()),
+            Err(e) => Err(e.to_string()),
+        }),
+        Err(write::Refusal::Unreadable(e)) => Some(Err(e.to_string())),
         _ => None,
     }
 }
@@ -171,5 +176,37 @@ mod tests {
         let failed = write_generated(dir.path(), ".x", MARKER, "x").unwrap_err();
         assert!(failed.to_string().contains("link"), "{failed}");
         std::fs::remove_dir(dir.path().join(".x")).unwrap();
+    }
+
+    /// Only a plain file without cuno's first line is the user's to take
+    /// in, as text or as why it is not; one cuno wrote, a directory, and
+    /// nothing at all are not, and each file is checked for its own mark.
+    ///
+    /// Mutation: read a generated file or a directory, swap the two marks,
+    /// or skip a file that is not UTF-8; this test fails.
+    #[test]
+    fn only_a_hand_written_file_is_read_to_take_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(hand_written(root, format::FILE), None);
+        std::fs::write(root.join(format::FILE), "IndentWidth: 2\n").unwrap();
+        assert_eq!(
+            hand_written(root, format::FILE),
+            Some(Ok("IndentWidth: 2\n".to_owned()))
+        );
+        std::fs::write(root.join(format::FILE), format!("{}\n", format::MARKER)).unwrap();
+        assert_eq!(hand_written(root, format::FILE), None);
+        std::fs::write(root.join(tidy::FILE), format!("{}\n", format::MARKER)).unwrap();
+        assert!(matches!(hand_written(root, tidy::FILE), Some(Ok(_))));
+        std::fs::write(root.join(tidy::FILE), format!("{}\n", tidy::MARKER)).unwrap();
+        assert_eq!(hand_written(root, tidy::FILE), None);
+        std::fs::write(root.join(format::FILE), b"Checks: '\x93'\n").unwrap();
+        assert_eq!(
+            hand_written(root, format::FILE),
+            Some(Err("it is not UTF-8 text".to_owned()))
+        );
+        std::fs::remove_file(root.join(tidy::FILE)).unwrap();
+        std::fs::create_dir(root.join(tidy::FILE)).unwrap();
+        assert_eq!(hand_written(root, tidy::FILE), None);
     }
 }

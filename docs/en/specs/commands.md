@@ -297,18 +297,20 @@ With `--lib`, a name that cannot name a library is an error, as with `cuno new -
 - Reason: if the file were kept, editors would go on reading the hand-written file, and their results would diverge from `cuno fmt` / `cuno lint`. Keeping both in sync would make two sources of truth. The original content moves into `Cuno.toml`, and under Git it can be restored from the history.
 - How `.clang-format` maps.
   - `BasedOnStyle` goes to `style` (case-insensitive; `llvm`, `google`, `microsoft`, `mozilla`, `webkit`, `chromium`, `gnu`). Without it, `style = "llvm"`, the same as clang-format's default.
-  - `IndentWidth` and `ColumnLimit` go to `indent-width` and `column-limit`. `UseTab: Never` becomes `use-tabs = false`, and `UseTab: ForIndentation` becomes `use-tabs = true`.
+  - `IndentWidth` and `ColumnLimit` go to `indent-width` and `column-limit`. `UseTab: Never` becomes `use-tabs = false`, and `UseTab: ForIndentation` becomes `use-tabs = true`. Without `TabWidth`, the style's tab width (4 for `microsoft`, 8 for the others) is written to `[fmt.clang-format]`.
   - Every other key (including the other values of `UseTab`) goes to `[fmt.clang-format]` as written (nested tables and lists included).
-  - With several documents split by `Language`, the one with `Language: Cpp` is imported (or, without one, the one with no `Language`).
+  - Several documents split by `Language` are read as clang-format reads them. The one with `Language: Cpp` is imported over the leading document that has no `Language`. If the `Language: Cpp` one sets `BasedOnStyle`, however, the first document is not used. Without a `Language: Cpp` document, the first one with no `Language` is imported.
 - How `.clang-tidy` maps.
-  - It sets `preset = "none"`; the patterns in `Checks` that start with `-` go to `allow`, and the others to `warn`. The patterns in `WarningsAsErrors` go to `deny`, and the same patterns are left out of `warn`.
+  - It sets `preset = "none"`; the patterns in `Checks` that start with `-` go to `allow`, and the others to `warn`.
+  - Every `warn` pattern that a `WarningsAsErrors` pattern contains whole moves to `deny`. A pattern narrower than a `warn` pattern is added to `deny` as it is.
   - `CheckOptions` go to `[lint.check-options.<check>]` (a `<check>.<option>` name is split at its last `.`).
 - The following are not imported, and each is named in a warning.
   - A name or value that `[fmt.clang-format]`, `allow` and the others do not accept.
   - `BasedOnStyle: InheritParentConfig`, and a document for another `Language`.
   - A `.clang-tidy` key that `[lint]` does not have, such as `HeaderFilterRegex`, `ExtraArgs` or `FormatStyle`.
-  - An order in `Checks` where a later, broader pattern cancels an earlier, narrower one. cuno gives the narrower one priority, so the result would differ.
-- YAML that cannot be read, and a file that uses an alias (`*name`), is larger than 1 MiB, or nests tables and lists more than 32 deep, is an error (exit code 3), and nothing is written.
+  - In `Checks`, two overlapping patterns of opposite sign that cuno would put in the reverse of the written order (cuno puts the broader pattern first; [dev-tools.md](dev-tools.md#allow--warn--deny)). If the later pattern contains the earlier one whole, the earlier is not imported; otherwise the later is not. The former gives the same result as clang-tidy.
+  - In `WarningsAsErrors`, a pattern that no pattern in `Checks` enables, a pattern that covers only part of a `Checks` pattern, a narrower pattern that also covers checks in `allow`, and a pattern that starts with `-` (cuno has no way to exempt a check from errors).
+- A leading BOM is skipped. A file that is not UTF-8, YAML that cannot be read, and a file that uses an alias (`*name`), is larger than 1 MiB, or nests tables and lists more than 32 deep, is an error (exit code 3), and nothing is written.
   - Reason: `cuno init` may be run in a repository fetched from elsewhere. An alias can expand without end in a few lines.
 - For each file imported it prints the status line `Imported .clang-format into [fmt]` (`into [lint]` for `.clang-tidy`), not under `-q`.
 - It does not read the settings of other build tools, such as `CMakeLists.txt`.
