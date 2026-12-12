@@ -245,8 +245,49 @@ pub fn import_clang_tidy(text: &str) -> Result<Imported, ImportError> {
     Ok(imported)
 }
 
-/// The documents of `text`, or why it is not YAML.
+/// The largest file taken in: a style or a check list is a few kilobytes.
+const LARGEST: usize = 1024 * 1024;
+
+/// How deep tables and lists may nest: clang-format's deepest is two.
+const DEEPEST: usize = 32;
+
+/// The documents of `text`, or why it is not YAML or not taken in. A file
+/// from a repository cuno init is run in is not trusted: an alias, which
+/// a few lines can make expand without end, is refused, and so are a file
+/// too large or nested too deep to be a style or a check list.
 fn load(text: &str) -> Result<Vec<Yaml>, ImportError> {
+    let refused = |reason: &str| ImportError {
+        reason: reason.to_owned(),
+    };
+    if text.len() > LARGEST {
+        return Err(refused("it is larger than a megabyte"));
+    }
+    let mut parser = yaml_rust2::parser::Parser::new_from_str(text);
+    let mut depth = 0_usize;
+    loop {
+        let (event, _) = parser.next_token().map_err(|e| ImportError {
+            reason: e.to_string(),
+        })?;
+        match event {
+            yaml_rust2::parser::Event::StreamEnd => break,
+            yaml_rust2::parser::Event::Alias(_) => {
+                return Err(refused(
+                    "it uses an alias (`*name`), which cuno does not follow",
+                ));
+            }
+            yaml_rust2::parser::Event::MappingStart(..)
+            | yaml_rust2::parser::Event::SequenceStart(..) => {
+                depth += 1;
+                if depth > DEEPEST {
+                    return Err(refused("its tables and lists nest too deep"));
+                }
+            }
+            yaml_rust2::parser::Event::MappingEnd | yaml_rust2::parser::Event::SequenceEnd => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
     YamlLoader::load_from_str(text).map_err(|e| ImportError {
         reason: e.to_string(),
     })
@@ -478,6 +519,35 @@ mod tests {
         assert_eq!(
             options["a.b"].as_table().unwrap()["Option"].as_integer(),
             Some(3)
+        );
+    }
+
+    /// A file that uses an alias, is too large, or nests too deep is not
+    /// taken in: one from a repository could otherwise expand without end.
+    ///
+    /// Mutation: follow aliases, or drop either bound; this test fails.
+    #[test]
+    fn an_alias_or_a_file_too_large_or_deep_is_refused() {
+        let laughs = "a: &a [x, x]\nb: &b [*a, *a]\nc: [*b, *b]\n";
+        let error = import_clang_format(laughs).unwrap_err();
+        assert!(error.reason.contains("alias"), "{error}");
+        let large = format!("A: '{}'\n", "x".repeat(LARGEST));
+        assert!(
+            import_clang_format(&large)
+                .unwrap_err()
+                .reason
+                .contains("larger")
+        );
+        let deep = format!(
+            "A: {}{}\n",
+            "[".repeat(DEEPEST + 1),
+            "]".repeat(DEEPEST + 1)
+        );
+        assert!(
+            import_clang_tidy(&deep)
+                .unwrap_err()
+                .reason
+                .contains("too deep")
         );
     }
 }

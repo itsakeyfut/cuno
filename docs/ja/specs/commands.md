@@ -308,7 +308,8 @@ warning: git init failed: <git の出力>
   - `BasedOnStyle: InheritParentConfig` と、ほかの `Language` のドキュメント。
   - `HeaderFilterRegex`・`ExtraArgs`・`FormatStyle` など、`[lint]` にない `.clang-tidy` のキー。
   - `Checks` で、後のより広いパターンが前のより狭いパターンを打ち消す並び。cuno は狭いほうを優先するため、同じ結果にならない。
-- 読めない YAML はエラー（終了コード 3）で、何も書かない。
+- 読めない YAML と、エイリアス（`*名前`）を使うもの、1 MiB より大きいもの、表やリストの入れ子が 32 段より深いものはエラー（終了コード 3）で、何も書かない。
+  - 理由: `cuno init` は手元に取得したリポジトリで実行されうる。エイリアスは数行で際限なく展開できる。
 - 取り込んだファイルごとに、状態の行 `Imported .clang-format into [fmt]`（`.clang-tidy` なら `into [lint]`）を出す（`-q` では出さない）。
 - `CMakeLists.txt` などほかのビルドツールの設定は読まない。
 

@@ -308,7 +308,8 @@ With `--lib`, a name that cannot name a library is an error, as with `cuno new -
   - `BasedOnStyle: InheritParentConfig`, and a document for another `Language`.
   - A `.clang-tidy` key that `[lint]` does not have, such as `HeaderFilterRegex`, `ExtraArgs` or `FormatStyle`.
   - An order in `Checks` where a later, broader pattern cancels an earlier, narrower one. cuno gives the narrower one priority, so the result would differ.
-- YAML that cannot be read is an error (exit code 3), and nothing is written.
+- YAML that cannot be read, and a file that uses an alias (`*name`), is larger than 1 MiB, or nests tables and lists more than 32 deep, is an error (exit code 3), and nothing is written.
+  - Reason: `cuno init` may be run in a repository fetched from elsewhere. An alias can expand without end in a few lines.
 - For each file imported it prints the status line `Imported .clang-format into [fmt]` (`into [lint]` for `.clang-tidy`), not under `-q`.
 - It does not read the settings of other build tools, such as `CMakeLists.txt`.
 
