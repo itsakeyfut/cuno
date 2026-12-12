@@ -1950,6 +1950,12 @@ impl Resolver<'_> {
         if !recipe.links.is_empty() {
             manifest.build.links = Some(recipe.links.clone());
         }
+        // Its own compiles alone: a dependency's `[build] defines` reach
+        // no dependent (`dependencies.md`, "Building together with
+        // dependencies").
+        if !listed.defines.is_empty() {
+            manifest.build.defines = Some(listed.defines.clone());
+        }
         let manifest = self.as_dependency(manifest);
         let mut resolved = ResolvedPackage::new(root, manifest);
         resolved.kind = PackageKind::Listed(Box::new(cuno_manifest::ListedSources {

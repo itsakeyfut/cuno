@@ -70,6 +70,8 @@ pub struct Upstream {
 pub struct Listed {
     /// The sources, relative to the archive's top.
     pub sources: Vec<String>,
+    /// The definitions given to its own compiles alone.
+    pub defines: Vec<String>,
     /// Each feature's sources, include directory and dependencies.
     pub features: BTreeMap<String, ListedFeature>,
 }
@@ -215,6 +217,7 @@ struct RawRecipe {
     #[serde(default)]
     features: BTreeMap<String, toml::Table>,
     sources: Option<Vec<String>>,
+    defines: Option<Vec<String>>,
     system: Option<RawSystem>,
     #[serde(default)]
     platform: BTreeMap<String, RawPlatform>,
@@ -371,6 +374,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         let written = [
             ("build-system", raw.build_system.is_some()),
             ("sources", raw.sources.is_some()),
+            ("defines", raw.defines.is_some()),
             ("links", !raw.links.is_empty()),
             ("options", !raw.options.is_empty()),
             ("features", !raw.features.is_empty()),
@@ -410,6 +414,9 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         }
         if raw.sources.is_some() {
             return Err("has sources, though CMake builds it".to_owned());
+        }
+        if raw.defines.is_some() {
+            return Err("has defines, though CMake builds it".to_owned());
         }
     }
     let mut versions: Vec<RecipeVersion> = Vec::new();
@@ -610,7 +617,24 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
             ));
         }
     }
-    Ok(Listed { sources, features })
+    let defines = raw.defines.clone().unwrap_or_default();
+    for define in &defines {
+        let name = define
+            .split_once('=')
+            .map_or(define.as_str(), |(name, _)| name);
+        let identifier = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !identifier {
+            return Err(format!(
+                "defines \"{define}\", whose name is not a C identifier"
+            ));
+        }
+    }
+    Ok(Listed {
+        sources,
+        defines,
+        features,
+    })
 }
 
 /// Why `sources` cannot be compiled from the archive, if they cannot:
@@ -1448,6 +1472,47 @@ mod tests {
                     "name = \"c\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"c\"]\n{V}[features.f]\nX = 1\n"
                 ),
                 "sets X to a value that is not text, in feature `f`",
+            ),
+        ] {
+            let why = parse(&text).unwrap_err();
+            assert!(why.contains(says), "{text:?}: {why}");
+        }
+    }
+
+    /// `defines`, each a C identifier with or without a value, are read on
+    /// a recipe of listed sources alone: one CMake builds or a header-only
+    /// one is refused for writing them, and so is a name that is not an
+    /// identifier (`docs/en/specs/dependencies.md`, "The index and
+    /// recipes").
+    ///
+    /// Mutation: accept `defines` on another recipe, drop them while
+    /// reading, or skip the identifier check; this test fails.
+    #[test]
+    fn defines_are_read_only_on_a_listed_recipe() {
+        const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
+        let base = "name = \"l\"\nkind = \"static\"\nbuild-system = \"sources\"\nsources = [\"a.c\"]\ninclude = \".\"\n";
+        let recipe = parse(&format!("{base}defines = [\"A\", \"_B=1\"]\n{V}")).unwrap();
+        assert_eq!(recipe.listed.unwrap().defines, ["A", "_B=1"]);
+        for (text, says) in [
+            (
+                format!("{base}defines = [\"1A\"]\n{V}"),
+                "defines \"1A\", whose name is not a C identifier",
+            ),
+            (
+                format!("{base}defines = [\"=1\"]\n{V}"),
+                "whose name is not a C identifier",
+            ),
+            (
+                format!(
+                    "name = \"c\"\nkind = \"static\"\nbuild-system = \"cmake\"\nlinks = [\"c\"]\ndefines = [\"A\"]\n{V}"
+                ),
+                "has defines, though CMake builds it",
+            ),
+            (
+                format!(
+                    "name = \"h\"\nkind = \"header-only\"\ninclude = \".\"\ndefines = [\"A\"]\n{V}"
+                ),
+                "is header-only and has defines",
             ),
         ] {
             let why = parse(&text).unwrap_err();
