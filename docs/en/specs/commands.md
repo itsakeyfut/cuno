@@ -290,7 +290,27 @@ With `--lib`, a name that cannot name a library is an error, as with `cuno new -
 > [!NOTE]
 > When existing sources define `<NAME>_API` themselves (`#define <NAME>_API __declspec(dllexport)` and the like, common in Windows libraries), it overlaps cuno's definition (`<NAME>_API` on the command line), and the build may give a redefinition warning (an error with `warnings-as-errors`). `cuno init --lib` does not look for this. The user removes that definition and leaves it to cuno's ([project-layout.md](project-layout.md#libraries)).
 
-**No existing file is overwritten.** If any file it would write is already there, it writes nothing and reports an error. `.gitignore` is the exception: missing lines are added, as below.
+**No existing file is overwritten.** If any file it would write is already there, it writes nothing and reports an error. The exceptions are `.gitignore` and "Importing a hand-written `.clang-format` / `.clang-tidy`" below.
+
+**Importing a hand-written `.clang-format` / `.clang-tidy`.** When the directory itself holds a `.clang-format` / `.clang-tidy` without the mark cuno puts on the files it generates ([dev-tools.md](dev-tools.md#configuration)), its settings are imported into `[fmt]` / `[lint]` of `Cuno.toml`, and the file is replaced with the one cuno generates. The import happens once; from then on, `Cuno.toml` is the source of truth.
+
+- Reason: if the file were kept, editors would go on reading the hand-written file, and their results would diverge from `cuno fmt` / `cuno lint`. Keeping both in sync would make two sources of truth. The original content moves into `Cuno.toml`, and under Git it can be restored from the history.
+- How `.clang-format` maps.
+  - `BasedOnStyle` goes to `style` (case-insensitive; `llvm`, `google`, `microsoft`, `mozilla`, `webkit`, `chromium`, `gnu`). Without it, `style = "llvm"`, the same as clang-format's default.
+  - `IndentWidth` and `ColumnLimit` go to `indent-width` and `column-limit`. `UseTab: Never` becomes `use-tabs = false`, and `UseTab: ForIndentation` becomes `use-tabs = true`.
+  - Every other key (including the other values of `UseTab`) goes to `[fmt.clang-format]` as written (nested tables and lists included).
+  - With several documents split by `Language`, the one with `Language: Cpp` is imported (or, without one, the one with no `Language`).
+- How `.clang-tidy` maps.
+  - It sets `preset = "none"`; the patterns in `Checks` that start with `-` go to `allow`, and the others to `warn`. The patterns in `WarningsAsErrors` go to `deny`, and the same patterns are left out of `warn`.
+  - `CheckOptions` go to `[lint.check-options.<check>]` (a `<check>.<option>` name is split at its last `.`).
+- The following are not imported, and each is named in a warning.
+  - A name or value that `[fmt.clang-format]`, `allow` and the others do not accept.
+  - `BasedOnStyle: InheritParentConfig`, and a document for another `Language`.
+  - A `.clang-tidy` key that `[lint]` does not have, such as `HeaderFilterRegex`, `ExtraArgs` or `FormatStyle`.
+  - An order in `Checks` where a later, broader pattern cancels an earlier, narrower one. cuno gives the narrower one priority, so the result would differ.
+- YAML that cannot be read is an error (exit code 3), and nothing is written.
+- For each file imported it prints the status line `Imported .clang-format into [fmt]` (`into [lint]` for `.clang-tidy`), not under `-q`.
+- It does not read the settings of other build tools, such as `CMakeLists.txt`.
 
 With `--vcs git` (the default), the `.gitignore` lines of `cuno new` (`target/` and the others) that an existing `.gitignore` lacks are added at its end (its existing lines, line endings and BOM are kept). Without a `.gitignore`, one is created.
 
