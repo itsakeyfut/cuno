@@ -47,6 +47,7 @@ Commands:
   remove     Remove dependencies from Cuno.toml
   update     Fetch the dependencies again and record what they are now
   tree       Show the dependency graph
+  metadata   Print the project as JSON, for IDEs and other tools
   fetch      Fetch the dependencies and write Cuno.lock, without building
   vendor     Copy the dependencies' sources into vendor/, to build without fetching
   toolchain  List the compilers cuno finds, or choose the default one

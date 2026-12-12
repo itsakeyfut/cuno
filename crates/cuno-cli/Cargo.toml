@@ -21,6 +21,8 @@ cuno-self.workspace = true
 cuno-test.workspace = true
 cuno-toolchain.workspace = true
 cuno-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 # The SHA-256 a fake release publishes (self_cmd tests).

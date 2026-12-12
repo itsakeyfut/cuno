@@ -84,7 +84,7 @@ pub(crate) fn in_project_or_workspace(
 /// project; in one, the members `-p` names, or the member the command ran
 /// in, or at the root every member (`docs/en/specs/manifest.md`, "Locating
 /// the workspace and choosing targets").
-fn chosen<'s>(
+pub(crate) fn chosen<'s>(
     settings: &'s Settings,
     packages: &[String],
 ) -> Result<Vec<&'s ResolvedPackage>, Box<dyn CunoError>> {

@@ -13,6 +13,7 @@ mod deps;
 mod doctor;
 mod fmt;
 mod lint;
+mod metadata;
 mod new;
 mod self_cmd;
 mod toolchain;
@@ -293,6 +294,14 @@ enum Command {
     },
     /// Show the dependency graph
     Tree {
+        #[command(flatten)]
+        fetch: FetchOpts,
+    },
+    /// Print the project as JSON, for IDEs and other tools
+    Metadata {
+        /// The workspace members to describe (repeatable)
+        #[arg(short, long = "package", value_name = "NAME")]
+        package: Vec<String>,
         #[command(flatten)]
         fetch: FetchOpts,
     },
@@ -1275,6 +1284,7 @@ fn dispatch(
             | Command::Remove { .. }
             | Command::Update { .. }
             | Command::Tree { .. }
+            | Command::Metadata { .. }
             | Command::Fetch { .. }
             | Command::Vendor { .. }),
         ) => {
@@ -1283,9 +1293,10 @@ fn dispatch(
             // and `cuno update` resolves it again
             // (`docs/en/specs/manifest.md`, "Fetching and recording").
             let (base_fetching, forget_base) = match &command {
-                Command::Tree { fetch } | Command::Fetch { fetch } | Command::Vendor { fetch } => {
-                    (Fetching::from(*fetch), false)
-                }
+                Command::Tree { fetch }
+                | Command::Metadata { fetch, .. }
+                | Command::Fetch { fetch }
+                | Command::Vendor { fetch } => (Fetching::from(*fetch), false),
                 Command::Update { name } => (Fetching::default(), name.is_none()),
                 // Written as the command writes Cuno.lock, after Cuno.toml.
                 Command::Add { offline, .. } | Command::Remove { offline, .. } => (
@@ -1374,6 +1385,17 @@ fn dispatch(
                     &cwd,
                     stdout.as_mut(),
                     given.stdout_is_terminal,
+                    shell,
+                ),
+                Command::Metadata { package, fetch } => metadata::metadata(
+                    fetch.into(),
+                    &package,
+                    resolved,
+                    env,
+                    host,
+                    build_target,
+                    &cwd,
+                    stdout.as_mut(),
                     shell,
                 ),
                 Command::Fetch { fetch } => {
