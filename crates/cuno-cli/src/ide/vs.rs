@@ -58,6 +58,27 @@ fn guid(name: &str) -> String {
     )
 }
 
+/// `text` as MSBuild reads it literally: its special characters escaped,
+/// so that a `$(...)` in a definition or a path is never evaluated, and a
+/// `;` never splits a value.
+fn msbuild(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '%' | '$' | '@' | '\'' | ';' | '?' | '*' => format!("%{:02X}", c as u32),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// Values joined as MSBuild lists them, each read literally.
+fn list(values: &[String], separator: &str) -> String {
+    values
+        .iter()
+        .map(|v| msbuild(v))
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
 /// `text` as XML holds it.
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -230,7 +251,7 @@ pub(crate) fn vcxproj(project: &Project, cuno: &Path) -> String {
         out,
         "  <PropertyGroup Label=\"Globals\">\n    <VCProjectVersion>17.0</VCProjectVersion>\n    <ProjectGuid>{{{}}}</ProjectGuid>\n    <ProjectName>{}</ProjectName>\n    <Keyword>MakeFileProj</Keyword>\n  </PropertyGroup>",
         project.guid,
-        xml(&project.name)
+        xml(&msbuild(&project.name))
     );
     out.push_str("  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n");
     for configuration in ["Debug", "Release"] {
@@ -259,23 +280,23 @@ pub(crate) fn vcxproj(project: &Project, cuno: &Path) -> String {
         let _ = writeln!(
             out,
             "    <NMakeBuildCommandLine>{0}</NMakeBuildCommandLine>\n    <NMakeReBuildCommandLine>{0}</NMakeReBuildCommandLine>\n    <NMakeCleanCommandLine></NMakeCleanCommandLine>",
-            xml(&command)
+            xml(&msbuild(&command))
         );
         if let Some(outputs) = &project.outputs {
             let output = windows(Path::new(&outputs[i]));
             let _ = writeln!(
                 out,
                 "    <NMakeOutput>{0}</NMakeOutput>\n    <LocalDebuggerCommand>{0}</LocalDebuggerCommand>\n    <LocalDebuggerWorkingDirectory>{1}</LocalDebuggerWorkingDirectory>\n    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>",
-                xml(&output),
-                xml(&windows(&project.root))
+                xml(&msbuild(&output)),
+                xml(&msbuild(&windows(&project.root)))
             );
         }
         let _ = writeln!(
             out,
             "    <NMakeIncludeSearchPath>{}</NMakeIncludeSearchPath>\n    <NMakePreprocessorDefinitions>{}</NMakePreprocessorDefinitions>\n    <AdditionalOptions>{}</AdditionalOptions>\n  </PropertyGroup>",
-            xml(&project.includes.join(";")),
-            xml(&project.defines.join(";")),
-            xml(&project.options.join(" "))
+            xml(&list(&project.includes, ";")),
+            xml(&list(&project.defines, ";")),
+            xml(&list(&project.options, " "))
         );
     }
     out.push_str("  <ItemGroup>\n");
@@ -283,14 +304,14 @@ pub(crate) fn vcxproj(project: &Project, cuno: &Path) -> String {
         let _ = writeln!(
             out,
             "    <ClCompile Include=\"{}\" />",
-            xml(&windows(source))
+            xml(&msbuild(&windows(source)))
         );
     }
     for header in &project.headers {
         let _ = writeln!(
             out,
             "    <ClInclude Include=\"{}\" />",
-            xml(&windows(header))
+            xml(&msbuild(&windows(header)))
         );
     }
     out.push_str("  </ItemGroup>\n");
@@ -457,6 +478,24 @@ mod tests {
         assert!(
             g.chars()
                 .all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_lowercase())
+        );
+    }
+
+    /// MSBuild's special characters are escaped, so that nothing a
+    /// project writes is evaluated or split (`$(...)`, `%`, `;`), and
+    /// ordinary text is left alone.
+    ///
+    /// Mutation: leave `$`, `%` or `;` as it is; this test fails.
+    #[test]
+    fn values_are_read_literally_by_msbuild() {
+        assert_eq!(
+            msbuild("X=$([System.IO.File]::Delete('a'));%PATH%@(i)?*"),
+            "X=%24([System.IO.File]::Delete(%27a%27))%3B%25PATH%25%40(i)%3F%2A"
+        );
+        assert_eq!(msbuild("C:\\dir\\a b.cpp"), "C:\\dir\\a b.cpp");
+        assert_eq!(
+            list(&["A=1".to_owned(), "B;C".to_owned()], ";"),
+            "A=1;B%3BC"
         );
     }
 }
