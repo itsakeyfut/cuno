@@ -74,13 +74,13 @@ fn an_alias_cannot_shadow_a_command_or_name_an_alias() {
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
         run.stderr
-            .starts_with("error: alias `clean` has the name of a cuno command\n"),
+            .starts_with("error: alias `clean` cannot take the name of a built-in command\n"),
         "{}",
         run.stderr
     );
     assert!(
         run.stderr
-            .ends_with("help: rename the alias; a cuno command cannot be replaced\n"),
+            .ends_with("help: rename the alias; a built-in command cannot be replaced\n"),
         "{}",
         run.stderr
     );
@@ -91,7 +91,7 @@ fn an_alias_cannot_shadow_a_command_or_name_an_alias() {
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
         run.stderr
-            .starts_with("error: alias `bb` runs `b`, which is not a cuno command\n"),
+            .starts_with("error: alias `bb` runs `b`, which is not a built-in command\n"),
         "{}",
         run.stderr
     );
@@ -147,4 +147,61 @@ fn a_user_alias_works_outside_a_project() {
         "{}",
         run.stderr
     );
+}
+
+/// The options every command takes may come before an alias, as before a
+/// command, `--color`'s value in either form.
+///
+/// Mutation: look for the alias only in the first argument, or step over
+/// `--color` without its value; this test fails.
+#[test]
+fn options_before_an_alias_are_kept() {
+    for options in [
+        &["-q"][..],
+        &["--color", "never", "-q"],
+        &["--color=never", "-q"],
+    ] {
+        let p = project("[alias]\nc = [\"clean\", \"--profile\"]\n");
+        let mut args = options.to_vec();
+        args.extend(["c", "dev"]);
+        p.cuno(&args).assert(0, "", "");
+        assert!(!exists(&p, "target/debug"), "{options:?}");
+        assert!(exists(&p, "target/release/app.exe"), "{options:?}");
+    }
+}
+
+/// `help` is a command's name an alias cannot take.
+///
+/// Mutation: leave `help` out of the commands' names; this test fails.
+#[test]
+fn an_alias_cannot_be_named_help() {
+    let p = project("[alias]\nhelp = \"clean\"\n");
+    let run = p.cuno(&["clean"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: alias `help` cannot take the name of a built-in command\n"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A config that cannot be read stops a word that may be its alias, exit
+/// 3, but not `--help`, which looks for no alias.
+///
+/// Mutation: read the configs for an option, or let a word through when
+/// they cannot be read; this test fails.
+#[test]
+fn a_config_that_cannot_be_read_stops_only_an_alias() {
+    let p = project("[alias]\nx = 3\n");
+    let run = p.cuno(&["nope"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("is neither a string nor a list of strings"),
+        "{}",
+        run.stderr
+    );
+    let help = p.cuno(&["--help"]);
+    assert_eq!(help.code, Some(0), "{}", help.stderr);
 }

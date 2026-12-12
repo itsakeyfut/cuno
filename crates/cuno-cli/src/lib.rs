@@ -536,11 +536,6 @@ pub fn run(process: Process) -> i32 {
     let no_color = env.get("NO_COLOR").is_some();
     let stdout_color = parser_color(given, no_color, stdout_is_terminal);
     let stderr_color = parser_color(given, no_color, stderr_is_terminal);
-    // On `--version`, `--help` and usage errors, what clap made is printed
-    // and its code returned: 0 for the first two and 2 for a usage error, as
-    // the spec's exit codes require. What clap makes carries its styles
-    // whatever color the command is given; whether they are written is
-    // decided per stream, in `print_clap`.
     // An alias is replaced by what it stands for before anything is parsed
     // (`docs/en/specs/manifest.md`, "`[alias]`").
     // Without a current directory no project is found, and its error is
@@ -557,6 +552,11 @@ pub fn run(process: Process) -> i32 {
             return report(&mut shell, &error);
         }
     };
+    // On `--version`, `--help` and usage errors, what clap made is printed
+    // and its code returned: 0 for the first two and 2 for a usage error, as
+    // the spec's exit codes require. What clap makes carries its styles
+    // whatever color the command is given; whether they are written is
+    // decided per stream, in `print_clap`.
     let cli = match Cli::command().try_get_matches_from(&args) {
         // Formatted against the command, as `Cli::parse` does, so such an
         // error would carry the usage line too.
@@ -614,42 +614,56 @@ fn command_names() -> Vec<String> {
     names
 }
 
-/// The error for the first of `aliases` that takes a command's name, or
-/// whose expansion starts with something that is not a command: an alias
-/// cannot change what a command does, nor run another alias
-/// (`docs/en/specs/manifest.md`, "`[alias]`").
-fn alias_refused(
+/// That none of `aliases` takes a built-in command's name, and each
+/// expands to one: an alias cannot change what a command does, nor run
+/// another alias (`docs/en/specs/manifest.md`, "`[alias]`"). Checked here,
+/// not where the configs are read, as only the CLI knows its commands.
+fn check_aliases(
     aliases: &std::collections::BTreeMap<String, cuno_manifest::Alias>,
-) -> Option<ConfigError> {
+) -> Result<(), ConfigError> {
     let commands = command_names();
-    aliases.iter().find_map(|(name, alias)| {
+    let refused = aliases.iter().find_map(|(name, alias)| {
         let refused = |message: String, help: &str| ConfigError {
             message,
             location: Some(alias.location.clone()),
             help: Some(help.to_owned()),
             quoted: Vec::new(),
         };
+        // Never empty: reading the config refuses an empty expansion.
         let first = &alias.args[0];
         if commands.contains(name) {
             Some(refused(
-                format!("alias `{name}` has the name of a cuno command"),
-                "rename the alias; a cuno command cannot be replaced",
+                format!("alias `{name}` cannot take the name of a built-in command"),
+                "rename the alias; a built-in command cannot be replaced",
             ))
         } else if !commands.contains(first) {
             Some(refused(
-                format!("alias `{name}` runs `{first}`, which is not a cuno command"),
+                format!("alias `{name}` runs `{first}`, which is not a built-in command"),
                 "an alias expands to a built-in command, not to another alias",
             ))
         } else {
             None
         }
-    })
+    });
+    refused.map_or(Ok(()), Err)
 }
 
-/// `args` with an alias the configs define, as their first argument, in
-/// place of what it stands for; as they are when that argument is an
-/// option, a command, or no alias, which clap then reports. The configs
-/// are read only when the first argument is not a command.
+/// The options every command takes, which may come before an alias as
+/// before a command (`docs/en/specs/manifest.md`, "`[alias]`"), each with
+/// whether it takes a value as the next argument.
+const GLOBAL_OPTIONS: [(&str, bool); 5] = [
+    ("--color", true),
+    ("-v", false),
+    ("--verbose", false),
+    ("-q", false),
+    ("--quiet", false),
+];
+
+/// `args` with an alias the configs define in place of the word that
+/// names it: the first argument after the options every command takes.
+/// They are returned as they are when that word is a command or no alias,
+/// or an option comes that is not one of those, all of which clap then
+/// reports. The configs are read only when the word is not a command.
 fn expand_alias(
     args: Vec<OsString>,
     env: &Env,
@@ -657,12 +671,25 @@ fn expand_alias(
     host: HostOs,
     cores: NonZeroU32,
 ) -> Result<Vec<OsString>, ConfigError> {
-    let Some(first) = args.get(1).and_then(|a| a.to_str()) else {
-        return Ok(args);
+    let mut at = 1;
+    let first = loop {
+        let Some(word) = args.get(at).and_then(|a| a.to_str()) else {
+            return Ok(args);
+        };
+        if !word.starts_with('-') {
+            break word;
+        }
+        let option = word.split_once('=').map_or(word, |(name, _)| name);
+        match GLOBAL_OPTIONS.iter().find(|(name, _)| *name == option) {
+            Some((_, true)) if !word.contains('=') => at += 2,
+            Some(_) => at += 1,
+            None => return Ok(args),
+        }
     };
-    if first.starts_with('-') || command_names().iter().any(|c| c == first) {
+    if command_names().iter().any(|c| c == first) {
         return Ok(args);
     }
+    // Without a cuno home no config is read, and the command reports it.
     let Ok(home) = cuno_core::cuno_home(env, host) else {
         return Ok(args);
     };
@@ -679,15 +706,13 @@ fn expand_alias(
         bases: &bases,
     })?
     .value;
-    if let Some(refused) = alias_refused(&settings.aliases) {
-        return Err(refused);
-    }
+    check_aliases(&settings.aliases)?;
     let Some(alias) = settings.aliases.get(first) else {
         return Ok(args);
     };
-    let mut expanded = vec![args[0].clone()];
+    let mut expanded = args[..at].to_vec();
     expanded.extend(alias.args.iter().map(OsString::from));
-    expanded.extend(args[2..].iter().cloned());
+    expanded.extend(args[at + 1..].iter().cloned());
     Ok(expanded)
 }
 
@@ -920,9 +945,7 @@ fn resolve_settings(
     drop(bases);
     shell.raw(&printed.0.borrow());
     let loaded = loaded?;
-    if let Some(refused) = alias_refused(&loaded.value.aliases) {
-        return Err(refused);
-    }
+    check_aliases(&loaded.value.aliases)?;
     // A base the lock records that the Cuno.toml beside it names no more.
     let lock_dir = (loaded.value.workspace.as_ref().map(|w| w.root.clone()))
         .or_else(|| loaded.value.project.as_ref().map(|p| p.root().to_owned()));
@@ -1794,6 +1817,33 @@ mod tests {
     use cuno_core::NameCase;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    /// Every option clap takes before a command is one the search for an
+    /// alias steps over, with or without a value as clap has it.
+    ///
+    /// Mutation: add a global option without listing it, or list one with
+    /// the wrong arity; this test fails.
+    #[test]
+    fn the_options_before_an_alias_are_clap_s_global_ones() {
+        let cli = Cli::command();
+        let mut found = Vec::new();
+        for arg in cli.get_arguments().filter(|a| a.is_global_set()) {
+            let takes_value = arg.get_action().takes_values();
+            if let Some(long) = arg.get_long() {
+                found.push((format!("--{long}"), takes_value));
+            }
+            if let Some(short) = arg.get_short() {
+                found.push((format!("-{short}"), takes_value));
+            }
+        }
+        found.sort();
+        let mut listed: Vec<(String, bool)> = GLOBAL_OPTIONS
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), *value))
+            .collect();
+        listed.sort();
+        assert_eq!(found, listed);
+    }
 
     /// `--profile`'s help, which clap takes from a doc comment and cannot
     /// ask `Profile` for, names every profile `Profile` has, for every

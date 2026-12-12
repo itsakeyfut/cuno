@@ -652,6 +652,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .unwrap_or(false),
         dependency_sources: BTreeMap::new(),
         index: user.index.clone(),
+        // Collected in order, a later entry over an earlier: the project's.
         aliases: (user.aliases.iter())
             .chain(local.iter().flat_map(|c| &c.aliases))
             .map(|(name, alias)| (name.clone(), alias.clone()))

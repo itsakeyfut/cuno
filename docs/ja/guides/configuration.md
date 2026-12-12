@@ -140,7 +140,6 @@ Windows では、ドライブを書かずに `/` や `\` で始まるパス（`/
 
 ## 予定
 
-- 独自のプロファイル（`[profile.<name>]` の `inherits`）と、コマンドの別名（`[alias]`）: 予定（M9、[roadmap.md](../roadmap.md#m9-ide-連携とビルドの効率化)）。いまは、独自のプロファイルはエラーに、`[alias]` は警告を出して無視されます（[manifest.md](../specs/manifest.md#mvp-で実装する範囲)）。
 - ビルドキャッシュ（`[build] cache`）、プリコンパイルヘッダ（`[build] precompiled-header`）、ユニティビルド（`[build] unity`）: 予定（M9、[roadmap.md](../roadmap.md#m9-ide-連携とビルドの効率化)）。いまは警告を出して無視されます。
 - 複数のリポジトリで共通の設定を土台として受け継ぐ仕組み: 予定（M9、#497）。
 - `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ビルド対象環境>]`: 予定（時期未定、#619）。`[platform.android.build]` と `[platform.wasm.build]` はいまも書けますが、その OS 向けにはまだビルドできないので、効く場面はありません。

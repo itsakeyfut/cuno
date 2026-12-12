@@ -863,13 +863,14 @@ rr = ["run", "--release", "--bin", "my app"]   # arguments containing spaces go 
 ```
 
 - `cuno <alias> <args>...` runs the expanded command with the following arguments appended (`cuno rr -- x` is `cuno run --release --bin "my app" -- x`).
-- An alias name is a string that does not start with `-`. The names of built-in commands (`build`, `help` and so on) cannot be aliases; writing one is a configuration error (exit code 3).
+  - The options every command takes (`-q`, `-v`, `--color <value>`) can come before the alias (`cuno -q rr`).
+- An alias name is a string that does not start with `-`. The names of built-in commands (`build`, `help` and so on) cannot be aliases; writing one is a configuration error (exit code 3). It is refused by the commands that read the config (the build commands, `cuno tree` and so on) and when looking for an alias.
   - Reason: so that the meaning of a built-in command does not change with the settings that happen to be present.
 - The first word of the expansion must be a built-in command. Pointing to an alias is an error (exit code 3).
   - Reason: no cycle can arise, and the expanded form is always known in one step. Chaining can be allowed later.
 
   ```text
-  error: alias `<alias>` runs `<first word>`, which is not a cuno command
+  error: alias `<alias>` runs `<first word>`, which is not a built-in command
   help: an alias expands to a built-in command, not to another alias
   ```
 
@@ -877,6 +878,8 @@ rr = ["run", "--release", "--bin", "my app"]   # arguments containing spaces go 
 - An alias in the user-level config takes effect anywhere; one in the project-level config, only inside that project. It is not shown in the `--help` list.
 - Running an alias does not run any program outside the project (it expands only to cuno commands).
 - Reading the config to look for an alias does not use the network, because it happens before options such as `--offline` are read. If a `[base]` from Git has not been fetched yet, the result is that fetch's error.
+- If the first word is neither a command nor an alias and the config cannot be read, the result is that config's error (exit code 3).
+  - Reason: the word might be an alias in the config that cannot be read.
 
 
 ## Open questions

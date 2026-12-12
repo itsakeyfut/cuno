@@ -54,11 +54,13 @@ pub struct Config {
 }
 
 /// One `[alias]` entry: the arguments it stands for, and where it is
-/// written, for the errors a command name in it gives
+/// written. The CLI, which alone knows its commands, refuses an alias that
+/// takes a command's name or runs no command, at this entry
 /// (`docs/en/specs/manifest.md`, "`[alias]`").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alias {
-    /// What it expands to, split on white space when written as a string.
+    /// What it expands to, split on white space when written as a string;
+    /// never empty, as reading refuses an empty expansion.
     pub args: Vec<String>,
     /// The entry in its file.
     pub location: Location,
@@ -288,7 +290,7 @@ pub fn parse_config(
             return Err(doc.error(
                 &at,
                 format!(
-                    "`{at}` in {shown} cannot be an alias: a command's name does not start with `-`"
+                    "`{at}` in {shown} cannot be an alias: a name starting with `-` would be read as an option"
                 ),
                 None,
             ));
@@ -594,8 +596,8 @@ mod tests {
     /// (`docs/en/specs/manifest.md`, "`[alias]`").
     ///
     /// Mutation: keep a string whole, split a list entry, or accept an
-    /// empty expansion, a name starting with `-`, or a number; this test
-    /// fails.
+    /// empty expansion, an empty name, a name starting with `-`, or a
+    /// number; this test fails.
     #[test]
     fn an_alias_is_read_as_its_arguments() {
         let loaded = read(
@@ -624,6 +626,7 @@ rr = [\"run\", \"--bin\", \"my app\"]
                 "[alias]\nx = 3\n",
                 "is neither a string nor a list of strings",
             ),
+            ("[alias]\n\"\" = \"build\"\n", "cannot be an alias"),
             (
                 "[alias]\nx = [\"run\", 3]\n",
                 "holds something other than strings",
@@ -635,12 +638,12 @@ rr = [\"run\", \"--bin\", \"my app\"]
         }
     }
 
-    /// Mutation: stop warning about a cache that would be ignored,
+    /// Mutation: stop warning about a cache that would be ignored, warn
+    /// about `[alias]`, which is read,
     /// warn about the default cache, or keep an unknown tool; this test
     /// fails.
     #[test]
     fn what_is_read_past_is_warned_about() {
-        // `[alias]` is read, not warned about (line 5).
         let loaded = read(concat!(
             "[build]\ncache = \"sccache\"\n",
             "[toolchain.paths]\nnvcc = \"n\"\n",
