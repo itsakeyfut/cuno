@@ -93,6 +93,9 @@ toml = "1.2.2"
 # Rewriting the user config.toml (cuno-manifest, `cuno toolchain default`)
 # while keeping its comments, order and other keys.
 toml_edit = "0.25.21"
+# Reading a hand-written .clang-format and .clang-tidy, which are YAML, when
+# cuno init takes them in (cuno-tools).
+yaml-rust2 = "0.13.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_ignored = "0.1.14"
 semver = "1.0.28"
