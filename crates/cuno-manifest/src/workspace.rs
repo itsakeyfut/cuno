@@ -9,7 +9,7 @@ use cuno_core::{NameCase, paths};
 use serde::Deserialize;
 
 use crate::manifest::{
-    Inherited, RawBuild, RawFmt, RawLint, RawToolchain, RawWorkspacePackage, parse_member,
+    Inherited, RawBase, RawBuild, RawFmt, RawLint, RawToolchain, RawWorkspacePackage, parse_member,
     read_inherited,
 };
 use crate::read::Doc;
@@ -65,6 +65,7 @@ fn shown(path: &Path, cwd: &Path) -> String {
 /// A `Cuno.toml` as far as a workspace is concerned.
 #[derive(Deserialize)]
 struct RawFile {
+    base: Option<RawBase>,
     package: Option<toml::Value>,
     workspace: Option<RawWorkspace>,
 }
@@ -371,6 +372,7 @@ fn listed(
         &doc,
         root,
         unknown,
+        raw.base,
         workspace.package,
         workspace.dependencies,
         workspace.build,
@@ -1298,5 +1300,325 @@ mod tests {
                 dir.path().join(crate::MANIFEST).display()
             ))
         );
+    }
+
+    /// A package's base is its lowest layer, a workspace's below the
+    /// workspace's own tables: each in the 8-layer order, values written
+    /// above winning, lists following the base's; its compiler a choice of
+    /// its own (`manifest.md`, "Shared base (`[base]`)", "Inherited
+    /// settings").
+    ///
+    /// Mutation: ignore the base, put it above the workspace's or the
+    /// package's tables, or read its compiler as the workspace's; this test
+    /// fails.
+    #[test]
+    fn a_base_is_the_lowest_layer() {
+        use crate::{CompilerName, Os, Profile};
+        let base = "[build]\ndefines = [\"B\"]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n\
+                    [build.clang]\nflags = [\"-fb\"]\n[toolchain]\ncompiler = \"clang\"\n\
+                    [fmt]\nindent-width = 2\ncolumn-limit = 90\n[lint]\ndeny = [\"bugprone-*\"]\n";
+        let dir = tree(&[
+            ("shared/cuno-base.toml", base),
+            (
+                "alone/Cuno.toml",
+                "[package]\nname = \"alone\"\nversion = \"0.1.0\"\n[base]\npath = \"../shared/cuno-base.toml\"\n\
+                 [build]\ndefines = [\"P\"]\nwarnings = \"default\"\n[build.clang]\nflags = [\"-fp\"]\n\
+                 [fmt]\nindent-width = 4\n[lint]\ndeny = [\"cert-*\"]\n",
+            ),
+            (
+                "ws/Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n[base]\npath = \"../shared/cuno-base.toml\"\n\
+                 [workspace.build]\ndefines = [\"W\"]\n[workspace.build.clang]\nflags = [\"-fw\"]\n",
+            ),
+            (
+                "ws/engine/Cuno.toml",
+                "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n[build]\ndefines = [\"M\"]\n",
+            ),
+        ]);
+        let root = dir.path();
+        let alone = load_package(
+            &Project {
+                root: root.join("alone"),
+            },
+            None,
+            NameCase::host(),
+            root,
+        )
+        .unwrap()
+        .value;
+        let built = alone.build_settings(Os::Windows, CompilerName::Clang, Profile::Dev);
+        assert_eq!(built.defines, ["B", "P"]);
+        assert_eq!(built.flags, ["-fb", "-fp"]);
+        assert_eq!(built.warnings, cuno_toolchain::flags::Warnings::Default);
+        assert!(built.warnings_as_errors);
+        assert_eq!(alone.compiler, None);
+        assert_eq!(alone.workspace_compiler, None);
+        assert_eq!(alone.base_compiler.as_deref(), Some("clang"));
+        assert_eq!(
+            (alone.fmt.indent_width, alone.fmt.column_limit),
+            (Some(4), Some(90))
+        );
+        assert_eq!(alone.lint.deny, ["bugprone-*", "cert-*"]);
+
+        let workspace = read_workspace(&root.join("ws"), root, NameCase::host())
+            .unwrap()
+            .unwrap()
+            .value;
+        let engine = load_package(
+            &Project {
+                root: root.join("ws/engine"),
+            },
+            Some(&workspace),
+            NameCase::host(),
+            root,
+        )
+        .unwrap()
+        .value;
+        let built = engine.build_settings(Os::Windows, CompilerName::Clang, Profile::Dev);
+        assert_eq!(built.defines, ["B", "W", "M"]);
+        assert_eq!(built.flags, ["-fb", "-fw"]);
+        assert_eq!(engine.base_compiler.as_deref(), Some("clang"));
+        assert_eq!(engine.workspace_compiler, None);
+    }
+
+    /// What a base and the `[base]` naming it refuse, each at its place:
+    /// another table, a key holding a path, a rule, `git` (not yet), `git`
+    /// with `path`, `tag` without `git`, no source, a member's own `[base]`
+    /// (`manifest.md`, "Shared base (`[base]`)").
+    ///
+    /// Mutation: accept any of these; this test fails.
+    #[test]
+    fn what_a_base_refuses() {
+        let with_base = |base: &str| {
+            let dir = tree(&[
+                ("b.toml", base),
+                (
+                    "app/Cuno.toml",
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\npath = \"../b.toml\"\n",
+                ),
+            ]);
+            let error = load_package(
+                &Project {
+                    root: dir.path().join("app"),
+                },
+                None,
+                NameCase::host(),
+                dir.path(),
+            )
+            .unwrap_err();
+            (dir, error)
+        };
+        for (base, at, line) in [
+            (
+                "[package]\nname = \"x\"\n",
+                "`package` cannot be written in a base",
+                1,
+            ),
+            (
+                "[build]\ninclude-dirs = [\"inc\"]\n",
+                "`build.include-dirs` cannot",
+                2,
+            ),
+            (
+                "[build]\nlib-dirs = [\"lib\"]\n",
+                "`build.lib-dirs` cannot",
+                2,
+            ),
+            (
+                "[build]\ntarget-dir = \"out\"\n",
+                "`build.target-dir` cannot",
+                2,
+            ),
+            (
+                "[[build.rule]]\ninputs = [\"*.txt\"]\ncommand = [\"x\"]\noutputs = [\"{stem}.h\"]\n",
+                "`build.rule` cannot",
+                1,
+            ),
+            ("[fmt]\nexclude = [\"x/**\"]\n", "`fmt.exclude` cannot", 2),
+            ("[lint]\nexclude = [\"x/**\"]\n", "`lint.exclude` cannot", 2),
+        ] {
+            let (_, error) = with_base(base);
+            assert!(error.message.starts_with(at), "{at}: {}", error.message);
+            assert!(error.message.contains("b.toml"), "{}", error.message);
+            assert_eq!(error.location.map(|l| l.line), Some(line), "{at}");
+        }
+        let named = |base: &str| {
+            let dir = tree(&[(
+                "app/Cuno.toml",
+                &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\n{base}"),
+            )]);
+            load_package(
+                &Project {
+                    root: dir.path().join("app"),
+                },
+                None,
+                NameCase::host(),
+                dir.path(),
+            )
+            .unwrap_err()
+        };
+        for (base, says) in [
+            (
+                "git = \"https://example.com/b.git\"\n",
+                "is not available yet",
+            ),
+            (
+                "git = \"g\"\npath = \"b.toml\"\n",
+                "names both `git` and `path`",
+            ),
+            ("path = \"b.toml\"\ntag = \"v1\"\n", "`base.tag` in"),
+            ("", "names no base"),
+        ] {
+            let error = named(base);
+            assert!(error.message.contains(says), "{says}: {}", error.message);
+        }
+        let dir = tree(&[
+            ("b.toml", ""),
+            ("Cuno.toml", "[workspace]\nmembers = [\"engine\"]\n"),
+            (
+                "engine/Cuno.toml",
+                "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n[base]\npath = \"../b.toml\"\n",
+            ),
+        ]);
+        let error = read_workspace(dir.path(), dir.path(), NameCase::host()).unwrap_err();
+        assert!(error.message.contains("is a member's"), "{}", error.message);
+        assert_eq!(error.location.map(|l| l.line), Some(4));
+    }
+
+    /// Under a workspace, every table of its base reaches a member beneath
+    /// the workspace's: single values, lists after the base's, the
+    /// compiler versions, fmt and lint (`manifest.md`, "Inherited
+    /// settings").
+    ///
+    /// Mutation: drop any of the base's values when the workspace's are
+    /// laid over it; this test fails.
+    #[test]
+    fn a_workspace_s_base_reaches_its_members() {
+        use crate::{CompilerName, Os, Profile, Runtime};
+        let dir = tree(&[
+            (
+                "b.toml",
+                "[build]\nruntime = \"static\"\nexceptions = false\nrtti = false\nlinks = [\"a\"]\nlink-flags = [\"/A\"]\n\
+                 warnings = \"pedantic\"\nwarnings-as-errors = true\n\
+                 [toolchain.version]\nclang = \">=17\"\n[fmt]\nindent-width = 3\n[lint]\nwarn = [\"bugprone-*\"]\n",
+            ),
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"engine\"]\n[base]\npath = \"b.toml\"\n\
+                 [workspace.build]\nlinks = [\"w\"]\n[workspace.lint]\nwarn = [\"cert-*\"]\n",
+            ),
+            ("engine/Cuno.toml", &package("engine")),
+        ]);
+        let root = dir.path();
+        let workspace = read_workspace(root, root, NameCase::host())
+            .unwrap()
+            .unwrap()
+            .value;
+        let m = load_package(
+            &Project {
+                root: root.join("engine"),
+            },
+            Some(&workspace),
+            NameCase::host(),
+            root,
+        )
+        .unwrap()
+        .value;
+        let built = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev);
+        assert_eq!(built.runtime, Runtime::Static);
+        assert!(!built.exceptions && !built.rtti);
+        assert_eq!(built.links, ["a", "w"]);
+        assert_eq!(built.link_flags, ["/A"]);
+        assert_eq!(built.warnings, cuno_toolchain::flags::Warnings::Pedantic);
+        assert!(built.warnings_as_errors);
+        assert!(m.constraints.clang.is_some());
+        assert_eq!(m.fmt.indent_width, Some(3));
+        assert_eq!(m.lint.warn, ["bugprone-*", "cert-*"]);
+    }
+
+    /// A base is shown from where cuno runs, a `..` leaving the package's
+    /// directory kept, and a warning about a key inside it names it; an
+    /// empty `path`, a directory, a file that is not there, and `rev`,
+    /// `branch` or `file` without `git` are each named
+    /// (`manifest.md`, "Shared base (`[base]`)").
+    ///
+    /// Mutation: drop a leading `..` from the shown path, drop the base's
+    /// warnings, or accept any of these; this test fails.
+    #[test]
+    fn a_base_is_named_where_it_is() {
+        let dir = tree(&[
+            ("b.toml", "[build]\nbogus = 1\n"),
+            (
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\npath = \"../b.toml\"\n",
+            ),
+        ]);
+        let app = dir.path().join("app");
+        let loaded =
+            load_package(&Project { root: app.clone() }, None, NameCase::host(), &app).unwrap();
+        let warning = loaded
+            .warnings
+            .iter()
+            .find(|w| w.message.contains("build.bogus"))
+            .expect("the base's unknown key is warned of");
+        let at = warning.location.as_ref().unwrap();
+        assert_eq!(
+            at.file,
+            Path::new("..").join("b.toml"),
+            "{}",
+            warning.message
+        );
+        assert_eq!(at.line, 2);
+
+        let named = |base: &str| {
+            let dir = tree(&[
+                ("sub/x.txt", ""),
+                (
+                    "app/Cuno.toml",
+                    &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\n{base}"),
+                ),
+            ]);
+            let error = load_package(
+                &Project {
+                    root: dir.path().join("app"),
+                },
+                None,
+                NameCase::host(),
+                dir.path(),
+            )
+            .unwrap_err();
+            (error.message, error.help)
+        };
+        for (base, says, help) in [
+            ("path = \"\"\n", "names no base", Some("write `path`")),
+            (
+                "path = \"../sub\"\n",
+                "a directory",
+                Some("name the base file itself"),
+            ),
+            ("path = \"../none.toml\"\n", "cannot read the base", None),
+            (
+                "path = \"b.toml\"\nrev = \"abc\"\n",
+                "`base.rev` in",
+                Some("remove `rev`"),
+            ),
+            (
+                "path = \"b.toml\"\nbranch = \"main\"\n",
+                "`base.branch` in",
+                Some("remove `branch`"),
+            ),
+            (
+                "path = \"b.toml\"\nfile = \"x.toml\"\n",
+                "`base.file` in",
+                Some("remove `file`"),
+            ),
+        ] {
+            let (message, given) = named(base);
+            assert!(message.contains(says), "{says}: {message}");
+            match help {
+                Some(help) => assert!(given.as_deref().unwrap().starts_with(help), "{given:?}"),
+                None => assert!(message.contains("none.toml"), "{message}"),
+            }
+        }
     }
 }

@@ -29,6 +29,8 @@ pub enum Source {
     Manifest,
     /// `[workspace.toolchain] compiler` in the workspace's `Cuno.toml`.
     Workspace,
+    /// `[toolchain] compiler` in the base.
+    Base,
     /// The user-level `config.toml`.
     UserConfig,
     /// Nothing asked: the platform's default.
@@ -43,6 +45,7 @@ impl fmt::Display for Source {
             Source::ProjectConfig => "compiler in .cuno/config.toml",
             Source::Manifest => "[toolchain] compiler in Cuno.toml",
             Source::Workspace => "[workspace.toolchain] compiler in the workspace's Cuno.toml",
+            Source::Base => "[toolchain] compiler in the base",
             Source::UserConfig => "compiler in the user-level config.toml",
             Source::Automatic => "automatic selection",
         })
@@ -74,6 +77,9 @@ pub struct ProjectChoices {
     /// a member or at its root (`docs/en/specs/manifest.md`, "Inherited
     /// settings").
     pub workspace: Option<String>,
+    /// `[toolchain] compiler` in the base the project or its workspace
+    /// names (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
+    pub base: Option<String>,
 }
 
 impl Choices {
@@ -118,6 +124,7 @@ impl Choices {
                 project.and_then(|p| p.workspace.as_deref()),
                 Source::Workspace,
             ),
+            (project.and_then(|p| p.base.as_deref()), Source::Base),
             (self.user.as_deref(), Source::UserConfig),
         ]
         .into_iter()
@@ -858,13 +865,16 @@ mod tests {
         ];
         // Each level names a different compiler than the level below it;
         // whichever wins tells which level won.
-        let levels = ["clang", "clang-cl", "msvc", "clang", "msvc", "clang-cl"];
+        let levels = [
+            "clang", "clang-cl", "msvc", "clang", "msvc", "clang", "clang-cl",
+        ];
         let sources = [
             Source::CommandLine,
             Source::Environment,
             Source::ProjectConfig,
             Source::Manifest,
             Source::Workspace,
+            Source::Base,
             Source::UserConfig,
         ];
         for top in 0..=levels.len() {
@@ -876,8 +886,9 @@ mod tests {
                     config: given(2),
                     manifest: given(3),
                     workspace: given(4),
+                    base: given(5),
                 }),
-                user: given(5),
+                user: given(6),
             };
             let selected =
                 pick(&choices, found(&installs, &llvm), &Constraints::default()).unwrap();
@@ -934,6 +945,7 @@ mod tests {
                 Source::Workspace,
                 "[workspace.toolchain] compiler in the workspace's Cuno.toml",
             ),
+            (Source::Base, "[toolchain] compiler in the base"),
             (Source::UserConfig, "compiler in the user-level config.toml"),
             (Source::Automatic, "automatic selection"),
         ];
@@ -955,6 +967,7 @@ mod tests {
                         config: None,
                         manifest: Some("nope".into()),
                         workspace: None,
+                        base: None,
                     }),
                     ..Default::default()
                 },
@@ -966,10 +979,23 @@ mod tests {
                         config: None,
                         manifest: None,
                         workspace: Some("nope".into()),
+                        base: None,
                     }),
                     ..Default::default()
                 },
                 "[workspace.toolchain] compiler in the workspace's Cuno.toml",
+            ),
+            (
+                Choices {
+                    project: Some(ProjectChoices {
+                        config: None,
+                        manifest: None,
+                        workspace: None,
+                        base: Some("nope".into()),
+                    }),
+                    ..Default::default()
+                },
+                "[toolchain] compiler in the base",
             ),
         ] {
             let err = pick(&choices, found(&installs, &[]), &Constraints::default()).unwrap_err();
@@ -978,9 +1004,11 @@ mod tests {
                 | ToolchainError::UnknownCompiler { source, .. } => assert_eq!(source, text),
                 _ => panic!("{err:?}"),
             }
+            // The names given here are `safec` for the levels above the
+            // project's files, `nope` in them.
             assert_eq!(
                 matches!(err, ToolchainError::UnknownCompiler { .. }),
-                text.contains("Cuno.toml")
+                text.contains("Cuno.toml") || text.ends_with("the base")
             );
         }
     }

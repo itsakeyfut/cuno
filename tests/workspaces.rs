@@ -986,3 +986,78 @@ fn the_finished_line_follows_the_members_built() {
         game.stderr
     );
 }
+
+/// The compiler a base names is the one selected, for a package and at a
+/// workspace's root, and is named as the base's (`docs/en/specs/manifest.md`,
+/// "Shared base (`[base]`)").
+///
+/// Mutation: leave the base's compiler out of a package's choices, or out
+/// of the root's; this test fails.
+#[test]
+fn the_base_s_compiler_is_selected() {
+    let Some(name) = compiler() else { return };
+    let base = format!("[toolchain]\ncompiler = \"{name}\"\n");
+    let p = Project::new()
+        .file("company/cuno-base.toml", &base)
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[base]\npath = \"../company/cuno-base.toml\"\n",
+        )
+        .file("app/src/main.cpp", "int main() {}\n")
+        .file(
+            "ws/Cuno.toml",
+            "[workspace]\nmembers = [\"m\"]\n[base]\npath = \"../company/cuno-base.toml\"\n",
+        )
+        .file(
+            "ws/m/Cuno.toml",
+            "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+        )
+        .file("ws/m/src/main.cpp", "int main() {}\n");
+    for dir in ["app", "ws"] {
+        let run = cuno_in(&p, dir, &["toolchain", "list"]);
+        assert_eq!(run.code, Some(0), "{dir}: {}", run.stderr);
+        assert!(
+            run.stdout.contains("[toolchain] compiler in the base"),
+            "{dir}: {}",
+            run.stdout
+        );
+    }
+}
+
+/// Two packages naming one base file build with its settings, and a
+/// package's own setting wins over it (`docs/en/specs/manifest.md`,
+/// "Shared base (`[base]`)").
+///
+/// Mutation: ignore the base, or put it above the package's own tables;
+/// this test fails.
+#[test]
+fn two_packages_build_with_one_base() {
+    let Some(name) = compiler() else { return };
+    let warned = "int f(int x) { if (x) return 1; }\nint main() { return f(0); }\n";
+    let package = |name: &str, own: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[base]\npath = \"../company/cuno-base.toml\"\n{own}"
+        )
+    };
+    let project = Project::new()
+        .file(
+            "company/cuno-base.toml",
+            "[build]\nwarnings-as-errors = true\n",
+        )
+        .file("a/Cuno.toml", &package("a", ""))
+        .file("a/src/main.cpp", warned)
+        .file("b/Cuno.toml", &package("b", ""))
+        .file("b/src/main.cpp", warned)
+        .file(
+            "c/Cuno.toml",
+            &package("c", "[build]\nwarnings-as-errors = false\n"),
+        )
+        .file("c/src/main.cpp", warned);
+    let build = |dir: &str| cuno_in(&project, dir, &["build", "--compiler", name]);
+    for dir in ["a", "b"] {
+        let run = build(dir);
+        assert_eq!(run.code, Some(1), "{dir}: {}", run.stderr);
+    }
+    let run = build("c");
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}

@@ -587,16 +587,18 @@ A workspace table, when written, is inherited by every member. The member's tabl
 | `[workspace.fmt]` | `[fmt]` ([dev-tools.md](dev-tools.md#fmt)) |
 | `[workspace.lint]` | `[lint]` ([dev-tools.md](dev-tools.md#lint)) |
 
-The build settings are layered in this order:
+The build settings are layered in this order (for the base, see [shared base](#shared-base-base)):
 
-1. `[workspace.build]`
-2. `[build]`
-3. `[platform.<OS>.build]`
-4. `[workspace.build.<compiler>]`
-5. `[build.<compiler>]`
-6. `[profile.<name>.build]`
+1. The base's `[build]`
+2. `[workspace.build]`
+3. `[build]`
+4. `[platform.<OS>.build]`
+5. The base's `[build.<compiler>]`
+6. `[workspace.build.<compiler>]`
+7. `[build.<compiler>]`
+8. `[profile.<name>.build]`
 
-- Base settings shared across several repositories, when added, are added as a layer below the workspace (first).
+- `[toolchain]`, `[fmt]` and `[lint]` are likewise layered in the order base, workspace, member.
 - A path written in a workspace table (`include-dirs`, `lib-dirs`) is read relative to the workspace root. The `exclude` patterns of `[workspace.fmt]` and `[workspace.lint]` are also matched against paths from the workspace root (for example `engine/src/gen/**`, or `*/src/third_party/**` for every member).
   - Reason: one rule, that a path written in a file is read from that file's place (as `path` in `[workspace.dependencies]` is).
 - A package depended on by `path` that is a member of another workspace is read with that workspace's tables, so it is built with the same settings wherever it is built from.
@@ -616,6 +618,60 @@ Declares, in the same form as `[dependencies]`, dependencies members can use by 
 
 - Reason (`allow-build`): a member that writes `false` never has the dependency's custom rules run.
 - An error resolving such a dependency points at its entry in the workspace's `Cuno.toml`, named `workspace.dependencies.<name>`. An error in `features` a member added points at the member's entry.
+
+## Shared base (`[base]`)
+
+To use the same settings (warnings, lint rules, the compiler and so on) across several repositories, they share one base file. `[base]` in `Cuno.toml` points at the base, whose settings are inherited as the lowest layer.
+
+```toml
+# Cuno.toml (a standalone package, or a workspace root)
+[base]
+git = "https://example.com/company/cuno-base.git"
+tag = "v3"                  # One of tag / rev / branch (with none, the default branch)
+file = "cuno-base.toml"     # The base file inside the repository (optional; cuno-base.toml by default)
+
+# Or a file on disk (relative to this Cuno.toml)
+# [base]
+# path = "../company/cuno-base.toml"
+```
+
+```toml
+# cuno-base.toml (the base)
+[build]
+warnings = "pedantic"
+warnings-as-errors = true
+
+[toolchain]
+compiler = "clang"
+
+[lint]
+deny = ["bugprone-*"]
+```
+
+### Where it can point
+
+- `[base]` can be written in the `Cuno.toml` of a standalone package and in the `Cuno.toml` at a workspace root. In a workspace, every member inherits it.
+- Writing `[base]` in a workspace member is an error (exit code 3).
+  - Reason: if members had different bases, the dependencies and compiler they share would no longer agree across members ([what is shared](#what-is-shared)).
+- Write exactly one of `git` and `path`. Both, or neither, is an error (exit code 3). How `tag`, `rev` and `branch` are written, and the limits on their values, are the same as for a dependency's `git` ([dependencies.md](dependencies.md#writing-dependencies)). `file` can be written only with `git`; it is a path relative to the repository, and pointing outside the repository is an error (exit code 3).
+
+### What a base can hold
+
+A base file can hold only `[build]`, `[build.<compiler>]`, `[toolchain]`, `[fmt]` and `[lint]`. Each is written as the same table in `Cuno.toml` is, and is layered below the workspace (first), in the order given in [inherited settings](#inherited-settings).
+
+- The following are an error (exit code 3) pointing at their place in the base file:
+  - Any other table (`[package]`, `[dependencies]` and so on).
+  - Keys holding paths (`include-dirs`, `lib-dirs`, `target-dir`, and `exclude` in `[fmt]` / `[lint]`).
+  - Custom rules (`[[build.rule]]`).
+  - Reason: a base holds only policies that fit any repository. Paths and commands from where it was fetched are not carried into the builds of the repositories that inherit it.
+- An unknown key is warned about and ignored, as in `Cuno.toml`.
+
+### Fetching and recording
+
+- A `git` base is fetched and kept in the cache as a Git dependency is ([dependencies.md](dependencies.md#when-sources-are-fetched-and-what-is-used)), and the commit used is recorded in `Cuno.lock`. When there is a record, that commit is used; `cuno update` chooses again.
+- The base is part of the settings, so every command that reads `Cuno.toml` (`cuno fmt`, `cuno lint` and `cuno doctor` included) fetches it if it is not in the cache. With `--offline` it is not fetched, and if it is not in the cache it is an error (exit code 3).
+  - Reason: every command runs with the same settings.
+- A fetched base is trusted as chosen by the project, as dependencies are ([a project's settings and trust](#a-projects-settings-and-trust)). Only the project's `Cuno.toml` points at a base; it cannot be written in `.cuno/config.toml` or the user-level settings.
 
 ## .cuno/config.toml
 

@@ -587,16 +587,18 @@ sdl3 = { workspace = true }
 | `[workspace.fmt]` | `[fmt]`（[dev-tools.md](dev-tools.md#fmt)） |
 | `[workspace.lint]` | `[lint]`（[dev-tools.md](dev-tools.md#lint)） |
 
-ビルドの設定の層は、次の順になる。
+ビルドの設定の層は、次の順になる（土台は[共有する土台](#共有する土台base)）。
 
-1. `[workspace.build]`
-2. `[build]`
-3. `[platform.<OS>.build]`
-4. `[workspace.build.<compiler>]`
-5. `[build.<compiler>]`
-6. `[profile.<name>.build]`
+1. 土台の `[build]`
+2. `[workspace.build]`
+3. `[build]`
+4. `[platform.<OS>.build]`
+5. 土台の `[build.<compiler>]`
+6. `[workspace.build.<compiler>]`
+7. `[build.<compiler>]`
+8. `[profile.<name>.build]`
 
-- 複数のリポジトリで共有する土台の設定を足すときは、ワークスペースより下（最初）の層として足す。
+- `[toolchain]`・`[fmt]`・`[lint]` も同じく、土台、ワークスペース、メンバーの順に重なる。
 - ワークスペースの表に書いたパス（`include-dirs`・`lib-dirs`）は、ワークスペースのルートからの相対で読む。`[workspace.fmt]`・`[workspace.lint]` の `exclude` のパターンも、ワークスペースのルートからのパスに当てる（例: `engine/src/gen/**`、全メンバーなら `*/src/third_party/**`）。
   - 理由: ファイルに書いたパスはそのファイルの場所から読む、という 1 つの規則にそろえる（`[workspace.dependencies]` の `path` も同じ）。
 - `path` で依存したパッケージが別のワークスペースのメンバーなら、そのワークスペースの表を受け継いで読む。どこからビルドしても同じ設定になる。
@@ -616,6 +618,60 @@ sdl3 = { workspace = true }
 
 - 理由（`allow-build`）: メンバーが `false` と書いたのにカスタムルールが実行されることがないようにする。
 - 依存を解決するときのエラーは、ワークスペースの `Cuno.toml` のその依存の行を `workspace.dependencies.<名前>` として示す。メンバーが足した `features` の誤りは、メンバーの行を示す。
+
+## 共有する土台（`[base]`）
+
+複数のリポジトリで同じ設定（警告、lint の規則、コンパイラなど）を使うために、1 つの土台のファイルを共有する。`Cuno.toml` の `[base]` で土台を指し、その設定を一番下の層として受け継ぐ。
+
+```toml
+# Cuno.toml（単独のパッケージ、またはワークスペースのルート）
+[base]
+git = "https://example.com/company/cuno-base.git"
+tag = "v3"                  # tag / rev / branch のどれか 1 つ（なければ既定のブランチ）
+file = "cuno-base.toml"     # リポジトリの中の土台のファイル（任意。既定は cuno-base.toml）
+
+# または、ディスク上のファイル（この Cuno.toml からの相対パス）
+# [base]
+# path = "../company/cuno-base.toml"
+```
+
+```toml
+# cuno-base.toml（土台）
+[build]
+warnings = "pedantic"
+warnings-as-errors = true
+
+[toolchain]
+compiler = "clang"
+
+[lint]
+deny = ["bugprone-*"]
+```
+
+### 指せる場所
+
+- `[base]` は、単独のパッケージの `Cuno.toml` と、ワークスペースのルートの `Cuno.toml` に書ける。ワークスペースでは全メンバーが受け継ぐ。
+- ワークスペースのメンバーに `[base]` を書くとエラー（終了コード 3）。
+  - 理由: メンバーごとに土台が違うと、共有する依存やコンパイラがメンバーでそろわなくなる（[共有するもの](#共有するもの)）。
+- `git` と `path` のどちらか 1 つを書く。両方、またはどちらもなければエラー（終了コード 3）。`tag`・`rev`・`branch` の書き方と値の制限は、依存の `git` と同じ（[dependencies.md](dependencies.md#dependencies-の書き方)）。`file` は `git` のときだけ書け、リポジトリの中の相対パスで、リポジトリの外を指せばエラー（終了コード 3）。
+
+### 土台に書けるもの
+
+土台のファイルに書けるのは、`[build]`・`[build.<compiler>]`・`[toolchain]`・`[fmt]`・`[lint]` だけ。それぞれ `Cuno.toml` の同じ表と同じ書き方で、[受け継ぐ設定](#受け継ぐ設定)の順に、ワークスペースより下（最初）の層として重なる。
+
+- 次のものはエラー（終了コード 3）で、土台のファイルのその位置を示す。
+  - それ以外の表（`[package]`・`[dependencies]` など）。
+  - パスを持つキー（`include-dirs`・`lib-dirs`・`target-dir`、`[fmt]`・`[lint]` の `exclude`）。
+  - カスタムルール（`[[build.rule]]`）。
+  - 理由: 土台はどのリポジトリにも当てはまる方針だけを書くもの。取得した場所のパスやコマンドを、それを受け継ぐリポジトリのビルドに持ち込まない。
+- 知らないキーは、`Cuno.toml` と同じく警告して無視する。
+
+### 取得と記録
+
+- `git` の土台は、依存の Git と同じく取得してキャッシュに置き（[dependencies.md](dependencies.md#いつ取得し何を使うか)）、使ったコミットを `Cuno.lock` に記録する。記録があればそのコミットを使い、`cuno update` で選び直す。
+- 土台は設定の一部なので、`Cuno.toml` を読むコマンドはどれも（`cuno fmt`・`cuno lint`・`cuno doctor` も）、キャッシュになければ取得する。`--offline` では取得せず、キャッシュになければエラー（終了コード 3）。
+  - 理由: どのコマンドも同じ設定で動く。
+- 取得した土台は、依存と同じくプロジェクトが選んだものとして信用する（[プロジェクトの設定と信用](#プロジェクトの設定と信用)）。土台を指すのはプロジェクトの `Cuno.toml` だけで、`.cuno/config.toml` とユーザー単位の設定には書けない。
 
 ## .cuno/config.toml
 
