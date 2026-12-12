@@ -566,6 +566,8 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                 manifest: None,
                 workspace: (workspace.as_ref())
                     .and_then(|w| w.inherited.compiler().map(str::to_owned)),
+                base: (workspace.as_ref())
+                    .and_then(|w| w.inherited.base_compiler().map(str::to_owned)),
             },
         }),
         user: user.compiler.clone(),
@@ -703,6 +705,7 @@ impl Manifest {
             config,
             manifest: self.compiler.clone(),
             workspace: self.workspace_compiler.clone(),
+            base: self.base_compiler.clone(),
         }
     }
 
@@ -732,6 +735,7 @@ impl Manifest {
             // directory, which a dependency's build does not use.
             compiler: _,
             workspace_compiler: _,
+            base_compiler: _,
             constraints: _,
             target_dir: _,
             // Its own flags (`dependencies.md`, "Building together with

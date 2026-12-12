@@ -47,6 +47,9 @@ pub struct Manifest {
     /// A member's workspace's `[workspace.toolchain] compiler`, below its
     /// own (`docs/en/specs/manifest.md`, "Inherited settings").
     pub workspace_compiler: Option<String>,
+    /// Its base's `[toolchain] compiler`, below the workspace's
+    /// (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
+    pub base_compiler: Option<String>,
     /// `[toolchain.version]` for the compilers cuno builds with, over the
     /// workspace's for a member.
     pub constraints: Constraints,
@@ -395,12 +398,42 @@ pub struct Inherited {
     build: BuildTable,
     compiler_flags: BTreeMap<CompilerName, Vec<String>>,
     compiler: Option<String>,
+    /// The base's `[toolchain] compiler`, below the workspace's own.
+    base_compiler: Option<String>,
     constraints: Constraints,
     fmt: FmtLayer,
     lint: LintLayer,
 }
 
 impl Inherited {
+    /// `workspace`'s tables laid over `base`'s, which are the layers just
+    /// below them (`docs/en/specs/manifest.md`, "Inherited settings"): a
+    /// value written wins, lists follow the base's.
+    fn over(base: Inherited, workspace: Inherited) -> Inherited {
+        let constraints = constraints_over(Some(&base), workspace.constraints);
+        let build = table_over(&base.build, workspace.build);
+        let fmt = workspace.fmt.over(&base.fmt);
+        let lint = workspace.lint.over(&base.lint);
+        let mut compiler_flags = base.compiler_flags;
+        for (name, flags) in workspace.compiler_flags {
+            compiler_flags.entry(name).or_default().extend(flags);
+        }
+        Inherited {
+            build,
+            compiler_flags,
+            base_compiler: base.base_compiler,
+            constraints,
+            fmt,
+            lint,
+            ..workspace
+        }
+    }
+
+    /// The base's `[toolchain] compiler`.
+    pub fn base_compiler(&self) -> Option<&str> {
+        self.base_compiler.as_deref()
+    }
+
     /// `[workspace.toolchain] compiler`.
     pub fn compiler(&self) -> Option<&str> {
         self.compiler.as_deref()
@@ -409,6 +442,96 @@ impl Inherited {
     /// `[workspace.toolchain.version]`.
     pub fn constraints(&self) -> &Constraints {
         &self.constraints
+    }
+}
+
+impl FmtLayer {
+    /// This layer over `base`: a value written wins, `[fmt.clang-format]`
+    /// key by key; `exclude` is this one's.
+    fn over(self, base: &FmtLayer) -> FmtLayer {
+        let mut clang_format = base.clang_format.clone();
+        clang_format.extend(self.clang_format);
+        FmtLayer {
+            style: self.style.or(base.style),
+            indent_width: self.indent_width.or(base.indent_width),
+            column_limit: self.column_limit.or(base.column_limit),
+            use_tabs: self.use_tabs.or(base.use_tabs),
+            exclude: self.exclude,
+            clang_format,
+        }
+    }
+}
+
+impl LintLayer {
+    /// This layer over `base`: `preset` written wins, the lists follow the
+    /// base's, `check-options` option by option; `exclude` is this one's.
+    fn over(self, base: &LintLayer) -> LintLayer {
+        let after = |base: &[String], own: Vec<String>| -> Vec<String> {
+            base.iter().cloned().chain(own).collect()
+        };
+        let mut check_options = base.check_options.clone();
+        for (check, options) in self.check_options {
+            check_options.entry(check).or_default().extend(options);
+        }
+        LintLayer {
+            preset: self.preset.or(base.preset),
+            allow: after(&base.allow, self.allow),
+            warn: after(&base.warn, self.warn),
+            deny: after(&base.deny, self.deny),
+            exclude: self.exclude,
+            check_options,
+        }
+    }
+}
+
+/// `own`, a build table, laid over `base`, the layer below it, as
+/// `build_settings` layers them: single values overridden, lists appended.
+fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
+    // Every field named, so a key added to `[build]` does not compile
+    // until it is layered here too.
+    let BuildTable {
+        warnings,
+        warnings_as_errors,
+        defines,
+        include_dirs,
+        links,
+        lib_dirs,
+        link_flags,
+        runtime,
+        exceptions,
+        rtti,
+        rules,
+    } = own;
+    let list = |base: &Option<Vec<String>>, own: Option<Vec<String>>| match (base, own) {
+        (None, own) => own,
+        (Some(base), own) => Some(
+            base.iter()
+                .cloned()
+                .chain(own.into_iter().flatten())
+                .collect(),
+        ),
+    };
+    let paths = |base: &Option<Vec<PathBuf>>, own: Option<Vec<PathBuf>>| match (base, own) {
+        (None, own) => own,
+        (Some(base), own) => Some(
+            base.iter()
+                .cloned()
+                .chain(own.into_iter().flatten())
+                .collect(),
+        ),
+    };
+    BuildTable {
+        warnings: warnings.or(base.warnings),
+        warnings_as_errors: warnings_as_errors.or(base.warnings_as_errors),
+        defines: list(&base.defines, defines),
+        include_dirs: paths(&base.include_dirs, include_dirs),
+        links: list(&base.links, links),
+        lib_dirs: paths(&base.lib_dirs, lib_dirs),
+        link_flags: list(&base.link_flags, link_flags),
+        runtime: runtime.or(base.runtime),
+        exceptions: exceptions.or(base.exceptions),
+        rtti: rtti.or(base.rtti),
+        rules: base.rules.iter().cloned().chain(rules).collect(),
     }
 }
 
@@ -632,6 +755,7 @@ impl Default for Test {
 #[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
 struct RawManifest {
+    base: Option<RawBase>,
     package: Option<RawPackage>,
     toolchain: Option<RawToolchain>,
     build: Option<RawBuild>,
@@ -723,6 +847,29 @@ impl<'de> Deserialize<'de> for Inheritable {
         }
         de.deserialize_any(Visit)
     }
+}
+
+/// `[base]`, the base settings file a package or a workspace's root names
+/// (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
+#[derive(Deserialize, Default)]
+#[serde(expecting = "a table")]
+pub(crate) struct RawBase {
+    git: Option<String>,
+    tag: Option<String>,
+    rev: Option<String>,
+    branch: Option<String>,
+    file: Option<String>,
+    path: Option<PathBuf>,
+}
+
+/// A base settings file: only the tables a base may hold.
+#[derive(Deserialize, Default)]
+#[serde(expecting = "a table")]
+struct RawBaseFile {
+    build: Option<RawBuild>,
+    toolchain: Option<RawToolchain>,
+    fmt: Option<RawFmt>,
+    lint: Option<RawLint>,
 }
 
 /// `[workspace.package]`, the values a member may take key by key.
@@ -891,6 +1038,7 @@ pub(crate) fn read_inherited(
     doc: &Doc<'_>,
     root: &Path,
     unknown: Vec<String>,
+    base: Option<RawBase>,
     package: Option<RawWorkspacePackage>,
     dependencies: Option<BTreeMap<String, toml::Value>>,
     build: Option<RawBuild>,
@@ -933,17 +1081,97 @@ pub(crate) fn read_inherited(
     let constraints = check.constraints("workspace.toolchain", toolchain.version)?;
     let fmt = check.fmt_layer("workspace.fmt", fmt.unwrap_or_default())?;
     let lint = check.lint_layer("workspace.lint", lint.unwrap_or_default())?;
+    let base = base.map(|named| check.base("base", named)).transpose()?;
+    let mut warnings = check.warnings;
+    warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
+    warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
+    let own = Inherited {
+        root: root.to_owned(),
+        package,
+        dependencies: checked,
+        build,
+        compiler_flags,
+        compiler: toolchain.compiler,
+        base_compiler: None,
+        constraints,
+        fmt,
+        lint,
+    };
+    // Its base's tables are the layers just below its own.
+    let inherited = match base {
+        Some(base) => Inherited::over(base, own),
+        None => own,
+    };
+    Ok((inherited, warnings))
+}
+
+/// `text`, a base settings file that messages call `file`, in `dir`: its
+/// `[build]`, `[build.<compiler>]`, `[toolchain]`, `[fmt]` and `[lint]`,
+/// checked as a package's are; any other table, a key holding a path, and
+/// a custom rule are refused at their places (`docs/en/specs/manifest.md`,
+/// "What a base can hold").
+pub(crate) fn read_base(
+    text: &str,
+    file: &Path,
+    dir: &Path,
+) -> Result<(Inherited, Vec<ConfigWarning>), ConfigError> {
+    let doc = Doc::parse(text, file)?;
+    let (raw, unknown): (RawBaseFile, Vec<String>) = doc.deserialize()?;
+    let refused = |path: &str| {
+        doc.error(
+            path,
+            format!("`{path}` cannot be written in a base ({})", file.display()),
+            Some(
+                "a base holds [build], [build.<compiler>], [toolchain], [fmt] and [lint], with no path and no rule; write it in the project's Cuno.toml"
+                    .to_owned(),
+            ),
+        )
+    };
+    const TABLES: [&str; 4] = ["build", "toolchain", "fmt", "lint"];
+    if let Some(top) = (unknown.iter())
+        .map(|path| path.split('.').next().unwrap_or_default())
+        .find(|top| !TABLES.contains(top))
+    {
+        return Err(refused(top));
+    }
+    let mut build = raw.build.unwrap_or_default();
+    let (fmt, lint) = (raw.fmt.unwrap_or_default(), raw.lint.unwrap_or_default());
+    for (path, written) in [
+        ("build.include-dirs", build.include_dirs.is_some()),
+        ("build.lib-dirs", build.lib_dirs.is_some()),
+        ("build.target-dir", build.target_dir.is_some()),
+        ("build.rule", build.rule.is_some()),
+        ("fmt.exclude", fmt.exclude.is_some()),
+        ("lint.exclude", lint.exclude.is_some()),
+    ] {
+        if written {
+            return Err(refused(path));
+        }
+    }
+    let mut check = Check {
+        doc: &doc,
+        root: dir,
+        unknown,
+        warnings: Vec::new(),
+    };
+    let compiler_flags = compiler_flags(&mut build);
+    let build = check.build_table("build", build)?;
+    let toolchain = raw.toolchain.unwrap_or_default();
+    let constraints = check.constraints("toolchain", toolchain.version)?;
+    let fmt = check.fmt_layer("fmt", fmt)?;
+    let lint = check.lint_layer("lint", lint)?;
     let mut warnings = check.warnings;
     warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok((
         Inherited {
-            root: root.to_owned(),
-            package,
-            dependencies: checked,
+            root: dir.to_owned(),
+            package: BTreeMap::new(),
+            dependencies: BTreeMap::new(),
             build,
             compiler_flags,
-            compiler: toolchain.compiler,
+            compiler: None,
+            base_compiler: toolchain.compiler,
             constraints,
             fmt,
             lint,
@@ -974,22 +1202,20 @@ fn compiler_flags(build: &mut RawBuild) -> BTreeMap<CompilerName, Vec<String>> {
 /// apart, matched from its root.
 fn fmt_over(inherited: Option<&Inherited>, own: FmtLayer) -> Fmt {
     let empty = FmtLayer::default();
-    let base = inherited.map_or(&empty, |i| &i.fmt);
-    let mut clang_format = base.clang_format.clone();
-    clang_format.extend(own.clang_format);
+    let layered = own.over(inherited.map_or(&empty, |i| &i.fmt));
     Fmt {
-        style: own.style.or(base.style).unwrap_or(FmtStyle::Cuno),
-        indent_width: own.indent_width.or(base.indent_width),
-        column_limit: own.column_limit.or(base.column_limit),
-        use_tabs: own.use_tabs.or(base.use_tabs),
-        exclude: own.exclude,
+        style: layered.style.unwrap_or(FmtStyle::Cuno),
+        indent_width: layered.indent_width,
+        column_limit: layered.column_limit,
+        use_tabs: layered.use_tabs,
+        exclude: layered.exclude,
         workspace_exclude: inherited
             .filter(|i| !i.fmt.exclude.is_empty())
             .map(|i| RootedExclude {
                 root: i.root.clone(),
                 patterns: i.fmt.exclude.clone(),
             }),
-        clang_format,
+        clang_format: layered.clang_format,
     }
 }
 
@@ -999,30 +1225,20 @@ fn fmt_over(inherited: Option<&Inherited>, own: FmtLayer) -> Fmt {
 /// stays apart, matched from its root.
 fn lint_over(inherited: Option<&Inherited>, own: LintLayer) -> Lint {
     let empty = LintLayer::default();
-    let base = inherited.map_or(&empty, |i| &i.lint);
-    let after = |base: &[String], own: Vec<String>| -> Vec<String> {
-        base.iter().cloned().chain(own).collect()
-    };
-    let mut check_options = base.check_options.clone();
-    for (check, options) in own.check_options {
-        check_options.entry(check).or_default().extend(options);
-    }
+    let layered = own.over(inherited.map_or(&empty, |i| &i.lint));
     Lint {
-        preset: own
-            .preset
-            .or(base.preset)
-            .unwrap_or(LintPreset::Recommended),
-        allow: after(&base.allow, own.allow),
-        warn: after(&base.warn, own.warn),
-        deny: after(&base.deny, own.deny),
-        exclude: own.exclude,
+        preset: layered.preset.unwrap_or(LintPreset::Recommended),
+        allow: layered.allow,
+        warn: layered.warn,
+        deny: layered.deny,
+        exclude: layered.exclude,
         workspace_exclude: inherited.filter(|i| !i.lint.exclude.is_empty()).map(|i| {
             RootedExclude {
                 root: i.root.clone(),
                 patterns: i.lint.exclude.clone(),
             }
         }),
-        check_options,
+        check_options: layered.check_options,
     }
 }
 
@@ -1235,6 +1451,62 @@ impl Check<'_> {
             .transpose()
     }
 
+    /// The base `[base]` names at `at`, read: a file on disk, its path
+    /// from this `Cuno.toml`; one from Git is not available yet
+    /// (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
+    fn base(&mut self, at: &str, raw: RawBase) -> Result<Inherited, ConfigError> {
+        let file = self.doc.file.display().to_string();
+        if raw.git.is_some() {
+            if raw.path.is_some() {
+                return Err(self.doc.error(
+                    at,
+                    format!("`{at}` in {file} names both `git` and `path`"),
+                    Some("write one of them".to_owned()),
+                ));
+            }
+            return Err(self.not_yet(&format!("{at}.git"), "a base from Git"));
+        }
+        for (key, written) in [
+            ("tag", raw.tag.is_some()),
+            ("rev", raw.rev.is_some()),
+            ("branch", raw.branch.is_some()),
+            ("file", raw.file.is_some()),
+        ] {
+            if written {
+                let path = format!("{at}.{key}");
+                return Err(self.doc.error(
+                    &path,
+                    format!("`{path}` in {file} is written only with `git`"),
+                    Some(format!("remove `{key}`")),
+                ));
+            }
+        }
+        let Some(written) = raw.path else {
+            return Err(self.doc.error(
+                at,
+                format!("`{at}` in {file} names no base"),
+                Some("write `path`, the base file's path from this Cuno.toml".to_owned()),
+            ));
+        };
+        let path = self.path(&format!("{at}.path"), &written)?;
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            self.doc.error(
+                &format!("{at}.path"),
+                format!("cannot read the base {}: {e}", path.display()),
+                None,
+            )
+        })?;
+        // Shown as this file is, from where cuno runs.
+        let shown = (self.doc.file.parent()).map_or_else(
+            || written.clone(),
+            |dir| cuno_core::paths::lexical(&dir.join(&written)),
+        );
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let (base, warnings) = read_base(&text, &shown, dir)?;
+        self.warnings.extend(warnings);
+        Ok(base)
+    }
+
     fn path(&self, path: &str, value: &Path) -> Result<PathBuf, ConfigError> {
         resolve_path(value, self.root).map_err(|e| ConfigError {
             location: Some(self.doc.locate(path)),
@@ -1244,9 +1516,29 @@ impl Check<'_> {
 
     fn manifest(
         &mut self,
-        raw: RawManifest,
+        mut raw: RawManifest,
         inherited: Option<&Inherited>,
     ) -> Result<Manifest, ConfigError> {
+        // A package's own base is its lowest layer; a member takes its
+        // workspace's (`docs/en/specs/manifest.md`, "Where it can point").
+        let base;
+        let inherited = match (raw.base.take(), inherited) {
+            (Some(_), Some(_)) => {
+                return Err(self.doc.error(
+                    "base",
+                    format!(
+                        "`[base]` in {} is a member's; a workspace's base is named in its root",
+                        self.doc.file.display()
+                    ),
+                    Some("move it to the workspace root's Cuno.toml".to_owned()),
+                ));
+            }
+            (Some(named), None) => {
+                base = self.base("base", named)?;
+                Some(&base)
+            }
+            (None, inherited) => inherited,
+        };
         let package = self.package(raw.package, inherited)?;
         let mut dependencies = BTreeMap::new();
         for (name, dependency) in raw.dependencies.unwrap_or_default() {
@@ -1393,6 +1685,7 @@ impl Check<'_> {
             package,
             compiler: toolchain.compiler,
             workspace_compiler: inherited.and_then(|i| i.compiler.clone()),
+            base_compiler: inherited.and_then(|i| i.base_compiler.clone()),
             constraints: constraints_over(inherited, constraints),
             target_dir,
             build,
