@@ -3,6 +3,7 @@
 //! See `docs/en/specs/dev-tools.md`.
 
 pub mod format;
+pub mod import;
 pub mod targets;
 pub mod tidy;
 pub mod write;
@@ -51,6 +52,22 @@ pub fn write_editor_files(root: &Path, manifest: &Manifest) -> Vec<EditorFileWar
     .into_iter()
     .filter_map(Result::err)
     .collect()
+}
+
+/// The text of the `.clang-format` or `.clang-tidy` (`file`) at `root`
+/// when the user wrote it: a plain file without cuno's first line. `None`
+/// when there is none, cuno wrote it, or it is a link or not a file.
+pub fn hand_written(root: &Path, file: &str) -> Option<String> {
+    let marker = match file {
+        format::FILE => format::MARKER,
+        tidy::FILE => tidy::MARKER,
+        _ => return None,
+    };
+    let path = root.join(file);
+    match write::generated(&path, marker) {
+        Err(write::Refusal::HandWritten) => std::fs::read_to_string(&path).ok(),
+        _ => None,
+    }
 }
 
 /// Writes `content` to `root/file` unless something other than a file cuno

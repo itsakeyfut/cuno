@@ -628,6 +628,13 @@ pub enum InitError {
         /// Why.
         reason: String,
     },
+    /// A hand-written `.clang-format` or `.clang-tidy` is not YAML.
+    Unimportable {
+        /// The file.
+        file: &'static str,
+        /// What the YAML reader said.
+        reason: String,
+    },
 }
 
 impl fmt::Display for InitError {
@@ -650,6 +657,9 @@ impl fmt::Display for InitError {
             InitError::NoExecutable => f.write_str("src/ has no executable to build"),
             InitError::Exists { path } => write!(f, "{path} already exists"),
             InitError::Gitignore { reason } => write!(f, "cannot add to .gitignore: {reason}"),
+            InitError::Unimportable { file, reason } => {
+                write!(f, "cannot take {file} in: {reason}")
+            }
         }
     }
 }
@@ -658,11 +668,17 @@ impl std::error::Error for InitError {}
 
 impl CunoError for InitError {
     fn exit_class(&self) -> ExitClass {
-        ExitClass::Usage
+        match self {
+            InitError::Unimportable { .. } => ExitClass::Setup,
+            _ => ExitClass::Usage,
+        }
     }
 
     fn help(&self) -> Option<String> {
         let help = match self {
+            InitError::Unimportable { file, .. } => {
+                return Some(format!("correct {file}, or move it aside"));
+            }
             InitError::NoDirectory { .. } => "use cuno new to create a package in a new directory",
             InitError::NotADirectory { .. } | InitError::AlreadyPackage { .. } => return None,
             InitError::SourcesElsewhere { .. } => {
@@ -928,6 +944,40 @@ version = \"0.1.0\"
             Err(error) => return Err(Box::new(error)),
         }
     }
+    // A hand-written `.clang-format` / `.clang-tidy`, taken into
+    // Cuno.toml once and replaced with cuno's (`docs/en/specs/commands.md`,
+    // "`cuno init [path]`").
+    type Import = fn(&str) -> Result<cuno_tools::import::Imported, cuno_tools::import::ImportError>;
+    let mut imported = Vec::new();
+    for (file, table, import) in [
+        (
+            ".clang-format",
+            "fmt",
+            cuno_tools::import::import_clang_format as Import,
+        ),
+        (
+            ".clang-tidy",
+            "lint",
+            cuno_tools::import::import_clang_tidy as Import,
+        ),
+    ] {
+        if let Some(text) = cuno_tools::hand_written(&dir, file) {
+            let taken = import(&text).map_err(|e| {
+                boxed(InitError::Unimportable {
+                    file,
+                    reason: e.reason,
+                })
+            })?;
+            written[0].1.push('\n');
+            written[0].1.push_str(&taken.rendered(table));
+            imported.push((file, table, taken.refused));
+        }
+    }
+    // Read back as any Cuno.toml is: what it writes the build reads.
+    let manifest =
+        cuno_manifest::parse_manifest(&written[0].1, &dir.join(cuno_manifest::MANIFEST), &dir)
+            .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
+            .value;
     for (relative, _) in &written {
         if let Some(path) = blocked(&dir, relative) {
             return Err(boxed(InitError::Exists { path }));
@@ -978,6 +1028,20 @@ version = \"0.1.0\"
                 Gitignore::Keep => Ok(()),
             };
             done.map_err(|e| failed(path, e))?;
+        }
+    }
+    for (file, table, refused) in &imported {
+        for what in refused {
+            shell.warning(format!("{what} in {file} is not taken in"));
+        }
+        // Its content is in Cuno.toml now; cuno's own takes its place.
+        let path = dir.join(file);
+        std::fs::remove_file(&path).map_err(|e| failed(path, e))?;
+        shell.status("Imported", format!("{file} into [{table}]"));
+    }
+    if !imported.is_empty() {
+        for warning in cuno_tools::write_editor_files(&dir, &manifest) {
+            shell.warning(warning);
         }
     }
     shell.status("Created", format!("`{name}` package"));

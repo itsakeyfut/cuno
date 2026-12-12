@@ -254,13 +254,24 @@ pub struct Bin {
     pub subsystem: Subsystem,
 }
 
+/// Whether `name` is a clang-tidy check name `allow`, `warn` and `deny`
+/// take: a `*` allowed, and nothing that would break the `.clang-tidy`
+/// written from it (`docs/en/specs/dev-tools.md`, "allow / warn / deny").
+pub fn check_name(name: &str) -> bool {
+    // A leading `-` would turn a name into its negation.
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '*'))
+}
+
 /// The first key or string in `[fmt.clang-format]` that would break the
 /// `.clang-format` written from it, as its path and why: a key that is not a
 /// clang-format option name (a letter, then letters and digits), or a
 /// string with a control character (`docs/en/specs/dev-tools.md`,
 /// "`[fmt]`"). Whether the option and its value are right is clang-format's
 /// to say.
-fn unreadable_by_clang_format(path: &str, table: &toml::Table) -> Option<(String, String)> {
+pub fn unreadable_by_clang_format(path: &str, table: &toml::Table) -> Option<(String, String)> {
     for (key, value) in table {
         let name = key.starts_with(|c: char| c.is_ascii_alphabetic())
             && key.chars().all(|c| c.is_ascii_alphanumeric());
@@ -1380,12 +1391,7 @@ impl Check<'_> {
     ) -> Result<Vec<String>, ConfigError> {
         let names = written.unwrap_or_default();
         for (i, name) in names.iter().enumerate() {
-            // A leading `-` would turn a name into its negation.
-            let ok = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*')
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '*'));
-            if !ok {
+            if !check_name(name) {
                 return Err(self.error(
                     &format!("{path}.{i}"),
                     format!(
