@@ -114,7 +114,6 @@ Items and values outside MVP fall into two categories by how they are handled wh
 
 - `[build] unity`, `[build] precompiled-header`
   - Left at their defaults `false` / `""`, nothing is ignored, so there is no warning.
-- `[alias]` in `.cuno/config.toml`
 - `[build] cache` in `.cuno/config.toml`
   - MVP does not use a build cache. The default value `auto` also has no effect in MVP.
 
@@ -855,7 +854,33 @@ A relative path is resolved from the project root. Pointing outside the project 
 
 #### `[alias]`
 
-Command aliases (same as Cargo). Written as `alias = "expanded command"`. Existing command names cannot be overridden.
+Command aliases. They can be written in the user-level and project-level config; for the same name, the project-level one wins.
+
+```toml
+[alias]
+b = "build"                          # separated by spaces
+rr = ["run", "--release", "--bin", "my app"]   # arguments containing spaces go in a list
+```
+
+- `cuno <alias> <args>...` runs the expanded command with the following arguments appended (`cuno rr -- x` is `cuno run --release --bin "my app" -- x`).
+  - The options every command takes (`-q`, `-v`, `--color <value>`) can come before the alias (`cuno -q rr`).
+- An alias name is a string that does not start with `-`. The names of built-in commands (`build`, `help` and so on) cannot be aliases; writing one is a configuration error (exit code 3). It is refused by the commands that read the config (the build commands, `cuno tree` and so on) and when looking for an alias.
+  - Reason: so that the meaning of a built-in command does not change with the settings that happen to be present.
+- The first word of the expansion must be a built-in command. Pointing to an alias is an error (exit code 3).
+  - Reason: no cycle can arise, and the expanded form is always known in one step. Chaining can be allowed later.
+
+  ```text
+  error: alias `<alias>` runs `<first word>`, which is not a built-in command
+  help: an alias expands to a built-in command, not to another alias
+  ```
+
+- An empty expansion (`""` or `[]`) is an error (exit code 3).
+- An alias in the user-level config takes effect anywhere; one in the project-level config, only inside that project. It is not shown in the `--help` list.
+- Running an alias does not run any program outside the project (it expands only to cuno commands).
+- Reading the config to look for an alias does not use the network, because it happens before options such as `--offline` are read. If a `[base]` from Git has not been fetched yet, the result is that fetch's error.
+- If the first word is neither a command nor an alias and the config cannot be read, the result is that config's error (exit code 3).
+  - Reason: the word might be an alias in the config that cannot be read.
+
 
 ## Open questions
 

@@ -49,6 +49,21 @@ pub struct Config {
     /// `[vendor] dir`, resolved against the file's base; read from a
     /// project's config only (`docs/en/specs/manifest.md`, "`[vendor]`").
     pub vendor: Option<LocatedDir>,
+    /// `[alias]`, by name.
+    pub aliases: BTreeMap<String, Alias>,
+}
+
+/// One `[alias]` entry: the arguments it stands for, and where it is
+/// written. The CLI, which alone knows its commands, refuses an alias that
+/// takes a command's name or runs no command, at this entry
+/// (`docs/en/specs/manifest.md`, "`[alias]`").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alias {
+    /// What it expands to, split on white space when written as a string;
+    /// never empty, as reading refuses an empty expansion.
+    pub args: Vec<String>,
+    /// The entry in its file.
+    pub location: Location,
 }
 
 /// Which of the two configs a file is (`docs/en/specs/manifest.md`,
@@ -268,11 +283,58 @@ pub fn parse_config(
             format!("`build.cache` in {shown} is ignored: it is not supported yet"),
         ));
     }
-    if raw.alias.as_ref().is_some_and(|alias| !alias.is_empty()) {
-        warnings.push(doc.warning(
-            "alias",
-            format!("`alias` in {shown} is ignored: it is not supported yet"),
-        ));
+    let mut aliases = BTreeMap::new();
+    for (name, value) in raw.alias.unwrap_or_default() {
+        let at = format!("alias.{}", key(&name));
+        if name.is_empty() || name.starts_with('-') {
+            return Err(doc.error(
+                &at,
+                format!(
+                    "`{at}` in {shown} cannot be an alias: a name starting with `-` would be read as an option"
+                ),
+                None,
+            ));
+        }
+        let args: Vec<String> = match &value {
+            toml::Value::String(text) => text.split_whitespace().map(str::to_owned).collect(),
+            toml::Value::Array(items) => {
+                match items
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+                {
+                    Some(args) => args,
+                    None => {
+                        return Err(doc.error(
+                        &at,
+                        format!("`{at}` in {shown} is a list that holds something other than strings"),
+                        None,
+                    ));
+                    }
+                }
+            }
+            _ => {
+                return Err(doc.error(
+                    &at,
+                    format!("`{at}` in {shown} is neither a string nor a list of strings"),
+                    None,
+                ));
+            }
+        };
+        if args.is_empty() {
+            return Err(doc.error(
+                &at,
+                format!("`{at}` in {shown} expands to nothing"),
+                Some("give the command it runs".to_owned()),
+            ));
+        }
+        aliases.insert(
+            name,
+            Alias {
+                args,
+                location: doc.locate(&at),
+            },
+        );
     }
     let jobs = match build.jobs {
         None => None,
@@ -359,6 +421,7 @@ pub fn parse_config(
             verbose: term.verbose,
             index,
             vendor,
+            aliases,
         },
         warnings,
     })
@@ -527,7 +590,56 @@ mod tests {
         assert_eq!(read("").unwrap().value, Config::default());
     }
 
-    /// Mutation: stop warning about a cache or alias that would be ignored,
+    /// `[alias]` takes a string, split on white space, or a list kept as
+    /// written; a name starting with `-`, a value of another kind, and one
+    /// that expands to nothing are errors at the entry
+    /// (`docs/en/specs/manifest.md`, "`[alias]`").
+    ///
+    /// Mutation: keep a string whole, split a list entry, or accept an
+    /// empty expansion, an empty name, a name starting with `-`, or a
+    /// number; this test fails.
+    #[test]
+    fn an_alias_is_read_as_its_arguments() {
+        let loaded = read(
+            "[alias]
+b = \"build  --release\"
+rr = [\"run\", \"--bin\", \"my app\"]
+",
+        )
+        .unwrap();
+        let args = |name: &str| loaded.value.aliases[name].args.clone();
+        assert_eq!(args("b"), ["build", "--release"]);
+        assert_eq!(args("rr"), ["run", "--bin", "my app"]);
+        assert_eq!(loaded.value.aliases["rr"].location.line, 3);
+        assert!(loaded.warnings.is_empty());
+        for (text, message) in [
+            (
+                "[alias]\nx = \"  \"\n",
+                "`alias.x` in config.toml expands to nothing",
+            ),
+            (
+                "[alias]\nx = []\n",
+                "`alias.x` in config.toml expands to nothing",
+            ),
+            ("[alias]\n-x = \"build\"\n", "cannot be an alias"),
+            (
+                "[alias]\nx = 3\n",
+                "is neither a string nor a list of strings",
+            ),
+            ("[alias]\n\"\" = \"build\"\n", "cannot be an alias"),
+            (
+                "[alias]\nx = [\"run\", 3]\n",
+                "holds something other than strings",
+            ),
+        ] {
+            let err = read(text).expect_err(text);
+            assert!(err.message.contains(message), "{text}: {err}");
+            assert_eq!(err.location.as_ref().map(|l| l.line), Some(2), "{text}");
+        }
+    }
+
+    /// Mutation: stop warning about a cache that would be ignored, warn
+    /// about `[alias]`, which is read,
     /// warn about the default cache, or keep an unknown tool; this test
     /// fails.
     #[test]
@@ -554,10 +666,6 @@ mod tests {
                 (
                     4,
                     "unknown key `toolchain.paths.nvcc` in config.toml, ignored".to_owned()
-                ),
-                (
-                    5,
-                    "`alias` in config.toml is ignored: it is not supported yet".to_owned()
                 ),
                 (
                     8,

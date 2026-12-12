@@ -13,7 +13,9 @@ mod rule;
 mod settings;
 mod workspace;
 
-pub use config::{Config, Layer, LocatedDir, Tool, load_config, parse_config, write_user_compiler};
+pub use config::{
+    Alias, Config, Layer, LocatedDir, Tool, load_config, parse_config, write_user_compiler,
+};
 pub use cuno_toolchain::flags::{
     BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem, Warnings,
 };

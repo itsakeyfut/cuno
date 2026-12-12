@@ -321,6 +321,9 @@ pub struct Settings {
     /// The recipe index `[index] path` names in the user's config, if any
     /// (`docs/en/specs/manifest.md`, "`[index]`").
     pub index: Option<PathBuf>,
+    /// `[alias]` of both configs, the project's entry for a name over the
+    /// user's (`docs/en/specs/manifest.md`, "`[alias]`").
+    pub aliases: BTreeMap<String, crate::Alias>,
     /// Where the project keeps its vendored dependencies, `[vendor] dir` in
     /// its `.cuno/config.toml`, if it does (`docs/en/specs/dependencies.md`,
     /// "vendor (dependencies kept in the repository)").
@@ -649,6 +652,11 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .unwrap_or(false),
         dependency_sources: BTreeMap::new(),
         index: user.index.clone(),
+        // Collected in order, a later entry over an earlier: the project's.
+        aliases: (user.aliases.iter())
+            .chain(local.iter().flat_map(|c| &c.aliases))
+            .map(|(name, alias)| (name.clone(), alias.clone()))
+            .collect(),
         vendor,
         workspace,
         members: Vec::new(),

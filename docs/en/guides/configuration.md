@@ -140,7 +140,6 @@ Only `cuno fmt` chooses clang-format without using the project's `[toolchain.pat
 
 ## Planned
 
-- Custom profiles (`inherits` in `[profile.<name>]`) and command aliases (`[alias]`): Planned (M9, [roadmap.md](../roadmap.md#m9-ide-integration-and-build-efficiency)). For now, a custom profile is an error, and `[alias]` produces a warning and is ignored ([manifest.md](../specs/manifest.md#implemented-in-mvp)).
 - Build cache (`[build] cache`), precompiled headers (`[build] precompiled-header`) and unity builds (`[build] unity`): Planned (M9, [roadmap.md](../roadmap.md#m9-ide-integration-and-build-efficiency)). For now, they produce a warning and are ignored.
 - A way to inherit common settings as a base across several repositories: Planned (M9, #497).
 - `[platform.android.build]` and `[platform.wasm.build]`, and `[target.<target>]` for cross-compiling: Planned (no date set, #619). `[platform.android.build]` and `[platform.wasm.build]` can already be written, but as cuno cannot yet build for those OSes, they never apply.
