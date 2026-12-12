@@ -428,7 +428,8 @@ fn vscode_file(p: &Project, dir: &str, name: &str) -> serde_json::Value {
 ///
 /// Mutation: drop the pre-launch build, start another profile's
 /// executable or from another directory, write a path whole, leave out a
-/// member's program, or take the wrong debugger; this test fails.
+/// member's program, describe a dependency's, lose the selected
+/// compiler's error format, or take the wrong debugger; this test fails.
 #[test]
 fn ide_vscode_writes_tasks_and_a_launch_per_program() {
     use support::compilers::{Compiler, Language, require};
@@ -438,6 +439,7 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         #[cfg(windows)]
         ("clang-cl", Compiler::ClangCl, "cppvsdbg"),
         ("gcc", Compiler::Gcc, "cppdbg"),
+        #[cfg(not(windows))]
         ("clang", Compiler::Clang, "cppdbg"),
     ];
     let Some(&(compiler, _, debugger)) = candidates
@@ -461,9 +463,15 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         .file("ws/engine/src/bin/bench.cpp", "int main() { return 0; }\n")
         .file(
             "ws/game/Cuno.toml",
-            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\ntools = { path = \"../../tools\" }\n",
         )
-        .file("ws/game/src/main.cpp", "int main() { return 0; }\n");
+        .file("ws/game/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "tools/Cuno.toml",
+            "[package]\nname = \"tools\"\nversion = \"0.1.0\"\n\n[lib]\n",
+        )
+        .file("tools/src/tools.cpp", "int tools() { return 0; }\n")
+        .file("tools/src/bin/helper.cpp", "int main() { return 0; }\n");
     let run = cuno_in(&p, "ws/game", &["ide", "vscode"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     for file in ["tasks.json", "launch.json"] {
@@ -480,7 +488,25 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         .iter()
         .map(|t| t["label"].as_str().unwrap())
         .collect();
-    assert_eq!(labels, ["cuno: build", "cuno: test", "cuno: run"]);
+    assert_eq!(
+        labels,
+        [
+            "cuno: build",
+            "cuno: test",
+            "cuno: run bench",
+            "cuno: run game"
+        ]
+    );
+    // The selected compiler's errors reach the Problems list.
+    let matcher = if debugger == "cppvsdbg" {
+        "$msCompile"
+    } else {
+        "$gcc"
+    };
+    assert_eq!(
+        tasks["tasks"][0]["problemMatcher"][0], matcher,
+        "{compiler}"
+    );
     let launch = vscode_file(&p, "ws", "launch.json");
     let configurations = launch["configurations"].as_array().unwrap();
     let exe = |name: &str| {
@@ -541,4 +567,38 @@ fn ide_vscode_keeps_a_hand_written_file() {
         "{}",
         run.stderr
     );
+}
+
+/// A workspace of no members is refused as `cuno build` refuses it, and a
+/// `.vscode` that cannot be made a directory is an error naming it.
+///
+/// Mutation: write settings for an empty workspace, or drop the reason a
+/// directory cannot be made; this test fails.
+#[test]
+fn ide_vscode_refuses_what_it_cannot_write() {
+    let p = Project::new().file("ws/Cuno.toml", "[workspace]\nmembers = []\n");
+    let run = cuno_in(&p, "ws", &["ide", "vscode"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("has no members to build"),
+        "{}",
+        run.stderr
+    );
+    assert!(!p.path().join("ws/.vscode").exists());
+
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file("app/.vscode", "a file\n");
+    let run = cuno_in(&p, "app", &["ide", "vscode"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("error: cannot write "),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains(".vscode: "), "{}", run.stderr);
 }

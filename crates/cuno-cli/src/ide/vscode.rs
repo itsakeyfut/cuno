@@ -32,26 +32,46 @@ fn from_folder(path: &Path, root: &Path) -> String {
     }
 }
 
-/// Whether `kind` writes the debug information of MSVC, which VS Code's
-/// `cppvsdbg` reads and its errors `$msCompile`'s shape.
-fn msvc_like(kind: Option<CompilerKind>) -> bool {
+/// Whether `kind` reports errors as MSVC does, which `$msCompile` reads.
+fn msvc_errors(kind: Option<CompilerKind>) -> bool {
     matches!(kind, Some(CompilerKind::Msvc | CompilerKind::ClangCl))
 }
 
-/// `tasks.json`: build (the default build task), test and run through
-/// cuno, from the folder, with the compiler's errors in the Problems list.
-pub(crate) fn tasks(kind: Option<CompilerKind>) -> Value {
-    let matcher = if msvc_like(kind) {
+/// Whether `kind` on `host` writes its debug information to a PDB, which
+/// `cppvsdbg` reads and gdb does not: MSVC, clang-cl, and Clang on
+/// Windows, which builds for the MSVC target (`commands.md`, "`cuno ide
+/// vscode`").
+fn writes_pdb(kind: Option<CompilerKind>, host: HostOs) -> bool {
+    match kind {
+        Some(CompilerKind::Msvc | CompilerKind::ClangCl) => true,
+        Some(CompilerKind::Clang) => host == HostOs::Windows,
+        _ => false,
+    }
+}
+
+/// A program a run task and a launch setting are for: its package, when
+/// the folder is a workspace's, and its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Program {
+    pub package: Option<String>,
+    pub name: String,
+}
+
+/// `tasks.json`: build (the default build task), test, and a run of each
+/// of `programs`, through cuno from the folder, with the compiler's errors
+/// in the Problems list.
+pub(crate) fn tasks(kind: Option<CompilerKind>, programs: &[Program]) -> Value {
+    let matcher = if msvc_errors(kind) {
         "$msCompile"
     } else {
         "$gcc"
     };
-    let task = |label: &str, command: &str, default: bool| {
+    let task = |label: String, args: Vec<String>, default: bool| {
         let mut task = json!({
             "label": label,
             "type": "shell",
             "command": "cuno",
-            "args": [command],
+            "args": args,
             "options": { "cwd": "${workspaceFolder}" },
             "problemMatcher": [matcher],
         });
@@ -60,64 +80,79 @@ pub(crate) fn tasks(kind: Option<CompilerKind>) -> Value {
         }
         task
     };
-    json!({
-        "version": "2.0.0",
-        "tasks": [
-            task("cuno: build", "build", true),
-            task("cuno: test", "test", false),
-            task("cuno: run", "run", false),
-        ],
-    })
+    let mut all = vec![
+        task("cuno: build".to_owned(), vec!["build".to_owned()], true),
+        task("cuno: test".to_owned(), vec!["test".to_owned()], false),
+    ];
+    // `cuno run` alone cannot tell which of several programs to run.
+    for program in programs {
+        let mut args = vec!["run".to_owned()];
+        if let Some(package) = &program.package {
+            args.extend(["-p".to_owned(), package.clone()]);
+        }
+        args.extend(["--bin".to_owned(), program.name.clone()]);
+        all.push(task(format!("cuno: run {}", program.name), args, false));
+    }
+    json!({ "version": "2.0.0", "tasks": all })
 }
 
-/// `launch.json`: one configuration per program of `metadata`'s members,
-/// built first, its `dev` executable started from its package's root.
-pub(crate) fn launch(
-    metadata: &Metadata,
-    members: &[&ResolvedPackage],
-    root: &Path,
-    host: HostOs,
-) -> Value {
-    let kind = metadata
-        .compiler
-        .as_ref()
-        .and_then(|c| match c.name.as_str() {
-            "msvc" => Some(CompilerKind::Msvc),
-            "clang-cl" => Some(CompilerKind::ClangCl),
-            _ => None,
-        });
-    let mut configurations = Vec::new();
+/// The programs of `metadata`'s `members`, each with its package's root,
+/// in the members' order; a workspace's carry their package's name.
+pub(crate) fn programs<'m>(
+    metadata: &'m Metadata,
+    members: &[(&str, &'m Path)],
+    workspace: bool,
+) -> Vec<(Program, &'m Path, &'m str)> {
+    let mut out = Vec::new();
     for package in &metadata.packages {
-        let Some(member) = members
-            .iter()
-            .find(|m| m.manifest.package.name == package.name)
-        else {
+        let Some((_, root)) = members.iter().find(|(name, _)| *name == package.name) else {
             continue;
         };
         for target in package.targets.iter().filter(|t| t.kind == "bin") {
-            let program = from_folder(Path::new(&target.outputs["dev"]), root);
-            let cwd = from_folder(member.root(), root);
-            let mut configuration = json!({
-                "name": format!("Debug {}", target.name),
-                "request": "launch",
-                "program": program,
-                "args": [],
-                "cwd": cwd,
-                "preLaunchTask": "cuno: build",
-            });
-            if msvc_like(kind) {
-                configuration["type"] = json!("cppvsdbg");
-                configuration["console"] = json!("integratedTerminal");
-            } else {
-                configuration["type"] = json!("cppdbg");
-                configuration["MIMode"] = json!(match host {
-                    HostOs::Macos => "lldb",
-                    _ => "gdb",
-                });
-                configuration["externalConsole"] = json!(false);
-            }
-            configurations.push(configuration);
+            out.push((
+                Program {
+                    package: workspace.then(|| package.name.clone()),
+                    name: target.name.clone(),
+                },
+                *root,
+                target.outputs["dev"].as_str(),
+            ));
         }
+    }
+    out
+}
+
+/// `launch.json`: one configuration per program, built first, its `dev`
+/// executable (`output`) started from its package's root, under the
+/// debugger the compiler's debug information needs.
+pub(crate) fn launch(
+    kind: Option<CompilerKind>,
+    programs: &[(Program, &Path, &str)],
+    root: &Path,
+    host: HostOs,
+) -> Value {
+    let mut configurations = Vec::new();
+    for (program, package_root, output) in programs {
+        let mut configuration = json!({
+            "name": format!("Debug {}", program.name),
+            "request": "launch",
+            "program": from_folder(Path::new(output), root),
+            "args": [],
+            "cwd": from_folder(package_root, root),
+            "preLaunchTask": "cuno: build",
+        });
+        if writes_pdb(kind, host) {
+            configuration["type"] = json!("cppvsdbg");
+            configuration["console"] = json!("integratedTerminal");
+        } else {
+            configuration["type"] = json!("cppdbg");
+            configuration["MIMode"] = json!(match host {
+                HostOs::Macos => "lldb",
+                _ => "gdb",
+            });
+            configuration["externalConsole"] = json!(false);
+        }
+        configurations.push(configuration);
     }
     json!({ "version": "0.2.0", "configurations": configurations })
 }
@@ -195,17 +230,21 @@ pub(crate) fn vscode(
         }) as Box<dyn CunoError>
     })?;
     let mut written = Vec::new();
+    let roots: Vec<(&str, &Path)> = members
+        .iter()
+        .map(|m| (m.manifest.package.name.as_str(), m.root()))
+        .collect();
+    let programs = programs(&described, &roots, settings.workspace.is_some());
+    let names: Vec<Program> = programs.iter().map(|(p, _, _)| p.clone()).collect();
     for (file, value) in [
-        ("tasks.json", tasks(kind)),
-        ("launch.json", launch(&described, &members, &root, host)),
+        ("tasks.json", tasks(kind, &names)),
+        ("launch.json", launch(kind, &programs, &root, host)),
     ] {
         let path = dir.join(file);
         let shown = format!(".vscode/{file}");
         // Only a file cuno wrote is written again; one without its mark is
         // somebody's (`dev-tools.md`, "Configuration").
-        if let Ok(held) = std::fs::read_to_string(&path)
-            && held.lines().next() != Some(MARK)
-        {
+        if super::kept(&path, |held| held.lines().next() == Some(MARK)) {
             warnings.push(format!(
                 "{shown} was not written: it is not one cuno generated"
             ));
@@ -252,28 +291,189 @@ mod tests {
         );
     }
 
-    /// The build task is the default build; each task runs `cuno` with
-    /// its command from the folder; errors are read as MSVC writes them
-    /// for MSVC and clang-cl, as GCC does otherwise, and with no compiler.
+    /// The build task is the default build; a run task per program, with
+    /// `-p` in a workspace; each runs `cuno` from the folder; errors are
+    /// read as MSVC writes them for MSVC and clang-cl, as GCC does for the
+    /// rest and with no compiler.
     ///
-    /// Mutation: drop the default, call another program, or read clang-cl's
-    /// errors as GCC's; this test fails.
+    /// Mutation: drop the default, call another program, leave out a
+    /// program's run, drop `--bin` or `-p`, or read clang-cl's errors as
+    /// GCC's; this test fails.
     #[test]
-    fn tasks_build_test_and_run_through_cuno() {
-        let msvc = tasks(Some(CompilerKind::ClangCl));
-        let all = msvc["tasks"].as_array().unwrap();
+    fn tasks_build_test_and_run_each_program_through_cuno() {
+        let programs = [
+            Program {
+                package: Some("game".to_owned()),
+                name: "game".to_owned(),
+            },
+            Program {
+                package: None,
+                name: "tool".to_owned(),
+            },
+        ];
+        let made = tasks(Some(CompilerKind::ClangCl), &programs);
+        assert_eq!(made["version"], "2.0.0");
+        let all = made["tasks"].as_array().unwrap();
         let labels: Vec<&str> = all.iter().map(|t| t["label"].as_str().unwrap()).collect();
-        assert_eq!(labels, ["cuno: build", "cuno: test", "cuno: run"]);
-        for (task, command) in all.iter().zip(["build", "test", "run"]) {
+        assert_eq!(
+            labels,
+            [
+                "cuno: build",
+                "cuno: test",
+                "cuno: run game",
+                "cuno: run tool"
+            ]
+        );
+        let args: Vec<&Value> = all.iter().map(|t| &t["args"]).collect();
+        assert_eq!(
+            args,
+            [
+                &json!(["build"]),
+                &json!(["test"]),
+                &json!(["run", "-p", "game", "--bin", "game"]),
+                &json!(["run", "--bin", "tool"]),
+            ]
+        );
+        for task in all {
             assert_eq!(task["command"], "cuno");
-            assert_eq!(task["args"], json!([command]));
             assert_eq!(task["options"]["cwd"], "${workspaceFolder}");
             assert_eq!(task["problemMatcher"], json!(["$msCompile"]));
         }
         assert_eq!(all[0]["group"]["isDefault"], true);
         assert!(all[1].get("group").is_none());
+        assert_eq!(
+            tasks(Some(CompilerKind::Msvc), &[])["tasks"][0]["problemMatcher"],
+            json!(["$msCompile"])
+        );
         for kind in [Some(CompilerKind::Gcc), Some(CompilerKind::Clang), None] {
-            assert_eq!(tasks(kind)["tasks"][0]["problemMatcher"], json!(["$gcc"]));
+            assert_eq!(
+                tasks(kind, &[])["tasks"][0]["problemMatcher"],
+                json!(["$gcc"])
+            );
         }
+    }
+
+    /// Each program's launch setting builds first and starts its `dev`
+    /// executable from its package's root; `cppvsdbg` for a compiler that
+    /// writes a PDB (MSVC, clang-cl, Clang on Windows) in the integrated
+    /// terminal, else `cppdbg` with lldb on macOS and gdb elsewhere, in
+    /// VS Code's own console.
+    ///
+    /// Mutation: take gdb for Clang on Windows, lldb off macOS, change the
+    /// console, give arguments, or another version; this test fails.
+    #[test]
+    fn a_launch_setting_takes_the_debugger_the_debug_information_needs() {
+        let root = Path::new("C:/w");
+        let programs = [(
+            Program {
+                package: None,
+                name: "app".to_owned(),
+            },
+            Path::new("C:/w/app"),
+            "C:/w/target/debug/app.exe",
+        )];
+        let pdb = json!({
+            "name": "Debug app",
+            "request": "launch",
+            "program": "${workspaceFolder}/target/debug/app.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}/app",
+            "preLaunchTask": "cuno: build",
+            "type": "cppvsdbg",
+            "console": "integratedTerminal",
+        });
+        let gdb = |mode: &str| {
+            json!({
+                "name": "Debug app",
+                "request": "launch",
+                "program": "${workspaceFolder}/target/debug/app.exe",
+                "args": [],
+                "cwd": "${workspaceFolder}/app",
+                "preLaunchTask": "cuno: build",
+                "type": "cppdbg",
+                "MIMode": mode,
+                "externalConsole": false,
+            })
+        };
+        for (kind, host, wanted) in [
+            (Some(CompilerKind::Msvc), HostOs::Windows, pdb.clone()),
+            (Some(CompilerKind::ClangCl), HostOs::Windows, pdb.clone()),
+            (Some(CompilerKind::Clang), HostOs::Windows, pdb.clone()),
+            (Some(CompilerKind::Gcc), HostOs::Windows, gdb("gdb")),
+            (Some(CompilerKind::Clang), HostOs::Linux, gdb("gdb")),
+            (Some(CompilerKind::AppleClang), HostOs::Macos, gdb("lldb")),
+            (None, HostOs::Linux, gdb("gdb")),
+        ] {
+            let made = launch(kind, &programs, root, host);
+            assert_eq!(made["version"], "0.2.0");
+            assert_eq!(
+                made["configurations"],
+                json!([wanted]),
+                "{kind:?} on {host:?}"
+            );
+        }
+    }
+
+    /// Only the members' programs get settings, in the members' order,
+    /// each with its package's root and `dev` output; a dependency's do
+    /// not.
+    ///
+    /// Mutation: describe a dependency's program, or take its release
+    /// output; this test fails.
+    #[test]
+    fn only_the_members_programs_are_described() {
+        use crate::metadata::{Package, TargetInfo};
+        let bin = |name: &str| TargetInfo {
+            kind: "bin",
+            name: name.to_owned(),
+            src: None,
+            outputs: [
+                ("dev", format!("C:/w/target/debug/{name}.exe")),
+                ("release", format!("C:/w/target/release/{name}.exe")),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let package = |name: &str| Package {
+            name: name.to_owned(),
+            version: "0.1.0".to_owned(),
+            root: String::new(),
+            manifest_path: String::new(),
+            source: String::new(),
+            targets: vec![bin(name)],
+            dependencies: Vec::new(),
+        };
+        let metadata = Metadata {
+            version: 1,
+            workspace_root: None,
+            target_directory: String::new(),
+            compiler: None,
+            packages: vec![package("game"), package("dep")],
+        };
+        let game = Path::new("C:/w/game");
+        let found = programs(&metadata, &[("game", game)], true);
+        assert_eq!(found.len(), 1);
+        let (program, root, output) = &found[0];
+        assert_eq!(program.package.as_deref(), Some("game"));
+        assert_eq!(program.name, "game");
+        assert_eq!(*root, game);
+        assert_eq!(*output, "C:/w/target/debug/game.exe");
+        assert_eq!(
+            programs(&metadata, &[("game", game)], false)[0].0.package,
+            None
+        );
+    }
+
+    /// Each file is cuno's mark, a line of its own, then the JSON and a
+    /// line's end.
+    ///
+    /// Mutation: change the mark, or drop either line's end; this test
+    /// fails.
+    #[test]
+    fn a_file_is_the_mark_then_the_json() {
+        assert_eq!(
+            file_text(&json!({ "a": 1 })),
+            "// Generated by cuno; edit Cuno.toml and run cuno ide vscode again.\n{\n  \"a\": 1\n}\n"
+        );
     }
 }

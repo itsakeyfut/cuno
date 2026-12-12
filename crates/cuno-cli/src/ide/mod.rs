@@ -8,6 +8,22 @@ use std::fmt;
 
 use cuno_core::{CunoError, ExitClass};
 
+/// Whether the file at `path` is somebody else's, to be kept rather than
+/// written: there, and either not text or without cuno's mark, which
+/// `marked` looks for, a byte order mark before it skipped
+/// (`docs/en/specs/commands.md`, "`cuno ide vscode`").
+pub(crate) fn kept(path: &std::path::Path, marked: impl Fn(&str) -> bool) -> bool {
+    match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        // A directory, or one cuno cannot read: not one it wrote.
+        Err(_) => true,
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Err(_) => true,
+            Ok(text) => !marked(text.strip_prefix('\u{feff}').unwrap_or(&text)),
+        },
+    }
+}
+
 /// Why an IDE's files were not written.
 #[derive(Debug)]
 pub(crate) enum IdeError {
@@ -43,5 +59,36 @@ impl CunoError for IdeError {
             IdeError::NotWindows => ExitClass::Usage,
             IdeError::Unwritable { .. } => ExitClass::Setup,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file is written over only when it carries cuno's mark: one that
+    /// is not there is written; one without the mark, one not UTF-8, and
+    /// one that is not a file are kept; a byte order mark before the mark
+    /// is no reason to keep it.
+    ///
+    /// Mutation: write over a file that cannot be read as text, or read a
+    /// byte order mark as part of the first line; this test fails.
+    #[test]
+    fn only_a_file_cuno_marked_is_written_over() {
+        let dir = std::env::temp_dir().join(format!("cuno-ide-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        let marked = |text: &str| text.starts_with("// mark");
+        let file = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            dir.join(name)
+        };
+        assert!(!kept(&dir.join("absent"), marked));
+        assert!(!kept(&file("ours", b"// mark\n{}"), marked));
+        assert!(!kept(&file("bom", b"\xef\xbb\xbf// mark\n{}"), marked));
+        assert!(kept(&file("theirs", b"{}"), marked));
+        assert!(kept(&file("cp932", b"\x82\xa0{}"), marked));
+        assert!(kept(&dir.join("folder"), marked));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
