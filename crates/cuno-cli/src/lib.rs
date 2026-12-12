@@ -666,7 +666,10 @@ fn expand_alias(
     let Ok(home) = cuno_core::cuno_home(env, host) else {
         return Ok(args);
     };
-    let bases = quiet_bases(&home, cuno_deps::Network::Online, env, host, cwd);
+    // Offline: nothing reaches the network before the command's own
+    // options, `--offline` among them, are parsed. A base from Git not yet
+    // fetched is an error here, as it is for `--offline`.
+    let bases = quiet_bases(&home, cuno_deps::Network::Offline, env, host, cwd);
     let settings = cuno_manifest::resolve(Inputs {
         cwd,
         env,

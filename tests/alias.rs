@@ -126,3 +126,25 @@ fn a_word_that_is_no_alias_is_a_usage_error() {
     );
     assert!(exists(&p, "target/debug/app.exe"));
 }
+
+/// A user's alias works outside any project: it runs its command, which
+/// then says there is no project, rather than being an unknown word.
+///
+/// Mutation: read aliases only inside a project; this test fails.
+#[test]
+fn a_user_alias_works_outside_a_project() {
+    let outside = Project::new();
+    std::fs::write(
+        outside.home().join("config.toml"),
+        "[alias]\nc = \"clean\"\n",
+    )
+    .unwrap();
+    let run = outside.cuno(&["c"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: could not find Cuno.toml in "),
+        "{}",
+        run.stderr
+    );
+}

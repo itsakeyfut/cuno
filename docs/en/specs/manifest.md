@@ -874,8 +874,9 @@ rr = ["run", "--release", "--bin", "my app"]   # arguments containing spaces go 
   ```
 
 - An empty expansion (`""` or `[]`) is an error (exit code 3).
-- An alias takes effect only inside the project, when that config is read. It is not shown in the `--help` list.
+- An alias in the user-level config takes effect anywhere; one in the project-level config, only inside that project. It is not shown in the `--help` list.
 - Running an alias does not run any program outside the project (it expands only to cuno commands).
+- Reading the config to look for an alias does not use the network, because it happens before options such as `--offline` are read. If a `[base]` from Git has not been fetched yet, the result is that fetch's error.
 
 
 ## Open questions
