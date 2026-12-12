@@ -1023,3 +1023,41 @@ fn the_base_s_compiler_is_selected() {
         );
     }
 }
+
+/// Two packages naming one base file build with its settings, and a
+/// package's own setting wins over it (`docs/en/specs/manifest.md`,
+/// "Shared base (`[base]`)").
+///
+/// Mutation: ignore the base, or put it above the package's own tables;
+/// this test fails.
+#[test]
+fn two_packages_build_with_one_base() {
+    let Some(name) = compiler() else { return };
+    let warned = "int f(int x) { if (x) return 1; }\nint main() { return f(0); }\n";
+    let package = |name: &str, own: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[base]\npath = \"../company/cuno-base.toml\"\n{own}"
+        )
+    };
+    let project = Project::new()
+        .file(
+            "company/cuno-base.toml",
+            "[build]\nwarnings-as-errors = true\n",
+        )
+        .file("a/Cuno.toml", &package("a", ""))
+        .file("a/src/main.cpp", warned)
+        .file("b/Cuno.toml", &package("b", ""))
+        .file("b/src/main.cpp", warned)
+        .file(
+            "c/Cuno.toml",
+            &package("c", "[build]\nwarnings-as-errors = false\n"),
+        )
+        .file("c/src/main.cpp", warned);
+    let build = |dir: &str| cuno_in(&project, dir, &["build", "--compiler", name]);
+    for dir in ["a", "b"] {
+        let run = build(dir);
+        assert_eq!(run.code, Some(1), "{dir}: {}", run.stderr);
+    }
+    let run = build("c");
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
