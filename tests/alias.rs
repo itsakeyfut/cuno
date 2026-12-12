@@ -1,0 +1,128 @@
+//! `[alias]` run as a process: an alias stands for a cuno command and its
+//! arguments, the project's over the user's, and one that would replace a
+//! command or run another alias is refused (`docs/en/specs/manifest.md`,
+//! "`[alias]`"). `cuno clean` is the command aliased, as it needs no
+//! compiler.
+
+mod support;
+
+use std::path::Path;
+
+use support::Project;
+
+const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+
+/// A project with `dev` and `release` output and the marker a build
+/// leaves, its `.cuno/config.toml` holding `config`.
+fn project(config: &str) -> Project {
+    Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", "int main() {}\n")
+        .file(".cuno/config.toml", config)
+        .file("target/.cuno-target", "")
+        .file("target/debug/app.exe", "")
+        .file("target/release/app.exe", "")
+}
+
+fn exists(p: &Project, path: &str) -> bool {
+    p.path().join(Path::new(path)).exists()
+}
+
+/// An alias runs its command with what it stands for, then the arguments
+/// that follow it; a list keeps each entry as one argument.
+///
+/// Mutation: drop the arguments after the alias, put them before the
+/// expansion, or leave the alias unexpanded; this test fails.
+#[test]
+fn an_alias_runs_its_command_with_the_rest_of_the_arguments() {
+    let p = project("[alias]\nc = [\"clean\", \"--profile\"]\n");
+    p.cuno(&["c", "dev", "-q"]).assert(0, "", "");
+    assert!(!exists(&p, "target/debug"));
+    assert!(exists(&p, "target/release/app.exe"));
+}
+
+/// The project's alias of a name replaces the user's, which still applies
+/// where the project has none.
+///
+/// Mutation: read the user's over the project's, or drop the user's;
+/// this test fails.
+#[test]
+fn a_project_alias_replaces_the_user_s() {
+    let p = project("[alias]\nc = \"clean --release\"\n");
+    std::fs::write(
+        p.home().join("config.toml"),
+        "[alias]\nc = \"clean\"\nd = \"clean --profile dev\"\n",
+    )
+    .unwrap();
+    p.cuno(&["c", "-q"]).assert(0, "", "");
+    assert!(!exists(&p, "target/release"));
+    assert!(exists(&p, "target/debug/app.exe"));
+    p.cuno(&["d", "-q"]).assert(0, "", "");
+    assert!(!exists(&p, "target/debug"));
+}
+
+/// An alias cannot take a command's name, which is refused whichever
+/// command runs, nor run what is not a command, another alias included;
+/// each is an error at the entry, exit 3.
+///
+/// Mutation: let an alias replace a command, check only when an alias
+/// runs, or let an alias run another; this test fails.
+#[test]
+fn an_alias_cannot_shadow_a_command_or_name_an_alias() {
+    let shadow = project("[alias]\nclean = \"build\"\n");
+    let run = shadow.cuno(&["clean"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: alias `clean` has the name of a cuno command\n"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .ends_with("help: rename the alias; a cuno command cannot be replaced\n"),
+        "{}",
+        run.stderr
+    );
+    assert!(exists(&shadow, "target/debug/app.exe"));
+
+    let chained = project("[alias]\nb = \"clean\"\nbb = \"b --release\"\n");
+    let run = chained.cuno(&["bb"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: alias `bb` runs `b`, which is not a cuno command\n"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains(".cuno"),
+        "the entry is shown: {}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .ends_with("help: an alias expands to a built-in command, not to another alias\n"),
+        "{}",
+        run.stderr
+    );
+    assert!(exists(&chained, "target/release/app.exe"));
+}
+
+/// A first argument that is neither a command nor an alias is clap's
+/// usage error, exit 2, as without `[alias]`.
+///
+/// Mutation: report an unknown word as an alias error, or run something
+/// for it; this test fails.
+#[test]
+fn a_word_that_is_no_alias_is_a_usage_error() {
+    let p = project("[alias]\nc = \"clean\"\n");
+    let run = p.cuno(&["nope"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("unrecognized subcommand 'nope'"),
+        "{}",
+        run.stderr
+    );
+    assert!(exists(&p, "target/debug/app.exe"));
+}
