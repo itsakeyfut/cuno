@@ -107,9 +107,18 @@ fn intellisense(
         target,
         bundled,
     );
-    let flags: Vec<OsString> = compile_flags(&settings.input());
+    let flags: Vec<String> = compile_flags(&settings.input())
+        .iter()
+        .map(|f: &OsString| f.to_string_lossy().into_owned())
+        .collect();
+    read_flags(&flags)
+}
+
+/// Include directories, definitions and the standard, from MSVC compile
+/// flags, each flag's value joined to it or the argument after it.
+fn read_flags(flags: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
     let (mut includes, mut defines, mut options) = (Vec::new(), Vec::new(), Vec::new());
-    let mut flags = flags.iter().map(|f| f.to_string_lossy().into_owned());
+    let mut flags = flags.iter().cloned();
     while let Some(flag) = flags.next() {
         let value = |prefix: &str, flags: &mut dyn Iterator<Item = String>| {
             let rest = flag.strip_prefix(prefix)?;
@@ -170,11 +179,7 @@ pub(crate) fn projects(
             programs
         };
         for (name, outputs) in programs {
-            let name = if projects.iter().any(|p| p.name == name) {
-                format!("{}-{name}", package.name)
-            } else {
-                name
-            };
+            let name = unique(&name, &package.name, &projects);
             projects.push(Project {
                 guid: guid(&name),
                 name,
@@ -192,6 +197,28 @@ pub(crate) fn projects(
     // library's, whose build-only project has nothing to start.
     projects.sort_by_key(|p| p.outputs.is_none());
     projects
+}
+
+/// A project name for the program `name` of `package` no other project
+/// has, compared without case as Windows names files: `name`, else
+/// `<package>-<name>`, else that with `-2`, `-3`, ... after it.
+fn unique(name: &str, package: &str, projects: &[Project]) -> String {
+    let taken = |candidate: &str| {
+        projects
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(candidate))
+    };
+    if !taken(name) {
+        return name.to_owned();
+    }
+    let renamed = format!("{package}-{name}");
+    let mut candidate = renamed.clone();
+    let mut n = 2;
+    while taken(&candidate) {
+        candidate = format!("{renamed}-{n}");
+        n += 1;
+    }
+    candidate
 }
 
 /// The sources and headers under `root`'s `src/`, `include/` and
@@ -268,11 +295,14 @@ pub(crate) fn vcxproj(project: &Project, cuno: &Path) -> String {
         windows(cuno)
     );
     for (i, configuration) in ["Debug", "Release"].iter().enumerate() {
+        // cmd.exe reads `%NAME%` in a command as a variable, and NMake runs
+        // the command through it: a `%` of a path is written `%%`.
         let command = if i == 0 {
             build.clone()
         } else {
             format!("{build} --release")
-        };
+        }
+        .replace('%', "%%");
         let _ = writeln!(
             out,
             "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='{configuration}|x64'\">"
@@ -382,6 +412,14 @@ pub(crate) fn vs(
     } else {
         settings.project.iter().collect()
     };
+    // As `cuno build` says (`commands.md`, "`cuno ide vs`").
+    if members.is_empty()
+        && let Some(workspace) = &settings.workspace
+    {
+        return Err(Box::new(crate::build::CommandError::NoMembers {
+            root: workspace.root.clone(),
+        }));
+    }
     let names: Vec<String> = members
         .iter()
         .map(|m| m.manifest.package.name.clone())
@@ -411,16 +449,43 @@ pub(crate) fn vs(
             reason: format!("cannot tell where cuno is: {reason}"),
         }) as Box<dyn CunoError>
     })?;
+    let root = settings
+        .workspace
+        .as_ref()
+        .map(|w| w.root.clone())
+        .or_else(|| settings.project.as_ref().map(|p| p.root().to_owned()))
+        .expect("in a project or a workspace");
     let dir = settings.target_dir.as_path().join("ide").join("vs");
-    let write = |path: PathBuf, text: String| -> Result<(), Box<dyn CunoError>> {
-        std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(&path, text))
-            .map_err(|e| {
-                Box::new(IdeError::Unwritable {
-                    path,
-                    reason: e.to_string(),
-                }) as Box<dyn CunoError>
-            })
+    let unwritable = |path: &Path, e: std::io::Error| {
+        Box::new(IdeError::Unwritable {
+            path: path.to_owned(),
+            reason: e.to_string(),
+        }) as Box<dyn CunoError>
+    };
+    // Marked as cuno's, as a build marks it, so that `cuno clean` removes
+    // it (`build.md`, "Output directory").
+    cuno_build::layout::claim(&settings.target_dir)
+        .and_then(|()| std::fs::create_dir_all(&dir))
+        .map_err(|e| unwritable(&dir, e))?;
+    let shown = |path: &Path| {
+        (path.strip_prefix(&root).unwrap_or(path))
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    };
+    // Only a file cuno wrote is written again; one without its mark is
+    // somebody's and kept.
+    let mut write = |path: PathBuf, text: String| -> Result<(), Box<dyn CunoError>> {
+        if let Ok(held) = std::fs::read_to_string(&path)
+            && !held.lines().take(3).any(|l| l.contains(MARK))
+        {
+            warnings.push(format!(
+                "{} was not written: it is not one cuno generated",
+                shown(&path)
+            ));
+            return Ok(());
+        }
+        std::fs::write(&path, text).map_err(|e| unwritable(&path, e))
     };
     for project in &projects {
         write(
@@ -428,15 +493,13 @@ pub(crate) fn vs(
             vcxproj(project, cuno),
         )?;
     }
-    let root = settings
-        .workspace
-        .as_ref()
-        .map(|w| w.root.clone())
-        .or_else(|| settings.project.as_ref().map(|p| p.root().to_owned()))
-        .expect("in a project or a workspace");
-    let name = (root.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "cuno".to_owned());
+    // A package's name; a workspace has none, and takes its root's.
+    let name = match (&settings.workspace, &settings.project) {
+        (None, Some(project)) => project.manifest.package.name.clone(),
+        _ => (root.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "cuno".to_owned()),
+    };
     let solution = dir.join(format!("{name}.sln"));
     write(solution.clone(), sln(&projects))?;
     for warning in warnings {
@@ -445,8 +508,7 @@ pub(crate) fn vs(
     if selected_is_not_debuggable(&described) {
         shell.help("select msvc or clang-cl in [toolchain] compiler");
     }
-    let shown = solution.strip_prefix(&root).unwrap_or(&solution);
-    shell.status("Generated", shown.display().to_string().replace('\\', "/"));
+    shell.status("Generated", shown(&solution));
     Ok(0)
 }
 
@@ -496,6 +558,202 @@ mod tests {
         assert_eq!(
             list(&["A=1".to_owned(), "B;C".to_owned()], ";"),
             "A=1;B%3BC"
+        );
+    }
+
+    /// A project as the tests build it, its values holding what MSBuild,
+    /// XML and cmd.exe would each misread.
+    fn odd() -> Project {
+        Project {
+            name: "a$b".to_owned(),
+            guid: guid("a$b"),
+            root: PathBuf::from("C:/p%Q%;x<y>"),
+            outputs: Some(["C:/o/dev$.exe".to_owned(), "C:/o/rel;.exe".to_owned()]),
+            includes: vec!["C:/i;j".to_owned(), "C:/k".to_owned()],
+            defines: vec!["D=$(X)".to_owned(), "E".to_owned()],
+            options: vec!["/std:c++20".to_owned()],
+            sources: vec![PathBuf::from("C:/s/a@.cc")],
+            headers: vec![PathBuf::from("C:/s/b%.inl")],
+        }
+    }
+
+    /// Every value of a project is written for MSBuild to read literally,
+    /// a build command's `%` doubled for cmd.exe, and XML's characters
+    /// escaped; each configuration builds and rebuilds with its profile,
+    /// Debug alone using debug libraries; the project's GUID is its own.
+    ///
+    /// Mutation: drop the escaping of any field, the `%` doubling, `<` or
+    /// `>` in XML, `--release` from Release's rebuild, a configuration, or
+    /// the GUID; this test fails.
+    #[test]
+    fn a_project_file_holds_every_value_as_written() {
+        let text = vcxproj(&odd(), Path::new("C:/c u/cuno.exe"));
+        let build = "cd /d &quot;C:\\p%25%25Q%25%25%3Bx&lt;y&gt;&quot; &amp;&amp; &quot;C:\\c u\\cuno.exe&quot; build";
+        for line in [
+            format!("<NMakeBuildCommandLine>{build}</NMakeBuildCommandLine>"),
+            format!("<NMakeReBuildCommandLine>{build}</NMakeReBuildCommandLine>"),
+            format!("<NMakeBuildCommandLine>{build} --release</NMakeBuildCommandLine>"),
+            format!("<NMakeReBuildCommandLine>{build} --release</NMakeReBuildCommandLine>"),
+            "<NMakeOutput>C:\\o\\dev%24.exe</NMakeOutput>".to_owned(),
+            "<LocalDebuggerCommand>C:\\o\\rel%3B.exe</LocalDebuggerCommand>".to_owned(),
+            "<LocalDebuggerWorkingDirectory>C:\\p%25Q%25%3Bx&lt;y&gt;</LocalDebuggerWorkingDirectory>".to_owned(),
+            "<NMakeIncludeSearchPath>C:/i%3Bj;C:/k</NMakeIncludeSearchPath>".to_owned(),
+            "<NMakePreprocessorDefinitions>D=%24(X);E</NMakePreprocessorDefinitions>".to_owned(),
+            "<AdditionalOptions>/std:c++20</AdditionalOptions>".to_owned(),
+            "<ClCompile Include=\"C:\\s\\a%40.cc\" />".to_owned(),
+            "<ClInclude Include=\"C:\\s\\b%25.inl\" />".to_owned(),
+            "<ProjectName>a%24b</ProjectName>".to_owned(),
+            format!("<ProjectGuid>{{{}}}</ProjectGuid>", guid("a$b")),
+            "<ProjectConfiguration Include=\"Release|x64\">".to_owned(),
+            "<UseDebugLibraries>true</UseDebugLibraries>".to_owned(),
+            "<UseDebugLibraries>false</UseDebugLibraries>".to_owned(),
+        ] {
+            assert!(text.contains(&line), "{line}\n{text}");
+        }
+        assert!(text.lines().nth(1).unwrap().contains(MARK));
+    }
+
+    /// The solution maps each configuration of each project to its own,
+    /// and builds it.
+    ///
+    /// Mutation: map Release to Debug, or leave a project unbuilt; this
+    /// test fails.
+    #[test]
+    fn a_solution_maps_each_configuration() {
+        let project = odd();
+        let text = sln(std::slice::from_ref(&project));
+        for configuration in ["Debug", "Release"] {
+            for line in [
+                format!(
+                    "{{{}}}.{configuration}|x64.ActiveCfg = {configuration}|x64",
+                    project.guid
+                ),
+                format!(
+                    "{{{}}}.{configuration}|x64.Build.0 = {configuration}|x64",
+                    project.guid
+                ),
+            ] {
+                assert!(text.contains(&line), "{line}\n{text}");
+            }
+        }
+        assert!(text.lines().nth(2).unwrap().contains(MARK));
+    }
+
+    /// A project name is the program's while free, compared without case,
+    /// then `<package>-<program>`, then numbered.
+    ///
+    /// Mutation: compare with case, or take a renamed name already
+    /// taken; this test fails.
+    #[test]
+    fn a_project_name_is_never_taken_twice() {
+        let named = |name: &str| Project {
+            name: name.to_owned(),
+            ..odd()
+        };
+        assert_eq!(unique("app", "tool", &[]), "app");
+        assert_eq!(unique("app", "tool", &[named("App")]), "tool-app");
+        assert_eq!(
+            unique("app", "tool", &[named("app"), named("TOOL-APP")]),
+            "tool-app-2"
+        );
+        assert_eq!(
+            unique(
+                "app",
+                "tool",
+                &[named("app"), named("tool-app"), named("tool-app-2")]
+            ),
+            "tool-app-3"
+        );
+    }
+
+    /// The flags IntelliSense reads: `/I` and `/external:I` directories,
+    /// `/D` definitions and `/std:`, each value joined or the next
+    /// argument; other flags are left.
+    ///
+    /// Mutation: skip `/external:I`, or the split form; this test fails.
+    #[test]
+    fn intellisense_reads_include_define_and_standard_flags() {
+        let flags: Vec<String> = [
+            "/c",
+            "/IC:/a",
+            "/I",
+            "C:/b",
+            "/external:IC:/c",
+            "/external:I",
+            "C:/d",
+            "/DX=1",
+            "/D",
+            "Y",
+            "/std:c17",
+            "/W4",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let (includes, defines, options) = read_flags(&flags);
+        assert_eq!(includes, ["C:/a", "C:/b", "C:/c", "C:/d"]);
+        assert_eq!(defines, ["X=1", "Y"]);
+        assert_eq!(options, ["/std:c17"]);
+    }
+
+    /// The Solution Explorer lists the sources and headers of `src/`,
+    /// `include/` and `tests/`, by extension in any case.
+    ///
+    /// Mutation: leave out `tests/`, an extension, or upper case; this
+    /// test fails.
+    #[test]
+    fn a_project_lists_its_sources_and_headers() {
+        let dir = std::env::temp_dir().join(format!("cuno-vs-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in [
+            "src/a.c",
+            "src/b.cc",
+            "src/C.CPP",
+            "src/d.cxx",
+            "include/e.hh",
+            "include/f.hxx",
+            "include/g.inl",
+            "include/h.h",
+            "tests/t.cpp",
+            "tests/u.hpp",
+            "src/notes.txt",
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+        }
+        let (sources, headers) = files(&dir);
+        let names = |paths: &[PathBuf]| -> Vec<String> {
+            paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(&sources), ["C.CPP", "a.c", "b.cc", "d.cxx", "t.cpp"]);
+        assert_eq!(names(&headers), ["e.hh", "f.hxx", "g.inl", "h.h", "u.hpp"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that cannot be written is a setup error naming it and why.
+    ///
+    /// Mutation: drop the reason, or make it a usage error; this test
+    /// fails.
+    #[test]
+    fn an_unwritable_file_names_itself_and_why() {
+        let error = IdeError::Unwritable {
+            path: PathBuf::from("x/a.sln"),
+            reason: "Access is denied".to_owned(),
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot write {}: Access is denied",
+                Path::new("x/a.sln").display()
+            )
+        );
+        assert_eq!(
+            cuno_core::CunoError::exit_class(&error),
+            cuno_core::ExitClass::Setup
         );
     }
 }

@@ -1139,7 +1139,7 @@ The exit code is 0 on success, and 3 when `Cuno.toml` cannot be read, the depend
 
 ### `cuno ide vs`
 
-Writes a Visual Studio solution to `ide/vs/` in the output directory (`target/ide/vs/<name>.sln` and one `<name>.vcxproj` per project). In a workspace, every member goes into one solution. After writing, it shows the following line.
+Writes a Visual Studio solution to `ide/vs/` in the output directory (`target/ide/vs/<name>.sln` and one `<name>.vcxproj` per project). The solution is named after the package for a package, and after the root directory for a workspace (a workspace has no name). In a workspace, every member goes into one solution. A workspace with no members is the same error as for `cuno build`. After writing, it shows the following line.
 
 ```text
    Generated target/ide/vs/<name>.sln
@@ -1149,9 +1149,17 @@ Writes a Visual Studio solution to `ide/vs/` in the output directory (`target/id
   - Build runs `cuno build` (`--release` for `Release`), and so does Rebuild (cuno decides by itself what is out of date). Clean in VS does nothing (because `cuno clean` deletes the output directory, this solution included).
   - cuno is called by the absolute path of the cuno executable that wrote the solution. The working directory is the package root.
   - Reason: cuno alone decides the build flags, so nothing is ever built with settings that differ from `Cuno.toml`. The output directory is not committed, so it can hold paths of that machine.
+- A project is named after its executable (a package without executables, after the package). When that name is the same as another project's (including a difference in case only, because on Windows that is the same file), it becomes `<package>-<executable>`, and if that collides too, `-2`, `-3`, ... is appended.
 - A package with executables gets one project per executable, and the debugger (F5) starts that profile's executable with the package root as the working directory. A package without executables (a library only) gets one build-only project.
 - For IntelliSense, each project carries the same include paths, definitions and standard as that package's MSVC compilation. Sources and headers are listed as files of the project.
-- cuno writes only what it generated (marked as cuno's at the top). Every run rewrites the same content. The `.vcxproj.user` that Visual Studio creates alongside (the user's settings, such as command-line arguments) is not rewritten.
+- cuno writes only what it generated (marked as cuno's at the top). Every run rewrites the same content. When a file without the mark is already in that place, cuno does not rewrite it and warns. The `.vcxproj.user` that Visual Studio creates alongside (the user's settings, such as command-line arguments) is not rewritten.
+
+  ```text
+  warning: target/ide/vs/<file> was not written: it is not one cuno generated
+  ```
+
+- When the output directory does not exist yet, cuno creates it and, as a build does, places cuno's mark in it (so that `cuno clean` can delete it; see [build.md](build.md#output-directory)).
+- A `%` in the build command is written as `%%`, so that cmd.exe does not read it as an environment variable (for projects whose paths contain `%`).
 - When the selected compiler is neither MSVC nor clang-cl, cuno writes the solution and warns, because the Visual Studio debugger cannot read the debug information of clang (GNU style) or GCC.
 
   ```text

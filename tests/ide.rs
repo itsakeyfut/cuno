@@ -282,3 +282,96 @@ fn ide_vs_is_refused_off_windows() {
     );
     assert!(!p.path().join("app/target/ide").exists());
 }
+
+/// The solution of a package is named after the package, whatever its
+/// directory; the output directory it makes is cuno's, so `cuno clean`
+/// removes it; a file there without cuno's mark is kept and said; and a
+/// workspace of no members is refused as `cuno build` refuses it.
+///
+/// Mutation: name the solution after the directory, leave the output
+/// directory unmarked, overwrite a file cuno did not write, or write an
+/// empty solution for an empty workspace; this test fails.
+#[cfg(windows)]
+#[test]
+fn ide_vs_writes_only_what_is_cuno_s() {
+    let p = Project::new()
+        .file(
+            "dir/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("dir/src/main.cpp", "int main() { return 0; }\n");
+    let run = cuno_in(&p, "dir", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("Generated target/ide/vs/app.sln"),
+        "{}",
+        run.stderr
+    );
+    let mine = p.path().join("dir/target/ide/vs/app.vcxproj");
+    std::fs::write(&mine, "hand-written\n").unwrap();
+    let again = cuno_in(&p, "dir", &["ide", "vs"]);
+    assert_eq!(again.code, Some(0), "{}", again.stderr);
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "hand-written\n");
+    assert!(
+        again.stderr.contains(
+            "warning: target/ide/vs/app.vcxproj was not written: it is not one cuno generated"
+        ),
+        "{}",
+        again.stderr
+    );
+    let clean = cuno_in(&p, "dir", &["clean"]);
+    assert_eq!(clean.code, Some(0), "{}", clean.stderr);
+    assert!(!p.path().join("dir/target").exists());
+
+    let p = Project::new().file("ws/Cuno.toml", "[workspace]\nmembers = []\n");
+    let run = cuno_in(&p, "ws", &["ide", "vs"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("has no members to build"),
+        "{}",
+        run.stderr
+    );
+    assert!(!p.path().join("ws/target/ide").exists());
+}
+
+/// MSVC and clang-cl write debug information VS's debugger reads, so no
+/// warning; clang (GNU-style) does not, so a warning and its help.
+///
+/// Mutation: warn for clang-cl, or not for clang; this test fails.
+#[cfg(windows)]
+#[test]
+fn ide_vs_warns_only_where_vs_cannot_debug() {
+    use support::compilers::{Compiler, Language, require};
+    for (name, compiler, warned) in [
+        ("msvc", Compiler::Msvc, false),
+        ("clang-cl", Compiler::ClangCl, false),
+        ("clang", Compiler::Clang, true),
+    ] {
+        if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                &format!(
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"{name}\"\n"
+                ),
+            )
+            .file("app/src/main.cpp", "int main() { return 0; }\n");
+        let run = cuno_in(&p, "app", &["ide", "vs"]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(
+            run.stderr.contains("Visual Studio's debugger cannot read"),
+            warned,
+            "{name}: {}",
+            run.stderr
+        );
+        assert_eq!(
+            run.stderr
+                .contains("help: select msvc or clang-cl in [toolchain] compiler"),
+            warned,
+            "{name}: {}",
+            run.stderr
+        );
+    }
+}
