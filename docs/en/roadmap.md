@@ -147,6 +147,7 @@ Make day-to-day development comfortable.
 - Custom profiles (`inherits`), `[alias]`
 - Workspaces (multiple packages)
 - Sharing common settings (a base for `[fmt]`, `[lint]` and `[build]`) across repositories
+- Add four recipes: nlohmann/json, spdlog, Dear ImGui and tinygltf. For that, make a library with no build upstream expressible in a recipe that lists its sources for cuno to build
 - A public site: cuno's home page (what it is, how to install it) and its documentation, user-facing guides with the specs beside them as reference. In English and Japanese, on GitHub Pages. Done first in M9, after v0.5.0 is released
   - Reason: M8 brought the three operating systems level, so cuno is ready to be used. A place to read how to use it comes before more features
 
@@ -181,27 +182,24 @@ What the current recipe format lacks (builds other than CMake, definitions hande
 
 Commonly used in game development:
 
-1. Dear ImGui (no CMake build upstream; the rendering and input backends are to be chosen)
-2. SDL_image, SDL_ttf and SDL_mixer (a dependency on another recipe: sdl3)
-3. miniaudio (header-only)
-4. assimp (many settings)
-5. freetype (a dependency on another recipe: zlib; it can be turned off when not used)
-6. Jolt Physics (the CMake files are not at the root of the sources)
-7. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
-8. tinyobjloader
+1. SDL_image, SDL_ttf and SDL_mixer (a dependency on another recipe: sdl3)
+2. miniaudio (header-only)
+3. assimp (many settings)
+4. freetype (a dependency on another recipe: zlib; it can be turned off when not used)
+5. Jolt Physics (the CMake files are not at the root of the sources)
+6. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
+7. tinyobjloader
 
 Widely used in C/C++:
 
-9. nlohmann/json (header-only)
-10. fmt
-11. spdlog (used header-only; building it as a library needs definitions passed to the dependent's compiles)
-12. zlib
-13. libpng (a dependency on another recipe: zlib)
-14. yaml-cpp (definitions passed to the dependent's compiles)
-15. tinyxml2
-16. CLI11 (header-only)
-17. Eigen (header-only)
-18. curl (many settings; TLS uses the OS's)
+8. fmt
+9. zlib
+10. libpng (a dependency on another recipe: zlib)
+11. yaml-cpp (definitions passed to the dependent's compiles)
+12. tinyxml2
+13. CLI11 (header-only)
+14. Eigen (header-only)
+15. curl (many settings; TLS uses the OS's)
 
 What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#the-index-and-recipes).
 

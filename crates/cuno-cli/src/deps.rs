@@ -887,8 +887,8 @@ fn render_tree(resolved: &Resolved, terminal: bool) -> String {
             .unwrap_or_default()
             .into();
         // A recipe's features turned on (`dependencies.md`, "features (conditional features)").
-        let features = match package.recipe().map(|r| r.features.as_slice()) {
-            Some(features) if !features.is_empty() => {
+        let features = match package.kind.features() {
+            features if !features.is_empty() => {
                 format!(
                     " [{}]",
                     OutsideText::from(features.join(", ")).shown(terminal)

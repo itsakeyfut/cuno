@@ -507,6 +507,9 @@ examples! {
     cpp_json = "cpp/json" ignore "fetches nlohmann/json; run with --ignored",
     // Fetches spdlog: run by hand with --ignored.
     cpp_logging = "cpp/logging" ignore "fetches spdlog; run with --ignored",
+    // Fetches and builds GLFW and Dear ImGui, and needs Vulkan installed:
+    // run by hand with --ignored.
+    cpp_imgui_vulkan = "cpp/imgui-vulkan" ignore "fetches and builds GLFW and Dear ImGui, needs Vulkan; run with --ignored",
     cpp_c_in_cpp = "cpp/c-in-cpp",
     cpp_std_release = "cpp/std-release",
     cpp_fmt_lint = "cpp/fmt-lint",

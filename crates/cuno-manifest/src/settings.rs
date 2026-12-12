@@ -98,6 +98,10 @@ pub enum PackageKind {
     /// (`system = true`; `docs/en/specs/dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     Installed,
+    /// A library from the recipe index cuno compiles from the sources its
+    /// recipe lists (`build-system = "sources"`; `docs/en/specs/
+    /// dependencies.md`, "The index and recipes").
+    Listed(Box<ListedSources>),
 }
 
 impl PackageKind {
@@ -105,9 +109,47 @@ impl PackageKind {
     pub fn recipe(&self) -> Option<&RecipeBuild> {
         match self {
             PackageKind::Recipe(build) => Some(build.as_ref()),
-            PackageKind::Sources | PackageKind::HeaderOnly | PackageKind::Installed => None,
+            PackageKind::Sources
+            | PackageKind::HeaderOnly
+            | PackageKind::Installed
+            | PackageKind::Listed(_) => None,
         }
     }
+
+    /// The recipe's features it is built with, in name order; none for a
+    /// package that is not built from a recipe.
+    pub fn features(&self) -> &[String] {
+        match self {
+            PackageKind::Recipe(build) => &build.features,
+            PackageKind::Listed(listed) => &listed.features,
+            PackageKind::Sources | PackageKind::HeaderOnly | PackageKind::Installed => &[],
+        }
+    }
+
+    /// Whether it is a library of the recipe index, whose headers the user
+    /// cannot edit and which does not use `<NAME>_API`
+    /// (`docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    pub fn from_index(&self) -> bool {
+        match self {
+            PackageKind::Sources => false,
+            PackageKind::Recipe(_)
+            | PackageKind::HeaderOnly
+            | PackageKind::Installed
+            | PackageKind::Listed(_) => true,
+        }
+    }
+}
+
+/// What a library cuno compiles from its recipe's list is built from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedSources {
+    /// The sources, absolute, in the order the recipe and then its
+    /// features list them.
+    pub sources: Vec<PathBuf>,
+    /// The recipe's features turned on, in name order: their sources are
+    /// in `sources`.
+    pub features: Vec<String>,
 }
 
 /// What a library from a recipe is built from and with, resolved before the
@@ -1065,6 +1107,27 @@ mod tests {
     use cuno_core::NameCase;
 
     use super::*;
+
+    /// A library cuno compiles from its recipe's list is one of the index,
+    /// whose headers dependents take as system headers and which does not
+    /// use `<NAME>_API`, and it reports the features it is built with
+    /// (`docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    ///
+    /// Mutation: count a listed library as the user's own, or report no
+    /// features for it; this test fails.
+    #[test]
+    fn a_listed_library_is_one_of_the_index() {
+        let listed = PackageKind::Listed(Box::new(ListedSources {
+            sources: Vec::new(),
+            features: vec!["glfw".to_owned()],
+        }));
+        assert!(listed.from_index());
+        assert_eq!(listed.features(), ["glfw"]);
+        assert!(!PackageKind::Sources.from_index());
+        assert!(PackageKind::HeaderOnly.from_index());
+        assert!(PackageKind::Sources.features().is_empty());
+    }
 
     const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
 

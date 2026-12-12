@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cuno_manifest::{CompilerName, LibKind, Manifest, Os, PackageKind, Profile, ResolvedPackage};
+use cuno_manifest::{CompilerName, LibKind, Manifest, Os, Profile, ResolvedPackage};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{
     BuildSettings, CompileInput, Lang, LibraryKind, Mode, ProfileSettings, Standard,
@@ -165,11 +165,7 @@ pub fn compile_settings(
         // where exceptions or RTTI are off, as compilers let code using
         // them through there (`docs/en/specs/dependencies.md`, "Building
         // together with dependencies").
-        let from_index = match dependency.kind {
-            PackageKind::Sources => false,
-            PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => true,
-        };
-        if from_index {
+        if dependency.kind.from_index() {
             let headers = if build.exceptions && build.rtti {
                 &mut system_headers
             } else {
@@ -232,6 +228,7 @@ fn default_manifest() -> Manifest {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use cuno_manifest::PackageKind;
     use cuno_toolchain::HostOs;
     use cuno_toolchain::flags::compile_flags;
 

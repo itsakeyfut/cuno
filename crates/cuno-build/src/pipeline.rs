@@ -976,14 +976,26 @@ fn plan_dependency(
             );
         }
         PackageKind::Sources => true,
-        PackageKind::HeaderOnly | PackageKind::Installed => false,
+        PackageKind::HeaderOnly | PackageKind::Installed | PackageKind::Listed(_) => false,
     };
     let tool = &request.toolchain;
     let name = &dependency.manifest.package.name;
     let mut sources = if !scanned {
+        // A library its recipe lists the sources of is those alone, each
+        // a C or C++ source, which `recipe::read` checked.
+        let listed = match &dependency.kind {
+            PackageKind::Listed(listed) => listed.sources.as_slice(),
+            _ => &[],
+        };
         sources::Sources {
             bins: Vec::new(),
-            body: Vec::new(),
+            body: listed
+                .iter()
+                .map(|path| sources::Source {
+                    lang: sources::language(path).expect("a recipe lists only C and C++ sources"),
+                    path: path.clone(),
+                })
+                .collect(),
             integration_tests: Vec::new(),
             test_helpers: Vec::new(),
             warnings: Vec::new(),

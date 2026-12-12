@@ -33,8 +33,8 @@ pub use project::{
 };
 pub use rule::{Piece, Placeholder, Rule, Template, joined};
 pub use settings::{
-    CliSettings, Compatibility, Inputs, OutputDir, PROJECT_CLANG_FORMAT_IGNORED, PackageKind,
-    RecipeBuild, ResolvedPackage, Settings, Term, resolve, resolve_user,
+    CliSettings, Compatibility, Inputs, ListedSources, OutputDir, PROJECT_CLANG_FORMAT_IGNORED,
+    PackageKind, RecipeBuild, ResolvedPackage, Settings, Term, resolve, resolve_user,
 };
 pub use workspace::{
     Member, Workspace, find_workspace, load_package, member_of, parse_package, read_workspace,
