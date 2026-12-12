@@ -125,6 +125,35 @@ fn outside(name: &str) -> bool {
         || name.split(['/', '\\']).any(|part| part == "..")
 }
 
+/// The file naming the links left out of extracting into `into`: beside
+/// it, so that it is not extracted among the archive's files.
+fn exclusions_file(into: &Path) -> PathBuf {
+    let mut name = into.as_os_str().to_owned();
+    name.push(".links");
+    PathBuf::from(name)
+}
+
+/// The symbolic links an archive holds, by name: each line of `verbose`
+/// (`tar -tvf`) beginning `l` is a link, whose name is the same line of
+/// `names` (`tar -tf`), which lists in the same order. `Err` with a link's
+/// name that cannot be left out as itself: one `tar` would read as a
+/// pattern, or one it does not list as it is, which it does for a name
+/// outside printable ASCII (in the console's code page) and escapes a
+/// backslash or a newline in.
+fn links_in(names: &str, verbose: &str) -> Result<Vec<String>, String> {
+    let mut links = Vec::new();
+    for (name, line) in names.lines().zip(verbose.lines()) {
+        if line.starts_with('l') {
+            let listed_as_is = name.chars().all(|c| matches!(c, ' '..='~'));
+            if !listed_as_is || name.contains(['*', '?', '[', '\\']) {
+                return Err(name.to_owned());
+            }
+            links.push(name.to_owned());
+        }
+    }
+    Ok(links)
+}
+
 /// One dependency fetched from a URL, as the errors and the status lines
 /// name it.
 pub struct Wanted<'a> {
@@ -436,9 +465,40 @@ impl<'a> Cache<'a> {
                 });
             }
         }
+        // Windows' `tar` cannot create a link, and fails the whole
+        // extraction on one: they are left out there
+        // (`dependencies.md`, "Fetching and the cache").
+        let mut excluded: Vec<std::ffi::OsString> = Vec::new();
+        if extractor == Extractor::Tar && self.fetch_host == cuno_core::HostOs::Windows {
+            let verbose = self.run_extractor(wanted, extractor, &["-tvf".as_ref(), file], into)?;
+            let links = links_in(
+                &String::from_utf8_lossy(&listed),
+                &String::from_utf8_lossy(&verbose),
+            )
+            .map_err(|name| ConfigError {
+                message: format!(
+                    "{} holds the link {name}, which cuno cannot leave out on Windows",
+                    wanted.url
+                ),
+                location: None,
+                help: Some("cuno cannot use this archive on Windows".to_owned()),
+                quoted: Vec::new(),
+            })?;
+            if !links.is_empty() {
+                // In a file: hundreds of names would pass the command
+                // line's length.
+                let list = exclusions_file(into);
+                let text: String = links.iter().map(|l| format!("{l}\n")).collect();
+                std::fs::write(&list, text).map_err(|e| unwritable(&list, e))?;
+                excluded.push("-X".into());
+                excluded.push(list.into_os_string());
+            }
+        }
         let into_dir = into.as_os_str();
+        let mut tar: Vec<&std::ffi::OsStr> = vec!["-xmf".as_ref(), file, "-C".as_ref(), into_dir];
+        tar.extend(excluded.iter().map(|e| e.as_os_str()));
         let extract: &[&std::ffi::OsStr] = match extractor {
-            Extractor::Tar => &["-xmf".as_ref(), file, "-C".as_ref(), into_dir],
+            Extractor::Tar => &tar,
             Extractor::Unzip => &[
                 "-q".as_ref(),
                 "-o".as_ref(),
@@ -448,8 +508,13 @@ impl<'a> Cache<'a> {
                 into_dir,
             ],
         };
-        self.run_extractor(wanted, extractor, extract, into)
-            .map(drop)
+        let extracted = self
+            .run_extractor(wanted, extractor, extract, into)
+            .map(drop);
+        if !excluded.is_empty() {
+            let _ = std::fs::remove_file(exclusions_file(into));
+        }
+        extracted
     }
 
     /// `sources/git/<kind>/<first 16 digits of the SHA-256 of the URL>`.
@@ -1414,17 +1479,29 @@ mod tests {
             Extractor::Unzip
         );
         let tar_of = |host| cuno_fetch::system_tar(&env, host).unwrap();
-        for (host, kind) in [
-            (cuno_core::HostOs::Linux, ArchiveKind::TarGz),
-            (cuno_core::HostOs::Windows, ArchiveKind::Zip),
+        // Windows lists the archive twice, the second time for its links
+        // (`dependencies.md`, "Fetching and the cache").
+        for (host, kind, listings) in [
+            (cuno_core::HostOs::Linux, ArchiveKind::TarGz, &["-tf"][..]),
+            (
+                cuno_core::HostOs::Windows,
+                ArchiveKind::Zip,
+                &["-tf", "-tvf"][..],
+            ),
         ] {
             let ran = ran(host, kind);
             let programs: Vec<&PathBuf> = ran.iter().map(|(p, _, _)| p).collect();
             assert_eq!(
                 programs,
-                [&tar_of(host), &tar_of(host)],
+                vec![&tar_of(host); listings.len() + 1],
                 "{host:?} {kind:?}"
             );
+            let firsts: Vec<std::ffi::OsString> =
+                ran.iter().map(|(_, a, _)| a[0].clone()).collect();
+            let mut wanted: Vec<std::ffi::OsString> =
+                listings.iter().map(std::ffi::OsString::from).collect();
+            wanted.push("-xmf".into());
+            assert_eq!(firsts, wanted, "{host:?} {kind:?}");
         }
     }
 
@@ -1737,6 +1814,45 @@ mod tests {
             ("https://x/download?file=f.zip", None),
         ] {
             assert_eq!(ArchiveKind::of(url), kind, "{url}");
+        }
+    }
+
+    /// A verbose listing's `l` lines are the links, named by the plain
+    /// listing's same lines; one a pattern would match more than itself is
+    /// refused by name.
+    ///
+    /// Mutation: take every entry, none, the verbose line as the name, or
+    /// accept a pattern character; this test fails.
+    #[test]
+    fn the_links_an_archive_holds_are_read_from_its_listings() {
+        let names = "lib-1/\nlib-1/a.c\nlib-1/old/Makefile\nlib-1/old/Makefile.dev\n";
+        let verbose = "drwxr-xr-x  0 root root 0 Nov 07 18:05 lib-1/\n\
+                       -rw-r--r--  0 root root 9 Nov 07 18:05 lib-1/a.c\n\
+                       lrwxrwxrwx  0 root root 0 Nov 07 18:05 lib-1/old/Makefile -> Makefile.dev\n\
+                       -rw-r--r--  0 root root 9 Nov 07 18:05 lib-1/old/Makefile.dev\n";
+        assert_eq!(
+            links_in(names, verbose),
+            Ok(vec!["lib-1/old/Makefile".to_owned()])
+        );
+        assert_eq!(
+            links_in(
+                "x/a*\n",
+                "lrwxrwxrwx 0 root root 0 Nov 07 18:05 x/a* -> b\n"
+            ),
+            Err("x/a*".to_owned())
+        );
+        assert_eq!(links_in(names, ""), Ok(Vec::new()));
+        // Listed otherwise than they are named: in the console's code page,
+        // or with an escape.
+        for name in ["x/\u{fffd}lnk", "x/bs\\\\lnk", "x/nl\\nlnk"] {
+            assert_eq!(
+                links_in(
+                    &format!("{name}\n"),
+                    "lrwxrwxrwx 0 root root 0 Nov 07 18:05 l -> b\n"
+                ),
+                Err(name.to_owned()),
+                "{name}"
+            );
         }
     }
 }

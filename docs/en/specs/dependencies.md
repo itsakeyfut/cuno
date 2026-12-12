@@ -161,6 +161,14 @@ help: cuno reads .zip and .tar.gz archives
 
 If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
 
+- On Windows, the symbolic links an archive holds are not extracted (everything else is). The archive's contents are listed before extracting, and it is extracted without the links (the names left out are handed to `tar` in a file, so that any number of them works). A link with one of the following names cannot be left out, so nothing is extracted and it is an error (exit code 3): one holding `*`, `?`, `[` or `\` (which `tar` reads as a pattern), and one holding a character outside printable ASCII (Windows' `tar` lists in the console's code page, not as the name is). A character the code page has a substitute for (`é` listed as `e`, for instance) cannot be told apart, and becomes `tar`'s extraction error. On Linux and macOS, links are extracted too.
+
+  ```text
+  error: <URL> holds the link <name>, which cuno cannot leave out on Windows
+  help: cuno cannot use this archive on Windows
+  ```
+
+  - Reason: Windows' `tar` cannot create a symbolic link without the privilege to, and fails the whole extraction. A link that has nothing to do with the library (such as one inside tinygltf's `attic/`) would make the library unusable. If the library uses a link that was skipped, compiling it fails, saying the file is missing.
 - `tar` is passed none of the environment variables that change its behavior (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behavior).
 - Linux's `unzip` is likewise passed none of the environment variables that change its behavior (`UNZIP`, `UNZIPOPT`, `ZIPINFO`, `ZIPINFOOPT`). Before extracting, cuno lists the names inside; if any name points outside the target through `..`, an absolute path or a drive, nothing is extracted and it is an error (exit code 3).
 

@@ -3399,3 +3399,70 @@ fn a_feature_dependency_is_shown_at_the_entry_turning_it_on() {
         built.stderr
     );
 }
+
+/// An archive holding symbolic links is extracted on Windows without them,
+/// which Windows' `tar` cannot create, however many there are, and the
+/// library in it builds (`docs/en/specs/dependencies.md`, "Fetching and
+/// the cache").
+///
+/// Mutation: extract the links too on Windows, pass each on the command
+/// line, or leave the list of them behind; this test fails.
+#[test]
+fn an_archive_holding_links_is_used_without_them() {
+    use support::archive::{TarEntry, tar_gz_of};
+    let Some(&(name, _)) = COMPILERS
+        .iter()
+        .find(|&&(_, c)| require(c, Language::C, "x.c", "x.exe").is_some())
+    else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\nlst = \"1\"\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <lst.h>\n\n\
+             int main(void) {\n    printf(\"%d\\n\", lst());\n    return 0;\n}\n",
+        );
+    let write = |links: &[String]| {
+        let archive = p.path().join("lst-1.0.0.tar.gz");
+        let mut entries = vec![
+            TarEntry::File("lst-1.0.0/lst.h", b"int lst(void);\n"),
+            TarEntry::File("lst-1.0.0/lst.c", b"int lst(void) { return 8; }\n"),
+            TarEntry::File("lst-1.0.0/old/Makefile.dev", b"all:\n"),
+        ];
+        entries.extend(links.iter().map(|l| TarEntry::Link(l, "Makefile.dev")));
+        std::fs::write(&archive, tar_gz_of(&entries)).unwrap();
+        let dir = p.path().join("idx/ls");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("lst.toml"),
+            format!(
+                "name = \"lst\"\nkind = \"static\"\nbuild-system = \"sources\"\n\
+                 sources = [\"lst.c\"]\ninclude = \".\"\n\n\
+                 [[version]]\nversion = \"1.0.0\"\nurl = \"{}\"\nsha256 = \"{}\"\n",
+                support::file_url(&archive),
+                sha256(&archive)
+            ),
+        )
+        .unwrap();
+    };
+    set_index(&p);
+    // Enough, with long names, to pass Windows' command line of 32767.
+    let many: Vec<String> = (0..600)
+        .map(|i| format!("lst-1.0.0/old/{i:04}_{}", "n".repeat(60)))
+        .collect();
+    write(&many);
+    let ran = cuno(&p, &["run", "--compiler", name], None);
+    assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
+    assert_eq!(ran.stdout.trim(), "8", "{name}");
+    // The list of links left out is not left behind.
+    let leftover: Vec<_> = std::fs::read_dir(p.home().join("sources/url"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n.to_string_lossy().ends_with(".links"))
+        .collect();
+    assert!(leftover.is_empty(), "{leftover:?}");
+}
