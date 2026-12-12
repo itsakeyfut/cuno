@@ -1,0 +1,6 @@
+[package]
+name = "logging-cpp"
+version = "0.1.0"
+
+[dependencies]
+spdlog = "1.17.0"
