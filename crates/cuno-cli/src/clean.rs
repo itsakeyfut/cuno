@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 
 use cuno_build::layout::{Layout, is_claimed};
 use cuno_core::{CunoError, ExitClass, Shell};
-use cuno_manifest::{ConfigError, Settings};
+use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
 use cuno_toolchain::{HostOs, Target};
 
-use crate::build::{in_project_or_workspace, profile_named};
+use crate::build::{in_project_or_workspace, no_profile, profile_named};
 
 /// The options of `cuno clean`.
 #[derive(Debug, Default)]
@@ -37,9 +37,18 @@ pub fn clean(
 ) -> Result<(), Box<dyn CunoError>> {
     let profile = match (args.release, &args.profile) {
         (false, None) => None,
-        (release, name) => Some(profile_named(release, name.as_deref())?),
+        (release, name) => Some(profile_named(release, name.as_deref())),
     };
     let settings = in_project_or_workspace(resolved, cwd)?;
+    // A profile any package of the project defines names a directory it
+    // can have built.
+    if let Some(profile) = profile {
+        let packages: Vec<&ResolvedPackage> =
+            settings.project.iter().chain(&settings.members).collect();
+        if !packages.iter().any(|p| p.manifest.has_profile(profile)) {
+            return Err(no_profile(profile, None, &packages));
+        }
+    }
     let root = settings
         .project
         .as_ref()

@@ -387,15 +387,15 @@ pub(crate) fn dev_rules<'p>(
     let dependencies = dependency_rules(
         package,
         target_dir,
-        Profile::Dev,
+        Profile::DEV,
         host,
         target,
         env,
         members,
     )?;
-    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::Dev);
+    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::DEV);
     let gen_dir =
-        Layout::new(target_dir, Profile::Dev, root, host, target).gen_dir(&manifest.package.name);
+        Layout::new(target_dir, Profile::DEV, root, host, target).gen_dir(&manifest.package.name);
     let steps = crate::rules::plan(
         &manifest.package.name,
         &rules,
@@ -704,7 +704,7 @@ mod tests {
             dependency_rules(
                 &game,
                 &target_dir,
-                Profile::Dev,
+                Profile::DEV,
                 host,
                 target,
                 &env,

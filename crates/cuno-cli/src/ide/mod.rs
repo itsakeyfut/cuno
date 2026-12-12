@@ -8,6 +8,9 @@ use std::fmt;
 
 use cuno_core::{CunoError, ExitClass};
 
+/// The directory in the output directory the IDEs' files go in.
+pub(crate) const IDE_DIR: &str = "ide";
+
 /// Whether the file at `path` is somebody else's, to be kept rather than
 /// written: there, and either not text or without cuno's mark, which
 /// `marked` looks for, a byte order mark before it skipped
@@ -65,6 +68,17 @@ impl CunoError for IdeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ide` is a name a custom profile cannot take, as cuno writes the
+    /// IDEs' files there in the output directory.
+    ///
+    /// Mutation: write the IDEs' files elsewhere in the output directory
+    /// without reserving the name, or drop `ide` from the names; this test
+    /// fails.
+    #[test]
+    fn the_ide_directory_is_reserved_from_profiles() {
+        assert!(cuno_manifest::RESERVED_PROFILE_NAMES.contains(&IDE_DIR));
+    }
 
     /// A file is written over only when it carries cuno's mark: one that
     /// is not there is written; one without the mark, one not UTF-8, and

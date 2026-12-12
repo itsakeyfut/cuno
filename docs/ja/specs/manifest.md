@@ -123,7 +123,6 @@ MVP 外の項目や値は、指定されたときの扱いで 2 種類に分け�
 - `compiler = "safec"`（`--compiler`、`CUNO_COMPILER`、config.toml での指定を含む）
   - 使うコンパイラとして選ばれたときだけエラーにする。上位の層で別のコンパイラに上書きされていればエラーにしない（`[toolchain.version]` が使うコンパイラの制約だけを見るのと同じ）。
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
-- 独自プロファイル（`inherits`、および `dev` / `release` 以外の `--profile`）
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]` の `link`・`default-features`・`optional`・`package`
@@ -456,7 +455,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 
 ### `[profile.<name>]`
 
-標準で `dev`（既定）と `release` を持つ。独自プロファイルは `inherits` で既存のものを継承して作る（[build.md](build.md)）。
+標準で `dev`（既定）と `release` を持つ。独自プロファイルは `inherits` で既存のものを継承して作る（[build.md](build.md#プロファイル)）。
 
 | 項目 | `dev` の既定 | `release` の既定 | 説明 |
 |---|---|---|---|

@@ -833,7 +833,7 @@ mod tests {
         app.dependencies.push(std::sync::Arc::new(mini));
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
-            Profile::Dev,
+            Profile::DEV,
             root.path(),
             HostOs::Linux,
             Target::native(HostOs::Linux).unwrap(),
@@ -944,7 +944,7 @@ mod tests {
             let held = hold_recipe_homes(
                 &[&game, &editor],
                 &tool,
-                Profile::Dev,
+                Profile::DEV,
                 Target::native(HostOs::current()).unwrap(),
                 &mut shell,
             )
@@ -992,7 +992,7 @@ mod tests {
             let package = ResolvedPackage::new(dir.path(), manifest);
             recipe_home(
                 tool,
-                Profile::Dev,
+                Profile::DEV,
                 Target::native(HostOs::Windows).unwrap(),
                 &package,
                 recipe,

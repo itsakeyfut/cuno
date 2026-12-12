@@ -322,3 +322,23 @@ fn make_link(link: &std::path::Path, to: &std::path::Path) {
 fn make_link(link: &std::path::Path, to: &std::path::Path) {
     std::os::unix::fs::symlink(to, link).unwrap();
 }
+
+/// `--profile` takes a custom profile the project defines and removes its
+/// directory alone.
+///
+/// Mutation: refuse a profile `Cuno.toml` defines, or remove another
+/// profile's directory; this test fails.
+#[test]
+fn a_custom_profile_s_output_is_removed_alone() {
+    let project = built()
+        .file(
+            "Cuno.toml",
+            &format!("{MANIFEST}[profile.profiling]\ninherits = \"release\"\n"),
+        )
+        .file("target/profiling/app.exe", "");
+    let run = project.cuno(&["clean", "--profile", "profiling"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!project.path().join("target/profiling").exists());
+    assert!(project.path().join("target/release/app.exe").is_file());
+    assert!(project.path().join("target/debug/app.exe").is_file());
+}

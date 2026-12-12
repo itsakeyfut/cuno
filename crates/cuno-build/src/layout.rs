@@ -172,10 +172,13 @@ enum Variant {
 
 /// The directory a profile's output goes in: `debug` for `dev`, as cuno's
 /// users of Cargo expect, and the profile's own name otherwise.
+/// A custom profile cannot take a name cuno writes here
+/// ([`cuno_manifest::RESERVED_PROFILE_NAMES`]).
 fn profile_dir_name(profile: Profile) -> &'static str {
-    match profile {
-        Profile::Dev => "debug",
-        Profile::Release => "release",
+    if profile == Profile::DEV {
+        "debug"
+    } else {
+        profile.as_str()
     }
 }
 
@@ -456,6 +459,25 @@ impl Layout {
 mod tests {
     use super::*;
 
+    /// A custom profile cannot take a name the output directory already
+    /// holds: each directory cuno writes there is one of the reserved
+    /// names, and a custom profile builds under its own name.
+    ///
+    /// Mutation: write the recipes or a built-in profile elsewhere without
+    /// reserving its name, or put a custom profile in its parent's
+    /// directory; this test fails.
+    #[test]
+    fn a_profile_s_directory_is_its_own() {
+        let reserved = |name: &str| cuno_manifest::RESERVED_PROFILE_NAMES.contains(&name);
+        let target = cuno_manifest::OutputDir::default_in(Path::new("p"));
+        let recipes = recipes_dir(&target);
+        assert!(reserved(recipes.file_name().unwrap().to_str().unwrap()));
+        for profile in Profile::BUILT_IN {
+            assert!(reserved(profile_dir_name(profile)), "{profile:?}");
+        }
+        assert_eq!(profile_dir_name(Profile::named("profiling")), "profiling");
+    }
+
     /// A dependency's objects are named from its own directory, into the
     /// root's output directory, and every path is written from where the
     /// steps run, the root package's: for GCC, whose tools take a path from
@@ -468,7 +490,7 @@ mod tests {
         let target = cuno_manifest::OutputDir::for_tests(Path::new("C:/w/geo/examples/app/target"));
         let root = Layout::new(
             &target,
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/w/geo/examples/app"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -504,10 +526,10 @@ mod tests {
     /// extension from its object's name; this test fails.
     #[test]
     fn every_output_has_its_own_place_in_the_profile_dir() {
-        let dev = layout(Profile::Dev);
+        let dev = layout(Profile::DEV);
         assert_eq!(dev.profile_dir(), Path::new("C:/p/target/debug"));
         assert_eq!(
-            layout(Profile::Release).profile_dir(),
+            layout(Profile::RELEASE).profile_dir(),
             Path::new("C:/p/target/release")
         );
         let objects = [
@@ -540,7 +562,7 @@ mod tests {
         let root = Path::new("C:/日本/p");
         let dev = Layout::new(
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            Profile::Dev,
+            Profile::DEV,
             root,
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -588,7 +610,7 @@ mod tests {
     fn objects_stay_in_the_target_directory() {
         let dev = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p/x/.."),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -615,7 +637,7 @@ mod tests {
         for target in ["C:/p/target", "D:/elsewhere"] {
             let dev = Layout::new(
                 &cuno_manifest::OutputDir::for_tests(Path::new(target)),
-                Profile::Dev,
+                Profile::DEV,
                 Path::new("C:/p"),
                 HostOs::Windows,
                 Target::native(HostOs::Windows).unwrap(),
@@ -637,7 +659,7 @@ mod tests {
     fn a_target_directory_with_dot_dot_is_resolved() {
         let dev = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/src/../out")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("C:/p"),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -682,7 +704,7 @@ mod tests {
     /// `""`; this test fails.
     #[test]
     fn the_profile_s_own_directories_and_its_libraries_are_known() {
-        let dev = layout(Profile::Dev);
+        let dev = layout(Profile::DEV);
         let test = dev.for_tests();
         let profile = dev.profile_dir().to_owned();
         let made = [
@@ -727,7 +749,7 @@ mod tests {
             let root = Path::new(root);
             let dev = Layout::new(
                 &cuno_manifest::OutputDir::for_tests(root.join("target")),
-                Profile::Dev,
+                Profile::DEV,
                 root,
                 host,
                 linux,
@@ -775,7 +797,7 @@ mod tests {
         assert!(made.status.success(), "{made:?}");
         let dev = Layout::new(
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            Profile::Dev,
+            Profile::DEV,
             &root,
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -808,7 +830,7 @@ mod tests {
         assert!(made.status.success(), "{made:?}");
         let dev = Layout::new(
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            Profile::Dev,
+            Profile::DEV,
             &root,
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -827,7 +849,7 @@ mod tests {
     /// the program's objects too; this test fails.
     #[test]
     fn a_test_build_has_its_own_objects() {
-        let dev = layout(Profile::Dev);
+        let dev = layout(Profile::DEV);
         assert_eq!(
             dev.for_tests().object("app", Path::new("C:/p/src/a.cpp")),
             Path::new("C:/p/target/debug/test/app/src/a.cpp.obj")
@@ -846,7 +868,7 @@ mod tests {
     /// name it after the package alone; this test fails.
     #[test]
     fn a_link_keeps_its_lto_object_beside_the_package_s_objects() {
-        let dev = layout(Profile::Dev);
+        let dev = layout(Profile::DEV);
         assert_eq!(
             dev.lto_object("app", &dev.exe("hello")),
             Path::new("C:/p/target/debug/obj/app/hello.exe.lto.o")
@@ -872,7 +894,7 @@ mod tests {
     /// move the test directory; this test fails.
     #[test]
     fn a_test_build_has_its_own_executables_and_runtime_objects() {
-        let test = layout(Profile::Dev).for_tests();
+        let test = layout(Profile::DEV).for_tests();
         assert_eq!(test.test_dir(), Path::new("C:/p/target/debug/test"));
         assert_eq!(
             test.test_exe("app", "tests-foo"),
@@ -888,7 +910,7 @@ mod tests {
         );
         let other = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("/p"),
             HostOs::Linux,
             Target::native(HostOs::Linux).unwrap(),
@@ -905,7 +927,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "the test directory from a program's layout")]
     fn a_program_layout_has_no_test_directory() {
-        layout(Profile::Dev).test_dir();
+        layout(Profile::DEV).test_dir();
     }
 
     /// Mutation: let a test layout give a program's executable; this test
@@ -913,7 +935,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a program's executable from a test layout")]
     fn a_test_layout_has_no_program() {
-        layout(Profile::Dev).for_tests().exe("app");
+        layout(Profile::DEV).for_tests().exe("app");
     }
 
     /// Mutation: let a program's layout give a test executable; this test
@@ -921,7 +943,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a test executable from a program's layout")]
     fn a_program_layout_has_no_test_executable() {
-        layout(Profile::Dev).test_exe("app", "app");
+        layout(Profile::DEV).test_exe("app", "app");
     }
 
     /// A source in a `tests/` that is a junction leading out of the project
@@ -946,7 +968,7 @@ mod tests {
         assert!(made.status.success(), "{made:?}");
         let test = Layout::new(
             &cuno_manifest::OutputDir::for_tests(root.join("target")),
-            Profile::Dev,
+            Profile::DEV,
             &root,
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -963,7 +985,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a runtime object from a program's layout")]
     fn a_program_layout_has_no_runtime_object() {
-        layout(Profile::Dev).runtime_object("app", "test_main.c");
+        layout(Profile::DEV).runtime_object("app", "test_main.c");
     }
 
     /// Mutation: name the directory otherwise, or put it in a profile's;

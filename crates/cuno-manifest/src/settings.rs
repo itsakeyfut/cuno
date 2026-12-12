@@ -968,40 +968,61 @@ impl Manifest {
                     .map(|flags| BuildLayer::CompilerFlags(flags)),
             );
         }
-        layers.extend(
-            profile
-                .and_then(|p| self.profile_build.get(&p))
-                .map(BuildLayer::Table),
-        );
+        for profile in profile.map(|p| self.lineage(p)).unwrap_or_default() {
+            layers.extend(self.profile_build.get(&profile).map(BuildLayer::Table));
+        }
         layers
     }
 
-    /// `[profile.<profile>]` over the built-in defaults of `dev` and
-    /// `release`.
+    /// `profile` and the profiles it inherits, the built-in one it ends at
+    /// first and `profile` last: the order their settings are laid on one
+    /// another (`build.md`, "Profiles"). Reading the manifest refused a
+    /// chain that does not end.
+    pub fn lineage(&self, profile: Profile) -> Vec<Profile> {
+        let mut chain = vec![profile];
+        while let Some(parent) = self
+            .profiles
+            .get(&chain[chain.len() - 1])
+            .and_then(|t| t.inherits)
+        {
+            chain.push(parent);
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Whether this manifest has `profile`: a built-in one, or one it
+    /// defines.
+    pub fn has_profile(&self, profile: Profile) -> bool {
+        profile.is_built_in() || self.profiles.contains_key(&profile)
+    }
+
+    /// `[profile.<profile>]` over the built-in defaults of `dev` or
+    /// `release`, a custom profile's over those of what it inherits.
     pub fn profile_settings(&self, profile: Profile) -> ProfileSettings {
-        let default = match profile {
-            Profile::Dev => ProfileSettings {
-                opt_level: OptLevel::O0,
-                debug_info: true,
-                debug_assertions: true,
-                lto: false,
-            },
-            Profile::Release => ProfileSettings {
+        let chain = self.lineage(profile);
+        let mut out = if chain[0] == Profile::RELEASE {
+            ProfileSettings {
                 opt_level: OptLevel::O3,
                 debug_info: false,
                 debug_assertions: false,
                 lto: false,
-            },
+            }
+        } else {
+            ProfileSettings {
+                opt_level: OptLevel::O0,
+                debug_info: true,
+                debug_assertions: true,
+                lto: false,
+            }
         };
-        let Some(table) = self.profiles.get(&profile) else {
-            return default;
-        };
-        ProfileSettings {
-            opt_level: table.opt_level.unwrap_or(default.opt_level),
-            debug_info: table.debug_info.unwrap_or(default.debug_info),
-            debug_assertions: table.debug_assertions.unwrap_or(default.debug_assertions),
-            lto: table.lto.unwrap_or(default.lto),
+        for table in chain.iter().filter_map(|p| self.profiles.get(p)) {
+            out.opt_level = table.opt_level.unwrap_or(out.opt_level);
+            out.debug_info = table.debug_info.unwrap_or(out.debug_info);
+            out.debug_assertions = table.debug_assertions.unwrap_or(out.debug_assertions);
+            out.lto = table.lto.unwrap_or(out.lto);
         }
+        out
     }
 }
 
@@ -1479,6 +1500,50 @@ mod tests {
         assert!(err.help.unwrap().contains("CUNO_HOME"));
     }
 
+    /// A custom profile lays what it inherits under its own, down a chain
+    /// of two: `release`'s defaults, then `release`'s table, then each
+    /// profile's in turn, and their `[profile.<name>.build]` the same way
+    /// (`build.md`, "Profiles").
+    ///
+    /// Mutation: lay only the profile's own table, take `dev`'s defaults
+    /// for a chain ending at `release`, or lay the build tables in the
+    /// other order; this test fails.
+    #[test]
+    fn a_custom_profile_lays_its_chain_in_order() {
+        let m = manifest(
+            "app",
+            "[profile.release]\nopt-level = 2\n[profile.release.build]\ndefines = [\"R\"]\n\
+             [profile.fast]\ninherits = \"release\"\nlto = true\n[profile.fast.build]\ndefines = [\"F\"]\n\
+             [profile.probe]\ninherits = \"fast\"\nopt-level = 1\n[profile.probe.build]\ndefines = [\"P\"]\n",
+        );
+        let probe = Profile::named("probe");
+        assert_eq!(
+            m.lineage(probe),
+            [Profile::RELEASE, Profile::named("fast"), probe]
+        );
+        assert_eq!(m.lineage(Profile::DEV), [Profile::DEV]);
+        assert_eq!(
+            m.profile_settings(probe),
+            ProfileSettings {
+                opt_level: OptLevel::O1,
+                debug_info: false,
+                debug_assertions: false,
+                lto: true,
+            }
+        );
+        assert_eq!(
+            m.profile_settings(Profile::named("fast")).opt_level,
+            OptLevel::O2
+        );
+        assert_eq!(
+            m.build_settings(Os::Linux, CompilerName::Gcc, probe)
+                .defines,
+            ["R", "F", "P"]
+        );
+        assert!(m.has_profile(probe) && m.has_profile(Profile::DEV));
+        assert!(!m.has_profile(Profile::named("other")));
+    }
+
     fn manifest(name: &str, rest: &str) -> Manifest {
         let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{rest}");
         crate::parse_manifest(&text, Path::new("Cuno.toml"), Path::new("r"))
@@ -1567,11 +1632,11 @@ mod tests {
         let all = m.layers(
             Os::Windows,
             Some(CompilerName::Clang),
-            Some(Profile::Release),
+            Some(Profile::RELEASE),
         );
         assert_eq!(kinds(all), ["B", "W", "-fc", "R"]);
         // No platform table for Linux, no `[profile.dev.build]`.
-        let some = m.layers(Os::Linux, Some(CompilerName::Clang), Some(Profile::Dev));
+        let some = m.layers(Os::Linux, Some(CompilerName::Clang), Some(Profile::DEV));
         assert_eq!(kinds(some), ["B", "-fc"]);
         // Neither compiler nor profile asked for.
         assert_eq!(kinds(m.layers(Os::Windows, None, None)), ["B", "W"]);
@@ -1583,19 +1648,19 @@ mod tests {
     #[test]
     fn build_settings_are_layered_in_the_documented_order() {
         let m = layered();
-        let release = m.build_settings(Os::Windows, CompilerName::Clang, Profile::Release);
+        let release = m.build_settings(Os::Windows, CompilerName::Clang, Profile::RELEASE);
         assert_eq!(release.defines, ["B", "W", "R"]);
         assert_eq!(release.warnings, Warnings::All);
         assert_eq!(release.runtime, Runtime::Static);
         assert_eq!(release.flags, ["-fc"]);
         assert!(!release.rtti);
         assert!(release.exceptions);
-        let dev = m.build_settings(Os::Linux, CompilerName::Msvc, Profile::Dev);
+        let dev = m.build_settings(Os::Linux, CompilerName::Msvc, Profile::DEV);
         assert_eq!(dev.defines, ["B"]);
         assert_eq!(dev.warnings, Warnings::Pedantic);
         assert_eq!(dev.runtime, Runtime::Dynamic);
         assert_eq!(dev.flags, ["/m"]);
-        let windows_dev = m.build_settings(Os::Windows, CompilerName::ClangCl, Profile::Dev);
+        let windows_dev = m.build_settings(Os::Windows, CompilerName::ClangCl, Profile::DEV);
         assert_eq!(windows_dev.warnings, Warnings::Default);
         assert!(windows_dev.flags.is_empty());
 
@@ -1603,7 +1668,7 @@ mod tests {
             .unwrap()
             .value;
         assert_eq!(
-            bare.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev),
+            bare.build_settings(Os::Windows, CompilerName::Msvc, Profile::DEV),
             BuildSettings {
                 warnings: Warnings::All,
                 warnings_as_errors: false,
@@ -1626,7 +1691,7 @@ mod tests {
     fn profiles_start_from_their_defaults() {
         let m = layered();
         assert_eq!(
-            m.profile_settings(Profile::Dev),
+            m.profile_settings(Profile::DEV),
             ProfileSettings {
                 opt_level: OptLevel::O0,
                 debug_info: true,
@@ -1635,7 +1700,7 @@ mod tests {
             }
         );
         assert_eq!(
-            m.profile_settings(Profile::Release),
+            m.profile_settings(Profile::RELEASE),
             ProfileSettings {
                 opt_level: OptLevel::O2,
                 debug_info: false,
@@ -1647,7 +1712,7 @@ mod tests {
             .unwrap()
             .value;
         assert_eq!(
-            bare.profile_settings(Profile::Release),
+            bare.profile_settings(Profile::RELEASE),
             ProfileSettings {
                 opt_level: OptLevel::O3,
                 debug_info: false,
@@ -2025,14 +2090,14 @@ mod tests {
             .unwrap()
             .value;
         let r = Path::new("r");
-        let dev = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::Dev);
+        let dev = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::DEV);
         assert_eq!(dev.include_dirs, [r.join("i1"), r.join("i2"), r.join("i3")]);
         assert_eq!(dev.links, ["l1", "l2"]);
         assert_eq!(dev.lib_dirs, [r.join("d1"), r.join("d2")]);
         assert_eq!(dev.link_flags, ["f1", "f2"]);
         assert!(!dev.warnings_as_errors);
         assert!(dev.exceptions);
-        let release = m.build_settings(Os::Linux, CompilerName::Msvc, Profile::Release);
+        let release = m.build_settings(Os::Linux, CompilerName::Msvc, Profile::RELEASE);
         assert!(release.warnings_as_errors);
         assert!(!release.exceptions);
         assert_eq!(release.include_dirs, [r.join("i1")]);
@@ -2050,12 +2115,12 @@ mod tests {
         let m = crate::parse_manifest(text, Path::new("Cuno.toml"), Path::new("r"))
             .unwrap()
             .value;
-        let dev = m.profile_settings(Profile::Dev);
+        let dev = m.profile_settings(Profile::DEV);
         assert_eq!(
             (dev.opt_level, dev.debug_info, dev.debug_assertions),
             (OptLevel::O3, false, false)
         );
-        let release = m.profile_settings(Profile::Release);
+        let release = m.profile_settings(Profile::RELEASE);
         assert_eq!((release.debug_info, release.debug_assertions), (true, true));
     }
 
@@ -2339,7 +2404,7 @@ target-dir = \"link/out\"
                 .collect::<Vec<_>>()
         );
         let m = loaded.value;
-        let apple = m.build_settings(Os::Macos, CompilerName::AppleClang, Profile::Dev);
+        let apple = m.build_settings(Os::Macos, CompilerName::AppleClang, Profile::DEV);
         assert_eq!(apple.flags, ["-fcolor-diagnostics"]);
         assert!(m.constraints.apple_clang.is_some());
         assert!(m.constraints.clang.is_none());

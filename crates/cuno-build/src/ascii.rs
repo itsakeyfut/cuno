@@ -95,7 +95,7 @@ mod tests {
     fn layout(root: &str) -> Layout {
         Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new(root).join("target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new(root),
             HostOs::Windows,
             Target::native(HostOs::Windows).unwrap(),
@@ -308,7 +308,7 @@ mod tests {
     fn gcc_building_for_linux_is_never_refused() {
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("/日本語/p/target")),
-            Profile::Dev,
+            Profile::DEV,
             Path::new("/日本語/p"),
             HostOs::Linux,
             Target::native(HostOs::Linux).unwrap(),

@@ -2150,3 +2150,54 @@ fn a_link_and_an_archive_past_the_command_line_limit_build() {
         }
     }
 }
+
+/// A custom profile takes what it inherits, its parent's
+/// `[profile.<parent>.build]` included, adds its own, and builds in
+/// `target/<name>/`; `dev` and `release` are untouched by it
+/// (`docs/en/specs/build.md`, "Profiles").
+///
+/// Mutation: drop the parent's `[profile.<parent>.build]` or its
+/// `debug-assertions`, drop the profile's own define, or build into the
+/// parent's directory; this test fails.
+#[test]
+fn a_custom_profile_inherits_its_parent_and_builds_apart() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "{MANIFEST}\n[profile.release]\ndebug-assertions = true\n\n[profile.release.build]\ndefines = [\"FROM_RELEASE\"]\n\n[profile.profiling]\ninherits = \"release\"\n\n[profile.profiling.build]\ndefines = [\"PROFILING\"]\n"
+            ),
+        )
+        .file(
+            "src/main.cpp",
+            "#include <cstdio>\n\
+             #ifdef NDEBUG\nconst int ndebug = 1;\n#else\nconst int ndebug = 0;\n#endif\n\
+             #ifdef FROM_RELEASE\nconst int release = 1;\n#else\nconst int release = 0;\n#endif\n\
+             #ifdef PROFILING\nconst int profiling = 1;\n#else\nconst int profiling = 0;\n#endif\n\
+             int main() { std::printf(\"ndebug=%d release=%d profiling=%d\\n\", ndebug, release, profiling); }\n",
+        );
+    for (args, printed) in [
+        (
+            &["run", "--profile", "profiling"][..],
+            "ndebug=0 release=1 profiling=1\n",
+        ),
+        (
+            &["run", "--release"][..],
+            "ndebug=0 release=1 profiling=0\n",
+        ),
+        (&["run"][..], "ndebug=0 release=0 profiling=0\n"),
+    ] {
+        let run = project.cuno(args);
+        assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
+        assert_eq!(run.stdout.replace("\r\n", "\n"), printed, "{args:?}");
+        if args.contains(&"profiling") {
+            assert!(
+                run.stderr.contains("Finished `profiling` profile"),
+                "{}",
+                run.stderr
+            );
+            assert!(project.path().join("target/profiling").is_dir());
+            assert!(!project.path().join("target/release").exists());
+        }
+    }
+}

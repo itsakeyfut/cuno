@@ -70,7 +70,7 @@ A configuration file that cannot be read, or has an error, is an error (exit cod
 | Option | Description |
 |---|---|
 | `--release` | Build with the release profile |
-| `--profile <name>` | Build with the specified profile. In the MVP, only `dev` / `release` (anything else is an error, exit code 3) |
+| `--profile <name>` | Build with the specified profile: `dev`, `release`, or a custom profile in `Cuno.toml` ([build.md](build.md#profiles)). One that does not exist is an error (exit code 3) |
 
 `cuno lint` does not accept these two (specifying one is an unknown option, exit code 2). The reason is in [dev-tools.md](dev-tools.md#target-files).
 

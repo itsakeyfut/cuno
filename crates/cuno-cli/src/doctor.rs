@@ -73,7 +73,7 @@ pub fn doctor(
         settings,
         &choices,
         project,
-        Profile::Dev,
+        Profile::DEV,
         cwd,
         env,
         host,

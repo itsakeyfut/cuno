@@ -457,7 +457,11 @@ pub(crate) fn vs(
         .map(|w| w.root.clone())
         .or_else(|| settings.project.as_ref().map(|p| p.root().to_owned()))
         .expect("in a project or a workspace");
-    let dir = settings.target_dir.as_path().join("ide").join("vs");
+    let dir = settings
+        .target_dir
+        .as_path()
+        .join(super::IDE_DIR)
+        .join("vs");
     let unwritable = |path: &Path, e: std::io::Error| {
         Box::new(IdeError::Unwritable {
             path: path.to_owned(),

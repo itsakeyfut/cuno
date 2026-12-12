@@ -233,7 +233,7 @@ enum Command {
         /// Remove only the release profile's output
         #[arg(long, conflicts_with = "profile")]
         release: bool,
-        /// Remove only the given profile's output (dev / release)
+        /// Remove only the given profile's output (dev / release, or one Cuno.toml defines)
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
         /// The output directory to remove from
@@ -367,7 +367,7 @@ struct BuildOpts {
     /// Build with the release profile
     #[arg(long, conflicts_with = "profile")]
     release: bool,
-    /// Build with the given profile (dev / release)
+    /// Build with the given profile (dev / release, or one Cuno.toml defines)
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
     /// The compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec)
@@ -1668,7 +1668,7 @@ mod tests {
                 .and_then(|a| a.get_help())
                 .map(|h| h.to_string())
                 .expect(command);
-            for (_, name) in cuno_manifest::Profile::ALL {
+            for name in cuno_manifest::Profile::BUILT_IN.map(|p| p.as_str()) {
                 assert!(help.contains(name), "{command}: {help}");
             }
         }

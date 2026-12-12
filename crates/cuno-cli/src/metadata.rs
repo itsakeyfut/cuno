@@ -87,7 +87,7 @@ fn shown(path: &Path) -> String {
 }
 
 /// The profiles every output is given for.
-const PROFILES: [(&str, Profile); 2] = [("dev", Profile::Dev), ("release", Profile::Release)];
+const PROFILES: [(&str, Profile); 2] = [("dev", Profile::DEV), ("release", Profile::RELEASE)];
 
 /// The metadata of `settings`'s project, the members `packages` names in a
 /// workspace, with the compiler `compiler` would be (`None` when none can

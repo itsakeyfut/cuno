@@ -701,15 +701,26 @@ help: set it in the user-level config, CUNO_TARGET_DIR or --target-dir to put th
 
 標準で `dev`（既定）と `release` を持つ。`--release` で切り替える。
 
-MVP では `--profile` に `dev` / `release` だけを受け付ける。それ以外はエラー（終了コード 3）。独自プロファイルは「後」。
-
-独自プロファイルを、既存のものを継承して作れる（cargo と同じ）。
+独自プロファイルを、既存のものを継承して作れる。`--profile <名前>` で使う。
 
 ```toml
 [profile.profiling]
 inherits = "release"   # 継承元のプロファイル（dev / release / 他の独自プロファイル）
 debug-info = true
+
+[profile.profiling.build]
+defines = ["PROFILING"]
 ```
+
+- 独自プロファイルは `inherits` が必須。ないとエラー（終了コード 3）。`inherits` は `dev` と `release` には書けない。継承の連鎖は `dev` か `release` で終わる。循環や、ないプロファイルを指せばエラー（終了コード 3）。
+- 値は、継承元から順に重ねる。`opt-level`・`debug-info`・`debug-assertions`・`lto` は継承元の値を、書いたものが上書きする。`[profile.<名前>.build]` も、継承元の `[profile.<継承元>.build]` の上に重ねる（ほかの層と同じ重ね方。[manifest.md](manifest.md#設定の重ね合わせ)）。
+  - 理由: `release` に書いた定義が、それを継承したプロファイルで黙って落ちると、`Cuno.toml` の意図と違うフラグでビルドされる。
+- 出力先は `target/<名前>/`（`dev` は `debug`、`release` は `release`）。名前は ASCII の英数字・`-`・`_` で、英字で始まる。出力先の中の cuno のディレクトリと同じ名前（`debug`・`release`・`recipes`・`ide` など。大文字と小文字は区別しない）は使えない。これらに合わない名前はエラー（終了コード 3）。
+  - 理由: 設定の違う 2 つのビルドが同じ場所で互いを上書きすると、切り替えるたびにすべてビルドし直しになり、古い成果物を使う恐れもある。
+- ワークスペースでは、メンバーごとに自分の `Cuno.toml` で独自プロファイルを定義する。ビルドするメンバーのどれかがそのプロファイルを持たなければ、そのメンバーを示してエラー（終了コード 3）。
+  - 理由: `dev` / `release` の設定がメンバーごとなのと同じにする。持たないメンバーを別のプロファイルで黙ってビルドすると、`Cuno.toml` の意図と違うフラグになる。
+- 依存も、ルートのプロファイル（継承を解いたもの）でビルドする（[dependencies.md](dependencies.md#依存とともにビルドする)）。レシピの CMake のビルドは、これまでどおりプロファイルによらない。
+- `--profile` にないプロファイルを書けばエラー（終了コード 3）で、あるものを示す（`help: use dev, release or profiling`）。
 
 各項目と値の説明は [manifest.md](manifest.md) の `[profile.<name>]` を参照。
 
