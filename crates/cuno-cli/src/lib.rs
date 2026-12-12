@@ -12,6 +12,7 @@ mod clean;
 mod deps;
 mod doctor;
 mod fmt;
+mod ide;
 mod lint;
 mod metadata;
 mod new;
@@ -297,6 +298,11 @@ enum Command {
         #[command(flatten)]
         fetch: FetchOpts,
     },
+    /// Write the files an IDE builds and debugs the project with
+    Ide {
+        #[command(subcommand)]
+        ide: IdeCommand,
+    },
     /// Print the project as JSON, for IDEs and other tools
     Metadata {
         /// The workspace members to describe (repeatable)
@@ -423,6 +429,17 @@ impl From<BuildOpts> for build::BuildArgs {
             packages: o.package,
         }
     }
+}
+
+/// The IDEs `cuno ide` writes files for (`docs/en/specs/commands.md`,
+/// "`cuno ide vs`").
+#[derive(Subcommand)]
+enum IdeCommand {
+    /// A Visual Studio solution that builds with cuno
+    Vs {
+        #[command(flatten)]
+        fetch: FetchOpts,
+    },
 }
 
 /// The `--color` the command line gives, read before clap parses it so
@@ -1284,6 +1301,7 @@ fn dispatch(
             | Command::Remove { .. }
             | Command::Update { .. }
             | Command::Tree { .. }
+            | Command::Ide { .. }
             | Command::Metadata { .. }
             | Command::Fetch { .. }
             | Command::Vendor { .. }),
@@ -1294,6 +1312,9 @@ fn dispatch(
             // (`docs/en/specs/manifest.md`, "Fetching and recording").
             let (base_fetching, forget_base) = match &command {
                 Command::Tree { fetch }
+                | Command::Ide {
+                    ide: IdeCommand::Vs { fetch },
+                }
                 | Command::Metadata { fetch, .. }
                 | Command::Fetch { fetch }
                 | Command::Vendor { fetch } => (Fetching::from(*fetch), false),
@@ -1385,6 +1406,18 @@ fn dispatch(
                     &cwd,
                     stdout.as_mut(),
                     given.stdout_is_terminal,
+                    shell,
+                ),
+                Command::Ide {
+                    ide: IdeCommand::Vs { fetch },
+                } => ide::vs::vs(
+                    fetch.into(),
+                    resolved,
+                    env,
+                    host,
+                    build_target,
+                    &cwd,
+                    given.exe,
                     shell,
                 ),
                 Command::Metadata { package, fetch } => metadata::metadata(

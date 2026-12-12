@@ -1156,7 +1156,7 @@ Writes a Visual Studio solution to `ide/vs/` in the output directory (`target/id
 
   ```text
   warning: Visual Studio's debugger cannot read the debug information <compiler> writes
-  help: select msvc or clang-cl, with --compiler or [toolchain] default
+  help: select msvc or clang-cl in [toolchain] compiler
   ```
 
 - On anything other than Windows, it is an error (exit code 2).

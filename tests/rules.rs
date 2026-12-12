@@ -45,6 +45,7 @@ const COLOR: &[(&str, Row)] = &[
     ("toolchain", Runs(&["toolchain", "list"])),
     ("self", Runs(&["self", "update"])),
     ("metadata", Runs(&["metadata"])),
+    ("ide", Runs(&["ide", "vs"])),
 ];
 
 /// Outside a project the missing project is the error, whatever the
@@ -84,6 +85,7 @@ const OUTSIDE_A_PROJECT: &[(&str, Row)] = &[
         DoesNotApply("it updates cuno itself, in a project or not"),
     ),
     ("metadata", Runs(&["metadata"])),
+    ("ide", Runs(&["ide", "vs"])),
 ];
 
 /// The output directory is judged as the file system names it: a setting
@@ -108,6 +110,7 @@ const OUTPUT_DIRECTORY: &[(&str, Row)] = &[
     ("toolchain", Runs(&["toolchain", "list"])),
     ("self", DoesNotApply("it has no output directory")),
     ("metadata", Runs(&["metadata"])),
+    ("ide", Runs(&["ide", "vs"])),
 ];
 
 /// A configured tool copy that cannot be used is reported, even when
@@ -160,6 +163,12 @@ const CONFIGURED_COPY: &[(&str, Row)] = &[
             "it reports the compiler a build selects, or null; a copy that cannot be used is doctor's to report",
         ),
     ),
+    (
+        "ide",
+        DoesNotApply(
+            "it reports the compiler a build selects, or null; a copy that cannot be used is doctor's to report",
+        ),
+    ),
 ];
 
 /// A path argument that depends on the current drive is refused.
@@ -183,6 +192,7 @@ const DRIVE_RELATIVE_PATH: &[(&str, Row)] = &[
     ("toolchain", DoesNotApply("it takes no path")),
     ("self", DoesNotApply("it takes no path")),
     ("metadata", DoesNotApply("it takes no path")),
+    ("ide", DoesNotApply("it takes no path")),
 ];
 
 /// A dependency value is refused before anything is fetched, as one written
@@ -237,6 +247,10 @@ const DEPENDENCY_VALUE: &[(&str, Row)] = &[
     ("self", DoesNotApply("it takes no dependency")),
     (
         "metadata",
+        DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
+    ),
+    (
+        "ide",
         DoesNotApply("its dependencies are Cuno.toml's, checked where it is read"),
     ),
 ];

@@ -1156,7 +1156,7 @@ Visual Studio のソリューションを、出力先の `ide/vs/` に書く（`
 
   ```text
   warning: Visual Studio's debugger cannot read the debug information <コンパイラ> writes
-  help: select msvc or clang-cl, with --compiler or [toolchain] default
+  help: select msvc or clang-cl in [toolchain] compiler
   ```
 
 - Windows 以外ではエラー（終了コード 2）。
