@@ -1,0 +1,16 @@
+name = "nlohmann_json"
+kind = "header-only"
+# `include/nlohmann/json.hpp` in the archive: `#include <nlohmann/json.hpp>`.
+include = "include"
+license = "MIT"
+
+# Each release carries include.zip, the headers with the license and two
+# build files; the tag's own archive is thirty times larger, with the test
+# data. Releases before 3.8.0 have no include.zip, or one holding include/
+# alone, where `include` is not found: they are not usable.
+[upstream]
+git = "https://github.com/nlohmann/json"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/nlohmann/json/releases/download/{tag}/include.zip"
+verified = "3.12.0"
+verified-sha256 = "b8cb0ef2dd7f57f18933997c9934bb1fa962594f701cd5a8d3c2c80541559372"
