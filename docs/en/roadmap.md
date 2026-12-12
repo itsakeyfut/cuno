@@ -189,19 +189,20 @@ Commonly used in game development:
 6. Jolt Physics (the CMake files are not at the root of the sources)
 7. raylib (linking Windows system libraries; whether the current format suffices is not yet checked)
 8. tinyobjloader
+9. tinygltf (no usable build upstream; cuno builds v3, the C version, from its sources)
 
 Widely used in C/C++:
 
-9. nlohmann/json (header-only)
-10. fmt
-11. spdlog (used header-only; building it as a library needs definitions passed to the dependent's compiles)
-12. zlib
-13. libpng (a dependency on another recipe: zlib)
-14. yaml-cpp (definitions passed to the dependent's compiles)
-15. tinyxml2
-16. CLI11 (header-only)
-17. Eigen (header-only)
-18. curl (many settings; TLS uses the OS's)
+10. nlohmann/json (header-only)
+11. fmt
+12. spdlog (used header-only; building it as a library needs definitions passed to the dependent's compiles)
+13. zlib
+14. libpng (a dependency on another recipe: zlib)
+15. yaml-cpp (definitions passed to the dependent's compiles)
+16. tinyxml2
+17. CLI11 (header-only)
+18. Eigen (header-only)
+19. curl (many settings; TLS uses the OS's)
 
 What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#the-index-and-recipes).
 

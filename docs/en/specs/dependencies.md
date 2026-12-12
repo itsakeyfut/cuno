@@ -656,6 +656,32 @@ sha256 = "..."
 - `cuno tree`'s display and the license warnings are the same as for a header-only cuno-format package (it does not count as linked statically, so LGPL is not warned about, while GPL and AGPL are; "Linking" above).
 - Reason: a header-only library has nothing to build. Since CMake is not used, libraries without a CMake build (stb and the like) can be written too. In exchange, a library that generates headers when it is installed cannot be written (that would end in a compile error for a header that is not found).
 
+A library with no build system upstream (Dear ImGui, tinygltf and the like) is written with `build-system = "sources"` and `sources`, the list of sources inside the archive. cuno builds those sources into a static library with its own compiler.
+
+```toml
+name = "imgui"
+kind = "static"
+build-system = "sources"
+sources = ["imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "imgui_demo.cpp"]
+include = "."
+license = "MIT"
+
+[features.glfw]
+sources = ["backends/imgui_impl_glfw.cpp"]
+include = "backends"
+dependencies = { glfw = "3" }
+```
+
+- Like a static cuno-format dependency, it is built in the same build as the root, inside the root's output directory ("Building together with dependencies" above). The compiler, the profile, `runtime`, `exceptions` and `rtti` are the root's. The standards are each language's default ([manifest.md](manifest.md#package)), and the warnings are `warnings = "default"`. CMake and Ninja are not fetched, and no build key in cuno home is made either.
+  - Reason: with a few sources compiled by cuno itself, the library cannot end up built with settings different from the package's. Deciding whether to rebuild can use the same check as for cuno-format dependencies too.
+- `include` is the directory passed to dependents as public headers (written as in a header-only recipe; it is passed as system headers, as with other recipes). It is also passed to the library's own compiles.
+- `sources` are relative paths inside the archive (one that is empty, absolute or contains `..` may not be written) of sources whose extension is a C or C++ one ([project-layout.md](project-layout.md#target-files)). The list may not be empty. Otherwise it is an error when the recipe is read (exit code 3). If it lists a file that is not in the extracted archive, it is an error (exit code 3).
+- As in a header-only recipe, `links` may name that OS's system libraries only in `[platform.<OS>]` (cuno links the library itself). `kind` may only be `static`. `options` and `[system]` may not be written. Otherwise it is an error when the recipe is read (exit code 3).
+- `defines` are preprocessor definitions passed only to the library's own compiles (written as `[build] defines` in `Cuno.toml`). They are not passed to dependents.
+  - Reason: tinygltf has its functions that read files only when compiled with `TINYGLTF3_ENABLE_FS` defined. The header's declarations do not depend on the definition, so dependents need not be given it.
+- `[features.<name>]` writes, instead of CMake settings, the `sources`, `include` (one) and `dependencies` that feature adds. `dependencies` are dependencies on other recipes, each a name and a version requirement (the version-only form of `[dependencies]` in `Cuno.toml`). The dependencies of enabled features are, as the library's dependencies, resolved, built and recorded in `Cuno.lock` like any other dependency. Their headers are passed to the library's own compiles. A dependent that itself uses such a dependency's headers (such as `<GLFW/glfw3.h>`, which a backend's header reads) writes that dependency in its own `[dependencies]` too (as with any other dependency of a dependency).
+  - Reason: something like a backend, where using it or not changes both the sources and the other libraries needed, can be chosen within one recipe. Dependencies can be written only inside a feature because the recipe that uses them now uses them inside a feature.
+
 The errors are as follows (all exit code 3).
 
 | Case | Message |
@@ -664,6 +690,7 @@ The errors are as follows (all exit code 3).
 | No version meeting the requirement | ``error: the recipe index has no version of `<name>` matching <condition>`` |
 | The source's SHA-256 differs | ``error: the source of `<name>` v<version> from <URL> does not match the recipe's sha256`` |
 | A header-only recipe's `include` directory is not in the extracted archive | ``error: the source of `<name>` v<version> has no directory <include>, which its recipe names as include`` |
+| A file in the `sources` of a `build-system = "sources"` recipe is not in the extracted archive | ``error: the source of `<name>` v<version> has no file <path>, which its recipe lists in sources`` |
 
 Recipes need no Lua: SDL3 was shown to be written with CMake settings alone. If something a recipe cannot express turns up, the Lua escape hatch (#489) is designed then.
 
@@ -751,7 +778,7 @@ Same mechanism as Cargo.
 sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
 ```
 
-A recipe writes, under `[features.<name>]`, the build settings (CMake settings) that feature adds.
+A recipe writes, under `[features.<name>]`, the build settings (CMake settings) that feature adds. A `build-system = "sources"` recipe writes the sources and dependencies it adds instead ("The index and recipes" above).
 
 ```toml
 [features.vulkan]

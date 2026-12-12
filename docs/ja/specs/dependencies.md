@@ -656,6 +656,32 @@ sha256 = "..."
 - `cuno tree` の表示とライセンスの警告は、ヘッダだけの cuno 形式のパッケージと同じ（静的にリンクするものとは数えないので LGPL は警告せず、GPL と AGPL は警告する。上の「リンク方式」）。
 - 理由: ヘッダだけのライブラリには、ビルドすることがない。CMake を使わないので、CMake のビルドを持たないライブラリ（stb など）も書ける。代わりに、インストールの時にヘッダを生成するライブラリは書けない（その場合は、ヘッダが見つからないコンパイルのエラーになる）。
 
+上流にビルドの仕組みがないライブラリ（Dear ImGui・tinygltf など）は、`build-system = "sources"` と、アーカイブの中のソースの一覧 `sources` で書く。cuno がそのソースを、自分のコンパイラで静的ライブラリにする。
+
+```toml
+name = "imgui"
+kind = "static"
+build-system = "sources"
+sources = ["imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "imgui_demo.cpp"]
+include = "."
+license = "MIT"
+
+[features.glfw]
+sources = ["backends/imgui_impl_glfw.cpp"]
+include = "backends"
+dependencies = { glfw = "3" }
+```
+
+- cuno 形式の static の依存と同じに、ルートと同じビルドで、ルートの出力先の中にビルドする（上の「依存とともにビルドする」）。コンパイラ・プロファイル・`runtime`・`exceptions`・`rtti` はルートのもの。規格は各言語の既定（[manifest.md](manifest.md#package)）で、警告は `warnings = "default"`。CMake と Ninja は取得せず、cuno home のビルドのキーも作らない。
+  - 理由: ソースが数個で、cuno 自身のコンパイルなら、パッケージと違う設定でビルドされることが起こりえない。ビルドのやり直しの判定も、cuno 形式の依存と同じものを使える。
+- `include` は、依存する側に公開ヘッダのディレクトリとして渡すもの（ヘッダだけのレシピと同じ書き方。システムヘッダとして渡すのもほかのレシピと同じ）。ライブラリ自身のコンパイルにも渡す。
+- `sources` は、アーカイブの中を指す相対パス（空・絶対パス・`..` を含むものは書けない）で、拡張子が C か C++ のソース（[project-layout.md](project-layout.md#対象ファイル)）のもの。空にはできない。違えばレシピを読むときのエラー（終了コード 3）。展開したアーカイブにないファイルを挙げていれば、エラー（終了コード 3）。
+- `links` は、ヘッダだけのレシピと同じく、その OS のシステムのライブラリを `[platform.<OS>]` にだけ書ける（ライブラリ自身は cuno がリンクする）。`kind` は `static` だけ。`options` と `[system]` は書けない。違えばレシピを読むときのエラー（終了コード 3）。
+- `defines` は、ライブラリ自身のコンパイルにだけ渡すプリプロセッサ定義（`Cuno.toml` の `[build] defines` と同じ書き方）。依存する側には渡さない。
+  - 理由: tinygltf は、ファイルを読む関数を `TINYGLTF3_ENABLE_FS` を定義してコンパイルしたときだけ持つ。ヘッダの宣言は定義によらないので、依存する側に渡す必要はない。
+- `[features.<名前>]` には、CMake の設定の代わりに、その feature で足す `sources`・`include`（1 つ）・`dependencies` を書く。`dependencies` は、ほかのレシピへの依存で、名前と版の条件（`Cuno.toml` の `[dependencies]` の、版だけの書き方）。有効な feature の依存は、ライブラリの依存として、ほかの依存と同じく解決し、ビルドし、`Cuno.lock` に記録する。依存のヘッダは、ライブラリ自身のコンパイルに渡す。依存する側が、その依存のヘッダ（バックエンドのヘッダが読む `<GLFW/glfw3.h>` など）を自分で使うなら、その依存を自分の `[dependencies]` にも書く（ほかの依存の依存と同じ）。
+  - 理由: バックエンドのように、使うかどうかで要るソースもほかのライブラリも変わるものを、1 つのレシピで選べる。依存を feature の中だけに書けるのは、今それを使うレシピが feature の中で使うため。
+
 エラーは次のとおり（どれも終了コード 3）。
 
 | 場合 | メッセージ |
@@ -664,6 +690,7 @@ sha256 = "..."
 | 条件を満たす版がない | ``error: the recipe index has no version of `<名前>` matching <条件>`` |
 | ソースの SHA-256 が違う | ``error: the source of `<名前>` v<版> from <URL> does not match the recipe's sha256`` |
 | ヘッダだけのレシピの `include` のディレクトリが、展開したアーカイブにない | ``error: the source of `<名前>` v<版> has no directory <include>, which its recipe names as include`` |
+| `build-system = "sources"` のレシピの `sources` のファイルが、展開したアーカイブにない | ``error: the source of `<名前>` v<版> has no file <パス>, which its recipe lists in sources`` |
 
 レシピに Lua は要らない。SDL3 は CMake の設定だけで書けることを確かめた。レシピで書けないものが現れたら、Lua の逃げ道（#489）を設計する。
 
@@ -751,7 +778,7 @@ cargo と同じ仕組み。
 sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
 ```
 
-レシピは、`[features.<名前>]` に、その feature で足すビルドの設定（CMake の設定）を書く。
+レシピは、`[features.<名前>]` に、その feature で足すビルドの設定（CMake の設定）を書く。`build-system = "sources"` のレシピは、代わりに足すソースと依存を書く（上の「インデックスとレシピ」）。
 
 ```toml
 [features.vulkan]

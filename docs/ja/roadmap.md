@@ -189,19 +189,20 @@ M8 の後にレシピインデックスへ足すライブラリの候補を、�
 6. Jolt Physics（CMake のファイルがソースの直下にない）
 7. raylib（Windows のシステムライブラリのリンク。今の書き方で足りるかは未確認）
 8. tinyobjloader
+9. tinygltf（上流に使えるビルドがない。C の v3 をソースから cuno がビルドする）
 
 C/C++ で広く使うもの:
 
-9. nlohmann/json（ヘッダだけ）
-10. fmt
-11. spdlog（ヘッダだけで使う。ライブラリとしてビルドするなら、使う側のコンパイルに渡す定義が要る）
-12. zlib
-13. libpng（ほかのレシピへの依存: zlib）
-14. yaml-cpp（使う側のコンパイルに渡す定義）
-15. tinyxml2
-16. CLI11（ヘッダだけ）
-17. Eigen（ヘッダだけ）
-18. curl（設定が多い。TLS は OS のものを使う）
+10. nlohmann/json（ヘッダだけ）
+11. fmt
+12. spdlog（ヘッダだけで使う。ライブラリとしてビルドするなら、使う側のコンパイルに渡す定義が要る）
+13. zlib
+14. libpng（ほかのレシピへの依存: zlib）
+15. yaml-cpp（使う側のコンパイルに渡す定義）
+16. tinyxml2
+17. CLI11（ヘッダだけ）
+18. Eigen（ヘッダだけ）
+19. curl（設定が多い。TLS は OS のものを使う）
 
 同梱するレシピが満たす条件は [dependencies.md](specs/dependencies.md#インデックスとレシピ) に書いています。
 
