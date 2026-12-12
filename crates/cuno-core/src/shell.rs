@@ -183,6 +183,11 @@ impl Shell {
         }
     }
 
+    /// How much it shows.
+    pub fn verbosity(&self) -> Verbosity {
+        self.verbosity
+    }
+
     /// Whether to show what only `-v` shows, such as each step's command.
     pub fn verbose(&self) -> bool {
         self.verbosity == Verbosity::Verbose

@@ -80,6 +80,9 @@ pub struct ProjectChoices {
     /// `[toolchain] compiler` in the base the project or its workspace
     /// names (`docs/en/specs/manifest.md`, "Shared base (`[base]`)").
     pub base: Option<String>,
+    /// The base's file, as messages show it: named when its compiler is
+    /// refused.
+    pub base_file: Option<PathBuf>,
 }
 
 impl Choices {
@@ -93,7 +96,11 @@ impl Choices {
     /// (`toolchain.md`, "Linux (M8)").
     pub fn kind(&self, host: HostOs) -> Result<(CompilerKind, Source), ToolchainError> {
         match self.requested() {
-            Some((name, source)) => Ok((CompilerKind::parse(name, source)?, source)),
+            Some((name, source)) => {
+                let kind =
+                    CompilerKind::parse(name, source).map_err(|e| self.in_base(e, source))?;
+                Ok((kind, source))
+            }
             None => match host {
                 HostOs::Windows => Ok((CompilerKind::Msvc, Source::Automatic)),
                 HostOs::Linux => Ok((CompilerKind::Gcc, Source::Automatic)),
@@ -103,6 +110,29 @@ impl Choices {
                     source: Source::Automatic.to_string(),
                 }),
             },
+        }
+    }
+
+    /// `error`, about a name `source` gave, naming the base's file when
+    /// the base gave it, so the user can find it.
+    fn in_base(&self, error: ToolchainError, source: Source) -> ToolchainError {
+        let file = (self.project.as_ref()).and_then(|p| p.base_file.as_ref());
+        let (Source::Base, Some(file)) = (source, file) else {
+            return error;
+        };
+        let named = format!("{source} {}", file.display());
+        match error {
+            ToolchainError::UnknownCompiler { name, .. } => ToolchainError::UnknownCompiler {
+                name,
+                source: named,
+            },
+            ToolchainError::UnsupportedCompiler { name, .. } => {
+                ToolchainError::UnsupportedCompiler {
+                    name,
+                    source: named,
+                }
+            }
+            other => other,
         }
     }
 
@@ -887,6 +917,7 @@ mod tests {
                     manifest: given(3),
                     workspace: given(4),
                     base: given(5),
+                    base_file: None,
                 }),
                 user: given(6),
             };
@@ -968,6 +999,7 @@ mod tests {
                         manifest: Some("nope".into()),
                         workspace: None,
                         base: None,
+                        base_file: None,
                     }),
                     ..Default::default()
                 },
@@ -980,6 +1012,7 @@ mod tests {
                         manifest: None,
                         workspace: Some("nope".into()),
                         base: None,
+                        base_file: None,
                     }),
                     ..Default::default()
                 },
@@ -992,6 +1025,7 @@ mod tests {
                         manifest: None,
                         workspace: None,
                         base: Some("nope".into()),
+                        base_file: None,
                     }),
                     ..Default::default()
                 },
@@ -1011,6 +1045,47 @@ mod tests {
                 text.contains("Cuno.toml") || text.ends_with("the base")
             );
         }
+    }
+
+    /// A compiler a base names that cuno does not know is refused naming
+    /// the base's file, so it can be found (`docs/en/specs/manifest.md`,
+    /// "Shared base (`[base]`)").
+    ///
+    /// Mutation: name the base without its file; this test fails.
+    #[test]
+    fn a_base_s_unknown_compiler_names_its_file() {
+        let installs = [install("VS", &[v(19, 52, 1)])];
+        let choices = Choices {
+            project: Some(ProjectChoices {
+                config: None,
+                manifest: None,
+                workspace: None,
+                base: Some("nope".into()),
+                base_file: Some(PathBuf::from("company/cuno-base.toml")),
+            }),
+            ..Default::default()
+        };
+        let err = pick(&choices, found(&installs, &[]), &Constraints::default()).unwrap_err();
+        let ToolchainError::UnknownCompiler { source, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(
+            source,
+            format!(
+                "[toolchain] compiler in the base {}",
+                Path::new("company/cuno-base.toml").display()
+            )
+        );
+        // One cuno cannot build with yet is named the same way.
+        let mut unsupported = choices.clone();
+        if let Some(p) = unsupported.project.as_mut() {
+            p.base = Some("safec".into());
+        }
+        let err = pick(&unsupported, found(&installs, &[]), &Constraints::default()).unwrap_err();
+        let ToolchainError::UnsupportedCompiler { source, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(source.ends_with("cuno-base.toml"), "{source}");
     }
 
     /// Mutation: include previews or incomplete installations, take the

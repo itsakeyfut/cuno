@@ -15,14 +15,14 @@ use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
 use crate::{
-    BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Layer, Loaded, Location,
-    Manifest, OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, Workspace,
+    BaseFiles, BuildTable, CompilerName, Config, ConfigError, ConfigWarning, Layer, Loaded,
+    Location, Manifest, OptLevel, Os, Profile, Project, Rule, Runtime, Tool, Warnings, Workspace,
     find_project, find_workspace, load_config, load_package, read_workspace, resolve_path,
     shown_path,
 };
 
 /// What the binary gathers from the process for [`resolve`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Inputs<'a> {
     /// The current directory.
     pub cwd: &'a Path,
@@ -35,6 +35,9 @@ pub struct Inputs<'a> {
     /// How many processors the machine has, which the binary reads: the
     /// number of jobs when no layer sets one.
     pub cores: NonZeroU32,
+    /// What gives the file of a base from Git the project names
+    /// (`docs/en/specs/manifest.md`, "Fetching and recording").
+    pub bases: &'a dyn BaseFiles,
 }
 
 /// The command-line options that are also settings.
@@ -353,6 +356,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         host,
         cli,
         cores,
+        bases,
     } = inputs;
     let case = env.case();
     let home = home_dir(env, host)?;
@@ -364,7 +368,7 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
     // (`manifest.md`, "Workspaces (`[workspace]`)").
     let mut workspace = None;
     let project = match find_project(cwd, case)? {
-        Some(found) => match read_workspace(&found.root, cwd, case)? {
+        Some(found) => match read_workspace(&found.root, cwd, case, bases)? {
             Some(root) => {
                 warnings.extend(root.warnings);
                 workspace = Some(root.value);
@@ -372,8 +376,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             }
             None => {
                 // The workspace first: a member is read with what it gives.
-                let around = find_workspace(&found.root, cwd, case)?;
-                let manifest = load_package(&found, around.as_ref().map(|w| &w.value), case, cwd)?;
+                let around = find_workspace(&found.root, cwd, case, bases)?;
+                let manifest =
+                    load_package(&found, around.as_ref().map(|w| &w.value), case, cwd, bases)?;
                 warnings.extend(manifest.warnings);
                 if let Some(around) = around {
                     warnings.extend(around.warnings);
@@ -568,6 +573,8 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
                     .and_then(|w| w.inherited.compiler().map(str::to_owned)),
                 base: (workspace.as_ref())
                     .and_then(|w| w.inherited.base_compiler().map(str::to_owned)),
+                base_file: (workspace.as_ref())
+                    .and_then(|w| w.inherited.base_file().map(Path::to_owned)),
             },
         }),
         user: user.compiler.clone(),
@@ -706,6 +713,7 @@ impl Manifest {
             manifest: self.compiler.clone(),
             workspace: self.workspace_compiler.clone(),
             base: self.base_compiler.clone(),
+            base_file: self.base_file.clone(),
         }
     }
 
@@ -736,6 +744,7 @@ impl Manifest {
             compiler: _,
             workspace_compiler: _,
             base_compiler: _,
+            base_file: _,
             constraints: _,
             target_dir: _,
             // Its own flags (`dependencies.md`, "Building together with
@@ -1108,6 +1117,7 @@ mod tests {
                 host: HostOs::current(),
                 cli,
                 cores: CORES,
+                bases: &crate::NoBases,
             })
             .unwrap()
         }
@@ -1159,6 +1169,7 @@ mod tests {
             host: HostOs::current(),
             cli: &cli,
             cores: CORES,
+            bases: &crate::NoBases,
         })
         .unwrap_err();
         assert!(
@@ -1399,6 +1410,7 @@ mod tests {
             host: HostOs::current(),
             cli: &CliSettings::default(),
             cores: CORES,
+            bases: &crate::NoBases,
         })
         .unwrap_err();
         assert!(err.help.unwrap().contains("CUNO_HOME"));
@@ -1589,6 +1601,7 @@ mod tests {
             host: HostOs::current(),
             cli,
             cores: CORES,
+            bases: &crate::NoBases,
         })
         .unwrap_err()
     }

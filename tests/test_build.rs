@@ -77,6 +77,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         host: HostOs::current(),
         cli: &cli,
         cores: std::num::NonZeroU32::MIN,
+        bases: &cuno_manifest::NoBases,
     })
     .expect("the settings")
     .value;
@@ -523,6 +524,7 @@ fn ready_asks_the_registry_it_is_given() {
             host: HostOs::current(),
             cli: &cli,
             cores: std::num::NonZeroU32::MIN,
+            bases: &cuno_manifest::NoBases,
         })
         .expect("the settings")
         .value;

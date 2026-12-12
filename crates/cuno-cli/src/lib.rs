@@ -646,8 +646,119 @@ impl Values<'_> {
 /// (`docs/en/specs/commands.md`, "Available for all commands"). An error
 /// comes back before any configuration file is applied, so it is shown as
 /// `--color` and `NO_COLOR` alone decide.
-fn resolve_settings(inputs: Inputs<'_>, shell: &mut Shell) -> Result<Settings, ConfigError> {
-    let loaded = cuno_manifest::resolve(inputs)?;
+/// A reader of bases from Git for a package read after the settings were:
+/// its own base was recorded then, and a base another project names is
+/// that project's to record, so only a commit recorded is used, nothing is
+/// written and nothing shown (`docs/en/specs/manifest.md`, "Fetching and
+/// recording").
+pub(crate) fn quiet_bases<'a>(
+    home: &Path,
+    network: cuno_deps::Network,
+    env: &'a cuno_core::Env,
+    host: cuno_toolchain::HostOs,
+    cwd: &'a Path,
+) -> cuno_deps::GitBases<'a> {
+    cuno_deps::GitBases::new(
+        Ok(home.to_owned()),
+        network,
+        cuno_deps::LockMode::ReadOnly,
+        false,
+        true,
+        env,
+        Box::new(cuno_toolchain::SystemRunner::with_limit(
+            cuno_deps::GIT_TIMEOUT,
+        )),
+        host,
+        cwd,
+        Shell::new(Box::new(std::io::sink()), None, env, false),
+    )
+}
+
+/// What resolving settings is given, the reader of a base from Git aside.
+struct Inputs0<'a> {
+    cwd: &'a Path,
+    env: &'a cuno_core::Env,
+    host: cuno_toolchain::HostOs,
+    cores: std::num::NonZeroU32,
+    cli: &'a CliSettings,
+}
+
+/// What a writer kept, to be shown later through the command's shell.
+#[derive(Clone, Default)]
+struct Captured(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The settings `inputs` resolve to, a base from Git fetched and recorded
+/// as `fetching` allows (`forget`: resolved again, as `cuno update` does),
+/// what was fetched shown before the settings' warnings
+/// (`docs/en/specs/manifest.md`, "Fetching and recording").
+fn resolve_settings(
+    inputs: Inputs0<'_>,
+    fetching: Fetching,
+    forget: bool,
+    shell: &mut Shell,
+) -> Result<Settings, ConfigError> {
+    let Inputs0 {
+        cwd,
+        env,
+        host,
+        cores,
+        cli,
+    } = inputs;
+    let printed = Captured::default();
+    let color = if shell.uses_color() {
+        ColorChoice::Always
+    } else {
+        ColorChoice::Never
+    };
+    // Told as the command tells: `-q` leaves its status lines out.
+    let mut told = Shell::new(Box::new(printed.clone()), Some(color), env, false);
+    told.set_verbosity(shell.verbosity());
+    let bases = cuno_deps::GitBases::new(
+        cuno_core::cuno_home(env, host).map_err(|e| e.to_string()),
+        fetching.network,
+        fetching.lock,
+        forget,
+        false,
+        env,
+        Box::new(cuno_toolchain::SystemRunner::with_limit(
+            cuno_deps::GIT_TIMEOUT,
+        )),
+        host,
+        cwd,
+        told,
+    );
+    let loaded = cuno_manifest::resolve(Inputs {
+        cwd,
+        env,
+        host,
+        cli,
+        cores,
+        bases: &bases,
+    });
+    let asked = bases.asked();
+    drop(bases);
+    shell.raw(&printed.0.borrow());
+    let loaded = loaded?;
+    // A base the lock records that the Cuno.toml beside it names no more.
+    let lock_dir = (loaded.value.workspace.as_ref().map(|w| w.root.clone()))
+        .or_else(|| loaded.value.project.as_ref().map(|p| p.root().to_owned()));
+    if let Some(dir) = lock_dir
+        && !asked
+            .iter()
+            .any(|a| cuno_core::paths::same(a, &dir, host.name_case()))
+    {
+        cuno_deps::forget_base(&dir, fetching.lock, cwd)?;
+    }
     shell.configure(loaded.value.color, loaded.value.verbose);
     for warning in &loaded.warnings {
         shell.warning_lines(&warning.message, warning.detail());
@@ -951,13 +1062,15 @@ fn dispatch(
                 ..CliSettings::default()
             };
             let resolved = resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &cli,
                 },
+                Fetching::default(),
+                false,
                 shell,
             );
             clean::clean(
@@ -1030,13 +1143,15 @@ fn dispatch(
         Some(Command::Fmt { check, package }) => {
             let cwd = given.cwd()?;
             let resolved = resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
+                Fetching::default(),
+                false,
                 shell,
             );
             return fmt::fmt(
@@ -1063,13 +1178,15 @@ fn dispatch(
                 jobs,
             };
             let resolved = resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &cli,
                 },
+                fetch.into(),
+                false,
                 shell,
             );
             build::refuse_target(target.as_deref())?;
@@ -1106,13 +1223,18 @@ fn dispatch(
                 ..CliSettings::default()
             };
             let resolved = resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &cli,
                 },
+                Fetching {
+                    network: cuno_deps::Network::Offline,
+                    lock: cuno_deps::LockMode::ReadOnly,
+                },
+                false,
                 shell,
             );
             // The doctor fetches nothing and writes no Cuno.lock
@@ -1157,14 +1279,38 @@ fn dispatch(
             | Command::Vendor { .. }),
         ) => {
             let cwd = given.cwd()?;
+            // A base from Git is fetched as the command fetches the graph,
+            // and `cuno update` resolves it again
+            // (`docs/en/specs/manifest.md`, "Fetching and recording").
+            let (base_fetching, forget_base) = match &command {
+                Command::Tree { fetch } | Command::Fetch { fetch } | Command::Vendor { fetch } => {
+                    (Fetching::from(*fetch), false)
+                }
+                Command::Update { name } => (Fetching::default(), name.is_none()),
+                // Written as the command writes Cuno.lock, after Cuno.toml.
+                Command::Add { offline, .. } | Command::Remove { offline, .. } => (
+                    Fetching {
+                        network: if *offline {
+                            cuno_deps::Network::Offline
+                        } else {
+                            cuno_deps::Network::Online
+                        },
+                        lock: cuno_deps::LockMode::Write,
+                    },
+                    false,
+                ),
+                _ => (Fetching::default(), false),
+            };
             let resolved = resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
+                base_fetching,
+                forget_base,
                 shell,
             );
             let host = given.host;
@@ -1242,13 +1388,15 @@ fn dispatch(
         Some(Command::Toolchain { command }) => {
             let cwd = given.cwd()?;
             let settings = resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
+                Fetching::default(),
+                false,
                 shell,
             )
             .map_err(build::boxed)?;
@@ -1272,13 +1420,15 @@ fn dispatch(
             // a broken configuration file stops it like any other.
             let cwd = given.cwd()?;
             resolve_settings(
-                Inputs {
+                Inputs0 {
                     cwd: &cwd,
                     env,
                     host: given.host,
                     cores: given.cores,
                     cli: &CliSettings::default(),
                 },
+                Fetching::default(),
+                false,
                 shell,
             )
             .map_err(build::boxed)?;
@@ -1309,13 +1459,15 @@ fn dispatch(
         jobs: opts.jobs,
     };
     let resolved = resolve_settings(
-        Inputs {
+        Inputs0 {
             cwd: &cwd,
             env,
             host: given.host,
             cores: given.cores,
             cli: &cli,
         },
+        Fetching::from(opts.fetch),
+        false,
         shell,
     );
     build::build(
