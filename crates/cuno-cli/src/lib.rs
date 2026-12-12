@@ -440,6 +440,11 @@ enum IdeCommand {
         #[command(flatten)]
         fetch: FetchOpts,
     },
+    /// VS Code tasks and launch settings that build with cuno
+    Vscode {
+        #[command(flatten)]
+        fetch: FetchOpts,
+    },
 }
 
 /// The `--color` the command line gives, read before clap parses it so
@@ -1313,7 +1318,7 @@ fn dispatch(
             let (base_fetching, forget_base) = match &command {
                 Command::Tree { fetch }
                 | Command::Ide {
-                    ide: IdeCommand::Vs { fetch },
+                    ide: IdeCommand::Vs { fetch } | IdeCommand::Vscode { fetch },
                 }
                 | Command::Metadata { fetch, .. }
                 | Command::Fetch { fetch }
@@ -1418,6 +1423,17 @@ fn dispatch(
                     build_target,
                     &cwd,
                     given.exe,
+                    shell,
+                ),
+                Command::Ide {
+                    ide: IdeCommand::Vscode { fetch },
+                } => ide::vscode::vscode(
+                    fetch.into(),
+                    resolved,
+                    env,
+                    host,
+                    build_target,
+                    &cwd,
                     shell,
                 ),
                 Command::Metadata { package, fetch } => metadata::metadata(

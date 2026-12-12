@@ -1,7 +1,8 @@
 //! `cuno ide`: files an IDE reads to build and debug the project with cuno
-//! (`docs/en/specs/commands.md`, "`cuno ide vs`").
+//! (`docs/en/specs/commands.md`, "`cuno ide vs`", "`cuno ide vscode`").
 
 pub(crate) mod vs;
+pub(crate) mod vscode;
 
 use std::fmt;
 

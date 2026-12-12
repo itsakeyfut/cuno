@@ -95,7 +95,7 @@ The command modules are limited to those in the following table. `tests/architec
 | `deps` | `add`, `remove`, `update`, `tree`, `fetch` |
 | `doctor` | `doctor` |
 | `fmt` | `fmt` |
-| `ide` | `ide vs` |
+| `ide` | `ide vs`, `ide vscode` |
 | `lint` | `lint` |
 | `metadata` | `metadata` |
 | `new` | `new`, `init` |
