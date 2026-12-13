@@ -752,7 +752,21 @@ flags = ["/Zc:preprocessor"]
 precompiled-header = "src/pch.h"
 ```
 
-**Unity builds** (Later): opt-in. For speeding up full builds of large projects.
+**Unity builds**: opt-in. For speeding up full builds of large projects.
+
+```toml
+[build]
+unity = true
+unity-exclude = ["src/legacy/*.cpp"]   # Sources left out of the batches (optional)
+```
+
+- The sources of the package body (those in `src/` other than the executables' entry files) are sorted by path and compiled, per language, eight at a time as one file. The combined files go in `target/<profile name>/obj/<package name>/unity/` and `#include` each source. They are rewritten only when their contents change.
+  - Reason: with eight per batch, batches compile in parallel, and changing one source rebuilds only its batch. cuno decides the batch size; no setting is added for it. Adding a source regroups, and so rebuilds, the batches after it.
+- The executables' entry files (the sources with `main`) and the tests in `tests/` are not batched.
+- Sources that match a `unity-exclude` pattern (a path from the package root) are left out of the batches and compiled on their own. Use it for sources that do not compile when combined, such as ones with `static` functions of the same name.
+- When combined, one source's `using namespace` and macros also take effect in the later sources of the same batch. Rather than a compile error, this can change which function is called. A unity build is an opt-in used with this understood.
+- `compile_commands.json` lists each source as it was before combining.
+  - Reason: editors look up the command for the source they open.
 
 **Build cache** (Later): a setting to use sccache / ccache automatically. MVP does not use a build cache. A custom cache (shared across multiple machines, etc.) is Future.
 

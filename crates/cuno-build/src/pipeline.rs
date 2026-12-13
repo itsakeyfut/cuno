@@ -226,6 +226,8 @@ fn editor_graph(
         // Never linked.
         dependency_libraries: &[],
         run_dirs: &[],
+        // compile_commands.json describes each source as written.
+        unity: None,
     })
 }
 
@@ -819,9 +821,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     rule_indices.extend(recipe_installs(request.package, &built));
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
+    let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
     for products in products {
         let offset = graph.steps.len();
-        let planned = graph::plan(&Plan {
+        let plan = Plan {
             package,
             sources: &with_generated,
             products,
@@ -835,7 +838,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             color: shell.uses_color(),
             dependency_libraries: &inputs.libraries,
             run_dirs: &inputs.run_dirs,
-        });
+            unity: unity.as_deref(),
+        };
+        write_unity_files(&plan)?;
+        let planned = graph::plan(&plan);
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
         make_compiles_wait(&mut graph, offset, &rule_indices);
@@ -949,6 +955,44 @@ impl LinkInputs {
 /// `cuno-deps`), into the root's output directory, and its library made;
 /// its executables and tests are not built. Its library is recorded in
 /// `built` for the packages above it.
+/// Writes each unity file `plan` compiles, only where its text changed, so
+/// a batch whose sources are the same keeps its time and stays built
+/// (`docs/en/specs/build.md`, "Build settings").
+fn write_unity_files(plan: &Plan<'_>) -> Result<(), BuildError> {
+    for file in graph::unity_files(plan) {
+        let text = file.text();
+        if std::fs::read_to_string(&file.path).is_ok_and(|held| held == text) {
+            continue;
+        }
+        // Dated as its newest source, so it is no fresher than what it
+        // holds: written just before its step, it would otherwise be too new
+        // to record, and the batch would compile again on the next build.
+        // The record still compares its content (`state.rs`).
+        let newest = (file.sources.iter())
+            .filter_map(|s| std::fs::metadata(s).and_then(|m| m.modified()).ok())
+            .max();
+        let written = file
+            .path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file.path, &text))
+            .and_then(|()| match newest {
+                Some(time) => std::fs::File::options()
+                    .write(true)
+                    .open(&file.path)
+                    .and_then(|f| f.set_modified(time)),
+                None => Ok(()),
+            });
+        if let Err(e) = written {
+            return Err(BuildError::UnityUnwritable {
+                file: file.path.display().to_string(),
+                reason: e.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn plan_dependency(
     request: &Request<'_>,
     dependency: &ResolvedPackage,
@@ -1058,7 +1102,12 @@ fn plan_dependency(
         Some(LibKind::HeaderOnly) | None => (None, false),
     };
     let offset = graph.steps.len();
-    let planned = graph::plan(&Plan {
+    // A dependency's unity build is its own, in the root's profile.
+    let unity = dependency.manifest.unity(
+        cuno_manifest::Os::from(request.target.os()),
+        request.profile,
+    );
+    let plan = Plan {
         package: name,
         sources: &sources,
         products: Products::Programs {
@@ -1082,7 +1131,10 @@ fn plan_dependency(
         color,
         dependency_libraries: &inputs.libraries,
         run_dirs: &inputs.run_dirs,
-    });
+        unity: unity.as_deref(),
+    };
+    write_unity_files(&plan)?;
+    let planned = graph::plan(&plan);
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);
     let mut waits = ran.waits_for(dependency);

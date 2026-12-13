@@ -640,3 +640,122 @@ fn a_same_named_file_dated_in_the_future_is_named() {
     }
     assert_eq!(ran(&build(&project, name)).0, ["main"]);
 }
+
+/// The files the `-v` output shows compiled, by name, sorted.
+fn compiled_files(run: &Run) -> Vec<String> {
+    let mut files: Vec<String> = run
+        .stderr
+        .lines()
+        .filter(|l| l.contains("Running `") && (l.contains(" /c ") || l.contains(" -c ")))
+        .flat_map(|l| {
+            l.split(' ')
+                .map(|a| a.trim_matches('"').to_owned())
+                .collect::<Vec<_>>()
+        })
+        .filter(|a| a.ends_with(".cpp") || a.ends_with(".c"))
+        .filter_map(|a| {
+            Path::new(&a)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// A unity build compiles the body as its batch and the entry alone,
+/// builds nothing on a second run, rebuilds only the batch when a source
+/// in it changes, and leaves a `unity-exclude` source, whose `static`
+/// function would clash in the batch, to compile alone; and
+/// `compile_commands.json` names the sources, not the batch
+/// (`docs/en/specs/build.md`, "Build settings").
+///
+/// Mutation: rewrite an unchanged batch or date it as it is written, so
+/// a second build compiles again; leave an edited source's batch built;
+/// batch an excluded source; or describe the batch in
+/// `compile_commands.json`; this test fails.
+#[test]
+fn a_unity_build_rebuilds_only_the_batch_a_change_reaches() {
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let project = package("[build]\nunity = true\nunity-exclude = [\"src/three.cpp\"]\n")
+            .file("src/one.cpp", "#include \"inc dir/内側.h\"\nstatic int g() { return INNER; }\nint one() { return g(); }\n")
+            .file("src/three.cpp", "static int g() { return 3; }\nint three() { return g(); }\n");
+        let first = build(&project, name);
+        assert_eq!(
+            compiled_files(&first),
+            ["cxx-0.cpp", "main.cpp", "three.cpp"],
+            "{name}"
+        );
+        assert_eq!(output(&project), "1 1 2\n", "{name}");
+
+        let again = build(&project, name);
+        assert_eq!(
+            compiled_files(&again),
+            Vec::<String>::new(),
+            "{name}: {}",
+            again.stderr
+        );
+
+        std::fs::write(
+            project.path().join("src/two.cpp"),
+            "int two() { return 5; }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            compiled_files(&build(&project, name)),
+            ["cxx-0.cpp"],
+            "{name}"
+        );
+        assert_eq!(output(&project), "1 1 5\n", "{name}");
+
+        let described =
+            std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
+        for source in ["one.cpp", "two.cpp", "three.cpp", "main.cpp"] {
+            assert!(described.contains(source), "{name}: {source}");
+        }
+        assert!(!described.contains("cxx-0"), "{name}: {described}");
+    }
+}
+
+/// A path dependency's own unity build is written and compiled too: its
+/// `[build] unity` decides it, built in the root's profile.
+///
+/// Mutation: plan a dependency's batches without writing them; this test
+/// fails.
+#[test]
+fn a_dependency_s_unity_build_is_written_and_compiled() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        )
+        .file(
+            "app/src/main.cpp",
+            "#include <cstdio>\n#include <lib.h>\nint main() { std::printf(\"%d\\n\", lib()); }\n",
+        )
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nunity = true\n",
+        )
+        .file("lib/include/lib.h", "int lib();\n")
+        .file("lib/src/a.cpp", "int a() { return 4; }\n")
+        .file("lib/src/b.cpp", "int a();\nint lib() { return a() + 1; }\n");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-v", "run", "--compiler", name])
+        .current_dir(project.path().join("app"));
+    let run = project.run_command(cmd);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.replace("\r\n", "\n"), "5\n");
+    assert!(
+        compiled_files(&run).contains(&"cxx-0.cpp".to_owned()),
+        "{}",
+        run.stderr
+    );
+}

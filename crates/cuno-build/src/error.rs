@@ -134,6 +134,13 @@ pub enum BuildError {
         /// Why.
         reason: String,
     },
+    /// A unity build's file that could not be written.
+    UnityUnwritable {
+        /// The file, as shown.
+        file: String,
+        /// Why.
+        reason: String,
+    },
     /// A recipe's DLL that could not be put beside the executables
     /// (`docs/en/specs/dependencies.md`, "Building").
     NotPlaced {
@@ -293,7 +300,10 @@ impl fmt::Display for BuildError {
                 sources[0], sources[1]
             ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
-            BuildError::NotPlaced { file, reason } => write!(f, "could not write {file}: {reason}"),
+            BuildError::NotPlaced { file, reason }
+            | BuildError::UnityUnwritable { file, reason } => {
+                write!(f, "could not write {file}: {reason}")
+            }
             BuildError::HomeUnwritable(e) => e.fmt(f),
             BuildError::SeveralBins { .. } => {
                 f.write_str("several executables can be run; choose one with --bin")
@@ -366,6 +376,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
+            | BuildError::UnityUnwritable { .. }
             | BuildError::HomeUnwritable(_)
             | BuildError::NotAscii { .. }
             | BuildError::PathTooLong { .. }
@@ -464,7 +475,8 @@ impl CunoError for BuildError {
             ),
             BuildError::Unreadable { .. }
             | BuildError::Failed { .. }
-            | BuildError::NotPlaced { .. } => None,
+            | BuildError::NotPlaced { .. }
+            | BuildError::UnityUnwritable { .. } => None,
         }
     }
 }
