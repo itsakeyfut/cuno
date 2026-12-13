@@ -784,7 +784,7 @@ unity-exclude = ["src/legacy/*.cpp"]   # Sources left out of the batches (option
 - `compile_commands.json` lists each source as it was before combining.
   - Reason: editors look up the command for the source they open.
 
-**Build cache** (Later): a setting to use sccache / ccache automatically. MVP does not use a build cache. A custom cache (shared across multiple machines, etc.) is Future.
+**Build cache** (Later): cuno does not use a build cache (sccache / ccache), nor does it enable one by default (`[build] cache` in the config in [manifest.md](manifest.md), [roadmap.md](../roadmap.md#future-considerations)).
 
 ## Open questions
 

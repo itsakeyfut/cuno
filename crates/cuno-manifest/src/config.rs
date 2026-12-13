@@ -275,9 +275,9 @@ pub fn parse_config(
     };
 
     let build = raw.build.unwrap_or_default();
-    // Left at its default, `cache` ignores nothing (manifest.md, "Implemented
-    // in MVP"); MVP uses no build cache.
-    if build.cache.as_deref().is_some_and(|cache| cache != "auto") {
+    // cuno uses no build cache: `none`, the default, ignores nothing, and
+    // every other value is ignored (manifest.md, "Implemented in MVP").
+    if build.cache.as_deref().is_some_and(|cache| cache != "none") {
         warnings.push(doc.warning(
             "build.cache",
             format!("`build.cache` in {shown} is ignored: it is not supported yet"),
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn every_key_is_read() {
         let text = concat!(
-            "[build]\ntarget-dir = \"out\"\njobs = 16\ncache = \"auto\"\n",
+            "[build]\ntarget-dir = \"out\"\njobs = 16\ncache = \"none\"\n",
             "[toolchain]\ncompiler = \"clang\"\n",
             "[toolchain.paths]\n",
             "msvc = \"vs\"\nclang = \"c\"\nclang-cl = \"cc\"\ngcc = \"g\"\nsafec = \"s\"\n",
@@ -638,8 +638,8 @@ rr = [\"run\", \"--bin\", \"my app\"]
         }
     }
 
-    /// Mutation: stop warning about a cache that would be ignored, warn
-    /// about `[alias]`, which is read,
+    /// Mutation: stop warning about a cache that would be ignored (`auto`
+    /// included), warn about `none`, warn about `[alias]`, which is read,
     /// warn about the default cache, or keep an unknown tool; this test
     /// fails.
     #[test]
@@ -674,11 +674,19 @@ rr = [\"run\", \"--bin\", \"my app\"]
             ]
         );
         assert!(loaded.value.paths.is_empty());
+        // `none`, the default, is not warned about; `auto`, which cuno does
+        // not do, is (`docs/en/specs/manifest.md`, config `[build]`).
         assert_eq!(
-            read("[build]\ncache = \"auto\"\n[alias]\n")
+            read("[build]\ncache = \"none\"\n[alias]\n")
                 .unwrap()
                 .warnings,
             []
+        );
+        let auto = read("[build]\ncache = \"auto\"\n").unwrap();
+        assert_eq!(auto.warnings.len(), 1);
+        assert_eq!(
+            auto.warnings[0].message,
+            "`build.cache` in config.toml is ignored: it is not supported yet"
         );
     }
 

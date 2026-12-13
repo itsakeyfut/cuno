@@ -211,5 +211,5 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `select({"@platforms//os:windows": ...})` | `[platform.windows.build]`。コンパイラごとは `[build.msvc]` など |
 | `-c opt` | `cuno build --release` |
 | `genrule` | `[[build.rule]]`（[build.md](../specs/build.md)） |
-| リモートキャッシュ / リモート実行 | 対応なし。ビルドキャッシュは M9 |
+| リモートキャッシュ / リモート実行 | 対応なし。ビルドキャッシュも使わない（時期は未定） |
 | `bazel query`、`compile_commands.json` の抽出ツール | `compile_commands.json` はビルドのたびにプロジェクト直下に書かれる。パッケージの情報の JSON 出力は未対応（M9、`cuno metadata`） |

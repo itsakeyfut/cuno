@@ -162,5 +162,5 @@ src/
 ## 予定
 
 - 独自のプロファイル（`[profile.<name>]` の `inherits` と `--profile <name>`）: 予定（M9、[roadmap.md](../roadmap.md#m9-ide-連携とビルドの効率化)）。いまの `--profile` は `dev` と `release` だけを受け付けます。
-- ビルドの高速化（ビルドキャッシュ、プリコンパイルヘッダ、ユニティビルド）: 予定（M9、[roadmap.md](../roadmap.md#m9-ide-連携とビルドの効率化)）。
+- ビルドキャッシュ（sccache / ccache）: 使いません。時期は未定（[roadmap.md](../roadmap.md#将来の検討事項)）。プリコンパイルヘッダとユニティビルドは使えます（[build.md](../specs/build.md#ビルド設定)）。
 - `--target` によるクロスコンパイル: 予定（時期未定、#619）。いまは指定するとエラーになります。

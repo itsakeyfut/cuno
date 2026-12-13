@@ -162,5 +162,5 @@ src/
 ## Planned
 
 - Custom profiles (`inherits` in `[profile.<name>]` and `--profile <name>`): Planned (M9, [roadmap.md](../roadmap.md#m9-ide-integration-and-build-efficiency)). For now, `--profile` accepts only `dev` and `release`.
-- Faster builds (build cache, precompiled headers, unity builds): Planned (M9, [roadmap.md](../roadmap.md#m9-ide-integration-and-build-efficiency)).
+- Build cache (sccache / ccache): Not used. No date set ([roadmap.md](../roadmap.md#future-considerations)). Precompiled headers and unity builds are available ([build.md](../specs/build.md#build-settings)).
 - Cross-compiling with `--target`: Planned (no date set, #619). For now, specifying it is an error.

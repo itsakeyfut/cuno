@@ -140,6 +140,6 @@ Windows では、ドライブを書かずに `/` や `\` で始まるパス（`/
 
 ## 予定
 
-- ビルドキャッシュ（`[build] cache`）、プリコンパイルヘッダ（`[build] precompiled-header`）、ユニティビルド（`[build] unity`）: 予定（M9、[roadmap.md](../roadmap.md#m9-ide-連携とビルドの効率化)）。いまは警告を出して無視されます。
+- ビルドキャッシュ（`[build] cache`）: 使いません。`none` 以外を書くと、警告を出して無視されます。時期は未定（[roadmap.md](../roadmap.md#将来の検討事項)）。
 - 複数のリポジトリで共通の設定を土台として受け継ぐ仕組み: 予定（M9、#497）。
 - `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ビルド対象環境>]`: 予定（時期未定、#619）。`[platform.android.build]` と `[platform.wasm.build]` はいまも書けますが、その OS 向けにはまだビルドできないので、効く場面はありません。

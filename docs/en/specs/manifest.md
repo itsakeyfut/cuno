@@ -114,7 +114,7 @@ Items and values outside MVP fall into two categories by how they are handled wh
 **Warn and ignore**: ignoring them does not change the meaning of the build output.
 
 - `[build] cache` in `.cuno/config.toml`
-  - MVP does not use a build cache. The default value `auto` also has no effect in MVP.
+  - cuno does not use a build cache ([roadmap.md](../roadmap.md#future-considerations)).
 
 **Error** (exit code 3): ignoring them would silently build something different from what the user intended.
 
@@ -745,7 +745,7 @@ The build commands' trust has an exception too: `target-dir` in a layer kept in 
 [build]
 target-dir = "D:/fast/target"  # Output directory
 jobs = 16                      # Number of parallel jobs
-cache = "auto"                 # Build cache (auto / sccache / ccache / none)
+cache = "none"                 # Build cache (Later; only none takes effect for now)
 
 [toolchain]
 compiler = "clang"             # Compiler to use on this machine (msvc / clang / clang-cl / gcc / safec)
@@ -779,16 +779,10 @@ rr = "run --release"
 |---|---|---|
 | `target-dir` | `target/` | Output directory ([build.md](build.md)) |
 | `jobs` | Number of CPU cores | Number of parallel jobs |
-| `cache` | `"auto"` | Build cache |
+| `cache` | `"none"` | Build cache (Later) |
 
-Values of `cache`:
-
-| Value | Meaning |
-|---|---|
-| `auto` | Looks for sccache, then ccache, and uses whichever is found. If neither is found, no cache is used. Default |
-| `sccache` | Uses sccache. Error if not found |
-| `ccache` | Uses ccache. Error if not found |
-| `none` | Does not use a build cache |
+- `cache` changes nothing for now. Any value other than `none` is warned about as ignored ("Implemented in MVP" above). A build cache is never enabled by default.
+  - Reason: sccache and ccache can leave the dependency record stale on a cache hit, miss a header of the same name appearing, or be corrupted by a header saved during a compile, so that cuno uses a stale object while reporting success ([roadmap.md](../roadmap.md#future-considerations)).
 
 #### `[toolchain]`
 
