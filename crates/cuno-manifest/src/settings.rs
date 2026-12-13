@@ -950,10 +950,10 @@ impl Manifest {
             .collect()
     }
 
-    /// Whether a build for `os` in `profile` compiles the body in unity
-    /// batches, and the sources it leaves out of them: `unity` as the
-    /// layers override it, `unity-exclude` as they append it
-    /// (`build.md`, "Build settings").
+    /// The patterns of the sources a build for `os` in `profile` leaves out
+    /// of its unity batches, `Some` (empty when none) when it has a unity
+    /// build and `None` when not: `unity` as the layers override it,
+    /// `unity-exclude` as they append it (`build.md`, "Build settings").
     pub fn unity(&self, os: Os, profile: Profile) -> Option<Vec<crate::Glob>> {
         let mut on = false;
         let mut exclude = Vec::new();
@@ -1148,7 +1148,9 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         // A package's rules are its own, run where it is (`build.md`,
         // "Custom rules", "A dependency's rules").
         rules,
-        // As is how its sources are compiled together.
+        // So is whether its body is compiled in batches: the root's `unity`
+        // decides nothing of a dependency's, as its batches change nothing
+        // a dependent links against.
         unity,
         unity_exclude,
     }
@@ -1589,8 +1591,8 @@ mod tests {
     /// leave out (`build.md`, "Build settings").
     ///
     /// Mutation: take only `[build]`'s `unity` or its `unity-exclude`, let
-    /// a later `unity = false` lose, or read `unity` for another OS or
-    /// profile; this test fails.
+    /// a later `unity = false` lose, read `unity` for another OS or
+    /// profile, or give a dependency the root's or none; this test fails.
     #[test]
     fn a_unity_build_follows_the_layers() {
         let m = manifest(
@@ -1615,6 +1617,15 @@ mod tests {
         );
         assert_eq!(m.unity(Os::Windows, Profile::DEV), None);
         assert_eq!(manifest("app", "").unity(Os::Linux, Profile::RELEASE), None);
+
+        // A dependency's is its own, whatever the root sets.
+        let root = manifest("root", "[build]\nunity = true\n");
+        let (dep, _) = manifest("dep", "[build]\nunity-exclude = [\"src/x.cpp\"]\n")
+            .as_dependency_of(&root, Os::Linux);
+        assert_eq!(dep.unity(Os::Linux, Profile::DEV), None);
+        let (dep, _) = manifest("dep", "[build]\nunity = true\n")
+            .as_dependency_of(&manifest("root", ""), Os::Linux);
+        assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
     }
 
     fn manifest(name: &str, rest: &str) -> Manifest {

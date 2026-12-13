@@ -227,9 +227,11 @@ pub struct BuildTable {
     /// `[[build.rule]]`, in the order written; the layers' rules are added
     /// to `[build]`'s (`build.md`, "Custom rules").
     pub rules: Vec<Rule>,
-    /// `unity`.
+    /// `unity`: whether the body is compiled in batches; a later layer's
+    /// overrides.
     pub unity: Option<bool>,
-    /// `unity-exclude`, patterns from the package root.
+    /// `unity-exclude`: patterns, from the package root, of sources left
+    /// out of the batches; a later layer's are appended.
     pub unity_exclude: Option<Vec<Glob>>,
 }
 
@@ -3822,6 +3824,40 @@ indent-width = 2
     /// character or U+FEFF in a value, an unquoted odd key in an error's
     /// place, or a check name's `.` unexplained, or ignore an unknown key
     /// silently; this test fails.
+    /// A layer over another keeps `unity` unless it sets it, and appends
+    /// its `unity-exclude` to the other's, as every list
+    /// (`manifest.md`, "Settings layering").
+    ///
+    /// Mutation: drop the lower layer's exclusions, or let a layer that
+    /// sets no `unity` turn it off; this test fails.
+    #[test]
+    fn unity_settings_are_laid_over_another_layer() {
+        let glob = |w: &str| Glob::parse(w).unwrap();
+        let base = BuildTable {
+            unity: Some(true),
+            unity_exclude: Some(vec![glob("src/a.cpp")]),
+            ..BuildTable::default()
+        };
+        let own = BuildTable {
+            unity_exclude: Some(vec![glob("src/b.cpp")]),
+            ..BuildTable::default()
+        };
+        let laid = table_over(&base, own);
+        assert_eq!(laid.unity, Some(true));
+        assert_eq!(
+            laid.unity_exclude,
+            Some(vec![glob("src/a.cpp"), glob("src/b.cpp")])
+        );
+        let off = table_over(
+            &base,
+            BuildTable {
+                unity: Some(false),
+                ..BuildTable::default()
+            },
+        );
+        assert_eq!(off.unity, Some(false));
+    }
+
     #[test]
     fn fmt_and_lint_values_are_checked() {
         for (rest, key) in [
@@ -3830,6 +3866,10 @@ indent-width = 2
             ("[fmt]\nindent-width = 0\n", "fmt.indent-width"),
             ("[fmt]\ncolumn-limit = 0\n", "fmt.column-limit"),
             ("[fmt]\nexclude = [\"***\"]\n", "is not a pattern"),
+            (
+                "[build]\nunity-exclude = [\"***\"]\n",
+                "`***` in `build.unity-exclude` in Cuno.toml is not a pattern",
+            ),
             (
                 "[lint]\nwarn = [\"a,b\"]\n",
                 "is not a clang-tidy check name",

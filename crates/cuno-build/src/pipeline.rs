@@ -949,25 +949,42 @@ impl LinkInputs {
     }
 }
 
-/// Plans `dependency` into `graph`: its body, with the C/C++ sources its
-/// rules make, compiled with its own settings and the root's profile and
-/// binary-compatibility settings (which its manifest already carries,
-/// `cuno-deps`), into the root's output directory, and its library made;
-/// its executables and tests are not built. Its library is recorded in
-/// `built` for the packages above it.
-/// Writes each unity file `plan` compiles, only where its text changed, so
-/// a batch whose sources are the same keeps its time and stays built
+/// Writes each unity file `plan` compiles that is not there yet, and
+/// removes those of the directory it no longer plans
 /// (`docs/en/specs/build.md`, "Build settings").
 fn write_unity_files(plan: &Plan<'_>) -> Result<(), BuildError> {
-    for file in graph::unity_files(plan) {
+    let files = graph::unity_files(plan);
+    // A batch no longer planned goes, with what its step left beside it,
+    // so the directory holds only the batches this build compiles.
+    let dir = plan.layout.unity_dir(plan.package);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let batch = files.iter().any(|f| {
+                path.file_name()
+                    .zip(f.path.file_name())
+                    .is_some_and(|(held, planned)| {
+                        held.to_string_lossy()
+                            .starts_with(&*planned.to_string_lossy())
+                    })
+            });
+            if !batch {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    for file in files {
         let text = file.text();
+        // Named after its text, a batch that is there holds it already;
+        // read anyway, so one left half written is written again.
         if std::fs::read_to_string(&file.path).is_ok_and(|held| held == text) {
             continue;
         }
         // Dated as its newest source, so it is no fresher than what it
         // holds: written just before its step, it would otherwise be too new
         // to record, and the batch would compile again on the next build.
-        // The record still compares its content (`state.rs`).
+        // Safe because a batch's name is a hash of its text: a file of one
+        // name never holds another list.
         let newest = (file.sources.iter())
             .filter_map(|s| std::fs::metadata(s).and_then(|m| m.modified()).ok())
             .max();
@@ -993,6 +1010,12 @@ fn write_unity_files(plan: &Plan<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
+/// Plans `dependency` into `graph`: its body, with the C/C++ sources its
+/// rules make, compiled with its own settings and the root's profile and
+/// binary-compatibility settings (which its manifest already carries,
+/// `cuno-deps`), into the root's output directory, and its library made;
+/// its executables and tests are not built. Its library is recorded in
+/// `built` for the packages above it.
 fn plan_dependency(
     request: &Request<'_>,
     dependency: &ResolvedPackage,

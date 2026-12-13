@@ -291,9 +291,10 @@ impl Layout {
     }
 
     /// `<profile dir>/obj/<package>/unity`, where `package`'s unity build
-    /// writes its batches, in the program and the test build alike: outside
-    /// `gen/`, whose files no rule made are removed (`docs/en/specs/build.md`,
-    /// "Build settings").
+    /// writes its batches (`docs/en/specs/build.md`, "Build settings"). Not
+    /// in `gen/`, which cuno empties of every file no rule made
+    /// (`build.md`, "Custom rules"), so a batch would be written anew on
+    /// every build.
     pub fn unity_dir(&self, package: &str) -> PathBuf {
         self.profile_dir.join(OBJ_DIR).join(package).join(UNITY_DIR)
     }
@@ -365,7 +366,10 @@ impl Layout {
             paths::relative(dir, &self.gen_dir(package), case).map(|r| Path::new("gen").join(r))
         };
         // A unity build's batch is named from its directory, under `unity`,
-        // which no source of the package's own is under either.
+        // where no source of the package's own can be (they are in `src/`
+        // and `tests/`). Asked first: the batches are inside the default
+        // output directory, which is inside the root, and named from the
+        // root they would be `target/<profile>/obj/...` within `obj/`.
         let unity = |dir: &Path| {
             paths::relative(dir, &self.unity_dir(package), case)
                 .map(|r| Path::new(UNITY_DIR).join(r))
