@@ -325,6 +325,94 @@ pub struct Plan<'a> {
     /// a macOS or Linux link records as rpaths (`docs/en/specs/dependencies.md`,
     /// "System libraries (Vulkan SDK, etc.)").
     pub run_dirs: &'a [PathBuf],
+    /// With a unity build, the patterns of the sources left out of its
+    /// batches; `None` without (`docs/en/specs/build.md`, "Build settings").
+    pub unity: Option<&'a [cuno_manifest::Glob]>,
+}
+
+/// How many sources one unity file holds (`docs/en/specs/build.md`,
+/// "Build settings").
+pub const UNITY_BATCH: usize = 8;
+
+/// A file of a unity build: where it is written, its language, the body
+/// sources it holds in order, and its text, which includes each. It is
+/// named after a hash of its text, so a batch holding other sources is
+/// another file and another step: its object is never one built from a
+/// different list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnityFile {
+    /// Where it is written, in the package's generated-files directory.
+    pub path: PathBuf,
+    /// The language of its sources.
+    pub lang: Lang,
+    /// The sources it includes, in path order.
+    pub sources: Vec<PathBuf>,
+}
+
+impl UnityFile {
+    /// Its text: one `#include` of each source, by its absolute path as
+    /// spelled, so `__FILE__` and the diagnostics name it as a build
+    /// without the batch would. A quoted include is searched beside the
+    /// source first, so its own includes are found as before.
+    pub fn text(&self) -> String {
+        self.sources
+            .iter()
+            .map(|s| format!("#include \"{}\"\n", s.to_string_lossy()))
+            .collect()
+    }
+}
+
+/// The unity files `p` compiles its body as: only for a program build
+/// with a unity build on, as a test build, a check and
+/// `compile_commands.json` describe each source as written
+/// (`docs/en/specs/build.md`, "Build settings"). The body sources under
+/// `src/` not excluded, already in path order, are taken by language in
+/// batches of [`UNITY_BATCH`]; a rule's generated sources, entries and
+/// integration tests are not batched.
+pub fn unity_files(p: &Plan<'_>) -> Vec<UnityFile> {
+    let Some(exclude) = p.unity else {
+        return Vec::new();
+    };
+    // A match, so a new kind of products has to say whether it is batched.
+    let mode = match p.products {
+        Products::Programs { mode, .. } => mode,
+        // Tests check the code as written, and the suites the spec
+        // recommends would share one name in a batch.
+        Products::Tests { .. } | Products::CompileCommands => return Vec::new(),
+    };
+    match mode {
+        Mode::Compile => {}
+        Mode::Check => return Vec::new(),
+    }
+    let root = p.layout.root();
+    let case = p.layout.name_case();
+    // Matched as a path from the root, `/`-separated as patterns are.
+    let batched = |source: &Path| {
+        cuno_core::paths::relative(source, &root.join(crate::sources::SRC_DIR), case).is_some()
+            && cuno_core::paths::relative(source, root, case).is_some_and(|r| {
+                let r = r.to_string_lossy().replace('\\', "/");
+                !exclude.iter().any(|g| g.matches(&r, case))
+            })
+    };
+    let dir = p.layout.unity_dir(p.package);
+    let mut files = Vec::new();
+    for (lang, name, extension) in [(Lang::C, "c", "c"), (Lang::Cxx, "cxx", "cpp")] {
+        let batched: Vec<PathBuf> = (p.sources.body.iter())
+            .filter(|s| s.lang == lang && batched(&s.path))
+            .map(|s| s.path.clone())
+            .collect();
+        for chunk in batched.chunks(UNITY_BATCH) {
+            let mut file = UnityFile {
+                path: PathBuf::new(),
+                lang,
+                sources: chunk.to_vec(),
+            };
+            let hash = crate::state::fnv(file.text().as_bytes());
+            file.path = dir.join(format!("{name}-{hash:016x}.{extension}"));
+            files.push(file);
+        }
+    }
+    files
 }
 
 /// A library of a package this one depends on, as a link takes it.
@@ -382,6 +470,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     // Whether each step compiles C++, by step: a link of any C++ object
     // needs the C++ runtime.
     let mut cxx: Vec<bool> = Vec::new();
+    let unity = unity_files(p);
     let mut compile = |source: &Source, object: Option<PathBuf>| -> usize {
         let settings = (p.compile)(source.lang, purpose);
         let (kind, output) = match purpose.mode {
@@ -427,7 +516,14 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             after: Vec::new(),
             echo,
             headers: Some(headers),
-            reads: vec![source.path.clone()],
+            // A unity file reads the sources it includes too.
+            reads: std::iter::once(source.path.clone())
+                .chain(
+                    (unity.iter())
+                        .filter(|f| f.path == source.path)
+                        .flat_map(|f| f.sources.iter().cloned()),
+                )
+                .collect(),
             searched: settings
                 .include_dirs
                 .iter()
@@ -444,7 +540,23 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         cxx.push(source.lang == Lang::Cxx);
         steps.len() - 1
     };
-    let body: Vec<usize> = p.sources.body.iter().map(|s| compile(s, None)).collect();
+    // A unity build compiles its batches, then what they leave out alone.
+    let in_unity = |s: &Source| unity.iter().any(|f| f.sources.contains(&s.path));
+    let mut body: Vec<usize> = Vec::new();
+    for file in &unity {
+        body.push(compile(
+            &Source {
+                path: file.path.clone(),
+                lang: file.lang,
+            },
+            None,
+        ));
+    }
+    body.extend(
+        (p.sources.body.iter())
+            .filter(|s| !in_unity(s))
+            .map(|s| compile(s, None)),
+    );
     // What is linked: the executable's name, its subsystem, its path and
     // the steps whose objects it takes, in link order.
     let mut links: Vec<(String, Subsystem, PathBuf, Vec<usize>)> = Vec::new();
@@ -954,6 +1066,7 @@ mod tests {
             color: false,
             dependency_libraries: &[],
             run_dirs: &[],
+            unity: None,
         })
     }
 
@@ -1569,6 +1682,7 @@ mod tests {
                 color: false,
                 dependency_libraries: &[],
                 run_dirs: &[],
+                unity: None,
             });
             let args: Vec<String> = g
                 .steps
@@ -1722,6 +1836,7 @@ mod tests {
                 color: false,
                 dependency_libraries: &[],
                 run_dirs: &[],
+                unity: None,
             });
             let last = g.steps.last().unwrap();
             for step in &g.steps {
@@ -1809,6 +1924,7 @@ mod tests {
             color: false,
             dependency_libraries: &[],
             run_dirs: &[],
+            unity: None,
         });
         let (first, last) = (&g.steps[0], g.steps.last().unwrap());
         assert_eq!(
@@ -1870,6 +1986,7 @@ mod tests {
                 color,
                 dependency_libraries: &[],
                 run_dirs: &[],
+                unity: None,
             })
         };
         let flags = ["-fcolor-diagnostics", "-fansi-escape-codes"].map(OsString::from);
@@ -2007,6 +2124,7 @@ mod tests {
                 color: false,
                 dependency_libraries: &libraries,
                 run_dirs: &[],
+                unity: None,
             });
             let links: Vec<&Step> = g
                 .steps
@@ -2033,6 +2151,198 @@ mod tests {
                 assert!(object < geo && geo < base, "{:?}", step.args);
             }
         }
+    }
+
+    /// A plan of `body` (and one entry, `src/main.cpp`) for `products`,
+    /// with a unity build excluding `exclude` when given.
+    fn unity_plan<'a>(
+        body: &'a Sources,
+        products: Products<'a>,
+        layout: &'a Layout,
+        exclude: Option<&'a [cuno_manifest::Glob]>,
+        compile: &'a dyn Fn(Lang, Purpose) -> CompileSettings,
+        link: &'a CompileSettings,
+    ) -> Plan<'a> {
+        Plan {
+            package: "app",
+            sources: body,
+            products,
+            layout,
+            kind: CompilerKind::Clang,
+            version: Version {
+                major: 20,
+                minor: 0,
+                patch: 0,
+            },
+            program: Path::new("C:/clang.exe"),
+            compile,
+            link: (&link.build, &link.profile),
+            color: false,
+            dependency_libraries: &[],
+            run_dirs: &[],
+            unity: exclude,
+        }
+    }
+
+    /// A program's unity build takes the body under `src/` by language, in
+    /// path order, eight to a file under `obj/<package>/unity/` named after
+    /// a hash of its text, which includes each source as spelled; the
+    /// entry, an excluded source (matched without regard to case on
+    /// Windows) and a source outside `src/` such as a rule's compile alone;
+    /// each batch's step reads the sources it holds; a test build, a check
+    /// and `compile_commands.json` describe each source as written;
+    /// without one, nothing is batched (`docs/en/specs/build.md`, "Build
+    /// settings").
+    ///
+    /// Mutation: change the batch size, mix the languages, batch the
+    /// entry, an excluded or a generated source, match the exclusion by
+    /// case, name a batch by its place rather than its text, respell its
+    /// includes, leave the batch's sources out of what it reads, or batch
+    /// for a test build, a check or `compile_commands.json`; this test
+    /// fails.
+    #[test]
+    fn unity_batches_are_eight_by_path_per_language() {
+        // Spelled with the host's separator, which a batch keeps.
+        let spelled = |name: &str| format!("C:/p/src{}{name}", std::path::MAIN_SEPARATOR);
+        let mut body: Vec<Source> = (0..10)
+            .map(|i| source(&spelled(&format!("a{i:02}.cpp")), Lang::Cxx))
+            .collect();
+        body.push(source("C:/p/src/c.c", Lang::C));
+        body.push(source("C:/p/src/Legacy/old.cpp", Lang::Cxx));
+        body.push(source("C:/p/target/debug/gen/app/made.cpp", Lang::Cxx));
+        let sources = Sources {
+            bins: vec![Bin {
+                name: "app".into(),
+                entry: source("C:/p/src/main.cpp", Lang::Cxx),
+                subsystem: Subsystem::Console,
+            }],
+            body,
+            integration_tests: Vec::new(),
+            test_helpers: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let target = Target::native(HostOs::Windows).unwrap();
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
+            Profile::DEV,
+            Path::new("C:/p"),
+            HostOs::Windows,
+            target,
+        );
+        let compile = |lang, purpose: Purpose| {
+            compile_settings(
+                None,
+                CompilerKind::Clang,
+                Profile::DEV,
+                lang,
+                target,
+                Path::new(BUNDLED),
+                purpose.test,
+                purpose.mode,
+            )
+        };
+        let link = compile(Lang::Cxx, PROGRAM);
+        let exclude = [cuno_manifest::Glob::parse("src/legacy/*").unwrap()];
+        let programs = || Products::Programs {
+            mode: Mode::Compile,
+            library: None,
+        };
+        let plan = unity_plan(
+            &sources,
+            programs(),
+            &layout,
+            Some(&exclude),
+            &compile,
+            &link,
+        );
+        let files = unity_files(&plan);
+        let dir = Path::new("C:/p/target/debug/obj/app/unity");
+        let sizes: Vec<(Lang, usize)> = files.iter().map(|f| (f.lang, f.sources.len())).collect();
+        assert_eq!(sizes, [(Lang::C, 1), (Lang::Cxx, 8), (Lang::Cxx, 2)]);
+        for file in &files {
+            let hash = crate::state::fnv(file.text().as_bytes());
+            let (name, extension) = match file.lang {
+                Lang::C => ("c", "c"),
+                Lang::Cxx => ("cxx", "cpp"),
+            };
+            assert_eq!(
+                file.path,
+                dir.join(format!("{name}-{hash:016x}.{extension}"))
+            );
+        }
+        assert_eq!(files[1].sources[0], Path::new(&spelled("a00.cpp")));
+        assert_eq!(
+            files[2].sources,
+            [
+                Path::new(&spelled("a08.cpp")),
+                Path::new(&spelled("a09.cpp"))
+            ]
+        );
+        assert_eq!(
+            files[2].text(),
+            format!(
+                "#include \"{}\"\n#include \"{}\"\n",
+                spelled("a08.cpp"),
+                spelled("a09.cpp")
+            )
+        );
+        // Another list is another file.
+        assert_ne!(files[1].path, files[2].path);
+
+        let graph = super::plan(&plan);
+        let compiled: Vec<&Path> = graph
+            .steps
+            .iter()
+            .filter_map(|s| match &s.kind {
+                StepKind::Compile { source } => Some(source.as_path()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            compiled,
+            [
+                files[0].path.as_path(),
+                files[1].path.as_path(),
+                files[2].path.as_path(),
+                Path::new("C:/p/src/Legacy/old.cpp"),
+                Path::new("C:/p/target/debug/gen/app/made.cpp"),
+                Path::new("C:/p/src/main.cpp"),
+            ]
+        );
+        let batch = graph
+            .steps
+            .iter()
+            .find(|s| matches!(&s.kind, StepKind::Compile { source } if *source == files[2].path))
+            .unwrap();
+        assert_eq!(
+            batch.reads,
+            [
+                files[2].path.clone(),
+                PathBuf::from(spelled("a08.cpp")),
+                PathBuf::from(spelled("a09.cpp")),
+            ]
+        );
+        let mut object = files[2].path.clone().into_os_string();
+        object.push(".obj");
+        assert_eq!(batch.output, PathBuf::from(object));
+
+        for products in [
+            Products::Programs {
+                mode: Mode::Check,
+                library: None,
+            },
+            Products::Tests {
+                mode: Mode::Compile,
+                executables: &[],
+                runtime: Path::new("C:/home/cuno/test_main.c"),
+            },
+            Products::CompileCommands,
+        ] {
+            let plan = unity_plan(&sources, products, &layout, Some(&exclude), &compile, &link);
+            assert!(unity_files(&plan).is_empty());
+        }
+        let off = unity_plan(&sources, programs(), &layout, None, &compile, &link);
+        assert!(unity_files(&off).is_empty());
     }
 
     /// A package with an executable, a body source, a test file and a
@@ -2099,6 +2409,7 @@ mod tests {
             color: false,
             dependency_libraries: &[],
             run_dirs: &[],
+            unity: None,
         })
     }
 

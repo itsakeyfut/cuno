@@ -950,6 +950,22 @@ impl Manifest {
             .collect()
     }
 
+    /// The patterns of the sources a build for `os` in `profile` leaves out
+    /// of its unity batches, `Some` (empty when none) when it has a unity
+    /// build and `None` when not: `unity` as the layers override it,
+    /// `unity-exclude` as they append it (`build.md`, "Build settings").
+    pub fn unity(&self, os: Os, profile: Profile) -> Option<Vec<crate::Glob>> {
+        let mut on = false;
+        let mut exclude = Vec::new();
+        for layer in self.layers(os, None, Some(profile)) {
+            if let BuildLayer::Table(table) = layer {
+                on = table.unity.unwrap_or(on);
+                exclude.extend(table.unity_exclude.iter().flatten().cloned());
+            }
+        }
+        on.then_some(exclude)
+    }
+
     /// The layers of build settings that apply, in the order a later one
     /// wins over or appends to an earlier: `[workspace.build]`, `[build]`,
     /// `[platform.<os>.build]`, `[workspace.build.<compiler>]` and
@@ -1113,6 +1129,8 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         exceptions: _,
         rtti: _,
         rules,
+        unity,
+        unity_exclude,
     } = own;
     let empty = BuildTable::default();
     let root = root.unwrap_or(&empty);
@@ -1130,6 +1148,11 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         // A package's rules are its own, run where it is (`build.md`,
         // "Custom rules", "A dependency's rules").
         rules,
+        // So is whether its body is compiled in batches: the root's `unity`
+        // decides nothing of a dependency's, as its batches change nothing
+        // a dependent links against.
+        unity,
+        unity_exclude,
     }
 }
 
@@ -1561,6 +1584,48 @@ mod tests {
         );
         assert!(m.has_profile(probe) && m.has_profile(Profile::DEV));
         assert!(!m.has_profile(Profile::named("other")));
+    }
+
+    /// A unity build is on as the layers override `unity`, and leaves out
+    /// what every layer's `unity-exclude` lists; off, it has nothing to
+    /// leave out (`build.md`, "Build settings").
+    ///
+    /// Mutation: take only `[build]`'s `unity` or its `unity-exclude`, let
+    /// a later `unity = false` lose, read `unity` for another OS or
+    /// profile, or give a dependency the root's or none; this test fails.
+    #[test]
+    fn a_unity_build_follows_the_layers() {
+        let m = manifest(
+            "app",
+            "[build]\nunity = true\nunity-exclude = [\"src/a.cpp\"]\n\
+             [platform.windows.build]\nunity-exclude = [\"src/w/*\"]\n\
+             [profile.dev.build]\nunity = false\n",
+        );
+        let globs = |written: &[&str]| -> Vec<crate::Glob> {
+            written
+                .iter()
+                .map(|w| crate::Glob::parse(w).unwrap())
+                .collect()
+        };
+        assert_eq!(
+            m.unity(Os::Windows, Profile::RELEASE),
+            Some(globs(&["src/a.cpp", "src/w/*"]))
+        );
+        assert_eq!(
+            m.unity(Os::Linux, Profile::RELEASE),
+            Some(globs(&["src/a.cpp"]))
+        );
+        assert_eq!(m.unity(Os::Windows, Profile::DEV), None);
+        assert_eq!(manifest("app", "").unity(Os::Linux, Profile::RELEASE), None);
+
+        // A dependency's is its own, whatever the root sets.
+        let root = manifest("root", "[build]\nunity = true\n");
+        let (dep, _) = manifest("dep", "[build]\nunity-exclude = [\"src/x.cpp\"]\n")
+            .as_dependency_of(&root, Os::Linux);
+        assert_eq!(dep.unity(Os::Linux, Profile::DEV), None);
+        let (dep, _) = manifest("dep", "[build]\nunity = true\n")
+            .as_dependency_of(&manifest("root", ""), Os::Linux);
+        assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
     }
 
     fn manifest(name: &str, rest: &str) -> Manifest {

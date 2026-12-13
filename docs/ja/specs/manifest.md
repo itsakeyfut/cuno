@@ -68,6 +68,7 @@ exceptions = true          # C++ の例外を使うか（true / false）
 rtti = true                # C++ の RTTI を使うか（true / false）
 precompiled-header = ""    # プリコンパイルヘッダ（任意）
 unity = false              # ユニティビルドを使うか（true / false）
+unity-exclude = []         # ユニティビルドの束に含めないソースのパターン
 
 [build.msvc]               # コンパイラごとの生フラグ（msvc / clang / clang-cl / gcc / safec）
 flags = []
@@ -112,8 +113,8 @@ MVP 外の項目や値は、指定されたときの扱いで 2 種類に分け�
 
 **警告して無視する**: 無視しても、ビルド結果の意味は変わらないもの。
 
-- `[build] unity`、`[build] precompiled-header`
-  - 既定値の `false` / `""` のままなら、何も無視しないので警告しない。
+- `[build] precompiled-header`
+  - 既定値の `""` のままなら、何も無視しないので警告しない。
 - `.cuno/config.toml` の `[build] cache`
   - MVP ではビルドキャッシュを使わない。既定値 `auto` も MVP では効かない。
 
@@ -253,7 +254,8 @@ clang = ">=17"
 | `exceptions` | `true` | C++ の例外を使うか（C では無視） |
 | `rtti` | `true` | C++ の RTTI を使うか（C では無視） |
 | `precompiled-header` | なし | プリコンパイルヘッダとして扱うヘッダのパス |
-| `unity` | `false` | ユニティビルドを使うか |
+| `unity` | `false` | ユニティビルドを使うか（[build.md](build.md#ビルド設定)） |
+| `unity-exclude` | `[]` | ユニティビルドの束に含めないソースのパターン（パッケージのルートからのパス） |
 | `target-dir` | `target/` | 出力先（[build.md](build.md)、下記） |
 
 `links` には名前だけを書く。cuno が各コンパイラの形式に変換する（[build.md](build.md#設定とフラグの対応)）。ライブラリのあるディレクトリは `lib-dirs` に書く。

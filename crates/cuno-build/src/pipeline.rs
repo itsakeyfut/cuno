@@ -226,6 +226,8 @@ fn editor_graph(
         // Never linked.
         dependency_libraries: &[],
         run_dirs: &[],
+        // compile_commands.json describes each source as written.
+        unity: None,
     })
 }
 
@@ -819,9 +821,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     rule_indices.extend(recipe_installs(request.package, &built));
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
+    let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
     for products in products {
         let offset = graph.steps.len();
-        let planned = graph::plan(&Plan {
+        let plan = Plan {
             package,
             sources: &with_generated,
             products,
@@ -835,7 +838,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             color: shell.uses_color(),
             dependency_libraries: &inputs.libraries,
             run_dirs: &inputs.run_dirs,
-        });
+            unity: unity.as_deref(),
+        };
+        write_unity_files(&plan)?;
+        let planned = graph::plan(&plan);
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
         make_compiles_wait(&mut graph, offset, &rule_indices);
@@ -941,6 +947,67 @@ impl LinkInputs {
         build.links.extend(self.links.iter().cloned());
         build.lib_dirs.extend(self.lib_dirs.iter().cloned());
     }
+}
+
+/// Writes each unity file `plan` compiles that is not there yet, and
+/// removes those of the directory it no longer plans
+/// (`docs/en/specs/build.md`, "Build settings").
+fn write_unity_files(plan: &Plan<'_>) -> Result<(), BuildError> {
+    let files = graph::unity_files(plan);
+    // A batch no longer planned goes, with what its step left beside it,
+    // so the directory holds only the batches this build compiles.
+    let dir = plan.layout.unity_dir(plan.package);
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let batch = files.iter().any(|f| {
+                path.file_name()
+                    .zip(f.path.file_name())
+                    .is_some_and(|(held, planned)| {
+                        held.to_string_lossy()
+                            .starts_with(&*planned.to_string_lossy())
+                    })
+            });
+            if !batch {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    for file in files {
+        let text = file.text();
+        // Named after its text, a batch that is there holds it already;
+        // read anyway, so one left half written is written again.
+        if std::fs::read_to_string(&file.path).is_ok_and(|held| held == text) {
+            continue;
+        }
+        // Dated as its newest source, so it is no fresher than what it
+        // holds: written just before its step, it would otherwise be too new
+        // to record, and the batch would compile again on the next build.
+        // Safe because a batch's name is a hash of its text: a file of one
+        // name never holds another list.
+        let newest = (file.sources.iter())
+            .filter_map(|s| std::fs::metadata(s).and_then(|m| m.modified()).ok())
+            .max();
+        let written = file
+            .path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file.path, &text))
+            .and_then(|()| match newest {
+                Some(time) => std::fs::File::options()
+                    .write(true)
+                    .open(&file.path)
+                    .and_then(|f| f.set_modified(time)),
+                None => Ok(()),
+            });
+        if let Err(e) = written {
+            return Err(BuildError::UnityUnwritable {
+                file: file.path.display().to_string(),
+                reason: e.to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Plans `dependency` into `graph`: its body, with the C/C++ sources its
@@ -1058,7 +1125,12 @@ fn plan_dependency(
         Some(LibKind::HeaderOnly) | None => (None, false),
     };
     let offset = graph.steps.len();
-    let planned = graph::plan(&Plan {
+    // A dependency's unity build is its own, in the root's profile.
+    let unity = dependency.manifest.unity(
+        cuno_manifest::Os::from(request.target.os()),
+        request.profile,
+    );
+    let plan = Plan {
         package: name,
         sources: &sources,
         products: Products::Programs {
@@ -1082,7 +1154,10 @@ fn plan_dependency(
         color,
         dependency_libraries: &inputs.libraries,
         run_dirs: &inputs.run_dirs,
-    });
+        unity: unity.as_deref(),
+    };
+    write_unity_files(&plan)?;
+    let planned = graph::plan(&plan);
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);
     let mut waits = ran.waits_for(dependency);

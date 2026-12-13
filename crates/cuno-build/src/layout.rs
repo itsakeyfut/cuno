@@ -139,6 +139,8 @@ const GEN_DIR: &str = "gen";
 const LIB_DIR: &str = "lib";
 /// Where the program's objects go.
 const OBJ_DIR: &str = "obj";
+/// Where a unity build's batches go, in a package's objects.
+const UNITY_DIR: &str = "unity";
 /// Where everything of the test build goes.
 const TEST_DIR: &str = "test";
 
@@ -253,6 +255,16 @@ impl Layout {
         self.target
     }
 
+    /// The package's root, whose sources the layout names objects for.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Whether names on the machine building differ by case.
+    pub fn name_case(&self) -> cuno_core::NameCase {
+        self.host.name_case()
+    }
+
     /// Whether this lays out a test build, whose sources must be compiled
     /// with `CUNO_TEST` defined.
     pub fn is_test(&self) -> bool {
@@ -276,6 +288,15 @@ impl Layout {
     pub fn test_dir(&self) -> PathBuf {
         assert!(self.is_test(), "the test directory from a program's layout");
         self.profile_dir.join(TEST_DIR)
+    }
+
+    /// `<profile dir>/obj/<package>/unity`, where `package`'s unity build
+    /// writes its batches (`docs/en/specs/build.md`, "Build settings"). Not
+    /// in `gen/`, which cuno empties of every file no rule made
+    /// (`build.md`, "Custom rules"), so a batch would be written anew on
+    /// every build.
+    pub fn unity_dir(&self, package: &str) -> PathBuf {
+        self.profile_dir.join(OBJ_DIR).join(package).join(UNITY_DIR)
     }
 
     /// `<profile dir>/gen/<package>`, where `package`'s custom rules write,
@@ -344,8 +365,18 @@ impl Layout {
         let generated = |dir: &Path| {
             paths::relative(dir, &self.gen_dir(package), case).map(|r| Path::new("gen").join(r))
         };
+        // A unity build's batch is named from its directory, under `unity`,
+        // where no source of the package's own can be (they are in `src/`
+        // and `tests/`). Asked first: the batches are inside the default
+        // output directory, which is inside the root, and named from the
+        // root they would be `target/<profile>/obj/...` within `obj/`.
+        let unity = |dir: &Path| {
+            paths::relative(dir, &self.unity_dir(package), case)
+                .map(|r| Path::new(UNITY_DIR).join(r))
+        };
         let under = source.parent().and_then(|dir| {
-            generated(dir)
+            unity(dir)
+                .or_else(|| generated(dir))
                 .or_else(|| paths::relative(dir, &self.root, case))
                 .or_else(|| SOURCE_DIRS.iter().find_map(|name| within(dir, name)))
         });

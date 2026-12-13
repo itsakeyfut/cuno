@@ -68,6 +68,7 @@ exceptions = true          # Whether to use C++ exceptions (true / false)
 rtti = true                # Whether to use C++ RTTI (true / false)
 precompiled-header = ""    # Precompiled header (optional)
 unity = false              # Whether to use a unity build (true / false)
+unity-exclude = []         # Patterns of sources left out of the unity build's batches
 
 [build.msvc]               # Per-compiler raw flags (msvc / clang / clang-cl / gcc / safec)
 flags = []
@@ -112,8 +113,8 @@ Items and values outside MVP fall into two categories by how they are handled wh
 
 **Warn and ignore**: ignoring them does not change the meaning of the build output.
 
-- `[build] unity`, `[build] precompiled-header`
-  - Left at their defaults `false` / `""`, nothing is ignored, so there is no warning.
+- `[build] precompiled-header`
+  - Left at its default `""`, nothing is ignored, so there is no warning.
 - `[build] cache` in `.cuno/config.toml`
   - MVP does not use a build cache. The default value `auto` also has no effect in MVP.
 
@@ -253,7 +254,8 @@ Values of `compiler`:
 | `exceptions` | `true` | Whether to use C++ exceptions (ignored for C) |
 | `rtti` | `true` | Whether to use C++ RTTI (ignored for C) |
 | `precompiled-header` | none | Path of the header to treat as the precompiled header |
-| `unity` | `false` | Whether to use a unity build |
+| `unity` | `false` | Whether to use a unity build ([build.md](build.md#build-settings)) |
+| `unity-exclude` | `[]` | Patterns of sources left out of the unity build's batches (paths from the package root) |
 | `target-dir` | `target/` | Output directory ([build.md](build.md), below) |
 
 Write just the name in `links`; cuno converts it to each compiler's form ([build.md](build.md#settings-and-flags)). The library's directory goes in `lib-dirs`.

@@ -640,3 +640,209 @@ fn a_same_named_file_dated_in_the_future_is_named() {
     }
     assert_eq!(ran(&build(&project, name)).0, ["main"]);
 }
+
+/// The files the `-v` output shows compiled, by name, sorted, a unity
+/// batch, named after a hash of its text, shown as `cxx-batch.cpp`. Read
+/// from the `Running` lines of a compile (`/c` or `-c`).
+fn compiled_files(run: &Run) -> Vec<String> {
+    let mut files: Vec<String> = run
+        .stderr
+        .lines()
+        .filter(|l| l.contains("Running `") && (l.contains(" /c ") || l.contains(" -c ")))
+        .flat_map(|l| {
+            l.split(' ')
+                .map(|a| a.trim_matches('"').to_owned())
+                .collect::<Vec<_>>()
+        })
+        .filter(|a| a.ends_with(".cpp") || a.ends_with(".c"))
+        .filter_map(|a| {
+            Path::new(&a)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .map(|n| {
+            if n.starts_with("cxx-") && n.len() == "cxx-".len() + 16 + ".cpp".len() {
+                "cxx-batch.cpp".to_owned()
+            } else {
+                n
+            }
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// A unity build compiles the body as its batch and the entry alone,
+/// builds nothing on a second run, rebuilds only the batch when a source
+/// in it changes, and leaves a `unity-exclude` source, whose `static`
+/// function would clash in the batch, to compile alone; and
+/// `compile_commands.json` names the sources, not the batch
+/// (`docs/en/specs/build.md`, "Build settings"). `one.cpp` reads a header
+/// through a directory with a space and a non-ASCII name, which the batch
+/// must reach as the source does.
+///
+/// Mutation: rewrite an unchanged batch or date it as it is written, so
+/// a second build compiles again; leave an edited source's batch built;
+/// batch an excluded source; or describe the batch in
+/// `compile_commands.json`; this test fails.
+#[test]
+fn a_unity_build_rebuilds_only_the_batch_a_change_reaches() {
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let project = package("[build]\nunity = true\nunity-exclude = [\"src/three.cpp\"]\n")
+            .file("src/one.cpp", "#include \"inc dir/内側.h\"\nstatic int g() { return INNER; }\nint one() { return g(); }\n")
+            .file("src/three.cpp", "static int g() { return 3; }\nint three() { return g(); }\n");
+        let first = build(&project, name);
+        assert_eq!(
+            compiled_files(&first),
+            ["cxx-batch.cpp", "main.cpp", "three.cpp"],
+            "{name}"
+        );
+        assert_eq!(output(&project), "1 1 2\n", "{name}");
+
+        let again = build(&project, name);
+        assert_eq!(
+            compiled_files(&again),
+            Vec::<String>::new(),
+            "{name}: {}",
+            again.stderr
+        );
+
+        std::fs::write(
+            project.path().join("src/two.cpp"),
+            "int two() { return 5; }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            compiled_files(&build(&project, name)),
+            ["cxx-batch.cpp"],
+            "{name}"
+        );
+        assert_eq!(output(&project), "1 1 5\n", "{name}");
+
+        let described =
+            std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
+        for source in ["one.cpp", "two.cpp", "three.cpp", "main.cpp"] {
+            assert!(described.contains(source), "{name}: {source}");
+        }
+        assert!(!described.contains("cxx-"), "{name}: {described}");
+    }
+}
+
+/// A path dependency's own unity build is written and compiled too: its
+/// `[build] unity` decides it, built in the root's profile.
+///
+/// Mutation: plan a dependency's batches without writing them; this test
+/// fails.
+#[test]
+fn a_dependency_s_unity_build_is_written_and_compiled() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        )
+        .file(
+            "app/src/main.cpp",
+            "#include <cstdio>\n#include <lib.h>\nint main() { std::printf(\"%d\\n\", lib()); }\n",
+        )
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nunity = true\n",
+        )
+        .file("lib/include/lib.h", "int lib();\n")
+        .file("lib/src/a.cpp", "int a() { return 4; }\n")
+        .file("lib/src/b.cpp", "int a();\nint lib() { return a() + 1; }\n");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-v", "run", "--compiler", name])
+        .current_dir(project.path().join("app"));
+    let run = project.run_command(cmd);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.replace("\r\n", "\n"), "5\n");
+    assert!(
+        compiled_files(&run).contains(&"cxx-batch.cpp".to_owned()),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A batch whose list of sources changes is compiled again even when its
+/// text keeps its length and its newest source: here excluding `a00.cpp`
+/// moves `a08.cpp` into the first batch, which, built from the old list,
+/// would link `a00.cpp` twice and `a08.cpp` not at all.
+///
+/// Mutation: name a batch by its place rather than its text, keeping
+/// its date as its newest source's, or keep the batches no longer
+/// planned; this test fails.
+#[test]
+fn a_batch_holding_other_sources_is_compiled_again() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let manifest = |extra: &str| {
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nunity = true\n{extra}")
+    };
+    let mut project = Project::new()
+        .file("Cuno.toml", &manifest(""))
+        .file(
+            "src/main.cpp",
+            "#include <cstdio>\nint f0();\nint f8();\nint main() { std::printf(\"%d %d\\n\", f0(), f8()); }\n",
+        );
+    for i in 0..9 {
+        project = project.file(
+            &format!("src/a0{i}.cpp"),
+            &format!("int f{i}() {{ return {}; }}\n", i + 1),
+        );
+    }
+    let old = SystemTime::now() - Duration::from_secs(86_400 * 365);
+    for i in 0..9 {
+        set_time(&project.path().join(format!("src/a0{i}.cpp")), old);
+    }
+    set_time(
+        &project.path().join("src/a05.cpp"),
+        old + Duration::from_secs(60),
+    );
+    build(&project, name);
+    std::fs::write(
+        project.path().join("Cuno.toml"),
+        manifest("unity-exclude = [\"src/a00.cpp\"]\n"),
+    )
+    .unwrap();
+    build(&project, name);
+    assert_eq!(output(&project), "1 9\n");
+    // The batch of the old list is gone; only the one built is left.
+    let batches: Vec<_> = std::fs::read_dir(project.path().join("target/debug/obj/app/unity"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "cpp"))
+        .collect();
+    assert_eq!(batches.len(), 1, "{batches:?}");
+}
+
+/// A batch that cannot be written stops the build with its path and why,
+/// exit 3, before anything compiles.
+///
+/// Mutation: ignore the failed write, or report it as another error;
+/// this test fails.
+#[test]
+fn a_batch_that_cannot_be_written_is_an_error() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = package("[build]\nunity = true\n").file("target/debug/obj/app/unity", "a file\n");
+    let run = project.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("error: could not write "),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("unity"), "{}", run.stderr);
+}
