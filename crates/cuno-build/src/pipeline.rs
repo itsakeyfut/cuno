@@ -65,13 +65,13 @@ pub fn write_compile_commands(
             false => error,
         };
         let generated =
-            dev_rules(package, target_dir, host, target, tool.env, members).map_err(named)?;
+            editor_rules(package, target_dir, host, target, tool.env, members).map_err(named)?;
         let sources = sources::accepted(
             package.root(),
             &package.manifest,
             target_dir,
             host,
-            crate::rules::generated_sources(&generated.steps),
+            crate::rules::generated_sources(&generated.0.steps),
         )
         .map_err(named)?;
         // A file a member holds is read by editors before the root's
@@ -93,6 +93,59 @@ pub fn write_compile_commands(
     }
     let context = ToolContext::of(tool.selected, &tool.include, target);
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
+}
+
+/// A package's dev rules as an editor's files describe them, its own and
+/// those of the dependencies allowed to run theirs: planned, not run.
+pub struct EditorRules<'p>(DevRules<'p>);
+
+/// `package`'s [`EditorRules`]. A rule that cannot be planned, or a
+/// dependency's rules that are not allowed, is an error, as for a build.
+/// `members` are the workspace's members, by root.
+pub fn editor_rules<'p>(
+    package: &'p ResolvedPackage,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    target: Target,
+    env: &cuno_core::Env,
+    members: &[PathBuf],
+) -> Result<EditorRules<'p>, BuildError> {
+    dev_rules(package, target_dir, host, target, env, members).map(EditorRules)
+}
+
+/// What an editor is told `package` compiles `lang` with for `kind`: the
+/// dev build's settings, whatever is built (`editor_settings`), the
+/// directories its and its dependencies' `rules` write into (none where
+/// they could not be planned), and what only an editor needs.
+/// compile_commands.json and `cuno ide vs` both ask this, so neither tells
+/// an editor less than the other (`docs/en/specs/commands.md`, "`cuno ide
+/// vs`").
+pub fn editor_compile(
+    package: &ResolvedPackage,
+    kind: cuno_toolchain::compiler::CompilerKind,
+    lang: Lang,
+    target: Target,
+    bundled: &Path,
+    rules: Option<&EditorRules<'_>>,
+    env: &cuno_core::Env,
+) -> crate::input::CompileSettings {
+    let mut settings = editor_settings(Some(package), kind, lang, target, bundled);
+    if let Some(rules) = rules {
+        include_generated_dirs(
+            &mut settings.include_dirs,
+            package,
+            &rules.0.dependencies,
+            Some((&rules.0.gen_dir, &rules.0.steps)),
+        );
+    }
+    // The build is given the SDK in its environment; an editor or a tool
+    // reading the settings has none, so they name it
+    // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    settings
+        .build
+        .flags
+        .extend(editor_only_flags(kind, target, env.get("SDKROOT")));
+    settings
 }
 
 /// What the dev build's rules make of `package` that is a C or C++ source,
@@ -199,28 +252,20 @@ fn editor_graph(
     tool: &Toolchain<'_>,
     bundled: &Path,
     sources: &Sources,
-    rules: &DevRules<'_>,
+    rules: &EditorRules<'_>,
     runs_in: &Path,
 ) -> Result<Graph, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
     let for_editors = |lang, _: Purpose| {
-        let mut settings =
-            editor_settings(Some(package), tool.selected.kind, lang, target, bundled);
-        include_generated_dirs(
-            &mut settings.include_dirs,
+        editor_compile(
             package,
-            &rules.dependencies,
-            Some((&rules.gen_dir, &rules.steps)),
-        );
-        // The build is given the SDK in its environment; an editor or a
-        // tool reading this file has none, so the command names it
-        // (`docs/en/specs/toolchain.md`, "macOS (M8)").
-        settings.build.flags.extend(editor_only_flags(
             tool.selected.kind,
+            lang,
             target,
-            tool.env.get("SDKROOT"),
-        ));
-        settings
+            bundled,
+            Some(rules),
+            tool.env,
+        )
     };
     // Never linked; the plan takes link settings all the same.
     let link = for_editors(
