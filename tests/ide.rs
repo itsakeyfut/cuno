@@ -222,10 +222,13 @@ fn ide_vs_solution_builds_with_msbuild() {
     assert!(p.path().join("ws/target/debug/game.exe").is_file());
 }
 
-/// A compiler VS's debugger cannot read is said, the solution still
-/// written.
+/// A compiler VS's debugger cannot read is said, with the help to select
+/// one it can, the solution still written. Runs where GCC is installed;
+/// `the_help_to_select_another_compiler_follows_the_pdb` holds the rule
+/// where it is not.
 ///
-/// Mutation: drop the warning; this test fails.
+/// Mutation: drop the warning, or give the old help line; this test
+/// fails.
 #[cfg(windows)]
 #[test]
 fn ide_vs_warns_for_a_compiler_vs_cannot_debug() {
@@ -250,7 +253,9 @@ fn ide_vs_warns_for_a_compiler_vs_cannot_debug() {
     assert!(
         run.stderr.contains(
             "warning: Visual Studio's debugger cannot read the debug information gcc writes"
-        ),
+        ) && run
+            .stderr
+            .contains("help: select msvc, clang-cl or clang in [toolchain] compiler"),
         "{}",
         run.stderr
     );
@@ -331,10 +336,11 @@ fn ide_vs_writes_only_what_is_cuno_s() {
     assert!(!p.path().join("ws/target/ide").exists());
 }
 
-/// MSVC and clang-cl write debug information VS's debugger reads, so no
-/// warning; clang (GNU-style) does not, so a warning and its help.
+/// MSVC, clang-cl and clang (which builds for the MSVC target on Windows)
+/// write their debug information to a PDB, which VS's debugger reads, so
+/// none is warned about (`docs/en/specs/commands.md`, "`cuno ide vs`").
 ///
-/// Mutation: warn for clang-cl, or not for clang; this test fails.
+/// Mutation: warn for clang-cl or clang; this test fails.
 #[cfg(windows)]
 #[test]
 fn ide_vs_warns_only_where_vs_cannot_debug() {
@@ -342,7 +348,7 @@ fn ide_vs_warns_only_where_vs_cannot_debug() {
     for (name, compiler, warned) in [
         ("msvc", Compiler::Msvc, false),
         ("clang-cl", Compiler::ClangCl, false),
-        ("clang", Compiler::Clang, true),
+        ("clang", Compiler::Clang, false),
     ] {
         if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
             continue;
@@ -365,7 +371,7 @@ fn ide_vs_warns_only_where_vs_cannot_debug() {
         );
         assert_eq!(
             run.stderr
-                .contains("help: select msvc or clang-cl in [toolchain] compiler"),
+                .contains("help: select msvc, clang-cl or clang in [toolchain] compiler"),
             warned,
             "{name}: {}",
             run.stderr
