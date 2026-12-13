@@ -613,3 +613,59 @@ fn metadata_describes_a_library_whose_sources_are_all_generated() {
         [("lib".to_owned(), "genlib".to_owned())]
     );
 }
+
+/// A member whose rules cannot be planned where metadata runs (here, a
+/// program not found) keeps its targets: what the rules make is left
+/// uncounted, and nothing is warned, as an editor may run cuno with
+/// another `PATH` than a terminal's (`docs/en/specs/commands.md`, "`cuno
+/// metadata`").
+///
+/// Mutation: give such a member no targets; this test fails.
+#[test]
+fn metadata_keeps_the_targets_of_a_member_whose_rules_cannot_be_planned() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.cpp\"]\n",
+        )
+        .file("data/g.txt", "x\n")
+        .file("src/main.cpp", "int main() { return 0; }\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(!run.stderr.contains("warning"), "{}", run.stderr);
+    assert_eq!(
+        targets(package(&json, "app")),
+        [("bin".to_owned(), "app".to_owned())]
+    );
+}
+
+/// A header-only library with a source, which `cuno build` refuses, has no
+/// targets, and the build's reason is the warning: metadata checks the body
+/// as the build does (`docs/en/specs/project-layout.md`, "Libraries").
+///
+/// Mutation: leave the body check out of what metadata asks; this test
+/// fails.
+#[test]
+fn metadata_gives_no_targets_for_a_body_the_build_refuses() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"ho\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+        )
+        .file("include/ho.h", "int ho();\n")
+        .file("src/ho.cpp", "int ho() { return 0; }\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(
+        package(&json, "ho")["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{json}"
+    );
+    assert!(
+        run.stderr.contains("warning: `ho` has no targets here: "),
+        "{}",
+        run.stderr
+    );
+}

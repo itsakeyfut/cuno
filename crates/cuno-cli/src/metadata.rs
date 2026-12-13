@@ -215,7 +215,11 @@ fn package(
         let members: Vec<_> = (settings.members.iter())
             .map(|m| m.root().to_owned())
             .collect();
-        let accepted = cuno_build::pipeline::dev_generated_sources(
+        // Rules that cannot be planned here (a program not on an editor's
+        // PATH, a dependency's rules not allowed) leave what they make
+        // uncounted, not the package's shape lost; the build refuses them
+        // (`commands.md`, "`cuno metadata`").
+        let generated = cuno_build::pipeline::dev_generated_sources(
             resolved,
             &settings.target_dir,
             host,
@@ -223,15 +227,14 @@ fn package(
             env,
             &members,
         )
-        .and_then(|generated| {
-            cuno_build::sources::accepted(
-                resolved.root(),
-                manifest,
-                &settings.target_dir,
-                host,
-                generated,
-            )
-        });
+        .unwrap_or_default();
+        let accepted = cuno_build::sources::accepted(
+            resolved.root(),
+            manifest,
+            &settings.target_dir,
+            host,
+            generated,
+        );
         match accepted {
             Ok(sources) => Some(sources),
             Err(error) => {
