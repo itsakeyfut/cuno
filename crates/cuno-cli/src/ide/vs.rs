@@ -442,7 +442,13 @@ pub(crate) fn vs(
     } else {
         Vec::new()
     };
-    let described = metadata::describe(&settings, &names, compiler, host, target, &mut warnings)?;
+    let described = metadata::describe(
+        &settings,
+        &names,
+        compiler,
+        (env, host, target),
+        &mut warnings,
+    )?;
     let bundled = cuno_build::bundled::expand(&settings.home).map_err(boxed)?;
     let projects = projects(&described, &members, target, &bundled);
     let cuno = exe.as_ref().map_err(|reason| {

@@ -556,3 +556,30 @@ fn lint_refuses_a_precompiled_header_that_is_not_a_file() {
         );
     }
 }
+
+/// An executable `cuno build` refuses for its name is refused by `cuno
+/// lint` with the build's error and exit 3: compile_commands.json describes
+/// only what the build accepts (`docs/en/specs/project-layout.md`, "Entry
+/// files and package body").
+///
+/// Mutation: classify compile_commands.json's sources without
+/// `cuno_build::sources::accepted`; this test fails.
+#[test]
+fn lint_refuses_an_executable_named_as_cuno_s_directories() {
+    for name in compilers() {
+        let project = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+            )
+            .file("src/main.cpp", ZERO);
+        let run = project.cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .starts_with("error: an executable cannot be named `lib`"),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+}

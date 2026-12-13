@@ -656,8 +656,8 @@ fn generating_project() -> Project {
 /// the generated-files directory.
 ///
 /// Mutation: leave generated sources out of the body, out of a release
-/// build or a check, or leave out a rule's second output or a C one; this
-/// test fails.
+/// build or a check, leave out a rule's second output or a C one, or add
+/// them to compile_commands.json's sources twice; this test fails.
 #[test]
 fn a_generated_source_is_compiled_with_the_package() {
     let Some(name) = compiler() else { return };
@@ -684,6 +684,14 @@ fn a_generated_source_is_compiled_with_the_package() {
     for source in ["answer.cpp", "both_a.cpp", "both_b.c"] {
         assert!(run.stderr.contains(source), "{source}: {}", run.stderr);
     }
+
+    // compile_commands.json describes each generated source once.
+    let compdb = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&compdb).unwrap();
+    let answer = (entries.iter())
+        .filter(|e| e["file"].as_str().unwrap().ends_with("answer.cpp"))
+        .count();
+    assert_eq!(answer, 1, "{compdb}");
 
     let elsewhere = p.path().parent().unwrap().join("elsewhere");
     let elsewhere = elsewhere.to_string_lossy().into_owned();

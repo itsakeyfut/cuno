@@ -101,7 +101,7 @@ error: src/ has its own Cuno.toml, which would make it another package
 
 - Reason: the place where the package's code lives being another package is almost certainly a mistake. Read silently, it would again leave the build alone using that code, as above.
 
-An executable that has the name of a directory cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`; [build.md](build.md#output-directory)), compared without regard to case (the package name of the default executable, a `[[bin]]` `name`, `src/bin/test.cpp`, `Test` and so on), is also an error (exit code 3). It is an error on every OS.
+An executable that has the name of a directory cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`; [build.md](build.md#output-directory)), compared without regard to case (the package name of the default executable, a `[[bin]]` `name`, `src/bin/test.cpp`, `Test` and so on), is also an error (exit code 3). It is an error on every OS. Besides the build, the same holds when writing `compile_commands.json` (`cuno lint` and so on), and `cuno metadata` empties that package's `targets` and warns.
 
 ```text
 error: an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)

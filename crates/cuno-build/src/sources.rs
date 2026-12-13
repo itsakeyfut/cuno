@@ -482,6 +482,26 @@ pub fn classify(
     })
 }
 
+/// The sources the build accepts of the package at `root`: [`classify`]'s,
+/// its executables' names checked ([`check_executable_names`]), and its
+/// body, with `generated` (what its rules make) added, checked
+/// ([`check_body`]). The build, compile_commands.json and `cuno metadata`
+/// all ask this, so none of them describes a package another refuses
+/// (`docs/en/specs/project-layout.md`, "Entry files and package body").
+pub fn accepted(
+    root: &Path,
+    manifest: &Manifest,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    generated: impl IntoIterator<Item = Source>,
+) -> Result<Sources, BuildError> {
+    let mut sources = classify(root, manifest, target_dir, host)?;
+    check_executable_names(root, &sources.bins)?;
+    sources.body.extend(generated);
+    check_body(root, manifest, &sources.body)?;
+    Ok(sources)
+}
+
 /// Refuses a library body its kind cannot use: any source in a
 /// header-only library, none in a static or shared one (`project-layout.md`,
 /// "Libraries"). `body` is the classified body with what the package's

@@ -552,3 +552,120 @@ fn metadata_names_no_files_of_a_library_cmake_builds() {
             .is_empty()
     );
 }
+
+/// A package whose executable `cuno build` refuses for its name (`lib`,
+/// one of cuno's directories) has no targets, and the build's reason is
+/// the warning; no program is described that the build would never make
+/// (`docs/en/specs/commands.md`, "`cuno metadata`").
+///
+/// Mutation: leave the executable-name check out of
+/// `cuno_build::sources::accepted`; this test fails.
+#[test]
+fn metadata_gives_no_targets_for_an_executable_the_build_refuses() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+        )
+        .file("src/main.cpp", "int main() { return 0; }\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(
+        package(&json, "lib")["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{json}"
+    );
+    assert!(
+        run.stderr
+            .contains("warning: `lib` has no targets here: an executable cannot be named `lib`"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A static library whose only source a custom rule makes is described
+/// with its library, as `cuno build` builds it: what the rules make is
+/// part of the body (`docs/en/specs/build.md`, "Custom rules"). The rule
+/// is planned, never run.
+///
+/// Mutation: give `accepted` no generated sources from `cuno metadata`;
+/// this test fails.
+#[test]
+fn metadata_describes_a_library_whose_sources_are_all_generated() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"genlib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/gen\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.cpp\"]\n",
+        )
+        .file("tools/gen", "never run\n")
+        .file("data/g.txt", "int g() { return 1; }\n")
+        .file("include/genlib.h", "int g();\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(!run.stderr.contains("warning"), "{}", run.stderr);
+    assert_eq!(
+        targets(package(&json, "genlib")),
+        [("lib".to_owned(), "genlib".to_owned())]
+    );
+}
+
+/// A member whose rules cannot be planned where metadata runs (here, a
+/// program not found) keeps its targets: what the rules make is left
+/// uncounted, and nothing is warned, as an editor may run cuno with
+/// another `PATH` than a terminal's (`docs/en/specs/commands.md`, "`cuno
+/// metadata`").
+///
+/// Mutation: give such a member no targets; this test fails.
+#[test]
+fn metadata_keeps_the_targets_of_a_member_whose_rules_cannot_be_planned() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.cpp\"]\n",
+        )
+        .file("data/g.txt", "x\n")
+        .file("src/main.cpp", "int main() { return 0; }\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(!run.stderr.contains("warning"), "{}", run.stderr);
+    assert_eq!(
+        targets(package(&json, "app")),
+        [("bin".to_owned(), "app".to_owned())]
+    );
+}
+
+/// A header-only library with a source, which `cuno build` refuses, has no
+/// targets, and the build's reason is the warning: metadata checks the body
+/// as the build does (`docs/en/specs/project-layout.md`, "Libraries").
+///
+/// Mutation: leave the body check out of what metadata asks; this test
+/// fails.
+#[test]
+fn metadata_gives_no_targets_for_a_body_the_build_refuses() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"ho\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+        )
+        .file("include/ho.h", "int ho();\n")
+        .file("src/ho.cpp", "int ho() { return 0; }\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(
+        package(&json, "ho")["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{json}"
+    );
+    assert!(
+        run.stderr.contains("warning: `ho` has no targets here: "),
+        "{}",
+        run.stderr
+    );
+}
