@@ -12,6 +12,7 @@
 
 - `.cuno/config.toml` とユーザー単位の `config.toml` は同じ形式です。ユーザー単位のものは、cuno の管理ディレクトリ（既定は `~/.cuno`）に置きます（[manifest.md](../specs/manifest.md#2-階層の設定)）。
 - `cuno new` は `.cuno/` を `.gitignore` に書きます（[commands.md](../specs/commands.md#生成するもの)）。
+- 複数のリポジトリで共通の設定は、`Cuno.toml` の `[base]` で、共有するファイルから受け継げます（[manifest.md](../specs/manifest.md#共有する土台base)）。
 - `Cuno.toml` は、カレントディレクトリから親へさかのぼって探します。プロジェクトのサブディレクトリからでも `cuno build` できます（[manifest.md](../specs/manifest.md#プロジェクトの探し方とパスの基準)）。
 
 ## `Cuno.toml` の基本
@@ -141,5 +142,4 @@ Windows では、ドライブを書かずに `/` や `\` で始まるパス（`/
 ## 予定
 
 - ビルドキャッシュ（`[build] cache`）: 使いません。`none` 以外を書くと、警告を出して無視されます。時期は未定（[roadmap.md](../roadmap.md#将来の検討事項)）。
-- 複数のリポジトリで共通の設定を土台として受け継ぐ仕組み: 予定（M9、#497）。
 - `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ビルド対象環境>]`: 予定（時期未定、#619）。`[platform.android.build]` と `[platform.wasm.build]` はいまも書けますが、その OS 向けにはまだビルドできないので、効く場面はありません。

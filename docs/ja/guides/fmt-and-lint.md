@@ -39,6 +39,8 @@ help: run cuno fmt to format them
 
 ## 整形のスタイル
 
+手書きの `.clang-format` / `.clang-tidy` があるディレクトリで `cuno init` を実行すると、その設定を `Cuno.toml` の `[fmt]` / `[lint]` に取り込みます（[commands.md](../specs/commands.md#cuno-init-パス)）。
+
 書かなければ、cuno の既定のスタイルで整形します。インデントは 4（スペース）、1 行は 100 文字まで、波括弧は同じ行、ポインタは C++ では `int* p`、C では `int *p` で、`#include` は並べ替えます（[dev-tools.md](../specs/dev-tools.md#cuno-既定スタイルstyle--cuno)）。
 
 ```toml
@@ -125,4 +127,3 @@ cuno lint          # deny のチェックに指摘があれば終了コード 1
 ## 予定
 
 - チームで決める lint のルール（スタイルガイドの preset、C/C++ の版ごとの推奨、関数や構文の禁止）: 予定（M10、#496）。
-- 既存の `.clang-format` と `.clang-tidy` を `Cuno.toml` に取り込む: 予定（M9、#559）。

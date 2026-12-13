@@ -84,6 +84,14 @@ lto = true
 
 `--release` also works with `cuno test` and `cuno check`.
 
+Besides `dev` and `release`, you can define your own profile that inherits from an existing one. Use it with `--profile <name>`; its output goes in `target/<name>/` ([build.md](../specs/build.md#profiles)).
+
+```toml
+[profile.profiling]
+inherits = "release"   # inherit the release settings
+debug-info = true
+```
+
 ## Where the output goes
 
 What is built is placed in `target/` ([build.md](../specs/build.md#output-directory)).
@@ -161,6 +169,5 @@ src/
 
 ## Planned
 
-- Custom profiles (`inherits` in `[profile.<name>]` and `--profile <name>`): Planned (M9, [roadmap.md](../roadmap.md#m9-ide-integration-and-build-efficiency)). For now, `--profile` accepts only `dev` and `release`.
 - Build cache (sccache / ccache): Not used. No date set ([roadmap.md](../roadmap.md#future-considerations)). Precompiled headers and unity builds are available ([build.md](../specs/build.md#build-settings)).
 - Cross-compiling with `--target`: Planned (no date set, #619). For now, specifying it is an error.
