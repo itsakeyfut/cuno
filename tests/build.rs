@@ -2206,3 +2206,72 @@ fn a_custom_profile_inherits_its_parent_and_builds_apart() {
         }
     }
 }
+
+/// A project under a directory holding `%` builds with clang and
+/// clang-cl, whose LLVM linker and archiver cannot write a path holding
+/// it: their outputs are named from the project root, below the `%`
+/// (`docs/en/specs/toolchain.md`, "Linker").
+///
+/// Mutation: pass the Clangs' outputs absolute; this test fails.
+#[test]
+#[cfg(windows)]
+fn a_project_under_a_percent_directory_builds_with_the_clangs() {
+    for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "dir%dx/app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n",
+            )
+            .file("dir%dx/app/src/a.cpp", "int a() { return 3; }\n")
+            .file(
+                "dir%dx/app/src/main.cpp",
+                "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+            );
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["run", "-q", "--compiler", name])
+            .current_dir(p.path().join("dir%dx/app"));
+        let run = p.run_command(cmd);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.replace("\r\n", "\n"), "3\n", "{name}");
+    }
+}
+
+/// An output directory, or an executable's name, holding `%` is refused
+/// with the Clangs before anything compiles, exit 3, naming the path, as
+/// LLVM's linker could not write it; MSVC builds it.
+///
+/// Mutation: let a `%` through to the link, or refuse one for MSVC; this
+/// test fails.
+#[test]
+#[cfg(windows)]
+fn an_output_holding_percent_is_refused_for_the_clangs() {
+    for (name, compiler) in [("clang", Compiler::Clang), ("msvc", Compiler::Msvc)] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = package("");
+        let run = p.cuno(&["build", "--compiler", name, "--target-dir", "out%x"]);
+        if name == "msvc" {
+            assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+            continue;
+        }
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert_eq!(
+            run.stderr,
+            "error: the build would write out%x, which holds `%`, which LLVM's linker and archiver cannot write\n\
+             help: build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), rename the file, or build with msvc\n"
+        );
+        let p = package("").file("src/bin/t%y.c", "int main(void) { return 0; }\n");
+        let run = p.cuno(&["build", "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .starts_with(r"error: the build would write target\debug\t%y.exe, which holds `%`"),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+}

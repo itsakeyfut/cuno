@@ -715,6 +715,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Build | Goal::Run { .. } => Some(linking(&sources.bins[..])),
         Goal::Test => Some(linking(&[][..])),
     };
+    crate::ascii::check_percent(tool.selected.kind, &layout, target_dir, linking.as_ref())?;
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
     static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or

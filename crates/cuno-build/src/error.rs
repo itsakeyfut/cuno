@@ -187,6 +187,12 @@ pub enum BuildError {
         /// The path.
         path: PathBuf,
     },
+    /// A path LLVM's lld-link or llvm-lib would write that holds `%`, which
+    /// they cannot (`docs/en/specs/toolchain.md`, "Linker").
+    PercentInPath {
+        /// The path, as it would be written.
+        path: PathBuf,
+    },
     /// A path the build would write that Windows cannot hold (`build.md`,
     /// "Output directory").
     PathTooLong {
@@ -334,6 +340,11 @@ impl fmt::Display for BuildError {
                 "the build of `{name}` would be in {}, which is {length} characters, longer than a CMake build can use",
                 dir.display()
             ),
+            BuildError::PercentInPath { path } => write!(
+                f,
+                "the build would write {}, which holds `%`, which LLVM's linker and archiver cannot write",
+                path.display()
+            ),
             BuildError::NotAscii { what, path } => {
                 let path = path.display();
                 match what {
@@ -388,6 +399,7 @@ impl CunoError for BuildError {
             | BuildError::NoPrecompiledHeader { .. }
             | BuildError::HomeUnwritable(_)
             | BuildError::NotAscii { .. }
+            | BuildError::PercentInPath { .. }
             | BuildError::PathTooLong { .. }
             | BuildError::RecipeBuildTooDeep { .. }
             | BuildError::StaticRuntimeOnMacos => ExitClass::Setup,
@@ -473,6 +485,10 @@ impl CunoError for BuildError {
                     .to_owned(),
             ),
             BuildError::HomeUnwritable(e) => Some(e.help().to_owned()),
+            BuildError::PercentInPath { .. } => Some(
+                "build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), rename the file, or build with msvc"
+                    .to_owned(),
+            ),
             BuildError::NotAscii { what, .. } => Some(
                 match what {
                     NotAscii::Target => "build into a directory whose path is ASCII (--target-dir, CUNO_TARGET_DIR or [build] target-dir)",

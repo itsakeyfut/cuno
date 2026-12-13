@@ -30,6 +30,34 @@ pub struct Linking<'a> {
     pub bins: &'a [Bin],
 }
 
+/// The first path LLVM's lld-link or llvm-lib would write that holds `%`,
+/// which they cannot, written from the project root where it is inside it
+/// (as the build writes it): the target directory, and for a build that
+/// links (`linking`), an executable's name. Ok for a compiler whose links
+/// LLVM does not write (`docs/en/specs/toolchain.md`, "Linker").
+pub fn check_percent(
+    kind: CompilerKind,
+    layout: &Layout,
+    target_dir: &cuno_manifest::OutputDir,
+    linking: Option<&Linking<'_>>,
+) -> Result<(), BuildError> {
+    if !kind.writes_with_llvm(layout.target()) {
+        return Ok(());
+    }
+    let Some(linking) = linking else {
+        return Ok(());
+    };
+    let refuse = |path: PathBuf| BuildError::PercentInPath { path };
+    let target = layout.from_root(target_dir.as_path());
+    if target.to_string_lossy().contains('%') {
+        return Err(refuse(target));
+    }
+    if let Some(bin) = linking.bins.iter().find(|b| b.name.contains('%')) {
+        return Err(refuse(layout.from_root(&layout.exe(&bin.name))));
+    }
+    Ok(())
+}
+
 /// The first path `kind`'s tools would be given that is not ASCII, written
 /// from the project root where it is inside it (as the build writes it):
 /// the target directory, and for a build that links (`linking`), a

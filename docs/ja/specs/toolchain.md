@@ -402,6 +402,16 @@ MinGW 系の Clang は対象外。
 | `msvc` | `link.exe` | MSVC 標準 |
 | `clang` / `clang-cl` | `lld-link`（LLVM 同梱） | `link.exe` より高速 |
 
+**`%` を含むパス。** Windows の `lld-link` と、clang・clang-cl のライブラリを作る `llvm-lib` は、書き出すファイルのパスに `%` があると、そのファイルを作れずに失敗する（LLVM が一時ファイルの名前のひな形で `%` を使い、パスの中の `%` もそのひな形の一部と読むため）。cuno は、次のように扱う。
+
+- clang・clang-cl に渡す出力のパスは、プロジェクトの中にあれば、プロジェクトのルートからの相対パスで書く（コンパイルとリンクはルートで実行する）。`%` がプロジェクトより上のディレクトリにあるだけなら、ビルドできる。
+- それでも、リンクかライブラリの作成で書くパスに `%` が残る場合は、コンパイルの前にエラー（終了コード 3）にし、そのパスを示す。出力先が `%` を含むディレクトリの中にある場合と、`src/bin/` のファイル名から付く実行ファイルの名前に `%` がある場合。
+
+  ```text
+  error: the build would write <パス>, which holds `%`, which LLVM's linker and archiver cannot write
+  help: build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), rename the file, or build with msvc
+  ```
+
 ## 検出
 
 PATH、Visual Studio のインストール先（vswhere）、LLVM の標準インストール先、環境変数から探す。`cuno toolchain list` で検出したコンパイラを一覧表示する。

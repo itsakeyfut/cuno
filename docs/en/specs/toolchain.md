@@ -402,6 +402,16 @@ MinGW-based Clang is out of scope.
 | `msvc` | `link.exe` | MSVC standard |
 | `clang` / `clang-cl` | `lld-link` (bundled with LLVM) | Faster than `link.exe` |
 
+**Paths containing `%`.** On Windows, `lld-link`, and `llvm-lib`, which builds libraries for clang and clang-cl, fail to create a file when the path they write has a `%` in it (LLVM uses `%` in the name pattern for temporary files, and reads a `%` in the path as part of that pattern). cuno handles this as follows.
+
+- Output paths passed to clang and clang-cl are written relative to the project root when they are inside the project (compiling and linking run in the root). If the `%` is only in a directory above the project, the build works.
+- If a path written while linking or building a library still contains `%`, cuno fails with an error (exit code 3) before compiling and shows that path. This happens when the output directory is inside a directory containing `%`, and when the name of an executable, taken from a file name in `src/bin/`, contains `%`.
+
+  ```text
+  error: the build would write <path>, which holds `%`, which LLVM's linker and archiver cannot write
+  help: build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), rename the file, or build with msvc
+  ```
+
 ## Detection
 
 cuno searches PATH, Visual Studio installation locations (vswhere), LLVM's standard installation location, and environment variables. `cuno toolchain list` lists the detected compilers.
