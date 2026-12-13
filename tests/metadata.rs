@@ -552,3 +552,64 @@ fn metadata_names_no_files_of_a_library_cmake_builds() {
             .is_empty()
     );
 }
+
+/// A package whose executable `cuno build` refuses for its name (`lib`,
+/// one of cuno's directories) has no targets, and the build's reason is
+/// the warning; no program is described that the build would never make
+/// (`docs/en/specs/commands.md`, "`cuno metadata`").
+///
+/// Mutation: leave the executable-name check out of
+/// `cuno_build::sources::accepted`; this test fails.
+#[test]
+fn metadata_gives_no_targets_for_an_executable_the_build_refuses() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+        )
+        .file("src/main.cpp", "int main() { return 0; }\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(
+        package(&json, "lib")["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{json}"
+    );
+    assert!(
+        run.stderr
+            .contains("warning: `lib` has no targets here: an executable cannot be named `lib`"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A static library whose only source a custom rule makes is described
+/// with its library, as `cuno build` builds it: what the rules make is
+/// part of the body (`docs/en/specs/build.md`, "Custom rules"). The rule
+/// is planned, never run.
+///
+/// Mutation: give `accepted` no generated sources from `cuno metadata`;
+/// this test fails.
+#[test]
+fn metadata_describes_a_library_whose_sources_are_all_generated() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"genlib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/gen\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.cpp\"]\n",
+        )
+        .file("tools/gen", "never run\n")
+        .file("data/g.txt", "int g() { return 1; }\n")
+        .file("include/genlib.h", "int g();\n");
+    let (run, json) = metadata_with(&p, ".", &[]);
+    assert!(!run.stderr.contains("warning"), "{}", run.stderr);
+    assert_eq!(
+        targets(package(&json, "genlib")),
+        [("lib".to_owned(), "genlib".to_owned())]
+    );
+}

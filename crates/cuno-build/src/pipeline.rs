@@ -64,14 +64,16 @@ pub fn write_compile_commands(
             },
             false => error,
         };
-        let sources = sources::classify(package.root(), &package.manifest, target_dir, host)
-            .map_err(named)?;
         let generated =
             dev_rules(package, target_dir, host, target, tool.env, members).map_err(named)?;
-        let body: Vec<_> = (sources.body.iter().cloned())
-            .chain(crate::rules::generated_sources(&generated.steps))
-            .collect();
-        sources::check_body(package.root(), &package.manifest, &body).map_err(named)?;
+        let sources = sources::accepted(
+            package.root(),
+            &package.manifest,
+            target_dir,
+            host,
+            crate::rules::generated_sources(&generated.steps),
+        )
+        .map_err(named)?;
         // A file a member holds is read by editors before the root's
         // (`docs/en/specs/manifest.md`, "What is shared").
         let own = package.root().join(compdb::FILE);
@@ -91,6 +93,23 @@ pub fn write_compile_commands(
     }
     let context = ToolContext::of(tool.selected, &tool.include, target);
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
+}
+
+/// What the dev build's rules make of `package` that is a C or C++ source,
+/// part of its body (`docs/en/specs/build.md`, "Custom rules"), as
+/// compile_commands.json counts it; planned, not run. A rule that cannot be
+/// planned, or a dependency's rules that are not allowed, is an error, as
+/// for a build. `members` are the workspace's members, by root.
+pub fn dev_generated_sources(
+    package: &ResolvedPackage,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    target: Target,
+    env: &cuno_core::Env,
+    members: &[PathBuf],
+) -> Result<Vec<sources::Source>, BuildError> {
+    let rules = dev_rules(package, target_dir, host, target, env, members)?;
+    Ok(crate::rules::generated_sources(&rules.steps))
 }
 
 /// Runs the dev rules that are not up to date, the package's and those of
@@ -165,8 +184,8 @@ pub fn run_rules(
     )
 }
 
-/// What compile_commands.json describes of `package`, from sources already
-/// classified, with the same settings whatever is built (`editor_settings`),
+/// What compile_commands.json describes of `package`, from the sources the
+/// build accepts, what its rules make among them, with the same settings whatever is built (`editor_settings`),
 /// laid out from `runs_in`, where the build's steps run. Its precompiled
 /// header has to be there, as for a build (`docs/en/specs/build.md`,
 /// "Build settings").
@@ -184,9 +203,6 @@ fn editor_graph(
     runs_in: &Path,
 ) -> Result<Graph, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
-    let generated = crate::rules::generated_sources(&rules.steps);
-    let mut with_generated = sources.clone();
-    with_generated.body.extend(generated.iter().cloned());
     let for_editors = |lang, _: Purpose| {
         let mut settings =
             editor_settings(Some(package), tool.selected.kind, lang, target, bundled);
@@ -217,7 +233,7 @@ fn editor_graph(
     let pch_header = precompiled_header(manifest, target, Profile::DEV)?;
     Ok(graph::plan(&Plan {
         package: &manifest.package.name,
-        sources: &with_generated,
+        sources,
         products: Products::CompileCommands,
         // The test build's objects: what compile_commands.json describes is
         // compiled with `CUNO_TEST` (build.md, "Output").
@@ -653,10 +669,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         request.members,
     )?;
     // Planned before any compile's settings, whose include path has their
-    // directory when they planned steps; a rule that cannot be planned is
-    // reported below, after the sources' and the dependencies' problems,
-    // as it always was.
-    let (rule_steps, rule_error) = match crate::rules::plan(
+    // directory when they planned steps, and before the sources are
+    // checked, as what they make is part of the body.
+    let rule_steps = crate::rules::plan(
         &manifest.package.name,
         &rules,
         root,
@@ -664,10 +679,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         target_dir.as_path(),
         tool.env,
         host,
-    ) {
-        Ok(steps) => (steps, None),
-        Err(error) => (Vec::new(), Some(error)),
-    };
+    )?;
     let compile = |lang: Lang, purpose: Purpose| {
         let mut settings = compile_settings(
             Some(package),
@@ -688,8 +700,14 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         settings
     };
 
-    let sources = sources::classify(root, manifest, target_dir, host)?;
-    sources::check_executable_names(root, &sources.bins)?;
+    // With what the rules make in the body (`build.md`, "Custom rules").
+    let sources = sources::accepted(
+        root,
+        manifest,
+        target_dir,
+        host,
+        crate::rules::generated_sources(&rule_steps),
+    )?;
     for warning in &sources.warnings {
         shell.warning(warning);
     }
@@ -810,21 +828,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             &ran,
         )?;
     }
-    // Before any of the package's compiles, which wait for them all.
-    if let Some(error) = rule_error {
-        return Err(error);
-    }
     // What no rule makes any more goes before anything runs, so an include
     // cannot find it (`build.md`, "Custom rules").
     crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
-    // What the rules make that is a C/C++ source is compiled with the
-    // package's body (`build.md`, "Custom rules"); the sources as classified
-    // stay for compile_commands.json, which describes the dev build's.
-    let mut with_generated = sources.clone();
-    with_generated
-        .body
-        .extend(crate::rules::generated_sources(&rule_steps));
-    sources::check_body(root, &request.package.manifest, &with_generated.body)?;
     let rules_start = graph.steps.len();
     // Cloned: the compiles' settings still read whether there are any.
     graph.steps.extend(rule_steps.iter().cloned());
@@ -839,7 +845,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         let offset = graph.steps.len();
         let plan = Plan {
             package,
-            sources: &with_generated,
+            sources: &sources,
             products,
             layout: &Layout::new(target_dir, profile, root, host, target)
                 .running_in(request.runs_in),

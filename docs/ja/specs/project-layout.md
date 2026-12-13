@@ -101,7 +101,7 @@ error: src/ has its own Cuno.toml, which would make it another package
 
 - 理由: パッケージのコードの置き場が別のパッケージであることは、ほぼ確実に書き間違いである。黙って読めば、上と同じく、ビルドだけがそのコードを使う。
 
-実行ファイルの名前が、cuno がプロファイルのディレクトリに作るディレクトリ（`gen`、`lib`、`obj`、`test`。[build.md](build.md#出力先ディレクトリ)）と、大文字と小文字を区別せずに同じ（既定の実行ファイルのパッケージ名、`[[bin]]` の `name`、`src/bin/test.cpp`、`Test` など）場合もエラー（終了コード 3）にする。どの OS でもエラーにする。
+実行ファイルの名前が、cuno がプロファイルのディレクトリに作るディレクトリ（`gen`、`lib`、`obj`、`test`。[build.md](build.md#出力先ディレクトリ)）と、大文字と小文字を区別せずに同じ（既定の実行ファイルのパッケージ名、`[[bin]]` の `name`、`src/bin/test.cpp`、`Test` など）場合もエラー（終了コード 3）にする。どの OS でもエラーにする。ビルドのほか、`compile_commands.json` を書くとき（`cuno lint` など）も同じで、`cuno metadata` はそのパッケージの `targets` を空にして警告する。
 
 ```text
 error: an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)
