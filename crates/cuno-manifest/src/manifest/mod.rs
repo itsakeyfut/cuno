@@ -233,9 +233,22 @@ pub struct BuildTable {
     /// `unity`: whether the body is compiled in batches; a later layer's
     /// overrides.
     pub unity: Option<bool>,
-    /// `unity-exclude`: patterns, from the package root, of sources left
-    /// out of the batches; a later layer's are appended.
-    pub unity_exclude: Option<Vec<Glob>>,
+    /// `unity-exclude`: patterns of sources left out of the batches, each
+    /// with the root it is matched from; a later layer's are appended.
+    pub unity_exclude: Option<Vec<UnityExclude>>,
+}
+
+/// A `unity-exclude` pattern and where it is matched from: the package's
+/// root, or the workspace's when written in `[workspace.build]`, as every
+/// path in a workspace's table is (`docs/en/specs/build.md`, "Build
+/// settings").
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnityExclude {
+    /// The pattern.
+    pub pattern: Glob,
+    /// The workspace's root, for a pattern written in `[workspace.build]`;
+    /// `None` for one the package wrote, matched from its own root.
+    pub workspace_root: Option<PathBuf>,
 }
 
 /// `[profile.<name>]`.
@@ -1230,6 +1243,13 @@ pub(crate) fn read_inherited(
     let mut warnings = check.warnings;
     warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
+    // Its own `unity-exclude` is matched from its root, as every path in
+    // its tables is; a base's, which holds no paths, stays the package's
+    // (`docs/en/specs/build.md`, "Build settings").
+    let mut build = build;
+    for exclude in build.unity_exclude.iter_mut().flatten() {
+        exclude.workspace_root = Some(root.to_owned());
+    }
     let own = Inherited {
         root: root.to_owned(),
         package,
@@ -2556,7 +2576,15 @@ impl Check<'_> {
             unity_exclude: raw
                 .unity_exclude
                 .map(|written| self.globs(&format!("{prefix}.unity-exclude"), Some(written)))
-                .transpose()?,
+                .transpose()?
+                .map(|patterns| {
+                    (patterns.into_iter())
+                        .map(|pattern| UnityExclude {
+                            pattern,
+                            workspace_root: None,
+                        })
+                        .collect()
+                }),
         })
     }
 
@@ -3835,7 +3863,10 @@ indent-width = 2
     /// win over a `""`; this test fails.
     #[test]
     fn unity_settings_are_laid_over_another_layer() {
-        let glob = |w: &str| Glob::parse(w).unwrap();
+        let glob = |w: &str| UnityExclude {
+            pattern: Glob::parse(w).unwrap(),
+            workspace_root: None,
+        };
         let base = BuildTable {
             unity: Some(true),
             unity_exclude: Some(vec![glob("src/a.cpp")]),

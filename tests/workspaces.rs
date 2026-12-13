@@ -1135,3 +1135,120 @@ fn a_member_s_missing_precompiled_header_is_named_when_compile_commands_is_writt
     );
     assert!(!p.path().join("compile_commands.json").exists());
 }
+
+/// `[workspace.build] unity-exclude` is matched from the workspace's root,
+/// as every path in a workspace's table is, a member's own from its root;
+/// a pattern that matches no source batched is warned about, a
+/// workspace's only when every member is built and none matched it
+/// (`docs/en/specs/build.md`, "Build settings").
+///
+/// A member that batches nothing (`unity = false`) has nothing for them
+/// to match, and a check or a test build batches nothing, so warns of
+/// none.
+///
+/// Mutation: match the workspace's patterns from the member's root, warn
+/// of a pattern that matched, leave out either warning, warn of the
+/// workspace's with `-p` or twice, let a member that does not batch keep
+/// it from being warned of, or warn in a check or a test build; this test
+/// fails.
+#[test]
+fn a_workspace_s_unity_exclude_is_matched_from_its_root_and_warned_when_it_matches_nothing() {
+    let Some(name) = compiler() else { return };
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"engine\", \"app\", \"tool\"]\n\n[workspace.build]\nunity = true\n\
+             unity-exclude = [\"engine/src/b.cpp\", \"nothing/*.cpp\"]\n",
+        )
+        .file(
+            "engine/Cuno.toml",
+            "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\n[build]\nunity-exclude = [\"src/typo.cpp\"]\n",
+        )
+        .file(
+            "engine/src/main.cpp",
+            "int a(); int b();\nint main() { return a() + b(); }\n",
+        )
+        // Each defines `helper`: in one batch they would not compile.
+        .file(
+            "engine/src/a.cpp",
+            "static int helper() { return 0; }\nint a() { return helper(); }\n",
+        )
+        .file(
+            "engine/src/b.cpp",
+            "static int helper() { return 0; }\nint b() { return helper(); }\n",
+        )
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "tool/Cuno.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n\n[build]\nunity = false\n",
+        )
+        .file("tool/src/main.cpp", "int main() { return 0; }\n");
+    let typo = format!(
+        "warning: `src/typo.cpp` in unity-exclude of engine{}Cuno.toml matches no source that is batched\n",
+        std::path::MAIN_SEPARATOR
+    );
+    let nothing = "warning: `nothing/*.cpp` in unity-exclude of Cuno.toml matches no source that is batched\n";
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(run.stderr.contains(&typo), "{}", run.stderr);
+    assert_eq!(run.stderr.matches(nothing).count(), 1, "{}", run.stderr);
+    assert!(!run.stderr.contains("engine/src/b.cpp"), "{}", run.stderr);
+    for command in ["check", "test"] {
+        let run = p.cuno(&[command, "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{command}: {}", run.stderr);
+        assert!(
+            !run.stderr.contains("unity-exclude"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+
+    let one = p.cuno(&["build", "-p", "engine", "--compiler", name]);
+    assert_eq!(one.code, Some(0), "{}", one.stderr);
+    assert!(one.stderr.contains(&typo), "{}", one.stderr);
+    assert!(!one.stderr.contains("nothing/*.cpp"), "{}", one.stderr);
+}
+
+/// A base's `unity-exclude` is matched from each package's root, as it was
+/// before workspaces' patterns were matched from theirs: a base holds no
+/// paths (`docs/en/specs/build.md`, "Build settings").
+///
+/// Mutation: match the patterns a base gives a workspace from the
+/// workspace's root; this test fails.
+#[test]
+fn a_base_s_unity_exclude_is_matched_from_the_package_s_root() {
+    let Some(name) = compiler() else { return };
+    let p = Project::new()
+        .file(
+            "company/cuno-base.toml",
+            "[build]\nunity = true\nunity-exclude = [\"src/b.cpp\"]\n",
+        )
+        .file(
+            "ws/Cuno.toml",
+            "[workspace]\nmembers = [\"engine\"]\n[base]\npath = \"../company/cuno-base.toml\"\n",
+        )
+        .file(
+            "ws/engine/Cuno.toml",
+            "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n",
+        )
+        .file(
+            "ws/engine/src/main.cpp",
+            "int a(); int b();\nint main() { return a() + b(); }\n",
+        )
+        // Each defines `helper`: in one batch they would not compile.
+        .file(
+            "ws/engine/src/a.cpp",
+            "static int helper() { return 0; }\nint a() { return helper(); }\n",
+        )
+        .file(
+            "ws/engine/src/b.cpp",
+            "static int helper() { return 0; }\nint b() { return helper(); }\n",
+        );
+    let run = cuno_in(&p, "ws", &["build", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stderr.contains("unity-exclude"), "{}", run.stderr);
+}
