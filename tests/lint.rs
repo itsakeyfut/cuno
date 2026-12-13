@@ -526,3 +526,33 @@ fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
     std::os::unix::fs::symlink(to, link).unwrap();
     true
 }
+
+/// A `precompiled-header` that is not a file is refused by `cuno lint` as
+/// by a build: the build's error, exit 3, and no compile_commands.json
+/// written (`docs/en/specs/build.md`, "Build settings").
+///
+/// Mutation: read the header for compile_commands.json without the check
+/// the build makes; this test fails.
+#[test]
+fn lint_refuses_a_precompiled_header_that_is_not_a_file() {
+    for name in compilers() {
+        let project = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!("{MANIFEST}[build]\nprecompiled-header = \"src/pch.h\"\n"),
+            )
+            .file("src/main.cpp", ZERO);
+        let run = project.cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr.starts_with("error: the precompiled header ")
+                && run.stderr.contains("is not a file\n"),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(
+            !project.path().join("compile_commands.json").exists(),
+            "{name}"
+        );
+    }
+}

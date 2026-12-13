@@ -762,7 +762,7 @@ precompiled-header = "src/pch.h"   # Path from the package root
 - `compile_commands.json` and `cuno check` only force-include the header and do not use the PCH (except `cuno check` with a compiler that checks by compiling). `compile_commands.json` lists only the force-included header (`-include` / `/FI`), not the flags that use the PCH.
   - Reason: editors (clangd) cannot read the compiler's PCH. Including the header lets them analyze the source with the same meaning.
 - It is also used for the integration tests in `tests/` and for test builds. It is not used for dependency packages (a dependency's `precompiled-header` is used in that dependency's build).
-- The path is read from the package root (from the workspace root when written in `[workspace.build]`, as other paths there are). If no header file is there, it is an error (exit code 3).
+- The path is read from the package root (from the workspace root when written in `[workspace.build]`, as other paths there are). If no header file is there, it is an error (exit code 3). The same holds when writing `compile_commands.json` (`cuno lint` and so on).
 - `precompiled-header = ""` in a later layer turns off an earlier layer's header (for example, off for release only in `[profile.release.build]`).
 - A package with no source in the header's language, such as a header-only library, makes no PCH. The header is not included in cuno's test runtime (`test_main.c`), which is not the package's source. MSVC's test build of C defines a different `CUNO_TEST_UNIT` for each source, so there the header is only force-included and no PCH is used.
 

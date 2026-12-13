@@ -762,7 +762,7 @@ precompiled-header = "src/pch.h"   # パッケージのルートからのパス
 - `compile_commands.json` と `cuno check` は、ヘッダを強制で含めるだけで、PCH を使わない（コンパイルして確かめるコンパイラの `cuno check` を除く）。`compile_commands.json` には、強制で含めるヘッダ（`-include` / `/FI`）だけを書き、PCH を使うフラグは書かない。
   - 理由: エディタ（clangd）はコンパイラの PCH を読めない。ヘッダを含めれば、同じ意味で解析できる。
 - `tests/` の統合テストとテストビルドにも使う。依存のパッケージには使わない（依存の `precompiled-header` は、その依存のビルドで使う）。
-- パスは、パッケージのルートから読む（`[workspace.build]` に書けば、ほかのパスと同じくワークスペースのルートから）。そこにヘッダのファイルがなければエラー（終了コード 3）。
+- パスは、パッケージのルートから読む（`[workspace.build]` に書けば、ほかのパスと同じくワークスペースのルートから）。そこにヘッダのファイルがなければエラー（終了コード 3）。`compile_commands.json` を書くとき（`cuno lint` など）も同じ。
 - 後の層で `precompiled-header = ""` と書けば、前の層のヘッダを使わない（`[profile.release.build]` で release だけ切るなど）。
 - ヘッダだけのライブラリなど、ヘッダの言語のソースを持たないパッケージは、PCH を作らない。cuno のテストの実行時ライブラリ（`test_main.c`）にはヘッダを含めない（パッケージのソースではないため）。MSVC の C のテストビルドは、ソースごとに違う `CUNO_TEST_UNIT` を定義するので、ヘッダを強制で含めるだけで PCH を使わない。
 
