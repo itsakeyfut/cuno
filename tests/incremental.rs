@@ -1084,3 +1084,26 @@ fn a_pch_gone_or_its_header_touched_does_not_stop_the_build() {
         assert_eq!(output(&project), "8 1\n", "{name}");
     }
 }
+
+/// A first build that writes files of its own before its steps run (unity
+/// batches; cl's precompiled-header source) still marks its output
+/// directory cuno's, so `cuno clean` removes it (`docs/en/specs/build.md`,
+/// "Output directory").
+///
+/// Mutation: write those files before the output directory is claimed;
+/// this test fails.
+#[test]
+fn cuno_clean_removes_a_first_unity_or_pch_build() {
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        for setting in ["unity = true\n", "precompiled-header = \"src/outer.h\"\n"] {
+            let project = package(&format!("[build]\n{setting}"));
+            build(&project, name);
+            let run = project.cuno(&["clean", "-q"]);
+            assert_eq!(run.code, Some(0), "{name} {setting}: {}", run.stderr);
+            assert!(!project.path().join("target").exists(), "{name} {setting}");
+        }
+    }
+}
