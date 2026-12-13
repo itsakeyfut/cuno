@@ -2202,8 +2202,10 @@ mod tests {
     /// fails.
     #[test]
     fn unity_batches_are_eight_by_path_per_language() {
+        // Spelled with the host's separator, which a batch keeps.
+        let spelled = |name: &str| format!("C:/p/src{}{name}", std::path::MAIN_SEPARATOR);
         let mut body: Vec<Source> = (0..10)
-            .map(|i| source(&format!("C:\\p\\src\\a{i:02}.cpp"), Lang::Cxx))
+            .map(|i| source(&spelled(&format!("a{i:02}.cpp")), Lang::Cxx))
             .collect();
         body.push(source("C:/p/src/c.c", Lang::C));
         body.push(source("C:/p/src/Legacy/old.cpp", Lang::Cxx));
@@ -2268,17 +2270,21 @@ mod tests {
                 dir.join(format!("{name}-{hash:016x}.{extension}"))
             );
         }
-        assert_eq!(files[1].sources[0], Path::new("C:\\p\\src\\a00.cpp"));
+        assert_eq!(files[1].sources[0], Path::new(&spelled("a00.cpp")));
         assert_eq!(
             files[2].sources,
             [
-                Path::new("C:\\p\\src\\a08.cpp"),
-                Path::new("C:\\p\\src\\a09.cpp")
+                Path::new(&spelled("a08.cpp")),
+                Path::new(&spelled("a09.cpp"))
             ]
         );
         assert_eq!(
             files[2].text(),
-            "#include \"C:\\p\\src\\a08.cpp\"\n#include \"C:\\p\\src\\a09.cpp\"\n"
+            format!(
+                "#include \"{}\"\n#include \"{}\"\n",
+                spelled("a08.cpp"),
+                spelled("a09.cpp")
+            )
         );
         // Another list is another file.
         assert_ne!(files[1].path, files[2].path);
@@ -2312,8 +2318,8 @@ mod tests {
             batch.reads,
             [
                 files[2].path.clone(),
-                PathBuf::from("C:\\p\\src\\a08.cpp"),
-                PathBuf::from("C:\\p\\src\\a09.cpp"),
+                PathBuf::from(spelled("a08.cpp")),
+                PathBuf::from(spelled("a09.cpp")),
             ]
         );
         let mut object = files[2].path.clone().into_os_string();
