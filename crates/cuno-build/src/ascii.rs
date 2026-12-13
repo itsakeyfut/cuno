@@ -30,6 +30,31 @@ pub struct Linking<'a> {
     pub bins: &'a [Bin],
 }
 
+/// The first file LLVM's lld-link or llvm-lib would write, of `outputs`,
+/// whose directory holds `%`, which they cannot write into; written from
+/// the project root where it is inside it, as the build passes it. A `%`
+/// in the file's own name is written. Ok for a compiler whose links LLVM
+/// does not write (`docs/en/specs/toolchain.md`, "Linker").
+pub fn check_percent<'a>(
+    kind: CompilerKind,
+    layout: &Layout,
+    outputs: impl IntoIterator<Item = &'a Path>,
+) -> Result<(), BuildError> {
+    if !kind.writes_with_llvm(layout.target()) {
+        return Ok(());
+    }
+    for output in outputs {
+        let named = layout.from_root(output);
+        if named
+            .parent()
+            .is_some_and(|dir| dir.to_string_lossy().contains('%'))
+        {
+            return Err(BuildError::PercentInPath { path: named });
+        }
+    }
+    Ok(())
+}
+
 /// The first path `kind`'s tools would be given that is not ASCII, written
 /// from the project root where it is inside it (as the build writes it):
 /// the target directory, and for a build that links (`linking`), a

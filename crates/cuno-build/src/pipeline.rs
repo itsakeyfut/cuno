@@ -873,6 +873,24 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     {
         return Err(error);
     }
+    // What LLVM links or archives, which it cannot write into a directory
+    // holding `%` (toolchain.md, "Linker"): a build that links nothing is
+    // left alone.
+    crate::ascii::check_percent(
+        tool.selected.kind,
+        &layout,
+        graph.steps.iter().flat_map(|step| match step.kind {
+            StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
+                std::iter::once(step.output.as_path())
+                    .chain(step.kind.also_required().iter().map(PathBuf::as_path))
+                    .collect::<Vec<_>>()
+            }
+            StepKind::Compile { .. }
+            | StepKind::Check { .. }
+            | StepKind::Rule { .. }
+            | StepKind::Recipe { .. } => Vec::new(),
+        }),
+    )?;
     write_before_steps(&before, target_dir)?;
     Ok(Planned {
         graph,

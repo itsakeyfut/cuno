@@ -184,6 +184,29 @@ impl CompilerKind {
         }
     }
 
+    /// Whether the outputs of `target`'s builds are named from the project
+    /// root, where the steps run, when inside it: for GCC on Windows, whose
+    /// assembler and linker need ASCII ([`Self::needs_ascii_paths`]), and
+    /// for clang and clang-cl on Windows, whose lld-link and llvm-lib cannot
+    /// write into a directory holding `%`, so one above the project drops
+    /// out (`docs/en/specs/toolchain.md`, "Linker").
+    pub fn names_outputs_from_root(self, target: Target) -> bool {
+        self.needs_ascii_paths(target) || self.writes_with_llvm(target)
+    }
+
+    /// Whether its links and libraries on `target` are written by LLVM's
+    /// lld-link and llvm-lib, which cannot write into a directory holding
+    /// `%`.
+    pub fn writes_with_llvm(self, target: Target) -> bool {
+        match target.os() {
+            TargetOs::Windows => match self {
+                CompilerKind::Clang | CompilerKind::ClangCl => true,
+                CompilerKind::Msvc | CompilerKind::Gcc | CompilerKind::AppleClang => false,
+            },
+            TargetOs::Linux | TargetOs::Macos => false,
+        }
+    }
+
     /// Whether the tools it runs for `target` open paths in the ANSI code
     /// page, so that what they create or read must be named in ASCII:
     /// MinGW's assembler and linker do (`docs/en/specs/toolchain.md`,
@@ -609,6 +632,38 @@ mod tests {
             .map(|k| k.needs_ascii_paths(windows()))
             .collect();
         assert_eq!(ascii, [false, false, false, true, false]);
+    }
+
+    /// On Windows the Clangs' links and libraries are LLVM's, which cannot
+    /// write into a directory holding `%`, and so are named from the root
+    /// with GCC's;
+    /// MSVC's are not, and nothing is off Windows.
+    ///
+    /// Mutation: make another compiler LLVM's writer, leave a Clang out, or
+    /// stop naming GCC's or the Clangs' outputs from the root; this test
+    /// fails.
+    #[test]
+    fn the_clangs_on_windows_write_with_llvm_and_name_outputs_from_the_root() {
+        let kinds = [
+            CompilerKind::Msvc,
+            CompilerKind::Clang,
+            CompilerKind::ClangCl,
+            CompilerKind::Gcc,
+            CompilerKind::AppleClang,
+        ];
+        let llvm: Vec<bool> = kinds
+            .iter()
+            .map(|k| k.writes_with_llvm(windows()))
+            .collect();
+        assert_eq!(llvm, [false, true, true, false, false]);
+        let relative: Vec<bool> = kinds
+            .iter()
+            .map(|k| k.names_outputs_from_root(windows()))
+            .collect();
+        assert_eq!(relative, [false, true, true, true, false]);
+        for kind in kinds {
+            assert!(!kind.writes_with_llvm(linux()) && !kind.names_outputs_from_root(linux()));
+        }
     }
 
     /// On Linux no compiler needs ASCII paths, GCC included.

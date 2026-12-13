@@ -628,10 +628,11 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             Dependencies::SourceDependencies => Headers::Json(output.with_extension("json")),
             Dependencies::DepFile => Headers::DepFile(output.with_extension("d")),
         };
-        // MinGW's assembler cannot open a path that is not ASCII, and the
-        // project's own may not be: the object is named from the root,
-        // where the step runs (toolchain.md, "MinGW (GCC)").
-        let named = if p.kind.needs_ascii_paths(layout.target()) {
+        // MinGW's assembler cannot open a path that is not ASCII, nor LLVM's
+        // tools write one holding `%`, and the project's own may be either:
+        // the object is named from the root, where the step runs
+        // (toolchain.md, "MinGW (GCC)", "Linker").
+        let named = if p.kind.names_outputs_from_root(layout.target()) {
             layout.from_root(&output)
         } else {
             output.clone()
@@ -864,11 +865,12 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         }
     }
 
-    // MinGW's linker cannot open a path that is not ASCII: what it opens
-    // inside the project is named from the root, where the step runs.
-    let ascii = p.kind.needs_ascii_paths(layout.target());
+    // MinGW's linker cannot open a path that is not ASCII, nor LLVM's write
+    // one holding `%`: what they open or write inside the project is named
+    // from the root, where the step runs.
+    let relative = p.kind.names_outputs_from_root(layout.target());
     let from_root = |path: &Path| {
-        if ascii {
+        if relative {
             layout.from_root(path)
         } else {
             path.to_owned()
@@ -1820,17 +1822,18 @@ mod tests {
         );
     }
 
-    /// GCC is given the objects, the executable and `lib-dirs` inside the
-    /// project written from its root, where the step runs, as its assembler
-    /// and linker cannot open a path that is not ASCII and the root's may
-    /// not be; what is outside stays as it is, other compilers get absolute
+    /// On Windows, GCC and the Clangs are given the objects, the executable
+    /// and `lib-dirs` inside the project written from its root, where the
+    /// step runs: GCC's assembler and linker cannot open a path that is not
+    /// ASCII, and LLVM's linker cannot write one holding `%`, and the root's
+    /// may be either. What is outside stays as it is, MSVC gets absolute
     /// paths, and the records keep absolute paths.
     ///
-    /// Mutation: give GCC an absolute object, executable or library
-    /// directory, give another compiler a relative one, or record a
-    /// relative output; this test fails.
+    /// Mutation: give GCC or a Clang an absolute object, executable or
+    /// library directory, give MSVC or Apple Clang a relative one, or record a relative
+    /// output; this test fails.
     #[test]
-    fn gcc_s_paths_are_named_from_the_root() {
+    fn gcc_s_and_the_clangs_paths_are_named_from_the_root() {
         let layout = Layout::new(
             &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
             Profile::DEV,
@@ -1886,7 +1889,10 @@ mod tests {
                         .map(|a| a.to_string_lossy().replace('\\', "/"))
                 })
                 .collect();
-            let relative = kind.needs_ascii_paths(Target::native(HostOs::Windows).unwrap());
+            let relative = matches!(
+                kind,
+                CompilerKind::Gcc | CompilerKind::Clang | CompilerKind::ClangCl
+            );
             for (absolute, from_root) in [
                 (
                     "C:/p/target/debug/obj/app/src/main.c.obj",

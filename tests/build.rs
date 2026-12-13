@@ -2206,3 +2206,100 @@ fn a_custom_profile_inherits_its_parent_and_builds_apart() {
         }
     }
 }
+
+/// A project under a directory holding `%` builds with clang and
+/// clang-cl, whose LLVM linker and archiver cannot write a path holding
+/// it: their outputs are named from the project root, below the `%`
+/// (`docs/en/specs/toolchain.md`, "Linker").
+///
+/// Mutation: pass the Clangs' outputs absolute; this test fails.
+#[test]
+#[cfg(windows)]
+fn a_project_under_a_percent_directory_builds_with_the_clangs() {
+    for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "dir%dx/app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n",
+            )
+            .file("dir%dx/app/src/a.cpp", "int a() { return 3; }\n")
+            .file(
+                "dir%dx/app/src/main.cpp",
+                "#include <cstdio>\nint a();\nint main() { std::printf(\"%d\\n\", a()); }\n",
+            );
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["run", "-q", "--compiler", name])
+            .current_dir(p.path().join("dir%dx/app"));
+        let run = p.run_command(cmd);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.replace("\r\n", "\n"), "3\n", "{name}");
+    }
+}
+
+/// With the Clangs, an output directory holding `%`, inside the project or
+/// outside it, is refused before anything compiles, exit 3, naming what
+/// would be written, as LLVM's linker could not write into it; MSVC builds
+/// it. A `%` in an executable's own name is written, and a build that links
+/// nothing (`cuno check`, a header-only library) is not refused
+/// (`docs/en/specs/toolchain.md`, "Linker").
+///
+/// Mutation: let a `%` directory through to the link, refuse a `%` in a
+/// file's name, refuse a build that links nothing, refuse for MSVC, or
+/// leave clang-cl out; this test fails.
+#[test]
+#[cfg(windows)]
+fn an_output_directory_holding_percent_is_refused_for_the_clangs() {
+    let help = "help: build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), or build with msvc\n";
+    for (name, compiler) in [
+        ("clang", Compiler::Clang),
+        ("clang-cl", Compiler::ClangCl),
+        ("msvc", Compiler::Msvc),
+    ] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = package("");
+        let outside = p.path().parent().unwrap().join(format!("o%{name}"));
+        let outside_arg = outside.to_string_lossy().into_owned();
+        for dir in ["out%x", outside_arg.as_str()] {
+            let run = p.cuno(&["build", "--compiler", name, "--target-dir", dir]);
+            if name == "msvc" {
+                assert_eq!(run.code, Some(0), "{name} {dir}: {}", run.stderr);
+                continue;
+            }
+            assert_eq!(run.code, Some(3), "{name} {dir}: {}", run.stderr);
+            assert!(
+                run.stderr
+                    .starts_with(&format!("error: the build would write {dir}\\")),
+                "{name} {dir}: {}",
+                run.stderr
+            );
+            assert!(run.stderr.ends_with(help), "{name}: {}", run.stderr);
+            assert!(!run.stderr.contains("Compiling"), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&outside);
+
+        let check = p.cuno(&["check", "--compiler", name, "--target-dir", "out%c"]);
+        assert_eq!(check.code, Some(0), "{name}: {}", check.stderr);
+
+        let header_only = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"ho\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n",
+            )
+            .file("include/ho.h", "int ho();\n");
+        let run = header_only.cuno(&["build", "--compiler", name, "--target-dir", "out%h"]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+
+        let named = package("").file("src/bin/t%y.c", "int main(void) { return 0; }\n");
+        let run = named.cuno(&["build", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert!(
+            named.path().join("target/debug/t%y.exe").is_file(),
+            "{name}"
+        );
+    }
+}
