@@ -113,8 +113,6 @@ Items and values outside MVP fall into two categories by how they are handled wh
 
 **Warn and ignore**: ignoring them does not change the meaning of the build output.
 
-- `[build] precompiled-header`
-  - Left at its default `""`, nothing is ignored, so there is no warning.
 - `[build] cache` in `.cuno/config.toml`
   - MVP does not use a build cache. The default value `auto` also has no effect in MVP.
 
@@ -253,7 +251,7 @@ Values of `compiler`:
 | `runtime` | `"dynamic"` | How the C runtime is linked |
 | `exceptions` | `true` | Whether to use C++ exceptions (ignored for C) |
 | `rtti` | `true` | Whether to use C++ RTTI (ignored for C) |
-| `precompiled-header` | none | Path of the header to treat as the precompiled header |
+| `precompiled-header` | none | Path of the header to treat as the precompiled header (from the package root; [build.md](build.md#build-settings)) |
 | `unity` | `false` | Whether to use a unity build ([build.md](build.md#build-settings)) |
 | `unity-exclude` | `[]` | Patterns of sources left out of the unity build's batches (paths from the package root) |
 | `target-dir` | `target/` | Output directory ([build.md](build.md), below) |

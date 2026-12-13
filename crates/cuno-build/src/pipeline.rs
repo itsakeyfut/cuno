@@ -209,6 +209,8 @@ fn editor_graph(
             mode: Mode::Compile,
         },
     );
+    let pch_header =
+        manifest.precompiled_header(cuno_manifest::Os::from(target.os()), Profile::DEV);
     graph::plan(&Plan {
         package: &manifest.package.name,
         sources: &with_generated,
@@ -228,6 +230,8 @@ fn editor_graph(
         run_dirs: &[],
         // compile_commands.json describes each source as written.
         unity: None,
+        // Its header force-included, which an editor reads too.
+        pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
     })
 }
 
@@ -822,6 +826,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
     let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
+    let pch_header = precompiled_header(manifest, target, profile)?;
     for products in products {
         let offset = graph.steps.len();
         let plan = Plan {
@@ -839,8 +844,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             dependency_libraries: &inputs.libraries,
             run_dirs: &inputs.run_dirs,
             unity: unity.as_deref(),
+            pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
         };
         write_unity_files(&plan)?;
+        write_pch_stub(&plan)?;
         let planned = graph::plan(&plan);
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
@@ -949,6 +956,57 @@ impl LinkInputs {
     }
 }
 
+/// The header `manifest` precompiles for `target` in `profile`, which has
+/// to be there (`docs/en/specs/build.md`, "Build settings").
+fn precompiled_header(
+    manifest: &cuno_manifest::Manifest,
+    target: Target,
+    profile: Profile,
+) -> Result<Option<PathBuf>, BuildError> {
+    let Some(header) = manifest.precompiled_header(cuno_manifest::Os::from(target.os()), profile)
+    else {
+        return Ok(None);
+    };
+    if !header.is_file() {
+        return Err(BuildError::NoPrecompiledHeader {
+            header: header.display().to_string(),
+        });
+    }
+    Ok(Some(header))
+}
+
+/// Writes the file `plan`'s precompiled header is made from, where cuno
+/// writes one. Its text is fixed for its name, so it is dated long ago:
+/// written just before its step, it would otherwise be too new to record.
+fn write_pch_stub(plan: &Plan<'_>) -> Result<(), BuildError> {
+    let Some(files) = graph::pch_files(plan, graph::purpose(plan)) else {
+        return Ok(());
+    };
+    let Some(text) = files.written.as_ref().filter(|_| files.made) else {
+        return Ok(());
+    };
+    if std::fs::read_to_string(&files.source).is_ok_and(|held| held == *text) {
+        return Ok(());
+    }
+    let written = files
+        .source
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&files.source, text))
+        .and_then(|()| {
+            std::fs::File::options()
+                .write(true)
+                .open(&files.source)
+                .and_then(|f| {
+                    f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
+                })
+        });
+    written.map_err(|e| BuildError::Unwritten {
+        file: files.source.display().to_string(),
+        reason: e.to_string(),
+    })
+}
+
 /// Writes each unity file `plan` compiles that is not there yet, and
 /// removes those of the directory it no longer plans
 /// (`docs/en/specs/build.md`, "Build settings").
@@ -1001,7 +1059,7 @@ fn write_unity_files(plan: &Plan<'_>) -> Result<(), BuildError> {
                 None => Ok(()),
             });
         if let Err(e) = written {
-            return Err(BuildError::UnityUnwritable {
+            return Err(BuildError::Unwritten {
                 file: file.path.display().to_string(),
                 reason: e.to_string(),
             });
@@ -1125,7 +1183,9 @@ fn plan_dependency(
         Some(LibKind::HeaderOnly) | None => (None, false),
     };
     let offset = graph.steps.len();
-    // A dependency's unity build is its own, in the root's profile.
+    // A dependency's precompiled header and unity build are its own, in
+    // the root's profile.
+    let pch_header = precompiled_header(&dependency.manifest, request.target, request.profile)?;
     let unity = dependency.manifest.unity(
         cuno_manifest::Os::from(request.target.os()),
         request.profile,
@@ -1155,8 +1215,12 @@ fn plan_dependency(
         dependency_libraries: &inputs.libraries,
         run_dirs: &inputs.run_dirs,
         unity: unity.as_deref(),
+        pch: pch_header
+            .as_deref()
+            .map(|h| (h, dependency.manifest.package.lang)),
     };
     write_unity_files(&plan)?;
+    write_pch_stub(&plan)?;
     let planned = graph::plan(&plan);
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);

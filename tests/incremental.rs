@@ -846,3 +846,123 @@ fn a_batch_that_cannot_be_written_is_an_error() {
     );
     assert!(run.stderr.contains("unity"), "{}", run.stderr);
 }
+
+/// A package with `src/pch.h` as its precompiled header, which reads
+/// `src/inc dir/conf.h` through a path with a space, a C++ body source
+/// using what the header brings, and a C one it is not given to.
+fn pch_package() -> Project {
+    Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nprecompiled-header = \"src/pch.h\"\n",
+        )
+        .file(
+            "src/pch.h",
+            "#pragma once\n#include <cstdio>\n#include <vector>\n#include \"inc dir/conf.h\"\n",
+        )
+        .file("src/inc dir/conf.h", "#pragma once\n#define CONF 7\n")
+        .file(
+            "src/a.cpp",
+            "int a() { std::vector<int> v{1, 2}; return static_cast<int>(v.size()) + CONF; }\n",
+        )
+        .file("src/c.c", "int c(void) { return 1; }\n")
+        .file(
+            "src/main.cpp",
+            "extern \"C\" int c(void);\nint a();\nint main() { std::printf(\"%d %d\\n\", a(), c()); }\n",
+        )
+}
+
+/// A precompiled header builds and runs on each compiler without its
+/// sources including it; a second build runs nothing; editing a header
+/// the PCH reads makes it and its users again, and the program sees the
+/// change; `compile_commands.json` force-includes the header and uses no
+/// PCH (`docs/en/specs/build.md`, "Build settings").
+///
+/// Mutation: leave the header out of a source, rebuild the PCH or its
+/// users when nothing changed, keep a user built from the old PCH, or
+/// write the PCH's flags into `compile_commands.json`; this test fails.
+#[test]
+fn a_pch_build_runs_and_rebuilds_what_its_header_reaches() {
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let project = pch_package();
+        build(&project, name);
+        assert_eq!(output(&project), "9 1\n", "{name}");
+        let again = build(&project, name);
+        assert_eq!(
+            compiled_files(&again),
+            Vec::<String>::new(),
+            "{name}: {}",
+            again.stderr
+        );
+
+        std::fs::write(
+            project.path().join("src/inc dir/conf.h"),
+            "#pragma once\n#define CONF 8\n",
+        )
+        .unwrap();
+        let rebuilt = build(&project, name);
+        assert!(
+            compiled_files(&rebuilt).contains(&"a.cpp".to_owned()),
+            "{name}: {}",
+            rebuilt.stderr
+        );
+        assert!(
+            compiled_files(&rebuilt).contains(&"main.cpp".to_owned()),
+            "{name}"
+        );
+        assert!(
+            !compiled_files(&rebuilt).contains(&"c.c".to_owned()),
+            "{name}"
+        );
+        assert_eq!(output(&project), "10 1\n", "{name}");
+
+        let described =
+            std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
+        assert!(described.contains("pch.h"), "{name}: {described}");
+        for flag in ["/Yu", "/Yc", "-include-pch", ".gch"] {
+            assert!(!described.contains(flag), "{name}: {flag}");
+        }
+    }
+}
+
+/// Built with one compiler and then another into one output directory,
+/// each makes its own PCH: cl's is written by `/Fp`, no step's output,
+/// and clang's step must not take it for its own.
+///
+/// Mutation: give cl's PCH clang's name; this test fails.
+#[test]
+#[cfg(windows)]
+fn compilers_one_after_another_each_make_their_own_pch() {
+    if !here(Compiler::Msvc) || !here(Compiler::Clang) {
+        return;
+    }
+    let project = pch_package();
+    for name in ["msvc", "clang", "msvc", "clang"] {
+        build(&project, name);
+        assert_eq!(output(&project), "9 1\n", "{name}");
+    }
+}
+
+/// A precompiled header that is not there stops the build, exit 3,
+/// naming it.
+///
+/// Mutation: build without it, or report another error; this test fails.
+#[test]
+fn a_precompiled_header_that_is_not_there_is_an_error() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = package("[build]\nprecompiled-header = \"src/gone.h\"\n");
+    let run = project.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("the precompiled header "),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("gone.h is not there"), "{}", run.stderr);
+}
