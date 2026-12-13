@@ -967,7 +967,8 @@ impl Manifest {
     }
 
     /// The header a build for `os` in `profile` precompiles, as the layers
-    /// override `precompiled-header` (`build.md`, "Build settings").
+    /// override `precompiled-header`; `""` in a later layer turns off an
+    /// earlier layer's (`build.md`, "Build settings").
     pub fn precompiled_header(&self, os: Os, profile: Profile) -> Option<PathBuf> {
         let mut header = None;
         for layer in self.layers(os, None, Some(profile)) {
@@ -975,7 +976,7 @@ impl Manifest {
                 header = table.precompiled_header.clone().or(header);
             }
         }
-        header
+        header.filter(|h| !h.as_os_str().is_empty())
     }
 
     /// The layers of build settings that apply, in the order a later one
@@ -1606,8 +1607,8 @@ mod tests {
     /// none; a dependency's is its own (`build.md`, "Build settings").
     ///
     /// Mutation: read it from another directory, let an earlier layer win,
-    /// take `""` for a path, or give a dependency the root's; this test
-    /// fails.
+    /// take `""` for a path, let a later `""` leave an earlier header on,
+    /// or give a dependency the root's; this test fails.
     #[test]
     fn the_precompiled_header_follows_the_layers() {
         let m = manifest(
@@ -1626,6 +1627,15 @@ mod tests {
         );
         let none = manifest("app", "[build]\nprecompiled-header = \"\"\n");
         assert_eq!(none.precompiled_header(Os::Linux, Profile::DEV), None);
+        let off = manifest(
+            "app",
+            "[build]\nprecompiled-header = \"src/pch.h\"\n[profile.release.build]\nprecompiled-header = \"\"\n",
+        );
+        assert_eq!(off.precompiled_header(Os::Linux, Profile::RELEASE), None);
+        assert_eq!(
+            off.precompiled_header(Os::Linux, Profile::DEV),
+            Some(r.join("src/pch.h"))
+        );
         let (dep, _) = manifest("dep", "").as_dependency_of(&m, Os::Linux);
         assert_eq!(dep.precompiled_header(Os::Linux, Profile::DEV), None);
     }

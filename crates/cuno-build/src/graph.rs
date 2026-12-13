@@ -360,10 +360,33 @@ pub struct PchFiles {
     pub pch: PathBuf,
 }
 
-/// The precompiled-header files of `p` in `purpose`, if it has one.
+/// The precompiled-header files of `p` in `purpose`, if it has one and a
+/// source of its language would take it: a header-only library makes none
+/// (`docs/en/specs/build.md`, "Build settings").
 pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
     let (header, lang) = p.pch?;
-    let made = purpose.mode == Mode::Compile && !matches!(p.products, Products::CompileCommands);
+    let tests = purpose.test.then_some(&p.sources.integration_tests);
+    let used = (p.sources.body.iter())
+        .chain(p.sources.bins.iter().map(|b| &b.entry))
+        .chain(tests.into_iter().flatten())
+        .chain(
+            purpose
+                .test
+                .then_some(&p.sources.test_helpers)
+                .into_iter()
+                .flatten(),
+        )
+        .any(|s| s.lang == lang);
+    if !used {
+        return None;
+    }
+    // MSVC's test build of C gives each source its own `CUNO_TEST_UNIT`
+    // (`cuno_toolchain::flags`), which a PCH, made with one, would warn of
+    // in every other (C4651); there the header is only force-included.
+    let per_source = p.kind == CompilerKind::Msvc && lang == Lang::C && purpose.test;
+    let made = purpose.mode == Mode::Compile
+        && !per_source
+        && !matches!(p.products, Products::CompileCommands);
     let layout = if purpose.test {
         p.layout.for_tests()
     } else {
@@ -384,7 +407,10 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
             });
             let mut object = stub.clone().into_os_string();
             object.push(layout.target().object_suffix());
-            written = Some(String::new());
+            // One declaration: a C source with none is an empty translation
+            // unit, which cl warns of (C4206) when the header only defines
+            // macros.
+            written = Some("typedef int cuno_precompiled_header_;\n".to_owned());
             // Not clang's `<name>.pch`: written by `/Fp`, it is no step's
             // output, so clang's step, named alike, would take it for its
             // own after a build with cl.
@@ -527,9 +553,6 @@ pub struct DependencyLibrary {
 /// them done; the products' `Check` still ends the plan before any link.
 pub fn purpose(p: &Plan<'_>) -> Purpose {
     match p.products {
-        // A compiler that checks by compiling runs the build's own compile
-        // steps, so a later build finds them done; the products' `Check`
-        // still ends the plan before any link.
         Products::Programs {
             mode: Mode::Check, ..
         } if p.kind.checks_by_compiling() => Purpose {
@@ -574,8 +597,9 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     let mut cxx: Vec<bool> = Vec::new();
     let unity = unity_files(p);
     let pch = pch_files(p, purpose);
-    // The step making the PCH, once planned, which every source of its
-    // language waits for; set while that step itself is planned.
+    // The step making the PCH, which every source of its language waits
+    // for, once it is planned; and whether the step now planned is that
+    // one. Cells, as `compile` reads them and plans the PCH's step too.
     let pch_step: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     let making_pch = std::cell::Cell::new(false);
     let mut compile = |source: &Source, object: Option<PathBuf>| -> usize {
@@ -617,10 +641,18 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         // and uses the PCH where the plan makes one; the step making it
         // takes the header's language. The PCH comes through `after`, a
         // product of this build, so its users are recorded at once and
-        // compiled again when it is.
+        // compiled again whenever it is, though their own dependency files
+        // may not show a change inside it (`docs/en/specs/build.md`, "Build
+        // settings").
         let mut after = Vec::new();
+        // cuno's test runtime is not the package's source, so the user's
+        // header is not put into it.
+        let runtime = match p.products {
+            Products::Tests { runtime, .. } => Some(runtime),
+            _ => None,
+        };
         let args = match &pch {
-            Some(files) if files.lang == source.lang => {
+            Some(files) if files.lang == source.lang && runtime != Some(source.path.as_path()) => {
                 let role = if making_pch.get() {
                     Pch::Create {
                         header: &files.header,
@@ -2578,7 +2610,10 @@ mod tests {
             match kind {
                 CompilerKind::Msvc => {
                     assert_eq!(files.source, dir.join("pch.cpp"), "{kind:?}");
-                    assert_eq!(files.written.as_deref(), Some(""));
+                    assert_eq!(
+                        files.written.as_deref(),
+                        Some("typedef int cuno_precompiled_header_;\n")
+                    );
                     assert_eq!(files.pch, dir.join("pch.h.cl.pch"));
                 }
                 CompilerKind::Clang => {
@@ -2651,14 +2686,16 @@ mod tests {
                     library: None,
                 },
             ] {
+                // A compiler that checks by compiling uses the PCH in a check,
+                // as the spec says; only the others are asked here.
+                if kind.checks_by_compiling() && matches!(products, Products::Programs { .. }) {
+                    continue;
+                }
                 let only = Plan {
                     kind,
                     pch: Some((header, Lang::Cxx)),
                     ..unity_plan(&sources, products, &layout, None, &compile, &link)
                 };
-                if kind.checks_by_compiling() && matches!(products, Products::Programs { .. }) {
-                    continue;
-                }
                 let graph = super::plan(&only);
                 for (source, step) in compiles(&graph) {
                     assert!(step.after.is_empty(), "{kind:?} {source:?}");
@@ -2673,6 +2710,124 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A PCH is made only where a source takes it: none for a package with
+    /// no source of the header's language, such as a header-only library;
+    /// none for MSVC's test build of C, whose sources each define their
+    /// own `CUNO_TEST_UNIT`; never given to cuno's test runtime; made from
+    /// `pch.c` for a C package on cl; and GCC's file is kept per header
+    /// (`docs/en/specs/build.md`, "Build settings").
+    ///
+    /// Mutation: make a PCH no source takes, use it in MSVC's test build of
+    /// C, give the runtime the header, make cl's C PCH from `pch.cpp`, or
+    /// put two headers' GCC files in one directory; this test fails.
+    #[test]
+    fn a_pch_is_made_only_where_a_source_takes_it() {
+        let target = Target::native(HostOs::Windows).unwrap();
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
+            Profile::DEV,
+            Path::new("C:/p"),
+            HostOs::Windows,
+            target,
+        );
+        let c_package = c_sources();
+        let header = Path::new("C:/p/src/pch.h");
+        let runtime = Path::new("C:/home/cuno/test_main.c");
+        let executables = [TestExecutable {
+            name: "app".into(),
+            file: None,
+        }];
+        let plan_for = |kind: CompilerKind, sources: &Sources, products: Products<'_>| {
+            let compile = move |lang, purpose: Purpose| {
+                compile_settings(
+                    None,
+                    kind,
+                    Profile::DEV,
+                    lang,
+                    target,
+                    Path::new(BUNDLED),
+                    purpose.test,
+                    purpose.mode,
+                )
+            };
+            let link = compile(Lang::C, PROGRAM);
+            let plan = Plan {
+                kind,
+                pch: Some((header, Lang::C)),
+                ..unity_plan(sources, products, &layout, None, &compile, &link)
+            };
+            (pch_files(&plan, purpose(&plan)), super::plan(&plan))
+        };
+        let programs = || Products::Programs {
+            mode: Mode::Compile,
+            library: None,
+        };
+        let tests = || Products::Tests {
+            mode: Mode::Compile,
+            executables: &executables,
+            runtime,
+        };
+
+        let (files, _) = plan_for(CompilerKind::Msvc, &c_package, programs());
+        assert_eq!(
+            files.unwrap().source,
+            Path::new("C:/p/target/debug/obj/app/pch/pch.c")
+        );
+        let none = Sources {
+            bins: Vec::new(),
+            body: Vec::new(),
+            integration_tests: Vec::new(),
+            test_helpers: Vec::new(),
+            warnings: Vec::new(),
+        };
+        assert_eq!(plan_for(CompilerKind::Msvc, &none, programs()).0, None);
+
+        let (files, graph) = plan_for(CompilerKind::Msvc, &c_package, tests());
+        assert!(!files.unwrap().made);
+        assert!(compiles(&graph).iter().all(|(_, s)| s.after.is_empty()));
+        for kind in [CompilerKind::Clang, CompilerKind::ClangCl] {
+            let (files, graph) = plan_for(kind, &c_package, tests());
+            assert!(files.unwrap().made, "{kind:?}");
+            let (_, given) = compiles(&graph)
+                .into_iter()
+                .find(|(source, _)| *source == runtime)
+                .expect("the runtime is compiled");
+            assert!(
+                !given
+                    .args
+                    .iter()
+                    .any(|a| a.to_string_lossy().contains("pch")),
+                "{kind:?}: {:?}",
+                given.args
+            );
+        }
+
+        let gcc = |header: &'static str| {
+            let compile = |lang, purpose: Purpose| {
+                compile_settings(
+                    None,
+                    CompilerKind::Gcc,
+                    Profile::DEV,
+                    lang,
+                    target,
+                    Path::new(BUNDLED),
+                    purpose.test,
+                    purpose.mode,
+                )
+            };
+            let link = compile(Lang::C, PROGRAM);
+            let plan = Plan {
+                kind: CompilerKind::Gcc,
+                pch: Some((Path::new(header), Lang::C)),
+                ..unity_plan(&c_package, programs(), &layout, None, &compile, &link)
+            };
+            pch_files(&plan, purpose(&plan)).unwrap().source
+        };
+        let (one, other) = (gcc("C:/p/src/a/pch.h"), gcc("C:/p/src/b/pch.h"));
+        assert_eq!(one.file_name(), other.file_name());
+        assert_ne!(one.parent(), other.parent());
     }
 
     /// A package with an executable, a body source, a test file and a

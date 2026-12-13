@@ -461,8 +461,10 @@ impl Flags {
 /// and a build makes or uses the PCH beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pch<'a> {
-    /// Make the PCH of `header` at `pch`: MSVC and clang-cl from an empty
-    /// source, clang and GCC from the header itself.
+    /// Make the PCH of `header` at `pch`: MSVC and clang-cl from a source
+    /// of one declaration, clang from the header itself, GCC from a file
+    /// that includes it; each compiled with `header_language` applied
+    /// where GCC-style.
     Create {
         /// The header.
         header: &'a Path,
@@ -484,11 +486,14 @@ pub enum Pch<'a> {
     },
 }
 
-/// `kind`'s arguments for `pch`, put before the others: GCC's `-include`
-/// of the PCH's own directory has to come first, so its `.gch` is found.
-/// GCC reads `<dir>/<name>.gch` for `-include <dir>/<name>`, which is not
-/// there as a file, so no header is read in its place; a `.gch` it cannot
-/// use fails the compile, `-Winvalid-pch` saying why.
+/// `kind`'s arguments for `pch`, which the caller puts before the others.
+/// GCC is given `-include <dir>/<name>`, the file its PCH is made from,
+/// and reads `<dir>/<name>.gch` in its place; a `.gch` it cannot use, it
+/// warns of (`-Winvalid-pch`) and reads the file, which includes the
+/// header, so the meaning holds and only the time is lost. clang and
+/// clang-cl make theirs without the inputs' times
+/// (`-fno-pch-timestamp`): they would refuse a PCH whose header is only
+/// touched, which cuno, comparing contents, does not make again.
 pub fn pch_args(kind: CompilerKind, pch: Pch<'_>) -> Vec<OsString> {
     let joined = |flag: &str, path: &Path| {
         let mut arg = OsString::from(flag);
@@ -496,26 +501,33 @@ pub fn pch_args(kind: CompilerKind, pch: Pch<'_>) -> Vec<OsString> {
         arg
     };
     match (kind.syntax(), pch) {
-        (Syntax::Cl, Pch::Create { header, pch }) => vec![
-            joined("/Yc", header),
-            joined("/FI", header),
-            joined("/Fp", pch),
-        ],
+        (Syntax::Cl, Pch::Create { header, pch }) => {
+            let mut args = vec![
+                joined("/Yc", header),
+                joined("/FI", header),
+                joined("/Fp", pch),
+            ];
+            if kind == CompilerKind::ClangCl {
+                args.extend(["-Xclang".into(), "-fno-pch-timestamp".into()]);
+            }
+            args
+        }
         (Syntax::Cl, Pch::Use { header, pch }) => vec![
             joined("/Yu", header),
             joined("/FI", header),
             joined("/Fp", pch),
         ],
         (Syntax::Cl, Pch::Include { header }) => vec![joined("/FI", header)],
-        // Made from the header itself, whose language `header_language`
-        // switches to the header's.
-        (Syntax::Gnu, Pch::Create { .. }) => Vec::new(),
+        // GCC's is made from its file as any source is.
+        (Syntax::Gnu, Pch::Create { .. }) if kind == CompilerKind::Gcc => Vec::new(),
+        (Syntax::Gnu, Pch::Create { .. }) => vec!["-Xclang".into(), "-fno-pch-timestamp".into()],
+        // `<dir>/<name>.gch` is used through `-include <dir>/<name>`.
         (Syntax::Gnu, Pch::Use { header: _, pch }) if kind == CompilerKind::Gcc => {
-            let mut stem = pch.as_os_str().to_owned();
-            // `<dir>/<name>.gch`, named `-include <dir>/<name>`.
-            let text = stem.to_string_lossy().into_owned();
-            stem = OsString::from(text.strip_suffix(".gch").unwrap_or(&text));
-            vec!["-Winvalid-pch".into(), "-include".into(), stem]
+            vec![
+                "-Winvalid-pch".into(),
+                "-include".into(),
+                pch.with_extension("").into(),
+            ]
         }
         (Syntax::Gnu, Pch::Use { header: _, pch }) => vec!["-include-pch".into(), pch.into()],
         (Syntax::Gnu, Pch::Include { header }) => vec!["-include".into(), header.into()],
@@ -548,8 +560,9 @@ mod tests {
     /// header's language (`docs/en/specs/build.md`, "Build settings").
     ///
     /// Mutation: swap `/Yc` and `/Yu`, drop `/FI`, `/Fp` or
-    /// `-include-pch`, give GCC clang's flag, include the `.gch` itself, or
-    /// leave the language a source's; this test fails.
+    /// `-include-pch`, let clang or clang-cl record the inputs' times, give
+    /// GCC clang's flag, include the `.gch` itself, or leave the language a
+    /// source's; this test fails.
     #[test]
     fn pch_flags_per_compiler() {
         let header = Path::new("C:/p/src/pch.h");
@@ -559,15 +572,20 @@ mod tests {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect()
         };
+        let made = [
+            "/YcC:/p/src/pch.h",
+            "/FIC:/p/src/pch.h",
+            "/FpC:/p/t/pch/pch.h.cl.pch",
+        ];
+        assert_eq!(
+            strings(pch_args(CompilerKind::Msvc, Pch::Create { header, pch })),
+            made
+        );
+        assert_eq!(
+            strings(pch_args(CompilerKind::ClangCl, Pch::Create { header, pch })),
+            [&made[..], &["-Xclang", "-fno-pch-timestamp"]].concat()
+        );
         for kind in [CompilerKind::Msvc, CompilerKind::ClangCl] {
-            assert_eq!(
-                strings(pch_args(kind, Pch::Create { header, pch })),
-                [
-                    "/YcC:/p/src/pch.h",
-                    "/FIC:/p/src/pch.h",
-                    "/FpC:/p/t/pch/pch.h.cl.pch"
-                ]
-            );
             assert_eq!(
                 strings(pch_args(kind, Pch::Use { header, pch })),
                 [
@@ -589,7 +607,14 @@ mod tests {
             )),
             ["-include-pch", "/p/t/pch/pch.h.pch"]
         );
-        assert!(pch_args(CompilerKind::Clang, Pch::Create { header, pch: clang }).is_empty());
+        assert_eq!(
+            strings(pch_args(
+                CompilerKind::Clang,
+                Pch::Create { header, pch: clang }
+            )),
+            ["-Xclang", "-fno-pch-timestamp"]
+        );
+        assert!(pch_args(CompilerKind::Gcc, Pch::Create { header, pch: clang }).is_empty());
         let gch = Path::new("/p/t/pch/0123/pch.h.gch");
         assert_eq!(
             strings(pch_args(CompilerKind::Gcc, Pch::Use { header, pch: gch })),

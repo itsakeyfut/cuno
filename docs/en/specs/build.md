@@ -754,15 +754,17 @@ precompiled-header = "src/pch.h"   # Path from the package root
 
 - cuno force-includes this header at the start of every source of the package (`/FI` for MSVC and clang-cl, `-include` for clang and GCC). Sources need not write `#include "pch.h"`.
   - Reason: every compiler compiles with the same meaning, whether or not it can use the PCH. If sources `#include` it at the top, a source that forgets to is an error on MSVC, while clang and GCC silently compile it without the PCH.
-- One PCH is made in the package's language (`[package] lang`) and used only for sources in that language. It is not included in the C sources of a C++ package. A C source that relies on the header's contents fails to compile.
-- How it is made: MSVC and clang-cl make it with `/Yc` from an empty source and compile each source with `/Yu` and `/Fp`. clang makes a `.pch` with `-x c++-header` (`-x c-header` for C) and uses it with `-include-pch`. GCC makes a `.gch` from a file that only `#include`s the header, and uses it by `-include` of that file. The PCH is made separately: for the program build in `target/<profile name>/obj/<package name>/pch/`, and for the test build in the test objects' directory.
+- One PCH is made in the package's language (C if only `c-std` is written, C++ otherwise; [manifest.md](manifest.md#package)) and used only for sources in that language. It is not included in the C sources of a C++ package. A C source that relies on the header's contents fails to compile.
+- How it is made: MSVC and clang-cl make it with `/Yc` from a source holding a single declaration and compile each source with `/Yu` and `/Fp`. clang makes a `.pch` with `-x c++-header` (`-x c-header` for C) and uses it with `-include-pch`. GCC makes a `.gch` from a file that only `#include`s the header, and uses it by `-include` of that file. The PCH is made separately: for the program build in `target/<profile name>/obj/<package name>/pch/`, and for the test build in the test objects' directory.
   - Reason: GCC warns about a header's `#pragma once` when it compiles the header itself. The test build compiles with `CUNO_TEST` defined, so its PCH holds something other than the program's.
 - When the PCH is rebuilt, every source that uses it is rebuilt (whatever the recorded header dependencies say).
   - Reason: even with a compiler whose recorded source dependencies do not show a change to a header inside the PCH, no object compiled with a stale PCH is kept.
 - `compile_commands.json` and `cuno check` only force-include the header and do not use the PCH (except `cuno check` with a compiler that checks by compiling). `compile_commands.json` lists only the force-included header (`-include` / `/FI`), not the flags that use the PCH.
   - Reason: editors (clangd) cannot read the compiler's PCH. Including the header lets them analyze the source with the same meaning.
 - It is also used for the integration tests in `tests/` and for test builds. It is not used for dependency packages (a dependency's `precompiled-header` is used in that dependency's build).
-- A missing header is an error (exit code 3).
+- The path is read from the package root (from the workspace root when written in `[workspace.build]`, as other paths there are). If no header file is there, it is an error (exit code 3).
+- `precompiled-header = ""` in a later layer turns off an earlier layer's header (for example, off for release only in `[profile.release.build]`).
+- A package with no source in the header's language, such as a header-only library, makes no PCH. The header is not included in cuno's test runtime (`test_main.c`), which is not the package's source. MSVC's test build of C defines a different `CUNO_TEST_UNIT` for each source, so there the header is only force-included and no PCH is used.
 
 **Unity builds**: opt-in. For speeding up full builds of large projects.
 

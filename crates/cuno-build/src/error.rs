@@ -134,7 +134,7 @@ pub enum BuildError {
         /// Why.
         reason: String,
     },
-    /// `precompiled-header` names a header that is not there.
+    /// `precompiled-header` names no header file.
     NoPrecompiledHeader {
         /// The header, as shown.
         header: String,
@@ -307,7 +307,7 @@ impl fmt::Display for BuildError {
             ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
             BuildError::NoPrecompiledHeader { header } => {
-                write!(f, "the precompiled header {header} is not there")
+                write!(f, "the precompiled header {header} is not a file")
             }
             BuildError::NotPlaced { file, reason } | BuildError::Unwritten { file, reason } => {
                 write!(f, "could not write {file}: {reason}")
@@ -487,7 +487,7 @@ impl CunoError for BuildError {
             | BuildError::NotPlaced { .. }
             | BuildError::Unwritten { .. } => None,
             BuildError::NoPrecompiledHeader { .. } => Some(
-                "write `precompiled-header` as a path from the package's root, or remove it"
+                "write `precompiled-header` as the path of a header file, from the package's root (from the workspace's in `[workspace.build]`), or remove it"
                     .to_owned(),
             ),
         }

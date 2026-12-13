@@ -227,8 +227,8 @@ pub struct BuildTable {
     /// `[[build.rule]]`, in the order written; the layers' rules are added
     /// to `[build]`'s (`build.md`, "Custom rules").
     pub rules: Vec<Rule>,
-    /// `precompiled-header`, resolved against the package root; a later
-    /// layer's overrides.
+    /// `precompiled-header`, resolved against the package root, or empty
+    /// for `""`, which names none; a later layer's overrides.
     pub precompiled_header: Option<PathBuf>,
     /// `unity`: whether the body is compiled in batches; a later layer's
     /// overrides.
@@ -2521,12 +2521,13 @@ impl Check<'_> {
                 Some("remove it".to_owned()),
             ));
         }
-        // `""`, the default as the spec writes it, is none.
+        // `""` names none, and as a layer's value turns off a lower
+        // layer's: kept as an empty path, which `Manifest::precompiled_header`
+        // reads as none.
         let precompiled_header = match raw.precompiled_header {
-            Some(header) if !header.as_os_str().is_empty() => {
-                Some(self.path(&format!("{prefix}.precompiled-header"), &header)?)
-            }
-            _ => None,
+            Some(header) if header.as_os_str().is_empty() => Some(PathBuf::new()),
+            Some(header) => Some(self.path(&format!("{prefix}.precompiled-header"), &header)?),
+            None => None,
         };
         Ok(BuildTable {
             warnings: self.choice(
@@ -3829,8 +3830,9 @@ indent-width = 2
     /// its `unity-exclude` to the other's, as every list
     /// (`manifest.md`, "Settings layering").
     ///
-    /// Mutation: drop the lower layer's exclusions, or let a layer that
-    /// sets no `unity` turn it off; this test fails.
+    /// Mutation: drop the lower layer's exclusions, let a layer that sets
+    /// no `unity` turn it off, or drop the lower layer's header or let it
+    /// win over a `""`; this test fails.
     #[test]
     fn unity_settings_are_laid_over_another_layer() {
         let glob = |w: &str| Glob::parse(w).unwrap();
@@ -3857,6 +3859,22 @@ indent-width = 2
             },
         );
         assert_eq!(off.unity, Some(false));
+
+        // The header too: a layer's own wins, `""` (kept empty) included.
+        let base = BuildTable {
+            precompiled_header: Some(PathBuf::from("r/src/pch.h")),
+            ..BuildTable::default()
+        };
+        let kept = table_over(&base, BuildTable::default());
+        assert_eq!(kept.precompiled_header, Some(PathBuf::from("r/src/pch.h")));
+        let turned_off = table_over(
+            &base,
+            BuildTable {
+                precompiled_header: Some(PathBuf::new()),
+                ..BuildTable::default()
+            },
+        );
+        assert_eq!(turned_off.precompiled_header, Some(PathBuf::new()));
     }
 
     #[test]

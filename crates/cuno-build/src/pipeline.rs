@@ -975,13 +975,21 @@ fn precompiled_header(
     Ok(Some(header))
 }
 
-/// Writes the file `plan`'s precompiled header is made from, where cuno
-/// writes one. Its text is fixed for its name, so it is dated long ago:
-/// written just before its step, it would otherwise be too new to record.
+/// Readies what `plan`'s precompiled header is made from. A step that
+/// made cl's PCH whose `.pch` is gone is made to run again: `/Fp` writes it
+/// beside the step's output, the object, whose record alone would leave
+/// the step done and every user failing to open it. And the file cuno
+/// writes for the step, where it writes one, is written: its text is fixed
+/// for its name, so it is dated long ago, as one written just before its
+/// step would be too new for the step to be recorded (`state.rs`,
+/// `SETTLE`).
 fn write_pch_stub(plan: &Plan<'_>) -> Result<(), BuildError> {
     let Some(files) = graph::pch_files(plan, graph::purpose(plan)) else {
         return Ok(());
     };
+    if files.made && files.output != files.pch && !files.pch.is_file() {
+        let _ = std::fs::remove_file(crate::state::state_path(&files.output));
+    }
     let Some(text) = files.written.as_ref().filter(|_| files.made) else {
         return Ok(());
     };
@@ -997,6 +1005,7 @@ fn write_pch_stub(plan: &Plan<'_>) -> Result<(), BuildError> {
             std::fs::File::options()
                 .write(true)
                 .open(&files.source)
+                // A day after the epoch, which every file system can hold.
                 .and_then(|f| {
                     f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
                 })

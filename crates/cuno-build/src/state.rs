@@ -579,7 +579,7 @@ fn partial_in(dir: &Path, process: u32, n: u64) -> PathBuf {
 static PARTIALS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Where `output`'s record is kept.
-fn state_path(output: &Path) -> PathBuf {
+pub(crate) fn state_path(output: &Path) -> PathBuf {
     let [state, _] = kept_beside(output);
     state
 }

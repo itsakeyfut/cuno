@@ -964,5 +964,123 @@ fn a_precompiled_header_that_is_not_there_is_an_error() {
         "{}",
         run.stderr
     );
-    assert!(run.stderr.contains("gone.h is not there"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("gone.h is not a file"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .contains("help: write `precompiled-header` as the path of a header file"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A path dependency builds with its own precompiled header, which its
+/// sources rely on without including it.
+///
+/// Mutation: plan a dependency without its header; this test fails.
+#[test]
+fn a_dependency_builds_with_its_own_pch() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+        )
+        .file(
+            "app/src/main.cpp",
+            "#include <cstdio>\n#include <lib.h>\nint main() { std::printf(\"%d\\n\", lib()); }\n",
+        )
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\n\n[build]\nprecompiled-header = \"src/pch.h\"\n",
+        )
+        .file("lib/include/lib.h", "int lib();\n")
+        .file("lib/src/pch.h", "#pragma once\n#define LIB_VALUE 6\n")
+        .file("lib/src/lib.cpp", "int lib() { return LIB_VALUE; }\n");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["run", "-q", "--compiler", name])
+        .current_dir(project.path().join("app"));
+    let run = project.run_command(cmd);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.replace("\r\n", "\n"), "6\n");
+}
+
+/// MSVC's test build of a C package with a precompiled header runs its
+/// tests clean under `warnings-as-errors`: there the header is only
+/// force-included, as each source defines its own `CUNO_TEST_UNIT`.
+///
+/// Mutation: use a PCH in MSVC's test build of C (C4651 on every source),
+/// or describe the package's sources for editors in another language than
+/// its header's; this test fails.
+#[test]
+#[cfg(windows)]
+fn msvc_tests_a_c_package_with_a_pch() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c11\"\n\n[build]\nprecompiled-header = \"src/pch.h\"\nwarnings-as-errors = true\n",
+        )
+        .file("src/pch.h", "#pragma once\n#define K 3\n")
+        .file("src/a.c", "int a(void) { return K; }\n")
+        .file("src/main.c", "int a(void);\nint main(void) { return a() - K; }\n")
+        .file(
+            "tests/t.c",
+            "#include <cuno/test.h>\nint a(void);\ncuno_test(\"k\") { cuno_check_eq(a(), K); }\n",
+        );
+    let run = project.cuno(&["test", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stderr.contains("C4651"), "{}", run.stderr);
+    // The editors' commands force-include the C package's header too.
+    let described = std::fs::read_to_string(project.path().join("compile_commands.json")).unwrap();
+    assert!(described.contains("pch.h"), "{described}");
+}
+
+/// A PCH that is gone, or whose header was only touched, is made again or
+/// used as it is, and the build goes on: cl's `.pch`, which `/Fp` writes
+/// beside its step's object, and clang's, which records its inputs' times.
+///
+/// Mutation: leave cl's step done when its `.pch` is gone, or let clang
+/// record the header's time; this test fails.
+#[test]
+#[cfg(windows)]
+fn a_pch_gone_or_its_header_touched_does_not_stop_the_build() {
+    for (name, compiler) in [
+        ("msvc", Compiler::Msvc),
+        ("clang", Compiler::Clang),
+        ("clang-cl", Compiler::ClangCl),
+    ] {
+        if !here(compiler) {
+            continue;
+        }
+        let project = pch_package();
+        build(&project, name);
+        let pch = project.path().join("target/debug/obj/app/pch");
+        if name != "clang" {
+            std::fs::remove_file(pch.join("pch.h.cl.pch")).unwrap();
+        }
+        set_time(
+            &project.path().join("src/inc dir/conf.h"),
+            SystemTime::now() - Duration::from_secs(3600),
+        );
+        std::fs::write(
+            project.path().join("src/a.cpp"),
+            "int a() { return CONF + 1; }\n",
+        )
+        .unwrap();
+        set_time(
+            &project.path().join("src/a.cpp"),
+            SystemTime::now() - Duration::from_secs(60),
+        );
+        build(&project, name);
+        assert_eq!(output(&project), "8 1\n", "{name}");
+    }
 }
