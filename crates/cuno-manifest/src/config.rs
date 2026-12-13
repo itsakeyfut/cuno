@@ -275,9 +275,9 @@ pub fn parse_config(
     };
 
     let build = raw.build.unwrap_or_default();
-    // Left at its default, `cache` ignores nothing (manifest.md, "Implemented
-    // in MVP"); MVP uses no build cache.
-    if build.cache.as_deref().is_some_and(|cache| cache != "auto") {
+    // cuno uses no build cache: `none`, the default, ignores nothing, and
+    // every other value is ignored (manifest.md, "Implemented in MVP").
+    if build.cache.as_deref().is_some_and(|cache| cache != "none") {
         warnings.push(doc.warning(
             "build.cache",
             format!("`build.cache` in {shown} is ignored: it is not supported yet"),
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn every_key_is_read() {
         let text = concat!(
-            "[build]\ntarget-dir = \"out\"\njobs = 16\ncache = \"auto\"\n",
+            "[build]\ntarget-dir = \"out\"\njobs = 16\ncache = \"none\"\n",
             "[toolchain]\ncompiler = \"clang\"\n",
             "[toolchain.paths]\n",
             "msvc = \"vs\"\nclang = \"c\"\nclang-cl = \"cc\"\ngcc = \"g\"\nsafec = \"s\"\n",
@@ -638,8 +638,8 @@ rr = [\"run\", \"--bin\", \"my app\"]
         }
     }
 
-    /// Mutation: stop warning about a cache that would be ignored, warn
-    /// about `[alias]`, which is read,
+    /// Mutation: stop warning about a cache that would be ignored (`auto`
+    /// included), warn about `none`, warn about `[alias]`, which is read,
     /// warn about the default cache, or keep an unknown tool; this test
     /// fails.
     #[test]
@@ -674,11 +674,19 @@ rr = [\"run\", \"--bin\", \"my app\"]
             ]
         );
         assert!(loaded.value.paths.is_empty());
+        // `none`, the default, is not warned about; `auto`, which cuno does
+        // not do, is (`docs/en/specs/manifest.md`, config `[build]`).
         assert_eq!(
-            read("[build]\ncache = \"auto\"\n[alias]\n")
+            read("[build]\ncache = \"none\"\n[alias]\n")
                 .unwrap()
                 .warnings,
             []
+        );
+        let auto = read("[build]\ncache = \"auto\"\n").unwrap();
+        assert_eq!(auto.warnings.len(), 1);
+        assert_eq!(
+            auto.warnings[0].message,
+            "`build.cache` in config.toml is ignored: it is not supported yet"
         );
     }
 
@@ -754,11 +762,50 @@ rr = [\"run\", \"--bin\", \"my app\"]
                 "not one of auto, always, never",
             ),
             ("[build]\njobs = \"many\"\n", 2, "invalid type"),
+            ("[build]\ncache = 1\n", 2, "invalid type"),
         ] {
             let err = read(text).expect_err(text);
             assert!(err.message.contains(message), "{err}");
             assert_eq!(err.location.as_ref().unwrap().line, line, "{err}");
             assert_eq!(err.exit_class(), ExitClass::Setup);
+        }
+    }
+
+    /// `[build] cache` is warned about, as ignored, for every value but
+    /// `none`, in the user's config and a project's alike: cuno uses no build
+    /// cache (`docs/en/specs/manifest.md`, config `[build]`).
+    ///
+    /// Mutation: stop warning about one of these values, warn about
+    /// `none`, or warn in only one of the two configs; this test fails.
+    #[test]
+    fn every_cache_but_none_is_warned_about_in_either_config() {
+        for layer in [Layer::User, Layer::Project] {
+            for value in ["sccache", "ccache", "auto", "fast"] {
+                let text = format!("[build]\ncache = \"{value}\"\n");
+                let loaded = parse_config(&text, Path::new("config.toml"), &base(), layer).unwrap();
+                let shown: Vec<(usize, String)> = loaded
+                    .warnings
+                    .iter()
+                    .map(|w| (w.location.as_ref().unwrap().line, w.message.clone()))
+                    .collect();
+                assert_eq!(
+                    shown,
+                    [(
+                        2,
+                        "`build.cache` in config.toml is ignored: it is not supported yet"
+                            .to_owned()
+                    )],
+                    "{layer:?} {value}"
+                );
+            }
+            let none = parse_config(
+                "[build]\ncache = \"none\"\n",
+                Path::new("config.toml"),
+                &base(),
+                layer,
+            )
+            .unwrap();
+            assert_eq!(none.warnings, [], "{layer:?}");
         }
     }
 

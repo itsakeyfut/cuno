@@ -114,7 +114,7 @@ MVP 外の項目や値は、指定されたときの扱いで 2 種類に分け�
 **警告して無視する**: 無視しても、ビルド結果の意味は変わらないもの。
 
 - `.cuno/config.toml` の `[build] cache`
-  - MVP ではビルドキャッシュを使わない。既定値 `auto` も MVP では効かない。
+  - cuno はビルドキャッシュを使わない（[roadmap.md](../roadmap.md#将来の検討事項)）。
 
 **エラーにする**（終了コード 3）: 無視すると、利用者の意図と違うものが黙ってビルドされるもの。
 
@@ -745,7 +745,7 @@ warning: cuno metadata does not run the tools .cuno/config.toml names; the compi
 [build]
 target-dir = "D:/fast/target"  # 出力先
 jobs = 16                      # 並列数
-cache = "auto"                 # ビルドキャッシュ（auto / sccache / ccache / none）
+cache = "none"                 # ビルドキャッシュ（後。いまは none だけが効く）
 
 [toolchain]
 compiler = "clang"             # このマシンで使うコンパイラ（msvc / clang / clang-cl / gcc / safec）
@@ -779,16 +779,10 @@ rr = "run --release"
 |---|---|---|
 | `target-dir` | `target/` | 出力先（[build.md](build.md)） |
 | `jobs` | CPU コア数 | 並列数 |
-| `cache` | `"auto"` | ビルドキャッシュ |
+| `cache` | `"none"` | ビルドキャッシュ（後） |
 
-`cache` の値:
-
-| 値 | 意味 |
-|---|---|
-| `auto` | sccache → ccache の順に探し、見つかったものを使う。どちらもなければ使わない。既定値 |
-| `sccache` | sccache を使う。見つからなければエラー |
-| `ccache` | ccache を使う。見つからなければエラー |
-| `none` | ビルドキャッシュを使わない |
+- `cache` は、いまは何も変えない。`none` 以外を書けば、無視したと警告する（上の「MVP で実装する範囲」）。ビルドキャッシュを既定で有効にすることはしない。
+  - 理由: sccache・ccache は、キャッシュが当たったときに依存の記録を古いまま残したり、同じ名前のヘッダの出現に気づかなかったり、コンパイル中のヘッダの保存で壊れたりして、cuno が成功と報告したまま古いオブジェクトを使うことがある（[roadmap.md](../roadmap.md#将来の検討事項)）。
 
 #### `[toolchain]`
 

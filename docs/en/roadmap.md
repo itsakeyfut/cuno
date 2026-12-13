@@ -143,7 +143,8 @@ Cross-compilation is taken out of M8, and no milestone is set for it ([Future co
 Make day-to-day development comfortable.
 
 - IDE integration (`cuno ide vs` / `cuno ide vscode`, `cuno metadata`)
-- Faster builds (build cache, precompiled headers, unity builds)
+- Faster builds (precompiled headers, unity builds)
+  - The build cache (sccache / ccache) is taken out of M9 ([Future considerations](#future-considerations)).
 - Custom profiles (`inherits`), `[alias]`
 - Workspaces (multiple packages)
 - Sharing common settings (a base for `[fmt]`, `[lint]` and `[build]`) across repositories
@@ -211,6 +212,8 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 - A public package service (dependency management stage 3, `cuno package` / `publish`)
 - `cuno doc`
 - Ninja backend
+- A build cache (using sccache / ccache). No milestone is set
+  - Reason: when tried, sccache in every mode, and ccache depending on the user's settings, could make cuno use a stale object while reporting success (the dependency record stays stale on a cache hit, a header of the same name appearing earlier on the include path goes unnoticed, and saving a header during a compile corrupts the cache so that even `cuno clean` does not fix it). cuno does not enable a cache by default. When it is designed, a cache is used only when asked for explicitly, cuno decides how the tool behaves, and it is confirmed that nothing goes silently wrong ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 - safec support
 - Cross-compilation (`--target` and `[target.<target>]`; builds for Android, iOS, WebAssembly and so on). No milestone is set
   - Reason: building for a target other than the host is needed to ship a game to Android or iOS, but not for the current use (game development on Windows). Which targets to support is decided when the work starts

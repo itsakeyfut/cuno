@@ -784,7 +784,7 @@ unity-exclude = ["src/legacy/*.cpp"]   # 束に含めないソース（任意）
 - `compile_commands.json` には、まとめる前の各ソースを書く。
   - 理由: エディタは、開いたソースのコマンドを探す。
 
-**ビルドキャッシュ**（後）: sccache / ccache を自動で使う設定を持つ。MVP ではビルドキャッシュを使わない。独自キャッシュ（複数マシンでの共有など）は将来。
+**ビルドキャッシュ**（後）: cuno はビルドキャッシュ（sccache / ccache）を使わず、既定で有効にすることもしない（[manifest.md](manifest.md) の config の `[build] cache`、[roadmap.md](../roadmap.md#将来の検討事項)）。
 
 ## 未決
 

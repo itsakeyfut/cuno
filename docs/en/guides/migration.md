@@ -211,5 +211,5 @@ cuno takes Cargo as its model, so many things work the same way.
 | `select({"@platforms//os:windows": ...})` | `[platform.windows.build]`. Per compiler: `[build.msvc]` and the like |
 | `-c opt` | `cuno build --release` |
 | `genrule` | `[[build.rule]]` ([build](../specs/build.md)) |
-| Remote caching / remote execution | No equivalent. Build caching comes in M9 |
+| Remote caching / remote execution | No equivalent. No build cache either (no date set) |
 | `bazel query`, tools that extract `compile_commands.json` | `compile_commands.json` is written to the project root on every build. JSON output of package information is not yet supported (M9, `cuno metadata`) |
