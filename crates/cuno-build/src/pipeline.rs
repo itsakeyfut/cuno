@@ -776,6 +776,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // all it reads.
     let mut graph = Graph::default();
     let mut built = Vec::new();
+    // What cuno writes before the steps run, written once the paths are
+    // measured.
+    let mut before = Vec::new();
     // The dependencies' rule steps, first, each at a range of the graph its
     // dependents' compiles wait for.
     let mut ranges = Vec::new();
@@ -797,6 +800,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             request,
             dependency,
             &mut graph,
+            &mut before,
             &mut built,
             shell.uses_color(),
             &ran,
@@ -846,7 +850,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             unity: unity.as_deref(),
             pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
         };
-        write_before_steps(&plan, target_dir)?;
+        before.push(before_steps(&plan));
         let planned = graph::plan(&plan);
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
@@ -869,6 +873,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     {
         return Err(error);
     }
+    write_before_steps(&before, target_dir)?;
     Ok(Planned {
         graph,
         layout,
@@ -955,18 +960,42 @@ impl LinkInputs {
     }
 }
 
-/// Writes what `plan`'s steps read that cuno makes before they run: the
-/// unity batches and the source a precompiled header is made from. The
-/// output directory is claimed first, as `run_graph` would claim it: a
-/// fresh one holding these files and no mark would be one `cuno clean`
-/// refuses (`docs/en/specs/build.md`, "Output directory").
+/// What cuno writes for one plan before its steps run: the unity batches,
+/// with the directory they are kept in, and the precompiled header's
+/// files. Collected while the build is planned and written only once every
+/// path it would write is measured, so a build refused for a path Windows
+/// cannot hold leaves nothing behind (`docs/en/specs/build.md`, "Output
+/// directory").
+struct BeforeSteps {
+    unity_dir: PathBuf,
+    unity: Vec<graph::UnityFile>,
+    pch: Option<graph::PchFiles>,
+}
+
+/// What `plan` has cuno write before its steps run.
+fn before_steps(plan: &Plan<'_>) -> BeforeSteps {
+    BeforeSteps {
+        unity_dir: plan.layout.unity_dir(plan.package),
+        unity: graph::unity_files(plan),
+        pch: graph::pch_files(plan, graph::purpose(plan)),
+    }
+}
+
+/// Writes `all`. The output directory is claimed first, as `run_graph`
+/// would claim it: a fresh one holding these files and no mark would be
+/// one `cuno clean` refuses.
 fn write_before_steps(
-    plan: &Plan<'_>,
+    all: &[BeforeSteps],
     target_dir: &cuno_manifest::OutputDir,
 ) -> Result<(), BuildError> {
     let _ = layout::claim(target_dir);
-    write_unity_files(plan)?;
-    write_pch_stub(plan)
+    for one in all {
+        write_unity_files(&one.unity_dir, &one.unity)?;
+        if let Some(files) = &one.pch {
+            write_pch_stub(files)?;
+        }
+    }
+    Ok(())
 }
 
 /// The header `manifest` precompiles for `target` in `profile`, which has
@@ -996,10 +1025,7 @@ fn precompiled_header(
 /// for its name, so it is dated long ago, as one written just before its
 /// step would be too new for the step to be recorded (`state.rs`,
 /// `SETTLE`).
-fn write_pch_stub(plan: &Plan<'_>) -> Result<(), BuildError> {
-    let Some(files) = graph::pch_files(plan, graph::purpose(plan)) else {
-        return Ok(());
-    };
+fn write_pch_stub(files: &graph::PchFiles) -> Result<(), BuildError> {
     if files.made && files.output != files.pch && !files.pch.is_file() {
         let _ = std::fs::remove_file(crate::state::state_path(&files.output));
     }
@@ -1032,12 +1058,10 @@ fn write_pch_stub(plan: &Plan<'_>) -> Result<(), BuildError> {
 /// Writes each unity file `plan` compiles that is not there yet, and
 /// removes those of the directory it no longer plans
 /// (`docs/en/specs/build.md`, "Build settings").
-fn write_unity_files(plan: &Plan<'_>) -> Result<(), BuildError> {
-    let files = graph::unity_files(plan);
+fn write_unity_files(dir: &Path, files: &[graph::UnityFile]) -> Result<(), BuildError> {
     // A batch no longer planned goes, with what its step left beside it,
     // so the directory holds only the batches this build compiles.
-    let dir = plan.layout.unity_dir(plan.package);
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             let batch = files.iter().any(|f| {
@@ -1100,6 +1124,7 @@ fn plan_dependency(
     request: &Request<'_>,
     dependency: &ResolvedPackage,
     graph: &mut Graph,
+    before: &mut Vec<BeforeSteps>,
     built: &mut Vec<BuiltLibrary>,
     color: bool,
     ran: &RanRules<'_, '_>,
@@ -1241,7 +1266,7 @@ fn plan_dependency(
             .as_deref()
             .map(|h| (h, dependency.manifest.package.lang)),
     };
-    write_before_steps(&plan, request.target_dir)?;
+    before.push(before_steps(&plan));
     let planned = graph::plan(&plan);
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);
