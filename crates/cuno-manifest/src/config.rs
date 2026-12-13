@@ -762,11 +762,50 @@ rr = [\"run\", \"--bin\", \"my app\"]
                 "not one of auto, always, never",
             ),
             ("[build]\njobs = \"many\"\n", 2, "invalid type"),
+            ("[build]\ncache = 1\n", 2, "invalid type"),
         ] {
             let err = read(text).expect_err(text);
             assert!(err.message.contains(message), "{err}");
             assert_eq!(err.location.as_ref().unwrap().line, line, "{err}");
             assert_eq!(err.exit_class(), ExitClass::Setup);
+        }
+    }
+
+    /// `[build] cache` is warned about, as ignored, for every value but
+    /// `none`, in the user's config and a project's alike: cuno uses no build
+    /// cache (`docs/en/specs/manifest.md`, config `[build]`).
+    ///
+    /// Mutation: stop warning about one of these values, warn about
+    /// `none`, or warn in only one of the two configs; this test fails.
+    #[test]
+    fn every_cache_but_none_is_warned_about_in_either_config() {
+        for layer in [Layer::User, Layer::Project] {
+            for value in ["sccache", "ccache", "auto", "fast"] {
+                let text = format!("[build]\ncache = \"{value}\"\n");
+                let loaded = parse_config(&text, Path::new("config.toml"), &base(), layer).unwrap();
+                let shown: Vec<(usize, String)> = loaded
+                    .warnings
+                    .iter()
+                    .map(|w| (w.location.as_ref().unwrap().line, w.message.clone()))
+                    .collect();
+                assert_eq!(
+                    shown,
+                    [(
+                        2,
+                        "`build.cache` in config.toml is ignored: it is not supported yet"
+                            .to_owned()
+                    )],
+                    "{layer:?} {value}"
+                );
+            }
+            let none = parse_config(
+                "[build]\ncache = \"none\"\n",
+                Path::new("config.toml"),
+                &base(),
+                layer,
+            )
+            .unwrap();
+            assert_eq!(none.warnings, [], "{layer:?}");
         }
     }
 

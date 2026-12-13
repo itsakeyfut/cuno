@@ -151,7 +151,7 @@ cuno is a project meant to be grown over the long term.
 | MVP | Windows 11 + MSVC / Clang. `new` / `build` / `run` / `check` / `clean` / `test` / `fmt` / `lint` / `doctor` |
 | Right after MVP | GCC support, `cuno init`, listing and selecting toolchains |
 | Dependency management | Git / URL sources → recipe index (`cuno add sdl3`) → a public package service in the future |
-| Later | Libraries and workspaces, Linux / macOS, cross-compilation (Android / WebAssembly), IDE integration, build cache, OS and embedded development (freestanding) |
+| Later | Libraries and workspaces, Linux / macOS, cross-compilation (Android / WebAssembly), IDE integration, OS and embedded development (freestanding) |
 | Future | In-house formatter, automatic compiler installation, C++20 modules |
 
 ### About safec
