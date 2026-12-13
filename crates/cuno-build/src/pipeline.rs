@@ -846,8 +846,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             unity: unity.as_deref(),
             pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
         };
-        write_unity_files(&plan)?;
-        write_pch_stub(&plan)?;
+        write_before_steps(&plan, target_dir)?;
         let planned = graph::plan(&plan);
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
@@ -954,6 +953,20 @@ impl LinkInputs {
         build.links.extend(self.links.iter().cloned());
         build.lib_dirs.extend(self.lib_dirs.iter().cloned());
     }
+}
+
+/// Writes what `plan`'s steps read that cuno makes before they run: the
+/// unity batches and the source a precompiled header is made from. The
+/// output directory is claimed first, as `run_graph` would claim it: a
+/// fresh one holding these files and no mark would be one `cuno clean`
+/// refuses (`docs/en/specs/build.md`, "Output directory").
+fn write_before_steps(
+    plan: &Plan<'_>,
+    target_dir: &cuno_manifest::OutputDir,
+) -> Result<(), BuildError> {
+    let _ = layout::claim(target_dir);
+    write_unity_files(plan)?;
+    write_pch_stub(plan)
 }
 
 /// The header `manifest` precompiles for `target` in `profile`, which has
@@ -1228,8 +1241,7 @@ fn plan_dependency(
             .as_deref()
             .map(|h| (h, dependency.manifest.package.lang)),
     };
-    write_unity_files(&plan)?;
-    write_pch_stub(&plan)?;
+    write_before_steps(&plan, request.target_dir)?;
     let planned = graph::plan(&plan);
     graph.append(planned);
     make_links_wait(graph, offset, &inputs.waits);
