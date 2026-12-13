@@ -954,7 +954,7 @@ impl Manifest {
     /// of its unity batches, `Some` (empty when none) when it has a unity
     /// build and `None` when not: `unity` as the layers override it,
     /// `unity-exclude` as they append it (`build.md`, "Build settings").
-    pub fn unity(&self, os: Os, profile: Profile) -> Option<Vec<crate::Glob>> {
+    pub fn unity(&self, os: Os, profile: Profile) -> Option<Vec<crate::UnityExclude>> {
         let mut on = false;
         let mut exclude = Vec::new();
         for layer in self.layers(os, None, Some(profile)) {
@@ -1655,10 +1655,13 @@ mod tests {
              [platform.windows.build]\nunity-exclude = [\"src/w/*\"]\n\
              [profile.dev.build]\nunity = false\n",
         );
-        let globs = |written: &[&str]| -> Vec<crate::Glob> {
+        let globs = |written: &[&str]| -> Vec<crate::UnityExclude> {
             written
                 .iter()
-                .map(|w| crate::Glob::parse(w).unwrap())
+                .map(|w| crate::UnityExclude {
+                    pattern: crate::Glob::parse(w).unwrap(),
+                    workspace_root: None,
+                })
                 .collect()
         };
         assert_eq!(

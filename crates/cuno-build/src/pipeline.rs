@@ -663,6 +663,10 @@ struct Planned {
     executables: Vec<sources::TestExecutable>,
     /// Whether this is the test build.
     test: bool,
+    /// The `[workspace.build] unity-exclude` patterns that matched no
+    /// source this package batches, when it batches any: `None` for a
+    /// build that does not, which cannot tell.
+    unmatched_workspace: Option<Vec<cuno_manifest::UnityExclude>>,
 }
 
 /// Plans `request` without running any of it: classifies the sources,
@@ -886,6 +890,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     inputs.add_to(&mut link.build);
     let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
     let pch_header = precompiled_header(manifest, target, profile)?;
+    let mut unmatched: Option<Vec<cuno_manifest::UnityExclude>> = None;
     for products in products {
         let offset = graph.steps.len();
         let plan = Plan {
@@ -905,12 +910,29 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             unity: unity.as_deref(),
             pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
         };
+        if graph::batches(&plan) {
+            let none = graph::unmatched_unity_excludes(&plan);
+            unmatched = Some(match unmatched {
+                // Matched by any of the package's batched plans.
+                Some(before) => before.into_iter().filter(|e| none.contains(&e)).collect(),
+                None => none.into_iter().cloned().collect(),
+            });
+        }
         before.push(before_steps(&plan));
         let planned = graph::plan(&plan);
         graph.append(planned);
         make_links_wait(&mut graph, offset, &inputs.waits);
         make_compiles_wait(&mut graph, offset, &rule_indices);
     }
+    // The package's own patterns are its own to warn of; the workspace's,
+    // matched against every member's sources, are the workspace's
+    // (`build.md`, "Build settings").
+    let (unmatched_workspace, own): (Vec<_>, Vec<_>) =
+        (unmatched.clone().into_iter().flatten()).partition(|e| e.workspace_root.is_some());
+    for exclude in own {
+        shell.warning(unmatched_unity_exclude(&exclude, root, request.runs_in));
+    }
+    let unmatched_workspace = unmatched.map(|_| unmatched_workspace);
 
     // Every path the plan would write, measured before anything runs, so a
     // path Windows cannot hold stops every compiler the same way.
@@ -954,7 +976,28 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         exe,
         executables,
         test,
+        unmatched_workspace,
     })
+}
+
+/// The warning for a `unity-exclude` pattern of the package at `root`, or
+/// of its workspace, that matches no source batched, its file named from
+/// `runs_in` (`docs/en/specs/build.md`, "Build settings").
+fn unmatched_unity_exclude(
+    exclude: &cuno_manifest::UnityExclude,
+    root: &Path,
+    runs_in: &Path,
+) -> String {
+    let file = exclude
+        .workspace_root
+        .as_deref()
+        .unwrap_or(root)
+        .join("Cuno.toml");
+    format!(
+        "`{}` in unity-exclude of {} matches no source that is batched",
+        exclude.pattern,
+        cuno_manifest::shown_path(&file, runs_in).display()
+    )
 }
 
 /// What a package's links take from the packages it depends on
@@ -1448,6 +1491,27 @@ pub fn build_members(
     let mut plans = Vec::new();
     for request in requests {
         plans.push(plan(request, shell)?);
+    }
+    // A workspace's pattern is warned of when it matched no member's
+    // sources, which only a build of every member can tell
+    // (`build.md`, "Build settings").
+    let every_member = !first.members.is_empty() && requests.len() == first.members.len();
+    if every_member
+        && let Some(unmatched) = (plans.iter())
+            .map(|p| p.unmatched_workspace.clone())
+            .collect::<Option<Vec<_>>>()
+    {
+        let mut warned: Vec<&cuno_manifest::UnityExclude> = Vec::new();
+        for exclude in unmatched.iter().flatten() {
+            if unmatched.iter().all(|u| u.contains(exclude)) && !warned.contains(&exclude) {
+                warned.push(exclude);
+                shell.warning(unmatched_unity_exclude(
+                    exclude,
+                    first.package.root(),
+                    first.runs_in,
+                ));
+            }
+        }
     }
     // Written once the plans are made and before anything runs, so it is
     // current even when a compile fails. The dev build's rules may fail to

@@ -597,7 +597,7 @@ sdl3 = { workspace = true }
 8. `[profile.<name>.build]`
 
 - `[toolchain]`・`[fmt]`・`[lint]` も同じく、土台、ワークスペース、メンバーの順に重なる。
-- ワークスペースの表に書いたパス（`include-dirs`・`lib-dirs`）は、ワークスペースのルートからの相対で読む。`[workspace.fmt]`・`[workspace.lint]` の `exclude` のパターンも、ワークスペースのルートからのパスに当てる（例: `engine/src/gen/**`、全メンバーなら `*/src/third_party/**`）。
+- ワークスペースの表に書いたパス（`include-dirs`・`lib-dirs`）は、ワークスペースのルートからの相対で読む。`[workspace.fmt]`・`[workspace.lint]` の `exclude` と `[workspace.build]` の `unity-exclude` のパターンも、ワークスペースのルートからのパスに当てる（例: `engine/src/gen/**`、全メンバーなら `*/src/third_party/**`）。
   - 理由: ファイルに書いたパスはそのファイルの場所から読む、という 1 つの規則にそろえる（`[workspace.dependencies]` の `path` も同じ）。
 - `path` で依存したパッケージが別のワークスペースのメンバーなら、そのワークスペースの表を受け継いで読む。どこからビルドしても同じ設定になる。
   - 理由: 受け継がずに読むと、同じソースが、そのワークスペースの中でビルドしたときと違うフラグで、成功としてビルドされる。

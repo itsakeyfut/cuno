@@ -328,7 +328,7 @@ pub struct Plan<'a> {
     pub run_dirs: &'a [PathBuf],
     /// With a unity build, the patterns of the sources left out of its
     /// batches; `None` without (`docs/en/specs/build.md`, "Build settings").
-    pub unity: Option<&'a [cuno_manifest::Glob]>,
+    pub unity: Option<&'a [cuno_manifest::UnityExclude]>,
     /// The precompiled header and the language it is made in, the
     /// package's; `None` without one.
     pub pch: Option<(&'a Path, Lang)>,
@@ -504,16 +504,8 @@ pub fn unity_files(p: &Plan<'_>) -> Vec<UnityFile> {
         Mode::Compile => {}
         Mode::Check => return Vec::new(),
     }
-    let root = p.layout.root();
-    let case = p.layout.name_case();
-    // Matched as a path from the root, `/`-separated as patterns are.
-    let batched = |source: &Path| {
-        cuno_core::paths::relative(source, &root.join(crate::sources::SRC_DIR), case).is_some()
-            && cuno_core::paths::relative(source, root, case).is_some_and(|r| {
-                let r = r.to_string_lossy().replace('\\', "/");
-                !exclude.iter().any(|g| g.matches(&r, case))
-            })
-    };
+    let batched =
+        |source: &Path| candidate(p, source) && !exclude.iter().any(|e| excludes(p, e, source));
     let dir = p.layout.unity_dir(p.package);
     let mut files = Vec::new();
     for (lang, name, extension) in [(Lang::C, "c", "c"), (Lang::Cxx, "cxx", "cpp")] {
@@ -533,6 +525,57 @@ pub fn unity_files(p: &Plan<'_>) -> Vec<UnityFile> {
         }
     }
     files
+}
+
+/// Whether `source` is one `p`'s unity build would batch but for its
+/// `unity-exclude`: a body source under `src/`.
+fn candidate(p: &Plan<'_>, source: &Path) -> bool {
+    let src = p.layout.root().join(crate::sources::SRC_DIR);
+    cuno_core::paths::relative(source, &src, p.layout.name_case()).is_some()
+}
+
+/// Whether `exclude` leaves `source` out of `p`'s batches: its pattern
+/// matched against the path from the root it is read from, the package's
+/// or the workspace's, `/`-separated as patterns are.
+fn excludes(p: &Plan<'_>, exclude: &cuno_manifest::UnityExclude, source: &Path) -> bool {
+    let case = p.layout.name_case();
+    let root = exclude.workspace_root.as_deref().unwrap_or(p.layout.root());
+    cuno_core::paths::relative(source, root, case).is_some_and(|r| {
+        let r = r.to_string_lossy().replace('\\', "/");
+        exclude.pattern.matches(&r, case)
+    })
+}
+
+/// Whether `p` compiles its body in unity batches, so that its
+/// `unity-exclude` patterns are asked: a program build with a unity build
+/// on.
+pub fn batches(p: &Plan<'_>) -> bool {
+    p.unity.is_some()
+        && matches!(
+            p.products,
+            Products::Programs {
+                mode: Mode::Compile,
+                ..
+            }
+        )
+}
+
+/// The `unity-exclude` patterns of `p`'s unity build that match no
+/// source it would batch (`docs/en/specs/build.md`, "Build settings");
+/// none without a unity build, or for products it never batches.
+pub fn unmatched_unity_excludes<'a>(p: &Plan<'a>) -> Vec<&'a cuno_manifest::UnityExclude> {
+    let Some(exclude) = p.unity.filter(|_| batches(p)) else {
+        return Vec::new();
+    };
+    (exclude.iter())
+        .filter(|e| {
+            !(p.sources.body.iter()).any(|s| {
+                matches!(s.lang, Lang::C | Lang::Cxx)
+                    && candidate(p, &s.path)
+                    && excludes(p, e, &s.path)
+            })
+        })
+        .collect()
 }
 
 /// A library of a package this one depends on, as a link takes it.
@@ -2362,7 +2405,7 @@ mod tests {
         body: &'a Sources,
         products: Products<'a>,
         layout: &'a Layout,
-        exclude: Option<&'a [cuno_manifest::Glob]>,
+        exclude: Option<&'a [cuno_manifest::UnityExclude]>,
         compile: &'a dyn Fn(Lang, Purpose) -> CompileSettings,
         link: &'a CompileSettings,
     ) -> Plan<'a> {
@@ -2446,7 +2489,10 @@ mod tests {
             )
         };
         let link = compile(Lang::Cxx, PROGRAM);
-        let exclude = [cuno_manifest::Glob::parse("src/legacy/*").unwrap()];
+        let exclude = [cuno_manifest::UnityExclude {
+            pattern: cuno_manifest::Glob::parse("src/legacy/*").unwrap(),
+            workspace_root: None,
+        }];
         let programs = || Products::Programs {
             mode: Mode::Compile,
             library: None,

@@ -597,7 +597,7 @@ The build settings are layered in this order (for the base, see [shared base](#s
 8. `[profile.<name>.build]`
 
 - `[toolchain]`, `[fmt]` and `[lint]` are likewise layered in the order base, workspace, member.
-- A path written in a workspace table (`include-dirs`, `lib-dirs`) is read relative to the workspace root. The `exclude` patterns of `[workspace.fmt]` and `[workspace.lint]` are also matched against paths from the workspace root (for example `engine/src/gen/**`, or `*/src/third_party/**` for every member).
+- A path written in a workspace table (`include-dirs`, `lib-dirs`) is read relative to the workspace root. The `exclude` patterns of `[workspace.fmt]` and `[workspace.lint]` and the `unity-exclude` patterns of `[workspace.build]` are also matched against paths from the workspace root (for example `engine/src/gen/**`, or `*/src/third_party/**` for every member).
   - Reason: one rule, that a path written in a file is read from that file's place (as `path` in `[workspace.dependencies]` is).
 - A package depended on by `path` that is a member of another workspace is read with that workspace's tables, so it is built with the same settings wherever it is built from.
   - Reason: read without them, the same source would build successfully with other flags than inside its workspace.
