@@ -102,7 +102,7 @@ fn intellisense(
     package: &ResolvedPackage,
     target: Target,
     bundled: &Path,
-    rules: &EditorRules<'_>,
+    rules: Option<&EditorRules<'_>>,
     env: &Env,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let settings = editor_compile(
@@ -152,7 +152,9 @@ fn read_flags(flags: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
 /// program, those first in the members' order, then one with no program
 /// for each package that has none. A name two packages share takes its
 /// package's name first. Each member's rules are planned, and its code
-/// found, as for compile_commands.json, whose errors are the command's
+/// found, as for compile_commands.json and `cuno fmt`; a member whose rules
+/// cannot be planned is written without the directories they write into,
+/// and that, with the files its code leaves unread, goes to `warnings`
 /// (`docs/en/specs/commands.md`, "`cuno ide vs`").
 pub(crate) fn projects(
     metadata: &Metadata,
@@ -160,6 +162,7 @@ pub(crate) fn projects(
     settings: &Settings,
     (env, host, target): (&Env, HostOs, Target),
     bundled: &Path,
+    warnings: &mut Vec<String>,
 ) -> Result<Vec<Project>, cuno_build::BuildError> {
     let roots: Vec<PathBuf> = (settings.members.iter())
         .map(|m| m.root().to_owned())
@@ -175,14 +178,25 @@ pub(crate) fn projects(
             .iter()
             .find(|m| m.manifest.package.name == package.name)
             .expect("a member described is a member");
-        let rules = editor_rules(resolved, &settings.target_dir, host, target, env, &roots)?;
-        let (includes, defines, options) = intellisense(resolved, target, bundled, &rules, env);
+        let rules = match editor_rules(resolved, &settings.target_dir, host, target, env, &roots) {
+            Ok(rules) => Some(rules),
+            Err(error) => {
+                warnings.push(format!(
+                    "`{}` is given IntelliSense without what its rules make: {error}",
+                    package.name
+                ));
+                None
+            }
+        };
+        let (includes, defines, options) =
+            intellisense(resolved, target, bundled, rules.as_ref(), env);
         let code = cuno_build::sources::code_files(
             resolved.root(),
             &resolved.manifest,
             &settings.target_dir,
             host,
         )?;
+        warnings.extend(code.warnings.iter().map(ToString::to_string));
         let (sources, headers) = files(&code);
         let programs: Vec<(String, Option<[String; 2]>)> = (package.targets.iter())
             .filter(|t| t.kind == "bin")
@@ -448,6 +462,7 @@ pub(crate) fn vs(
         &settings,
         (env, host, target),
         &bundled,
+        &mut warnings,
     )
     .map_err(boxed)?;
     let cuno = exe.as_ref().map_err(|reason| {

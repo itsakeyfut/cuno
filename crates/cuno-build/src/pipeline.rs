@@ -115,26 +115,29 @@ pub fn editor_rules<'p>(
 
 /// What an editor is told `package` compiles `lang` with for `kind`: the
 /// dev build's settings, whatever is built (`editor_settings`), the
-/// directories its and its dependencies' `rules` write into, and what only
-/// an editor needs. compile_commands.json and `cuno ide vs` both ask this,
-/// so neither tells an editor less than the other
-/// (`docs/en/specs/commands.md`, "`cuno ide vs`").
+/// directories its and its dependencies' `rules` write into (none where
+/// they could not be planned), and what only an editor needs.
+/// compile_commands.json and `cuno ide vs` both ask this, so neither tells
+/// an editor less than the other (`docs/en/specs/commands.md`, "`cuno ide
+/// vs`").
 pub fn editor_compile(
     package: &ResolvedPackage,
     kind: cuno_toolchain::compiler::CompilerKind,
     lang: Lang,
     target: Target,
     bundled: &Path,
-    rules: &EditorRules<'_>,
+    rules: Option<&EditorRules<'_>>,
     env: &cuno_core::Env,
 ) -> crate::input::CompileSettings {
     let mut settings = editor_settings(Some(package), kind, lang, target, bundled);
-    include_generated_dirs(
-        &mut settings.include_dirs,
-        package,
-        &rules.0.dependencies,
-        Some((&rules.0.gen_dir, &rules.0.steps)),
-    );
+    if let Some(rules) = rules {
+        include_generated_dirs(
+            &mut settings.include_dirs,
+            package,
+            &rules.0.dependencies,
+            Some((&rules.0.gen_dir, &rules.0.steps)),
+        );
+    }
     // The build is given the SDK in its environment; an editor or a tool
     // reading the settings has none, so they name it
     // (`docs/en/specs/toolchain.md`, "macOS (M8)").
@@ -260,7 +263,7 @@ fn editor_graph(
             lang,
             target,
             bundled,
-            rules,
+            Some(rules),
             tool.env,
         )
     };

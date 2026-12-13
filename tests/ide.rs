@@ -671,3 +671,125 @@ fn ide_vs_lists_the_package_s_code_files() {
         assert!(vcxproj.contains(&listed), "{listed}: {vcxproj}");
     }
 }
+
+/// A member whose rules cannot be planned (here, a program that is not
+/// there) does not cost the solution: it is written, from a member that is
+/// fine, with a warning naming the member and why IntelliSense lacks what
+/// its rules make (`docs/en/specs/commands.md`, "`cuno ide vs`").
+///
+/// Mutation: refuse the command when a member's rules cannot be planned,
+/// or leave out the warning; this test fails.
+#[test]
+#[cfg(windows)]
+fn ide_vs_goes_on_without_what_a_member_s_rules_cannot_make() {
+    let p = Project::new()
+        .file("w/Cuno.toml", "[workspace]\nmembers = [\"ok\", \"bad\"]\n")
+        .file(
+            "w/ok/Cuno.toml",
+            "[package]\nname = \"ok\"\nversion = \"0.1.0\"\n",
+        )
+        .file("w/ok/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "w/bad/Cuno.toml",
+            "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/nope\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.h\"]\n",
+        )
+        .file("w/bad/data/v.txt", "x\n")
+        .file("w/bad/src/main.cpp", "int main() { return 0; }\n");
+    let run = cuno_in(&p, "w/ok", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "warning: `bad` is given IntelliSense without what its rules make: the rule's program tools/nope"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(p.path().join("w/w.sln").is_file());
+}
+
+/// A dependency allowed to run its rules has the directory they write
+/// into on IntelliSense's include path, as on compile_commands.json's.
+///
+/// Mutation: leave the dependencies' generated directories out of the
+/// editor's compile input; this test fails.
+#[test]
+#[cfg(windows)]
+fn ide_vs_includes_what_an_allowed_dependency_s_rules_generate() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [dependencies]\ndep = { path = \"../dep\", allow-build = true }\n",
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "dep/Cuno.toml",
+            "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/gen\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.h\"]\n",
+        )
+        .file("dep/tools/gen", "never run\n")
+        .file("dep/data/v.txt", "x\n")
+        .file("dep/include/dep.h", "#include \"v.h\"\n");
+    let run = cuno_in(&p, "app", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let app = p.path().join("app");
+    let vcxproj = std::fs::read_to_string(app.join("target/ide/vs/app.vcxproj")).unwrap();
+    let includes = property(&vcxproj, "Debug", "NMakeIncludeSearchPath");
+    let dep_gen = windows(&app.join("target/debug/gen/dep"));
+    assert!(
+        includes
+            .split(';')
+            .any(|dir| windows(Path::new(dir)) == dep_gen),
+        "{dep_gen} not in {includes}"
+    );
+}
+
+/// What the package's code leaves unread (another package under `src/`)
+/// is warned about as `cuno fmt` warns; `src/` holding its own Cuno.toml
+/// is the build's error, exit 3 (`docs/en/specs/project-layout.md`,
+/// "Where the package's code lives").
+///
+/// Mutation: drop the warnings the code's walk returns, or go on past its
+/// error; this test fails.
+#[test]
+#[cfg(windows)]
+fn ide_vs_says_what_the_package_s_code_leaves_unread() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "app/src/sub/Cuno.toml",
+            "[package]\nname = \"sub\"\nversion = \"0.1.0\"\n",
+        );
+    let run = cuno_in(&p, "app", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("warning: src/sub is not ") && run.stderr.contains("another package"),
+        "{}",
+        run.stderr
+    );
+
+    let nested = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .file(
+            "app/src/Cuno.toml",
+            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let run = cuno_in(&nested, "app", &["ide", "vs"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.starts_with("error: src/ has its own Cuno.toml"),
+        "{}",
+        run.stderr
+    );
+}
