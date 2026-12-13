@@ -227,6 +227,9 @@ pub struct BuildTable {
     /// `[[build.rule]]`, in the order written; the layers' rules are added
     /// to `[build]`'s (`build.md`, "Custom rules").
     pub rules: Vec<Rule>,
+    /// `precompiled-header`, resolved against the package root, or empty
+    /// for `""`, which names none; a later layer's overrides.
+    pub precompiled_header: Option<PathBuf>,
     /// `unity`: whether the body is compiled in batches; a later layer's
     /// overrides.
     pub unity: Option<bool>,
@@ -531,6 +534,7 @@ fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
         exceptions,
         rtti,
         rules,
+        precompiled_header,
         unity,
         unity_exclude,
     } = own;
@@ -564,6 +568,7 @@ fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
         exceptions: exceptions.or(base.exceptions),
         rtti: rtti.or(base.rtti),
         rules: base.rules.iter().cloned().chain(rules).collect(),
+        precompiled_header: precompiled_header.or_else(|| base.precompiled_header.clone()),
         unity: unity.or(base.unity),
         unity_exclude: match (&base.unity_exclude, unity_exclude) {
             (None, own) => own,
@@ -1030,7 +1035,7 @@ pub(crate) struct RawBuild {
     runtime: Option<String>,
     exceptions: Option<bool>,
     rtti: Option<bool>,
-    precompiled_header: Option<toml::Value>,
+    precompiled_header: Option<PathBuf>,
     unity: Option<bool>,
     unity_exclude: Option<Vec<String>>,
     target_dir: Option<PathBuf>,
@@ -2516,15 +2521,14 @@ impl Check<'_> {
                 Some("remove it".to_owned()),
             ));
         }
-        let not_supported = "it is not supported yet";
-        // Left at its default, a key ignores nothing, so it is not warned
-        // about (manifest.md, "Implemented in MVP").
-        let at_default = |value: &Option<toml::Value>, default: &toml::Value| {
-            value.as_ref().is_none_or(|v| v == default)
+        // `""` names none, and as a layer's value turns off a lower
+        // layer's: kept as an empty path, which `Manifest::precompiled_header`
+        // reads as none.
+        let precompiled_header = match raw.precompiled_header {
+            Some(header) if header.as_os_str().is_empty() => Some(PathBuf::new()),
+            Some(header) => Some(self.path(&format!("{prefix}.precompiled-header"), &header)?),
+            None => None,
         };
-        if !at_default(&raw.precompiled_header, &toml::Value::String(String::new())) {
-            self.ignored(&format!("{prefix}.precompiled-header"), not_supported);
-        }
         Ok(BuildTable {
             warnings: self.choice(
                 &format!("{prefix}.warnings"),
@@ -2547,6 +2551,7 @@ impl Check<'_> {
             exceptions: raw.exceptions,
             rtti: raw.rtti,
             rules: self.rules(&format!("{prefix}.rule"), raw.rule)?,
+            precompiled_header,
             unity: raw.unity,
             unity_exclude: raw
                 .unity_exclude
@@ -2973,6 +2978,7 @@ indent-width = 2
                 exceptions: Some(false),
                 rtti: Some(false),
                 rules: Vec::new(),
+                precompiled_header: None,
                 unity: None,
                 unity_exclude: None,
             }
@@ -3507,10 +3513,6 @@ indent-width = 2
             .map(|w| (w.location.as_ref().unwrap().line, w.message.clone()))
             .collect();
         let expect: Vec<(usize, String)> = [
-            (
-                6,
-                "`build.precompiled-header` in Cuno.toml is ignored: it is not supported yet",
-            ),
             (7, "unknown key `build.wanings` in Cuno.toml, ignored"),
             (10, "unknown key `toolchain.version.nvcc` in Cuno.toml, ignored"),
             (11, "unknown key `platform.beos` in Cuno.toml, ignored"),
@@ -3828,8 +3830,9 @@ indent-width = 2
     /// its `unity-exclude` to the other's, as every list
     /// (`manifest.md`, "Settings layering").
     ///
-    /// Mutation: drop the lower layer's exclusions, or let a layer that
-    /// sets no `unity` turn it off; this test fails.
+    /// Mutation: drop the lower layer's exclusions, let a layer that sets
+    /// no `unity` turn it off, or drop the lower layer's header or let it
+    /// win over a `""`; this test fails.
     #[test]
     fn unity_settings_are_laid_over_another_layer() {
         let glob = |w: &str| Glob::parse(w).unwrap();
@@ -3856,6 +3859,22 @@ indent-width = 2
             },
         );
         assert_eq!(off.unity, Some(false));
+
+        // The header too: a layer's own wins, `""` (kept empty) included.
+        let base = BuildTable {
+            precompiled_header: Some(PathBuf::from("r/src/pch.h")),
+            ..BuildTable::default()
+        };
+        let kept = table_over(&base, BuildTable::default());
+        assert_eq!(kept.precompiled_header, Some(PathBuf::from("r/src/pch.h")));
+        let turned_off = table_over(
+            &base,
+            BuildTable {
+                precompiled_header: Some(PathBuf::new()),
+                ..BuildTable::default()
+            },
+        );
+        assert_eq!(turned_off.precompiled_header, Some(PathBuf::new()));
     }
 
     #[test]

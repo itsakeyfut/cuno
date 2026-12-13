@@ -290,6 +290,14 @@ impl Layout {
         self.profile_dir.join(TEST_DIR)
     }
 
+    /// `<objects dir>/<package>/pch`, where `package`'s precompiled header
+    /// is made: apart for the program and the test build, whose headers
+    /// are compiled with `CUNO_TEST` and so differ (`docs/en/specs/build.md`,
+    /// "Build settings").
+    pub fn pch_dir(&self, package: &str) -> PathBuf {
+        self.objects_dir().join(package).join("pch")
+    }
+
     /// `<profile dir>/obj/<package>/unity`, where `package`'s unity build
     /// writes its batches (`docs/en/specs/build.md`, "Build settings"). Not
     /// in `gen/`, which cuno empties of every file no rule made

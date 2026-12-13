@@ -966,6 +966,19 @@ impl Manifest {
         on.then_some(exclude)
     }
 
+    /// The header a build for `os` in `profile` precompiles, as the layers
+    /// override `precompiled-header`; `""` in a later layer turns off an
+    /// earlier layer's (`build.md`, "Build settings").
+    pub fn precompiled_header(&self, os: Os, profile: Profile) -> Option<PathBuf> {
+        let mut header = None;
+        for layer in self.layers(os, None, Some(profile)) {
+            if let BuildLayer::Table(table) = layer {
+                header = table.precompiled_header.clone().or(header);
+            }
+        }
+        header.filter(|h| !h.as_os_str().is_empty())
+    }
+
     /// The layers of build settings that apply, in the order a later one
     /// wins over or appends to an earlier: `[workspace.build]`, `[build]`,
     /// `[platform.<os>.build]`, `[workspace.build.<compiler>]` and
@@ -1129,6 +1142,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         exceptions: _,
         rtti: _,
         rules,
+        precompiled_header,
         unity,
         unity_exclude,
     } = own;
@@ -1148,6 +1162,8 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         // A package's rules are its own, run where it is (`build.md`,
         // "Custom rules", "A dependency's rules").
         rules,
+        // Its precompiled header is its own, as are its sources.
+        precompiled_header,
         // So is whether its body is compiled in batches: the root's `unity`
         // decides nothing of a dependency's, as its batches change nothing
         // a dependent links against.
@@ -1584,6 +1600,44 @@ mod tests {
         );
         assert!(m.has_profile(probe) && m.has_profile(Profile::DEV));
         assert!(!m.has_profile(Profile::named("other")));
+    }
+
+    /// The precompiled header is read from the package root, the latest
+    /// layer that names one winning; `""`, the default as written, names
+    /// none; a dependency's is its own (`build.md`, "Build settings").
+    ///
+    /// Mutation: read it from another directory, let an earlier layer win,
+    /// take `""` for a path, let a later `""` leave an earlier header on,
+    /// or give a dependency the root's; this test fails.
+    #[test]
+    fn the_precompiled_header_follows_the_layers() {
+        let m = manifest(
+            "app",
+            "[build]\nprecompiled-header = \"src/pch.h\"\n\
+             [profile.release.build]\nprecompiled-header = \"src/fast.h\"\n",
+        );
+        let r = Path::new("r");
+        assert_eq!(
+            m.precompiled_header(Os::Linux, Profile::DEV),
+            Some(r.join("src/pch.h"))
+        );
+        assert_eq!(
+            m.precompiled_header(Os::Linux, Profile::RELEASE),
+            Some(r.join("src/fast.h"))
+        );
+        let none = manifest("app", "[build]\nprecompiled-header = \"\"\n");
+        assert_eq!(none.precompiled_header(Os::Linux, Profile::DEV), None);
+        let off = manifest(
+            "app",
+            "[build]\nprecompiled-header = \"src/pch.h\"\n[profile.release.build]\nprecompiled-header = \"\"\n",
+        );
+        assert_eq!(off.precompiled_header(Os::Linux, Profile::RELEASE), None);
+        assert_eq!(
+            off.precompiled_header(Os::Linux, Profile::DEV),
+            Some(r.join("src/pch.h"))
+        );
+        let (dep, _) = manifest("dep", "").as_dependency_of(&m, Os::Linux);
+        assert_eq!(dep.precompiled_header(Os::Linux, Profile::DEV), None);
     }
 
     /// A unity build is on as the layers override `unity`, and leaves out

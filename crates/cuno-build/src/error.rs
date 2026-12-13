@@ -134,8 +134,14 @@ pub enum BuildError {
         /// Why.
         reason: String,
     },
-    /// A unity build's file that could not be written.
-    UnityUnwritable {
+    /// `precompiled-header` names no header file.
+    NoPrecompiledHeader {
+        /// The header, as shown.
+        header: String,
+    },
+    /// A file cuno writes before its step could not be written: a unity
+    /// build's batch, or the source a precompiled header is made from.
+    Unwritten {
         /// The file, as shown.
         file: String,
         /// Why.
@@ -300,8 +306,10 @@ impl fmt::Display for BuildError {
                 sources[0], sources[1]
             ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
-            BuildError::NotPlaced { file, reason }
-            | BuildError::UnityUnwritable { file, reason } => {
+            BuildError::NoPrecompiledHeader { header } => {
+                write!(f, "the precompiled header {header} is not a file")
+            }
+            BuildError::NotPlaced { file, reason } | BuildError::Unwritten { file, reason } => {
                 write!(f, "could not write {file}: {reason}")
             }
             BuildError::HomeUnwritable(e) => e.fmt(f),
@@ -376,7 +384,8 @@ impl CunoError for BuildError {
             | BuildError::DuplicateTestName { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
-            | BuildError::UnityUnwritable { .. }
+            | BuildError::Unwritten { .. }
+            | BuildError::NoPrecompiledHeader { .. }
             | BuildError::HomeUnwritable(_)
             | BuildError::NotAscii { .. }
             | BuildError::PathTooLong { .. }
@@ -476,7 +485,11 @@ impl CunoError for BuildError {
             BuildError::Unreadable { .. }
             | BuildError::Failed { .. }
             | BuildError::NotPlaced { .. }
-            | BuildError::UnityUnwritable { .. } => None,
+            | BuildError::Unwritten { .. } => None,
+            BuildError::NoPrecompiledHeader { .. } => Some(
+                "write `precompiled-header` as the path of a header file, from the package's root (from the workspace's in `[workspace.build]`), or remove it"
+                    .to_owned(),
+            ),
         }
     }
 }

@@ -113,8 +113,6 @@ MVP 外の項目や値は、指定されたときの扱いで 2 種類に分け�
 
 **警告して無視する**: 無視しても、ビルド結果の意味は変わらないもの。
 
-- `[build] precompiled-header`
-  - 既定値の `""` のままなら、何も無視しないので警告しない。
 - `.cuno/config.toml` の `[build] cache`
   - MVP ではビルドキャッシュを使わない。既定値 `auto` も MVP では効かない。
 
@@ -253,7 +251,7 @@ clang = ">=17"
 | `runtime` | `"dynamic"` | C ランタイムのリンク方式 |
 | `exceptions` | `true` | C++ の例外を使うか（C では無視） |
 | `rtti` | `true` | C++ の RTTI を使うか（C では無視） |
-| `precompiled-header` | なし | プリコンパイルヘッダとして扱うヘッダのパス |
+| `precompiled-header` | なし | プリコンパイルヘッダとして扱うヘッダのパス（パッケージのルートから。[build.md](build.md#ビルド設定)） |
 | `unity` | `false` | ユニティビルドを使うか（[build.md](build.md#ビルド設定)） |
 | `unity-exclude` | `[]` | ユニティビルドの束に含めないソースのパターン（パッケージのルートからのパス） |
 | `target-dir` | `target/` | 出力先（[build.md](build.md)、下記） |
