@@ -82,9 +82,12 @@ pub fn write_compile_commands(
                 compdb::FILE
             ));
         }
-        editors.append(editor_graph(
-            package, target_dir, host, target, tool, bundled, &sources, &generated, dir,
-        ));
+        editors.append(
+            editor_graph(
+                package, target_dir, host, target, tool, bundled, &sources, &generated, dir,
+            )
+            .map_err(named)?,
+        );
     }
     let context = ToolContext::of(tool.selected, &tool.include, target);
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
@@ -164,7 +167,9 @@ pub fn run_rules(
 
 /// What compile_commands.json describes of `package`, from sources already
 /// classified, with the same settings whatever is built (`editor_settings`),
-/// laid out from `runs_in`, where the build's steps run.
+/// laid out from `runs_in`, where the build's steps run. Its precompiled
+/// header has to be there, as for a build (`docs/en/specs/build.md`,
+/// "Build settings").
 // The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn editor_graph(
@@ -177,7 +182,7 @@ fn editor_graph(
     sources: &Sources,
     rules: &DevRules<'_>,
     runs_in: &Path,
-) -> Graph {
+) -> Result<Graph, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
     let generated = crate::rules::generated_sources(&rules.steps);
     let mut with_generated = sources.clone();
@@ -209,9 +214,8 @@ fn editor_graph(
             mode: Mode::Compile,
         },
     );
-    let pch_header =
-        manifest.precompiled_header(cuno_manifest::Os::from(target.os()), Profile::DEV);
-    graph::plan(&Plan {
+    let pch_header = precompiled_header(manifest, target, Profile::DEV)?;
+    Ok(graph::plan(&Plan {
         package: &manifest.package.name,
         sources: &with_generated,
         products: Products::CompileCommands,
@@ -232,7 +236,7 @@ fn editor_graph(
         unity: None,
         // Its header force-included, which an editor reads too.
         pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
-    })
+    }))
 }
 
 /// The sources `editors` holds commands for, each path once, in order.
