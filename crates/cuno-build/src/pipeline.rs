@@ -664,8 +664,8 @@ struct Planned {
     /// Whether this is the test build.
     test: bool,
     /// The `[workspace.build] unity-exclude` patterns that matched no
-    /// source this package batches, when it batches any: `None` for a
-    /// build that does not, which cannot tell.
+    /// source this package batches, when it batches: `None` for a build
+    /// that does not, which has nothing for them to match.
     unmatched_workspace: Option<Vec<cuno_manifest::UnityExclude>>,
 }
 
@@ -910,13 +910,13 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             unity: unity.as_deref(),
             pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
         };
+        // A program build is the one batched plan of a package.
         if graph::batches(&plan) {
-            let none = graph::unmatched_unity_excludes(&plan);
-            unmatched = Some(match unmatched {
-                // Matched by any of the package's batched plans.
-                Some(before) => before.into_iter().filter(|e| none.contains(&e)).collect(),
-                None => none.into_iter().cloned().collect(),
-            });
+            unmatched = Some(
+                (graph::unmatched_unity_excludes(&plan).into_iter())
+                    .cloned()
+                    .collect(),
+            );
         }
         before.push(before_steps(&plan));
         let planned = graph::plan(&plan);
@@ -1496,11 +1496,12 @@ pub fn build_members(
     // sources, which only a build of every member can tell
     // (`build.md`, "Build settings").
     let every_member = !first.members.is_empty() && requests.len() == first.members.len();
-    if every_member
-        && let Some(unmatched) = (plans.iter())
-            .map(|p| p.unmatched_workspace.clone())
-            .collect::<Option<Vec<_>>>()
-    {
+    // A member that batches nothing has nothing for them to match; a
+    // build in which none batches has nothing to tell.
+    let unmatched: Vec<_> = (plans.iter())
+        .filter_map(|p| p.unmatched_workspace.clone())
+        .collect();
+    if every_member && !unmatched.is_empty() {
         let mut warned: Vec<&cuno_manifest::UnityExclude> = Vec::new();
         for exclude in unmatched.iter().flatten() {
             if unmatched.iter().all(|u| u.contains(exclude)) && !warned.contains(&exclude) {

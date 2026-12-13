@@ -1243,6 +1243,13 @@ pub(crate) fn read_inherited(
     let mut warnings = check.warnings;
     warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
+    // Its own `unity-exclude` is matched from its root, as every path in
+    // its tables is; a base's, which holds no paths, stays the package's
+    // (`docs/en/specs/build.md`, "Build settings").
+    let mut build = build;
+    for exclude in build.unity_exclude.iter_mut().flatten() {
+        exclude.workspace_root = Some(root.to_owned());
+    }
     let own = Inherited {
         root: root.to_owned(),
         package,
@@ -2117,14 +2124,7 @@ impl Check<'_> {
             target_dir,
             build,
             compiler_flags,
-            // Its `unity-exclude` matched from the workspace's root.
-            workspace_build: inherited.map(|i| {
-                let mut build = i.build.clone();
-                for exclude in build.unity_exclude.iter_mut().flatten() {
-                    exclude.workspace_root = Some(i.root.clone());
-                }
-                build
-            }),
+            workspace_build: inherited.map(|i| i.build.clone()),
             workspace_compiler_flags: (inherited.map(|i| i.compiler_flags.clone()))
                 .unwrap_or_default(),
             platform,
