@@ -602,3 +602,72 @@ fn ide_vscode_refuses_what_it_cannot_write() {
     );
     assert!(run.stderr.contains(".vscode: "), "{}", run.stderr);
 }
+
+/// IntelliSense is given the directory the package's rules write into, as
+/// compile_commands.json is, so a header a rule makes is found; the rules
+/// are planned, never run (`docs/en/specs/commands.md`, "`cuno ide vs`").
+///
+/// Mutation: leave the rules' directories out of the editor's compile
+/// input; this test fails.
+#[test]
+#[cfg(windows)]
+fn ide_vs_includes_what_rules_generate() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/gen\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.h\"]\n",
+        )
+        .file("app/tools/gen", "never run\n")
+        .file("app/data/value.txt", "#define VALUE 4\n")
+        .file(
+            "app/src/main.cpp",
+            "#include \"value.h\"\nint main() { return VALUE - 4; }\n",
+        );
+    let run = cuno_in(&p, "app", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let app = p.path().join("app");
+    let vcxproj = std::fs::read_to_string(app.join("target/ide/vs/app.vcxproj")).unwrap();
+    let includes = property(&vcxproj, "Debug", "NMakeIncludeSearchPath");
+    let gen_dir = windows(&app.join("target/debug/gen/app"));
+    assert!(
+        includes
+            .split(';')
+            .any(|dir| windows(Path::new(dir)) == gen_dir),
+        "{gen_dir} not in {includes}"
+    );
+    assert!(!app.join("target/debug/gen/app/value.h").exists());
+}
+
+/// The project lists the package's code as `cuno fmt` finds it: a
+/// `[[bin]] path` outside `src/` and a library's public headers included
+/// (`docs/en/specs/commands.md`, "`cuno ide vs`").
+///
+/// Mutation: list only `src/`, `include/` and `tests/` again; this test
+/// fails.
+#[test]
+#[cfg(windows)]
+fn ide_vs_lists_the_package_s_code_files() {
+    let p = Project::new()
+        .file(
+            "eng/Cuno.toml",
+            "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\n[lib]\npublic-headers = [\"Public\"]\n\n\
+             [[bin]]\nname = \"app\"\npath = \"app/main.cpp\"\n",
+        )
+        .file("eng/Public/engine.h", "int engine();\n")
+        .file("eng/src/lib.cpp", "#include \"engine.h\"\nint engine() { return 0; }\n")
+        .file("eng/app/main.cpp", "#include \"engine.h\"\nint main() { return engine(); }\n");
+    let run = cuno_in(&p, "eng", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let eng = p.path().join("eng");
+    let vcxproj = std::fs::read_to_string(eng.join("target/ide/vs/app.vcxproj")).unwrap();
+    for (item, file) in [
+        ("ClCompile", "app/main.cpp"),
+        ("ClCompile", "src/lib.cpp"),
+        ("ClInclude", "Public/engine.h"),
+    ] {
+        let listed = format!("<{item} Include=\"{}\" />", windows(&eng.join(file)));
+        assert!(vcxproj.contains(&listed), "{listed}: {vcxproj}");
+    }
+}

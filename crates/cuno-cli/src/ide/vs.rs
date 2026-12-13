@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use cuno_build::editor_settings;
+use cuno_build::pipeline::{EditorRules, editor_compile, editor_rules};
+use cuno_build::sources::Code;
 use cuno_core::{Env, Shell};
 use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
@@ -92,20 +93,26 @@ fn windows(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
 }
 
-/// What IntelliSense reads, from the flags cuno compiles `package` with
-/// on MSVC: include directories (`/I`, `/external:I`), definitions (`/D`)
-/// and the standard (`/std:`).
+/// What IntelliSense reads, from the flags an editor is told `package`
+/// compiles with on MSVC, as compile_commands.json is
+/// (`cuno_build::pipeline::editor_compile`): include directories (`/I`,
+/// `/external:I`), those its rules write into among them, definitions
+/// (`/D`) and the standard (`/std:`).
 fn intellisense(
     package: &ResolvedPackage,
     target: Target,
     bundled: &Path,
+    rules: &EditorRules<'_>,
+    env: &Env,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let settings = editor_settings(
-        Some(package),
+    let settings = editor_compile(
+        package,
         CompilerKind::Msvc,
         package.manifest.package.lang,
         target,
         bundled,
+        rules,
+        env,
     );
     let flags: Vec<String> = compile_flags(&settings.input())
         .iter()
@@ -144,13 +151,19 @@ fn read_flags(flags: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
 /// The projects of the solution for `metadata`'s members: one per
 /// program, those first in the members' order, then one with no program
 /// for each package that has none. A name two packages share takes its
-/// package's name first.
+/// package's name first. Each member's rules are planned, and its code
+/// found, as for compile_commands.json, whose errors are the command's
+/// (`docs/en/specs/commands.md`, "`cuno ide vs`").
 pub(crate) fn projects(
     metadata: &Metadata,
     members: &[&ResolvedPackage],
-    target: Target,
+    settings: &Settings,
+    (env, host, target): (&Env, HostOs, Target),
     bundled: &Path,
-) -> Vec<Project> {
+) -> Result<Vec<Project>, cuno_build::BuildError> {
+    let roots: Vec<PathBuf> = (settings.members.iter())
+        .map(|m| m.root().to_owned())
+        .collect();
     let mut projects: Vec<Project> = Vec::new();
     let described: Vec<&Package> = metadata
         .packages
@@ -162,8 +175,15 @@ pub(crate) fn projects(
             .iter()
             .find(|m| m.manifest.package.name == package.name)
             .expect("a member described is a member");
-        let (includes, defines, options) = intellisense(resolved, target, bundled);
-        let (sources, headers) = files(resolved.root());
+        let rules = editor_rules(resolved, &settings.target_dir, host, target, env, &roots)?;
+        let (includes, defines, options) = intellisense(resolved, target, bundled, &rules, env);
+        let code = cuno_build::sources::code_files(
+            resolved.root(),
+            &resolved.manifest,
+            &settings.target_dir,
+            host,
+        )?;
+        let (sources, headers) = files(&code);
         let programs: Vec<(String, Option<[String; 2]>)> = (package.targets.iter())
             .filter(|t| t.kind == "bin")
             .map(|t| {
@@ -196,7 +216,7 @@ pub(crate) fn projects(
     // VS starts the first project on F5: one with a program, never a
     // library's, whose build-only project has nothing to start.
     projects.sort_by_key(|p| p.outputs.is_none());
-    projects
+    Ok(projects)
 }
 
 /// A project name for the program `name` of `package` no other project
@@ -221,40 +241,12 @@ fn unique(name: &str, package: &str, projects: &[Project]) -> String {
     candidate
 }
 
-/// The sources and headers under `root`'s `src/`, `include/` and
-/// `tests/`, in path order.
-fn files(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<PathBuf> = entries.filter_map(|e| Some(e.ok()?.path())).collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                walk(&path, out);
-            } else {
-                out.push(path);
-            }
-        }
-    }
-    let mut all = Vec::new();
-    for dir in ["src", "include", "tests"] {
-        walk(&root.join(dir), &mut all);
-    }
-    let extension = |p: &PathBuf| {
-        (p.extension().and_then(|e| e.to_str()))
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default()
-    };
-    let sources = (all.iter())
-        .filter(|p| matches!(extension(p).as_str(), "c" | "cpp" | "cc" | "cxx"))
-        .cloned()
-        .collect();
-    let headers = (all.iter())
-        .filter(|p| matches!(extension(p).as_str(), "h" | "hpp" | "hh" | "hxx" | "inl"))
-        .cloned()
-        .collect();
+/// The sources and headers of the package's code, as `cuno fmt` finds
+/// them (`cuno_build::sources::code_files`), in path order.
+fn files(code: &Code) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (sources, headers): (Vec<_>, Vec<_>) = (code.files.iter())
+        .map(|f| f.path.clone())
+        .partition(|p| cuno_build::sources::language(p).is_some());
     (sources, headers)
 }
 
@@ -450,7 +442,14 @@ pub(crate) fn vs(
         &mut warnings,
     )?;
     let bundled = cuno_build::bundled::expand(&settings.home).map_err(boxed)?;
-    let projects = projects(&described, &members, target, &bundled);
+    let projects = projects(
+        &described,
+        &members,
+        &settings,
+        (env, host, target),
+        &bundled,
+    )
+    .map_err(boxed)?;
     let cuno = exe.as_ref().map_err(|reason| {
         Box::new(IdeError::Unwritable {
             path: PathBuf::from("the solution"),
@@ -737,42 +736,31 @@ mod tests {
         assert_eq!(options, ["/std:c17"]);
     }
 
-    /// The Solution Explorer lists the sources and headers of `src/`,
-    /// `include/` and `tests/`, by extension in any case.
+    /// The Solution Explorer lists the package's code split by extension,
+    /// in any case: a source is what cuno compiles, the rest headers.
     ///
-    /// Mutation: leave out `tests/`, an extension, or upper case; this
-    /// test fails.
+    /// Mutation: split by the file's language rather than its extension,
+    /// or by a case-sensitive extension; this test fails.
     #[test]
     fn a_project_lists_its_sources_and_headers() {
-        let dir = std::env::temp_dir().join(format!("cuno-vs-files-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for file in [
-            "src/a.c",
-            "src/b.cc",
-            "src/C.CPP",
-            "src/d.cxx",
-            "include/e.hh",
-            "include/f.hxx",
-            "include/g.inl",
-            "include/h.h",
-            "tests/t.cpp",
-            "tests/u.hpp",
-            "src/notes.txt",
-        ] {
-            let path = dir.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, "").unwrap();
-        }
-        let (sources, headers) = files(&dir);
-        let names = |paths: &[PathBuf]| -> Vec<String> {
-            paths
-                .iter()
-                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-                .collect()
+        let code = Code {
+            files: [
+                "a.c", "b.cc", "C.CPP", "d.cxx", "e.hh", "f.hxx", "g.inl", "h.h", "u.hpp",
+            ]
+            .iter()
+            .map(|n| cuno_build::sources::CodeFile {
+                path: PathBuf::from(n),
+                lang: cuno_toolchain::flags::Lang::Cxx,
+            })
+            .collect(),
+            warnings: Vec::new(),
         };
-        assert_eq!(names(&sources), ["C.CPP", "a.c", "b.cc", "d.cxx", "t.cpp"]);
+        let (sources, headers) = files(&code);
+        let names = |paths: &[PathBuf]| -> Vec<String> {
+            paths.iter().map(|p| p.display().to_string()).collect()
+        };
+        assert_eq!(names(&sources), ["a.c", "b.cc", "C.CPP", "d.cxx"]);
         assert_eq!(names(&headers), ["e.hh", "f.hxx", "g.inl", "h.h", "u.hpp"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A file that cannot be written is a setup error naming it and why.
