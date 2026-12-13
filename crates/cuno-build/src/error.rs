@@ -486,7 +486,7 @@ impl CunoError for BuildError {
             ),
             BuildError::HomeUnwritable(e) => Some(e.help().to_owned()),
             BuildError::PercentInPath { .. } => Some(
-                "build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), rename the file, or build with msvc"
+                "build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), or build with msvc"
                     .to_owned(),
             ),
             BuildError::NotAscii { what, .. } => Some(

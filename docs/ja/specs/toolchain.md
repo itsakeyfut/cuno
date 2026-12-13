@@ -402,14 +402,14 @@ MinGW 系の Clang は対象外。
 | `msvc` | `link.exe` | MSVC 標準 |
 | `clang` / `clang-cl` | `lld-link`（LLVM 同梱） | `link.exe` より高速 |
 
-**`%` を含むパス。** Windows の `lld-link` と、clang・clang-cl のライブラリを作る `llvm-lib` は、書き出すファイルのパスに `%` があると、そのファイルを作れずに失敗する（LLVM が一時ファイルの名前のひな形で `%` を使い、パスの中の `%` もそのひな形の一部と読むため）。cuno は、次のように扱う。
+**`%` を含むディレクトリ。** Windows の `lld-link` と、clang・clang-cl のライブラリを作る `llvm-lib` は、書き出すファイルのディレクトリに `%` があると、そのファイルを作れずに失敗する（LLVM は、出力のパスの `%` をすべて乱数の文字に置き換えた一時ファイルに書いてから名前を変えるため、ディレクトリの `%` が置き換わると、ないディレクトリに書こうとする）。ファイル名だけの `%` は、置き換わっても同じディレクトリなので書ける。cuno は、次のように扱う。
 
 - clang・clang-cl に渡す出力のパスは、プロジェクトの中にあれば、プロジェクトのルートからの相対パスで書く（コンパイルとリンクはルートで実行する）。`%` がプロジェクトより上のディレクトリにあるだけなら、ビルドできる。
-- それでも、リンクかライブラリの作成で書くパスに `%` が残る場合は、コンパイルの前にエラー（終了コード 3）にし、そのパスを示す。出力先が `%` を含むディレクトリの中にある場合と、`src/bin/` のファイル名から付く実行ファイルの名前に `%` がある場合。
+- それでも、リンクかライブラリの作成で書くファイルのディレクトリに `%` が残る場合（出力先が `%` を含むディレクトリの中にある場合）は、コンパイルの前にエラー（終了コード 3）にし、そのファイルのパスを示す。リンクもライブラリの作成もしないビルド（`cuno check`、ヘッダだけのライブラリ）は断らない。
 
   ```text
   error: the build would write <パス>, which holds `%`, which LLVM's linker and archiver cannot write
-  help: build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), rename the file, or build with msvc
+  help: build into a directory whose path has no `%` (--target-dir, CUNO_TARGET_DIR or [build] target-dir), or build with msvc
   ```
 
 ## 検出

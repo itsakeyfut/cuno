@@ -188,14 +188,15 @@ impl CompilerKind {
     /// root, where the steps run, when inside it: for GCC on Windows, whose
     /// assembler and linker need ASCII ([`Self::needs_ascii_paths`]), and
     /// for clang and clang-cl on Windows, whose lld-link and llvm-lib cannot
-    /// write a path holding `%`, so one in a directory above the project
-    /// drops out (`docs/en/specs/toolchain.md`, "Linker").
+    /// write into a directory holding `%`, so one above the project drops
+    /// out (`docs/en/specs/toolchain.md`, "Linker").
     pub fn names_outputs_from_root(self, target: Target) -> bool {
         self.needs_ascii_paths(target) || self.writes_with_llvm(target)
     }
 
     /// Whether its links and libraries on `target` are written by LLVM's
-    /// lld-link and llvm-lib, which cannot write a path holding `%`.
+    /// lld-link and llvm-lib, which cannot write into a directory holding
+    /// `%`.
     pub fn writes_with_llvm(self, target: Target) -> bool {
         match target.os() {
             TargetOs::Windows => match self {
@@ -633,10 +634,9 @@ mod tests {
         assert_eq!(ascii, [false, false, false, true, false]);
     }
 
-    /// On Linux no compiler needs ASCII paths, GCC included.
-    ///
     /// On Windows the Clangs' links and libraries are LLVM's, which cannot
-    /// write a path holding `%`, and so are named from the root with GCC's;
+    /// write into a directory holding `%`, and so are named from the root
+    /// with GCC's;
     /// MSVC's are not, and nothing is off Windows.
     ///
     /// Mutation: make another compiler LLVM's writer, leave a Clang out, or
@@ -666,6 +666,8 @@ mod tests {
         }
     }
 
+    /// On Linux no compiler needs ASCII paths, GCC included.
+    ///
     /// Mutation: make `needs_ascii_paths` true for Linux GCC (or any Linux
     /// compiler); this test fails.
     #[test]
