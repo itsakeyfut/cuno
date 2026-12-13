@@ -37,18 +37,6 @@ fn msvc_errors(kind: Option<CompilerKind>) -> bool {
     matches!(kind, Some(CompilerKind::Msvc | CompilerKind::ClangCl))
 }
 
-/// Whether `kind` on `host` writes its debug information to a PDB, which
-/// `cppvsdbg` reads and gdb does not: MSVC, clang-cl, and Clang on
-/// Windows, which builds for the MSVC target (`commands.md`, "`cuno ide
-/// vscode`").
-fn writes_pdb(kind: Option<CompilerKind>, host: HostOs) -> bool {
-    match kind {
-        Some(CompilerKind::Msvc | CompilerKind::ClangCl) => true,
-        Some(CompilerKind::Clang) => host == HostOs::Windows,
-        _ => false,
-    }
-}
-
 /// A program a run task and a launch setting are for: its package, when
 /// the folder is a workspace's, and its name.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,12 +112,13 @@ pub(crate) fn programs<'m>(
 
 /// `launch.json`: one configuration per program, built first, its `dev`
 /// executable (`output`) started from its package's root, under the
-/// debugger the compiler's debug information needs.
+/// debugger the compiler's debug information for `target` needs:
+/// `cppvsdbg` for a PDB, else gdb, or lldb on a macOS `host`.
 pub(crate) fn launch(
     kind: Option<CompilerKind>,
     programs: &[(Program, &Path, &str)],
     root: &Path,
-    host: HostOs,
+    (host, target): (HostOs, Target),
 ) -> Value {
     let mut configurations = Vec::new();
     for (program, package_root, output) in programs {
@@ -141,7 +130,7 @@ pub(crate) fn launch(
             "cwd": from_folder(package_root, root),
             "preLaunchTask": "cuno: build",
         });
-        if writes_pdb(kind, host) {
+        if kind.is_some_and(|k| k.writes_pdb(target)) {
             configuration["type"] = json!("cppvsdbg");
             configuration["console"] = json!("integratedTerminal");
         } else {
@@ -244,7 +233,10 @@ pub(crate) fn vscode(
     let names: Vec<Program> = programs.iter().map(|(p, _, _)| p.clone()).collect();
     for (file, value) in [
         ("tasks.json", tasks(kind, &names)),
-        ("launch.json", launch(kind, &programs, &root, host)),
+        (
+            "launch.json",
+            launch(kind, &programs, &root, (host, target)),
+        ),
     ] {
         let path = dir.join(file);
         let shown = format!(".vscode/{file}");
@@ -410,7 +402,8 @@ mod tests {
             (Some(CompilerKind::AppleClang), HostOs::Macos, gdb("lldb")),
             (None, HostOs::Linux, gdb("gdb")),
         ] {
-            let made = launch(kind, &programs, root, host);
+            let target = Target::native(host).unwrap();
+            let made = launch(kind, &programs, root, (host, target));
             assert_eq!(made["version"], "0.2.0");
             assert_eq!(
                 made["configurations"],

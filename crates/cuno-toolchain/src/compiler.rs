@@ -194,6 +194,20 @@ impl CompilerKind {
         self.needs_ascii_paths(target) || self.writes_with_llvm(target)
     }
 
+    /// Whether its debug information on `target` is written to a PDB, which
+    /// Visual Studio's debugger and VS Code's `cppvsdbg` read: MSVC's and
+    /// both Clangs', which build for the MSVC target on Windows
+    /// (`docs/en/specs/commands.md`, "`cuno ide vs`", "`cuno ide vscode`").
+    pub fn writes_pdb(self, target: Target) -> bool {
+        match target.os() {
+            TargetOs::Windows => match self {
+                CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang => true,
+                CompilerKind::Gcc | CompilerKind::AppleClang => false,
+            },
+            TargetOs::Linux | TargetOs::Macos => false,
+        }
+    }
+
     /// Whether its links and libraries on `target` are written by LLVM's
     /// lld-link and llvm-lib, which cannot write into a directory holding
     /// `%`.
@@ -619,6 +633,24 @@ mod tests {
 
     fn linux() -> Target {
         Target::native(HostOs::Linux).unwrap()
+    }
+
+    /// MSVC and both Clangs write a PDB on Windows, GCC does not, and
+    /// nothing does off Windows. Every kind and target is asked.
+    ///
+    /// Mutation: make Clang on Windows false, or any kind on Linux or macOS
+    /// true; this test fails.
+    #[test]
+    fn writes_pdb_on_windows_for_msvc_and_the_clangs() {
+        let macos = Target::native(HostOs::Macos).unwrap();
+        for kind in CompilerKind::ALL {
+            let answers = [windows(), linux(), macos].map(|target| kind.writes_pdb(target));
+            let windows_pdb = matches!(
+                kind,
+                CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Clang
+            );
+            assert_eq!(answers, [windows_pdb, false, false], "{}", kind.name());
+        }
     }
 
     /// Only MinGW's GCC opens paths in the ANSI code page.

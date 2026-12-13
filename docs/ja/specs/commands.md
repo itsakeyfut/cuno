@@ -1171,11 +1171,11 @@ Visual Studio のソリューション `<名前>.sln` をプロジェクト（�
 
 - 出力先がまだなければ作り、ビルドと同じく cuno の印を置く（`cuno clean` が消せるように。[build.md](build.md#出力先ディレクトリ)）。
 - ビルドのコマンドの `%` は、cmd.exe が環境変数として読まないように `%%` にして書く（パスに `%` を含むプロジェクトのため）。
-- 選ぶコンパイラが MSVC か clang-cl でなければ、書いたうえで警告する。Visual Studio のデバッガは、clang（GNU 形式）と GCC のデバッグ情報を読めないため。
+- 選ぶコンパイラがデバッグ情報を PDB に書かなければ（GCC）、書いたうえで警告する。Visual Studio のデバッガは PDB しか読めないため。MSVC と clang-cl のほか、clang も Windows では MSVC のターゲットでビルドして PDB を書くので、警告しない（`cuno ide vscode` が `cppvsdbg` を選ぶのと同じ判定）。
 
   ```text
   warning: Visual Studio's debugger cannot read the debug information <コンパイラ> writes
-  help: select msvc or clang-cl in [toolchain] compiler
+  help: select msvc, clang-cl or clang in [toolchain] compiler
   ```
 
 - Windows 以外ではエラー（終了コード 2）。

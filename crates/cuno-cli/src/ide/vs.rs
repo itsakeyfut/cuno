@@ -435,7 +435,7 @@ pub(crate) fn vs(
     let mut warnings = Vec::new();
     let selected = metadata::selected(&settings, env, host, &mut warnings);
     if let Some(selected) = &selected
-        && !matches!(selected.kind, CompilerKind::Msvc | CompilerKind::ClangCl)
+        && !selected.kind.writes_pdb(target)
     {
         warnings.push(format!(
             "Visual Studio's debugger cannot read the debug information {} writes",
@@ -534,8 +534,8 @@ pub(crate) fn vs(
     for warning in warnings {
         shell.warning(warning);
     }
-    if selected_is_not_debuggable(&described) {
-        shell.help("select msvc or clang-cl in [toolchain] compiler");
+    if selected_is_not_debuggable(&described, target) {
+        shell.help("select msvc, clang-cl or clang in [toolchain] compiler");
     }
     if let Some(warning) = unignored {
         shell.warning(warning);
@@ -565,11 +565,10 @@ fn unignored(root: &Path, name: &str) -> Option<String> {
 
 /// Whether the compiler `metadata` reports is one VS's debugger cannot
 /// read, for the help that follows its warning.
-fn selected_is_not_debuggable(metadata: &Metadata) -> bool {
-    metadata
-        .compiler
-        .as_ref()
-        .is_some_and(|c| !matches!(c.name.as_str(), "msvc" | "clang-cl"))
+fn selected_is_not_debuggable(metadata: &Metadata, target: Target) -> bool {
+    (metadata.compiler.as_ref())
+        .and_then(|c| CompilerKind::ALL.into_iter().find(|k| k.name() == c.name))
+        .is_some_and(|kind| !kind.writes_pdb(target))
 }
 
 #[cfg(test)]

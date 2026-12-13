@@ -1171,11 +1171,11 @@ The solution is named after the package for a package, and after the root direct
 
 - When the output directory does not exist yet, cuno creates it and, as a build does, places cuno's mark in it (so that `cuno clean` can delete it; see [build.md](build.md#output-directory)).
 - A `%` in the build command is written as `%%`, so that cmd.exe does not read it as an environment variable (for projects whose paths contain `%`).
-- When the selected compiler is neither MSVC nor clang-cl, cuno writes the solution and warns, because the Visual Studio debugger cannot read the debug information of clang (GNU style) or GCC.
+- When the selected compiler does not write debug information to PDB (GCC), cuno writes the solution and warns, because the Visual Studio debugger can read only PDB. Besides MSVC and clang-cl, Clang on Windows also builds for the MSVC target and writes PDB, so it gets no warning (the same test that makes `cuno ide vscode` choose `cppvsdbg`).
 
   ```text
   warning: Visual Studio's debugger cannot read the debug information <compiler> writes
-  help: select msvc or clang-cl in [toolchain] compiler
+  help: select msvc, clang-cl or clang in [toolchain] compiler
   ```
 
 - On anything other than Windows, it is an error (exit code 2).
