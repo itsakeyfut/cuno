@@ -1102,3 +1102,36 @@ fn a_member_without_the_profile_is_named() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(p.path().join("target/profiling").is_dir());
 }
+
+/// A member whose dev `precompiled-header` is not a file leaves the
+/// workspace's compile_commands.json unwritable: building another member
+/// warns, naming the member, writes no file, and succeeds
+/// (`docs/en/specs/build.md`, "Build settings", "Output").
+///
+/// Mutation: leave the member's name off the error from
+/// compile_commands.json, or stop checking the header there; this test
+/// fails.
+#[test]
+fn a_member_s_missing_precompiled_header_is_named_when_compile_commands_is_written() {
+    let Some(name) = compiler() else { return };
+    let p = workspace()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"engine\", \"game\", \"editor\"]\n",
+        )
+        .file(
+            "editor/Cuno.toml",
+            "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[profile.dev.build]\nprecompiled-header = \"src/pch.h\"\n",
+        )
+        .file("editor/src/main.cpp", "int main() { return 0; }\n");
+    let run = p.cuno(&["build", "-p", "engine", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.lines().any(|l| l.starts_with(
+            "warning: could not write compile_commands.json: `editor`: the precompiled header "
+        )),
+        "{}",
+        run.stderr
+    );
+    assert!(!p.path().join("compile_commands.json").exists());
+}
