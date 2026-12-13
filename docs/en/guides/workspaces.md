@@ -76,6 +76,8 @@ When two members built together use the same dependency, that dependency is buil
 
 ## Inheriting settings
 
+Settings common to several repositories can be inherited from a shared file through `[base]` ([manifest.md](../specs/manifest.md#shared-base-base)).
+
 The following tables written in the root `Cuno.toml` are inherited by every member. The member's table of the same name is layered on top: lists are appended, single values are overridden ([manifest.md](../specs/manifest.md#inherited-settings)).
 
 | Workspace table | Member table |
@@ -145,8 +147,3 @@ sdl3 = { workspace = true }
 
 - A member can add only `features` (appended after the workspace's; none of the recipes bundled now has features) and `allow-build`. When a member writes `allow-build`, its value is used. Adding any other key, or using a name not in the workspace, is an error.
 - Two members that use the same dependency share one entry in the root's `Cuno.lock`.
-
-## Planned
-
-- A way to inherit common settings as a base across several repositories: Planned (M9, #497).
-- How the `Finished` line is shown when several members are built together, and fetching the tools of members that are not built: Planned (M9, #788).

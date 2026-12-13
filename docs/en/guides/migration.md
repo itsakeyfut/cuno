@@ -62,7 +62,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [manifest.md](../specs/
 | "Additional Options" (compiler) | `flags` in `[build.msvc]` |
 | "SubSystem" (Console / Windows) | `subsystem` in `[[bin]]` (`console` / `windows`) |
 | Share settings through property sheets (`.props`) | No equivalent. Write settings in `Cuno.toml`, and per-machine settings in `.cuno/config.toml` |
-| Debug with F5 | Not yet supported (M9, `cuno ide vs`). In the meantime, you can open the executable from `cuno build` in Visual Studio and debug it |
+| Debug with F5 | Create a Visual Studio solution with `cuno ide vs` and debug with F5 (cuno does the build; [commands.md](../specs/commands.md#cuno-ide-vs)). For VS Code, `cuno ide vscode` |
 | Run (Ctrl+F5) | `cuno run`. The working directory is the project root |
 | "Command Arguments" | `cuno run -- <args>` |
 | Choose the Startup Project | `cuno run --bin <name>` |
@@ -169,7 +169,7 @@ cuno takes Cargo as its model, so many things work the same way.
 | In Premake | In cuno |
 |---|---|
 | Write `premake5.lua` | Write `Cuno.toml`. No Lua script is needed |
-| Generate projects with `premake5 vs2022` and build them | `cuno build`. There is no generate step. Generating Visual Studio projects is not yet supported (M9, `cuno ide vs`) |
+| Generate projects with `premake5 vs2022` and build them | `cuno build`. There is no generate step. Create a solution to open in Visual Studio with `cuno ide vs` ([commands.md](../specs/commands.md#cuno-ide-vs)) |
 | `kind "ConsoleApp"` / `"WindowedApp"` | `subsystem` in `[[bin]]` (`console` / `windows`) |
 | `kind "StaticLib"` / `"SharedLib"` | `[lib]`'s `kind` (`static` / `shared`) ([manifest](../specs/manifest.md)) |
 | `files { "src/**.cpp" }` | Write nothing. Every source under `src/` is compiled (`src/main.*` and `src/bin/` become the executables' entry files; the rest is the package body, linked into each executable) |
@@ -212,4 +212,4 @@ cuno takes Cargo as its model, so many things work the same way.
 | `-c opt` | `cuno build --release` |
 | `genrule` | `[[build.rule]]` ([build](../specs/build.md)) |
 | Remote caching / remote execution | No equivalent. No build cache either (no date set) |
-| `bazel query`, tools that extract `compile_commands.json` | `compile_commands.json` is written to the project root on every build. JSON output of package information is not yet supported (M9, `cuno metadata`) |
+| `bazel query`, tools that extract `compile_commands.json` | `compile_commands.json` is written to the project root on every build. `cuno metadata` prints package information as JSON ([commands.md](../specs/commands.md#cuno-metadata)) |

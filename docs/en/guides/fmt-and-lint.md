@@ -39,6 +39,8 @@ help: run cuno fmt to format them
 
 ## Formatting style
 
+Running `cuno init` in a directory that has a hand-written `.clang-format` / `.clang-tidy` imports those settings into `[fmt]` / `[lint]` in `Cuno.toml` ([commands.md](../specs/commands.md#cuno-init-path)).
+
 If you write nothing, code is formatted in the cuno default style: indent of 4 (spaces), lines up to 100 characters, braces on the same line, pointers as `int* p` in C++ and `int *p` in C, and `#include` lines sorted ([dev-tools.md](../specs/dev-tools.md#cuno-default-style-style--cuno)).
 
 ```toml
@@ -125,4 +127,3 @@ Put in `deny` the checks for which `cuno lint` should stop CI. Preset checks lef
 ## Planned
 
 - Lint rules a team decides on (style-guide presets, recommendations per C/C++ standard version, banning functions or constructs): Planned (M10, #496).
-- Importing an existing `.clang-format` and `.clang-tidy` into `Cuno.toml`: Planned (M9, #559).

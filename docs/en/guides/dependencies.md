@@ -113,5 +113,5 @@ During a build, cuno warns when an LGPL library is linked statically, and when a
 
 - Features that choose what a recipe builds (written as `sdl3 = { version = "3.4", features = ["vulkan"] }`): the mechanism exists, but none of the recipes shipped today has features. Planned (no date set, [dependencies.md](../specs/dependencies.md#features-conditional-features)).
 - Per-dependency linking (`link = "dynamic"`), and `default-features`, `optional` and `package`: Planned (no date set, [dependencies.md](../specs/dependencies.md#linking), [manifest.md](../specs/manifest.md#implemented-in-mvp)). For now, writing them is an error.
-- More recipes (Dear ImGui, SDL extensions such as SDL_image, fmt, zlib and others): Planned (from M9 on, about five per milestone; [roadmap.md](../roadmap.md#recipe-candidates)).
+- More recipes (SDL extensions such as SDL_image, fmt, zlib and others): Planned (about five per milestone; [roadmap.md](../roadmap.md#recipe-candidates)).
 - A binary cache that reuses built libraries across machines, and a public package service: Planned (no date set, [dependencies.md](../specs/dependencies.md#binary-cache)).

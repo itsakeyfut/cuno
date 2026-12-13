@@ -113,5 +113,5 @@ cuno build --offline  # ネットワークを使わない。キャッシュに�
 
 - レシピの機能を選ぶ features（`sdl3 = { version = "3.4", features = ["vulkan"] }` のような書き方）: 仕組みはありますが、いま同梱しているレシピに feature を持つものがありません。予定（時期未定、[dependencies.md](../specs/dependencies.md#features条件付き機能)）。
 - 依存ごとのリンク方式（`link = "dynamic"`）と、`default-features`・`optional`・`package`: 予定（時期未定、[dependencies.md](../specs/dependencies.md#リンク方式)、[manifest.md](../specs/manifest.md#mvp-で実装する範囲)）。いまは書くとエラーになります。
-- レシピの追加（Dear ImGui、SDL_image などの SDL の拡張、fmt、zlib など）: 予定（M9 以降、マイルストーンごとに 5 つほど。[roadmap.md](../roadmap.md#レシピの候補)）。
+- レシピの追加（SDL_image などの SDL の拡張、fmt、zlib など）: 予定（マイルストーンごとに 5 つほど。[roadmap.md](../roadmap.md#レシピの候補)）。
 - ビルドしたライブラリを複数のマシンで使い回すバイナリキャッシュと、公開のパッケージサービス: 予定（時期未定、[dependencies.md](../specs/dependencies.md#バイナリキャッシュ)）。

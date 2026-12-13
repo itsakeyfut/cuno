@@ -62,7 +62,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | 「追加のオプション」（コンパイラ） | `[build.msvc]` の `flags` |
 | 「サブシステム」（コンソール / Windows） | `[[bin]]` の `subsystem`（`console` / `windows`） |
 | プロパティシート（`.props`）で設定を共有する | 対応なし。設定は `Cuno.toml` に書き、マシンごとの設定は `.cuno/config.toml` |
-| F5 でデバッグ実行する | 未対応（M9、`cuno ide vs`）。その間は `cuno build` の実行ファイルを Visual Studio で開いてデバッグできる |
+| F5 でデバッグ実行する | `cuno ide vs` で Visual Studio のソリューションを作り、F5 でデバッグする（ビルドは cuno が行う。[commands.md](../specs/commands.md#cuno-ide-vs)）。VS Code なら `cuno ide vscode` |
 | 実行する（Ctrl+F5） | `cuno run`。作業ディレクトリはプロジェクトのルート |
 | 「コマンド引数」 | `cuno run -- <引数>` |
 | スタートアップ プロジェクトを選ぶ | `cuno run --bin <名前>` |
@@ -169,7 +169,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | Premake で | cuno で |
 |---|---|
 | `premake5.lua` を書く | `Cuno.toml` を書く。Lua のスクリプトは要らない |
-| `premake5 vs2022` でプロジェクトを生成してビルドする | `cuno build`。生成の段階はない。Visual Studio のプロジェクトの生成は未対応（M9、`cuno ide vs`） |
+| `premake5 vs2022` でプロジェクトを生成してビルドする | `cuno build`。生成の段階はない。Visual Studio で開くソリューションは `cuno ide vs` で作る（[commands.md](../specs/commands.md#cuno-ide-vs)） |
 | `kind "ConsoleApp"` / `"WindowedApp"` | `[[bin]]` の `subsystem`（`console` / `windows`） |
 | `kind "StaticLib"` / `"SharedLib"` | `[lib]` の `kind`（`static` / `shared`）（[manifest.md](../specs/manifest.md)） |
 | `files { "src/**.cpp" }` | 何も書かない。`src/` 以下のソースはすべてコンパイルされる（`src/main.*` と `src/bin/` は実行ファイルの入口になり、それ以外がパッケージ本体として各実行ファイルにリンクされる） |
@@ -212,4 +212,4 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `-c opt` | `cuno build --release` |
 | `genrule` | `[[build.rule]]`（[build.md](../specs/build.md)） |
 | リモートキャッシュ / リモート実行 | 対応なし。ビルドキャッシュも使わない（時期は未定） |
-| `bazel query`、`compile_commands.json` の抽出ツール | `compile_commands.json` はビルドのたびにプロジェクト直下に書かれる。パッケージの情報の JSON 出力は未対応（M9、`cuno metadata`） |
+| `bazel query`、`compile_commands.json` の抽出ツール | `compile_commands.json` はビルドのたびにプロジェクト直下に書かれる。パッケージの情報は `cuno metadata` が JSON で出す（[commands.md](../specs/commands.md#cuno-metadata)） |
