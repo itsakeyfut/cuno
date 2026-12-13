@@ -59,6 +59,8 @@ cuno run -p editor     # with two or more members that have executables, choose 
 cd game && cuno run    # inside a member: that member
 ```
 
+- When the members built together differ in their optimization or debug-info settings, the `Finished` line shows no brackets (such as `[optimized]`) ([commands.md](../specs/commands.md#cuno-build--cuno-check)).
+- Fetching the tools used to build recipes (CMake, Ninja) and the license warnings cover only the members the command acts on and their dependencies. cuno does not go to the network for members it does not build ([manifest.md](../specs/manifest.md#what-is-shared)).
 - `-p <name>` (`--package`) can be repeated. It works with the build commands, `cuno lint` and `cuno fmt`. A name that is not a member is an error.
 - `cuno lint` and `cuno fmt` analyse or format each chosen member with its own `[lint]` or `[fmt]`, and report the whole run in one line.
 
@@ -145,5 +147,5 @@ engine = { workspace = true }
 sdl3 = { workspace = true }
 ```
 
-- A member can add only `features` (appended after the workspace's; none of the recipes bundled now has features) and `allow-build`. When a member writes `allow-build`, its value is used. Adding any other key, or using a name not in the workspace, is an error.
+- A member can add only `features` (appended after the workspace's) and `allow-build`. When a member writes `allow-build`, its value is used. Adding any other key, or using a name not in the workspace, is an error.
 - Two members that use the same dependency share one entry in the root's `Cuno.lock`.

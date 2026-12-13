@@ -62,7 +62,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [manifes
 | 「追加のオプション」（コンパイラ） | `[build.msvc]` の `flags` |
 | 「サブシステム」（コンソール / Windows） | `[[bin]]` の `subsystem`（`console` / `windows`） |
 | プロパティシート（`.props`）で設定を共有する | 対応なし。設定は `Cuno.toml` に書き、マシンごとの設定は `.cuno/config.toml` |
-| F5 でデバッグ実行する | `cuno ide vs` で Visual Studio のソリューションを作り、F5 でデバッグする（ビルドは cuno が行う。[commands.md](../specs/commands.md#cuno-ide-vs)）。VS Code なら `cuno ide vscode` |
+| F5 でデバッグ実行する | `cuno ide vs` で Visual Studio のソリューションを作り、F5 でデバッグする（ビルドは cuno が行う。[commands.md](../specs/commands.md#cuno-ide-vs)）。VS Code なら `cuno ide vscode`（[commands.md](../specs/commands.md#cuno-ide-vscode)） |
 | 実行する（Ctrl+F5） | `cuno run`。作業ディレクトリはプロジェクトのルート |
 | 「コマンド引数」 | `cuno run -- <引数>` |
 | スタートアップ プロジェクトを選ぶ | `cuno run --bin <名前>` |

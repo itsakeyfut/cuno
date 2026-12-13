@@ -62,7 +62,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [manifest.md](../specs/
 | "Additional Options" (compiler) | `flags` in `[build.msvc]` |
 | "SubSystem" (Console / Windows) | `subsystem` in `[[bin]]` (`console` / `windows`) |
 | Share settings through property sheets (`.props`) | No equivalent. Write settings in `Cuno.toml`, and per-machine settings in `.cuno/config.toml` |
-| Debug with F5 | Create a Visual Studio solution with `cuno ide vs` and debug with F5 (cuno does the build; [commands.md](../specs/commands.md#cuno-ide-vs)). For VS Code, `cuno ide vscode` |
+| Debug with F5 | Create a Visual Studio solution with `cuno ide vs` and debug with F5 (cuno does the build; [commands.md](../specs/commands.md#cuno-ide-vs)). For VS Code, `cuno ide vscode` ([commands.md](../specs/commands.md#cuno-ide-vscode)) |
 | Run (Ctrl+F5) | `cuno run`. The working directory is the project root |
 | "Command Arguments" | `cuno run -- <args>` |
 | Choose the Startup Project | `cuno run --bin <name>` |

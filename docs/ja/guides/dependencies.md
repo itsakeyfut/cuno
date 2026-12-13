@@ -35,8 +35,14 @@ cuno add glm
 glm = "1.0.3"
 ```
 
-- いまレシピがあるのは、box2d、EnTT、GLFW、GLM、SDL3、stb、Vulkan です。レシピは cuno に同梱されていて、取得しません。新しいライブラリは cuno の更新で届きます（[dependencies.md](../specs/dependencies.md#インデックスとレシピ)）。
+- いまレシピがあるのは、box2d、Dear ImGui、EnTT、GLFW、GLM、nlohmann/json、SDL3、spdlog、stb、tinygltf、Vulkan です。レシピは cuno に同梱されていて、取得しません。新しいライブラリは cuno の更新で届きます（[dependencies.md](../specs/dependencies.md#インデックスとレシピ)）。
 - 版を決めて足すなら `cuno add sdl3@3.4` です。
+- 機能を選べるレシピもあります。Dear ImGui は、使うバックエンドを features で選びます（`glfw`・`sdl3`・`vulkan`）。選んだバックエンドが使うライブラリも、依存に加わります。`vulkan` は、インストール済みの Vulkan SDK を使います（[dependencies.md](../specs/dependencies.md#features条件付き機能)）。
+
+  ```toml
+  [dependencies]
+  imgui = { version = "1", features = ["glfw", "vulkan"] }
+  ```
 - レシピのビルドに使う CMake と Ninja は、cuno が版を固定して、初めて要るときに取得します。手元に入っている CMake は使いません。ライブラリは、パッケージと同じコンパイラと同じ C ランタイムでビルドされます（[dependencies.md](../specs/dependencies.md#ビルド)）。
 
 ### インストール済みのものを使う（Vulkan SDK など）
@@ -111,7 +117,6 @@ cuno build --offline  # ネットワークを使わない。キャッシュに�
 
 ## 予定
 
-- レシピの機能を選ぶ features（`sdl3 = { version = "3.4", features = ["vulkan"] }` のような書き方）: 仕組みはありますが、いま同梱しているレシピに feature を持つものがありません。予定（時期未定、[dependencies.md](../specs/dependencies.md#features条件付き機能)）。
 - 依存ごとのリンク方式（`link = "dynamic"`）と、`default-features`・`optional`・`package`: 予定（時期未定、[dependencies.md](../specs/dependencies.md#リンク方式)、[manifest.md](../specs/manifest.md#mvp-で実装する範囲)）。いまは書くとエラーになります。
 - レシピの追加（SDL_image などの SDL の拡張、fmt、zlib など）: 予定（マイルストーンごとに 5 つほど。[roadmap.md](../roadmap.md#レシピの候補)）。
 - ビルドしたライブラリを複数のマシンで使い回すバイナリキャッシュと、公開のパッケージサービス: 予定（時期未定、[dependencies.md](../specs/dependencies.md#バイナリキャッシュ)）。

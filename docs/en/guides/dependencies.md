@@ -35,8 +35,14 @@ Only the name and the version are written into `Cuno.toml`. As in Cargo, the ver
 glm = "1.0.3"
 ```
 
-- Recipes exist today for box2d, EnTT, GLFW, GLM, SDL3, stb and Vulkan. Recipes ship with cuno and are not fetched. New libraries arrive with cuno updates ([dependencies.md](../specs/dependencies.md#the-index-and-recipes)).
+- Recipes exist today for box2d, Dear ImGui, EnTT, GLFW, GLM, nlohmann/json, SDL3, spdlog, stb, tinygltf and Vulkan. Recipes ship with cuno and are not fetched. New libraries arrive with cuno updates ([dependencies.md](../specs/dependencies.md#the-index-and-recipes)).
 - To add a specific version, use `cuno add sdl3@3.4`.
+- Some recipes let you choose features. For Dear ImGui, you choose the backends you use with features (`glfw`, `sdl3`, `vulkan`). The libraries a chosen backend uses are added as dependencies too. `vulkan` uses the installed Vulkan SDK ([dependencies.md](../specs/dependencies.md#features-conditional-features)).
+
+  ```toml
+  [dependencies]
+  imgui = { version = "1", features = ["glfw", "vulkan"] }
+  ```
 - cuno pins the versions of the CMake and Ninja used to build recipes, and fetches them the first time they are needed. A CMake installed on your machine is not used. Libraries are built with the same compiler and the same C runtime as the package ([dependencies.md](../specs/dependencies.md#building)).
 
 ### Using an installed library (Vulkan SDK and the like)
@@ -111,7 +117,6 @@ During a build, cuno warns when an LGPL library is linked statically, and when a
 
 ## Planned
 
-- Features that choose what a recipe builds (written as `sdl3 = { version = "3.4", features = ["vulkan"] }`): the mechanism exists, but none of the recipes shipped today has features. Planned (no date set, [dependencies.md](../specs/dependencies.md#features-conditional-features)).
 - Per-dependency linking (`link = "dynamic"`), and `default-features`, `optional` and `package`: Planned (no date set, [dependencies.md](../specs/dependencies.md#linking), [manifest.md](../specs/manifest.md#implemented-in-mvp)). For now, writing them is an error.
 - More recipes (SDL extensions such as SDL_image, fmt, zlib and others): Planned (about five per milestone; [roadmap.md](../roadmap.md#recipe-candidates)).
 - A binary cache that reuses built libraries across machines, and a public package service: Planned (no date set, [dependencies.md](../specs/dependencies.md#binary-cache)).
