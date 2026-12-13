@@ -777,6 +777,44 @@ mod tests {
         assert_eq!(names(&headers), ["e.hh", "f.hxx", "g.inl", "h.h", "u.hpp"]);
     }
 
+    /// The help to select another compiler follows the warning: given for
+    /// GCC, which writes no PDB, and not for MSVC, clang-cl or clang on
+    /// Windows, a name cuno does not know, or no compiler
+    /// (`docs/en/specs/commands.md`, "`cuno ide vs`"). No compiler is run,
+    /// so this holds where GCC is not installed.
+    ///
+    /// Mutation: look the compiler up by another name, give the help for
+    /// none or every compiler, or ask it of the PDB rule as it was (MSVC
+    /// and clang-cl only); this test fails.
+    #[test]
+    fn the_help_to_select_another_compiler_follows_the_pdb() {
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let with = |name: Option<&str>| Metadata {
+            version: 1,
+            workspace_root: None,
+            target_directory: String::new(),
+            compiler: name.map(|n| crate::metadata::Compiler {
+                name: n.to_owned(),
+                version: "1".to_owned(),
+            }),
+            packages: Vec::new(),
+        };
+        for (name, helped) in [
+            (Some("gcc"), true),
+            (Some("msvc"), false),
+            (Some("clang-cl"), false),
+            (Some("clang"), false),
+            (Some("tcc"), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                selected_is_not_debuggable(&with(name), windows),
+                helped,
+                "{name:?}"
+            );
+        }
+    }
+
     /// A file that cannot be written is a setup error naming it and why.
     ///
     /// Mutation: drop the reason, or make it a usage error; this test

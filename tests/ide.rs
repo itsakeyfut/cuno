@@ -222,10 +222,13 @@ fn ide_vs_solution_builds_with_msbuild() {
     assert!(p.path().join("ws/target/debug/game.exe").is_file());
 }
 
-/// A compiler VS's debugger cannot read is said, the solution still
-/// written.
+/// A compiler VS's debugger cannot read is said, with the help to select
+/// one it can, the solution still written. Runs where GCC is installed;
+/// `the_help_to_select_another_compiler_follows_the_pdb` holds the rule
+/// where it is not.
 ///
-/// Mutation: drop the warning; this test fails.
+/// Mutation: drop the warning, or give the old help line; this test
+/// fails.
 #[cfg(windows)]
 #[test]
 fn ide_vs_warns_for_a_compiler_vs_cannot_debug() {
