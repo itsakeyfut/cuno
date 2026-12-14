@@ -10,15 +10,15 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License"></a>
 </p>
 
-cuno builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`, with one command for each. There is no CMake to write, no `.clang-format` to keep, and the same settings mean the same thing on MSVC, Clang and GCC.
+**One tool for your whole C and C++ workflow.** Build, run, test, format and lint, all driven by a single `Cuno.toml`.
 
-**Documentation: [English](https://itsakeyfut.github.io/cuno/) · [日本語](https://itsakeyfut.github.io/cuno/ja/)**
+No CMake to write. No `.clang-format` or `.clang-tidy` to babysit. And the same settings mean the same thing everywhere: MSVC, Clang or GCC.
 
 ![cuno new, build, test and run in a terminal](assets/demo.gif)
 
 ## Install
 
-**Windows**, in PowerShell:
+**Windows** (PowerShell):
 
 ```powershell
 powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/install.ps1 | iex"
@@ -30,11 +30,13 @@ powershell -c "irm https://github.com/itsakeyfut/cuno/releases/latest/download/i
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
 ```
 
-`cuno self update` keeps it current. With Cargo, `cargo install --locked cuno` also works, and is updated by running it again. Where each installer puts cuno is in [INSTALL.md](INSTALL.md).
+Stay up to date with `cuno self update`.
+Prefer Cargo? `cargo install --locked cuno` works too; run it again to upgrade.
+More options are in [INSTALL.md](INSTALL.md).
 
-cuno uses the compiler already on the machine; `cuno doctor` says what it finds and what is missing.
+cuno uses the compilers you already have. Not sure what's installed? Run `cuno doctor` and it will tell you what it found and what's missing.
 
-## A first program
+## Hello, cuno
 
 ```sh
 cuno new hello
@@ -42,40 +44,66 @@ cd hello
 cuno run
 ```
 
-`cuno new` writes a `Cuno.toml`, a `main` and a small function with its test beside it; `cuno test` runs that test. See [Getting started](https://itsakeyfut.github.io/cuno/guides/getting-started.html).
+`cuno new` starts a C++ project by default. Want C instead? Use `cuno new hello --std c17`.
 
-## What it does
+From there, every chore is one short command:
 
-- **Build and run** with incremental, parallel builds and `dev` / `release` profiles. [Building and running](https://itsakeyfut.github.io/cuno/guides/build-and-run.html)
-- **One configuration file**: settings per OS, compiler and profile layer over `[build]`, and `warnings-as-errors = true` becomes `/WX` or `-Werror` for you. [Configuration](https://itsakeyfut.github.io/cuno/guides/configuration.html)
-- **Tests with nothing to install**: write them beside the code or in `tests/`, in C or C++; each runs in its own process. [Testing](https://itsakeyfut.github.io/cuno/guides/testing.html)
-- **Formatting and static analysis** with clang-format and clang-tidy, configured from `Cuno.toml`. [Formatting and static analysis](https://itsakeyfut.github.io/cuno/guides/fmt-and-lint.html)
-- **Dependencies**: `cuno add sdl3` builds SDL3 from a recipe; cuno packages come from Git, a URL or a path, pinned in `Cuno.lock`. [Dependencies and recipes](https://itsakeyfut.github.io/cuno/guides/dependencies.html)
-- **Settings for games**: no exceptions or RTTI, and the C runtime built into the executable. [Settings for game development](https://itsakeyfut.github.io/cuno/guides/game-development.html)
+| Still doing this? | With cuno |
+|---|---|
+| `cmake -S . -B build && cmake --build build` | `cuno build` |
+| `cmake --build build && ./build/hello` | `cuno run` |
+| `ctest --test-dir build` | `cuno test` |
+| `clang-format -i src/*.cpp` | `cuno fmt` |
+| `clang-tidy -p build src/*.cpp` | `cuno lint` |
 
-Coming from CMake, Visual Studio, ctest, vcpkg or Conan? [Migrating from other tools](https://itsakeyfut.github.io/cuno/guides/migration.html) shows, tool by tool, what you do in cuno instead.
+No `CMakeLists.txt`, no `.clang-format`, no build directory to remember. That's it. Head to [Getting started](https://itsakeyfut.github.io/cuno/guides/getting-started.html) for the full tour.
+
+## Features
+
+- **Fast builds**: incremental and parallel, with `dev` and `release` profiles.
+- **One config file**: layer settings per OS, compiler and profile on top of `[build]`. Write `warnings-as-errors = true` once and cuno turns it into `/WX` or `-Werror`.
+- **Testing built in**: write tests in C or C++, next to your code or in `tests/`. Nothing extra to install, and every test runs in its own process.
+- **Formatting and linting**: clang-format and clang-tidy, configured straight from `Cuno.toml`.
+- **Dependencies**: `cuno add` builds any library or SDK that has a recipe. cuno packages come from Git, a URL or a local path, locked in `Cuno.lock`.
+- **Made for games**: build without exceptions or RTTI, with the C runtime linked right into your executable.
+
+Coming from CMake, Visual Studio, ctest, vcpkg or Conan? [Migrating from other tools](https://itsakeyfut.github.io/cuno/guides/migration.html) shows how what you know maps to cuno.
 
 ## Platforms and compilers
 
-cuno is made first for Windows, and runs on Windows x64, Linux x64 and macOS arm64.
+cuno runs on Windows x64, Linux x64 and macOS arm64.
 
-| System | Compilers |
+Fair warning: cuno is Windows-first. Start a C/C++ project in seconds and grow it from there. Game development is where cuno aims to shine.
+
+| Platform | Compilers |
 |---|---|
 | Windows x64 | MSVC, clang, clang-cl, GCC (MinGW-w64) |
 | Linux x64 | GCC, Clang |
-| macOS arm64 | Apple Clang, LLVM's Clang |
+| macOS arm64 | Apple Clang, LLVM Clang |
 
-[Compilers and toolchains](https://itsakeyfut.github.io/cuno/guides/compilers.html) says how to install each and how cuno picks one.
+See [Compilers and toolchains](https://itsakeyfut.github.io/cuno/guides/compilers.html) for setup instructions and how cuno picks a compiler.
 
-## Contributing and the specification
+## Documentation
 
-The specifications under [`docs/en/specs/`](docs/en/specs/README.md) decide how cuno behaves; the Japanese documents under [`docs/ja/`](docs/ja/) are their source of truth. [`examples/`](examples/) holds small projects, one per feature, built on every compiler in CI.
+- [English](https://itsakeyfut.github.io/cuno/)
+- [日本語](https://itsakeyfut.github.io/cuno/ja/)
 
-The terminal recording above is re-recorded on Linux with [VHS](https://github.com/charmbracelet/vhs): `vhs assets/demo.tape`.
+## Contributing
+
+Contributions of every kind are welcome: build benchmarks, bug reports, security reports and more.
+We'd especially love to hear from people who can take an issue all the way from discovery to pull request, and from anyone who shares cuno's vision and wants to help maintain it.
+
+cuno takes cues from Rust's Cargo, but it's more than a Cargo clone. It's built for people who love C and C++, and for people whose job keeps them there, with developer experience first, always.
+If you've felt the pain of C/C++ tooling, you're exactly who we're looking for.
+
+The specifications in [`docs/en/specs/`](docs/en/specs/README.md) and the [website](https://itsakeyfut.github.io/cuno/) describe how cuno behaves.
+Want a feel for it first? [`examples/`](examples/) has one small project per feature.
+
+The terminal recording above is made on Linux with [VHS](https://github.com/charmbracelet/vhs): `vhs assets/demo.tape`.
 
 ## License
 
-Licensed under either of
+cuno is free and open source, dual-licensed under either of:
 
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - MIT License ([LICENSE-MIT](LICENSE-MIT))
