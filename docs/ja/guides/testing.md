@@ -155,5 +155,5 @@ framework = "cuno"
 - サニタイザ（`cuno test --sanitize address` など）: 予定（M10、#517）。
 - クラッシュすることを確かめるテスト: 予定（M10、#536）。
 - C と C++ でテストの書き方を 1 つ（`cuno/test.h` のマクロ）にそろえる: 予定（M10、#537）。
-- カバレッジ（`cuno test --coverage`）とベンチマーク（`cuno bench`）: 予定（M10、[roadmap.md](../roadmap.md#m10-テストと配布の拡充)）。
+- カバレッジ（`cuno test --coverage`）とベンチマーク（`cuno bench`）: 予定（M10、[roadmap.md](../roadmap.md#m10-テストの拡充)）。
 - OS や組み込みの、標準ライブラリのない環境でのテスト: 予定（時期未定、[roadmap.md](../roadmap.md#将来の検討事項)）。

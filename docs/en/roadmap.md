@@ -22,8 +22,11 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 | M7 | Recipe index and custom builds | v0.4.0 | Dependency management stage 2 / Later |
 | M8 | Multi-platform | v0.5.0 | Later |
 | M9 | IDE integration and build efficiency | v0.6.0 | Later |
-| M10 | Expanded testing and distribution | v0.7.0 | Later |
-| M11 | To be decided (decided later) | v0.8.0 | Later |
+| M10 | Testing enhancements | v0.7.0 | Later |
+| M11 | Build speed | v0.8.0 | Later |
+| M12 | Coexistence with game engines | v0.9.0 | Later |
+| M13 | Making games easy to start | v0.10.0 | Later |
+| M14 | General C/C++ development | v0.11.0 | Later |
 | — | Future considerations | — | Future |
 
 - M1–M4 make up the MVP. The MVP is split into four parts.
@@ -31,6 +34,7 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
 - Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
   - Reason: to establish practical usefulness for game development first.
+- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), coexistence with game engines (M12) and making games easy to start (M13) come before the general features (M14), and OS and embedded development comes after that.
 - GCC support (M5) is not urgent, but is placed before dependency management (M6).
   - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
@@ -134,7 +138,7 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 
 **Completion criteria**: the MVP workflow works on Linux / macOS.
 
-Cross-compilation is taken out of M8, and no milestone is set for it ([Future considerations](#future-considerations)).
+Cross-compilation is taken out of M8 and placed in M14 ([M14](#m14-general-cc-development)).
 
 - Reason: the environments cuno runs on (hosts) are limited to three, Windows, Linux and macOS, with game development on Windows at the center. Cross-compilation is needed to ship a game to Android or iOS, but it is not needed now.
 
@@ -154,22 +158,59 @@ Make day-to-day development comfortable.
 
 **Completion criteria**: a cuno project can be debugged with the Visual Studio debugger, and multiple packages in a workspace (e.g. engine / game / editor) can be built together. The public site carries the home page and the user-facing pages, the testing guide among them.
 
-## M10: Expanded testing and distribution
+## M10: Testing enhancements
 
-- Expanded testing (`cuno bench`, sanitizers, coverage)
+- Expanded testing (`cuno bench`, sanitizers, coverage, a time limit for a single test)
 - External test frameworks (GTest / Catch2 / doctest)
-- `cuno install`
-- Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
+- Tests that take every build mode through the same life cycle (a first build, a build with nothing changed, a build with one thing changed, `cuno clean`)
+  - Reason: in M9, defects that reported success and were wrong were found by review and experiment, not by tests. The per-feature tests did not go through steps such as `cuno clean` after a first build
+
+Lint rules a team sets and `cuno install` are moved to M14.
 
 **Completion criteria**: existing test suites using GTest can be run with `cuno test`.
 
-## M11: To be decided
+## M11: Build speed
 
-Its content is decided later.
+Make cuno's build as fast as Ninja running the same commands, and then faster than Ninja.
 
-OS and embedded development (freestanding) is taken out of M11, and no milestone is set for it ([Future considerations](#future-considerations)).
+- Make cuno's engine as fast as Ninja. Fix the causes found by experiment (the up-to-date check queries a step's inputs one at a time, the link record hashes every object it read, the fixed cost before the first step, and a 2-second wait that makes a build right after an edit cause a rebuild)
+- Then, experiments to become faster than Ninja: a cache that uses cuno's own records, C++20 modules, and faster linking. These three may continue after M11 is closed
+- Reason: if cuno's build is slower than Ninja on a large C++ project, there is no point in cuno having its own engine. In that case, using Ninja is the honest choice
 
-- Reason: cuno is centered on game development on Windows. Bare-metal targets also need cross-compilation, which has no milestone set either.
+**Completion criteria**: with MSVC, clang and GCC, on generated projects of 1,000 / 5,000 sources and on a real large project (Godot), a clean build is within 5% of Ninja, a build with nothing changed takes under 0.5 seconds at 1,000 sources, and a build after changing one widely included header is within 10% of Ninja.
+
+## M12: Coexistence with game engines
+
+Make cuno usable inside a game engine's project without getting in the engine's way. Building and packaging are left to the engine.
+
+- Unreal Engine: use UnrealBuildTool's compile commands to make formatting, static analysis and editor completion work. Build ThirdParty libraries with the settings Unreal Engine requires
+- Godot: build GDExtension shared libraries with cuno (godot-cpp, the layout Godot reads)
+- Reason: most games are made on top of an engine. cuno does not replace the engine; it improves the experience of writing C++ inside it
+
+**Completion criteria**: in an Unreal Engine C++ project, cuno's formatting, static analysis and completion can be used without changing the engine's build, and a Godot GDExtension can be built with cuno alone and loaded by Godot.
+
+## M13: Making games easy to start
+
+- Game templates (`cuno new <name> --template sdl3` and so on; also raylib and Godot's GDExtension)
+- Recipes for libraries commonly used in games (continuing "[Recipe candidates](#recipe-candidates)" below)
+- Swapping game code without restarting (hot reload), and shader builds
+
+**Completion criteria**: a game started from a `cuno new` template can be built, run and debugged without extra configuration.
+
+## M14: General C/C++ development
+
+Features that make cuno usable for C/C++ development outside games.
+
+- Migration from existing CMake projects
+- Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on)
+  - Reason: many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured
+  - When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
+- Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
+- `cuno install` (what it installs is decided once the use is clear)
+- Automatic compiler installation (`cuno toolchain install`)
+- Cross-compilation (`--target` and `[target.<target>]`; Android, WebAssembly and so on). Moved earlier if exporting from Godot turns out to need it
+
+**Completion criteria**: decided when the work starts.
 
 ## Recipe candidates
 
@@ -207,23 +248,16 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 ## Future considerations
 
 - A custom formatter (replacing clang-format)
-- Automatic compiler installation (`cuno toolchain install`)
-- C++20 modules
 - A public package service (dependency management stage 3, `cuno package` / `publish`)
 - `cuno doc`
-- Ninja backend
-- A build cache (using sccache / ccache). No milestone is set
+- Ninja backend. If cuno's engine does not reach Ninja's speed in M11, this is chosen instead
+- A build cache (using sccache / ccache). No milestone is set (a cache that uses cuno's own records is tried in M11)
   - Reason: when tried, sccache in every mode, and ccache depending on the user's settings, could make cuno use a stale object while reporting success (the dependency record stays stale on a cache hit, a header of the same name appearing earlier on the include path goes unnoticed, and saving a header during a compile corrupts the cache so that even `cuno clean` does not fix it). cuno does not enable a cache by default. When it is designed, a cache is used only when asked for explicitly, cuno decides how the tool behaves, and it is confirmed that nothing goes silently wrong ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 - safec support
-- Cross-compilation (`--target` and `[target.<target>]`; builds for Android, iOS, WebAssembly and so on). No milestone is set
-  - Reason: building for a target other than the host is needed to ship a game to Android or iOS, but not for the current use (game development on Windows). Which targets to support is decided when the work starts
 - OS and embedded development (freestanding): building what runs with no standard library and no OS (an OS kernel, a bootloader, microcontroller firmware) from `Cuno.toml` alone. Assembly sources, freestanding settings, link settings (entry point, linker script, output format), bare-metal targets (which require cross-compilation), running `cuno run` through QEMU or a flashing tool, and guides. No milestone is set
-  - Reason: it used to be in M11, but was taken out because cuno is centered on game development on Windows
+  - Reason: it used to be in M11, but was taken out because cuno puts game development first and general C/C++ development second, with OS and embedded development after that ([concept.md](concept.md#priorities))
 - Lua build scripts (the escape hatch for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one
   - When they are designed, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
-- Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on). No milestone is set
-  - Reason: many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured
-  - When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
 
 ## About v1.0
 

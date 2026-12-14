@@ -155,5 +155,5 @@ framework = "cuno"
 - Sanitizers (`cuno test --sanitize address` and the like): Planned (M10, #517).
 - Tests that check that something crashes: Planned (M10, #536).
 - One way to write tests for both C and C++ (the `cuno/test.h` macros): Planned (M10, #537).
-- Coverage (`cuno test --coverage`) and benchmarks (`cuno bench`): Planned (M10, [roadmap.md](../roadmap.md#m10-expanded-testing-and-distribution)).
+- Coverage (`cuno test --coverage`) and benchmarks (`cuno bench`): Planned (M10, [roadmap.md](../roadmap.md#m10-testing-enhancements)).
 - Testing in OS, embedded and other environments without a standard library: Planned (no date set, [roadmap.md](../roadmap.md#future-considerations)).
