@@ -7,6 +7,64 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+Several packages build together as a workspace, from one root, with one
+lock and shared settings. Visual Studio and VS Code open a cuno project
+and debug it, and `cuno metadata` describes it for other tools. Large
+builds can take precompiled headers and unity builds. Custom profiles,
+command aliases and a shared base of settings join `Cuno.toml`, and four
+more libraries are in the recipe index: Dear ImGui, nlohmann/json,
+spdlog and tinygltf. The documentation is published as a site.
+
+### Added
+
+- Workspaces: `[workspace]` members build, run and test together from
+  the root, resolve into one `Cuno.lock`, write one
+  `compile_commands.json`, and are formatted and linted together. Members
+  inherit the workspace's build, toolchain, fmt and lint settings, take
+  `[workspace.package]` values and `[workspace.dependencies]` by name, and
+  a command run inside a member uses the workspace's lock.
+- `cuno ide vs` writes a Visual Studio solution whose projects build with
+  cuno and debug its programs; `cuno ide vscode` writes VS Code tasks and
+  launch settings.
+- `cuno metadata` prints the project, its targets, outputs and compiler
+  as JSON for editors and other tools.
+- Precompiled headers (`[build] precompiled-header`) and unity builds
+  (`[build] unity`, `unity-exclude`), both opt-in.
+- Custom profiles that inherit from another (`[profile.<name>]
+  inherits`).
+- `[alias]` for commands, in `Cuno.toml` or the user's config.
+- A shared base of settings named by `[base]`, from a path or from Git,
+  pinned in `Cuno.lock`.
+- `cuno init` takes a hand-written `.clang-format` and `.clang-tidy` into
+  `Cuno.toml`.
+- Recipes that cuno builds from a list of sources, with definitions they
+  give their own compiles, and recipes for Dear ImGui, nlohmann/json,
+  spdlog and tinygltf.
+- The documentation site: a home page, user guides and the
+  specifications, in English and Japanese.
+
+### Changed
+
+- `[build] cache` is not used: any value but `none` is warned about and
+  ignored. A build cache is not part of this release.
+- `safec` is no longer accepted as a compiler name; it is an unknown name
+  like any other.
+
+### Fixed
+
+- On Windows, links and archives pass their arguments in a response file,
+  so a large program is no longer refused for its command line's length.
+- clang and clang-cl build a project under a directory whose name holds
+  `%`; an output directory holding `%`, which LLVM's linker cannot write
+  into, is refused with what to do.
+- Programs on `PATH` are found one way for every tool, and one that
+  cannot run is skipped rather than chosen.
+- An archive holding a symbolic link extracts on Windows, and names tar
+  would change are refused.
+- Text from outside cuno that cuno prints as data is escaped by its type.
+
 ## [0.5.0] - 2026-12-09
 
 cuno runs on Linux and macOS as it does on Windows: build, run, test, fmt
