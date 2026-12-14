@@ -1,29 +1,31 @@
 # Guides
 
-While the specification ([specs/](../specs/README.md)) decides how cuno behaves, the guides read the specification again for a given purpose and explain what to write and how. The guides decide nothing new. Where they disagree, the specification is right.
+Want to get something done with cuno? The guides tell you exactly what to write and what to run, one goal per page. New here? Start with [Getting started](getting-started.md). Coming from CMake or Visual Studio? [Migrating from other tools](migration.md) is your shortcut.
 
-This page is the table of contents of the user documentation. It lists sections and pages in reading order, and for each page says what it covers and which specifications it rests on. The sidebar of the published site follows the same order. A page that is not written yet carries the issue that will write it.
+The guides are the specification ([specs/](../specs/README.md)) read again for a purpose, and they decide nothing new. If a guide and the specification ever disagree, the specification wins.
+
+This page is the table of contents of the user documentation, in reading order; the published site's sidebar follows it too. Each page comes with what it covers and the specifications it rests on. A page that is not written yet carries the issue that will write it.
 
 ## Getting started
 
 | Page | Covers | Specifications |
 |---|---|---|
-| [Getting started](getting-started.md) | What cuno is, installation, and creating, building and running a first program | [concept.md](../concept.md), [distribution.md](../specs/distribution.md#installation), [commands.md](../specs/commands.md#cuno-new-path), [project-layout.md](../specs/project-layout.md) |
+| [Getting started](getting-started.md) | What cuno is, installation, and creating, building and running a first program | [concept](../concept.md), [Distribution specification](../specs/distribution.md#installation), [Commands specification](../specs/commands.md#cuno-new-path), [Project layout specification](../specs/project-layout.md) |
 
 ## Using cuno
 
 | Page | Covers | Specifications |
 |---|---|---|
-| [Building and running](build-and-run.md) | `cuno build` / `run` / `check` / `clean`, profiles, incremental builds, output locations, multiple executables | [commands.md](../specs/commands.md#cuno-build--cuno-check), [commands.md](../specs/commands.md#cuno-run), [commands.md](../specs/commands.md#cuno-clean), [build.md](../specs/build.md#profiles), [build.md](../specs/build.md#incremental-and-parallel-builds), [build.md](../specs/build.md#output-directory), [manifest.md](../specs/manifest.md#bin), [project-layout.md](../specs/project-layout.md) |
-| [Configuration](configuration.md) | Writing `Cuno.toml`, settings per compiler, OS and profile, layering of `.cuno/config.toml` and user-level settings | [manifest.md](../specs/manifest.md#settings-layering), [manifest.md](../specs/manifest.md#two-levels-of-settings), [manifest.md](../specs/manifest.md#a-projects-settings-and-trust), [build.md](../specs/build.md#settings-and-flags) |
-| [Compilers and toolchains](compilers.md) | For MSVC (cl), Clang (clang / clang-cl) and GCC (MinGW-w64): how to install them, how to specify their location and version, and how they differ from the other compilers | [toolchain.md](../specs/toolchain.md), [build.md](../specs/build.md#settings-and-flags), [manifest.md](../specs/manifest.md#toolchain) |
-| [Testing](testing.md) | Writing tests, running and filtering them with `cuno test`, the `[test]` settings | [testing.md](../specs/testing.md), [commands.md](../specs/commands.md#cuno-test-filter), [manifest.md](../specs/manifest.md#test) |
-| [Formatting and static analysis](fmt-and-lint.md) | `cuno fmt` and `cuno lint`, the `[fmt]` and `[lint]` settings, presets and allow / warn / deny | [dev-tools.md](../specs/dev-tools.md), [commands.md](../specs/commands.md#cuno-fmt) |
-| [Dependencies and recipes](dependencies.md) | Writing `[dependencies]`, Git / URL / path dependencies, existing libraries used through recipes, features, system libraries, `Cuno.lock`, `cuno add` / `remove` / `update` / `tree` | [dependencies.md](../specs/dependencies.md), [commands.md](../specs/commands.md#cuno-add), [commands.md](../specs/commands.md#cuno-remove-name), [commands.md](../specs/commands.md#cuno-update-name), [commands.md](../specs/commands.md#cuno-tree) |
-| [Building a library](libraries.md) | `cuno new --lib`, `[lib]`, static and shared libraries, linking from other packages | [manifest.md](../specs/manifest.md#lib), [commands.md](../specs/commands.md#files-generated-with---lib), [project-layout.md](../specs/project-layout.md#libraries), [build.md](../specs/build.md#building-a-library), [dependencies.md](../specs/dependencies.md#linking) |
-| [Custom build rules](custom-rules.md) | Writing in `Cuno.toml` the steps that produce other files from sources (code generation, shaders and the like) | [build.md](../specs/build.md#custom-build-steps-three-layers), [build.md](../specs/build.md#custom-rules) |
-| [Workspaces](workspaces.md) | `[workspace]` to group several packages into one, which packages a command acts on and `-p`, what is shared, inherited settings and dependencies | [manifest.md](../specs/manifest.md#workspaces-workspace), [commands.md](../specs/commands.md#cuno-build--cuno-check) |
-| [vendor](vendoring.md) | `cuno vendor` to keep dependencies in the repository, building without a network, `cuno fetch` | [dependencies.md](../specs/dependencies.md#vendor-dependencies-kept-in-the-repository), [commands.md](../specs/commands.md#cuno-vendor), [commands.md](../specs/commands.md#cuno-fetch) |
+| [Building and running](build-and-run.md) | `cuno build` / `run` / `check` / `clean`, profiles, incremental builds, output locations, multiple executables | [Commands specification](../specs/commands.md#cuno-build--cuno-check), [Commands specification](../specs/commands.md#cuno-run), [Commands specification](../specs/commands.md#cuno-clean), [Build specification](../specs/build.md#profiles), [Build specification](../specs/build.md#incremental-and-parallel-builds), [Build specification](../specs/build.md#output-directory), [Configuration files specification](../specs/manifest.md#bin), [Project layout specification](../specs/project-layout.md) |
+| [Configuration](configuration.md) | Writing `Cuno.toml`, settings per compiler, OS and profile, layering of `.cuno/config.toml` and user-level settings | [Configuration files specification](../specs/manifest.md#settings-layering), [Configuration files specification](../specs/manifest.md#two-levels-of-settings), [Configuration files specification](../specs/manifest.md#a-projects-settings-and-trust), [Build specification](../specs/build.md#settings-and-flags) |
+| [Compilers and toolchains](compilers.md) | For MSVC (cl), Clang (clang / clang-cl) and GCC (MinGW-w64): how to install them, how to specify their location and version, and how they differ from the other compilers | [Toolchain specification](../specs/toolchain.md), [Build specification](../specs/build.md#settings-and-flags), [Configuration files specification](../specs/manifest.md#toolchain) |
+| [Testing](testing.md) | Writing tests, running and filtering them with `cuno test`, the `[test]` settings | [Testing specification](../specs/testing.md), [Commands specification](../specs/commands.md#cuno-test-filter), [Configuration files specification](../specs/manifest.md#test) |
+| [Formatting and static analysis](fmt-and-lint.md) | `cuno fmt` and `cuno lint`, the `[fmt]` and `[lint]` settings, presets and allow / warn / deny | [Development tools specification](../specs/dev-tools.md), [Commands specification](../specs/commands.md#cuno-fmt) |
+| [Dependencies and recipes](dependencies.md) | Writing `[dependencies]`, Git / URL / path dependencies, existing libraries used through recipes, features, system libraries, `Cuno.lock`, `cuno add` / `remove` / `update` / `tree` | [Dependencies specification](../specs/dependencies.md), [Commands specification](../specs/commands.md#cuno-add), [Commands specification](../specs/commands.md#cuno-remove-name), [Commands specification](../specs/commands.md#cuno-update-name), [Commands specification](../specs/commands.md#cuno-tree) |
+| [Building a library](libraries.md) | `cuno new --lib`, `[lib]`, static and shared libraries, linking from other packages | [Configuration files specification](../specs/manifest.md#lib), [Commands specification](../specs/commands.md#files-generated-with---lib), [Project layout specification](../specs/project-layout.md#libraries), [Build specification](../specs/build.md#building-a-library), [Dependencies specification](../specs/dependencies.md#linking) |
+| [Custom build rules](custom-rules.md) | Writing in `Cuno.toml` the steps that produce other files from sources (code generation, shaders and the like) | [Build specification](../specs/build.md#custom-build-steps-three-layers), [Build specification](../specs/build.md#custom-rules) |
+| [Workspaces](workspaces.md) | `[workspace]` to group several packages into one, which packages a command acts on and `-p`, what is shared, inherited settings and dependencies | [Configuration files specification](../specs/manifest.md#workspaces-workspace), [Commands specification](../specs/commands.md#cuno-build--cuno-check) |
+| [vendor](vendoring.md) | `cuno vendor` to keep dependencies in the repository, building without a network, `cuno fetch` | [Dependencies specification](../specs/dependencies.md#vendor-dependencies-kept-in-the-repository), [Commands specification](../specs/commands.md#cuno-vendor), [Commands specification](../specs/commands.md#cuno-fetch) |
 
 ## Moving from other tools
 
@@ -35,7 +37,7 @@ This page is the table of contents of the user documentation. It lists sections 
 
 | Page | Covers | Specifications |
 |---|---|---|
-| [Settings for game development](game-development.md) | The settings games often choose, such as turning off exceptions and RTTI or building the C runtime into the executable, and what stops working once they are chosen | [build.md](../specs/build.md#settings-and-flags), [manifest.md](../specs/manifest.md#build) |
+| [Settings for game development](game-development.md) | The settings games often choose, such as turning off exceptions and RTTI or building the C runtime into the executable, and what stops working once they are chosen | [Build specification](../specs/build.md#settings-and-flags), [Configuration files specification](../specs/manifest.md#build) |
 
 ## Reference
 
@@ -49,7 +51,7 @@ This page is the table of contents of the user documentation. It lists sections 
 
 ## Planned
 
-- Guide to OS, kernel and embedded development: planned (no date set, #366). It will be written once cuno supports freestanding builds ([roadmap.md](../roadmap.md#future-considerations)).
+- Guide to OS, kernel and embedded development: planned (no date set, #366). It will be written once cuno supports freestanding builds ([roadmap](../roadmap.md#future-considerations)).
 
 ## How a page is written
 

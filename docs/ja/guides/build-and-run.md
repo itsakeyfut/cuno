@@ -1,8 +1,17 @@
 # ビルドと実行
 
-このページを読むと、`cuno build`、`cuno run`、`cuno check`、`cuno clean` を使い分け、最適化したビルドや複数の実行ファイルを扱えるようになります。
+このページでは、`cuno build`、`cuno run`、`cuno check`、`cuno clean` の使い分けと、最適化したビルドや複数の実行ファイルの扱い方を案内します。
 
 ## ビルドする
+
+CMake では、まず構成してからビルドしていたはずです。設定を変えたら構成し直し、ビルドの種類ごとにディレクトリを分けることもあったでしょう。
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+```
+
+cuno には構成の手順がありません。ビルドしたいときは、これだけです。
 
 ```sh
 cuno build
@@ -13,26 +22,27 @@ cuno build
     Finished `dev` profile [unoptimized + debuginfo] in 1.06s
 ```
 
-- `Compiling` の行には、パッケージの名前と版、使ったコンパイラとその版が出ます。依存があれば、依存ごとにも 1 行出ます（[commands.md](../specs/commands.md#cuno-build--cuno-check)）。
-- `-v` を付けると、コンパイルとリンクのたびに、実行するコマンドラインを `Running` の行に示します。`-q` では、エラーと警告とコンパイラの出力だけになります。
+- `Compiling` の行には、パッケージの名前と版、使ったコンパイラとその版が出ます。依存があれば、依存ごとにも 1 行出ます（[コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)）。
+- 実際にどんなコマンドラインでコンパイラが呼ばれているか見たいときは、`-v` を付けます。コンパイルとリンクのたびに、実行するコマンドラインを `Running` の行に示します。`-q` では、エラーと警告とコンパイラの出力だけになります。
 - 失敗すると、コンパイラの出力の後に `error: could not compile`（リンクなら `could not link`）が出て、終了コードは `1` です。
+- 別のコンパイラで試したいときは、`cuno build --compiler clang` のように選べます。`Cuno.toml` はそのままで、同じ意味のフラグが Clang 向けに作られます（[コマンドの仕様](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)、[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
 
 ## 変わったところだけビルドし直す
 
-2 回目からは、変わったソースだけをコンパイルし、ソースは並列にコンパイルします。何も変わっていなければ、`Finished` の行だけが出ます（[build.md](../specs/build.md#差分ビルド並列ビルド)）。
+何もしなくても、2 回目からは変わったソースだけをコンパイルし、ソースは並列にコンパイルします。何も変わっていなければ、`Finished` の行だけが出ます（[ビルドの仕様](../specs/build.md#差分ビルド並列ビルド)）。
 
 ```text
     Finished `dev` profile [unoptimized + debuginfo] in 0.22s
 ```
 
-- 読んでいるヘッダの変更も、コンパイラ自身が報告する依存から分かります。`Cuno.toml` の設定やコンパイラが変わって、コマンドラインが変わった場合もコンパイルし直します（[build.md](../specs/build.md#変更の判定)）。
+- 読んでいるヘッダの変更も、コンパイラ自身が報告する依存から分かります。`Cuno.toml` の設定やコンパイラが変わって、コマンドラインが変わった場合もコンパイルし直します（[ビルドの仕様](../specs/build.md#変更の判定)）。
 - 更新時刻だけでなく内容も比べるので、バックアップから古いファイルを戻した場合も見逃しません。
 - ビルドを始める直前（2 秒以内）に保存したファイルは、次のビルドでもう一度コンパイルされます。コンパイラが保存の前と後のどちらの内容を読んだか、時刻からは分からないためです（同じ節）。
-- 並列数は `-j` で決めます。既定は CPU のコア数です（[commands.md](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
+- 並列数を変えたいときは `-j` です。既定は CPU のコア数です（[コマンドの仕様](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
 
 ## 実行する
 
-`cuno run` は、`cuno build` と同じようにビルドしてから実行します（[commands.md](../specs/commands.md#cuno-run)）。
+`cuno run` は、`cuno build` と同じようにビルドしてから実行します。ビルドしてから実行ファイルのパスを打ち込む必要はありません（[コマンドの仕様](../specs/commands.md#cuno-run)）。
 
 ```sh
 cuno run
@@ -47,7 +57,7 @@ cuno run -- --width 1280   # -- の後ろはプログラムへの引数
 
 - プログラムは、プロジェクトのルート（`Cuno.toml` のある場所）を作業ディレクトリにして動きます。ゲームのアセットを相対パスで読むときの基準です。
 - `cuno run` の終了コードは、プログラムの終了コードです。
-- プログラムがクラッシュしたときは、終了コードに名前を付けて示します（Linux と macOS ではシグナルの名前）。
+- プログラムがクラッシュしたときは、終了コードに名前を付けて示します（Linux と macOS ではシグナルの名前）。`0xC0000005` の意味を調べに行く必要はありません。
 
   ```text
   error: `target\debug\app.exe` ended with exit code 0xC0000005, access violation
@@ -55,7 +65,7 @@ cuno run -- --width 1280   # -- の後ろはプログラムへの引数
 
 ## 最適化してビルドする
 
-`--release` を付けると、`release` プロファイルでビルドします。付けなければ `dev` プロファイルです（[build.md](../specs/build.md#プロファイル)）。
+CMake なら `CMAKE_BUILD_TYPE=Release` で構成し直すか、マルチ構成のジェネレーターで `--config Release` を付けるところです。cuno では `--release` を付けるだけで、`release` プロファイルでビルドします。付けなければ `dev` プロファイルです（[ビルドの仕様](../specs/build.md#プロファイル)）。
 
 ```sh
 cuno build --release
@@ -74,7 +84,7 @@ cuno run --release
 | `assert`（`debug-assertions`） | 有効 | 無効（`NDEBUG` を定義） |
 | リンク時最適化（`lto`） | なし | なし |
 
-それぞれの値は `Cuno.toml` の `[profile.dev]` と `[profile.release]` で変えられます（[manifest.md](../specs/manifest.md#profilename)）。
+release でもデバッガで追いたい、リンク時最適化も効かせたい、というときは？ `Cuno.toml` の `[profile.dev]` と `[profile.release]` で、それぞれの値を変えられます（[設定ファイルの仕様](../specs/manifest.md#profilename)）。
 
 ```toml
 [profile.release]
@@ -84,7 +94,7 @@ lto = true
 
 `--release` は `cuno test` と `cuno check` にも使えます。
 
-`dev` と `release` のほかに、既存のプロファイルを受け継いだ独自のプロファイルを作れます。`--profile <名前>` で使い、出力は `target/<名前>/` に置きます（[build.md](../specs/build.md#プロファイル)）。
+プロファイリング用のビルドがほしいときは、既存のプロファイルを受け継いで、独自のプロファイルを作れます。`--profile <名前>` で使い、出力は `target/<名前>/` に置きます（[ビルドの仕様](../specs/build.md#プロファイル)）。
 
 ```toml
 [profile.profiling]
@@ -94,7 +104,7 @@ debug-info = true
 
 ## できたものの置き場所
 
-ビルドしたものは `target/` に置かれます（[build.md](../specs/build.md#出力先ディレクトリ)）。
+ビルドしたものは `target/` に置かれます（[ビルドの仕様](../specs/build.md#出力先ディレクトリ)）。
 
 ```text
 target/
@@ -105,12 +115,12 @@ target/
 └── release/          # release プロファイル
 ```
 
-- 置き場所は変えられます。次の順に、先にあるものが優先されます: `--target-dir`、環境変数 `CUNO_TARGET_DIR`、`.cuno/config.toml`、`Cuno.toml` の `[build] target-dir`、ユーザー単位の `config.toml`、既定の `target/`（同じ節）。
-- `.gitignore` には、`cuno new` が `target/` を書いています（[commands.md](../specs/commands.md#生成するもの)）。
+- 置き場所を変えたいときは、次のどれかで指定します。先にあるものが優先されます: `--target-dir`、環境変数 `CUNO_TARGET_DIR`、`.cuno/config.toml`、`Cuno.toml` の `[build] target-dir`、ユーザー単位の `config.toml`、既定の `target/`（同じ節）。
+- `.gitignore` には、`cuno new` が `target/` を書いています（[コマンドの仕様](../specs/commands.md#生成するもの)）。
 
 ## 型と文法だけを確かめる
 
-`cuno check` は、オブジェクトを作らずリンクもせずに、コンパイルのエラーだけを確かめます。`cuno build` より速く終わります（[commands.md](../specs/commands.md#cuno-build--cuno-check)）。
+書いたコードがコンパイルを通るかだけを知りたいときは、`cuno check` です。リンクはせずに、コンパイルのエラーだけを確かめます。Clang 系ではオブジェクトも作らないので、`cuno build` より速く終わります（[コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)）。
 
 ```sh
 cuno check               # プログラムのソース
@@ -123,9 +133,11 @@ cuno check --all-targets # 両方
     Finished `dev` profile [unoptimized + debuginfo] in 0.28s
 ```
 
-MSVC では、`cuno check` はリンクしないだけで、ビルドと同じコンパイルをします。MSVC の構文だけの確認（`/Zs`）では出ない診断があり、`check` が通ってもビルドが失敗しうるためです。続く `cuno build` はリンクだけをします（同じ節）。
+MSVC と GCC では、`cuno check` はリンクしないだけで、ビルドと同じコンパイルをします。構文だけの確認（`/Zs`、`-fsyntax-only`）では出ない診断があり、`check` が通ってもビルドが失敗しうるためです。続く `cuno build` はリンクだけをします（同じ節）。
 
 ## 消す
+
+`rm -rf build` のように出力先を手で消していたなら、代わりに `cuno clean` を使います。
 
 ```sh
 cuno clean            # target/ をすべて消す
@@ -136,11 +148,21 @@ cuno clean --release  # target/release/ だけを消す
      Removed 28 files
 ```
 
-cuno は、自分で作った出力先にだけ印（`.cuno-target`）を置き、印のないディレクトリは消しません。`target-dir` を書き間違えても、ほかのディレクトリが消えることはありません（[commands.md](../specs/commands.md#cuno-clean)）。
+cuno は、自分で作った出力先と、空のまま使い始めた出力先にだけ印（`.cuno-target`）を置き、印のないディレクトリは消しません。`target-dir` を書き間違えても、ほかのディレクトリが消えることはないので安心です（[コマンドの仕様](../specs/commands.md#cuno-clean)）。
 
 ## 複数の実行ファイル
 
-`src/bin/` の直下に置いたソースは、1 つずつ別の実行ファイルになります。名前はファイル名です（[manifest.md](../specs/manifest.md#bin)）。
+ゲーム本体のほかに、アセットを変換するツールも作りたい。CMake なら、共通部分をライブラリにまとめ、実行ファイルごとに `add_executable` を書いてリンクしていたはずです。
+
+```cmake
+add_library(app_core STATIC src/calc.cpp)
+add_executable(app src/main.cpp)
+add_executable(tool src/bin/tool.cpp)
+target_link_libraries(app PRIVATE app_core)
+target_link_libraries(tool PRIVATE app_core)
+```
+
+cuno では、`src/bin/` の直下にソースを置くだけです。1 つずつ別の実行ファイルになり、名前はファイル名です（[設定ファイルの仕様](../specs/manifest.md#bin)）。
 
 ```text
 src/
@@ -150,15 +172,15 @@ src/
     └── tool.cpp   # 実行ファイル tool
 ```
 
-- `src/main.cpp` と `src/bin/` 以外のソースはパッケージ本体で、すべての実行ファイルとテストにリンクされます（[project-layout.md](../specs/project-layout.md#エントリファイルとパッケージ本体)）。
-- 実行ファイルが複数あるとき、`cuno run` には `--bin` で選びます。選ばなければ、候補を示してエラーになります（終了コード 2）。
+- `src/main.cpp` と `src/bin/` 以外のソースはパッケージ本体で、すべての実行ファイルとテストにリンクされます（[プロジェクト構成の仕様](../specs/project-layout.md#エントリファイルとパッケージ本体)）。
+- 実行ファイルが複数あるとき、`cuno run` で動かすものは `--bin` で選びます。選ばなければ、候補を示してエラーになります（終了コード 2）。
 
   ```text
   error: several executables can be run; choose one with --bin
   help: available: app, tool
   ```
 
-- 名前や場所を自分で決めるなら `Cuno.toml` に `[[bin]]` を書きます。`[[bin]]` を 1 つでも書くと、`src/bin/` の自動検出は止まり、書いたものだけが実行ファイルになります（[manifest.md](../specs/manifest.md#bin)）。
+- 名前や場所を自分で決めたいとき、たとえば Windows でコンソールの窓を出さずにゲームを起動したいときは、`Cuno.toml` に `[[bin]]` を書きます。`[[bin]]` を 1 つでも書くと、`src/bin/` の自動検出は止まり、書いたものだけが実行ファイルになります（[設定ファイルの仕様](../specs/manifest.md#bin)）。
 
   ```toml
   [[bin]]
@@ -169,5 +191,5 @@ src/
 
 ## 予定
 
-- ビルドキャッシュ（sccache / ccache）: 使いません。時期は未定（[roadmap.md](../roadmap.md#将来の検討事項)）。プリコンパイルヘッダとユニティビルドは使えます（[build.md](../specs/build.md#ビルド設定)）。
+- ビルドキャッシュ（sccache / ccache）: 使いません。時期は未定（[ロードマップ](../roadmap.md#将来の検討事項)）。プリコンパイルヘッダとユニティビルドは使えます（[ビルドの仕様](../specs/build.md#ビルド設定)）。
 - `--target` によるクロスコンパイル: 予定（時期未定、#619）。いまは指定するとエラーになります。
