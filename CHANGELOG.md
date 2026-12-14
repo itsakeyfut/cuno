@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.6.0-rc.1] - 2026-12-15
+## [0.6.0] - 2026-12-15
 
 Several packages build together as a workspace, from one root, with one
 lock and shared settings. Visual Studio and VS Code open a cuno project
