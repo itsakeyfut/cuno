@@ -407,10 +407,26 @@ fn metadata_has_no_compiler_where_none_can_be_selected() {
 /// Mutation: report the first member's compiler; this test fails.
 #[test]
 fn metadata_has_no_compiler_where_members_differ() {
+    // The compilers cuno itself selects here: one the test support finds
+    // may be one cuno cannot select (as on macOS), which gives a `null`
+    // compiler and no warning, not members that differ.
+    let selected = |compiler: &str| {
+        let p = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!(
+                    "[package]\nname = \"one\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                     [toolchain]\ncompiler = \"{compiler}\"\n"
+                ),
+            )
+            .file("src/main.c", "int main(void) { return 0; }\n");
+        metadata(&p, ".")["compiler"] != Value::Null
+    };
     let found: Vec<&str> = COMPILERS
         .iter()
         .filter(|(_, c)| require(*c, Language::C, "x.c", "x.exe").is_some())
         .map(|(name, _)| *name)
+        .filter(|name| selected(name))
         .collect();
     let [first, second, ..] = found[..] else {
         return;
