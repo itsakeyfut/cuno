@@ -415,19 +415,13 @@ impl CompilerKind {
 
     /// The compiler `name` names, or an error naming where it was given.
     pub(crate) fn parse(name: &str, source: Source) -> Result<CompilerKind, ToolchainError> {
-        if let Some(kind) = CompilerKind::ALL.into_iter().find(|k| k.name() == name) {
-            return Ok(kind);
-        }
-        match name {
-            "safec" => Err(ToolchainError::UnsupportedCompiler {
+        CompilerKind::ALL
+            .into_iter()
+            .find(|k| k.name() == name)
+            .ok_or_else(|| ToolchainError::UnknownCompiler {
                 name: name.to_owned(),
                 source: source.to_string(),
-            }),
-            _ => Err(ToolchainError::UnknownCompiler {
-                name: name.to_owned(),
-                source: source.to_string(),
-            }),
-        }
+            })
     }
 
     /// The names of every compiler, as a sentence: `msvc, clang, clang-cl or
