@@ -1965,7 +1965,7 @@ mod tests {
     /// depends on the build stops with exit code 3, naming the host and
     /// where cuno builds; every command that does not depend on the OS never
     /// reports it (it may fail here for reasons of its own)
-    /// (`docs/en/specs/toolchain.md`, "Linux (M8)").
+    /// (`docs/en/specs/toolchain.md`, "Linux").
     ///
     /// Mutation: give `clean`, `lint`, `doctor`, the dependency commands or
     /// the build commands `Target::native(HostOs::Windows).unwrap()` in

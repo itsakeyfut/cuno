@@ -106,8 +106,7 @@ fn fmt_styles_in_the_package_s_language_from_cuno_toml() {
 /// `src/third_party/` alone (`dev-tools.md`, "`[fmt]` / `[lint]` keys").
 ///
 /// Mutation: hand `targets::select` a case-sensitive comparison; this test
-/// fails. macOS compares names as Windows does (`toolchain.md`, "macOS
-/// (M8)").
+/// fails. macOS compares names as Windows does (`toolchain.md`, "macOS").
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn exclude_matches_without_regard_to_case_on_windows_and_macos() {

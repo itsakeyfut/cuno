@@ -12,9 +12,9 @@ Developers can **freely impose constraints** on their own project in `Cuno.toml`
 
 ## Default layout + overridable
 
-This reconciles "nothing is enforced" with "works without configuration (the cargo experience)".
+This reconciles "nothing is enforced" with "works without configuration".
 
-If nothing is written in `Cuno.toml`, the project is **interpreted** as the following default layout (rules for what each location is treated as). For the files that `cuno new` actually generates, see "Generated files" in [commands.md](commands.md) (not everything in this diagram is generated).
+If nothing is written in `Cuno.toml`, the project is **interpreted** as the following default layout (rules for what each location is treated as). For the files that `cuno new` actually generates, see "Generated files" in [Commands specification](commands.md) (not everything in this diagram is generated).
 
 ```text
 mygame/
@@ -29,7 +29,7 @@ mygame/
 └── benches/
 ```
 
-Every location can be overridden in `Cuno.toml` (what can be overridden now is `[[bin]] path`, `include-dirs` and `[lib] public-headers`; `[lib] sources` comes Later). Example (Unreal Engine style):
+Every location can be overridden in `Cuno.toml` (what can be overridden now is `[[bin]] path`, `include-dirs` and `[lib] public-headers`; `[lib] sources` is not implemented). Example (Unreal Engine style):
 
 ```toml
 [lib]
@@ -41,7 +41,7 @@ sources = ["Private"]
 ## Counting artifacts
 
 - 1 package = **at most 1 library + multiple executables**.
-- If multiple libraries are needed, split them into multiple packages in a **workspace** (how to write one: [manifest.md](manifest.md#workspaces-workspace)).
+- If multiple libraries are needed, split them into multiple packages in a **workspace** (how to write one: [Configuration files specification](manifest.md#workspaces-workspace)).
   - Example (game): three packages, `engine` (library), `game`, and `editor`, in one workspace.
 - Creation: `cuno new` creates an executable (default); `cuno new --lib` creates a library.
 - Only a package that writes `[lib]` builds a library ([below](#libraries)). Without it, the package builds executables only, as before, and integration tests in `tests/` work by linking the package body ("Source collection and linking" below).
@@ -61,13 +61,13 @@ Mixing C and C++ is allowed. Files in each language are compiled with the standa
 
 - Reason: C++ projects often bundle a C library (`sqlite3.c` and the like). Compiled as C++, it either fails on C++'s different conversion rules or, with its names mangled, no longer links with callers that use it as C.
 
-Headers (`.h`) are not compiled. `cuno fmt` treating `.h` as the package's language is a matter of formatting style and separate from this ([dev-tools.md](dev-tools.md)).
+Headers (`.h`) are not compiled. `cuno fmt` treating `.h` as the package's language is a matter of formatting style and separate from this ([Development tools specification](dev-tools.md)).
 
 ### Entry files and package body
 
 | Category | Files |
 |---|---|
-| **Entry files** | Files that contain `main`. The file specified by `path` in `[[bin]]` (default `src/main.cpp` / `src/main.c`), and C/C++ sources directly under `src/bin/` (automatic detection when `[[bin]]` is not written; see [manifest.md](manifest.md)) |
+| **Entry files** | Files that contain `main`. The file specified by `path` in `[[bin]]` (default `src/main.cpp` / `src/main.c`), and C/C++ sources directly under `src/bin/` (automatic detection when `[[bin]]` is not written; see [Configuration files specification](manifest.md)) |
 | **Package body** | Sources under `src/`, **excluding**: entry files, `src/main.*`, and everything under `src/bin/` |
 
 `src/main.*` and everything under `src/bin/` are **always excluded from the package body**, regardless of whether `[[bin]]` is written.
@@ -81,7 +81,7 @@ The following are errors (exit code 3).
 - There is no executable (no default entry file, nothing in `src/bin/`, and no `[[bin]]` written).
 - A `[[bin]]` `path` has no file, or is not a C/C++ source (`.c` / `.cpp` / `.cc` / `.cxx`).
 - An entry file is outside the project.
-  - Reason: where its object file goes is decided from the source's place in the project ([build.md](build.md#output-directory)).
+  - Reason: where its object file goes is decided from the source's place in the project ([Build specification](build.md#output-directory)).
 - Two executables get the same name (a `[[bin]]` `name` written twice, or an auto-detected `src/bin/app.cpp` beside the default executable `app`, for example). On Windows names are compared without regard to case (`Tool` and `tool` are the same file too).
   - Reason: they would be the same file in the output directory.
 
@@ -101,7 +101,7 @@ error: src/ has its own Cuno.toml, which would make it another package
 
 - Reason: the place where the package's code lives being another package is almost certainly a mistake. Read silently, it would again leave the build alone using that code, as above.
 
-An executable that has the name of a directory cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`; [build.md](build.md#output-directory)), compared without regard to case (the package name of the default executable, a `[[bin]]` `name`, `src/bin/test.cpp`, `Test` and so on), is also an error (exit code 3). It is an error on every OS. Besides the build, the same holds when writing `compile_commands.json` (`cuno lint` and so on), and `cuno metadata` empties that package's `targets` and warns.
+An executable that has the name of a directory cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`; [Build specification](build.md#output-directory)), compared without regard to case (the package name of the default executable, a `[[bin]]` `name`, `src/bin/test.cpp`, `Test` and so on), is also an error (exit code 3). It is an error on every OS. Besides the build, the same holds when writing `compile_commands.json` (`cuno lint` and so on), and `cuno metadata` empties that package's `targets` and warns.
 
 ```text
 error: an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)
@@ -110,7 +110,7 @@ help: name the executable otherwise with [[bin]] name; gen, lib, obj and test ar
 
 - Reason: on Linux, with no extension, the executable would have the directory's path, so its link fails or cuno cannot make the directory. On a disk that does not tell case apart (such as `/mnt/c` used from WSL), `Test` has that path too. On Windows `.exe` is added, so they never meet; but accepting the names on Windows alone would let the same project build on Windows and fail on Linux.
 
-The build commands (`build`, `check`, `run`, `test`) check this name when they collect the package's sources. A dependency's executables are not built, so they are not checked. The package name itself is refused by `cuno new` and `cuno init` ([commands.md](commands.md#cuno-new-path)).
+The build commands (`build`, `check`, `run`, `test`) check this name when they collect the package's sources. A dependency's executables are not built, so they are not checked. The package name itself is refused by `cuno new` and `cuno init` ([Commands specification](commands.md#cuno-new-path)).
 
 On Windows, file and directory names are handled without regard to case. `src/Main.cpp` is the default entry file too, and a `[[bin]]` `path` written `SRC/Main.cpp` is the same file as `src/main.cpp`.
 
@@ -148,11 +148,11 @@ warning: src/sub is not built: it has its own Cuno.toml (another package)
 
 - Reason: if only the build linked the sources in it while `cuno fmt` / `cuno lint` skipped it as another package, code that is neither formatted nor analyzed would end up in the executable while both report success.
 
-If the package itself names that directory as a `path` dependency in `[dependencies]`, there is no warning. Its contents are still not read as the package's own sources; it is built as a dependency ([dependencies.md](dependencies.md)).
+If the package itself names that directory as a `path` dependency in `[dependencies]`, there is no warning. Its contents are still not read as the package's own sources; it is built as a dependency ([Dependencies specification](dependencies.md)).
 
 ### Where the package's code lives
 
-The places where the package's code (the C/C++ sources and headers the user writes) lives are the following directories. What `cuno fmt` / `cuno lint` act on is decided from these ([dev-tools.md](dev-tools.md#target-files)).
+The places where the package's code (the C/C++ sources and headers the user writes) lives are the following directories. What `cuno fmt` / `cuno lint` act on is decided from these ([Development tools specification](dev-tools.md#target-files)).
 
 - `src/`, `tests/`, `examples/`, `benches/`
 - The public header directories of `[lib]` ([below](#libraries))
@@ -161,7 +161,7 @@ The places where the package's code (the C/C++ sources and headers the user writ
 
 The following are excluded.
 
-- The output directory (judged by the absolute path of the output directory actually used, including when it is changed with `--target-dir` and the like; [build.md](build.md#output-directory))
+- The output directory (judged by the absolute path of the output directory actually used, including when it is changed with `--target-dir` and the like; [Build specification](build.md#output-directory))
 - A directory with its own `Cuno.toml` (another package). This includes one of the places listed above that has one itself.
   - The project root is not excluded.
   - When `src/` or `tests/` itself has one, it is an error ([Entry files and package body](#entry-files-and-package-body)).
@@ -192,7 +192,7 @@ These places are decided by directories alone, not by the selected compiler, pro
 
 If tests are written in an entry file, cuno warns that they will not be run.
 
-**Every file of the test build is compiled with `CUNO_TEST` defined, and the package body is compiled once and shared by every test executable**. The in-source tests are therefore registered in the executables in `tests/` as well, but cuno does not run them there ("Execution" in [testing.md](testing.md)).
+**Every file of the test build is compiled with `CUNO_TEST` defined, and the package body is compiled once and shared by every test executable**. The in-source tests are therefore registered in the executables in `tests/` as well, but cuno does not run them there ("Execution" in [Testing specification](testing.md)).
 
 - Reason: compiling the files in `tests/` and the body with different definitions makes a type or inline function whose shape changes under `#ifdef CUNO_TEST` exist two ways in one program, so tests of correct code fail or tests of wrong code pass. No compiler or linker detects this.
 
@@ -253,9 +253,9 @@ clang and clang-cl make an empty import library, and a dependent's link finds th
 
 Of the library's artifacts, the static library, the import library, and the `.pdb` / `.exp` that the link makes alongside them go in `lib/` in the profile directory of the output directory.
 
-- Reason: the default executable has the package's name, so the `.pdb` its link makes and the shared library's `.pdb` would overwrite each other in the same directory (the import library of a `shared` package's executable is not made; [build.md](build.md#linking)).
+- Reason: the default executable has the package's name, so the `.pdb` its link makes and the shared library's `.pdb` would overwrite each other in the same directory (the import library of a `shared` package's executable is not made; [Build specification](build.md#linking)).
 
-The DLL alone goes in the same profile directory as the executables ([build.md](build.md#output-directory)). Where `lib/` and the DLL go is the same for every compiler.
+The DLL alone goes in the same profile directory as the executables ([Build specification](build.md#output-directory)). Where `lib/` and the DLL go is the same for every compiler.
 
 - Reason: Windows looks for a DLL in the executable's directory. In `lib/`, an executable that uses the DLL would not start outside cuno (run by hand, in a debugger, or shipped).
 
@@ -265,10 +265,10 @@ The DLL alone goes in the same profile directory as the executables ([build.md](
 
 - In the compilation of a `kind = "shared"` package itself (the body, entry files, tests), it is the export marker (`__declspec(dllexport)` on Windows, for MSVC, clang-cl, clang and GCC alike; on Linux it is `__attribute__((visibility("default")))`, and that package's sources are compiled with `-fvisibility=hidden`).
   - Reason: by default Linux exports every symbol, but then a missing marker goes unnoticed on Linux and first shows up as a link error on Windows. Exporting only what is marked exports the same symbols on every OS.
-- In the compilation of a package that depends on that library, it is the import marker (`__declspec(dllimport)` on Windows, `__attribute__((visibility("default")))` on Linux; for dependencies, see [dependencies.md](dependencies.md)).
+- In the compilation of a package that depends on that library, it is the import marker (`__declspec(dllimport)` on Windows, `__attribute__((visibility("default")))` on Linux; for dependencies, see [Dependencies specification](dependencies.md)).
 - With `static` and `header-only`, it is empty in both.
 
-Reason: a Windows DLL exports only what is marked, and the importing side needs a marker too. How to write it differs by compiler, so cuno defines it and the user writes a single name (design principle 4 in [concept.md](../concept.md)). The body is compiled once and shared with the executables and tests, so the value does not change within the package itself.
+Reason: a Windows DLL exports only what is marked, and the importing side needs a marker too. How to write it differs by compiler, so cuno defines it and the user writes a single name (design principle 4 in [concept](../concept.md)). The body is compiled once and shared with the executables and tests, so the value does not change within the package itself.
 
 In a `[lib]` package, any entry of any `defines` in `Cuno.toml` (`[build]`, every `[platform.<OS>.build]`, every `[profile.<name>.build]`, including layers this build does not use) whose name before `=` is `<NAME>_API` is an error when `Cuno.toml` is read (exit code 3). `[build.<compiler>] flags` are not examined (raw flags are the user's responsibility).
 
@@ -293,4 +293,4 @@ A package without `[lib]` is as before: no executable is an error.
 ## Open questions
 
 - The full set of `Cuno.toml` keys for specifying the layout
-- Handling of DLLs for hot reloading (to be handled Later as shared libraries + reload support on the executable side)
+- Handling of DLLs for hot reloading (we think it is handled as shared libraries plus reload support on the executable side)

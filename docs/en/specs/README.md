@@ -28,21 +28,11 @@ Not a spec: for people coming from other tools (CMake, Visual Studio, clang-form
 
 ### Open questions
 
-Items in the "Open questions" section of each document do not have a decided specification yet. They are handled as follows.
+Items in the "Open questions" section of each document do not have a decided specification yet. Each is decided before the feature is implemented, and the decision is written back into the relevant document in this directory.
 
-- Items related to the MVP: decided during the design phase of implementation, and the decision is written back into the relevant document in this directory.
-- Items related to stages after the MVP: decided before implementation of that stage begins, and written back in the same way.
-- Content marked as an "initial proposal" (such as the mapping between settings and compiler flags) is verified and finalized during implementation, then written back.
+### What is not implemented
 
-### Timeline labels
-
-| Label | Meaning |
-|---|---|
-| MVP | Included in the first version (scope in [overview.md](overview.md)) |
-| Right after MVP | Top priority after the MVP (GCC support, `cuno init`, `cuno toolchain list` / `default`, `cuno self update`) |
-| Dependency management stages 1–3 | Stages of dependency management ([dependencies.md](dependencies.md)). Stage 1 is started next, after the "Right after MVP" items |
-| Later | After "Right after MVP". The order is decided when work begins |
-| Future | No plans to start at present. Considered when the need arises |
+The specifications describe what cuno implements today. Anything not implemented yet is marked "not implemented". When it will be implemented is not written here; that belongs to the [roadmap](../roadmap.md).
 
 ## Writing style
 
@@ -60,3 +50,5 @@ Every document in `docs/ja/` follows the style below. The aim is that what has b
 10. **Open questions last**: an "Open questions" section, if any, is the last section of the page.
 11. **Headings**: short noun phrases. A heading that code cites may be changed only together with every citation of it (`cargo test --test spec_citations` catches a missed one).
 12. **Additions follow the existing form**: when adding a rule, add it in the form the section already uses (a value table, a `Reason:` item, a code block of output). Do not invent a new form.
+13. **Facts apart from views**: a specification states facts (how cuno behaves, what was decided, and why). A view or an assessment ends in "we think" or "I think", so it reads apart from the facts.
+14. **Link text is the page name**: a link to another document carries the page's name ("Build specification"), not its file name (`build.md`).

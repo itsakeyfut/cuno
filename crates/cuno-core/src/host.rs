@@ -15,7 +15,7 @@ pub enum HostOs {
     Windows,
     /// Linux.
     Linux,
-    /// macOS (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// macOS (`docs/en/specs/toolchain.md`, "macOS").
     Macos,
     /// Any other system, by the name Rust gives it (`macos`), so that what
     /// cuno cannot do there yet can say where it is.
@@ -38,7 +38,7 @@ impl HostOs {
 
     /// How this system's file systems compare names: on Windows and macOS,
     /// whose default file system (APFS) does too, without regard to case
-    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// (`docs/en/specs/toolchain.md`, "macOS").
     pub fn name_case(self) -> NameCase {
         match self {
             HostOs::Windows | HostOs::Macos => NameCase::Insensitive,

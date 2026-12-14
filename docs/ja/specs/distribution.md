@@ -6,7 +6,7 @@ cuno 自体をどう配布し、どう運営するかを決める。ライセン
 
 **MIT と Apache-2.0 のデュアルライセンス**（利用者がどちらかを選べる）。
 
-- 理由: `cuno/test.h` などの同梱ヘッダは利用者のコードと一緒にコンパイルされるため、ゲーム会社などが製品開発に使っても問題にならない緩いライセンスである必要がある。Rust エコシステムの標準でもあり、Apache-2.0 の特許条項は企業にとっての安心材料になる。
+- 理由: `cuno/test.h` などの同梱ヘッダは利用者のコードと一緒にコンパイルされるため、ゲーム会社などが製品開発に使っても問題にならない緩いライセンスである必要がある。Apache-2.0 の特許条項は企業にとっての安心材料になる。
 
 ## 配布形態
 
@@ -18,7 +18,7 @@ cuno 自体をどう配布し、どう運営するかを決める。ライセン
   - リリースごとに `v<バージョン>` のタグを付け、`CHANGELOG.md` のそのバージョンの節をリリースノートにする。
   - 添付するのは `cuno-<バージョン>-x86_64-pc-windows-msvc.zip`（`cuno.exe`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、その SHA-256 を書いた `cuno-<バージョン>-x86_64-pc-windows-msvc.zip.sha256`。
   - バイナリにコード署名はしない。初めて実行するときに Windows の SmartScreen が警告することがある。
-    - 理由: 証明書の取得と管理が要り、それがリリースの前提になる。winget などに対応するときにあらためて検討する。
+    - 理由: 証明書の取得と管理が要り、それがリリースの前提になる。winget などに対応するときに、あらためて検討すると考えている。
   - zip、その `.sha256`、`install.ps1` には、GitHub のビルドの出どころの証明（build provenance attestation）を付ける。次のコマンドで、このリポジトリのリリースのワークフローが作ったものかを確かめられる。
 
     ```text
@@ -29,7 +29,7 @@ cuno 自体をどう配布し、どう運営するかを決める。ライセン
     - `--signer-workflow` がないと、このリポジトリのどのワークフローの証明でも通る。
     - `install.ps1` はこれを確かめない（`gh` を必須にしないため）。
   - 正式版のリリースでは、全クレートを crates.io にも公開する（`cargo install --locked cuno` で入る）。候補版は crates.io に出さない（[リリースの流れ](#リリースの流れ)）。
-- Windows: PowerShell のワンライナー（[下記](#powershell-のワンライナー)）。winget / Scoop は後で対応する。
+- Windows: PowerShell のワンライナー（[下記](#powershell-のワンライナー)）。winget / Scoop での配布は未実装。
 - Linux・macOS: シェルのワンライナー（[下記](#シェルのワンライナーlinuxmacos)）。
   - リリースには `cuno-<バージョン>-x86_64-unknown-linux-musl.tar.gz` と `cuno-<バージョン>-aarch64-apple-darwin.tar.gz`（どちらも `cuno`、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE` を直下に置く）と、それぞれの `.sha256`、`install.sh` も添付し、Windows のものと同じく証明を付ける。
 - Rust 利用者向け: `cargo install --locked cuno`。
@@ -39,7 +39,7 @@ cuno 自体をどう配布し、どう運営するかを決める。ライセン
 
 管理ディレクトリは、全 OS で `~/.cuno`（Windows は `%USERPROFILE%\.cuno`）。
 
-- 理由: 場所が 1 か所で説明しやすく、消すのも簡単。cargo / rustup と同じ形。OS 流の場所（Windows の `%LOCALAPPDATA%`、Linux の XDG）は作法に沿うが、OS ごとに場所が変わり分散するため採用しない。
+- 理由: 場所が 1 か所で説明しやすく、消すのも簡単。OS 流の場所（Windows の `%LOCALAPPDATA%`、Linux の XDG）は作法に沿うが、OS ごとに場所が変わり分散するため採用しない。
 
 Linux の `~` は環境変数 `HOME` で、`USERPROFILE` は読まない。
 
@@ -51,14 +51,14 @@ Linux の `~` は環境変数 `HOME` で、`USERPROFILE` は読まない。
 
 | 中身 | 内容 |
 |---|---|
-| `config.toml` | ユーザー単位の設定（[manifest.md](manifest.md)） |
-| `bin/` | cuno 本体（PowerShell のワンライナー等、cuno 自身のインストーラで入れた場合。winget / Scoop / `cargo install` で入れた場合はそれぞれの場所に置かれ、`cuno self update` もそれぞれの更新手段に案内する） |
+| `config.toml` | ユーザー単位の設定（[設定ファイルの仕様](manifest.md)） |
+| `bin/` | cuno 本体（PowerShell のワンライナー等、cuno 自身のインストーラで入れた場合。`cargo install` で入れた場合は cargo の場所に置かれ、`cuno self update` も cargo での更新を案内する） |
 | `include/<cuno のバージョン>/` | 同梱ヘッダの展開先。cuno のバージョンごとに分け、cuno を更新しても既存プロジェクトのビルドが壊れないようにする |
 | `registry/` | レシピインデックス |
 | `sources/` | 依存のソース |
 | `builds/` | ビルド済み依存のキャッシュ |
-| `tools/` | レシピのビルドに使う、版を固定した CMake と Ninja（[dependencies.md](dependencies.md#ビルド)） |
-| `toolchains/` | 自動インストールしたコンパイラ |
+| `tools/` | レシピのビルドに使う、版を固定した CMake と Ninja（[依存ライブラリの仕様](dependencies.md#ビルド)） |
+| `toolchains/` | 自動インストールしたコンパイラ（未実装） |
 
 同梱ヘッダは、ビルドするコマンドがビルドの前に書き出す。中身が同じファイルは書き直さない。書き出せない場合はエラー（終了コード 3）。
 
@@ -118,7 +118,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 
 Linux の cuno は musl で静的にリンクする（`x86_64-unknown-linux-musl`）。
 
-- 理由: どのディストリビューションでも、glibc の版に関係なく 1 つのファイルで動く（[concept.md](../concept.md) の設計原則 7）。cuno は計算をほとんどせずにほかのプログラムを起動するので、musl のメモリ確保の遅さは効かない。
+- 理由: どのディストリビューションでも、glibc の版に関係なく 1 つのファイルで動く（[コンセプト](../concept.md) の設計原則 7）。cuno は計算をほとんどせずにほかのプログラムを起動するので、musl のメモリ確保の遅さは効かない。
 
 macOS の cuno は arm64（`aarch64-apple-darwin`）。`install.sh` は `uname` で macOS の arm64 を見分けて、その tar.gz を取る。ほかの macOS（Intel）は、何も置かずにエラーで止まる。
 
@@ -151,7 +151,7 @@ Linux では `PATH` の `curl` を使う。展開に使う `tar` も同じ。
 
 ## 自己更新
 
-`cuno self update` で最新のリリースに更新する（[commands.md](commands.md#cuno-self-update)）。
+`cuno self update` で最新のリリースに更新する（[コマンドの仕様](commands.md#cuno-self-update)）。
 
 入れ方は、実行中の `cuno.exe`（Linux では `cuno`）の場所で見分ける（パスの同一性で比べる）。Linux では、下の `\bin\cuno.exe` を `/bin/cuno` と読む。
 
@@ -162,11 +162,11 @@ Linux では `PATH` の `curl` を使う。展開に使う `tar` も同じ。
 
 理由: インストーラが入れ方を記録すると、記録と実際の場所が食い違ったとき（別の場所の cuno から実行したときなど）に、違う `cuno.exe` を書き換えうる。場所で見分ければ、食い違う記録がない。
 
-アンインストールは `cuno self uninstall`（[commands.md](commands.md#cuno-self-uninstall)）。
+アンインストールは `cuno self uninstall`（[コマンドの仕様](commands.md#cuno-self-uninstall)）。
 
 ## cuno 自体の対応環境
 
-Windows x64 → Linux x64 → macOS（arm64）の順に対応する。macOS の Intel（x86_64）は対象にしない。
+Windows x64、Linux x64、macOS（arm64）に対応する。macOS の Intel（x86_64）は対象にしない。
 
 ## バージョン方針
 
@@ -178,7 +178,7 @@ cuno 自体はセマンティックバージョニング。
 
 1.0 以降は `Cuno.toml` の後方互換を保証する（古い `Cuno.toml` が新しい cuno でそのまま動く）。
 
-1.0 にするかどうかは、実務での採用が報告された時点で検討する。マイルストーンの完了だけでは 1.0 にしない（[roadmap.md](../roadmap.md)）。
+1.0 にするかどうかは、実務での採用が報告された時点で検討すると考えている。マイルストーンの完了だけでは 1.0 にしない（[ロードマップ](../roadmap.md)）。
 
 ## リリースの流れ
 
@@ -231,7 +231,7 @@ cuno 自体はセマンティックバージョニング。
 ## 貢献の受け入れ
 
 - GitHub の Issue / PR で受け付ける。
-- CONTRIBUTING.md に、コンパイラ追加手順（[toolchain.md](toolchain.md)）を含める。
+- CONTRIBUTING.md は未実装。置くときは、コンパイラ追加手順（[ツールチェーンの仕様](toolchain.md)）を含める。
 
 ## 未決
 

@@ -88,7 +88,7 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     }
     match input.kind.family() {
         // On Linux, none: the driver's default is the target
-        // (toolchain.md, "Linux (M8)").
+        // (toolchain.md, "Linux").
         Family::Llvm => {
             if let Some(switch) = target_switch(input.target, input.kind) {
                 out.0.push(switch.into());
@@ -332,7 +332,7 @@ pub fn color_args(kind: CompilerKind, color: bool) -> Vec<OsString> {
 /// What an editor or a tool reading compile_commands.json needs beyond
 /// the build's own flags, because the build is given it in its
 /// environment: on macOS the SDK (`-isysroot <sdk>`) from `SDKROOT`
-/// (`docs/en/specs/toolchain.md`, "macOS (M8)"). `sdk` is the build
+/// (`docs/en/specs/toolchain.md`, "macOS"). `sdk` is the build
 /// environment's `SDKROOT`.
 pub fn editor_only_flags(kind: CompilerKind, target: Target, sdk: Option<&OsStr>) -> Vec<String> {
     match target.os() {
@@ -780,7 +780,7 @@ mod tests {
     }
 
     /// On Linux an LLVM driver is told no target, the compiler's default
-    /// being the one cuno builds for (`toolchain.md`, "Linux (M8)"), and
+    /// being the one cuno builds for (`toolchain.md`, "Linux"), and
     /// Clang gets no MSVC standard library switch with exceptions off;
     /// GCC's flags are as on Windows.
     ///

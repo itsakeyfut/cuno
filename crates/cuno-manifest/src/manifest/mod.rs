@@ -76,8 +76,8 @@ pub struct Manifest {
     /// `[[bin]]`; `None` when none is written, so executables are found
     /// automatically (`build.md`).
     pub bins: Option<Vec<Bin>>,
-    /// `[dependencies]`, by name (`docs/en/specs/dependencies.md`, "Stage
-    /// 1: using cuno-format packages from Git / URL / path").
+    /// `[dependencies]`, by name (`docs/en/specs/dependencies.md`, "Using
+    /// cuno-format packages from Git / URL / path").
     pub dependencies: BTreeMap<String, Dependency>,
     /// `[lib]`; `None` when it is not written, so the package builds no
     /// library (`docs/en/specs/project-layout.md`, "Libraries").

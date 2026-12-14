@@ -9,14 +9,14 @@ All three major families are supported.
 | Family | Compilers |
 |---|---|
 | GCC family | GCC, MinGW-w64 |
-| Clang family | Clang, clang-cl, Apple Clang, Emscripten, Android NDK, Intel oneAPI (icx) |
+| Clang family | Clang, clang-cl, Apple Clang, Emscripten (not implemented), Android NDK (not implemented), Intel oneAPI (icx) (not implemented) |
 | MSVC family | cl.exe |
 
 Option syntax is largely shared between the GCC and Clang families, and shared between MSVC and clang-cl.
 
-NVCC (CUDA) is deferred.
+NVCC (CUDA) is not implemented.
 
-Console SDKs (PS5 / Switch, etc.) are not officially supported due to NDAs, but the design allows supporting them via extensions.
+Console SDKs (PS5 / Switch, etc.) are not officially supported, because of NDAs. We think the design should allow supporting them through extensions.
 
 ### safec
 
@@ -32,16 +32,18 @@ As with other compilers, it is supported by implementing the compiler abstractio
 - Emitting native object files directly
 - A two-stage approach that translates to C, etc., and has an existing compiler compile it afterward
 
-### MVP targets
+### Windows
 
 - OS: Windows 11
 - Compilers: **MSVC** and **Clang (including clang-cl)**
 
-GCC is added right after MVP, starting with MinGW-w64 on Windows (target `x86_64-w64-mingw32`). MinGW does not use the MSVC toolset and runs on its own runtime, so it works without Visual Studio.
+On Windows, cuno supports GCC as MinGW-w64 (target `x86_64-w64-mingw32`). MinGW does not use the MSVC toolset and runs on its own runtime, so it works without Visual Studio.
 
-- Reason: cuno itself stays on Windows and only the set of compilers grows. GCC on Linux is handled in M8, where cuno itself runs on Linux.
+- Reason: cuno itself stays on Windows and only the set of compilers grows.
 
-### Linux (M8)
+GCC on Linux is covered in [Linux](#linux).
+
+### Linux
 
 The OS is Linux x86_64. The compilers are **GCC** and **Clang**.
 
@@ -82,7 +84,7 @@ error: `<name>` is not available on Linux
 help: use gcc or clang
 ```
 
-It is an error when the compiler is selected (the build commands, `cuno doctor`). `cuno new --compiler msvc` and `cuno toolchain default msvc`, which only write the name, accept it on Linux too (`toolchain default` warns, as it does for any compiler that cannot be used; [commands.md](commands.md#cuno-toolchain-default-compiler)).
+It is an error when the compiler is selected (the build commands, `cuno doctor`). `cuno new --compiler msvc` and `cuno toolchain default msvc`, which only write the name, accept it on Linux too (`toolchain default` warns, as it does for any compiler that cannot be used; [Commands specification](commands.md#cuno-toolchain-default-compiler)).
 
 - Reason: so the same `Cuno.toml` or user-level config can be shared with Windows. Writing a name does not depend on the OS.
 
@@ -90,7 +92,7 @@ Of what is read when GCC is found ("MinGW (GCC)"), whether the C runtime is UCRT
 
 - Reason: a Linux GCC has no `_mingw.h`, so with `-include _mingw.h` preprocessing fails and every GCC would be judged as not running. Whether the runtime is UCRT is a question about Windows' C runtime; selection on Linux is decided by `-dumpmachine` and the version alone.
 
-### macOS (M8)
+### macOS
 
 The OS is macOS arm64 (Apple silicon). The compilers are **Apple Clang** (`apple-clang`) and **LLVM Clang** (`clang`). The default for automatic selection is `apple-clang`.
 
@@ -116,7 +118,7 @@ The commands in `compile_commands.json` name the same SDK as `-isysroot <SDK>`.
 
 The oldest macOS version the program runs on (the deployment target) is not specified; it is left to the compiler's default (`MACOSX_DEPLOYMENT_TARGET` if set, otherwise decided from the SDK and the version of the host).
 
-The command's identity includes the following ([build.md](build.md#deciding-what-changed)).
+The command's identity includes the following ([Build specification](build.md#deciding-what-changed)).
 
 - The first line of the compiler's `--version`
   - Reason: Apple Clang updates its contents without changing its version number (from `clang-1600.0.26.3` to `.6` while staying Apple clang 16.0.0). The first line contains the build number.
@@ -137,7 +139,7 @@ On macOS, file and directory names are compared without regard to case, as on Wi
 
 - Reason: macOS's default file system (APFS) is case-insensitive. Comparing with case would treat the same directory as two, like `Target/` and `target/`, and could slip past the protection of the output directory. On a case-sensitive volume, cuno errs the other way: it treats two different files as the same and stops with a readable error.
 
-The C++ standard library is the compiler's default (libc++). `apple-clang` takes flags in the same form as `clang`, and the `flags` of `[build.clang]` are passed to `apple-clang` too ([manifest.md](manifest.md)).
+The C++ standard library is the compiler's default (libc++). `apple-clang` takes flags in the same form as `clang`, and the `flags` of `[build.clang]` are passed to `apple-clang` too ([Configuration files specification](manifest.md)).
 
 When `msvc`, `clang-cl` or `gcc` is selected on macOS, it is an error (exit code 3). As with `msvc` on Linux, this happens only when the compiler is selected; writing the name alone is accepted.
 
@@ -146,11 +148,11 @@ error: `<name>` is not available on macOS
 help: use apple-clang or clang
 ```
 
-- Reason: `gcc` on macOS is in most cases another name for Apple Clang, and treating it as GCC would silently build with a different compiler. A real GCC (Homebrew's `gcc-14` and the like) will be added later, when it is needed.
+- Reason: `gcc` on macOS is in most cases another name for Apple Clang, and treating it as GCC would silently build with a different compiler. Support for a real GCC (Homebrew's `gcc-14` and the like) is not implemented; we think it can be added when it is needed.
 
 When `apple-clang` is selected on Linux or Windows, it is the same form of error (exit code 3). The `help:` is `use gcc or clang` on Linux and `use msvc, clang, clang-cl or gcc` on Windows.
 
-clang-format and clang-tidy are not included with Apple Clang, so fmt and lint on macOS use a separately installed LLVM ([dev-tools.md](dev-tools.md)). The LLVM tools (`clang`, clang-format and clang-tidy) are looked for on `PATH` and in `[toolchain.paths]` only, as on Linux. Homebrew's LLVM location (`$(brew --prefix llvm)/bin`) is not searched.
+clang-format and clang-tidy are not included with Apple Clang, so fmt and lint on macOS use a separately installed LLVM ([Development tools specification](dev-tools.md)). The LLVM tools (`clang`, clang-format and clang-tidy) are looked for on `PATH` and in `[toolchain.paths]` only, as on Linux. Homebrew's LLVM location (`$(brew --prefix llvm)/bin`) is not searched.
 
 - Reason: adding places to look on one system would let the same `Cuno.toml` select different tools depending on how the machine was set up. When none is found, the `help:` says how to add it to `PATH` (above).
 
@@ -163,9 +165,9 @@ clang-format and clang-tidy are not included with Apple Clang, so fmt and lint o
 
 If the compiler in use does not accept the standard specified in `c-std` / `cxx-std` (e.g. `c++23` below cl 19.52, `c23` below cl 19.37, `c++23` below GCC 11), it is an error, and cuno indicates the required compiler version.
 
-What is checked is each key that is written, and the standard of the package's language ([manifest.md](manifest.md#package); C with `c-std` alone, C++ otherwise), the default if it is not written. The default of the other language, when not written, is not checked (there are often no sources in that language).
+What is checked is each key that is written, and the standard of the package's language ([Configuration files specification](manifest.md#package); C with `c-std` alone, C++ otherwise), the default if it is not written. The default of the other language, when not written, is not checked (there are often no sources in that language).
 
-A dependency's standards are checked the same way, from `c-std` / `cxx-std` in that dependency's `Cuno.toml` (its sources are compiled with them; [dependencies.md](dependencies.md#building-together-with-dependencies)). A header-only dependency (`[lib] kind = "header-only"`) is not checked: its headers are compiled inside the sources that use them, at those sources' standard, and nothing is compiled at its own.
+A dependency's standards are checked the same way, from `c-std` / `cxx-std` in that dependency's `Cuno.toml` (its sources are compiled with them; [Dependencies specification](dependencies.md#building-together-with-dependencies)). A header-only dependency (`[lib] kind = "header-only"`) is not checked: its headers are compiled inside the sources that use them, at those sources' standard, and nothing is compiled at its own.
 
 If a dependency's standard is not accepted, it is an error with the dependency's name and the place of its `Cuno.toml` before it.
 
@@ -175,7 +177,7 @@ error: `<name>` (<path>): <the error above>
 
 cl only warns about a `/std` it does not know and ignores it, so whether it is accepted is decided from the compiler's version.
 
-The mapping from `c-std` / `cxx-std` to each compiler's standard flag is in [build.md](build.md#settings-and-flags).
+The mapping from `c-std` / `cxx-std` to each compiler's standard flag is in [Build specification](build.md#settings-and-flags).
 
 ### Minimum compiler versions
 
@@ -223,7 +225,7 @@ The file is placed outside the project (in a temporary directory), and the compi
 
 **The same check applies to clang-tidy.** clang-tidy analyzes with the commands in compile_commands.json and reads the MSVC standard headers, so an old clang-tidy fails on every file with STL1000.
 
-Method: clang-tidy analyzes the same file with `--checks=-*,readability-braces-around-statements` (with no check enabled it stops without analyzing, so one harmless check is enabled) and, after `--`, the command compile_commands.json would write for that file. That is, the compile conditions of the `dev` profile with `CUNO_TEST` defined, plus the MSVC / Windows SDK include paths and the MSVC version (`-fms-compatibility-version`), rewritten into the form clang-based tools read ([build.md](build.md#output)).
+Method: clang-tidy analyzes the same file with `--checks=-*,readability-braces-around-statements` (with no check enabled it stops without analyzing, so one harmless check is enabled) and, after `--`, the command compile_commands.json would write for that file. That is, the compile conditions of the `dev` profile with `CUNO_TEST` defined, plus the MSVC / Windows SDK include paths and the MSVC version (`-fms-compatibility-version`), rewritten into the form clang-based tools read ([Build specification](build.md#output)).
 
 - Reason: `cuno lint` runs clang-tidy with the commands in compile_commands.json. Checking under other conditions (for example the build's profile, no `CUNO_TEST`, or giving the include paths only through the `INCLUDE` environment variable) could let a clang-tidy that `cuno doctor` reported as fine fail in `cuno lint`, which analyzes with a different command.
 
@@ -243,7 +245,7 @@ The check is made for each package whose language is C++, with that package's se
 
 - Reason: a dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build.
 
-`cuno check` and `cuno lint` compile no dependency, so they make no check with a dependency's settings. Both still build the dependencies from the recipe index ([dependencies.md](dependencies.md#building)), so those are checked as the build commands check them.
+`cuno check` and `cuno lint` compile no dependency, so they make no check with a dependency's settings. Both still build the dependencies from the recipe index ([Dependencies specification](dependencies.md#building)), so those are checked as the build commands check them.
 
 A check with a dependency's settings that fails is an error with the dependency's name and the place of its `Cuno.toml` before it.
 
@@ -288,11 +290,11 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
 - Reason: adding the kind makes the `match`es of steps 3 to 6 compile errors all at once, and tests run with the real compiler fail on CI unless CI installs it, so neither group can be split further.
 
 1. **Write the spec first.** In this document, write where it is looked for and in what order, how its version is read, the conditions for choosing it, and its minimum version.
-   - Add a column to every table in [build.md](build.md#settings-and-flags), and check every flag against the real compiler.
+   - Add a column to every table in [Build specification](build.md#settings-and-flags), and check every flag against the real compiler.
    - What the tables do not answer (how the runtime is chosen, how `check` works, LTO) is written with its reasons.
 2. **Detection** (`cuno-toolchain`). Make a detection module for the compiler (GCC's is `gcc.rs`).
    - The search order: the `[toolchain.paths]` setting, `PATH`, then the distribution's standard places. The same file is listed once.
-   - Read what choosing it needs, such as its version, whether it is a pre-release, its target and its runtime, from output that no language setting changes (GCC's `-dumpfullversion`, `-dumpmachine`). Run it in the environment the build gives it (GCC with its own directory added to `PATH`, and the variables a compiler is not given removed; [architecture.md](architecture.md), "Environment of a child program"), and in a working directory where it reads none of the project's files.
+   - Read what choosing it needs, such as its version, whether it is a pre-release, its target and its runtime, from output that no language setting changes (GCC's `-dumpfullversion`, `-dumpmachine`). Run it in the environment the build gives it (GCC with its own directory added to `PATH`, and the variables a compiler is not given removed; [Internal structure specification](architecture.md), "Environment of a child program"), and in a working directory where it reads none of the project's files.
    - Look for it only when it is used: when it is chosen (`toolchain::ready` in `cuno-build`) and in `cuno doctor`. Builds with other compilers, `fmt` and `lint` do not start it.
    - The `[toolchain.paths]` setting is read through an accessor on `Settings` in `cuno-manifest` (GCC's is `Settings::gcc_path`). Check that `Tool` in `config.rs` has the tool, and add it to the settings table's test.
 3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and answer every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main answers:
@@ -305,7 +307,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
    - For a compiler that uses no MSVC toolset, check that a missing Visual Studio does not stop its build (`toolchain::ready`) and that `cuno doctor` does not report it as a problem.
 5. **Environment** (`prepare.rs`). Build the environment it runs in.
    - Add the environment variables it reads for itself to the list of variables a compiler is not given (`Child::Compiler` in `cuno-core`), so they are left out.
-   - Give `Prepared` what identifies its commands for deciding what changed: its standard header directories (`Prepared::include_dirs`) and the runtime files it links into every program, so that a file of the same name appearing is not missed ([build.md](build.md#deciding-what-changed)).
+   - Give `Prepared` what identifies its commands for deciding what changed: its standard header directories (`Prepared::include_dirs`) and the runtime files it links into every program, so that a file of the same name appearing is not missed ([Build specification](build.md#deciding-what-changed)).
 6. **Flags** (`flags/`). Every row in `compile.rs` and `link.rs`, plus `library_files` (the file names its linker tries for a library, in the order it tries them), the color flags, the header dependency file, and the versions that accept each standard (`check_edition`).
    - The command given to clang-based tools (`clang_tools.rs`) names the target and the version macro the build sees (`-fgnuc-version` for GCC; which version is told through which macro is answered in the per-family `match` of `ToolContext::of`).
    - For a compiler that does not use the MSVC standard library, clang-tidy's standard library check (`toolchain::tidy_compile`) is not made.
@@ -319,7 +321,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
      - Pass on a Windows whose ANSI code page holds those characters (Japanese, CP932) and on one whose code page does not (English, CP1252, which CI's Windows uses).
      - Reason: for GCC, the failure caused by the project directory's name was found only in review, and the one caused by the temporary directory only in CI. The second passed locally on CP932 and failed on CI's CP1252 ([MinGW (GCC)](#mingw-gcc), "Paths that are not ASCII").
 9. **CI.** In the test job of `.github/workflows/ci.yml`, install it where users install it. The tests fail if it is not found.
-10. **Documents.** Correct the lists of compiler names and what is "not supported yet" in [commands.md](commands.md) and [manifest.md](manifest.md).
+10. **Documents.** Correct the lists of compiler names and what is "not supported yet" in [Commands specification](commands.md) and [Configuration files specification](manifest.md).
 
 ## Environment resolution on Windows
 
@@ -421,7 +423,7 @@ cuno searches PATH, Visual Studio installation locations (vswhere), LLVM's stand
 - Only the absolute directories in `PATH` are searched, in the order they are written ([how LLVM is looked for](#llvm-clang--clang-cl--clang-format--clang-tidy)).
 - Outside Windows, a file without execute permission is skipped even if its name matches, and the search moves on. As in a shell, a non-executable file of the same name earlier in `PATH` does not stop the real one after it from being used. Any one execute bit is enough, whoever it belongs to; whether the current user may run the file is not checked. A directory never counts. Windows has no execute permission, so any file will do.
   - Reason: without the skip, cuno would pick the non-executable file, fail to start it (`Permission denied`), and never use the real one further on.
-- Adding `.exe` to the name happens on Windows only. Which names are looked for is decided per program (`gcc.exe` and so on for compilers; [build.md](build.md#custom-rules) for custom rules).
+- Adding `.exe` to the name happens on Windows only. Which names are looked for is decided per program (`gcc.exe` and so on for compilers; [Build specification](build.md#custom-rules) for custom rules).
 
 **A tool cuno runs for detection and checking is stopped if it does not finish within 30 seconds** (vswhere, reading cl.exe's version, each tool's `--version`, the standard library probe compile). A tool cut off this way is stopped and treated as having failed to run (never as success).
 
@@ -453,7 +455,7 @@ If there is no installation with the C++ x64 tools, or no vswhere, it is an erro
 
 Each of the four tools is looked for in the following order, and every one found is recorded.
 
-1. The path written in `[toolchain.paths]` ([manifest.md](manifest.md))
+1. The path written in `[toolchain.paths]` ([Configuration files specification](manifest.md))
 2. Each directory on `PATH` (absolute ones only; an empty or relative entry would point at cuno's working directory, often the project, where a file named like the tool would then be used, so it is not searched)
 3. On Windows, `%ProgramFiles%\LLVM\bin` (the default location of the official LLVM installer)
 4. On Windows, `VC\Tools\Llvm\x64\bin` of each detected Visual Studio (the Clang bundled with Visual Studio)
@@ -466,7 +468,7 @@ The same file found from several places counts as one.
 - If there is a `Target:` line, its default target (such as `x86_64-pc-windows-msvc`) is recorded.
 - A tool that cannot be started, or exits with an error, is recorded as "failed to run", and no version is read. One with no version line is recorded as "no version". Both stay in the list (so that `cuno doctor` can show them).
 
-Which one is used when several are found is decided by "Selection". It chooses, among those that run, are not pre-releases, and have an MSVC default target (`*-windows-msvc`) on Windows or an x86_64 Linux one on Linux ([Linux (M8)](#linux-m8)), the newest that satisfies the version conditions (a Clang for MinGW cannot be linked together with MSVC; the list keeps this search order).
+Which one is used when several are found is decided by "Selection". It chooses, among those that run, are not pre-releases, and have an MSVC default target (`*-windows-msvc`) on Windows or an x86_64 Linux one on Linux ([Linux](#linux)), the newest that satisfies the version conditions (a Clang for MinGW cannot be linked together with MSVC; the list keeps this search order).
 
 - For clang-format and clang-tidy the default target does not matter (clang-tidy prints none).
 
@@ -489,7 +491,7 @@ A tool not being found is not itself an error in detection. Whether it is needed
 
 GCC (`gcc` and `g++`) is looked for in the following order, and every one found is recorded.
 
-1. The path written in `[toolchain.paths] gcc` ([manifest.md](manifest.md))
+1. The path written in `[toolchain.paths] gcc` ([Configuration files specification](manifest.md))
 2. Each directory on `PATH` (absolute ones only, as for LLVM)
 3. On Windows, the standard MSYS2 locations (`C:\msys64\ucrt64\bin`, then `C:\msys64\mingw64\bin`)
 
@@ -538,17 +540,17 @@ GCC is looked for only when GCC is used (when choosing GCC, and `cuno doctor`). 
 
 Before building, cuno asks the chosen GCC for its include directories (between `#include <...> search starts here:` and `End of search list.` when an empty input is preprocessed with `-E -v -x c++`) and its library directories (the `libraries: =` line of `-print-search-dirs`). The language setting is `LC_ALL=C`, and GCC is run in that GCC's directory. If either cannot be read, it is an error (exit code 3).
 
-- Reason: deciding what changed uses these as it uses MSVC's `INCLUDE` ([build.md](build.md#deciding-what-changed)). Without them, cuno would not notice when a `sys/stat.h` placed in the project starts being read instead of GCC's `sys/stat.h`, and would report success with the old code.
+- Reason: deciding what changed uses these as it uses MSVC's `INCLUDE` ([Build specification](build.md#deciding-what-changed)). Without them, cuno would not notice when a `sys/stat.h` placed in the project starts being read instead of GCC's `sys/stat.h`, and would report success with the old code.
 
 When building (compiling and linking), too, GCC is run in an environment with its directory added to the front of `PATH` (for the same reason as above). The environment in which `cuno run` and the like run the built executable does not get it.
 
-- Reason: with it added, the built executable would run inside cuno even if it needed GCC's DLLs, and that it does not start outside cuno would go unnoticed ([build.md](build.md#rationale)).
+- Reason: with it added, the built executable would run inside cuno even if it needed GCC's DLLs, and that it does not start outside cuno would go unnoticed ([Build specification](build.md#rationale)).
 
 **Paths that are not ASCII.** In MSYS2's GCC, `gcc` and the compiler proper (`cc1`) work in UTF-8, while the assembler (`as`) and the linker (`ld`) work in the ANSI code page (CP932 on Japanese Windows). `as` and `ld` read the UTF-8 paths that `gcc` passes them as different characters, so they cannot open files whose paths are not ASCII (a directory with a Japanese name, the temporary directory of a user with a Japanese user name). cuno handles this as follows.
 
 - Compiling gets `-pipe`. Without it, GCC writes the assembly to a file in the temporary directory and passes that file to `as`, so when the temporary directory is not ASCII (as happens with a Japanese user name), every compile fails.
 - Of the paths passed to GCC, those that `as` and `ld` open (objects, executables, `lib-dirs`) are written relative to the project root when they are inside the project (GCC is run in the root). This is so that a project whose directory name is not ASCII can still be built.
-- File names inside the output directory have their characters that are not ASCII rewritten ([build.md](build.md#output-directory)). This is so that sources and tests whose names are not ASCII can still be built.
+- File names inside the output directory have their characters that are not ASCII rewritten ([Build specification](build.md#output-directory)). This is so that sources and tests whose names are not ASCII can still be built.
 - If a path that is not ASCII would still have to be passed to `as` or `ld`, it is an error (exit code 3) before compiling, naming that path.
   - The path of the output directory is not ASCII, written relative to the root when it is inside the project, or as it is when outside:
 
@@ -615,17 +617,19 @@ On Windows, if Visual Studio / Build Tools is not found, it is an error (Clang a
 
 **When multiple versions of the same compiler are installed**, the newest one that satisfies the version constraint is selected. Preview versions are not selected.
 
-**When clang / clang-cl is selected on Windows, one MSVC toolset is still used** (for the headers, libraries and the resolved environment): the toolset with the newest cl.exe among the complete, non-preview Visual Studio installations. The MSVC version constraint is checked only when MSVC is selected ([manifest.md](manifest.md)).
+**When clang / clang-cl is selected on Windows, one MSVC toolset is still used** (for the headers, libraries and the resolved environment): the toolset with the newest cl.exe among the complete, non-preview Visual Studio installations. The MSVC version constraint is checked only when MSVC is selected ([Configuration files specification](manifest.md)).
 
 ## Version pinning
 
-Write a per-compiler range or exact version in `[toolchain.version]` of `Cuno.toml` ([manifest.md](manifest.md)).
+Write a per-compiler range or exact version in `[toolchain.version]` of `Cuno.toml` ([Configuration files specification](manifest.md)).
 
 Only the constraint for the compiler actually used is checked. If it is not satisfied, it is an error, and cuno indicates how to resolve it.
 
 No separate file like rust-toolchain.toml is created (policy of not adding configuration files).
 
-## Automatic installation (Future)
+## Automatic installation
+
+Automatic installation of compilers is not implemented. We think of the methods as follows.
 
 | Compiler | Method |
 |---|---|
@@ -633,12 +637,13 @@ No separate file like rust-toolchain.toml is created (policy of not adding confi
 | MinGW (GCC) | Same as above |
 | MSVC | Cannot be redistributed by cuno due to licensing. Launch the official Build Tools installer with the required configuration |
 
-## Cross-compilation (Later)
+## Cross-compilation
 
-- MVP only builds for the same environment as the host. The `--target` option is reserved only ([commands.md](commands.md)).
+Cross-compilation is not implemented. Today the target is always the machine that builds, and the `--target` option is only reserved ([Commands specification](commands.md)). We think of it taking the following shape.
+
 - Specified with `--target <target>`. Names follow Rust / LLVM notation (e.g. `x86_64-pc-windows-msvc`, `aarch64-linux-android`, `wasm32-unknown-emscripten`).
 - Locations of each environment's tools (Android NDK, Emscripten, etc.) are written in `.cuno/config.toml` or auto-detected.
-- Build scripts are Lua, so no compiler for the host is needed.
+- Build scripts (not implemented) are written in Lua, so no compiler for the building machine is needed.
 
 ## Open questions
 

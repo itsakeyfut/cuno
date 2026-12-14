@@ -211,7 +211,7 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     // only: a Linux GCC has no `_mingw.h`, and asked to include it would
     // fail to preprocess and be judged unable to run. Selection there reads
     // the target and the version alone (`docs/en/specs/toolchain.md`,
-    // "Linux (M8)").
+    // "Linux").
     let (empty_input, mingw): (&str, &[&str]) = match host {
         HostOs::Windows => ("NUL", &["-include", "_mingw.h"]),
         HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("/dev/null", &[]),

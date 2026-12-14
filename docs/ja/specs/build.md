@@ -1,6 +1,6 @@
 # ビルド
 
-cuno のビルドを決める。ビルドエンジン、差分ビルドと変更の判定、`Cuno.toml` の設定から各コンパイラのフラグへの対応、カスタムビルド処理、出力と出力先、プロファイルを扱う。
+cuno のビルドを定める。ビルドエンジン、差分ビルドと変更の判定、`Cuno.toml` の設定から各コンパイラのフラグへの対応、カスタムビルド処理、出力と出力先、プロファイルを扱う。各設定の正確な項目名は [設定ファイルの仕様](manifest.md) を正とする（このページの例は概要）。
 
 ## ビルドエンジン
 
@@ -8,9 +8,11 @@ cuno のビルドを決める。ビルドエンジン、差分ビルドと変更
 
 Ninja との選択式は採用しない。
 
-- 理由: 2 経路の挙動ずれ・テスト・保守の負担が見合わないため。
+- 理由: 2 経路の挙動のずれ、テスト、保守の負担に見合わないと考えたため。
 
-**ビルドグラフの構築と実行を分離する**。将来 Ninja バックエンドを追加できる余地を残す。
+**ビルドグラフの構築と実行を分離する**。
+
+- 理由: compile_commands.json を、グラフを実行せずにグラフから作るため。Ninja バックエンドを足すことになった場合も、同じグラフから作れると考えている。
 
 ## 差分ビルド・並列ビルド
 
@@ -28,7 +30,7 @@ Ninja との選択式は採用しない。
 - コマンドライン
 - 入力ごとの更新時刻・サイズ・内容のハッシュ
 
-記録するコマンドラインは、引数と、コンパイラの場所・バージョン、cuno が組み立てる環境変数 `INCLUDE` / `LIB` / `LIBPATH`。Clang と GCC に色を付けさせるフラグ（[commands.md](commands.md#形式)）は含めない。
+記録するコマンドラインは、引数と、コンパイラの場所・バージョン、cuno が組み立てる環境変数 `INCLUDE` / `LIB` / `LIBPATH`。Clang と GCC に色を付けさせるフラグ（[コマンドの仕様](commands.md#形式)）は含めない。
 
 - 理由: 環境変数を含めるのは、Windows SDK や MSVC のツールセットが更新されたとき、引数は同じでも読むヘッダとライブラリが変わるため。
 
@@ -40,7 +42,7 @@ Linux の Clang では、Clang 自身のインクルードのディレクトリ�
 
 - 理由: 新しい libstdc++ を入れると、Clang のバージョンも引数も変わらないまま、Clang が探すディレクトリ（`/usr/include/c++/13` から `/usr/include/c++/14` へ）と読む標準ヘッダが変わるため。
 
-記録する入力は、コンパイルならソースとそれが読んだすべてのヘッダ（上のヘッダ依存）。リンクならオブジェクトファイル、依存のライブラリのファイル（[dependencies.md](dependencies.md#依存とともにビルドする)）と、`links` のうち `lib-dirs` で見つかるライブラリ。
+記録する入力は、コンパイルならソースとそれが読んだすべてのヘッダ（上のヘッダ依存）。リンクならオブジェクトファイル、依存のライブラリのファイル（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）と、`links` のうち `lib-dirs` で見つかるライブラリ。
 
 `lib-dirs` で見つかるライブラリとは、`lib-dirs` を順に探し、最初に見つかったライブラリのファイル。ディレクトリごとに探す名前と順は次のとおり。
 
@@ -66,7 +68,7 @@ Linux の Clang では、Clang 自身のインクルードのディレクトリ�
 **調べる名前**: 読んだファイルそれぞれの、次の名前。
 
 - それを含む `include-dirs`、既定のインクルードパス、`INCLUDE` のディレクトリからの相対パス（`#include "sub/cfg.h"` なら `sub/cfg.h`）。
-- GCC では、`INCLUDE` の代わりに GCC 自身のインクルードのディレクトリ（[toolchain.md](toolchain.md#mingwgcc)）を使う。Linux の Clang でも、Clang 自身のインクルードのディレクトリ（GCC と同じく `-E -v -x c++` で Clang が示すもの）を使う。
+- GCC では、`INCLUDE` の代わりに GCC 自身のインクルードのディレクトリ（[ツールチェーンの仕様](toolchain.md#mingwgcc)）を使う。Linux の Clang でも、Clang 自身のインクルードのディレクトリ（GCC と同じく `-E -v -x c++` で Clang が示すもの）を使う。
 - コンパイラのインストール先にあってこれらの外にあるもの（Clang に付属するヘッダなど）は、ファイル名。
 - インクルードした側のディレクトリにしかないヘッダは調べない。`#include "..."` はそこを最初に探すため、先に見つかる場所がない。
 - リンクなら、`links` のすべての名前の、上のライブラリのファイル名（`lib-dirs` で見つからず、システムから読んだものも含む）。
@@ -97,7 +99,7 @@ warning: <path> is dated in the future, so what reads it is built again on every
 
 - 理由: 未来の時刻は、時計が進んでいた（後から直した）、時刻ごと展開したアーカイブや checkout、時計が進んだネットワーク共有などで付く。時刻が未来だと、手順の実行中に編集されたかどうかを時刻から判断できないため、記録すると古いコードのまま成功と報告し得る。記録せずに実行し直せば結果は正しく、警告で理由が分かる（`touch` などで時刻を直せば止まる）。
 
-成功した手順の出力（コンパイラが表示した警告など）も記録とともに保存し、最新で実行しなかった手順は、それをそのまま表示する（[commands.md](commands.md#形式)）。出力のなかった手順は何も保存しない。
+成功した手順の出力（コンパイラが表示した警告など）も記録とともに保存し、最新で実行しなかった手順は、それをそのまま表示する（[コマンドの仕様](commands.md#形式)）。出力のなかった手順は何も保存しない。
 
 `cuno check` の手順（ソース 1 つの確認）も同じように判定する。確認は出力を作らないため、成功したときに cuno が中身のないファイルを出力の代わりに置く。このファイルは記録と同じく cuno 内部のもの。
 
@@ -121,16 +123,16 @@ warning: <path> is dated in the future, so what reads it is built again on every
 |---|---|
 | `src/` | パッケージ本体のヘッダを `#include "calc.h"` のように参照できるように |
 | ルールの生成先のディレクトリ（パッケージにルールがあるときだけ） | ルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)）。`src/` の後なので、同じ名前があれば `src/` のものが見つかる |
-| `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[project-layout.md](project-layout.md#ライブラリ)） |
+| `include/` | `[lib]` のパッケージの公開ヘッダ（`[lib] public-headers`。[プロジェクト構成の仕様](project-layout.md#ライブラリ)） |
 | ルールを実行した依存の生成先のディレクトリ | 依存のルールが作ったヘッダを参照できるように（[カスタムルール](#カスタムルール)の「依存のルール」）。依存ごとに、その依存の公開ヘッダのディレクトリの直前に置く。依存自身のコンパイル（`src/`、生成先、公開ヘッダの順）と同じ順なので、同じ名前のヘッダが両方にあっても、依存とそれを使う側が同じものを見つける |
-| 依存の公開ヘッダのディレクトリ | 依存（依存の依存を含む）のヘッダを参照できるように（[dependencies.md](dependencies.md#依存とともにビルドする)） |
+| 依存の公開ヘッダのディレクトリ | 依存（依存の依存を含む）のヘッダを参照できるように（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)） |
 | 同梱ヘッダの場所（`<管理ディレクトリ>/include/<cuno のバージョン>/`） | **通常ビルドでも常に追加**する。`#include <cuno/test.h>` を `#ifdef CUNO_TEST` で囲まずに書いても、通常ビルドがエラーにならないように |
 
 ## 設定とフラグの対応
 
 `Cuno.toml` の設定と、cuno が常に付けるフラグを、各コンパイラの引数にどう変換するかの一覧。フラグの対応はここだけに書き、他の文書はここを参照する。
 
-`clang` は GNU 形式の Clang（対象は、Windows では `x86_64-pc-windows-msvc`。Linux ではコンパイラの既定で、cuno は `--target` を渡さない。[toolchain.md](toolchain.md#linuxm8)）。`GCC` は、Windows では MinGW-w64 の GCC（対象は `x86_64-w64-mingw32`。[toolchain.md](toolchain.md#mingwgcc)）。
+`clang` は GNU 形式の Clang（対象は、Windows では `x86_64-pc-windows-msvc`。Linux ではコンパイラの既定で、cuno は `--target` を渡さない。[ツールチェーンの仕様](toolchain.md#linux)）。`GCC` は、Windows では MinGW-w64 の GCC（対象は `x86_64-w64-mingw32`。[ツールチェーンの仕様](toolchain.md#mingwgcc)）。
 
 どの対応も、実際の cl・clang-cl・clang・GCC で確かめたもの。
 
@@ -138,14 +140,14 @@ warning: <path> is dated in the future, so what reads it is built again on every
 
 | 対象 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| 常に | `/nologo` `/utf-8` | `/nologo` `/utf-8` `--target=x86_64-pc-windows-msvc` | `--target=x86_64-pc-windows-msvc` | `-pipe`（[toolchain.md](toolchain.md#mingwgcc)） |
+| 常に | `/nologo` `/utf-8` | `/nologo` `/utf-8` `--target=x86_64-pc-windows-msvc` | `--target=x86_64-pc-windows-msvc` | `-pipe`（[ツールチェーンの仕様](toolchain.md#mingwgcc)） |
 | C++ のとき | `/Zc:__cplusplus` | `/Zc:__cplusplus` | — | — |
 | ビルド / `check` | `/c` / `/c`（ビルドと同じ。下記） | `/c` / `/Zs` | `-c` / `-fsyntax-only` | `-c` / `-c`（ビルドと同じ。下記） |
 | 言語（ソースごと） | `/TC` / `/TP` | `/TC` / `/TP` | `-x c` / `-x c++` | `-x c` / `-x c++` |
 | オブジェクトファイル（ビルドのとき） | `/Fo<obj>` | `/Fo<obj>` | `-o <obj>` | `-o <obj>` |
 | ヘッダ依存（ビルドと `check` のとき） | `/sourceDependencies <file>` | `/clang:-MD /clang:-MF<file>` | `-MD -MF <file>` | `-MD -MF <file>` |
 
-`--target=x86_64-pc-windows-msvc` は Windows だけで付ける。Linux では `--target` を付けず、コンパイラの既定の対象でビルドする（[toolchain.md](toolchain.md#linuxm8)）。
+`--target=x86_64-pc-windows-msvc` は Windows だけで付ける。Linux では `--target` を付けず、コンパイラの既定の対象でビルドする（[ツールチェーンの仕様](toolchain.md#linux)）。
 
 ヘッダ依存のファイル `<file>` は、オブジェクトファイルの拡張子を `.json`（MSVC）または `.d`（clang-cl、clang、GCC）に替えたもの。`check` でも同じ名前を使う。
 
@@ -168,11 +170,11 @@ MSVC と GCC の `check` は、ビルドと同じコンパイル（同じコマ�
 | `warnings` `default` / `all` / `pedantic` | なし / `/W4` / `/W4 /permissive-` | なし / `/W4` / `/W4 -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | なし / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`、テストのビルド（`CUNO_TEST`） | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| テストのビルドの C のファイル（ファイルごとの値。[testing.md](testing.md#共通ルール)） | `/DCUNO_TEST_UNIT=<値>`（ソースの直前） | — | — | — |
-| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存ごとに、ルールを実行した依存の生成先のディレクトリとその依存の公開ヘッダのディレクトリ（[dependencies.md](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
-| レシピインデックスのライブラリの公開ヘッダのディレクトリ（システムヘッダとして。上のインクルードパスの後。`exceptions` か `rtti` が `false` なら、上のインクルードパスに加える。[dependencies.md](dependencies.md#依存とともにビルドする)） | `/external:I<dir>`（1 つ以上あれば `/external:W0` を 1 回） | `/external:I<dir>`（同じ） | `-isystem<dir>` | `-isystem<dir>` |
+| テストのビルドの C のファイル（ファイルごとの値。[テストの仕様](testing.md#共通ルール)） | `/DCUNO_TEST_UNIT=<値>`（ソースの直前） | — | — | — |
+| インクルードパス（`src/`、ルールの生成先のディレクトリ、`[lib]` の公開ヘッダのディレクトリ、依存ごとに、ルールを実行した依存の生成先のディレクトリとその依存の公開ヘッダのディレクトリ（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）、同梱ヘッダの場所、`include-dirs` の順） | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| レシピインデックスのライブラリの公開ヘッダのディレクトリ（システムヘッダとして。上のインクルードパスの後。`exceptions` か `rtti` が `false` なら、上のインクルードパスに加える。[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)） | `/external:I<dir>`（1 つ以上あれば `/external:W0` を 1 回） | `/external:I<dir>`（同じ） | `-isystem<dir>` | `-isystem<dir>` |
 | `runtime` `dynamic` / `static`（Windows だけ。下記） | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | なし（リンクで指定。下記） |
-| `[lib] kind = "shared"` のパッケージのソース（Linux だけ。[project-layout.md](project-layout.md#ライブラリ)） | — | — | `-fPIC -fvisibility=hidden` | `-fPIC -fvisibility=hidden` |
+| `[lib] kind = "shared"` のパッケージのソース（Linux だけ。[プロジェクト構成の仕様](project-layout.md#ライブラリ)） | — | — | `-fPIC -fvisibility=hidden` | `-fPIC -fvisibility=hidden` |
 | `[lib] kind = "static"` のパッケージのソース（Linux だけ） | — | — | `-fPIC` | `-fPIC` |
 | `exceptions`（C++）`true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | なし / `-fno-exceptions` |
 | `rtti = false`（C++） | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -188,7 +190,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 `[lib] kind = "shared"` のパッケージのソース（本体、エントリファイル、テスト。本体は実行ファイルとテストにも使う）は、Linux では `-fPIC -fvisibility=hidden` でコンパイルする。`runtime` の行の直後に置く。
 
-- 理由: `-fPIC` は `.so` に入れるオブジェクトに要る。`-fvisibility=hidden` は、`<NAME>_API` を付けたものだけを公開するため（[project-layout.md](project-layout.md#ライブラリ)）。
+- 理由: `-fPIC` は `.so` に入れるオブジェクトに要る。`-fvisibility=hidden` は、`<NAME>_API` を付けたものだけを公開するため（[プロジェクト構成の仕様](project-layout.md#ライブラリ)）。
 
 `[lib] kind = "static"` のパッケージのソースも、Linux では `-fPIC` でコンパイルする（同じ位置。`-fvisibility=hidden` は付けない）。
 
@@ -196,7 +198,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 ### ライブラリの作成
 
-`[lib]` のパッケージ（[project-layout.md](project-layout.md#ライブラリ)）は、本体のオブジェクトから次のものを作る。`header-only` は何も作らない。
+`[lib]` のパッケージ（[プロジェクト構成の仕様](project-layout.md#ライブラリ)）は、本体のオブジェクトから次のものを作る。`header-only` は何も作らない。
 
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
@@ -327,12 +329,12 @@ Windows では、リンクとアーカイブ（[ライブラリの作成](#ラ�
 
 - `/utf-8`: 日本語版 Windows で UTF-8 のソースが CP932 として読まれるのを防ぐ。
 - `/Zc:__cplusplus`: これがないと cl は `/std:c++20` でも `__cplusplus` を `199711` にする。
-- `--target=x86_64-pc-windows-msvc`（Windows）: MSVC と同じ ABI でビルドし、MSVC でビルドしたライブラリと混ぜてリンクできるようにする（[toolchain.md](toolchain.md)）。Linux では、コンパイラの既定の対象（ホストの `x86_64-unknown-linux-gnu`）が cuno のビルドする対象なので、渡さない（[toolchain.md](toolchain.md#linuxm8)）。
-- `/TC` / `/TP`、`-x c` / `-x c++`: 各ソースを、拡張子で決まる言語（[project-layout.md](project-layout.md#対象ファイル)）として明示してコンパイルする。パッケージの言語と違うファイルには、その言語の既定の規格を使い、C++ だけの設定（例外・RTTI）は付けない。
+- `--target=x86_64-pc-windows-msvc`（Windows）: MSVC と同じ ABI でビルドし、MSVC でビルドしたライブラリと混ぜてリンクできるようにする（[ツールチェーンの仕様](toolchain.md)）。Linux では、コンパイラの既定の対象（ホストの `x86_64-unknown-linux-gnu`）が cuno のビルドする対象なので、渡さない（[ツールチェーンの仕様](toolchain.md#linux)）。
+- `/TC` / `/TP`、`-x c` / `-x c++`: 各ソースを、拡張子で決まる言語（[プロジェクト構成の仕様](project-layout.md#対象ファイル)）として明示してコンパイルする。パッケージの言語と違うファイルには、その言語の既定の規格を使い、C++ だけの設定（例外・RTTI）は付けない。
   - それ以外の設定（`defines`、警告、`[build]` と `[build.<compiler>]` の `flags` など）は、言語に関係なくすべてのソースに渡す。C++ だけのフラグを `flags` に書くと、C のソースではコンパイラが無視するか、警告やエラーを出す。
 - `c++23` と `c23` は、どのコンパイラでも規格を名前で指定する。「最新」（`/std:c++latest`、`/std:clatest` を C++ に使うこと）は使わない。
   - 理由: cl 19.52 と clang-cl 22 の `/std:c++latest` はすでに C++26 の作業草案（`__cplusplus` が `202400`）で、同じ `Cuno.toml` でも clang とは違う規格になり、通るプログラムも変わるため。
-  - cl は知らない `/std` を警告だけ出して無視し、古い規格のままコンパイルする。そのため、規格を受け付けるかは cl のバージョンで判定し、足りなければエラーにする（[toolchain.md](toolchain.md)）。
+  - cl は知らない `/std` を警告だけ出して無視し、古い規格のままコンパイルする。そのため、規格を受け付けるかは cl のバージョンで判定し、足りなければエラーにする（[ツールチェーンの仕様](toolchain.md)）。
   - `/std:c++23` は確かめた最も古い cl 19.52 以上（受け付ける版が公式の文書にないため。より古い版で確かめられれば下げる）、`/std:clatest`（C の最新、C23 を含む）は Visual Studio 2022 17.7（cl 19.37）以上。
   - clang-cl は `/std:c++23` と `/std:c23` を無視するため、`/clang:` で clang の指定を渡す。C23 は Clang 17 でも通る `c2x` と書く（`c23` は Clang 18 から）。
 - `-fms-runtime-lib`（Windows）: GNU 形式の `clang` は、指定しないと静的な C ランタイムを使い、`runtime = "dynamic"` の既定と食い違う。効くのはコンパイル時だけ（どの C ランタイムを使うかはオブジェクトに記録され、リンカはそれに従う）なので、リンクには付けない。
@@ -365,19 +367,20 @@ Windows では、リンクとアーカイブ（[ライブラリの作成](#ラ�
 
 C/C++ のコンパイル以外の処理（シェーダのコンパイル、コード生成、アセット変換など）は次の 3 層で扱う。上の層で書けるものは上の層で書く。
 
-MVP は 1 層目のみ。2 層目（カスタムルール）は [カスタムルール](#カスタムルール) に書く。3 層目（ビルドスクリプト）は「後」。
+今の cuno が実装しているのは 1 層目と 2 層目（[カスタムルール](#カスタムルール)）で、3 層目（ビルドスクリプト）は未実装。
 
 1. **`Cuno.toml`（宣言的な設定）**: ソース、define、フラグ等。大半のプロジェクトはここだけで済む。
 2. **カスタムルール（`Cuno.toml`）**: 「このファイル群を、このコマンドで、この出力に変換する」を宣言的に書く。依存追跡（depfile 対応）・実行順序・差分判定は cuno のビルドエンジンが担う（[カスタムルール](#カスタムルール)）。
-3. **ビルドスクリプト（逃げ道）**: 1・2 で書けない処理のみ。**Lua** で書く（例: `build.lua`）。cuno 本体に Lua を組み込み、cuno が提供する API を通じてビルドに介入する。
+3. **ビルドスクリプト（逃げ道。未実装）**: 1・2 で書けない処理のみ。**Lua** で書く（例: `build.lua`）。次の形にすると考えている。
+   - cuno 本体に Lua を組み込み、cuno が提供する API を通じてビルドに介入する。
    - スクリプトから実行できる操作は cuno が制限できる（サンドボックス）。
    - 依存パッケージのビルドスクリプトは、利用者が `Cuno.toml` で許可したものだけ実行する。
 
 ### 採用理由
 
-- 宣言的な設定だけでは複雑なケースに対応できないため、逃げ道が必要（Rust の build.rs、Zig の build.zig と同じ考え方）。
+- 宣言的な設定だけでは複雑なケースに対応できないため、逃げ道が必要だと考えている。
 - CMake のカスタム処理のペイン（依存追跡、実行順序、「黙って何もしない」）は、2 層目で cuno が吸収する。
-- 3 層目は「まれに使う逃げ道」なので、「新しい言語を覚えなくてよい」という C/C++ で書く利点は効きにくい。一方、Lua の利点はスクリプトを書かない利用者にも毎回効く:
+- 3 層目は「まれに使う逃げ道」なので、「新しい言語を覚えなくてよい」という C/C++ で書く利点は効きにくいと考えている。一方、Lua の次の利点は、スクリプトを書かない利用者にも毎回効くと考えている。
   - **安全性**: 他人が作った依存パッケージのスクリプトを、操作を制限して安全に実行できる。
   - **待ち時間なし**: コンパイル不要ですぐ実行できる。
   - **クロスコンパイルが楽**: ビルドするマシン用のコンパイラを別途用意する必要がない。
@@ -387,16 +390,16 @@ MVP は 1 層目のみ。2 層目（カスタムルール）は [カスタムル
 
 ### 既知の代償と対策
 
-| 代償 | 対策 |
+| 代償 | 対策（3 層目を作るときの方針） |
 |---|---|
 | C/C++ とは別の言語を書く必要がある | 1・2 層で大半を済ませ、スクリプトを書く場面自体を減らす |
-| 型チェック・補完が弱い | 型付き Lua 系（Luau 等）の採用や、API の型定義ファイル提供を検討 |
+| 型チェック・補完が弱い | 型付きの Lua（Luau など）を採用するか、API の型定義ファイルを提供することを考えている |
 | C/C++ ライブラリをビルド処理で直接使えない | 外部ツールの実行は 2 層目のカスタムルール、またはスクリプトからのコマンド実行で行う |
 | 言語を組み込むことによる将来のバージョン管理 | 採用する Lua の版を固定し、cuno の API はバージョン付きで提供する |
 
 ### 経緯
 
-当初は Rust（build.rs）・Zig（build.zig）に倣い、プロジェクトと同じ言語（`build.cpp` / `build.c`）で書く案だった。C/C++ で書く利点は「新しい言語を覚えなくてよい」「型チェック・補完・デバッガが効く」こと。
+当初は、プロジェクトと同じ言語（`build.cpp` / `build.c`）で書く案だった。C/C++ で書く利点は「新しい言語を覚えなくてよい」「型チェック・補完・デバッガが効く」こと。
 
 しかし 3 層構造では 3 層目は「まれに使う逃げ道」であり、書く機会が少ないためこの利点は効きにくい。一方 Lua の利点（安全性・待ち時間なし・クロスコンパイルが楽）は、スクリプトを書かない利用者にも毎回効く。この再評価により Lua に変更した。
 
@@ -418,8 +421,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
 
 | 項目 | 説明 |
 |---|---|
-| `inputs` | 変換するファイルの glob の配列。プロジェクトのルートからのパスに当て、書き方は `[fmt] exclude` と同じ（[dev-tools.md](dev-tools.md#対象ファイル)）。出力先（`target-dir`）の中のファイルには一致しない |
-| `command` | 実行するコマンドの配列。シェルを通さず、要素の 1 つが引数の 1 つになる。最初の要素がプログラムで、`/` か `\` を含まない名前なら `PATH` から探し（[toolchain.md](toolchain.md#検出) の規則による。Windows では、拡張子が `.exe` でなければ、名前に `.exe` を足したものを先に探す）、含むならプロジェクトのルートからのパス。プログラムにはプレースホルダを書けない |
+| `inputs` | 変換するファイルの glob の配列。プロジェクトのルートからのパスに当て、書き方は `[fmt] exclude` と同じ（[開発ツールの仕様](dev-tools.md#対象ファイル)）。出力先（`target-dir`）の中のファイルには一致しない |
+| `command` | 実行するコマンドの配列。シェルを通さず、要素の 1 つが引数の 1 つになる。最初の要素がプログラムで、`/` か `\` を含まない名前なら `PATH` から探し（[ツールチェーンの仕様](toolchain.md#検出) の規則による。Windows では、拡張子が `.exe` でなければ、名前に `.exe` を足したものを先に探す）、含むならプロジェクトのルートからのパス。プログラムにはプレースホルダを書けない |
 | `outputs` | 入力 1 つごとに作るファイルの配列。ルールの生成先のディレクトリ（下記）からのパスで、`..` を含まず、絶対パスでもない |
 
 **入力 1 つごとに 1 回**、プロジェクトのルートで `command` を実行する。環境はビルドと同じ（MSVC なら `vcvars64.bat` の環境）。
@@ -448,8 +451,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
 
 **作ったファイルの扱い**（拡張子で決まる）:
 
-- C/C++ のソース（`.c`・`.cpp`・`.cc`・`.cxx`。[project-layout.md](project-layout.md#対象ファイル)）は、そのパッケージの本体のソースとしてコンパイルする。`compile_commands.json` にも入る。`cuno fmt` と `cuno lint` の対象にはしない。
-  - ライブラリの本体の検査（[project-layout.md](project-layout.md#ライブラリ)）でも本体のソースに数える。生成したソースだけの `static` / `shared` のライブラリはビルドでき、`header-only` のライブラリのルールが C/C++ のソースを作ればエラーになる。
+- C/C++ のソース（`.c`・`.cpp`・`.cc`・`.cxx`。[プロジェクト構成の仕様](project-layout.md#対象ファイル)）は、そのパッケージの本体のソースとしてコンパイルする。`compile_commands.json` にも入る。`cuno fmt` と `cuno lint` の対象にはしない。
+  - ライブラリの本体の検査（[プロジェクト構成の仕様](project-layout.md#ライブラリ)）でも本体のソースに数える。生成したソースだけの `static` / `shared` のライブラリはビルドでき、`header-only` のライブラリのルールが C/C++ のソースを作ればエラーになる。
 - 生成先のディレクトリを、そのパッケージのコンパイルの include パスに足す。ライブラリなら、それを使うパッケージの include パスにも足す。
 - それ以外（`.spv` など）は作るだけ。
 
@@ -463,11 +466,11 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ のソースは�
 
 **重ね合わせ**: `[platform.<OS>.build]` / `[profile.<name>.build]` の `[[build.rule]]` は、`[build]` のルールに足される（置き換えない）。
 
-**依存のルール**: 依存のパッケージのルールは、利用者のプロジェクトの `Cuno.toml` の `[dependencies]` で、その依存に `allow-build = true` を書いたときだけ実行する（[manifest.md](manifest.md#dependencies)）。
+**依存のルール**: 依存のパッケージのルールは、利用者のプロジェクトの `Cuno.toml` の `[dependencies]` で、その依存に `allow-build = true` を書いたときだけ実行する（[設定ファイルの仕様](manifest.md#dependencies)）。
 
 - 理由: ルールは任意のプログラムを実行できる。取得したパッケージが、ビルドのたびに利用者の知らないプログラムを実行しないようにする。ビルドスクリプト（3 層目）にも同じ許可を使う。
 
-数えるのは利用者のプロジェクトに書いた許可だけ。依存の `Cuno.toml` に書かれた `allow-build` は、その依存の依存の許可にならない。依存の依存のルールを実行するには、利用者がそれを自分の `[dependencies]` に同じ取得元で書き、`allow-build = true` を付ける（同じ名前の依存は 1 つにまとまる。[dependencies.md](dependencies.md)）。
+数えるのは利用者のプロジェクトに書いた許可だけ。依存の `Cuno.toml` に書かれた `allow-build` は、その依存の依存の許可にならない。依存の依存のルールを実行するには、利用者がそれを自分の `[dependencies]` に同じ取得元で書き、`allow-build = true` を付ける（同じ名前の依存は 1 つにまとまる。[依存ライブラリの仕様](dependencies.md)）。
 
 - 理由: 許可は、利用者が知らないプログラムを実行しないためのもの。依存の作者が書いた許可を数えると、利用者が許可していないパッケージの作者が、利用者の同意なしにプログラムを実行させられる。
 
@@ -493,7 +496,7 @@ help: add `<名前>` to [dependencies] from the same source, with `allow-build =
 
 `check` と `lint` も、依存のコンパイルはしないが、許可した依存のルールは実行する。利用者のソースが、依存のルールが作ったヘッダを include することがあるため。
 
-**エラー**（[設計原則 9](../concept.md#9-複雑な設定も書け黙って間違えない)。黙って何もしない、を作らない）:
+**エラー**（[設計原則 9](../concept.md#9-複雑な設定も書けて黙って間違えない)。黙って何もしない、を作らない）:
 
 - 設定を読むとき（終了コード 3、`Cuno.toml` のどのルールかを示す）:
   - `inputs`・`command`・`outputs` のどれかがない、または空。
@@ -511,7 +514,7 @@ help: add `<名前>` to [dependencies] from the same source, with `allow-build =
   - コマンドが失敗した。
   - 成功したのに宣言した出力のどれかがない（`the rule for <入力> did not write <出力>`）。出力と依存ファイルは実行の前に消すので、前の実行の残りを今回の出力とはみなさない。
 
-コマンドの出力は、コンパイラの出力と同じように表示する（[commands.md](commands.md#形式)）。`-v` では、実行するコマンドを表示する。
+コマンドの出力は、コンパイラの出力と同じように表示する（[コマンドの仕様](commands.md#形式)）。`-v` では、実行するコマンドを表示する。
 
 ## 出力
 
@@ -525,12 +528,12 @@ Linux では、`shared` のパッケージのソースは `-fPIC -fvisibility=hi
 
 **compile_commands.json を常に出力する**（clang-tidy とエディタ補完のため）。
 
-置き場所は**プロジェクト直下**（`<プロジェクト>/compile_commands.json`）。`cuno new` が `.gitignore` に追加する。ワークスペースでは、ルートに 1 つ置き、全メンバーのソースを載せる（[manifest.md](manifest.md#共有するもの)）。
+置き場所は**プロジェクト直下**（`<プロジェクト>/compile_commands.json`）。`cuno new` が `.gitignore` に追加する。ワークスペースでは、ルートに 1 つ置き、全メンバーのソースを載せる（[設定ファイルの仕様](manifest.md#共有するもの)）。
 
-- 理由: clangd が自動で探すのは「ソースの親ディレクトリ」とその `build/` サブディレクトリだけで、`target/` 内は探さない。直下に置けば、設定なしで clangd が動く（Rust の rust-analyzer と同じ体験）。利用者が書く設定ファイルではなく生成物なので、「設定ファイルを増やさない」方針には触れない。
+- 理由: clangd が自動で探すのは「ソースの親ディレクトリ」とその `build/` サブディレクトリだけで、`target/` 内は探さない。直下に置けば、設定なしで clangd が動く。利用者が書く設定ファイルではなく生成物なので、「設定ファイルを増やさない」方針には触れない。
 - 検討した他の方式: `target/` 内に置き cuno が `.clangd` を生成する（設定ファイルが増える）、利用者がエディタで場所を設定する（手間が利用者に移る）。
 
-**生成はコンパイルと独立**: cuno がビルドグラフ（実行予定のコンパイルコマンド）から生成する。コンパイルの成否に関係なく、`build` / `run` / `check` / `test` / `lint` のいずれを実行しても最新の内容に更新される。`fmt` では生成しない（コンパイラなしで動くため。[dev-tools.md](dev-tools.md#対象ファイル)）。まだ一度もビルドしていなくても `cuno lint` が動く。
+**生成はコンパイルと独立**: cuno がビルドグラフ（実行予定のコンパイルコマンド）から生成する。コンパイルの成否に関係なく、`build` / `run` / `check` / `test` / `lint` のいずれを実行しても最新の内容に更新される。`fmt` では生成しない（コンパイラなしで動くため。[開発ツールの仕様](dev-tools.md#対象ファイル)）。まだ一度もビルドしていなくても `cuno lint` が動く。
 
 **単体で解決できる内容にする**: MSVC / Windows SDK のインクルードパスと、使う MSVC のバージョン（`-fms-compatibility-version=<cl のバージョン>`）を明示的に書く。
 
@@ -544,7 +547,7 @@ Linux では、`shared` のパッケージのソースは `-fPIC -fvisibility=hi
   - 理由: ビルドでは `INCLUDE` が利用者の `flags` の `-idirafter` より先に探されるので、後に書くと利用者のディレクトリが先に探され、ビルドと違うヘッダを解析しうる。
 - clang の形式には `-nostdlibinc` も付ける。`-nostdlibinc` は clang 自身の組み込みヘッダを残し、それ以外の標準の場所だけを外す。cl 形式の `/imsvc` は `INCLUDE` より先に探されるので要らない。
   - 理由: clang は、環境変数の `INCLUDE`（ないときは自分で見つけた Visual Studio）のヘッダを `-idirafter` より先に探すため、付けないと、ツールを動かす環境によって別のツールセットの標準ヘッダを解析してしまう。
-- Windows の GCC では、MSVC と Windows SDK のインクルードパスの代わりに GCC 自身のインクルードのディレクトリ（[toolchain.md](toolchain.md#mingwgcc)）を同じ形（`-nostdlibinc` と `-idirafter`）で書き、ビルド対象 `--target=x86_64-w64-mingw32` と GCC のバージョン（`-fgnuc-version=<GCC のバージョン>`）も書く。
+- Windows の GCC では、MSVC と Windows SDK のインクルードパスの代わりに GCC 自身のインクルードのディレクトリ（[ツールチェーンの仕様](toolchain.md#mingwgcc)）を同じ形（`-nostdlibinc` と `-idirafter`）で書き、ビルド対象 `--target=x86_64-w64-mingw32` と GCC のバージョン（`-fgnuc-version=<GCC のバージョン>`）も書く。
   - 理由: clang 系のツールは、プログラム名の `gcc` からはビルド対象を知らず、既定の `x86_64-pc-windows-msvc` として MinGW のヘッダを読むため、`stdio.h` などでエラーになる。ビルド対象を書けば、GCC のヘッダをそのまま読める（clang-tidy 22 と GCC 16 で確かめた）。バージョンを書くのは、MSVC の `-fms-compatibility-version` と同じく、ビルドと同じ `__GNUC__` で解析するため。書かないと clang は GCC 4.2.1 を名乗り、`#if __GNUC__ >= 10` の中を、ビルドとは違う形で解析する。
 - Linux では、clang も GCC も、ビルドのコマンドをそのまま書く。インクルードのディレクトリの一覧（`-nostdlibinc` と `-idirafter`）も、ビルド対象も、`-fgnuc-version` も書かない。clang 系のツールは、Linux の Clang と同じく GCC のヘッダを自分で見つける。
   - 理由: Linux の標準ヘッダは環境変数ではなくシステムの決まった場所にあり、ツールが自分で見つけられる。GCC のバージョンを名乗らせると、glibc と libstdc++ のヘッダが、clang の対応しない GCC 向けの書き方を使い、解析が失敗する（clang 18 と GCC 13 で、glibc の `<stdio.h>` が引数つきの `__malloc__` 属性でエラーになることを確かめた）。clang 系のツールの既定の対象は GCC と同じなので、ビルド対象も要らない。
@@ -564,7 +567,7 @@ Linux では、`shared` のパッケージのソースは `-fPIC -fvisibility=hi
 
 各コンパイルの出力（`output`）は、そのテストビルドのオブジェクトの場所（[出力先ディレクトリ](#出力先ディレクトリ)）を書く。通常ビルドのオブジェクトは `CUNO_TEST` なしでコンパイルしたものなので、名前を書くと別のものを指すことになる。
 
-エントリファイルはテストビルドに含まれない（[project-layout.md](project-layout.md)）が、エディタと clang-tidy が解析できるよう載せ、その `output` には、テストビルドの配置で置かれるはずの場所を書く（どのビルドもそこには作らない）。`tests/` のファイルも載せる。同梱のランタイム（`cuno/test_main.c`）は利用者のソースではないため載せない。
+エントリファイルはテストビルドに含まれない（[プロジェクト構成の仕様](project-layout.md)）が、エディタと clang-tidy が解析できるよう載せ、その `output` には、テストビルドの配置で置かれるはずの場所を書く（どのビルドもそこには作らない）。`tests/` のファイルも載せる。同梱のランタイム（`cuno/test_main.c`）は利用者のソースではないため載せない。
 
 ルールが作るソースと生成先のディレクトリ（[カスタムルール](#カスタムルール)）も、`dev` のビルドが作る場所で書く。そこにファイルがあるのは、`dev` プロファイルで `build` / `run` / `test` / `check` のどれかを実行した後か、`cuno lint` の後。`--release` などほかのプロファイルでしかビルドしていなければ、エディタは生成したヘッダを見つけられない。
 
@@ -589,17 +592,17 @@ warning: could not write compile_commands.json: <理由>
   - 理由: `cross` の下にまとめると、ビルド対象環境の名前（`aarch64-linux-android` など）と同じ名前の独自プロファイルが、同じディレクトリを指さない。
 - テストビルド: `target/<プロファイル名>/test/<パッケージ名>/`（下記）。
 - 中間ファイル（オブジェクト等）: `target/<プロファイル名>/obj/<パッケージ名>/`。出力先を複数プロジェクトで共有しても衝突しないようにする。
-- ライブラリ（`[lib]`）: `target/<プロファイル名>/lib/`。DLL だけは `target/<プロファイル名>/`（[project-layout.md](project-layout.md#ライブラリ)。名前は上の「ライブラリの作成」）。
+- ライブラリ（`[lib]`）: `target/<プロファイル名>/lib/`。DLL だけは `target/<プロファイル名>/`（[プロジェクト構成の仕様](project-layout.md#ライブラリ)。名前は上の「ライブラリの作成」）。
 
 テストビルドの出力先は `target/<プロファイル名>/test/<パッケージ名>/`。`CUNO_TEST` を定義したオブジェクトが通常ビルドのものと混ざらないように分ける。パッケージ名を入れるのは中間ファイルと同じ理由。オブジェクトは、中間ファイルと同じく、プロジェクト内でのソースの位置に置く（`target/debug/test/<パッケージ名>/src/calc.cpp.obj`）。
 
 - テスト実行ファイルは `test/<パッケージ名>/bin/` に置く。ソース内テストは `<パッケージ名>`、`tests/foo.cpp` は `tests-foo`（それぞれに実行ファイルの拡張子が付く。Windows では `.exe`）。
-- 同梱のランタイム（[testing.md](testing.md)）のオブジェクトは `test/<パッケージ名>/cuno/` に置く。
+- 同梱のランタイム（[テストの仕様](testing.md)）のオブジェクトは `test/<パッケージ名>/cuno/` に置く。
 - `cuno test` がテストの結果を受け取るファイルは、`test/` の下に実行ごとに作るディレクトリに置き、終わったら消す。同時に動く 2 つの `cuno test` が互いの結果を読まないようにするため。
 
 理由: 実行ファイルが、オブジェクトの置き場（`src/`・`tests/`）と重ならないようにするため。
 
-2 つのテスト実行ファイルが同じ名前になる場合（`tests/foo.c` と `tests/foo.cpp`、パッケージ名 `tests-foo` と `tests/foo.cpp` など）はエラー（終了コード 3）にして、両方のファイルを示す。ソース内テストは `src/` と示す。比べ方は実行ファイル名の重複（[project-layout.md](project-layout.md)）と同じく、Windows では大文字と小文字を区別しない。
+2 つのテスト実行ファイルが同じ名前になる場合（`tests/foo.c` と `tests/foo.cpp`、パッケージ名 `tests-foo` と `tests/foo.cpp` など）はエラー（終了コード 3）にして、両方のファイルを示す。ソース内テストは `src/` と示す。比べ方は実行ファイル名の重複（[プロジェクト構成の仕様](project-layout.md)）と同じく、Windows では大文字と小文字を区別しない。
 
 ```text
 error: two test executables are named `tests-foo`: src/ and tests/foo.cpp
@@ -609,7 +612,7 @@ error: two test executables are named `tests-foo`: src/ and tests/foo.cpp
 
 出力先の中で、ソースやテストの名前から cuno が作るファイルとディレクトリの名前（オブジェクト、テスト実行ファイルなど）は、ASCII でない文字を、UTF-8 のバイトごとに `%` と 16 進の大文字 2 桁で書く（`日本語.c` は `%E6%97%A5%E6%9C%AC%E8%AA%9E.c.obj`）。`%` 自身も `%25` と書く。Unicode として読めない名前（対にならないサロゲートを含む名前）は、ASCII でない UTF-16 の単位と `%` を、`%u` と 16 進の大文字 4 桁で書く。どのコンパイラでも同じ。
 
-- 理由: MinGW の GCC のアセンブラとリンカは、ASCII でないパスを開けない（[toolchain.md](toolchain.md#mingwgcc)）。`%` も書き換えるので、2 つの名前が同じ名前になることはない。
+- 理由: MinGW の GCC のアセンブラとリンカは、ASCII でないパスを開けない（[ツールチェーンの仕様](toolchain.md#mingwgcc)）。`%` も書き換えるので、2 つの名前が同じ名前になることはない。
 
 `cuno clean`（指定なし）は、cargo と同じく出力先全体を削除する。
 
@@ -626,9 +629,9 @@ error: two test executables are named `tests-foo`: src/ and tests/foo.cpp
 5. ユーザー単位の `<管理ディレクトリ>/config.toml`
 6. 既定値 `target/`
 
-出力先が空、またはプロジェクトのルートかその上のディレクトリ（プロジェクトの外では、カレントディレクトリかその上。ビルド系コマンドと `cuno clean` は、プロジェクトの外ではプロジェクトがないことを先に示すので、これを示すのは `cuno doctor`。[commands.md](commands.md#cuno-build--cuno-check)）を指す場合はエラー（終了コード 3）。
+出力先が空、またはプロジェクトのルートかその上のディレクトリ（プロジェクトの外では、カレントディレクトリかその上。ビルド系コマンドと `cuno clean` は、プロジェクトの外ではプロジェクトがないことを先に示すので、これを示すのは `cuno doctor`。[コマンドの仕様](commands.md#cuno-build--cuno-check)）を指す場合はエラー（終了コード 3）。
 
-どの層で指定しても同じで（環境変数 `CUNO_TARGET_DIR` は、値が空なら設定されていないものとして扱う。[manifest.md](manifest.md#2-階層の設定)）、優先順位で採用されない層の値も確かめる（`--target-dir` があっても、`Cuno.toml` の `target-dir = "."` はエラー）。
+どの層で指定しても同じで（環境変数 `CUNO_TARGET_DIR` は、値が空なら設定されていないものとして扱う。[設定ファイルの仕様](manifest.md#2-階層の設定)）、優先順位で採用されない層の値も確かめる（`--target-dir` があっても、`Cuno.toml` の `target-dir = "."` はエラー）。
 
 - 理由: 書き方（`""`、`"."`、`"a/.."`）や、どの層が採用されるかで結果が変わると、ほかの層の指定を外したときに初めてエラーになる。
 - 理由: `cuno clean` は出力先全体を削除するため。`target-dir = "."` のような指定を許すと、プロジェクトのソースごと消えてしまう。
@@ -688,7 +691,7 @@ help: set it in the user-level config, CUNO_TARGET_DIR or --target-dir to put th
 
 プロジェクトの外に置きたい場合は、ユーザー単位の config、環境変数 `CUNO_TARGET_DIR`、`--target-dir` で指定する。
 
-- 理由: これらのファイルはリポジトリと一緒に配られうる。`cuno clean` は何も実行せずに出力先を削除するため、クローンしたプロジェクトがプロジェクトの外のディレクトリを消させることを防ぐ。ビルドがプロジェクトの設定を信用することについては [manifest.md](manifest.md#プロジェクトの設定と信用) を参照。
+- 理由: これらのファイルはリポジトリと一緒に配られうる。`cuno clean` は何も実行せずに出力先を削除するため、クローンしたプロジェクトがプロジェクトの外のディレクトリを消させることを防ぐ。ビルドがプロジェクトの設定を信用することについては [設定ファイルの仕様](manifest.md#プロジェクトの設定と信用) を参照。
 
 既定の出力先（コマンドライン・環境変数・設定ファイルのどれにも `target-dir` がないときの、プロジェクトの `target`）がリンク（ジャンクション、シンボリックリンク）なら、そのまま使い、リンクの先に出力する。プロジェクトの外を指していてもエラーにしない。リンクの先は確かめない（先がなければ、出力先を作るところで失敗する）。
 
@@ -714,7 +717,7 @@ defines = ["PROFILING"]
 ```
 
 - 独自プロファイルは `inherits` が必須。ないとエラー（終了コード 3）。`inherits` は `dev` と `release` には書けない。継承の連鎖は `dev` か `release` で終わる。循環や、ないプロファイルを指せばエラー（終了コード 3）。
-- 値は、継承元から順に重ねる。`opt-level`・`debug-info`・`debug-assertions`・`lto` は継承元の値を、書いたものが上書きする。`[profile.<名前>.build]` も、継承元の `[profile.<継承元>.build]` の上に重ねる（ほかの層と同じ重ね方。[manifest.md](manifest.md#設定の重ね合わせ)）。
+- 値は、継承元から順に重ねる。`opt-level`・`debug-info`・`debug-assertions`・`lto` は継承元の値を、書いたものが上書きする。`[profile.<名前>.build]` も、継承元の `[profile.<継承元>.build]` の上に重ねる（ほかの層と同じ重ね方。[設定ファイルの仕様](manifest.md#設定の重ね合わせ)）。
   - 理由: `release` に書いた定義が、それを継承したプロファイルで黙って落ちると、`Cuno.toml` の意図と違うフラグでビルドされる。
 - 出力先は `target/<名前>/`（`dev` は `debug`、`release` は `release`）。名前は ASCII の英数字・`-`・`_` で、英字で始まる。次の名前は使えない（大文字と小文字は区別しない）。これらに合わない名前はエラー（終了コード 3）。
   - cuno が出力先の直下に書くディレクトリの名前: `debug`・`release`・`recipes`・`ide`・`cross`
@@ -723,10 +726,10 @@ defines = ["PROFILING"]
   - 理由（この項と上の項）: 設定の違う 2 つのビルドが同じ場所で互いを上書きすると、切り替えるたびにすべてビルドし直しになり、古い成果物を使う恐れもある。Windows と macOS の既定のファイルシステムは大文字と小文字を区別しないので、`Fast` と `fast` は同じディレクトリになる。どの OS でも同じ `Cuno.toml` が同じに読めるよう、OS によらず断る。
 - ワークスペースでは、メンバーごとに自分の `Cuno.toml` で独自プロファイルを定義する。ビルドするメンバーのどれかがそのプロファイルを持たなければ、そのメンバーを示してエラー（終了コード 3）。
   - 理由: `dev` / `release` の設定がメンバーごとなのと同じにする。持たないメンバーを別のプロファイルで黙ってビルドすると、`Cuno.toml` の意図と違うフラグになる。
-- 依存も、ルートのプロファイル（継承を解いたもの）でビルドする（[dependencies.md](dependencies.md#依存とともにビルドする)）。レシピの CMake のビルドは、これまでどおりプロファイルによらない。
+- 依存も、ルートのプロファイル（継承を解いたもの）でビルドする（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。レシピの CMake のビルドは、これまでどおりプロファイルによらない。
 - `--profile` にないプロファイルを書けばエラー（終了コード 3）で、あるものを示す（`help: use dev, release or profiling`）。
 
-各項目と値の説明は [manifest.md](manifest.md) の `[profile.<name>]` を参照。
+各項目と値の説明は [設定ファイルの仕様](manifest.md) の `[profile.<name>]` を参照。
 
 ## ビルド設定
 
@@ -754,7 +757,7 @@ precompiled-header = "src/pch.h"   # パッケージのルートからのパス
 
 - cuno は、このヘッダをパッケージの各ソースの先頭に強制で含める（MSVC・clang-cl は `/FI`、clang・GCC は `-include`）。ソースに `#include "pch.h"` を書く必要はない。
   - 理由: PCH を使えるかどうかにかかわらず、どのコンパイラでも同じ意味でコンパイルする。ソースが先頭で `#include` する方式では、書き忘れたときに MSVC はエラーにし、clang と GCC は PCH を黙って使わずに通す。
-- PCH はパッケージの言語（`c-std` だけを書けば C、それ以外は C++。[manifest.md](manifest.md#package)）で 1 つ作り、その言語のソースにだけ使う。C++ のパッケージの C のソースには含めない。C のソースがヘッダの中身に頼っていれば、コンパイルエラーになる。
+- PCH はパッケージの言語（`c-std` だけを書けば C、それ以外は C++。[設定ファイルの仕様](manifest.md#package)）で 1 つ作り、その言語のソースにだけ使う。C++ のパッケージの C のソースには含めない。C のソースがヘッダの中身に頼っていれば、コンパイルエラーになる。
 - 作り方: MSVC・clang-cl は宣言 1 つだけのソースから `/Yc` で作り、各ソースを `/Yu` と `/Fp` でコンパイルする。clang は `-x c++-header`（C は `-x c-header`）で `.pch` を作り、`-include-pch` で使う。GCC は、ヘッダを `#include` するだけのファイルから `.gch` を作り、そのファイルを `-include` して使う。PCH は、プログラムのビルドでは `target/<プロファイル名>/obj/<パッケージ名>/pch/` に、テストビルドではテストのオブジェクトのディレクトリに、別々に作る。
   - 理由: GCC は、ヘッダそのものをコンパイルすると、その `#pragma once` を警告する。テストビルドは `CUNO_TEST` を定義してコンパイルするので、PCH の中身がプログラムのものと違う。
 - PCH がビルドし直されると、それを使うソースはすべてビルドし直す（ヘッダの依存の記録にかかわらず）。
@@ -778,8 +781,8 @@ unity-exclude = ["src/legacy/*.cpp"]   # 束に含めないソース（任意）
   - 理由: 8 個ずつなら、並列にコンパイルでき、1 つのソースを変えたときにビルドし直すのもその束だけで済む。束の大きさは cuno が決め、設定は増やさない。ソースを足すと、それより後ろの束はまとめ直しになりビルドし直す。
 - 実行ファイルの入口（`main` を持つソース）、`tests/` のテスト、カスタムルールが生成したソースは、まとめない。
 - `cuno test` のテストビルドと `cuno check` は、まとめずに各ソースをコンパイルする。
-  - 理由: テストは、まとめたことで意味が変わったコードでなく、書いたとおりのコードを確かめる。テストの書き方（各ソースの `static cuno::test::suite tests`、[testing.md](testing.md)）も、まとめると名前が重なる。`cuno check` は、各ソースの診断を出す。そのため、まとめたビルドだけが通す警告（下記）を `cuno check` が報告することがある。
-- `unity-exclude` のパターン（パッケージのルートからのパス。`[workspace.build]` に書いたものは、ほかのパスと同じくワークスペースのルートからのパス。[manifest.md](manifest.md)）に合うソースは、束に含めず単独でコンパイルする。同じ名前の `static` 関数を持つなど、まとめるとコンパイルできないソースに使う。
+  - 理由: テストは、まとめたことで意味が変わったコードでなく、書いたとおりのコードを確かめる。テストの書き方（各ソースの `static cuno::test::suite tests`、[テストの仕様](testing.md)）も、まとめると名前が重なる。`cuno check` は、各ソースの診断を出す。そのため、まとめたビルドだけが通す警告（下記）を `cuno check` が報告することがある。
+- `unity-exclude` のパターン（パッケージのルートからのパス。`[workspace.build]` に書いたものは、ほかのパスと同じくワークスペースのルートからのパス。[設定ファイルの仕様](manifest.md)）に合うソースは、束に含めず単独でコンパイルする。同じ名前の `static` 関数を持つなど、まとめるとコンパイルできないソースに使う。
 - `unity-exclude` のパターンが、束にするソースのどれにも合わなければ、ビルドを続けたうえで警告する。`[workspace.build]` のパターンは、すべてのメンバーをビルドするとき（`-p` でメンバーを選ばないとき）に、どのメンバーのソースにも合わなければ警告する。
 
   ```text
@@ -791,10 +794,11 @@ unity-exclude = ["src/legacy/*.cpp"]   # 束に含めないソース（任意）
 - `compile_commands.json` には、まとめる前の各ソースを書く。
   - 理由: エディタは、開いたソースのコマンドを探す。
 
-**ビルドキャッシュ**（後）: cuno はビルドキャッシュ（sccache / ccache）を使わず、既定で有効にすることもしない（[manifest.md](manifest.md) の config の `[build] cache`、[roadmap.md](../roadmap.md#将来の検討事項)）。
+**ビルドキャッシュ**: cuno はビルドキャッシュ（sccache / ccache）を使わず、既定で有効にすることもしない（[設定ファイルの仕様](manifest.md) の config の `[build] cache`、[ロードマップ](../roadmap.md#将来の検討事項)）。
 
 ## 未決
 
-- 各設定の正確な項目名は [manifest.md](manifest.md) を正とする（上の例は概要）
-- ビルドスクリプトが、[設計原則 9](../concept.md#9-複雑な設定も書け黙って間違えない) に従ってエラーにする場合（一致するファイルが 0 件、宣言した出力が作られない、宣言の上書き、差分判定から漏れた入力）と、評価の順序（[manifest.md「設定の重ね合わせ」](manifest.md#設定の重ね合わせ) と同じページに書く）
+どれも、未実装の 3 層目（ビルドスクリプト）についてのもの。
+
+- ビルドスクリプトが、[設計原則 9](../concept.md#9-複雑な設定も書けて黙って間違えない) に従ってエラーにする場合（一致するファイルが 0 件、宣言した出力が作られない、宣言の上書き、差分判定から漏れた入力）と、評価の順序（[設定ファイルの仕様「設定の重ね合わせ」](manifest.md#設定の重ね合わせ) と同じページに書く）
 - ビルドスクリプトのファイル名・Lua の版（Lua 5.4 / LuaJIT / Luau 等）・API

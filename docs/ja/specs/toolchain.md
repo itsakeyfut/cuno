@@ -9,14 +9,14 @@ cuno が対象とするコンパイラと、その検出・選択・最低バー
 | 系統 | コンパイラ |
 |---|---|
 | GCC 系 | GCC、MinGW-w64 |
-| Clang 系 | Clang、clang-cl、Apple Clang、Emscripten、Android NDK、Intel oneAPI (icx) |
+| Clang 系 | Clang、clang-cl、Apple Clang、Emscripten（未実装）、Android NDK（未実装）、Intel oneAPI (icx)（未実装） |
 | MSVC 系 | cl.exe |
 
 オプションの書き方は GCC 系と Clang 系がほぼ共通、MSVC と clang-cl が共通。
 
-NVCC（CUDA）は後回し。
+NVCC（CUDA）は未実装。
 
-コンソール SDK（PS5 / Switch 等）は NDA のため公式対応しないが、拡張で対応できる設計にする。
+コンソール SDK（PS5 / Switch 等）は NDA のため公式には対応しない。拡張で対応できる設計にしたいと考えている。
 
 ### safec
 
@@ -32,16 +32,18 @@ cuno の開発者が別途開発している実験的コンパイラ **safec**�
 - ネイティブのオブジェクトファイルを直接出力する方式
 - C 等に変換し、後段で既存コンパイラにコンパイルさせる 2 段方式
 
-### MVP の対象
+### Windows
 
 - OS: Windows 11
 - コンパイラ: **MSVC** と **Clang（clang-cl を含む）**
 
-GCC は MVP 直後に追加する。Windows の MinGW-w64（ビルド対象は `x86_64-w64-mingw32`）から対応する。MinGW は MSVC のツールセットを使わず、自分のランタイムで動くため、Visual Studio がなくても使える。
+Windows では、GCC として MinGW-w64（ビルド対象は `x86_64-w64-mingw32`）に対応する。MinGW は MSVC のツールセットを使わず、自分のランタイムで動くため、Visual Studio がなくても使える。
 
-- 理由: cuno 自体は Windows のまま、コンパイラだけを増やせる。Linux の GCC は、cuno 自体を Linux で動かす M8 で扱う。
+- 理由: cuno 自体は Windows のまま、コンパイラだけを増やせる。
 
-### Linux（M8）
+Linux の GCC は [Linux](#linux) で扱う。
+
+### Linux
 
 OS は Linux x86_64。コンパイラは **GCC** と **Clang**。
 
@@ -82,7 +84,7 @@ error: `<名前>` is not available on Linux
 help: use gcc or clang
 ```
 
-エラーになるのは選ぶとき（ビルド系コマンド、`cuno doctor`）。名前を書くだけの `cuno new --compiler msvc` と `cuno toolchain default msvc` は Linux でも受け付ける（`toolchain default` は、ほかの使えないコンパイラと同じく警告を出す。[commands.md](commands.md#cuno-toolchain-default-コンパイラ)）。
+エラーになるのは選ぶとき（ビルド系コマンド、`cuno doctor`）。名前を書くだけの `cuno new --compiler msvc` と `cuno toolchain default msvc` は Linux でも受け付ける（`toolchain default` は、ほかの使えないコンパイラと同じく警告を出す。[コマンドの仕様](commands.md#cuno-toolchain-default-コンパイラ)）。
 
 - 理由: 同じ `Cuno.toml` やユーザー単位の設定を Windows と共有できるように。名前を書くこと自体は OS に関係しない。
 
@@ -90,7 +92,7 @@ GCC を見つけるときに読むもの（「MinGW（GCC）」）のうち、C 
 
 - 理由: Linux の GCC には `_mingw.h` がなく、`-include _mingw.h` を付けると前処理が失敗して、どの GCC も動かないと判定される。UCRT かどうかは Windows の C ランタイムの問いで、Linux の選択は `-dumpmachine` とバージョンだけで決まる。
 
-### macOS（M8）
+### macOS
 
 OS は macOS arm64（Apple シリコン）。コンパイラは **Apple Clang**（`apple-clang`）と **LLVM の Clang**（`clang`）。自動選択の既定は `apple-clang`。
 
@@ -116,7 +118,7 @@ help: install Xcode's Command Line Tools: xcode-select --install
 
 動く最低の macOS の版（deployment target）は指定せず、コンパイラの既定（`MACOSX_DEPLOYMENT_TARGET` があればそれ、なければ SDK とビルドするマシンの版から決まる）に任せる。
 
-コマンドの同一性には、次のものを入れる（[build.md](build.md#変更の判定)）。
+コマンドの同一性には、次のものを入れる（[ビルドの仕様](build.md#変更の判定)）。
 
 - コンパイラの `--version` の 1 行目
   - 理由: Apple Clang は、版の番号を変えずに中身を更新する（Apple clang 16.0.0 のまま `clang-1600.0.26.3` から `.6` まで）。1 行目にはビルド番号が入る。
@@ -137,7 +139,7 @@ macOS では、ファイルやディレクトリの名前を、Windows と同じ
 
 - 理由: macOS の既定のファイルシステム（APFS）は、大文字と小文字を区別しない。区別して比べると、`Target/` と `target/` のように同じディレクトリを別のものとみなし、出力先の保護をすり抜けうる。区別するボリュームでは、別のファイルを同じとみなして、読めるエラーで止まる側に倒れる。
 
-C++ の標準ライブラリはコンパイラの既定（libc++）。`apple-clang` のフラグは `clang` と同じ形式で、`[build.clang]` の `flags` は `apple-clang` にも渡す（[manifest.md](manifest.md)）。
+C++ の標準ライブラリはコンパイラの既定（libc++）。`apple-clang` のフラグは `clang` と同じ形式で、`[build.clang]` の `flags` は `apple-clang` にも渡す（[設定ファイルの仕様](manifest.md)）。
 
 macOS で `msvc`・`clang-cl`・`gcc` が選ばれたらエラー（終了コード 3）。Linux の `msvc` と同じく、選ぶときだけで、名前を書くだけなら受け付ける。
 
@@ -146,11 +148,11 @@ error: `<名前>` is not available on macOS
 help: use apple-clang or clang
 ```
 
-- 理由: macOS の `gcc` は多くの場合 Apple Clang の別名で、GCC として扱うと別のコンパイラで黙ってビルドする。本物の GCC（Homebrew の `gcc-14` など）は、後で必要になったときに加える。
+- 理由: macOS の `gcc` は多くの場合 Apple Clang の別名で、GCC として扱うと別のコンパイラで黙ってビルドする。本物の GCC（Homebrew の `gcc-14` など）への対応は未実装で、必要になったときに加えればよいと考えている。
 
 Linux と Windows で `apple-clang` が選ばれたら、同じ形のエラー（終了コード 3）。`help:` は、Linux では `use gcc or clang`、Windows では `use msvc, clang, clang-cl or gcc`。
 
-clang-format と clang-tidy は Apple Clang に含まれないので、macOS の fmt・lint は LLVM を別に入れて使う（[dev-tools.md](dev-tools.md)）。LLVM の道具（`clang`・clang-format・clang-tidy）は、Linux と同じく `PATH` と `[toolchain.paths]` だけから探す。Homebrew の LLVM の場所（`$(brew --prefix llvm)/bin`）は探さない。
+clang-format と clang-tidy は Apple Clang に含まれないので、macOS の fmt・lint は LLVM を別に入れて使う（[開発ツールの仕様](dev-tools.md)）。LLVM の道具（`clang`・clang-format・clang-tidy）は、Linux と同じく `PATH` と `[toolchain.paths]` だけから探す。Homebrew の LLVM の場所（`$(brew --prefix llvm)/bin`）は探さない。
 
 - 理由: 探す場所を OS ごとに増やすと、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。見つからないときの `help:` が `PATH` への足し方を案内する（上記）。
 
@@ -163,9 +165,9 @@ clang-format と clang-tidy は Apple Clang に含まれないので、macOS の
 
 `c-std` / `cxx-std` で指定した規格を、使用するコンパイラが受け付けない場合（例: cl 19.52 未満で `c++23`、cl 19.37 未満で `c23`、GCC 11 未満で `c++23`）はエラーにし、必要なコンパイラのバージョンを案内する。
 
-確かめるのは書かれたキーと、パッケージの言語（[manifest.md](manifest.md#package)。`c-std` だけなら C、それ以外は C++）の規格（書いていなければ既定）。書いていないもう一方の言語の既定は確かめない（その言語のソースがないことが多いため）。
+確かめるのは書かれたキーと、パッケージの言語（[設定ファイルの仕様](manifest.md#package)。`c-std` だけなら C、それ以外は C++）の規格（書いていなければ既定）。書いていないもう一方の言語の既定は確かめない（その言語のソースがないことが多いため）。
 
-依存の規格も、その依存の `Cuno.toml` の `c-std` / `cxx-std` で同じように確かめる（依存のソースはその規格でコンパイルするため。[dependencies.md](dependencies.md#依存とともにビルドする)）。ヘッダだけのライブラリ（`[lib] kind = "header-only"`）の依存は確かめない。そのヘッダは使う側のソースの中で使う側の規格でコンパイルされ、その依存の規格でコンパイルするものがないため。
+依存の規格も、その依存の `Cuno.toml` の `c-std` / `cxx-std` で同じように確かめる（依存のソースはその規格でコンパイルするため。[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。ヘッダだけのライブラリ（`[lib] kind = "header-only"`）の依存は確かめない。そのヘッダは使う側のソースの中で使う側の規格でコンパイルされ、その依存の規格でコンパイルするものがないため。
 
 依存の規格を受け付けなければ、その依存の名前と `Cuno.toml` の場所を前に付けたエラーにする。
 
@@ -175,7 +177,7 @@ error: `<名前>` (<パス>): <上のエラー>
 
 cl は知らない `/std` を警告だけ出して無視するため、受け付けるかどうかはコンパイラのバージョンで判定する。
 
-`c-std` / `cxx-std` と各コンパイラの規格フラグの対応は [build.md](build.md#設定とフラグの対応) にある。
+`c-std` / `cxx-std` と各コンパイラの規格フラグの対応は [ビルドの仕様](build.md#設定とフラグの対応) にある。
 
 ### コンパイラの最低バージョン
 
@@ -223,7 +225,7 @@ Apple Clang を 16 以降とするのは、LLVM の Clang の下限（17）に�
 
 **clang-tidy にも同じ確認を適用する。** clang-tidy は compile_commands.json のコマンドで解析し、MSVC の標準ヘッダを読むので、古い clang-tidy は STL1000 で全ファイルの解析に失敗する。
 
-方法: 同じファイルを、clang-tidy に `--checks=-*,readability-braces-around-statements`（チェックが 1 つもないと解析せずに止まるため、影響のない 1 つだけを有効にする）と、`--` に続けて、compile_commands.json がそのファイルに書くはずのコマンドを渡して解析させる。つまり `dev` プロファイルで `CUNO_TEST` を定義したコンパイルの条件に、MSVC / Windows SDK のインクルードパスと MSVC のバージョン（`-fms-compatibility-version`）を加え、clang 系のツールが読む形に書き換えたもの（[build.md](build.md#出力)）。
+方法: 同じファイルを、clang-tidy に `--checks=-*,readability-braces-around-statements`（チェックが 1 つもないと解析せずに止まるため、影響のない 1 つだけを有効にする）と、`--` に続けて、compile_commands.json がそのファイルに書くはずのコマンドを渡して解析させる。つまり `dev` プロファイルで `CUNO_TEST` を定義したコンパイルの条件に、MSVC / Windows SDK のインクルードパスと MSVC のバージョン（`-fms-compatibility-version`）を加え、clang 系のツールが読む形に書き換えたもの（[ビルドの仕様](build.md#出力)）。
 
 - 理由: `cuno lint` は compile_commands.json のコマンドで clang-tidy を動かす。別の条件（たとえばビルドのプロファイル、`CUNO_TEST` なし、インクルードパスを環境変数の `INCLUDE` だけで渡すこと）で確かめると、`cuno doctor` が問題なしとした clang-tidy が、`cuno lint` では別のコマンドで解析して失敗しうる。
 
@@ -243,7 +245,7 @@ compile_commands.json と違い、`--` の後のコマンドにはコンパイ�
 
 - 理由: 依存のソースはその依存の設定（`[build]` のフラグや定義を含む）でコンパイルされるため、別のパッケージの設定で確かめると、ビルドと違う答えになる。
 
-`cuno check` と `cuno lint` は依存をコンパイルしないので、依存の設定での確認は行わない。ただし、両方ともレシピの依存はビルドする（[dependencies.md](dependencies.md#ビルド)）ので、レシピの依存はビルド系コマンドと同じく確かめる。
+`cuno check` と `cuno lint` は依存をコンパイルしないので、依存の設定での確認は行わない。ただし、両方ともレシピの依存はビルドする（[依存ライブラリの仕様](dependencies.md#ビルド)）ので、レシピの依存はビルド系コマンドと同じく確かめる。
 
 依存の設定での確認が失敗したときは、その依存の名前と `Cuno.toml` の場所を前に付けたエラーにする。
 
@@ -288,11 +290,11 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
 - 理由: 種類を足すと 3 から 6 の `match` がまとめてコンパイルエラーになり、実際のコンパイラで動かすテストは、CI がそのコンパイラを入れていなければ CI で失敗するため、それぞれの中では分けられない。
 
 1. **仕様を先に書く。** この文書に、探す場所と順、版の読み方、選ぶ条件、最低バージョンを書く。
-   - [build.md](build.md#設定とフラグの対応) の表すべてに列を足し、どのフラグも実際のコンパイラで確かめる。
+   - [ビルドの仕様](build.md#設定とフラグの対応) の表すべてに列を足し、どのフラグも実際のコンパイラで確かめる。
    - 表が答えない設定（ランタイムの選び方、`check` の方式、LTO）は、理由とともに書く。
 2. **検出**（`cuno-toolchain`）。そのコンパイラの検出のモジュール（GCC は `gcc.rs`）を作る。
    - 探す順: `[toolchain.paths]` の設定、`PATH`、配布物の標準の場所。同じファイルは 1 つにまとめる。
-   - 版、プレリリースか、ビルド対象、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、コンパイラに渡さない環境変数を取り除く。[architecture.md](architecture.md) の「子プログラムの環境」）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
+   - 版、プレリリースか、ビルド対象、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、コンパイラに渡さない環境変数を取り除く。[内部構成の仕様](architecture.md) の「子プログラムの環境」）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
    - 使うときだけ探す。そのコンパイラを選んだとき（`cuno-build` の `toolchain::ready`）と `cuno doctor` で呼び、ほかのコンパイラのビルドや `fmt`・`lint` では起動しない。
    - `[toolchain.paths]` の設定は、`cuno-manifest` の `Settings` の読み出し（GCC は `Settings::gcc_path`）で読む。`config.rs` の `Tool` にそのツールがあることを確かめ、設定の表のテストに足す。
 3. **種類**（`cuno-toolchain` の `compiler.rs`）。`CompilerKind` に種類を、`CompilerKind::ALL` に同じ種類を足し、コンパイルエラーになった `match` をすべて答える。新しい系統（`Family`）、書き方（`Syntax`）、ヘッダ依存の取り方（`Dependencies`）が要るなら足す。主な答え:
@@ -305,7 +307,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
    - MSVC のツールセットを使わないコンパイラなら、Visual Studio が見つからなくてもビルドが止まらないこと（`toolchain::ready`）と、`cuno doctor` がそれを問題にしないことを確かめる。
 5. **環境**（`prepare.rs`）。起動に要る環境を作る。
    - そのコンパイラが自分で読む環境変数は、コンパイラに渡さない環境変数の一覧（`cuno-core` の `Child::Compiler`）に足して取り除く。
-   - コマンドの識別（変更の判定）に要るもの、つまり標準ヘッダのディレクトリ（`Prepared::include_dirs`）と、全プログラムにリンクするランタイムのファイルを、`Prepared` に持たせる。[build.md](build.md#変更の判定) の、同じ名前のファイルの出現を見逃さないため。
+   - コマンドの識別（変更の判定）に要るもの、つまり標準ヘッダのディレクトリ（`Prepared::include_dirs`）と、全プログラムにリンクするランタイムのファイルを、`Prepared` に持たせる。[ビルドの仕様](build.md#変更の判定) の、同じ名前のファイルの出現を見逃さないため。
 6. **フラグ**（`flags/`）。`compile.rs`、`link.rs` の各行と、`library_files`（リンカが探すライブラリのファイル名を、探す順に）、色の指定、ヘッダ依存のファイル、規格を受け付ける版（`check_edition`）。
    - clang 系のツールに渡すコマンド（`clang_tools.rs`）には、ビルド対象と、ビルドが見る版のマクロ（GCC は `-fgnuc-version`。どの版をどのマクロで伝えるかは、`ToolContext::of` の、系統ごとの `match` に答える）を書く。
    - MSVC の標準ライブラリを使わないコンパイラでは、clang-tidy の標準ライブラリの確認（`toolchain::tidy_compile`）を行わない。
@@ -319,7 +321,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
      - ANSI コードページがその文字を持つ Windows（日本語版の CP932）と、持たない Windows（英語版の CP1252。CI の Windows はこちら）の両方で通す。
      - 理由: GCC では、プロジェクトのディレクトリ名による失敗はレビューで、一時ディレクトリによる失敗は CI で初めて見つかった。後者は CP932 の手元では通り、CP1252 の CI で失敗した（[MinGW（GCC）](#mingwgcc) の「ASCII でないパス」）。
 9. **CI。** `.github/workflows/ci.yml` の test ジョブで、そのコンパイラを、利用者が入れる場所に入れる。見つからなければテストは失敗する。
-10. **文書。** [commands.md](commands.md) と [manifest.md](manifest.md) の、コンパイラの名前の一覧と「まだ対応していない」の記述を直す。
+10. **文書。** [コマンドの仕様](commands.md) と [設定ファイルの仕様](manifest.md) の、コンパイラの名前の一覧と「まだ対応していない」の記述を直す。
 
 ## Windows での環境解決
 
@@ -421,7 +423,7 @@ PATH、Visual Studio のインストール先（vswhere）、LLVM の標準イ�
 - `PATH` の各ディレクトリのうち、絶対パスのものだけを、書かれた順に見る（[LLVM の探し方](#llvmclang--clang-cl--clang-format--clang-tidy)）。
 - Windows 以外では、実行権限のないファイルは、名前が同じでも飛ばして次を見る。シェルと同じく、実行できない同じ名前のファイルが `PATH` の前にあっても、後ろにある本物を使う。実行ビットは誰のものでも 1 つ立っていればよく、自分が実行できるかまでは確かめない。ディレクトリは対象外。Windows には実行権限がないので、ファイルであればよい。
   - 理由: 飛ばさないと、実行できないファイルを選んで起動に失敗し（`Permission denied`）、後ろにある本物が使われない。
-- 名前に `.exe` を足すのは Windows だけ。どの名前で探すかは、プログラムごとに決める（コンパイラは `gcc.exe` など、カスタムルールは [build.md](build.md#カスタムルール)）。
+- 名前に `.exe` を足すのは Windows だけ。どの名前で探すかは、プログラムごとに決める（コンパイラは `gcc.exe` など、カスタムルールは [ビルドの仕様](build.md#カスタムルール)）。
 
 **検出と確認のために cuno が実行するツールは、30 秒以内に終わらなければ打ち切る**（vswhere、cl.exe のバージョンの読み取り、各ツールの `--version`、標準ライブラリの試しのコンパイル）。打ち切ったツールは止め、実行に失敗したものとして扱う（成功とは扱わない）。
 
@@ -453,7 +455,7 @@ C++ の x64 ツールを含むインストールが 1 つもない、または v
 
 4 つのツールそれぞれについて、次の順に探し、見つかったものをすべて記録する。
 
-1. `[toolchain.paths]` に書いたパス（[manifest.md](manifest.md)）
+1. `[toolchain.paths]` に書いたパス（[設定ファイルの仕様](manifest.md)）
 2. `PATH` の各ディレクトリ（絶対パスのものだけ。空や相対の項目は cuno の作業ディレクトリ（多くはプロジェクト）を指してしまい、そこにツールと同じ名前のファイルがあると使われるため、探さない）
 3. Windows では `%ProgramFiles%\LLVM\bin`（LLVM の公式インストーラーの既定の場所）
 4. Windows では、検出した各 Visual Studio の `VC\Tools\Llvm\x64\bin`（Visual Studio に同梱された Clang）
@@ -466,7 +468,7 @@ C++ の x64 ツールを含むインストールが 1 つもない、または v
 - `Target:` の行があれば、その既定のターゲット（`x86_64-pc-windows-msvc` など）を記録する。
 - 起動できない、またはエラーで終了したツールは「実行に失敗した」と記録し、バージョンを読まない。バージョンの行がないものは「バージョンなし」と記録する。いずれも一覧には残す（`cuno doctor` で示せるように）。
 
-複数見つかった場合にどれを使うかは「選択」が決める。選ぶのは、実行でき、プレリリースでなく、Windows では既定のターゲットが MSVC（`*-windows-msvc`）、Linux では x86_64 の Linux（[Linux（M8）](#linuxm8)）のもののうち、バージョンの条件を満たす最新のもの（MinGW 向けの Clang は MSVC と混ぜてリンクできないため。並びはこの探索順を保つ）。
+複数見つかった場合にどれを使うかは「選択」が決める。選ぶのは、実行でき、プレリリースでなく、Windows では既定のターゲットが MSVC（`*-windows-msvc`）、Linux では x86_64 の Linux（[Linux](#linux)）のもののうち、バージョンの条件を満たす最新のもの（MinGW 向けの Clang は MSVC と混ぜてリンクできないため。並びはこの探索順を保つ）。
 
 - clang-format と clang-tidy は既定のターゲットを問わない（clang-tidy は表示しない）。
 
@@ -489,7 +491,7 @@ C++ の x64 ツールを含むインストールが 1 つもない、または v
 
 GCC（`gcc` と `g++`）を、次の順に探し、見つかったものをすべて記録する。
 
-1. `[toolchain.paths] gcc` に書いたパス（[manifest.md](manifest.md)）
+1. `[toolchain.paths] gcc` に書いたパス（[設定ファイルの仕様](manifest.md)）
 2. `PATH` の各ディレクトリ（LLVM と同じく、絶対パスのものだけ）
 3. Windows では MSYS2 の標準の場所（`C:\msys64\ucrt64\bin`、`C:\msys64\mingw64\bin` の順）
 
@@ -538,17 +540,17 @@ GCC を探すのは、GCC を使うとき（GCC を選ぶとき、`cuno doctor`�
 
 選んだ GCC には、ビルドの前に、インクルードのディレクトリ（`-E -v -x c++` で空の入力を前処理したときの `#include <...> search starts here:` と `End of search list.` の間）と、ライブラリのディレクトリ（`-print-search-dirs` の `libraries: =` の行）を尋ねる。言語の設定は `LC_ALL=C` にし、その GCC のディレクトリで起動する。どちらかが読めなければエラー（終了コード 3）にする。
 
-- 理由: 変更の判定は、これらを MSVC の `INCLUDE` と同じように使う（[build.md](build.md#変更の判定)）。知らないままでは、プロジェクトに置いた `sys/stat.h` が GCC の `sys/stat.h` の代わりに読まれるようになっても気づかず、古いコードのまま成功と報告する。
+- 理由: 変更の判定は、これらを MSVC の `INCLUDE` と同じように使う（[ビルドの仕様](build.md#変更の判定)）。知らないままでは、プロジェクトに置いた `sys/stat.h` が GCC の `sys/stat.h` の代わりに読まれるようになっても気づかず、古いコードのまま成功と報告する。
 
 ビルド（コンパイルとリンク）でも、GCC は、そのディレクトリを `PATH` の先頭に加えた環境で起動する（理由は上と同じ）。作った実行ファイルを `cuno run` などで実行する環境には加えない。
 
-- 理由: 加えると、作った実行ファイルが GCC の DLL を必要としても cuno の中では動いてしまい、外で起動しないことに気づけない（[build.md](build.md#理由)）。
+- 理由: 加えると、作った実行ファイルが GCC の DLL を必要としても cuno の中では動いてしまい、外で起動しないことに気づけない（[ビルドの仕様](build.md#理由)）。
 
 **ASCII でないパス。** MSYS2 の GCC は、`gcc` とコンパイラの本体（`cc1`）が UTF-8 で動き、アセンブラ（`as`）とリンカ（`ld`）は ANSI コードページ（日本語版の Windows では CP932）で動く。`gcc` が渡す UTF-8 のパスを `as` と `ld` は別の文字として読むため、ASCII でないパスのファイルを開けない（日本語の名前のディレクトリ、日本語のユーザー名の一時ディレクトリ）。cuno は、次のように扱う。
 
 - コンパイルに `-pipe` を付ける。GCC は、付けないと、アセンブリを一時ディレクトリのファイルに書いて `as` に渡すため、一時ディレクトリが ASCII でないと（日本語のユーザー名で起きる）、どのコンパイルも失敗する。
 - GCC に渡すパスのうち、`as` と `ld` が開くもの（オブジェクト、実行ファイル、`lib-dirs`）は、プロジェクトの中にあれば、プロジェクトのルートからの相対パスで書く（GCC はルートで実行する）。プロジェクトのディレクトリ名が ASCII でなくても、ビルドできるようにするため。
-- 出力先の中のファイル名は、ASCII でない文字を書き換える（[build.md](build.md#出力先ディレクトリ)）。ソースやテストの名前が ASCII でなくても、ビルドできるようにするため。
+- 出力先の中のファイル名は、ASCII でない文字を書き換える（[ビルドの仕様](build.md#出力先ディレクトリ)）。ソースやテストの名前が ASCII でなくても、ビルドできるようにするため。
 - それでも `as` や `ld` に ASCII でないパスを渡すことになる場合は、コンパイルの前にエラー（終了コード 3）にし、そのパスを示す。
   - 出力先のパスが、プロジェクトの中ならルートからの相対で書いても、外ならそのままで、ASCII でない:
 
@@ -615,17 +617,19 @@ Windows で Visual Studio / Build Tools が見つからない場合はエラー�
 
 **同じコンパイラが複数バージョン入っている場合**は、バージョン制約を満たすもののうち最新を選ぶ。プレビュー版は選ばない。
 
-**Windows で clang / clang-cl を選んだ場合も、MSVC のツールセットを 1 つ使う**（ヘッダ・ライブラリと環境の解決のため）。使うのは、完全でプレビュー版でない Visual Studio のツールセットのうち cl.exe が最新のもの。MSVC のバージョン制約は MSVC を選んだときだけ見る（[manifest.md](manifest.md)）。
+**Windows で clang / clang-cl を選んだ場合も、MSVC のツールセットを 1 つ使う**（ヘッダ・ライブラリと環境の解決のため）。使うのは、完全でプレビュー版でない Visual Studio のツールセットのうち cl.exe が最新のもの。MSVC のバージョン制約は MSVC を選んだときだけ見る（[設定ファイルの仕様](manifest.md)）。
 
 ## バージョン固定
 
-`Cuno.toml` の `[toolchain.version]` に、コンパイラごとの範囲または厳密なバージョンを書く（[manifest.md](manifest.md)）。
+`Cuno.toml` の `[toolchain.version]` に、コンパイラごとの範囲または厳密なバージョンを書く（[設定ファイルの仕様](manifest.md)）。
 
 実際に使用するコンパイラの制約だけを確認する。満たさない場合はエラーにし、対処法を案内する。
 
 rust-toolchain.toml のような別ファイルは作らない（設定ファイルを増やさない方針）。
 
-## 自動インストール（将来）
+## 自動インストール
+
+コンパイラの自動インストールは未実装。方式は次のように考えている。
 
 | コンパイラ | 方式 |
 |---|---|
@@ -633,12 +637,13 @@ rust-toolchain.toml のような別ファイルは作らない（設定ファイ
 | MinGW（GCC） | 同上 |
 | MSVC | ライセンス上 cuno からは再配布できない。公式 Build Tools インストーラを必要な構成で起動する |
 
-## クロスコンパイル（後）
+## クロスコンパイル
 
-- MVP ではビルドするマシンと同じ環境向けのビルドのみ。`--target` オプションは予約のみ（[commands.md](commands.md)）。
+クロスコンパイルは未実装。今はビルド対象が常にビルドするマシンと同じで、`--target` オプションは予約のみ（[コマンドの仕様](commands.md)）。次の形を考えている。
+
 - `--target <ビルド対象環境>` で指定する。名前は Rust / LLVM の表記に合わせる（例: `x86_64-pc-windows-msvc`、`aarch64-linux-android`、`wasm32-unknown-emscripten`）。
 - 各環境のツール（Android NDK、Emscripten 等）の場所は `.cuno/config.toml` に書くか、自動検出する。
-- ビルドスクリプトは Lua のため、ビルドするマシン用のコンパイラは不要。
+- ビルドスクリプト（未実装）は Lua で書くため、ビルドするマシン用のコンパイラは要らない。
 
 ## 未決
 

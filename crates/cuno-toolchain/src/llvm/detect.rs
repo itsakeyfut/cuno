@@ -22,7 +22,7 @@ pub enum Tool {
     ClangTidy,
     /// Apple Clang, macOS's `clang` from Xcode's tools, found under the
     /// name `clang` and told apart by what it reports
-    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// (`docs/en/specs/toolchain.md`, "macOS").
     AppleClang,
 }
 
@@ -981,7 +981,7 @@ mod tests {
 
     /// Apple Clang is told apart by its first line, LLVM's Clang is not
     /// taken for it, and a configured `apple-clang` that is LLVM's is
-    /// refused (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// refused (`docs/en/specs/toolchain.md`, "macOS").
     ///
     /// Mutation: take every `clang` for Apple's, or none; this test fails.
     #[test]
