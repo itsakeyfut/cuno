@@ -661,7 +661,7 @@ When a configuration file cannot be read, the compiler is chosen from `--compile
 | Problem | Cannot build with the selected compiler (not found, does not satisfy the version requirement, Visual Studio environment cannot be resolved, etc.) | `1` |
 | Problem | clang-format / clang-tidy not found | `1` |
 | Problem | The selected Clang / clang-tidy is not accepted by the MSVC standard library in use, or this cannot be decided (in C++ projects and outside a project; [Toolchain specification](toolchain.md#minimum-compiler-versions)) | `1` |
-| Problem | An error in a configuration file, or an unsupported compiler selected | `1` |
+| Problem | An error in a configuration file, or a compiler cuno does not know selected | `1` |
 | Problem | A tool written in `[toolchain.paths]` cannot be used (even a compiler that is not selected; [Toolchain specification](toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)) | `1` |
 | Info | A compiler that is not used is not found (e.g. no Clang in an environment that uses MSVC) | No effect |
 

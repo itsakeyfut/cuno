@@ -43,11 +43,11 @@ pub enum ToolchainError {
         source: String,
     },
     /// No compiler cuno supports on this host: chosen automatically on an
-    /// OS cuno has no default compiler for.
+    /// OS cuno has no default compiler for (`select.rs`, `Choices::kind`).
     UnsupportedCompiler {
-        /// The name.
+        /// `gcc`, the default cuno falls back to; the user did not name it.
         name: String,
-        /// Where it was chosen.
+        /// `automatic selection`, the only way this arises.
         source: String,
     },
     /// No copy of the chosen compiler was found.

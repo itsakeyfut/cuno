@@ -286,7 +286,6 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
 3. **種類**（`cuno-toolchain` の `compiler.rs`）。`CompilerKind` に種類を、`CompilerKind::ALL` に同じ種類を足し、コンパイルエラーになった `match` をすべて答える。新しい系統（`Family`）、書き方（`Syntax`）、ヘッダ依存の取り方（`Dependencies`）が要るなら足す。主な答え:
    - 名前、最低バージョン、MSVC のツールセットと標準ライブラリを使うか、`check` をコンパイルで行うか、リンクに使うドライバ（GCC の C++ は `g++`）。
    - `cuno-manifest` の `CompilerName` との対応と、`[toolchain.version]` の置き場所（`Constraints::slot`）。
-   - `CompilerKind::parse` が「まだ対応していない」とする名前から外す。
 4. **選択**（`select.rs`）。`Found` に検出の結果を足し、`copy_of` で選ぶ条件を書く。
    - `[toolchain.paths]` に書いたものはそれだけを使い、使えなければ設定を名指ししたエラーにする。
    - 見つからないとき、使えるものがないときの `help:` に、入れ方を書く（`error.rs`）。
@@ -307,7 +306,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
      - ANSI コードページがその文字を持つ Windows（日本語版の CP932）と、持たない Windows（英語版の CP1252。CI の Windows はこちら）の両方で通す。
      - 理由: GCC では、プロジェクトのディレクトリ名による失敗はレビューで、一時ディレクトリによる失敗は CI で初めて見つかった。後者は CP932 の手元では通り、CP1252 の CI で失敗した（[MinGW（GCC）](#mingwgcc) の「ASCII でないパス」）。
 9. **CI。** `.github/workflows/ci.yml` の test ジョブで、そのコンパイラを、利用者が入れる場所に入れる。見つからなければテストは失敗する。
-10. **文書。** [コマンドの仕様](commands.md) と [設定ファイルの仕様](manifest.md) の、コンパイラの名前の一覧と「まだ対応していない」の記述を直す。
+10. **文書。** [コマンドの仕様](commands.md) と [設定ファイルの仕様](manifest.md) の、コンパイラの名前の一覧に足す。
 
 ## Windows での環境解決
 

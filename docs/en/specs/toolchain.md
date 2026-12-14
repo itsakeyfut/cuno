@@ -286,7 +286,6 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
 3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and answer every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main answers:
    - Its name, its minimum version, whether it uses the MSVC toolset and the MSVC standard library, whether `check` compiles, and the driver it links with (`g++` for GCC's C++).
    - Its mapping to `CompilerName` in `cuno-manifest`, and where its `[toolchain.version]` lives (`Constraints::slot`).
-   - Remove its name from the names `CompilerKind::parse` refuses as not supported yet.
 4. **Selection** (`select.rs`). Add the detection results to `Found`, and write the conditions for choosing a copy in `copy_of`.
    - A copy written in `[toolchain.paths]` is the only one used, and one that cannot be used is an error naming the setting.
    - The `help:` for none found and none usable says how to install it (`error.rs`).
@@ -307,7 +306,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
      - Pass on a Windows whose ANSI code page holds those characters (Japanese, CP932) and on one whose code page does not (English, CP1252, which CI's Windows uses).
      - Reason: for GCC, the failure caused by the project directory's name was found only in review, and the one caused by the temporary directory only in CI. The second passed locally on CP932 and failed on CI's CP1252 ([MinGW (GCC)](#mingw-gcc), "Paths that are not ASCII").
 9. **CI.** In the test job of `.github/workflows/ci.yml`, install it where users install it. The tests fail if it is not found.
-10. **Documents.** Correct the lists of compiler names and what is "not supported yet" in [Commands specification](commands.md) and [Configuration files specification](manifest.md).
+10. **Documents.** Add it to the lists of compiler names in [Commands specification](commands.md) and [Configuration files specification](manifest.md).
 
 ## Environment resolution on Windows
 
