@@ -210,7 +210,7 @@ enum Command {
         /// Fix what clang-tidy can, in the sources themselves
         #[arg(long)]
         fix: bool,
-        /// The compiler whose commands are analysed (msvc / clang / clang-cl / gcc / apple-clang / safec)
+        /// The compiler whose commands are analysed (msvc / clang / clang-cl / gcc / apple-clang)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
         /// The target to analyse for (reserved: an error for now)
@@ -242,7 +242,7 @@ enum Command {
     },
     /// Diagnose the environment and show a fix for each problem
     Doctor {
-        /// The compiler to diagnose (msvc / clang / clang-cl / gcc / apple-clang / safec)
+        /// The compiler to diagnose (msvc / clang / clang-cl / gcc / apple-clang)
         #[arg(long, value_name = "NAME")]
         compiler: Option<String>,
     },
@@ -370,7 +370,7 @@ struct BuildOpts {
     /// Build with the given profile (dev / release, or one Cuno.toml defines)
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
-    /// The compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec)
+    /// The compiler to use (msvc / clang / clang-cl / gcc / apple-clang)
     #[arg(long, value_name = "NAME")]
     compiler: Option<String>,
     /// Cross-compile for a target (reserved)
@@ -1746,7 +1746,7 @@ impl CunoError for CwdError {
 }
 
 /// `cuno new` / `cuno init`'s `--compiler`, judged as the build commands'
-/// `--compiler` is (an unknown name, or `safec`, is their error), and not
+/// `--compiler` is (an unknown name is their error), and not
 /// looked for on this machine (`commands.md`, "`cuno new <path>`"). It
 /// goes through the same `Choices` the build reads, with the command line
 /// alone set, so the error is theirs to the letter; `host` only decides a

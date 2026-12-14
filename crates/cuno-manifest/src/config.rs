@@ -89,8 +89,6 @@ pub enum Tool {
     Gcc,
     /// Apple Clang (`docs/en/specs/toolchain.md`, "macOS").
     AppleClang,
-    /// safec.
-    Safec,
     /// clang-format.
     ClangFormat,
     /// clang-tidy.
@@ -109,7 +107,6 @@ impl Tool {
         (Tool::ClangCl, "clang-cl"),
         (Tool::Gcc, "gcc"),
         (Tool::AppleClang, "apple-clang"),
-        (Tool::Safec, "safec"),
         (Tool::ClangFormat, "clang-format"),
         (Tool::ClangTidy, "clang-tidy"),
         (Tool::Sccache, "sccache"),
@@ -550,7 +547,7 @@ mod tests {
             "[build]\ntarget-dir = \"out\"\njobs = 16\ncache = \"none\"\n",
             "[toolchain]\ncompiler = \"clang\"\n",
             "[toolchain.paths]\n",
-            "msvc = \"vs\"\nclang = \"c\"\nclang-cl = \"cc\"\ngcc = \"g\"\nsafec = \"s\"\n",
+            "msvc = \"vs\"\nclang = \"c\"\nclang-cl = \"cc\"\ngcc = \"g\"\n",
             "clang-format = \"f\"\nclang-tidy = \"t\"\nsccache = \"sc\"\nccache = \"cc2\"\n",
             "[term]\ncolor = \"never\"\nverbose = true\n",
         );
@@ -566,7 +563,6 @@ mod tests {
             (Tool::Clang, "c"),
             (Tool::ClangCl, "cc"),
             (Tool::Gcc, "g"),
-            (Tool::Safec, "s"),
             (Tool::ClangFormat, "f"),
             (Tool::ClangTidy, "t"),
             (Tool::Sccache, "sc"),

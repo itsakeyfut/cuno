@@ -18,20 +18,6 @@ NVCC (CUDA) is not implemented.
 
 Console SDKs (PS5 / Switch, etc.) are not officially supported, because of NDAs. We think the design should allow supporting them through extensions.
 
-### safec
-
-**safec** (https://github.com/itsakeyfut/safec), an experimental compiler developed separately by the cuno developer, is also one of the compiler choices alongside Clang / MSVC / GCC (`compiler = "safec"`).
-
-- safec: a compiler that redesigns C/C++ with its own Safety IR, experimenting with how much of Rust's safety (memory safety, thread safety, lifetimes, ownership, etc.) can be brought to C/C++.
-- Because the developer controls safec's design, deeper integration than with other compilers (structured diagnostic output, etc.) is also possible.
-
-As with other compilers, it is supported by implementing the compiler abstraction interface. Timing: after cuno is established on the major compilers.
-
-**On hold: safec's output format**. Currently safec cannot link with libraries built by other compilers. The output format will be decided based on the state of safec when work on safec support begins. The compiler abstraction leaves room to support either of:
-
-- Emitting native object files directly
-- A two-stage approach that translates to C, etc., and has an existing compiler compile it afterward
-
 ### Windows
 
 - OS: Windows 11
@@ -300,7 +286,6 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
 3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and answer every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main answers:
    - Its name, its minimum version, whether it uses the MSVC toolset and the MSVC standard library, whether `check` compiles, and the driver it links with (`g++` for GCC's C++).
    - Its mapping to `CompilerName` in `cuno-manifest`, and where its `[toolchain.version]` lives (`Constraints::slot`).
-   - Remove its name from the names `CompilerKind::parse` refuses as not supported yet.
 4. **Selection** (`select.rs`). Add the detection results to `Found`, and write the conditions for choosing a copy in `copy_of`.
    - A copy written in `[toolchain.paths]` is the only one used, and one that cannot be used is an error naming the setting.
    - The `help:` for none found and none usable says how to install it (`error.rs`).
@@ -321,7 +306,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
      - Pass on a Windows whose ANSI code page holds those characters (Japanese, CP932) and on one whose code page does not (English, CP1252, which CI's Windows uses).
      - Reason: for GCC, the failure caused by the project directory's name was found only in review, and the one caused by the temporary directory only in CI. The second passed locally on CP932 and failed on CI's CP1252 ([MinGW (GCC)](#mingw-gcc), "Paths that are not ASCII").
 9. **CI.** In the test job of `.github/workflows/ci.yml`, install it where users install it. The tests fail if it is not found.
-10. **Documents.** Correct the lists of compiler names and what is "not supported yet" in [Commands specification](commands.md) and [Configuration files specification](manifest.md).
+10. **Documents.** Add it to the lists of compiler names in [Commands specification](commands.md) and [Configuration files specification](manifest.md).
 
 ## Environment resolution on Windows
 
@@ -607,7 +592,7 @@ Outside a project (for example when `cuno doctor` runs outside one), there are n
 
 - Reason: to match the compiler a `cuno build` in a new project would use. Looking only at automatic selection could diagnose MSVC for a user whose user-level config selects clang, answer "no problem", and leave the following build to fail.
 
-If a compiler not supported yet (`safec`) is selected, it is an error (exit code 3). cuno does not warn and build with another compiler.
+If a compiler name cuno does not know is selected, it is an error (exit code 3). cuno does not warn and build with another compiler.
 
 - Reason: to prevent silently building with a different compiler.
 

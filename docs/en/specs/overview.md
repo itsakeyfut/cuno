@@ -62,6 +62,3 @@ cuno run          # build and run
 - cuno itself is implemented in **Rust**.
 - Where extreme optimization is needed, **C or assembly** may also be used, but only when measurements confirm the benefit.
 
-## Future considerations
-
-- safec support (after cuno works with the major compilers; see [Toolchain specification](toolchain.md))

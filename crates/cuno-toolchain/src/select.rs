@@ -126,12 +126,6 @@ impl Choices {
                 name,
                 source: named,
             },
-            ToolchainError::UnsupportedCompiler { name, .. } => {
-                ToolchainError::UnsupportedCompiler {
-                    name,
-                    source: named,
-                }
-            }
             other => other,
         }
     }
@@ -960,11 +954,11 @@ mod tests {
         );
     }
 
-    /// Mutation: change what any source is called, or fall back to
-    /// automatic selection for `gcc`, `safec` or an unknown name, or report
-    /// another source than the one that named it; this test fails.
+    /// Mutation: change what any source is called, fall back to automatic
+    /// selection for an unknown name, or report another source than the
+    /// one that named it; this test fails.
     #[test]
-    fn unsupported_and_unknown_names_are_errors_naming_their_source() {
+    fn unknown_names_are_errors_naming_their_source() {
         let installs = [install("VS", &[v(19, 52, 1)])];
         let names = [
             (Source::CommandLine, "--compiler"),
@@ -983,10 +977,10 @@ mod tests {
             assert_eq!(source.to_string(), text);
         }
         for (choices, text) in [
-            (asking("safec"), "--compiler"),
+            (asking("nope"), "--compiler"),
             (
                 Choices {
-                    env: Some("safec".into()),
+                    env: Some("nope".into()),
                     ..Default::default()
                 },
                 "CUNO_COMPILER",
@@ -1033,16 +1027,9 @@ mod tests {
         ] {
             let err = pick(&choices, found(&installs, &[]), &Constraints::default()).unwrap_err();
             match &err {
-                ToolchainError::UnsupportedCompiler { source, .. }
-                | ToolchainError::UnknownCompiler { source, .. } => assert_eq!(source, text),
+                ToolchainError::UnknownCompiler { source, .. } => assert_eq!(source, text),
                 _ => panic!("{err:?}"),
             }
-            // The names given here are `safec` for the levels above the
-            // project's files, `nope` in them.
-            assert_eq!(
-                matches!(err, ToolchainError::UnknownCompiler { .. }),
-                text.contains("Cuno.toml") || text.ends_with("the base")
-            );
         }
     }
 
@@ -1075,16 +1062,6 @@ mod tests {
                 Path::new("company/cuno-base.toml").display()
             )
         );
-        // One cuno cannot build with yet is named the same way.
-        let mut unsupported = choices.clone();
-        if let Some(p) = unsupported.project.as_mut() {
-            p.base = Some("safec".into());
-        }
-        let err = pick(&unsupported, found(&installs, &[]), &Constraints::default()).unwrap_err();
-        let ToolchainError::UnsupportedCompiler { source, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert!(source.ends_with("cuno-base.toml"), "{source}");
     }
 
     /// Mutation: include previews or incomplete installations, take the

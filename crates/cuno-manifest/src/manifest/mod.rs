@@ -675,14 +675,11 @@ choices!(
         Gcc = "gcc",
         /// Apple Clang, whose flags are `[build.clang]`'s.
         AppleClang = "apple-clang",
-        /// safec.
-        Safec = "safec",
     }
 );
 /// The name `[build.<compiler>]` and `[toolchain.version]` use for each
 /// compiler cuno can build with: the one place a compiler kind is mapped to
-/// the names `Cuno.toml` is read with (which also include compilers cuno
-/// recognises but cannot build with yet).
+/// the names `Cuno.toml` is read with.
 impl From<CompilerKind> for CompilerName {
     fn from(kind: CompilerKind) -> CompilerName {
         match kind {
@@ -696,18 +693,16 @@ impl From<CompilerKind> for CompilerName {
 }
 
 impl CompilerName {
-    /// The compiler cuno builds with by this name, or `None` for one it
-    /// recognises but cannot build with yet (`safec`): the inverse of
+    /// The compiler cuno builds with by this name: the inverse of
     /// `From<CompilerKind>`, so a name's settings are read for exactly the
-    /// compilers cuno can use, and supporting one here turns them on.
-    pub fn kind(self) -> Option<CompilerKind> {
+    /// compilers cuno can use.
+    pub fn kind(self) -> CompilerKind {
         match self {
-            CompilerName::Msvc => Some(CompilerKind::Msvc),
-            CompilerName::Clang => Some(CompilerKind::Clang),
-            CompilerName::ClangCl => Some(CompilerKind::ClangCl),
-            CompilerName::Gcc => Some(CompilerKind::Gcc),
-            CompilerName::AppleClang => Some(CompilerKind::AppleClang),
-            CompilerName::Safec => None,
+            CompilerName::Msvc => CompilerKind::Msvc,
+            CompilerName::Clang => CompilerKind::Clang,
+            CompilerName::ClangCl => CompilerKind::ClangCl,
+            CompilerName::Gcc => CompilerKind::Gcc,
+            CompilerName::AppleClang => CompilerKind::AppleClang,
         }
     }
 
@@ -720,8 +715,7 @@ impl CompilerName {
             CompilerName::Msvc
             | CompilerName::Clang
             | CompilerName::ClangCl
-            | CompilerName::Gcc
-            | CompilerName::Safec => self,
+            | CompilerName::Gcc => self,
         }
     }
 }
@@ -1058,7 +1052,6 @@ pub(crate) struct RawBuild {
     #[serde(rename = "clang-cl")]
     clang_cl: Option<RawFlags>,
     gcc: Option<RawFlags>,
-    safec: Option<RawFlags>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1380,7 +1373,6 @@ fn compiler_flags(build: &mut RawBuild) -> BTreeMap<CompilerName, Vec<String>> {
         (CompilerName::Clang, build.clang.take()),
         (CompilerName::ClangCl, build.clang_cl.take()),
         (CompilerName::Gcc, build.gcc.take()),
-        (CompilerName::Safec, build.safec.take()),
     ] {
         if let Some(written) = table.and_then(|f| f.flags) {
             flags.insert(name, written);
@@ -2435,10 +2427,7 @@ impl Check<'_> {
         for (name, text) in raw.unwrap_or_default() {
             let path = format!("{prefix}.version.{}", key(&name));
             let slot = match CompilerName::parse(&name).map(CompilerName::kind) {
-                Some(Some(kind)) => constraints.slot(kind),
-                // A compiler cuno cannot build with yet: harmless until it
-                // is used (manifest.md).
-                Some(None) => continue,
+                Some(kind) => constraints.slot(kind),
                 None => {
                     self.unknown.push(path);
                     continue;
@@ -2466,7 +2455,6 @@ impl Check<'_> {
             ("clang", raw.clang.take()),
             ("clang-cl", raw.clang_cl.take()),
             ("gcc", raw.gcc.take()),
-            ("safec", raw.safec.take()),
         ] {
             if flags.is_some() {
                 self.ignored(&format!("{prefix}.{name}"), only_in_build);
@@ -2781,21 +2769,14 @@ mod tests {
     }
 
     /// A name maps back to the kind it was made from, for every kind cuno
-    /// builds with; `safec` maps to none until cuno can build with it.
+    /// builds with.
     ///
-    /// Mutation: map a kind's name to `None`, or to another kind; this test
-    /// fails.
+    /// Mutation: map a kind's name to another kind; this test fails.
     #[test]
     fn a_compiler_name_maps_back_to_its_kind() {
         for kind in CompilerKind::ALL {
-            assert_eq!(
-                CompilerName::from(kind).kind(),
-                Some(kind),
-                "{}",
-                kind.name()
-            );
+            assert_eq!(CompilerName::from(kind).kind(), kind, "{}", kind.name());
         }
-        assert_eq!(CompilerName::Safec.kind(), None);
     }
 
     /// Each target reads its own `[platform.<OS>.build]`.
@@ -2809,8 +2790,7 @@ mod tests {
     }
 
     /// `[toolchain.version]` reaches the constraint of every compiler cuno
-    /// builds with, and one for a compiler it cannot build with yet is
-    /// read as harmless, not unknown.
+    /// builds with.
     ///
     /// Mutation: skip a buildable kind in the reader, or have the reader
     /// put its constraint in another kind's slot; this test fails. (A swap
@@ -2832,10 +2812,6 @@ mod tests {
                 i + 1
             ));
         }
-        text.push_str(
-            "safec = \">=13\"
-",
-        );
         let loaded = read(&text).unwrap();
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         let mut constraints = loaded.value.constraints.clone();
@@ -3524,7 +3500,7 @@ indent-width = 2
             "precompiled-header = \"p.h\"\n", // 6
             "wanings = \"all\"\n",            // 7
             "[toolchain.version]\n",          // 8
-            "safec = \">=13\"\n",             // 9
+            "icx = \">=13\"\n",               // 9
             "nvcc = \">=12\"\n",              // 10
             "[platform.beos.build]\n",        // 11
             "defines = [\"X\"]\n",            // 12
@@ -3542,6 +3518,7 @@ indent-width = 2
             .collect();
         let expect: Vec<(usize, String)> = [
             (7, "unknown key `build.wanings` in Cuno.toml, ignored"),
+            (9, "unknown key `toolchain.version.icx` in Cuno.toml, ignored"),
             (10, "unknown key `toolchain.version.nvcc` in Cuno.toml, ignored"),
             (11, "unknown key `platform.beos` in Cuno.toml, ignored"),
             (
@@ -3639,7 +3616,6 @@ indent-width = 2
             "[build.clang]\nflags = [\"c\"]\n",
             "[build.clang-cl]\nflags = [\"cc\"]\n",
             "[build.gcc]\nflags = [\"g\"]\n",
-            "[build.safec]\nflags = [\"s\"]\n",
         )))
         .unwrap()
         .value;
@@ -3651,7 +3627,6 @@ indent-width = 2
                 (CompilerName::Clang, flags("c")),
                 (CompilerName::ClangCl, flags("cc")),
                 (CompilerName::Gcc, flags("g")),
-                (CompilerName::Safec, flags("s")),
             ])
         );
     }
@@ -3784,8 +3759,6 @@ indent-width = 2
         ] {
             assert_eq!(loaded.value.platform[&os].defines, Some(vec![name.into()]));
         }
-        let m = read(&with("[toolchain.version]\nsafec = \">=1\"\n")).unwrap();
-        assert_eq!(m.warnings, []);
         let m = read(&with("[lint]\npreset = \"strict\"\n")).unwrap().value;
         assert_eq!(m.lint.preset, LintPreset::Strict);
     }
@@ -4292,7 +4265,7 @@ indent-width = 2
     /// build table, or accept `catch2` / `doctest`; this test fails.
     #[test]
     fn nested_build_tables_take_only_the_shared_keys() {
-        for name in ["msvc", "clang", "clang-cl", "gcc", "safec"] {
+        for name in ["msvc", "clang", "clang-cl", "gcc"] {
             let loaded = read(&with(&format!(
                 "[platform.windows.build.{name}]\nflags = [\"x\"]\n"
             )))

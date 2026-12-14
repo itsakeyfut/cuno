@@ -130,7 +130,7 @@ The "(later)" rows are provisional, to be revisited when the milestone that crea
 
 - **`cuno-manifest` depends on `cuno-toolchain`, not the reverse.** `cuno-toolchain` defines the kinds of compiler and the types of the settings that flag translation receives, and `cuno-manifest` reads TOML into those types (`[build.<compiler>]` is also looked up by the kind of compiler).
   - Every decision that branches on the kind of compiler (how its command line is written, whether it is of the MSVC or the LLVM family, which LLVM tool it is) is answered in one place in `cuno-toolchain`, covering every kind. Other code does not compare kinds but uses those answers. A new compiler does not compile while any decision is unanswered for it.
-  - The names `Cuno.toml` can be written with (the keys of `[build.<compiler>]` and `[toolchain.version]`) belong to `cuno-manifest`, since they include compilers cuno recognises by name but cannot build with yet. The mapping from a kind of compiler to its name is made in one place in `cuno-manifest`.
+  - The names `Cuno.toml` can be written with (the keys of `[build.<compiler>]` and `[toolchain.version]`) belong to `cuno-manifest`. The mapping from a kind of compiler to its name is made in one place in `cuno-manifest`.
   - Reason: to keep the structure of TOML out of the compiler abstraction. Adding a compiler then takes a change to `cuno-toolchain` alone (design principle 5 in [concept](../concept.md)).
 - `cuno-test` holds only running tests and displaying their results. Building tests is one mode of `cuno-build`.
   - Reason: it only runs the executables it is given and collects the results, so it needs no knowledge of settings or compilers.

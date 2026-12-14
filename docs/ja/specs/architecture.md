@@ -130,7 +130,7 @@ help: set TMPDIR to a directory that exists and can be written
 
 - **`cuno-manifest` が `cuno-toolchain` に依存し、逆はない。** コンパイラの種類と、フラグ翻訳が受け取る設定の型は `cuno-toolchain` が定義し、`cuno-manifest` は TOML をその型へ読み込む（`[build.<compiler>]` もコンパイラの種類で引く）。
   - コンパイラの種類について分岐する判断（引数の書き方、MSVC 系か LLVM 系か、LLVM のどのツールか）は、`cuno-toolchain` の 1 か所が、すべての種類を網羅する形で答える。ほかのコードは種類どうしを比べず、その答えを使う。新しいコンパイラは、答えていない判断があればコンパイルが通らない。
-  - `Cuno.toml` に書ける名前（`[build.<compiler>]`、`[toolchain.version]` のキー）は `cuno-manifest` が持つ。名前としては認めるが、まだビルドには使えないコンパイラを含むため。コンパイラの種類からこの名前への対応は `cuno-manifest` の 1 か所で行う。
+  - `Cuno.toml` に書ける名前（`[build.<compiler>]`、`[toolchain.version]` のキー）は `cuno-manifest` が持つ。コンパイラの種類からこの名前への対応は `cuno-manifest` の 1 か所で行う。
   - 理由: コンパイラの抽象化に TOML の構造を持ち込まないため。コンパイラの追加が `cuno-toolchain` の変更だけで済む（[コンセプト](../concept.md) の設計原則 5）。
 - `cuno-test` はテストの実行と結果の表示だけを持つ。テストのビルドは `cuno-build` の 1 つのモードとする。
   - 理由: 渡された実行ファイルを動かして結果を集めるだけなので、設定やコンパイラを知る必要がない。

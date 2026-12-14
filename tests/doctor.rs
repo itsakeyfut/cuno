@@ -215,24 +215,24 @@ fn inside_a_project_its_choice_is_diagnosed() {
     }
 }
 
-/// An unsupported compiler is a problem naming where it was chosen, and the
-/// last line counts it.
+/// A compiler cuno does not know is a problem naming where it was chosen,
+/// and the last line counts it.
 ///
-/// Mutation: fall back to automatic selection for `safec`, or exit 0; this
-/// test fails.
+/// Mutation: fall back to automatic selection for an unknown name, or exit
+/// 0; this test fails.
 #[test]
 #[cfg(windows)]
-fn an_unsupported_compiler_is_a_problem() {
+fn an_unknown_compiler_is_a_problem() {
     if !llvm_tools_here() || require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
     Project::new()
-        .cuno(&["doctor", "--compiler", "safec"])
+        .cuno(&["doctor", "--compiler", "nope"])
         .assert(
             1,
             "",
             &format!(
-                "error: safec is not supported yet (chosen by --compiler)\n\
+                "error: --compiler names `nope`, which is not a compiler cuno knows\n\
                  help: choose msvc, clang, clang-cl, gcc or apple-clang\n{}{}    \
                  Finished 1 problem found\n",
                 found_tools(),
@@ -1400,7 +1400,7 @@ fn quiet_shows_only_warnings_and_problems() {
         .assert(0, "", "");
     let run = Project::new()
         .file("Cuno.toml", &manifest("foo = 1\n"))
-        .cuno(&["-q", "doctor", "--compiler", "safec"]);
+        .cuno(&["-q", "doctor", "--compiler", "nope"]);
 
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     let lines: Vec<&str> = run.stderr.lines().collect();

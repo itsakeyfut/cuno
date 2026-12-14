@@ -506,13 +506,13 @@ fn the_help_shows_std_and_compiler() {
 }
 
 /// `--compiler` is written to `[toolchain] compiler`, which then chooses
-/// the compiler; without it no `[toolchain]` is written; an unknown name or
-/// `safec` is the build commands' error, exit code 3, and nothing is made.
+/// the compiler; without it no `[toolchain]` is written; an unknown name
+/// is the build commands' error, exit code 3, and nothing is made.
 /// `cuno init` takes it the same way.
 ///
 /// Mutation: write a compiler when none was given, drop the one given
 /// (by `cuno new`, or by `cuno init` over sources), or accept an unknown
-/// name or `safec`; this test fails.
+/// name; this test fails.
 #[test]
 fn compiler_is_written_only_when_given() {
     let p = Project::new();
@@ -538,42 +538,28 @@ fn compiler_is_written_only_when_given() {
     let manifest = std::fs::read_to_string(p.path().join("plain/Cuno.toml")).unwrap();
     assert!(!manifest.contains("[toolchain]"), "{manifest}");
 
-    for (name, error) in [
-        (
-            "nope",
-            "error: --compiler names `nope`, which is not a compiler cuno knows",
-        ),
-        (
-            "safec",
-            "error: safec is not supported yet (chosen by --compiler)",
-        ),
-    ] {
-        // `cuno new` makes no directory.
-        let dir = format!("new-{name}");
-        let run = p.cuno(&["new", &dir, "--compiler", name, "--vcs", "none"]);
-        assert_eq!(run.code, Some(3), "new {name}: {}", run.stderr);
-        assert!(run.stderr.starts_with(error), "new {name}: {}", run.stderr);
-        assert!(!p.path().join(&dir).exists(), "new {name}");
+    let error = "error: --compiler names `nope`, which is not a compiler cuno knows";
 
-        // `cuno init` writes nothing into the directory it was given.
-        let target = p.path().join(format!("init-{name}"));
-        std::fs::create_dir_all(&target).unwrap();
-        let run = p.cuno(&[
-            "init",
-            &target.to_string_lossy(),
-            "--compiler",
-            name,
-            "--vcs",
-            "none",
-        ]);
-        assert_eq!(run.code, Some(3), "init {name}: {}", run.stderr);
-        assert!(run.stderr.starts_with(error), "init {name}: {}", run.stderr);
-        assert_eq!(
-            std::fs::read_dir(&target).unwrap().count(),
-            0,
-            "init {name}"
-        );
-    }
+    // `cuno new` makes no directory.
+    let run = p.cuno(&["new", "new-nope", "--compiler", "nope", "--vcs", "none"]);
+    assert_eq!(run.code, Some(3), "new: {}", run.stderr);
+    assert!(run.stderr.starts_with(error), "new: {}", run.stderr);
+    assert!(!p.path().join("new-nope").exists());
+
+    // `cuno init` writes nothing into the directory it was given.
+    let target = p.path().join("init-nope");
+    std::fs::create_dir_all(&target).unwrap();
+    let run = p.cuno(&[
+        "init",
+        &target.to_string_lossy(),
+        "--compiler",
+        "nope",
+        "--vcs",
+        "none",
+    ]);
+    assert_eq!(run.code, Some(3), "init: {}", run.stderr);
+    assert!(run.stderr.starts_with(error), "init: {}", run.stderr);
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 
     // `cuno init` writes it too, over sources already there as well as in
     // an empty directory.

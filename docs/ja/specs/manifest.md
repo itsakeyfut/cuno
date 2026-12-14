@@ -49,9 +49,9 @@ description = ""           # 説明（任意）
 license = ""               # ライセンス（任意、SPDX 表記）
 
 [toolchain]
-compiler = "msvc"          # 使用するコンパイラ（msvc / clang / clang-cl / gcc / apple-clang / safec）
+compiler = "msvc"          # 使用するコンパイラ（msvc / clang / clang-cl / gcc / apple-clang）
 
-[toolchain.version]        # コンパイラごとのバージョン制約（msvc / clang / clang-cl / gcc / apple-clang / safec）。任意
+[toolchain.version]        # コンパイラごとのバージョン制約（msvc / clang / clang-cl / gcc / apple-clang）。任意
 msvc = ">=19.29"
 clang = ">=17"
 
@@ -70,7 +70,7 @@ precompiled-header = ""    # プリコンパイルヘッダ（任意）
 unity = false              # ユニティビルドを使うか（true / false）
 unity-exclude = []         # ユニティビルドの束に含めないソースのパターン
 
-[build.msvc]               # コンパイラごとの生フラグ（msvc / clang / clang-cl / gcc / safec）
+[build.msvc]               # コンパイラごとの生フラグ（msvc / clang / clang-cl / gcc）
 flags = []
 
 [platform.windows.build]   # OS ごとの設定（windows / linux / macos / android / wasm）
@@ -118,15 +118,11 @@ lto = false
 
 **エラーにする**（終了コード 3）: 無視すると、利用者の意図と違うものが黙ってビルドされるもの。
 
-- `compiler = "safec"`（`--compiler`、`CUNO_COMPILER`、config.toml での指定を含む）
-  - 使うコンパイラとして選ばれたときだけエラーにする。上位の層で別のコンパイラに上書きされていればエラーにしない（`[toolchain.version]` が使うコンパイラの制約だけを見るのと同じ）。
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]` の `link`・`default-features`・`optional`・`package`
   - 理由: `package` は依存の名前を変え、`optional` は依存を使うかを変える。無視すると、書いたものと違うパッケージを使ったり、使わないはずの依存をリンクしたりする。
-
-`[toolchain.version]` / `[build.<compiler>]` の `safec` キーは、書かれていてもエラーにしない。そのコンパイラを使わない限り無害なため。
 
 ### 未知のキー
 
@@ -221,7 +217,7 @@ msvc = ">=19.29"     # cl.exe のバージョン（VS の製品バージョン�
 clang = ">=17"
 ```
 
-- キー: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang` / `safec`。`apple-clang` の版は Apple の番号（Xcode に合わせたもの）で、`clang` の LLVM の番号とは別（[ツールチェーンの仕様](toolchain.md#macos)）。
+- キー: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang`。`apple-clang` の版は Apple の番号（Xcode に合わせたもの）で、`clang` の LLVM の番号とは別（[ツールチェーンの仕様](toolchain.md#macos)）。
 - 値: 比較演算子 `>=` / `>` / `<=` / `<` / `=` とバージョンの組。カンマ区切りで複数の条件を組み合わせられる（例: `">=17, <19"`）。
 - 照合は**書かれた桁まで**比較する。`"=19.40"` は `19.40.33811` に一致し、`">=17"` は `17.0.6` に一致する。
 - 書かれていないコンパイラには制約をかけない。最低バージョンは [ツールチェーンの仕様](toolchain.md) に従う。
@@ -235,7 +231,6 @@ clang = ">=17"
 | `clang-cl` | MSVC 互換モードの Clang（MSVC 形式のフラグを使う） |
 | `gcc` | GCC。Windows では MinGW-w64 の GCC（[ツールチェーンの仕様](toolchain.md#mingwgcc)） |
 | `apple-clang` | Apple Clang（macOS の `clang` のうち Apple のもの）。macOS の自動選択の既定（[ツールチェーンの仕様](toolchain.md#macos)） |
-| `safec` | cuno の開発者が別途開発している実験的コンパイラ（[ツールチェーンの仕様](toolchain.md)）。主要コンパイラでの成立後に対応 |
 
 ### `[build]`
 
@@ -315,7 +310,6 @@ clang = ">=17"
 | `clang` | Clang 使用時のみ渡す。Apple Clang（`apple-clang`）にも渡す（フラグの形式が同じため） |
 | `clang-cl` | clang-cl 使用時のみ渡す。MSVC 形式のフラグを受け付けるが、独自のフラグもあるため `msvc` とは分ける |
 | `gcc` | GCC 使用時のみ渡す |
-| `safec` | safec 使用時のみ渡す |
 
 ### `[platform.<OS>.build]`
 
@@ -748,7 +742,7 @@ jobs = 16                      # 並列数
 cache = "none"                 # ビルドキャッシュ（未実装。いまは none だけが効く）
 
 [toolchain]
-compiler = "clang"             # このマシンで使うコンパイラ（msvc / clang / clang-cl / gcc / safec）
+compiler = "clang"             # このマシンで使うコンパイラ（msvc / clang / clang-cl / gcc）
 
 [toolchain.paths]              # ツールの場所を明示（自動検出に任せるなら不要）
 clang = "C:/LLVM/bin/clang.exe"
@@ -802,7 +796,7 @@ rr = "run --release"
 - 書いた場合、Visual Studio はこのディレクトリのものだけを使う（clang / clang-cl が使う MSVC のツールセットも含む）。
 - ここに C++ x64 ツールを持つ Visual Studio が見つからなければエラー（終了コード 3）。
 
-`clang` / `clang-cl` / `gcc` / `safec` / `clang-format` / `clang-tidy` / `sccache` / `ccache` には、実行ファイルのパスを書く。
+`clang` / `clang-cl` / `gcc` / `clang-format` / `clang-tidy` / `sccache` / `ccache` には、実行ファイルのパスを書く。
 
 #### `[target.<ビルド対象環境>]`
 

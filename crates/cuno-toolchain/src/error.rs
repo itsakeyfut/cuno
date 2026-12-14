@@ -42,11 +42,12 @@ pub enum ToolchainError {
         /// Where it was given (`CUNO_COMPILER`, ...).
         source: String,
     },
-    /// A compiler cuno does not support yet (`gcc`, `safec`).
+    /// No compiler cuno supports on this host: chosen automatically on an
+    /// OS cuno has no default compiler for (`select.rs`, `Choices::kind`).
     UnsupportedCompiler {
-        /// The name.
+        /// `gcc`, the default cuno falls back to; the user did not name it.
         name: String,
-        /// Where it was chosen.
+        /// `automatic selection`, the only way this arises.
         source: String,
     },
     /// No copy of the chosen compiler was found.
@@ -674,10 +675,10 @@ mod tests {
             ),
             (
                 ToolchainError::UnsupportedCompiler {
-                    name: "safec".into(),
-                    source: "CUNO_COMPILER".into(),
+                    name: "gcc".into(),
+                    source: "automatic selection".into(),
                 },
-                "safec is not supported yet (chosen by CUNO_COMPILER)",
+                "gcc is not supported yet (chosen by automatic selection)",
                 "msvc, clang, clang-cl, gcc or apple-clang",
             ),
             (

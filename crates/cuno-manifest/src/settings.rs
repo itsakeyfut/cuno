@@ -1464,7 +1464,7 @@ mod tests {
             ..Default::default()
         };
         let s = f
-            .resolve(&f.root, &f.env(&[("CUNO_COMPILER", "safec")]), &cli)
+            .resolve(&f.root, &f.env(&[("CUNO_COMPILER", "apple-clang")]), &cli)
             .value;
         let project = s.compiler.project.as_ref().unwrap();
         assert_eq!(
@@ -1477,7 +1477,7 @@ mod tests {
             ),
             (
                 Some("gcc"),
-                Some("safec"),
+                Some("apple-clang"),
                 Some("clang-cl"),
                 Some("msvc"),
                 Some("clang")
