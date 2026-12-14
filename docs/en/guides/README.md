@@ -1,6 +1,6 @@
 # Guides
 
-Want to get something done with cuno? The guides tell you exactly what to write and what to run, one goal per page. New here? Start with [Getting started](getting-started.md). Coming from CMake or Visual Studio? [Migrating from other tools](migration.md) is your shortcut.
+Want to get something done with cuno? The guides tell you exactly what to write and what to run, one goal per page. New here? Start with "Getting started" in the table below. Coming from CMake or Visual Studio? "Migrating from other tools" is your shortcut.
 
 The guides are the specification ([specs/](../specs/README.md)) read again for a purpose, and they decide nothing new. If a guide and the specification ever disagree, the specification wins.
 
