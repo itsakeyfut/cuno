@@ -49,9 +49,9 @@ description = ""           # Description (optional)
 license = ""               # License (optional, SPDX expression)
 
 [toolchain]
-compiler = "msvc"          # Compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec)
+compiler = "msvc"          # Compiler to use (msvc / clang / clang-cl / gcc / apple-clang)
 
-[toolchain.version]        # Per-compiler version constraints (msvc / clang / clang-cl / gcc / apple-clang / safec). Optional
+[toolchain.version]        # Per-compiler version constraints (msvc / clang / clang-cl / gcc / apple-clang). Optional
 msvc = ">=19.29"
 clang = ">=17"
 
@@ -70,7 +70,7 @@ precompiled-header = ""    # Precompiled header (optional)
 unity = false              # Whether to use a unity build (true / false)
 unity-exclude = []         # Patterns of sources left out of the unity build's batches
 
-[build.msvc]               # Per-compiler raw flags (msvc / clang / clang-cl / gcc / safec)
+[build.msvc]               # Per-compiler raw flags (msvc / clang / clang-cl / gcc)
 flags = []
 
 [platform.windows.build]   # Per-OS settings (windows / linux / macos / android / wasm)
@@ -118,15 +118,11 @@ Items and values that are not implemented fall into two categories by how they a
 
 **Error** (exit code 3): ignoring them would silently build something different from what the user intended.
 
-- `compiler = "safec"` (including when specified via `--compiler`, `CUNO_COMPILER`, or config.toml)
-  - It is an error only when it is the compiler selected. If a higher layer overrides it with another compiler, it is not an error (just as `[toolchain.version]` checks only the constraint of the compiler used).
 - `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link`, `default-features`, `optional` and `package` in `[dependencies]`
   - Reason: `package` changes which package a dependency is, and `optional` whether it is used. Ignored, they would use a package other than the one written, or link a dependency meant to be left out.
-
-The `safec` keys of `[toolchain.version]` / `[build.<compiler>]` do not cause an error if present. They are harmless unless that compiler is used.
 
 ### Unknown keys
 
@@ -221,7 +217,7 @@ msvc = ">=19.29"     # cl.exe version (not the VS product version)
 clang = ">=17"
 ```
 
-- Keys: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang` / `safec`. `apple-clang` versions are Apple's numbers (aligned with Xcode), separate from `clang`'s LLVM numbers ([Toolchain specification](toolchain.md#macos)).
+- Keys: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang`. `apple-clang` versions are Apple's numbers (aligned with Xcode), separate from `clang`'s LLVM numbers ([Toolchain specification](toolchain.md#macos)).
 - Values: a pair of a comparison operator `>=` / `>` / `<=` / `<` / `=` and a version. Multiple conditions can be combined, separated by commas (e.g. `">=17, <19"`).
 - Matching compares **only up to the components written**. `"=19.40"` matches `19.40.33811`, and `">=17"` matches `17.0.6`.
 - Compilers not listed have no constraint. Minimum versions follow [Toolchain specification](toolchain.md).
@@ -235,7 +231,6 @@ Values of `compiler`:
 | `clang-cl` | Clang in MSVC-compatible mode (using MSVC-style flags) |
 | `gcc` | GCC. On Windows, MinGW-w64 GCC ([Toolchain specification](toolchain.md#mingw-gcc)) |
 | `apple-clang` | Apple Clang (the `clang` on macOS that is Apple's). The default for automatic selection on macOS ([Toolchain specification](toolchain.md#macos)) |
-| `safec` | An experimental compiler developed separately by the cuno developer ([Toolchain specification](toolchain.md)). Supported after cuno is established on the major compilers |
 
 ### `[build]`
 
@@ -315,7 +310,6 @@ Values of `<compiler>`:
 | `clang` | Passed only when using Clang. Also passed to Apple Clang (`apple-clang`), since it takes flags in the same form |
 | `clang-cl` | Passed only when using clang-cl. It accepts MSVC-style flags but also has its own flags, so it is kept separate from `msvc` |
 | `gcc` | Passed only when using GCC |
-| `safec` | Passed only when using safec |
 
 ### `[platform.<OS>.build]`
 
@@ -748,7 +742,7 @@ jobs = 16                      # Number of parallel jobs
 cache = "none"                 # Build cache (not implemented; only none takes effect for now)
 
 [toolchain]
-compiler = "clang"             # Compiler to use on this machine (msvc / clang / clang-cl / gcc / safec)
+compiler = "clang"             # Compiler to use on this machine (msvc / clang / clang-cl / gcc)
 
 [toolchain.paths]              # Explicit tool locations (not needed if relying on auto-detection)
 clang = "C:/LLVM/bin/clang.exe"
@@ -802,7 +796,7 @@ For `msvc`, write the **installation directory** of Visual Studio (or Build Tool
 - When it is written, only the Visual Studio in this directory is used (including the MSVC toolset that clang / clang-cl use).
 - If no Visual Studio with the C++ x64 tools is found there, it is an error (exit code 3).
 
-For `clang` / `clang-cl` / `gcc` / `safec` / `clang-format` / `clang-tidy` / `sccache` / `ccache`, write the executable path.
+For `clang` / `clang-cl` / `gcc` / `clang-format` / `clang-tidy` / `sccache` / `ccache`, write the executable path.
 
 #### `[target.<target>]`
 

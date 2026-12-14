@@ -18,20 +18,6 @@ NVCC (CUDA) is not implemented.
 
 Console SDKs (PS5 / Switch, etc.) are not officially supported, because of NDAs. We think the design should allow supporting them through extensions.
 
-### safec
-
-**safec** (https://github.com/itsakeyfut/safec), an experimental compiler developed separately by the cuno developer, is also one of the compiler choices alongside Clang / MSVC / GCC (`compiler = "safec"`).
-
-- safec: a compiler that redesigns C/C++ with its own Safety IR, experimenting with how much of Rust's safety (memory safety, thread safety, lifetimes, ownership, etc.) can be brought to C/C++.
-- Because the developer controls safec's design, deeper integration than with other compilers (structured diagnostic output, etc.) is also possible.
-
-As with other compilers, it is supported by implementing the compiler abstraction interface. Timing: after cuno is established on the major compilers.
-
-**On hold: safec's output format**. Currently safec cannot link with libraries built by other compilers. The output format will be decided based on the state of safec when work on safec support begins. The compiler abstraction leaves room to support either of:
-
-- Emitting native object files directly
-- A two-stage approach that translates to C, etc., and has an existing compiler compile it afterward
-
 ### Windows
 
 - OS: Windows 11
@@ -607,7 +593,7 @@ Outside a project (for example when `cuno doctor` runs outside one), there are n
 
 - Reason: to match the compiler a `cuno build` in a new project would use. Looking only at automatic selection could diagnose MSVC for a user whose user-level config selects clang, answer "no problem", and leave the following build to fail.
 
-If a compiler not supported yet (`safec`) is selected, it is an error (exit code 3). cuno does not warn and build with another compiler.
+If a compiler name cuno does not know is selected, it is an error (exit code 3). cuno does not warn and build with another compiler.
 
 - Reason: to prevent silently building with a different compiler.
 

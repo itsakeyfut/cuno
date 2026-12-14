@@ -76,7 +76,7 @@ A configuration file that cannot be read, or has an error, is an error (exit cod
 
 | Option | Description |
 |---|---|
-| `--compiler <name>` | Compiler to use (msvc / clang / clang-cl / gcc / apple-clang / safec). See `compiler` in [Configuration files specification](manifest.md) for the values. Specifying `safec` is an error (exit code 3, since it is not supported yet) |
+| `--compiler <name>` | Compiler to use (msvc / clang / clang-cl / gcc / apple-clang). See `compiler` in [Configuration files specification](manifest.md) for the values |
 | `--target <target>` | Cross-compilation (not implemented). Reserved only; specifying it is an error (exit code 3) ([Toolchain specification](toolchain.md)) |
 | `--target-dir <path>` | Output directory ([Build specification](build.md)). Relative paths are resolved against the current directory (the same applies to the `CUNO_TARGET_DIR` environment variable) |
 | `-j, --jobs <n>` | Number of parallel jobs. Defaults to the number of CPU cores |
@@ -155,7 +155,7 @@ help: write an absolute path, or a path relative to the current directory
 
 The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++) ([Configuration files specification](manifest.md)).
 
-A valid `--compiler` name is written as it is. Whether that compiler is on this machine is not checked (if it is not found, the first build reports it as a selection error; [Toolchain specification](toolchain.md)). An unknown name and `safec` give the same error as the build commands' `--compiler` (exit code 3), and nothing is created.
+A valid `--compiler` name is written as it is. Whether that compiler is on this machine is not checked (if it is not found, the first build reports it as a selection error; [Toolchain specification](toolchain.md)). An unknown name gives the same error as the build commands' `--compiler` (exit code 3), and nothing is created.
 
 - Reason: the detected compiler is not written when none is given, because `Cuno.toml` is shared by the team and the build would fail for a member who lacks that compiler. A per-machine choice goes in `.cuno/config.toml` or the user-level config.
 
@@ -650,7 +650,7 @@ Diagnoses the environment and shows a fix for each problem.
 
 Can be run outside a project (where no `Cuno.toml` is found). In that case, the compiler is chosen by the precedence without the project layers ([Toolchain specification](toolchain.md#selection)).
 
-Even if a configuration file (`Cuno.toml`, `.cuno/config.toml`, the user-level config) has an error, or a compiler not supported yet (`safec`) is selected, `doctor` does not stop: it reports it as a problem (exit code `1`) and continues diagnosing the other items.
+Even if a configuration file (`Cuno.toml`, `.cuno/config.toml`, the user-level config) has an error, or a compiler name cuno does not know is selected, `doctor` does not stop: it reports it as a problem (exit code `1`) and continues diagnosing the other items.
 
 - Reason: `doctor` is what users run when the environment or settings are wrong, so stopping at a configuration error would make it useless.
 
@@ -749,7 +749,7 @@ Writes the default compiler to `[toolchain] compiler` in the per-user `<cuno hom
 
 Only `[toolchain] compiler` is changed. The file's other keys, its comments and its order are kept. The file and the cuno home are created if they do not exist.
 
-`<compiler>` takes the same names as `--compiler`. A name cuno does not know, or one not supported yet (`safec`), gives the same error as with `--compiler` (exit code 3), and nothing is written.
+`<compiler>` takes the same names as `--compiler`. A name cuno does not know gives the same error as with `--compiler` (exit code 3), and nothing is written.
 
 A configuration file that cannot be read, or a `[toolchain]` that is not a table, is an error (exit code 3), and nothing is written.
 
