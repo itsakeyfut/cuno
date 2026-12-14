@@ -63,6 +63,15 @@ The aim is a flow from individuals finding cuno "pleasant to use", to adoption i
 
 The target is professional C/C++ development, starting with game development, with an emphasis on being adoptable even in workplaces centered on Windows and Visual Studio.
 
+### Priorities
+
+- **First class: game development.** Decisions on features and design are made first by asking what they mean for people who make games.
+- **Second class: general C/C++ development.** Features are added so that cuno is also usable for C/C++ development outside games. As a rule, cuno does not add support aimed at a particular domain.
+- **After that: OS and embedded development (freestanding).**
+- Reason: new software, such as browser and database engines, is increasingly written in Rust. The game industry, on the other hand, shows no sign of moving away from C/C++. cuno is a tool for improving the development experience of people who keep writing C/C++, and many of them make games.
+
+For games built on a game engine (Unreal Engine, Godot, etc.), cuno works inside the engine without getting in its way, and improves the experience of writing C++. Building and packaging are left to the engine; cuno does not replace them.
+
 ## Design principles
 
 ### 1. Base it on cargo
@@ -151,8 +160,10 @@ cuno is a project meant to be grown over the long term.
 | MVP | Windows 11 + MSVC / Clang. `new` / `build` / `run` / `check` / `clean` / `test` / `fmt` / `lint` / `doctor` |
 | Right after MVP | GCC support, `cuno init`, listing and selecting toolchains |
 | Dependency management | Git / URL sources → recipe index (`cuno add sdl3`) → a public package service in the future |
-| Later | Libraries and workspaces, Linux / macOS, cross-compilation (Android / WebAssembly), IDE integration, OS and embedded development (freestanding) |
-| Future | In-house formatter, automatic compiler installation, C++20 modules |
+| Later | Libraries and workspaces, Linux / macOS, IDE integration, expanded testing |
+| Games as first class | Builds faster than Ninja, coexistence with game engines (Unreal Engine, Godot), game templates and recipes |
+| General C/C++ development | Migration from CMake, cross-compilation (Android / WebAssembly), automatic compiler installation |
+| Future | In-house formatter, OS and embedded development (freestanding) |
 
 ### About safec
 
