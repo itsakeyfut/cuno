@@ -29,27 +29,27 @@ warning: kept the hand-written `.clang-format`; remove it to have cuno write it 
 
 When the content has not changed, the file is not rewritten (so the editor does not have to reload its settings).
 
-Since these are not configuration files written by users, they do not conflict with the "don't add more configuration files" policy (treated the same as compile_commands.json; see [build.md](build.md)).
+Since these are not configuration files written by users, they do not conflict with the "don't add more configuration files" policy (treated the same as compile_commands.json; see [Build specification](build.md)).
 
-They are generated when running `build` / `run` / `check` / `test` / `lint` / `fmt` (`fmt --check` writes nothing, so it does not generate them). The commands that generate compile_commands.json are decided by [build.md](build.md#output), and `fmt` is not among them.
+They are generated when running `build` / `run` / `check` / `test` / `lint` / `fmt` (`fmt --check` writes nothing, so it does not generate them). The commands that generate compile_commands.json are decided by [Build specification](build.md#output), and `fmt` is not among them.
 
 ## Implementation approach
 
-- **Formatter**: Initially wraps clang-format. Designed so it can be replaced with our own implementation in the future.
-  - Reason: this can be achieved with lexical analysis + formatting rules and does not need full C++ semantic analysis, so in the long term our own implementation is realistic.
-- **Linter**: Keeps wrapping clang-tidy. cuno's own lightweight checks can be added.
+- **Formatter**: Wraps clang-format. We think it should be designed so it can be replaced with our own implementation.
+  - Reason: this can be achieved with lexical analysis + formatting rules and does not need full C++ semantic analysis, so we think our own implementation is realistic in the long term.
+- **Linter**: Wraps clang-tidy. We think cuno's own lightweight checks (not implemented) should be addable.
   - Reason: many checks need full C++ semantic analysis, so our own implementation is unrealistic.
 
 ## Target files
 
 | Command | Targets |
 |---|---|
-| `cuno fmt` | C/C++ files in the places where the package's code lives ([project-layout.md](project-layout.md#where-the-packages-code-lives)) (excluding `[fmt] exclude`) |
+| `cuno fmt` | C/C++ files in the places where the package's code lives ([Project layout specification](project-layout.md#where-the-packages-code-lives)) (excluding `[fmt] exclude`) |
 | `cuno lint` | C/C++ files in the places where the package's code lives (excluding `[lint] exclude`). Sources are analyzed with their commands from compile_commands.json, and headers through the sources that include them. Test code (with `CUNO_TEST` enabled) is also analyzed |
 
 Target extensions: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`.
 
-`.h` is treated as the package's language ([manifest.md](manifest.md#package)).
+`.h` is treated as the package's language ([Configuration files specification](manifest.md#package)).
 
 - Reason: pointer placement in the cuno default style differs between C and C++.
 
@@ -71,9 +71,9 @@ Separators are written as `/`. On Windows and macOS, matching is case-insensitiv
 
 A value that cannot be read as a pattern (such as `***`) is an error (exit code 3) that shows the line of the configuration file it is written on.
 
-`cuno fmt` and `cuno lint` decide what they act on from the same "places where the package's code lives". A file placed outside `src/` with `[[bin]] path`, and the headers next to it, are included. `cuno-build` builds the list of targets with the same walk as classifying sources, and `cuno-cli` receives it and passes it to the fmt / lint implementation ([architecture.md](architecture.md#dependencies-between-crates)).
+`cuno fmt` and `cuno lint` decide what they act on from the same "places where the package's code lives". A file placed outside `src/` with `[[bin]] path`, and the headers next to it, are included. `cuno-build` builds the list of targets with the same walk as classifying sources, and `cuno-cli` receives it and passes it to the fmt / lint implementation ([Internal structure specification](architecture.md#dependencies-between-crates)).
 
-- Reason: if fmt and lint decided their targets differently, the same file could be analyzed by one and not formatted by the other. Looking only at fixed directories, a file placed outside `src/` would be used by `build` and `lint` yet pass `fmt --check` unformatted. It would also go against not enforcing a layout (design principle 3 in [concept.md](../concept.md)).
+- Reason: if fmt and lint decided their targets differently, the same file could be analyzed by one and not formatted by the other. Looking only at fixed directories, a file placed outside `src/` would be used by `build` and `lint` yet pass `fmt --check` unformatted. It would also go against not enforcing a layout (design principle 3 in [concept](../concept.md)).
 
 `cuno fmt` does not rewrite a link to a file (a symbolic link). It leaves it out of its targets and prints the following warning.
 
@@ -81,30 +81,30 @@ A value that cannot be read as a pattern (such as `***`) is an error (exit code 
 warning: `src/x.cpp` is a link; cuno fmt leaves it
 ```
 
-- Reason: a link can point outside the project, and writing through it would silently rewrite a file that is not the user's. The build uses a link as a source ([project-layout.md](project-layout.md#source-collection-and-linking)), but only reads it and never writes it.
+- Reason: a link can point outside the project, and writing through it would silently rewrite a file that is not the user's. The build uses a link as a source ([Project layout specification](project-layout.md#source-collection-and-linking)), but only reads it and never writes it.
 
 A hard link cannot be told apart by its path. Because `cuno fmt` replaces a file rather than rewriting it, the link is broken and the file under the other name keeps its old content.
 
 `cuno fmt` works without a compiler. Deciding its targets uses neither compiler detection nor selection.
 
-- Reason: `fmt` runs with clang-format alone and should work where no compiler is installed (such as a CI job that only checks formatting). The same reason is why `fmt` does not generate compile_commands.json.
+- Reason: `fmt` runs with clang-format alone, so that it works where no compiler is installed (such as a CI job that only checks formatting). The same reason is why `fmt` does not generate compile_commands.json.
 
 `cuno lint` does not accept `--release` / `--profile`. Specifying one is an unknown option, exit code 2.
 
-- Reason: the contents of compile_commands.json are always fixed to dev ([build.md](build.md#output)), so they would have no effect. If they were accepted and did nothing, users would believe the analysis used the release settings. Rejecting them is noticed at once.
+- Reason: the contents of compile_commands.json are always fixed to dev ([Build specification](build.md#output)), so they would have no effect. If they were accepted and did nothing, users would believe the analysis used the release settings. Rejecting them is noticed at once.
 
 It accepts `--compiler` and analyzes using commands for that compiler.
 
-Like the build commands, `cuno lint` also accepts `--target` (reserved; specifying it is an error, exit code 3), `--target-dir` and `-j` ([commands.md](commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)).
+Like the build commands, `cuno lint` also accepts `--target` (reserved; specifying it is an error, exit code 3), `--target-dir` and `-j` ([Commands specification](commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)).
 
 - Reason: `lint` uses the output directory (the output paths in the commands written to compile_commands.json, and the place left out of the source walk) and the number of parallel jobs (how many clang-tidy processes run side by side) just as the build does. If they could be changed only through configuration files and environment variables, a `cuno lint` after `cuno build --target-dir <path>` would rewrite compile_commands.json so that its commands point at the default output directory instead of the build's. `-j`, too, lets a single run change the number of parallel jobs, as for the build.
 - Reason: `--target` is rejected as reserved (exit code 3) rather than as an unknown option (exit code 2) so that the same option means the same thing for lint as for the build commands.
 
 ## `[fmt]` / `[lint]` keys
 
-Policy: following rustfmt, **keep the number of tunable options small**. Do not expose all of clang-format's options as they are.
+Policy: **keep the number of tunable options small**. Do not expose all of clang-format's options as they are.
 
-- Reason: to ease the future migration to our own formatter.
+- Reason: to ease a migration to our own formatter (not implemented).
 
 ```toml
 [fmt]
@@ -168,16 +168,16 @@ Keys (including those of nested tables) must start with a letter and consist onl
 
 Whether the option names and values themselves are correct is for clang-format to decide.
 
-`[fmt.clang-format]` is effective only while clang-format is used, and after migrating to our own formatter it is ignored (or converted to corresponding settings).
+`[fmt.clang-format]` is effective only while clang-format is used. After a migration to our own formatter (not implemented), we think it would be ignored or converted to corresponding settings.
 
 ### cuno default style (`style = "cuno"`)
 
 | Item | Setting | Reason |
 |---|---|---|
 | Base | LLVM | clang-format's native style and the most thoroughly tested. Fewer side effects when adjustments are added |
-| Indentation | 4 (spaces) | Nesting depth is easy to see. Same as the Visual Studio default and Rust |
-| Maximum characters per line | 100 | 80 is cramped with indent 4 and long C++ type names. 120 tends to overflow in side-by-side diffs. Same as rustfmt |
-| Braces | Same line (`if (x) {`) | More information per screen. Same as major modern languages such as Rust / Go / Java / JS / Swift, and fits cuno's "modern" and "same experience as cargo" |
+| Indentation | 4 (spaces) | Nesting depth is easy to see |
+| Maximum characters per line | 100 | 80 is cramped with indent 4 and long C++ type names. 120 tends to overflow in side-by-side diffs |
+| Braces | Same line (`if (x) {`) | More information per screen |
 | Pointers and references | C++: `int* p` / C: `int *p` | Matches each language's convention. C++ follows Stroustrup and the C++ Core Guidelines (reading `int*` as a type); C follows the traditional convention of K&R, the Linux kernel, etc. |
 | includes | Sorted automatically | The order is determined mechanically, reducing merge conflicts. For headers whose order matters (`windows.h`, etc.), separating them with a blank line prevents sorting across the separation |
 
@@ -242,11 +242,11 @@ Reason: matters of taste, unrelated to strictness.
 
 In C projects, C++-only checks are automatically excluded. clang-tidy itself does not apply them to C files, so cuno does not drop whole groups (checks that also apply to C, such as `cppcoreguidelines-init-variables`, are enabled under `strict`).
 
-Fine-tuning of the exclusion lists is done during implementation and written back into this specification.
+When the exclusion lists are adjusted, the change is written back into this specification.
 
 #### allow / warn / deny
 
-`allow` / `warn` / `deny` follow the same idea as clippy. Check names are clang-tidy names (e.g. `bugprone-use-after-move`). Wildcards (e.g. `modernize-*`) can also be used.
+Check names in `allow` / `warn` / `deny` are clang-tidy names (e.g. `bugprone-use-after-move`). Wildcards (e.g. `modernize-*`) can also be used.
 
 A name starts with a letter or `*` and may contain only letters, digits, `-`, `_`, `.` and `*`; a value with anything else is an error (exit code 3) that shows its line.
 
@@ -300,7 +300,7 @@ Checks included in the preset are treated as **warnings** unless written in `den
 
 ## Tool versions
 
-The minimum version of clang-format / clang-tidy is **17**. clang-tidy reads the MSVC standard headers, so on Windows it must also, like Clang, be accepted by the MSVC standard library in use ([toolchain.md](toolchain.md#minimum-compiler-versions)). clang-format does not read the standard library, so its only condition is the fixed 17.
+The minimum version of clang-format / clang-tidy is **17**. clang-tidy reads the MSVC standard headers, so on Windows it must also, like Clang, be accepted by the MSVC standard library in use ([Toolchain specification](toolchain.md#minimum-compiler-versions)). clang-format does not read the standard library, so its only condition is the fixed 17.
 
 - Reason: this prevents formatting results from changing across versions and `fmt --check` results from diverging between local machines and CI.
 
@@ -310,22 +310,22 @@ Checked by `cuno doctor`.
 
 If clang-format / clang-tidy is not found, or is below the minimum version, cuno prints an error message explaining how to install it and exits with exit code `3` (configuration / environment problem).
 
-## Documentation generation (`cuno doc`, Future)
+## Documentation generation (`cuno doc`)
 
-Initially wraps Doxygen. Settings are written in `[doc]` in `Cuno.toml`; users are not made to write a Doxyfile.
+`cuno doc` is not implemented. We think of it wrapping Doxygen, with its settings written in `[doc]` in `Cuno.toml`, so that users are not made to write a Doxyfile.
 
-Our own implementation is not planned for now.
+We do not think of writing our own documentation generator.
 
 - Reason: it would need C++ parsing.
 
 ## IDE / editor integration
 
-| Target | Approach | Timeline |
-|---|---|---|
-| Editors that use clangd (VS Code / CLion / Neovim, etc.) | Always output compile_commands.json ([build.md](build.md)) | MVP |
-| Visual Studio | `cuno ide vs` generates a .sln. Builds from VS call cuno. The VS debugger can be used ([commands.md](commands.md#cuno-ide-vs)) | M9 |
-| VS Code | `cuno ide vscode` generates launch.json / tasks.json ([commands.md](commands.md#cuno-ide-vscode)) | M9 |
-| IDE plugins, etc. | Provide project information as JSON via `cuno metadata` ([commands.md](commands.md#cuno-metadata)) | M9 |
+| Target | Approach |
+|---|---|
+| Editors that use clangd (VS Code / CLion / Neovim, etc.) | Always output compile_commands.json ([Build specification](build.md)) |
+| Visual Studio | `cuno ide vs` generates a .sln. Builds from VS call cuno. The VS debugger can be used ([Commands specification](commands.md#cuno-ide-vs)) |
+| VS Code | `cuno ide vscode` generates launch.json / tasks.json ([Commands specification](commands.md#cuno-ide-vscode)) |
+| IDE plugins, etc. | Provide project information as JSON via `cuno metadata` ([Commands specification](commands.md#cuno-metadata)) |
 
 The source of truth for build settings is always `Cuno.toml`. IDE files are merely generated files.
 
@@ -335,11 +335,11 @@ Generated IDE files are placed inside `target/` so they do not clutter the repos
 
 compile_commands.json, `.clang-format`, `.clang-tidy` and the `.sln` are added to `.gitignore`. The files in `.vscode/` are not.
 
-- Reason: the files in `.vscode/` write their paths relative to `${workspaceFolder}` and call cuno from `PATH`, so they can be committed and shared by a team ([commands.md](commands.md#cuno-ide-vscode)).
+- Reason: the files in `.vscode/` write their paths relative to `${workspaceFolder}` and call cuno from `PATH`, so they can be committed and shared by a team ([Commands specification](commands.md#cuno-ide-vscode)).
 
 ## Open questions
 
-- Fine-tuning of the preset exclusion lists (during implementation)
+- Fine-tuning of the preset exclusion lists
 - When to migrate to our own formatter, and how to handle compatibility with clang-format
 - Keys for `[doc]`
 - Concrete contents of the generated VS solution (mapping of configurations and platforms)

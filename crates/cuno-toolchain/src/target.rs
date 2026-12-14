@@ -14,9 +14,9 @@ use crate::{HostOs, ToolchainError};
 pub enum TargetOs {
     /// Windows, with the MSVC ABI or MinGW's.
     Windows,
-    /// Linux (`docs/en/specs/toolchain.md`, "Linux (M8)").
+    /// Linux (`docs/en/specs/toolchain.md`, "Linux").
     Linux,
-    /// macOS on arm64 (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// macOS on arm64 (`docs/en/specs/toolchain.md`, "macOS").
     Macos,
 }
 
@@ -115,8 +115,8 @@ impl Target {
 /// Clang-based tool reading GCC's command would not otherwise assume
 /// (`docs/en/specs/build.md`, "Settings and flags" and "Output"). On Linux
 /// and macOS the target is the compiler's default, the host's, and cuno
-/// passes no `--target` (`docs/en/specs/toolchain.md`, "Linux (M8)",
-/// "macOS (M8)"). Apple Clang is not available on Windows; it would be told
+/// passes no `--target` (`docs/en/specs/toolchain.md`, "Linux",
+/// "macOS"). Apple Clang is not available on Windows; it would be told
 /// the LLVM drivers' value.
 pub fn triple(target: Target, kind: CompilerKind) -> Option<&'static str> {
     match target.os {

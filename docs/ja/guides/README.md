@@ -1,29 +1,31 @@
 # ガイド
 
-仕様（[specs/](../specs/README.md)）が cuno の振る舞いを決めるのに対し、ガイドは、目的ごとに仕様を読み直して、何をどう書くかを説明します。ガイドは新しいことを決めません。食い違えば仕様が正しいものです。
+cuno で「これをしたい」と思ったときに、何を書いて何を実行すればいいかを、目的ごとに案内します。はじめてなら、下の表の「はじめに」から読んでください。CMake や Visual Studio から移ってきたなら、「ほかのツールからの移行」が近道です。
 
-このページは利用者向けドキュメントの目次です。節とページを読む順に並べ、各ページが扱うことと、拠り所にする仕様を書きます。公開サイトのサイドバーもこの順に並べます。まだ書いていないページには、それを書く issue を添えます。
+ガイドは、仕様（[specs/](../specs/README.md)）を目的ごとに読み直したもので、新しいことは決めません。食い違っていたら、仕様が正しいものです。
+
+このページは利用者向けドキュメントの目次です。読む順に並べてあり、公開サイトのサイドバーも同じ順です。各ページが扱うことと、拠り所にする仕様を添えています。まだ書いていないページには、それを書く issue を添えます。
 
 ## はじめに
 
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
-| [はじめに](getting-started.md) | cuno とは何か、インストール、最初のプログラムを作ってビルドし実行するまで | [concept.md](../concept.md)、[distribution.md](../specs/distribution.md#インストール方法)、[commands.md](../specs/commands.md#cuno-new-パス)、[project-layout.md](../specs/project-layout.md) |
+| [はじめに](getting-started.md) | cuno とは何か、インストール、最初のプログラムを作ってビルドし実行するまで | [コンセプト](../concept.md)、[配布の仕様](../specs/distribution.md#インストール方法)、[コマンドの仕様](../specs/commands.md#cuno-new-パス)、[プロジェクト構成の仕様](../specs/project-layout.md) |
 
 ## cuno を使う
 
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
-| [ビルドと実行](build-and-run.md) | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [commands.md](../specs/commands.md#cuno-build--cuno-check)、[commands.md](../specs/commands.md#cuno-run)、[commands.md](../specs/commands.md#cuno-clean)、[build.md](../specs/build.md#プロファイル)、[build.md](../specs/build.md#差分ビルド並列ビルド)、[build.md](../specs/build.md#出力先ディレクトリ)、[manifest.md](../specs/manifest.md#bin)、[project-layout.md](../specs/project-layout.md) |
-| [設定](configuration.md) | `Cuno.toml` の書き方、コンパイラ・OS・プロファイルごとの設定、`.cuno/config.toml` とユーザー単位の設定の重ね合わせ | [manifest.md](../specs/manifest.md#設定の重ね合わせ)、[manifest.md](../specs/manifest.md#2-階層の設定)、[manifest.md](../specs/manifest.md#プロジェクトの設定と信用)、[build.md](../specs/build.md#設定とフラグの対応) |
-| [コンパイラとツールチェーン](compilers.md) | MSVC（cl）、Clang（clang / clang-cl）、GCC（MinGW-w64）の入れ方、場所とバージョンの指定、ほかのコンパイラと違うところ | [toolchain.md](../specs/toolchain.md)、[build.md](../specs/build.md#設定とフラグの対応)、[manifest.md](../specs/manifest.md#toolchain) |
-| [テスト](testing.md) | テストの書き方、`cuno test` での実行と絞り込み、`[test]` の設定 | [testing.md](../specs/testing.md)、[commands.md](../specs/commands.md#cuno-test-絞り込み)、[manifest.md](../specs/manifest.md#test) |
-| [整形と静的解析](fmt-and-lint.md) | `cuno fmt` と `cuno lint`、`[fmt]` と `[lint]` の設定、preset と allow / warn / deny | [dev-tools.md](../specs/dev-tools.md)、[commands.md](../specs/commands.md#cuno-fmt) |
-| [依存ライブラリとレシピ](dependencies.md) | `[dependencies]` の書き方、Git / URL / パスの依存、レシピで使う既存ライブラリ、features、システムライブラリ、`Cuno.lock`、`cuno add` / `remove` / `update` / `tree` | [dependencies.md](../specs/dependencies.md)、[commands.md](../specs/commands.md#cuno-add)、[commands.md](../specs/commands.md#cuno-remove-名前)、[commands.md](../specs/commands.md#cuno-update-名前)、[commands.md](../specs/commands.md#cuno-tree) |
-| [ライブラリを作る](libraries.md) | `cuno new --lib`、`[lib]`、静的ライブラリと共有ライブラリ、ほかのパッケージからのリンク | [manifest.md](../specs/manifest.md#lib)、[commands.md](../specs/commands.md#--lib-で生成するもの)、[project-layout.md](../specs/project-layout.md#ライブラリ)、[build.md](../specs/build.md#ライブラリの作成)、[dependencies.md](../specs/dependencies.md#リンク方式) |
-| [カスタムビルドルール](custom-rules.md) | ソースから別のファイルを作る処理（コード生成やシェーダーなど）を `Cuno.toml` に書く | [build.md](../specs/build.md#カスタムビルド処理3-層構造)、[build.md](../specs/build.md#カスタムルール) |
-| [ワークスペース](workspaces.md) | 複数のパッケージを 1 つにまとめる `[workspace]`、コマンドの対象と `-p`、共有するもの、受け継ぐ設定と依存 | [manifest.md](../specs/manifest.md#ワークスペースworkspace)、[commands.md](../specs/commands.md#cuno-build--cuno-check) |
-| [vendor](vendoring.md) | 依存をリポジトリに置く `cuno vendor`、ネットワークなしでのビルド、`cuno fetch` | [dependencies.md](../specs/dependencies.md#vendor依存をリポジトリに置く)、[commands.md](../specs/commands.md#cuno-vendor)、[commands.md](../specs/commands.md#cuno-fetch) |
+| [ビルドと実行](build-and-run.md) | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)、[コマンドの仕様](../specs/commands.md#cuno-run)、[コマンドの仕様](../specs/commands.md#cuno-clean)、[ビルドの仕様](../specs/build.md#プロファイル)、[ビルドの仕様](../specs/build.md#差分ビルド並列ビルド)、[ビルドの仕様](../specs/build.md#出力先ディレクトリ)、[設定ファイルの仕様](../specs/manifest.md#bin)、[プロジェクト構成の仕様](../specs/project-layout.md) |
+| [設定](configuration.md) | `Cuno.toml` の書き方、コンパイラ・OS・プロファイルごとの設定、`.cuno/config.toml` とユーザー単位の設定の重ね合わせ | [設定ファイルの仕様](../specs/manifest.md#設定の重ね合わせ)、[設定ファイルの仕様](../specs/manifest.md#2-階層の設定)、[設定ファイルの仕様](../specs/manifest.md#プロジェクトの設定と信用)、[ビルドの仕様](../specs/build.md#設定とフラグの対応) |
+| [コンパイラとツールチェーン](compilers.md) | MSVC（cl）、Clang（clang / clang-cl）、GCC（MinGW-w64）の入れ方、場所とバージョンの指定、ほかのコンパイラと違うところ | [ツールチェーンの仕様](../specs/toolchain.md)、[ビルドの仕様](../specs/build.md#設定とフラグの対応)、[設定ファイルの仕様](../specs/manifest.md#toolchain) |
+| [テスト](testing.md) | テストの書き方、`cuno test` での実行と絞り込み、`[test]` の設定 | [テストの仕様](../specs/testing.md)、[コマンドの仕様](../specs/commands.md#cuno-test-絞り込み)、[設定ファイルの仕様](../specs/manifest.md#test) |
+| [整形と静的解析](fmt-and-lint.md) | `cuno fmt` と `cuno lint`、`[fmt]` と `[lint]` の設定、preset と allow / warn / deny | [開発ツールの仕様](../specs/dev-tools.md)、[コマンドの仕様](../specs/commands.md#cuno-fmt) |
+| [依存ライブラリとレシピ](dependencies.md) | `[dependencies]` の書き方、Git / URL / パスの依存、レシピで使う既存ライブラリ、features、システムライブラリ、`Cuno.lock`、`cuno add` / `remove` / `update` / `tree` | [依存ライブラリの仕様](../specs/dependencies.md)、[コマンドの仕様](../specs/commands.md#cuno-add)、[コマンドの仕様](../specs/commands.md#cuno-remove-名前)、[コマンドの仕様](../specs/commands.md#cuno-update-名前)、[コマンドの仕様](../specs/commands.md#cuno-tree) |
+| [ライブラリを作る](libraries.md) | `cuno new --lib`、`[lib]`、静的ライブラリと共有ライブラリ、ほかのパッケージからのリンク | [設定ファイルの仕様](../specs/manifest.md#lib)、[コマンドの仕様](../specs/commands.md#--lib-で生成するもの)、[プロジェクト構成の仕様](../specs/project-layout.md#ライブラリ)、[ビルドの仕様](../specs/build.md#ライブラリの作成)、[依存ライブラリの仕様](../specs/dependencies.md#リンク方式) |
+| [カスタムビルドルール](custom-rules.md) | ソースから別のファイルを作る処理（コード生成やシェーダーなど）を `Cuno.toml` に書く | [ビルドの仕様](../specs/build.md#カスタムビルド処理3-層構造)、[ビルドの仕様](../specs/build.md#カスタムルール) |
+| [ワークスペース](workspaces.md) | 複数のパッケージを 1 つにまとめる `[workspace]`、コマンドの対象と `-p`、共有するもの、受け継ぐ設定と依存 | [設定ファイルの仕様](../specs/manifest.md#ワークスペースworkspace)、[コマンドの仕様](../specs/commands.md#cuno-build--cuno-check) |
+| [vendor](vendoring.md) | 依存をリポジトリに置く `cuno vendor`、ネットワークなしでのビルド、`cuno fetch` | [依存ライブラリの仕様](../specs/dependencies.md#vendor依存をリポジトリに置く)、[コマンドの仕様](../specs/commands.md#cuno-vendor)、[コマンドの仕様](../specs/commands.md#cuno-fetch) |
 
 ## ほかのツールから移る
 
@@ -35,7 +37,7 @@
 
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
-| [ゲーム開発向けの設定](game-development.md) | 例外と RTTI を切る、C ランタイムを取り込むなど、ゲームでよく選ぶ設定と、選んだときにできなくなること | [build.md](../specs/build.md#設定とフラグの対応)、[manifest.md](../specs/manifest.md#build) |
+| [ゲーム開発向けの設定](game-development.md) | 例外と RTTI を切る、C ランタイムを取り込むなど、ゲームでよく選ぶ設定と、選んだときにできなくなること | [ビルドの仕様](../specs/build.md#設定とフラグの対応)、[設定ファイルの仕様](../specs/manifest.md#build) |
 
 ## リファレンス
 
@@ -49,7 +51,7 @@
 
 ## 予定
 
-- OS とカーネル、組み込みの開発のガイド: 予定（時期未定、#366）。cuno が freestanding のビルドに対応してから書きます（[roadmap.md](../roadmap.md#将来の検討事項)）。
+- OS とカーネル、組み込みの開発のガイド: 予定（時期未定、#366）。cuno が freestanding のビルドに対応してから書きます（[ロードマップ](../roadmap.md#将来の検討事項)）。
 
 ## ページの書き方
 

@@ -1,6 +1,6 @@
 # Build
 
-This page defines how cuno builds: the build engine, incremental builds and how changes are detected, how the settings in `Cuno.toml` map to each compiler's flags, custom build steps, output and the output directory, and profiles.
+This page defines how cuno builds: the build engine, incremental builds and how changes are detected, how the settings in `Cuno.toml` map to each compiler's flags, custom build steps, output and the output directory, and profiles. The [Configuration files specification](manifest.md) is the source of truth for the exact item names of each setting (the examples on this page are an overview).
 
 ## Build engine
 
@@ -8,9 +8,11 @@ This page defines how cuno builds: the build engine, incremental builds and how 
 
 A choice between it and Ninja is not adopted.
 
-- Reason: behavioral drift between two paths, plus the testing and maintenance burden, is not worth it.
+- Reason: we judged that it is not worth the behavioral drift between two paths, plus the testing and maintenance burden.
 
-**Build graph construction and execution are separated**, leaving room to add a Ninja backend in the future.
+**Build graph construction and execution are separated**.
+
+- Reason: so that compile_commands.json is produced from the graph without executing it. We think that a Ninja backend, if one is ever added, could be produced from the same graph.
 
 ## Incremental and parallel builds
 
@@ -28,7 +30,7 @@ For each step (compiling one source, linking one executable), cuno records the f
 - The command line
 - Each input's modification time, size and content hash
 
-The command line recorded is the arguments, the compiler's location and version, and the environment variables `INCLUDE` / `LIB` / `LIBPATH` that cuno builds. The flags that make Clang and GCC color their output ([commands.md](commands.md#format)) are not part of it.
+The command line recorded is the arguments, the compiler's location and version, and the environment variables `INCLUDE` / `LIB` / `LIBPATH` that cuno builds. The flags that make Clang and GCC color their output ([Commands specification](commands.md#format)) are not part of it.
 
 - Reason: the environment variables are included because when the Windows SDK or the MSVC toolset is updated, the headers and libraries read change while the arguments stay the same.
 
@@ -40,7 +42,7 @@ On Linux Clang, the list of Clang's own include directories ("Which names" below
 
 - Reason: installing a newer libstdc++ changes the directories Clang searches (from `/usr/include/c++/13` to `/usr/include/c++/14`) and the standard headers it reads, with Clang's version and the arguments unchanged.
 
-The inputs recorded are, for a compile, the source and every header it read (the header dependencies above). For a link, they are the object files, the dependencies' library files ([dependencies.md](dependencies.md#building-together-with-dependencies)) and the libraries of `links` found in `lib-dirs`.
+The inputs recorded are, for a compile, the source and every header it read (the header dependencies above). For a link, they are the object files, the dependencies' library files ([Dependencies specification](dependencies.md#building-together-with-dependencies)) and the libraries of `links` found in `lib-dirs`.
 
 A library found in `lib-dirs` is the first library file found, searching `lib-dirs` in order. The names looked for in each directory, and their order, are as follows.
 
@@ -66,7 +68,7 @@ The next build runs only the steps for which one of these holds.
 **Which names**: for each file read, the following names.
 
 - Its path relative to the directory of `include-dirs`, of the default include paths or of `INCLUDE` that holds it (`sub/cfg.h` for `#include "sub/cfg.h"`).
-- On GCC, GCC's own include directories ([toolchain.md](toolchain.md#mingw-gcc)) are used in place of `INCLUDE`. On Linux Clang too, Clang's own include directories (those Clang lists for `-E -v -x c++`, as GCC does) are used.
+- On GCC, GCC's own include directories ([Toolchain specification](toolchain.md#mingw-gcc)) are used in place of `INCLUDE`. On Linux Clang too, Clang's own include directories (those Clang lists for `-E -v -x c++`, as GCC does) are used.
 - For a file where the compiler is installed but outside all of these (such as a header that ships with Clang), its file name.
 - A header found only in the including file's directory is not checked. `#include "..."` searches there first, so no place is searched ahead of it.
 - For a link, the library file names above for every name in `links` (including one not found in `lib-dirs` and read from the system).
@@ -97,7 +99,7 @@ When one step read several files dated in the future, each of them is reported. 
 
 - Reason: future times come from a clock that ran ahead (and was corrected later), archives or checkouts extracted with their times, network shares whose clock runs ahead, and the like. With a future time, the time cannot tell whether the input was edited while the step ran, so recording the step could report success with the old code. Running it again instead of recording it keeps the result correct, and the warning says why (fixing the time, with `touch` for example, stops it).
 
-The output of a successful step (warnings the compiler printed, for example) is also kept with its record, and a step that is up to date and does not run shows that output as is ([commands.md](commands.md#format)). Nothing is kept for a step that printed nothing.
+The output of a successful step (warnings the compiler printed, for example) is also kept with its record, and a step that is up to date and does not run shows that output as is ([Commands specification](commands.md#format)). Nothing is kept for a step that printed nothing.
 
 `cuno check` steps (checking one source) are judged the same way. A check produces no output, so when it succeeds cuno puts an empty file in place of the output. Like the records, this file is internal to cuno.
 
@@ -121,16 +123,16 @@ Include paths that cuno always adds, separately from `include-dirs` in `Cuno.tom
 |---|---|
 | `src/` | So that headers of the package body can be referenced like `#include "calc.h"` |
 | The rules' generated-files directory (only when the package has rules) | So that headers made by rules can be referenced ([Custom rules](#custom-rules)). It comes after `src/`, so when both have the same name, the one in `src/` is found |
-| `include/` | The public headers of a `[lib]` package (`[lib] public-headers`; [project-layout.md](project-layout.md#libraries)) |
+| `include/` | The public headers of a `[lib]` package (`[lib] public-headers`; [Project layout specification](project-layout.md#libraries)) |
 | Generated-files directories of dependencies whose rules ran | So that headers made by dependencies' rules can be referenced ("A dependency's rules" under [Custom rules](#custom-rules)). For each dependency, it is placed right before that dependency's public header directories. This is the same order as the dependency's own compile (`src/`, the generated-files directory, then the public headers), so even when a header of the same name is in both, the dependency and the package using it find the same one |
-| Public header directories of dependencies | So that the headers of dependencies (dependencies of dependencies included) can be referenced ([dependencies.md](dependencies.md#building-together-with-dependencies)) |
+| Public header directories of dependencies | So that the headers of dependencies (dependencies of dependencies included) can be referenced ([Dependencies specification](dependencies.md#building-together-with-dependencies)) |
 | Bundled header location (`<cuno home>/include/<cuno version>/`) | **Always added, even in normal builds**, so that writing `#include <cuno/test.h>` without wrapping it in `#ifdef CUNO_TEST` does not break the normal build |
 
 ## Settings and flags
 
 How the settings in `Cuno.toml`, and the flags cuno always adds, become each compiler's arguments. The flag mappings are written only here; other documents link to this section.
 
-`clang` is the GNU-style Clang (targeting `x86_64-pc-windows-msvc` on Windows; on Linux, the compiler's default, and cuno passes no `--target`; [toolchain.md](toolchain.md#linux-m8)). `GCC` is, on Windows, MinGW-w64 GCC (targeting `x86_64-w64-mingw32`; [toolchain.md](toolchain.md#mingw-gcc)).
+`clang` is the GNU-style Clang (targeting `x86_64-pc-windows-msvc` on Windows; on Linux, the compiler's default, and cuno passes no `--target`; [Toolchain specification](toolchain.md#linux)). `GCC` is, on Windows, MinGW-w64 GCC (targeting `x86_64-w64-mingw32`; [Toolchain specification](toolchain.md#mingw-gcc)).
 
 Every mapping was checked with the real cl, clang-cl, clang and GCC.
 
@@ -138,14 +140,14 @@ Every mapping was checked with the real cl, clang-cl, clang and GCC.
 
 | When | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
-| Always | `/nologo` `/utf-8` | `/nologo` `/utf-8` `--target=x86_64-pc-windows-msvc` | `--target=x86_64-pc-windows-msvc` | `-pipe` ([toolchain.md](toolchain.md#mingw-gcc)) |
+| Always | `/nologo` `/utf-8` | `/nologo` `/utf-8` `--target=x86_64-pc-windows-msvc` | `--target=x86_64-pc-windows-msvc` | `-pipe` ([Toolchain specification](toolchain.md#mingw-gcc)) |
 | For C++ | `/Zc:__cplusplus` | `/Zc:__cplusplus` | — | — |
 | Build / `check` | `/c` / `/c` (the same as the build; see below) | `/c` / `/Zs` | `-c` / `-fsyntax-only` | `-c` / `-c` (the same as the build; see below) |
 | Language (per source) | `/TC` / `/TP` | `/TC` / `/TP` | `-x c` / `-x c++` | `-x c` / `-x c++` |
 | Object file (when building) | `/Fo<obj>` | `/Fo<obj>` | `-o <obj>` | `-o <obj>` |
 | Header dependencies (when building and for `check`) | `/sourceDependencies <file>` | `/clang:-MD /clang:-MF<file>` | `-MD -MF <file>` | `-MD -MF <file>` |
 
-`--target=x86_64-pc-windows-msvc` is added on Windows only. On Linux no `--target` is added, and the compiler builds for its default target ([toolchain.md](toolchain.md#linux-m8)).
+`--target=x86_64-pc-windows-msvc` is added on Windows only. On Linux no `--target` is added, and the compiler builds for its default target ([Toolchain specification](toolchain.md#linux)).
 
 The header dependency file `<file>` is the object file with its extension replaced by `.json` (MSVC) or `.d` (clang-cl, clang, GCC). `check` uses the same name too.
 
@@ -168,11 +170,11 @@ The flags of this table (the language, the source, the object file and the heade
 | `warnings` `default` / `all` / `pedantic` | None / `/W4` / `/W4 /permissive-` | None / `/W4` / `/W4 -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` | None / `-Wall -Wextra` / `-Wall -Wextra -Wpedantic` |
 | `warnings-as-errors = true` | `/WX` | `/WX` | `-Werror` | `-Werror` |
 | `defines`, test builds (`CUNO_TEST`) | `/D<define>` | `/D<define>` | `-D<define>` | `-D<define>` |
-| A C file of a test build (a value per file; [testing.md](testing.md#common-rules)) | `/DCUNO_TEST_UNIT=<value>` (just before the source) | — | — | — |
-| Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, for each dependency, the generated-files directory of a dependency whose rules ran and that dependency's public header directories ([dependencies.md](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
-| The public header directories of a library from the recipe index (as system headers, after the include paths above; with `exceptions` or `rtti` set to `false`, among the include paths above instead; [dependencies.md](dependencies.md#building-together-with-dependencies)) | `/external:I<dir>` (with `/external:W0` once when there is any) | `/external:I<dir>` (likewise) | `-isystem<dir>` | `-isystem<dir>` |
+| A C file of a test build (a value per file; [Testing specification](testing.md#common-rules)) | `/DCUNO_TEST_UNIT=<value>` (just before the source) | — | — | — |
+| Include paths (`src/`, the rules' generated-files directory, the public header directories of `[lib]`, for each dependency, the generated-files directory of a dependency whose rules ran and that dependency's public header directories ([Dependencies specification](dependencies.md#building-together-with-dependencies)), the bundled header location, `include-dirs`, in that order) | `/I<dir>` | `/I<dir>` | `-I<dir>` | `-I<dir>` |
+| The public header directories of a library from the recipe index (as system headers, after the include paths above; with `exceptions` or `rtti` set to `false`, among the include paths above instead; [Dependencies specification](dependencies.md#building-together-with-dependencies)) | `/external:I<dir>` (with `/external:W0` once when there is any) | `/external:I<dir>` (likewise) | `-isystem<dir>` | `-isystem<dir>` |
 | `runtime` `dynamic` / `static` (Windows only; see below) | `/MD` / `/MT` | `/MD` / `/MT` | `-fms-runtime-lib=dll` / `-fms-runtime-lib=static` | None (given when linking; see below) |
-| The sources of a `[lib] kind = "shared"` package (Linux only; [project-layout.md](project-layout.md#libraries)) | — | — | `-fPIC -fvisibility=hidden` | `-fPIC -fvisibility=hidden` |
+| The sources of a `[lib] kind = "shared"` package (Linux only; [Project layout specification](project-layout.md#libraries)) | — | — | `-fPIC -fvisibility=hidden` | `-fPIC -fvisibility=hidden` |
 | The sources of a `[lib] kind = "static"` package (Linux only) | — | — | `-fPIC` | `-fPIC` |
 | `exceptions` (C++) `true` / `false` | `/EHsc` / `/we4530 /D_HAS_EXCEPTIONS=0` | `/EHsc` / `/D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions -D_HAS_EXCEPTIONS=0` | None / `-fno-exceptions` |
 | `rtti = false` (C++) | `/GR- /we4541` | `/GR- -Werror=rtti` | `-fno-rtti` | `-fno-rtti` |
@@ -188,7 +190,7 @@ On Linux, no compiler gets the `runtime` row's arguments when compiling. `runtim
 
 The sources of a `[lib] kind = "shared"` package (the body, the entry files and the tests; the body is also used for the executables and tests) are compiled on Linux with `-fPIC -fvisibility=hidden`. They come right after the `runtime` row.
 
-- Reason: `-fPIC` is needed by objects that go into a `.so`. `-fvisibility=hidden` makes only what `<NAME>_API` marks public ([project-layout.md](project-layout.md#libraries)).
+- Reason: `-fPIC` is needed by objects that go into a `.so`. `-fvisibility=hidden` makes only what `<NAME>_API` marks public ([Project layout specification](project-layout.md#libraries)).
 
 The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fPIC` too (at the same place; without `-fvisibility=hidden`).
 
@@ -196,7 +198,7 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
 ### Building a library
 
-A `[lib]` package ([project-layout.md](project-layout.md#libraries)) makes the following from the objects of its package body. `header-only` makes nothing.
+A `[lib]` package ([Project layout specification](project-layout.md#libraries)) makes the following from the objects of its package body. `header-only` makes nothing.
 
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
@@ -327,12 +329,12 @@ On Windows, the arguments of a link and of an archive ([Building a library](#bui
 
 - `/utf-8`: prevents UTF-8 sources from being read as CP932 on Japanese Windows.
 - `/Zc:__cplusplus`: without it, cl sets `__cplusplus` to `199711` even with `/std:c++20`.
-- `--target=x86_64-pc-windows-msvc` (Windows): builds with the same ABI as MSVC, so libraries built with MSVC can be linked in ([toolchain.md](toolchain.md)). On Linux it is not passed: the compiler's default target (the host's, `x86_64-unknown-linux-gnu`) is the one cuno builds for ([toolchain.md](toolchain.md#linux-m8)).
-- `/TC` / `/TP`, `-x c` / `-x c++`: each source is compiled as the language its extension gives ([project-layout.md](project-layout.md#target-files)), stated explicitly. A file in a language other than the package's gets that language's default standard, and none of the C++-only settings (exceptions, RTTI).
+- `--target=x86_64-pc-windows-msvc` (Windows): builds with the same ABI as MSVC, so libraries built with MSVC can be linked in ([Toolchain specification](toolchain.md)). On Linux it is not passed: the compiler's default target (the host's, `x86_64-unknown-linux-gnu`) is the one cuno builds for ([Toolchain specification](toolchain.md#linux)).
+- `/TC` / `/TP`, `-x c` / `-x c++`: each source is compiled as the language its extension gives ([Project layout specification](project-layout.md#target-files)), stated explicitly. A file in a language other than the package's gets that language's default standard, and none of the C++-only settings (exceptions, RTTI).
   - Every other setting (`defines`, warnings, the `flags` of `[build]` and `[build.<compiler>]`, and so on) goes to every source whatever its language. A C++-only flag written in `flags` is ignored by the compiler on C sources, or makes it report a warning or an error.
 - `c++23` and `c23` name their standard on every compiler. "Latest" (`/std:c++latest`, or `/std:clatest` used for C++) is not used.
   - Reason: on cl 19.52 and clang-cl 22, `/std:c++latest` is already the C++26 working draft (`__cplusplus` is `202400`), so the same `Cuno.toml` would get a different standard than with clang, and different programs would build.
-  - cl only warns about a `/std` it does not know and compiles with the old standard. So whether the standard is accepted is decided from cl's version, and it is an error when that is too old ([toolchain.md](toolchain.md)).
+  - cl only warns about a `/std` it does not know and compiles with the old standard. So whether the standard is accepted is decided from cl's version, and it is an error when that is too old ([Toolchain specification](toolchain.md)).
   - `/std:c++23` needs cl 19.52 or later, the oldest version checked (no official document says which version accepts it; this is lowered if an older one is confirmed), and `/std:clatest` (the latest C, which includes C23) needs Visual Studio 2022 17.7 (cl 19.37) or later.
   - clang-cl ignores `/std:c++23` and `/std:c23`, so clang's switch is passed through `/clang:`. C23 is written `c2x`, which Clang 17 also accepts (`c23` is from Clang 18).
 - `-fms-runtime-lib` (Windows): without it, the GNU-style `clang` uses the static C runtime, which contradicts the `runtime = "dynamic"` default. It matters only when compiling (the objects record which C runtime they use, and the linker follows them), so it is not passed when linking.
@@ -365,19 +367,20 @@ On Windows, the arguments of a link and of an archive ([Building a library](#bui
 
 Processing other than C/C++ compilation (shader compilation, code generation, asset conversion, etc.) is handled in the following three layers. Anything that can be written in a higher layer is written there.
 
-MVP has only layer 1. Layer 2 (custom rules) is described in [Custom rules](#custom-rules). Layer 3 (build script) is "Later".
+Today cuno implements layers 1 and 2 ([Custom rules](#custom-rules)); layer 3 (build scripts) is not implemented.
 
 1. **`Cuno.toml` (declarative settings)**: sources, defines, flags, etc. Most projects need only this.
 2. **Custom rules (`Cuno.toml`)**: declaratively write "convert these files, with this command, into this output". Dependency tracking (depfile support), execution order, and change detection are handled by cuno's build engine ([Custom rules](#custom-rules)).
-3. **Build script (escape hatch)**: only for processing that cannot be written in 1 or 2. Written in **Lua** (e.g. `build.lua`). Lua is embedded in cuno itself, and scripts hook into the build through APIs provided by cuno.
+3. **Build script (escape hatch, not implemented)**: only for processing that cannot be written in 1 or 2. Written in **Lua** (e.g. `build.lua`). We think it will take this form:
+   - Lua is embedded in cuno itself, and scripts hook into the build through APIs provided by cuno.
    - cuno can restrict the operations a script can perform (sandbox).
    - Build scripts of dependency packages are run only if the user allows them in `Cuno.toml`.
 
 ### Rationale
 
-- Declarative settings alone cannot handle complex cases, so an escape hatch is needed (same idea as Rust's build.rs and Zig's build.zig).
+- Declarative settings alone cannot handle complex cases, so we think an escape hatch is needed.
 - The pain points of CMake custom steps (dependency tracking, execution order, "silently doing nothing") are absorbed by cuno in layer 2.
-- Layer 3 is a "rarely used escape hatch", so the benefit of writing it in C/C++ — "no need to learn a new language" — carries little weight. On the other hand, Lua's benefits apply every time, even to users who never write scripts:
+- Layer 3 is a "rarely used escape hatch", so the benefit of writing it in C/C++ — "no need to learn a new language" — carries little weight, we think. On the other hand, we think the following benefits of Lua apply every time, even to users who never write scripts.
   - **Safety**: build scripts of dependency packages written by others can be run safely with restricted operations.
   - **No waiting**: runs immediately without compilation.
   - **Easy cross-compilation**: no need to separately prepare a compiler for the host.
@@ -387,16 +390,16 @@ MVP has only layer 1. Layer 2 (custom rules) is described in [Custom rules](#cus
 
 ### Known costs and mitigations
 
-| Cost | Mitigation |
+| Cost | Mitigation (the plan for when layer 3 is built) |
 |---|---|
 | Requires writing a language other than C/C++ | Handle most cases in layers 1 and 2, reducing the situations where scripts are needed at all |
-| Weak type checking and completion | Consider adopting a typed Lua variant (Luau, etc.) or providing type definition files for the API |
+| Weak type checking and completion | We are thinking of adopting a typed Lua (Luau, for example) or providing type definition files for the API |
 | C/C++ libraries cannot be used directly in build steps | Run external tools via layer 2 custom rules, or via command execution from scripts |
 | Future version management due to embedding a language | Pin the adopted Lua version, and provide cuno's API with versioning |
 
 ### History
 
-Originally, following Rust (build.rs) and Zig (build.zig), the plan was to write it in the same language as the project (`build.cpp` / `build.c`). The benefits of writing in C/C++ are "no need to learn a new language" and "type checking, completion, and debuggers work".
+Originally, the plan was to write it in the same language as the project (`build.cpp` / `build.c`). The benefits of writing in C/C++ are "no need to learn a new language" and "type checking, completion, and debuggers work".
 
 However, in the three-layer structure, layer 3 is a "rarely used escape hatch", and since there are few occasions to write it, these benefits carry little weight. Lua's benefits (safety, no waiting, easy cross-compilation), on the other hand, apply every time, even to users who never write scripts. This re-evaluation led to switching to Lua.
 
@@ -418,8 +421,8 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 
 | Key | Description |
 |---|---|
-| `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([dev-tools.md](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
-| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (by the rule in [toolchain.md](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
+| `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([Development tools specification](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
+| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (by the rule in [Toolchain specification](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
 | `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
 
 `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`).
@@ -448,8 +451,8 @@ Those that are paths (`{in}`, `{out}`, `{gendir}`, `{depfile}`) are relative to 
 
 **What is done with the files made** (decided by extension):
 
-- A C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`; [project-layout.md](project-layout.md#target-files)) is compiled as a source of the package's body. It goes into `compile_commands.json` too. `cuno fmt` and `cuno lint` do not process it.
-  - It also counts as a source of the body in the checks on a library's body ([project-layout.md](project-layout.md#libraries)). A `static` / `shared` library whose only sources are generated ones can be built, and a rule of a `header-only` library that makes a C/C++ source is an error.
+- A C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`; [Project layout specification](project-layout.md#target-files)) is compiled as a source of the package's body. It goes into `compile_commands.json` too. `cuno fmt` and `cuno lint` do not process it.
+  - It also counts as a source of the body in the checks on a library's body ([Project layout specification](project-layout.md#libraries)). A `static` / `shared` library whose only sources are generated ones can be built, and a rule of a `header-only` library that makes a C/C++ source is an error.
 - The generated-files directory is added to the include path of the package's compiles, and, for a library, of the compiles of the packages that use it.
 - Anything else (`.spv`, say) is only made.
 
@@ -463,11 +466,11 @@ When a rule's output changes, only the sources that read it (included it) are co
 
 **Layering**: the `[[build.rule]]` of `[platform.<OS>.build]` and `[profile.<name>.build]` are added to `[build]`'s (they do not replace them).
 
-**A dependency's rules**: a dependency package's rules run only when the user writes `allow-build = true` on that dependency in `[dependencies]` of the user's project's `Cuno.toml` ([manifest.md](manifest.md#dependencies)).
+**A dependency's rules**: a dependency package's rules run only when the user writes `allow-build = true` on that dependency in `[dependencies]` of the user's project's `Cuno.toml` ([Configuration files specification](manifest.md#dependencies)).
 
 - Reason: a rule can run any program. A fetched package must not run programs the user does not know of on every build. Build scripts (the third layer) use the same permission.
 
-Only the permission written in the user's project counts. `allow-build` written in a dependency's `Cuno.toml` does not permit that dependency's own dependencies. To run the rules of a dependency of a dependency, the user writes it in their own `[dependencies]` from the same source, with `allow-build = true` (dependencies with the same name are merged into one; [dependencies.md](dependencies.md)).
+Only the permission written in the user's project counts. `allow-build` written in a dependency's `Cuno.toml` does not permit that dependency's own dependencies. To run the rules of a dependency of a dependency, the user writes it in their own `[dependencies]` from the same source, with `allow-build = true` (dependencies with the same name are merged into one; [Dependencies specification](dependencies.md)).
 
 - Reason: the permission is there so that programs the user does not know of are not run. If permissions written by a dependency's author counted, the author of a package the user has not permitted could have programs run without the user's consent.
 
@@ -493,7 +496,7 @@ The generated-files directory of a permitted dependency's rules is `<target-dir>
 
 `check` and `lint` do not compile dependencies, but they still run permitted dependencies' rules, because the user's sources may include headers made by a dependency's rules.
 
-**Errors** ([design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):
+**Errors** ([design principle 9](../concept.md#9-handle-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):
 
 - When the settings are read (exit code 3, naming which rule in `Cuno.toml`):
   - `inputs`, `command` or `outputs` missing or empty.
@@ -511,7 +514,7 @@ The generated-files directory of a permitted dependency's rules is `<target-dir>
   - The command fails.
   - It succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`). The outputs and the dependency file are removed before it runs, so what an earlier run left is never taken for this run's.
 
-The command's output is shown as a compiler's is ([commands.md](commands.md#format)). With `-v`, the command run is shown.
+The command's output is shown as a compiler's is ([Commands specification](commands.md#format)). With `-v`, the command run is shown.
 
 ## Output
 
@@ -525,12 +528,12 @@ On Linux, the sources of a `shared` package are compiled with `-fPIC -fvisibilit
 
 **compile_commands.json is always generated** (for clang-tidy and editor completion).
 
-It is placed **at the project root** (`<project>/compile_commands.json`). `cuno new` adds it to `.gitignore`. In a workspace, a single one is placed at the root and lists the sources of every member ([manifest.md](manifest.md#what-is-shared)).
+It is placed **at the project root** (`<project>/compile_commands.json`). `cuno new` adds it to `.gitignore`. In a workspace, a single one is placed at the root and lists the sources of every member ([Configuration files specification](manifest.md#what-is-shared)).
 
-- Reason: clangd only searches automatically in "the parent directories of the source" and their `build/` subdirectories, not inside `target/`. Placing it at the root lets clangd work with no configuration (the same experience as Rust's rust-analyzer). It is a generated artifact, not a configuration file users write, so it does not conflict with the "don't add configuration files" policy.
+- Reason: clangd only searches automatically in "the parent directories of the source" and their `build/` subdirectories, not inside `target/`. Placing it at the root lets clangd work with no configuration. It is a generated artifact, not a configuration file users write, so it does not conflict with the "don't add configuration files" policy.
 - Other approaches considered: placing it inside `target/` and having cuno generate `.clangd` (adds a configuration file); having users configure the location in their editor (shifts the effort to users).
 
-**Generation is independent of compilation**: cuno generates it from the build graph (the compile commands scheduled to run). Regardless of whether compilation succeeds, running any of `build` / `run` / `check` / `test` / `lint` updates it to the latest content. `fmt` does not generate it (because it works without a compiler; [dev-tools.md](dev-tools.md#target-files)). `cuno lint` works even if nothing has been built yet.
+**Generation is independent of compilation**: cuno generates it from the build graph (the compile commands scheduled to run). Regardless of whether compilation succeeds, running any of `build` / `run` / `check` / `test` / `lint` updates it to the latest content. `fmt` does not generate it (because it works without a compiler; [Development tools specification](dev-tools.md#target-files)). `cuno lint` works even if nothing has been built yet.
 
 **Self-contained content**: the MSVC / Windows SDK include paths and the MSVC version in use (`-fms-compatibility-version=<cl version>`) are written explicitly.
 
@@ -544,7 +547,7 @@ They are written as follows.
   - Reason: in the build, `INCLUDE` is searched before a `-idirafter` in the user's `flags`, so writing them after would search the user's directory first and could analyze different headers from the build's.
 - The clang form also gets `-nostdlibinc`. `-nostdlibinc` keeps clang's own built-in headers and drops only the other standard locations. The cl form's `/imsvc` is searched before `INCLUDE`, so it needs none.
   - Reason: clang searches the headers of the `INCLUDE` environment variable (or, when it is absent, of the Visual Studio it finds itself) before `-idirafter`, so without it a tool would analyze another toolset's standard headers, depending on the environment it runs in.
-- For GCC on Windows, GCC's own include directories ([toolchain.md](toolchain.md#mingw-gcc)) are written in place of the MSVC and Windows SDK include paths, in the same form (`-nostdlibinc` and `-idirafter`), and the target `--target=x86_64-w64-mingw32` and the GCC version (`-fgnuc-version=<GCC version>`) are written too.
+- For GCC on Windows, GCC's own include directories ([Toolchain specification](toolchain.md#mingw-gcc)) are written in place of the MSVC and Windows SDK include paths, in the same form (`-nostdlibinc` and `-idirafter`), and the target `--target=x86_64-w64-mingw32` and the GCC version (`-fgnuc-version=<GCC version>`) are written too.
   - Reason: clang-based tools do not learn the target from the program name `gcc`, so they read the MinGW headers as the default `x86_64-pc-windows-msvc` and fail with errors in `stdio.h` and the like. With the target written, they read GCC's headers as they are (checked with clang-tidy 22 and GCC 16). The version is written, as `-fms-compatibility-version` is for MSVC, so that analysis uses the same `__GNUC__` as the build. Without it, clang claims to be GCC 4.2.1 and analyzes the inside of `#if __GNUC__ >= 10` differently from the build.
 - On Linux, for both clang and GCC, the build's command is written as it is: no include directory list (`-nostdlibinc` and `-idirafter`), no target and no `-fgnuc-version`. The clang-based tools find GCC's headers themselves, as Linux Clang does.
   - Reason: on Linux the standard headers are in fixed places on the system, not in environment variables, so a tool finds them itself. Made to claim GCC's version, clang reads glibc's and libstdc++'s headers using GCC-only forms it does not support, and analysis fails (checked with clang 18 and GCC 13: glibc's `<stdio.h>` fails on the `__malloc__` attribute with arguments). The clang-based tools' default target is GCC's, so no target is needed either.
@@ -564,7 +567,7 @@ When the content is the same as last time, the file is not rewritten, so that an
 
 Each compile's output (`output`) names where that test build's object is ([Output directory](#output-directory)). The normal build's object is compiled without `CUNO_TEST`, so naming it would point at something else.
 
-Entry files are not part of a test build ([project-layout.md](project-layout.md)), but they are listed so that editors and clang-tidy can analyze them; their `output` is where the test build's layout would put them (no build makes anything there). Files under `tests/` are listed too. The bundled runtime (`cuno/test_main.c`) is not listed, because it is not the user's source.
+Entry files are not part of a test build ([Project layout specification](project-layout.md)), but they are listed so that editors and clang-tidy can analyze them; their `output` is where the test build's layout would put them (no build makes anything there). Files under `tests/` are listed too. The bundled runtime (`cuno/test_main.c`) is not listed, because it is not the user's source.
 
 The sources made by rules and the generated-files directory ([Custom rules](#custom-rules)) are also written where the `dev` build makes them. Files are there only after `build` / `run` / `test` / `check` has run in the `dev` profile, or after `cuno lint`. If only another profile such as `--release` has been built, the editor cannot find the generated headers.
 
@@ -589,17 +592,17 @@ The default is `target/`. Its contents are organized by target.
   - Reason: grouping them under `cross` keeps a custom profile named like a target (`aarch64-linux-android` and so on) from pointing to the same directory.
 - Test builds: `target/<profile name>/test/<package name>/` (below).
 - Intermediate files (objects, etc.): `target/<profile name>/obj/<package name>/`. Prevents collisions when multiple projects share the output directory.
-- Libraries (`[lib]`): `target/<profile name>/lib/`; the DLL alone in `target/<profile name>/` ([project-layout.md](project-layout.md#libraries); for their names, see "Building a library" above).
+- Libraries (`[lib]`): `target/<profile name>/lib/`; the DLL alone in `target/<profile name>/` ([Project layout specification](project-layout.md#libraries); for their names, see "Building a library" above).
 
 The output directory of test builds is `target/<profile name>/test/<package name>/`. It is kept separate so that objects built with `CUNO_TEST` defined do not mix with normal build objects. The package name is included for the same reason as for intermediate files. As with intermediate files, objects are placed by the source's position in the project (`target/debug/test/<package name>/src/calc.cpp.obj`).
 
 - Test executables go in `test/<package name>/bin/`: `<package name>` for in-source tests, and `tests-foo` for `tests/foo.cpp` (each with the platform's executable suffix; `.exe` on Windows).
-- Objects of the bundled runtime ([testing.md](testing.md)) go in `test/<package name>/cuno/`.
+- Objects of the bundled runtime ([Testing specification](testing.md)) go in `test/<package name>/cuno/`.
 - The files through which `cuno test` receives test results go in a directory made for each run under `test/`, and are removed when the run ends. This keeps two `cuno test` running at the same time from reading each other's results.
 
 Reason: so that the executables do not overlap with where objects go (`src/`, `tests/`).
 
-When two test executables would have the same name (`tests/foo.c` and `tests/foo.cpp`, or a package named `tests-foo` and `tests/foo.cpp`, etc.), it is an error (exit code 3) that names both files. In-source tests are shown as `src/`. Names are compared the same way as for duplicate executable names ([project-layout.md](project-layout.md)): case-insensitively on Windows.
+When two test executables would have the same name (`tests/foo.c` and `tests/foo.cpp`, or a package named `tests-foo` and `tests/foo.cpp`, etc.), it is an error (exit code 3) that names both files. In-source tests are shown as `src/`. Names are compared the same way as for duplicate executable names ([Project layout specification](project-layout.md)): case-insensitively on Windows.
 
 ```text
 error: two test executables are named `tests-foo`: src/ and tests/foo.cpp
@@ -609,7 +612,7 @@ error: two test executables are named `tests-foo`: src/ and tests/foo.cpp
 
 Within the output directory, the names of the files and directories that cuno makes from the names of sources and tests (objects, test executables, etc.) have each character that is not ASCII written as `%` followed by two uppercase hexadecimal digits for each of its UTF-8 bytes (`日本語.c` becomes `%E6%97%A5%E6%9C%AC%E8%AA%9E.c.obj`). `%` itself is also written as `%25`. A name that cannot be read as Unicode (one holding an unpaired surrogate) has each UTF-16 unit that is not ASCII, and `%`, written as `%u` followed by four uppercase hexadecimal digits. This is the same for every compiler.
 
-- Reason: MinGW's GCC assembler and linker cannot open paths that are not ASCII ([toolchain.md](toolchain.md#mingw-gcc)). Because `%` is rewritten too, two different names never become the same name.
+- Reason: MinGW's GCC assembler and linker cannot open paths that are not ASCII ([Toolchain specification](toolchain.md#mingw-gcc)). Because `%` is rewritten too, two different names never become the same name.
 
 `cuno clean` (with no arguments) deletes the entire output directory, as in Cargo.
 
@@ -626,9 +629,9 @@ Users can change the output directory. Precedence:
 5. User-level `<cuno home>/config.toml`
 6. Default value `target/`
 
-If the output directory is empty, or is the project root or a directory above it (outside a project, the current directory or a directory above it; outside a project the build commands and `cuno clean` report the missing project first, so it is `cuno doctor` that reports this, [commands.md](commands.md#cuno-build--cuno-check)), it is an error (exit code 3).
+If the output directory is empty, or is the project root or a directory above it (outside a project, the current directory or a directory above it; outside a project the build commands and `cuno clean` report the missing project first, so it is `cuno doctor` that reports this, [Commands specification](commands.md#cuno-build--cuno-check)), it is an error (exit code 3).
 
-This holds whichever layer sets it (an empty `CUNO_TARGET_DIR` environment variable counts as unset, [manifest.md](manifest.md#two-levels-of-settings)), and the value of a layer that loses on precedence is checked too (even with `--target-dir`, `target-dir = "."` in `Cuno.toml` is an error).
+This holds whichever layer sets it (an empty `CUNO_TARGET_DIR` environment variable counts as unset, [Configuration files specification](manifest.md#two-levels-of-settings)), and the value of a layer that loses on precedence is checked too (even with `--target-dir`, `target-dir = "."` in `Cuno.toml` is an error).
 
 - Reason: if the result depended on how the path is written (`""`, `"."`, `"a/.."`) or on which layer wins, the error would first appear only when another layer's setting is removed.
 - Reason: `cuno clean` deletes the whole output directory. Allowing something like `target-dir = "."` would delete the project's sources with it.
@@ -688,7 +691,7 @@ help: set it in the user-level config, CUNO_TARGET_DIR or --target-dir to put th
 
 To put the output outside the project, set it in the user-level config, the `CUNO_TARGET_DIR` environment variable or `--target-dir`.
 
-- Reason: these files can be distributed with a repository. `cuno clean` deletes the output directory without running anything, so a cloned project must not be able to make it delete a directory outside the project. On builds trusting a project's settings, see [manifest.md](manifest.md#a-projects-settings-and-trust).
+- Reason: these files can be distributed with a repository. `cuno clean` deletes the output directory without running anything, so a cloned project must not be able to make it delete a directory outside the project. On builds trusting a project's settings, see [Configuration files specification](manifest.md#a-projects-settings-and-trust).
 
 If the default output directory (the project's `target`, used when no command line option, environment variable or configuration file sets `target-dir`) is a link (a junction or a symbolic link), it is used as is, and the output goes to where the link points. It is not an error even if it points outside the project. Where the link points is not checked (if it does not exist, creating the output directory fails).
 
@@ -714,7 +717,7 @@ defines = ["PROFILING"]
 ```
 
 - A custom profile requires `inherits`. Without it, it is an error (exit code 3). `inherits` cannot be written in `dev` and `release`. A chain of inheritance ends at `dev` or `release`. A cycle, or a profile that does not exist, is an error (exit code 3).
-- Values are layered starting from the parent. For `opt-level`, `debug-info`, `debug-assertions` and `lto`, what is written overrides the parent's value. `[profile.<name>.build]` is also layered on top of the parent's `[profile.<parent>.build]` (the same layering as the other layers; [manifest.md](manifest.md#settings-layering)).
+- Values are layered starting from the parent. For `opt-level`, `debug-info`, `debug-assertions` and `lto`, what is written overrides the parent's value. `[profile.<name>.build]` is also layered on top of the parent's `[profile.<parent>.build]` (the same layering as the other layers; [Configuration files specification](manifest.md#settings-layering)).
   - Reason: if definitions written in `release` were silently dropped in a profile that inherits from it, the build would use flags different from what `Cuno.toml` intends.
 - The output directory is `target/<name>/` (`debug` for `dev`, `release` for `release`). A name is ASCII letters, digits, `-` and `_`, and starts with a letter. The following names cannot be used (case-insensitive). A name that breaks these rules is an error (exit code 3).
   - Names of the directories cuno writes directly under the output directory: `debug`, `release`, `recipes`, `ide`, `cross`
@@ -723,10 +726,10 @@ defines = ["PROFILING"]
   - Reason (for this item and the one above): if two builds with different settings overwrote each other in the same place, every switch would rebuild everything, and stale artifacts could be used. The default file systems of Windows and macOS are case-insensitive, so `Fast` and `fast` become the same directory. So that the same `Cuno.toml` reads the same on every OS, cuno refuses these on every OS.
 - In a workspace, each member defines a custom profile in its own `Cuno.toml`. If any member being built does not have the profile, it is an error (exit code 3) that names the member.
   - Reason: this matches `dev` / `release`, whose settings are per member. Building a member that lacks the profile with another profile without a word would use flags other than `Cuno.toml` means.
-- Dependencies are also built with the root's profile (with its inheritance resolved) ([dependencies.md](dependencies.md#building-together-with-dependencies)). CMake builds of recipes, as before, do not depend on the profile.
+- Dependencies are also built with the root's profile (with its inheritance resolved) ([Dependencies specification](dependencies.md#building-together-with-dependencies)). CMake builds of recipes, as before, do not depend on the profile.
 - A profile given to `--profile` that does not exist is an error (exit code 3), which shows the ones that exist (`help: use dev, release or profiling`).
 
-For descriptions of each item and its values, see `[profile.<name>]` in [manifest.md](manifest.md).
+For descriptions of each item and its values, see `[profile.<name>]` in [Configuration files specification](manifest.md).
 
 ## Build settings
 
@@ -754,7 +757,7 @@ precompiled-header = "src/pch.h"   # Path from the package root
 
 - cuno force-includes this header at the start of every source of the package (`/FI` for MSVC and clang-cl, `-include` for clang and GCC). Sources need not write `#include "pch.h"`.
   - Reason: every compiler compiles with the same meaning, whether or not it can use the PCH. If sources `#include` it at the top, a source that forgets to is an error on MSVC, while clang and GCC silently compile it without the PCH.
-- One PCH is made in the package's language (C if only `c-std` is written, C++ otherwise; [manifest.md](manifest.md#package)) and used only for sources in that language. It is not included in the C sources of a C++ package. A C source that relies on the header's contents fails to compile.
+- One PCH is made in the package's language (C if only `c-std` is written, C++ otherwise; [Configuration files specification](manifest.md#package)) and used only for sources in that language. It is not included in the C sources of a C++ package. A C source that relies on the header's contents fails to compile.
 - How it is made: MSVC and clang-cl make it with `/Yc` from a source holding a single declaration and compile each source with `/Yu` and `/Fp`. clang makes a `.pch` with `-x c++-header` (`-x c-header` for C) and uses it with `-include-pch`. GCC makes a `.gch` from a file that only `#include`s the header, and uses it by `-include` of that file. The PCH is made separately: for the program build in `target/<profile name>/obj/<package name>/pch/`, and for the test build in the test objects' directory.
   - Reason: GCC warns about a header's `#pragma once` when it compiles the header itself. The test build compiles with `CUNO_TEST` defined, so its PCH holds something other than the program's.
 - When the PCH is rebuilt, every source that uses it is rebuilt (whatever the recorded header dependencies say).
@@ -778,8 +781,8 @@ unity-exclude = ["src/legacy/*.cpp"]   # Sources left out of the batches (option
   - Reason: with eight per batch, batches compile in parallel, and changing one source rebuilds only its batch. cuno decides the batch size; no setting is added for it. Adding a source regroups, and so rebuilds, the batches after it.
 - The executables' entry files (the sources with `main`), the tests in `tests/` and sources generated by custom rules are not batched.
 - The test builds of `cuno test` and `cuno check` compile each source without batching.
-  - Reason: tests check the code as written, not code whose meaning batching has changed. The way tests are written (a `static cuno::test::suite tests` in each source, [testing.md](testing.md)) also makes names collide when batched. `cuno check` gives diagnostics for each source. So `cuno check` may report warnings that only the batched build lets through (below).
-- Sources that match a `unity-exclude` pattern (a path from the package root; one written in `[workspace.build]` is, like other paths there, a path from the workspace root, [manifest.md](manifest.md)) are left out of the batches and compiled on their own. Use it for sources that do not compile when combined, such as ones with `static` functions of the same name.
+  - Reason: tests check the code as written, not code whose meaning batching has changed. The way tests are written (a `static cuno::test::suite tests` in each source, [Testing specification](testing.md)) also makes names collide when batched. `cuno check` gives diagnostics for each source. So `cuno check` may report warnings that only the batched build lets through (below).
+- Sources that match a `unity-exclude` pattern (a path from the package root; one written in `[workspace.build]` is, like other paths there, a path from the workspace root, [Configuration files specification](manifest.md)) are left out of the batches and compiled on their own. Use it for sources that do not compile when combined, such as ones with `static` functions of the same name.
 - When a `unity-exclude` pattern matches none of the sources to be batched, the build continues and cuno warns. A `[workspace.build]` pattern is warned about when all members are built (no member is selected with `-p`) and it matches no source of any member.
 
   ```text
@@ -791,10 +794,11 @@ unity-exclude = ["src/legacy/*.cpp"]   # Sources left out of the batches (option
 - `compile_commands.json` lists each source as it was before combining.
   - Reason: editors look up the command for the source they open.
 
-**Build cache** (Later): cuno does not use a build cache (sccache / ccache), nor does it enable one by default (`[build] cache` in the config in [manifest.md](manifest.md), [roadmap.md](../roadmap.md#future-considerations)).
+**Build cache**: cuno does not use a build cache (sccache / ccache), nor does it enable one by default (`[build] cache` in the config in [Configuration files specification](manifest.md), [roadmap](../roadmap.md#future-considerations)).
 
 ## Open questions
 
-- [manifest.md](manifest.md) is the source of truth for the exact item names of each setting (the examples above are an overview)
-- The cases in which build scripts report an error according to [design principle 9](../concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (no matching files, a declared output not produced, overriding a declaration, an input missed by the change check), and the evaluation order (written on the same page as [manifest.md "Settings layering"](manifest.md#settings-layering))
+All of these concern layer 3 (build scripts), which is not implemented.
+
+- The cases in which build scripts report an error according to [design principle 9](../concept.md#9-handle-complex-configuration-and-never-be-silently-wrong) (no matching files, a declared output not produced, overriding a declaration, an input missed by the change check), and the evaluation order (written on the same page as [Configuration files specification, "Settings layering"](manifest.md#settings-layering))
 - Build script file name, Lua version (Lua 5.4 / LuaJIT / Luau, etc.), and API

@@ -7,16 +7,16 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
 | | Description | Intended for |
 |---|---|---|
 | **A. cuno's own tests** | A lightweight mechanism provided by cuno | Default for new projects |
-| **B. Existing frameworks** | Use GTest / Catch2 / doctest etc. as they are; cuno unifies discovery, execution, and output | Users with existing assets |
+| **B. Existing frameworks** | Use GTest / Catch2 / doctest etc. as they are; cuno unifies discovery, execution, and output (not implemented) | Users with existing assets |
 
-- Selected with `[test] framework` in `Cuno.toml` ([manifest.md](manifest.md)).
-- The MVP covers A only.
+- Selected with `[test] framework` in `Cuno.toml` ([Configuration files specification](manifest.md)).
+- Today only A is available. Choosing a framework of B is an error.
 
 ## Background (research)
 
 - There are few complaints about how test frameworks are written. The main complaint is compile time (including GoogleTest / Catch2 alone is said to cost several hundred ms or more per file, while doctest costs a few tens of ms or less; the figures are mainly those published by doctest).
 - More than one third of C++ developers do not write unit tests, and 17% write them without using a framework (JetBrains, "The State of C++ 2025").
-- From the above, we concluded that the pain point is not how tests are written but the "heaviness of adoption" (introducing a framework, integrating it into the build, registering tests).
+- From the above, we think the pain point is not how tests are written but the "heaviness of adoption" (introducing a framework, integrating it into the build, registering tests).
 
 ## Requirements for A
 
@@ -27,11 +27,11 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
 - **Lightweight**: Keep the compile-time increase from the include on par with doctest (a few tens of ms or less per file).
 - **Modern style**: Instead of the traditional style of lining up uppercase macros, use no macros in C++20 and a lowercase style in C (see below).
 - `cuno test` handles discovery, building, execution, and result output.
-- **The test headers are bundled with and distributed as part of cuno itself** (just as Rust's test harness is bundled with the Rust toolchain).
+- **The test headers are bundled with and distributed as part of cuno itself**.
 
 ### Recommended split and the `cuno new` sample
 
-While both styles are allowed, we recommend choosing where to write tests based on the kind of test (the same approach as Rust), and show this in the sample.
+While both styles are allowed, we recommend choosing where to write tests based on the kind of test, and show this in the sample.
 
 | Kind of test | Where to write it | Reason |
 |---|---|---|
@@ -39,9 +39,9 @@ While both styles are allowed, we recommend choosing where to write tests based 
 | Integration tests (checking the public usage from outside) | `tests/` | Verifies from the same standpoint as users. Less likely to break when internals are reworked |
 
 - The `cuno new` sample: put a small function with tests in `src/calc.cpp` (`src/calc.c` for C), and call that function from `src/main.cpp` (`src/main.c` for C).
-  - The file that has `main` (the entry file) is not included in test builds, so tests are written outside the entry file ("Source collection and linking" in [project-layout.md](project-layout.md)).
+  - The file that has `main` (the entry file) is not included in test builds, so tests are written outside the entry file ("Source collection and linking" in [Project layout specification](project-layout.md)).
   - The sample also conveys the habit of "write logic and tests in the package body, and keep `main` thin".
-- Usage of `tests/` is shown in the sample when library projects are supported (Later). Even in the MVP, integration tests written in `tests/` work (they are linked with the package body).
+- Usage of `tests/` is shown in the sample of a library package (`tests/<name>.cpp`, or `tests/<name>.c` for C, created by `cuno new --lib`). Integration tests written in `tests/` work in an executable package too (they are linked with the package body).
 
 ## Writing tests: two entry points
 
@@ -124,7 +124,7 @@ cuno_test("add works") {
 
 - **Enabling define**: In test builds, cuno defines `CUNO_TEST`. When compiling a C file with MSVC, it also defines a value unique to that file as `CUNO_TEST_UNIT` (see MSVC's C under "Registration" below).
 - **Warnings in normal builds**: No warnings caused by tests (unused functions, etc.) are emitted.
-  - What is promised is no warning under the following flags: those of cuno's `warnings = "pedantic"` ([build.md](build.md#settings-and-flags)) and warnings users often turn on. The header is checked under these flags with warnings made errors (`/WX` for MSVC and clang-cl, `-Werror` for Clang and GCC), with and without `CUNO_TEST`, in C and in C++.
+  - What is promised is no warning under the following flags: those of cuno's `warnings = "pedantic"` ([Build specification](build.md#settings-and-flags)) and warnings users often turn on. The header is checked under these flags with warnings made errors (`/WX` for MSVC and clang-cl, `-Werror` for Clang and GCC), with and without `CUNO_TEST`, in C and in C++.
 
     | Compiler | C | C++ |
     |---|---|---|
@@ -151,7 +151,7 @@ cuno_test("add works") {
   - Except that registering the same name from the same location more than once within one translation unit, such as a `test` inside a loop or a function containing `test` called twice, inside a suite or outside one, is an error as a duplicate.
     - A header's tests are registered once from each translation unit, which tells the two cases apart. The modern API tells the test executable which translation unit called `test`.
     - Reason: merged, every registration after the first would never run, and the tests would be reported as passing. Giving each registration its own name runs each.
-  - Whether two locations are in the same file is decided by the file system, not by how the path is spelled (same as [project-layout.md](project-layout.md)). The same header included under different spellings, such as `"util.h"` and `"../src/util.h"`, is the same location.
+  - Whether two locations are in the same file is decided by the file system, not by how the path is spelled (same as [Project layout specification](project-layout.md)). The same header included under different spellings, such as `"util.h"` and `"../src/util.h"`, is the same location.
   - If a test with the same name exists at a different location, it is an error as a duplicate.
 - **Tests in headers**: The modern API registers them only once via the identity rule above. The macro API does not support tests in headers; when multiple registrations from the same location are detected, it reports an error with guidance.
   - With MSVC in C, a macro-API registration has a single program-wide name (symbol). That name is made from the file's own `CUNO_TEST_UNIT` and the internal number below. Without `CUNO_TEST_UNIT` (a test build made outside cuno), the header makes it a compile error (`#error`).
@@ -159,14 +159,14 @@ cuno_test("add works") {
   - The internal names of a macro-API test are made from a number unique within the translation unit (`__COUNTER__`). Several tests made by one macro on one line (a test per type, for example) can be written, and so can a test on the same line as one in an included file.
     - Clang warns about `__COUNTER__` under `-Wpedantic` (`warnings = "pedantic"`), so `cuno_test` turns that warning off around itself alone. A `cuno_test` passed as an argument to a user's own macro (wrapped in `#define ONLY_ON_DESKTOP(decl) decl`, for example) is expanded before that, so under Clang's `warnings = "pedantic"` it warns (an error under `warnings-as-errors`).
     - Reason: made from the line, tests made by one macro on one line, and a test on the same line as one in an included file, would be a compile error on every compiler. The warning appears only when wrapped, under Clang's pedantic, and is visible.
-- **Not provided (for now)**: Subcases (doctest's SUBCASE) and a dedicated fixture mechanism. Shared logic is written as ordinary functions.
+- **Not provided**: Subcases (doctest's SUBCASE) and a dedicated fixture mechanism. Shared logic is written as ordinary functions.
 
 ## Execution
 
 - `cuno test [name filter]`.
 - **Unit of test executables**: In-source tests are combined into one executable per package. One executable per file **directly under** `tests/` (same as cargo).
   - Subdirectories of `tests/` are treated as places for helper code shared among tests (they do not become test executables themselves, and are linked into each test executable directly under `tests/`).
-  - The executables in `tests/` link the package body too, so the in-source tests are registered there as well ("Linking rules" in [project-layout.md](project-layout.md)). In an executable in `tests/`, cuno runs only the tests whose registration place is inside `tests/`; in-source tests are run only in the in-source test executable.
+  - The executables in `tests/` link the package body too, so the in-source tests are registered there as well ("Linking rules" in [Project layout specification](project-layout.md)). In an executable in `tests/`, cuno runs only the tests whose registration place is inside `tests/`; in-source tests are run only in the in-source test executable.
 - The working directory during test execution is the **project root** (same as `cuno run`).
 - Tests run in parallel. The degree of parallelism is set with the common option `-j` (default is the number of CPU cores).
 - Both standard output and standard error during tests are captured, and shown only for failed tests. `--nocapture` always shows them.
@@ -179,7 +179,7 @@ cuno_test("add works") {
 - Reasons:
   - A process has only one standard output, so the output of tests running in parallel within the same process cannot be separated. Separating processes makes it possible to have both "parallel execution" and "show output only for failed tests".
   - Even if one test crashes (invalid memory access, etc.), the other tests continue and only that test is reported as failed. This is especially important in C/C++.
-- Cost: slower by the cost of process startup (a few ms to a few tens of ms each on Windows). In case this becomes a problem at the scale of thousands of tests, room is left to add a "run everything in one process" mode later.
+- Cost: slower by the cost of process startup (a few ms to a few tens of ms each on Windows). A "run everything in one process" mode is not implemented. We think it can be added later if this becomes a problem at the scale of thousands of tests.
 
 ### Contract between cuno and test executables
 
@@ -192,7 +192,7 @@ cuno_test("add works") {
 - The list of tests and each test's result (passed, failed or skipped and why, the location and values of a failed check, and `info` notes) are written, in a format interpreted only by cuno, to the file that cuno names in the environment variable `CUNO_TEST_RESULT`. Standard output and standard error belong to the user: cuno captures and displays them but does not interpret their contents.
   - Reason: so that no string in the user's output can be mistaken for a result. If the list were written to standard output, a single library that prints something at program startup would be enough to corrupt test names and keep those tests from running.
 - A test that ends without writing the result file (a crash, a call to `exit`, etc.) fails, even if its exit code is 0.
-  - A crash is given the same name as in `cuno run` (an exit code on Windows, a signal on Linux; [commands.md](commands.md#cuno-run)).
+  - A crash is given the same name as in `cuno run` (an exit code on Windows, a signal on Linux; [Commands specification](commands.md#cuno-run)).
 - A test that calls `skip` after a failed check fails (failure takes precedence over skip).
 - Test names and the `CUNO_TEST_RESULT` path are passed independently of the code page, on Windows too (Japanese names and paths can be used as they are).
 
@@ -215,10 +215,10 @@ src/parser.cpp:42: eq(result, 0) failed
 test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 ```
 
-- Everything goes to standard error (like `Compiling` and the other status lines). Standard output is kept free for future output meant to be read by programs.
+- Everything goes to standard error (like `Compiling` and the other status lines). Standard output is kept free for output meant to be read by programs (not implemented).
 - For each test executable, the output is, in order: the `Running` line, `running <n> tests`, each test's line, the failure details, and the `test result:` line.
-  - With one test the line is singular, `running 1 test`; any other count, 0 included, says `tests` (`running 0 tests`). It agrees in number, as cuno's other output does (`(and 1 more line)`, [commands.md](commands.md#format)).
-- When cuno colors its output (`--color` and its precedence in [commands.md](commands.md#available-for-all-commands)), the verdict word of each test's line is colored: `ok` green, `FAILED` red, `skipped` yellow (the reason uncolored). The verdict word of the `test result:` line gets the same color. A test's name and what the test executable printed are not colored.
+  - With one test the line is singular, `running 1 test`; any other count, 0 included, says `tests` (`running 0 tests`). It agrees in number, as cuno's other output does (`(and 1 more line)`, [Commands specification](commands.md#format)).
+- When cuno colors its output (`--color` and its precedence in [Commands specification](commands.md#available-for-all-commands)), the verdict word of each test's line is colored: `ok` green, `FAILED` red, `skipped` yellow (the reason uncolored). The verdict word of the `test result:` line gets the same color. A test's name and what the test executable printed are not colored.
   - Reason: so a failure can be found by eye among many tests. The colors are the same bold colors as cuno's other output (`error` red, `warning` yellow, `Compiling` and the like green).
 - Each test's line is printed in the order the tests finish (tests run in parallel, so this is not necessarily name order). A skipped test with a reason is shown as `test slow path ... skipped (reason)`.
 - The failure details go under `failures:`, per test: `---- name ----`, then the failed checks (`file:line: message`, with the file as a path relative to the project root), then the `info` notes, then the captured standard output and standard error.
@@ -228,7 +228,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
   the test ended without reporting a result (exit code 3)
   ```
 
-  - On Windows, exit codes that mean a crash (such as `0xC0000005`, the ones that come out negative) are shown in hexadecimal. Those in the table in [commands.md](commands.md#cuno-run) are followed by their name. Any other is shown as the code alone.
+  - On Windows, exit codes that mean a crash (such as `0xC0000005`, the ones that come out negative) are shown in hexadecimal. Those in the table in [Commands specification](commands.md#cuno-run) are followed by their name. Any other is shown as the code alone.
 
     ```text
     the test ended without reporting a result (exit code 0xC0000005, access violation)
@@ -252,7 +252,9 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
     - Reason: tests written for another framework (GoogleTest's `TEST` and the like) do not register with cuno, and would otherwise make `running 0 tests` a success, reporting a pass while not one test ran. A file under `tests/` is the place for tests, so none is treated as a mistake. The test executable of the sources (sources without tests included) may have none.
 
-## Later (outside the MVP)
+## Not implemented
+
+None of the following is implemented. We think of each taking the shape below.
 
 - **Benchmarks**: Bundle a header for `cuno bench` (like tests, with two entry points: the modern API and the macro API).
 - **Sanitizers**: Specified as in `cuno test --sanitize address`. The available kinds depend on the compiler (MSVC supports only AddressSanitizer; Clang also supports UndefinedBehaviorSanitizer etc.). Unsupported combinations produce a clear error.
@@ -263,6 +265,8 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - No mocking features (use an external library if needed).
 
 ## Requirements for B
+
+B is not implemented.
 
 - cuno handles setup (fetching and building the framework) and execution.
 

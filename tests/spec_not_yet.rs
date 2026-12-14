@@ -1,6 +1,6 @@
 //! The keys of a dependency cuno refuses as not available yet are the
-//! ones the spec lists (`docs/en/specs/manifest.md`, "Implemented in
-//! MVP"): the list's `[dependencies]` line, read here, and the code's
+//! ones the spec lists (`docs/en/specs/manifest.md`, "Items not
+//! implemented"): the list's `[dependencies]` line, read here, and the code's
 //! `cuno_manifest::NOT_YET_DEPENDENCY_KEYS`, which the check iterates.
 
 use std::path::Path;
@@ -10,10 +10,10 @@ fn spec_keys() -> Vec<String> {
     let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/en/specs/manifest.md");
     let text = std::fs::read_to_string(&spec).expect("the spec is in the repository");
     let section = text
-        .split("### Implemented in MVP")
+        .split("### Items not implemented")
         .nth(1)
         .and_then(|rest| rest.split("\n### ").next())
-        .expect("manifest.md has its MVP section");
+        .expect("manifest.md has its section of items not implemented");
     let line = section
         .lines()
         .find(|l| l.starts_with("- ") && l.ends_with("in `[dependencies]`"))

@@ -87,7 +87,7 @@ pub enum Tool {
     ClangCl,
     /// GCC.
     Gcc,
-    /// Apple Clang (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// Apple Clang (`docs/en/specs/toolchain.md`, "macOS").
     AppleClang,
     /// safec.
     Safec,
@@ -276,7 +276,7 @@ pub fn parse_config(
 
     let build = raw.build.unwrap_or_default();
     // cuno uses no build cache: `none`, the default, ignores nothing, and
-    // every other value is ignored (manifest.md, "Implemented in MVP").
+    // every other value is ignored (manifest.md, "Items not implemented").
     if build.cache.as_deref().is_some_and(|cache| cache != "none") {
         warnings.push(doc.warning(
             "build.cache",

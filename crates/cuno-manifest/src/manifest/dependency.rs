@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 /// The keys of a dependency refused as not available yet, as the spec
-/// lists them (`docs/en/specs/manifest.md`, "Implemented in MVP");
+/// lists them (`docs/en/specs/manifest.md`, "Items not implemented");
 /// `tests/spec_not_yet.rs` holds the two the same.
 pub const NOT_YET_DEPENDENCY_KEYS: [&str; 4] = ["link", "default-features", "optional", "package"];
 
@@ -67,7 +67,7 @@ pub enum DependencySource {
         reference: GitReference,
     },
     /// A version alone: a library built from the recipe index's recipe
-    /// for it (`docs/en/specs/dependencies.md`, "Stage 2: using existing
+    /// for it (`docs/en/specs/dependencies.md`, "Using existing
     /// libraries through recipes"); the requirement is the dependency's
     /// `version`.
     Index,
@@ -764,7 +764,7 @@ mod tests {
 
     /// A version alone, as a string or as a table, names a recipe of the
     /// index, with that requirement (`docs/en/specs/dependencies.md`,
-    /// "Stage 2: using existing libraries through recipes").
+    /// "Using existing libraries through recipes").
     ///
     /// Mutation: refuse either form, or read it as another source; this
     /// test fails.

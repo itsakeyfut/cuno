@@ -1,6 +1,6 @@
 //! The GCC and Clang a test on Linux selects from, as the test support
 //! finds them, with the versions read from the compilers themselves, apart
-//! from cuno's detection (`docs/en/specs/toolchain.md`, "Linux (M8)").
+//! from cuno's detection (`docs/en/specs/toolchain.md`, "Linux").
 
 use std::path::PathBuf;
 use std::process::Command;

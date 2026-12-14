@@ -93,7 +93,7 @@ impl Choices {
     /// given. A name of a compiler that cannot build here (`msvc` on Linux)
     /// is answered, not refused: it is refused when selected ([`copy_of`]),
     /// so that `cuno new` and `cuno toolchain default` can write it
-    /// (`toolchain.md`, "Linux (M8)").
+    /// (`toolchain.md`, "Linux").
     pub fn kind(&self, host: HostOs) -> Result<(CompilerKind, Source), ToolchainError> {
         match self.requested() {
             Some((name, source)) => {
@@ -347,7 +347,7 @@ pub fn select(
 /// Clang is answered without Visual Studio, which `select` requires
 /// separately. A compiler that cannot build for the host's target (`msvc`
 /// or `clang-cl` on Linux) is an error, never a reason to take another
-/// (`docs/en/specs/toolchain.md`, "Linux (M8)").
+/// (`docs/en/specs/toolchain.md`, "Linux").
 pub fn copy_of(
     kind: CompilerKind,
     found: Found<'_>,
@@ -456,7 +456,7 @@ pub fn copy_of(
         // GCC is Linux's default, so one missing there is most often met
         // by somebody who has not chosen it; a Clang that selecting it
         // would use is offered as the other way out (`toolchain.md`,
-        // "Linux (M8)").
+        // "Linux").
         let linux_gcc = kind == CompilerKind::Gcc
             && Target::native(host).is_ok_and(|t| t.os() == TargetOs::Linux);
         let instead = (linux_gcc && copy_of(CompilerKind::Clang, found, constraints, host).is_ok())
@@ -551,12 +551,12 @@ fn release(tool: &LlvmTool) -> Result<Version, String> {
 /// `toolchain.md`, "LLVM (clang / clang-cl / clang-format / clang-tidy)"),
 /// on Linux x86_64 Linux with glibc as for GCC, since cuno passes no
 /// `--target` there and a Clang defaulting to another system would build
-/// for it (`toolchain.md`, "Linux (M8)"). A host cuno cannot build on has
+/// for it (`toolchain.md`, "Linux"). A host cuno cannot build on has
 /// no target to hold it to; what is found there is still listed.
 fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
     let version = release(tool)?;
     // Apple Clang and LLVM's Clang are both `clang` on macOS, and are two
-    // compilers (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    // compilers (`docs/en/specs/toolchain.md`, "macOS").
     let apple = matches!(tool.probe, Probe::Ran { apple: true, .. });
     match (tool.tool, apple) {
         (Tool::Clang, true) => {
@@ -593,22 +593,21 @@ fn release_for(tool: &LlvmTool, host: HostOs) -> Result<Version, String> {
 /// Whether a compiler's default target is x86_64 Linux with glibc, however
 /// the distribution spells it: Debian's `x86_64-linux-gnu`, GCC's and
 /// Clang's own `x86_64-pc-linux-gnu` and `x86_64-unknown-linux-gnu`,
-/// Fedora's `x86_64-redhat-linux` (`docs/en/specs/toolchain.md`, "Linux
-/// (M8)").
+/// Fedora's `x86_64-redhat-linux` (`docs/en/specs/toolchain.md`, "Linux").
 fn is_x86_64_linux_gnu(target: &str) -> bool {
     target.starts_with("x86_64-") && (target.ends_with("-linux-gnu") || target.ends_with("-linux"))
 }
 
 /// Whether a Clang's default target is arm64 macOS, as Apple's and
 /// Homebrew's spell it: `arm64-apple-darwin24.1.0`, `arm64-apple-macosx15.0.0`
-/// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+/// (`docs/en/specs/toolchain.md`, "macOS").
 fn is_arm64_macos(target: &str) -> bool {
     target.starts_with("arm64-apple-darwin") || target.starts_with("arm64-apple-macosx")
 }
 
 /// The version of a GCC that ran, is a release and builds for `target`, or
 /// why it is not eligible (`docs/en/specs/toolchain.md`, "MinGW (GCC)",
-/// and "Linux (M8)" for which `-dumpmachine` values count): on Windows one
+/// and "Linux" for which `-dumpmachine` values count): on Windows one
 /// targeting `x86_64-w64-mingw32` and linking UCRT; on Linux one whose
 /// `-dumpmachine` is x86_64 Linux with glibc (`x86_64-linux-gnu`, or with
 /// a vendor, `x86_64-pc-linux-gnu`).
@@ -2274,7 +2273,7 @@ mod tests {
     /// On macOS one `clang` is Apple Clang and another LLVM's: `apple-clang`
     /// takes only Apple's, `clang` only LLVM's, and a copy defaulting to
     /// another target is neither; with nothing named, macOS selects
-    /// `apple-clang` (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// `apple-clang` (`docs/en/specs/toolchain.md`, "macOS").
     ///
     /// Mutation: let `clang` take Apple's copy or `apple-clang` LLVM's,
     /// accept an x86_64 macOS default target, or give macOS another default;

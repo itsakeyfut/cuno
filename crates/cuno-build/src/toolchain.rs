@@ -58,7 +58,7 @@ pub fn detect(
             // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
             // Clang's shim, which opens an install dialog on a machine
             // without Xcode's tools: none is run, and selection says why
-            // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+            // (`docs/en/specs/toolchain.md`, "macOS").
             HostOs::Macos => Ok(Vec::new()),
             HostOs::Windows | HostOs::Linux | HostOs::Other(_) => {
                 find_gcc(env, host, settings.and_then(Settings::gcc_path), runner)

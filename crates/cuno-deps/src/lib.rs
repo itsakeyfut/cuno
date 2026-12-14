@@ -1509,7 +1509,7 @@ impl Resolver<'_> {
     /// The library `entry` names by version alone, from its recipe in the
     /// index: the version chosen, its source fetched and checked against the
     /// recipe, and CMake and Ninja at their pinned versions
-    /// (`docs/en/specs/dependencies.md`, "Stage 2: using existing libraries
+    /// (`docs/en/specs/dependencies.md`, "Using existing libraries
     /// through recipes"). Its package holds only its name, version and
     /// `[lib]`, its public headers being what CMake installs.
     fn recipe_package(

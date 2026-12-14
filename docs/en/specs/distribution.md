@@ -6,7 +6,7 @@ This page decides how cuno itself is distributed and run as a project. It covers
 
 **Dual-licensed under MIT and Apache-2.0** (users can choose either).
 
-- Reason: bundled headers such as `cuno/test.h` are compiled together with users' code, so they need a permissive license that poses no problem even when game companies and others use them in product development. This is also the standard in the Rust ecosystem, and the patent clause of Apache-2.0 gives companies peace of mind.
+- Reason: bundled headers such as `cuno/test.h` are compiled together with users' code, so they need a permissive license that poses no problem even when game companies and others use them in product development. The patent clause of Apache-2.0 gives companies peace of mind.
 
 ## Distribution format
 
@@ -18,7 +18,7 @@ This page decides how cuno itself is distributed and run as a project. It covers
   - Each release is tagged `v<version>`, and the section of `CHANGELOG.md` for that version becomes the release notes.
   - The release attaches `cuno-<version>-x86_64-pc-windows-msvc.zip` (with `cuno.exe`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level) and `cuno-<version>-x86_64-pc-windows-msvc.zip.sha256`, which holds its SHA-256.
   - The binary is not code-signed. Windows SmartScreen may show a warning the first time it is run.
-    - Reason: signing requires obtaining and managing a certificate, which would become a prerequisite for every release. It will be reconsidered when supporting winget and similar channels.
+    - Reason: signing requires obtaining and managing a certificate, which would become a prerequisite for every release. We think it should be reconsidered when supporting winget and similar channels.
   - The zip, its `.sha256` and `install.ps1` carry GitHub's build provenance attestation. The following command confirms that a file was made by this repository's release workflow.
 
     ```text
@@ -29,7 +29,7 @@ This page decides how cuno itself is distributed and run as a project. It covers
     - Without `--signer-workflow`, an attestation from any workflow of this repository passes.
     - `install.ps1` does not check it (so that `gh` is not required).
   - A final release also publishes all crates to crates.io (installable with `cargo install --locked cuno`). Release candidates are not published to crates.io ([Release process](#release-process)).
-- Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). winget / Scoop come later.
+- Windows: a PowerShell one-liner ([below](#the-powershell-one-liner)). Distribution through winget / Scoop is not implemented.
 - Linux and macOS: a shell one-liner ([below](#the-shell-one-liner-linux-and-macos)).
   - The release also attaches `cuno-<version>-x86_64-unknown-linux-musl.tar.gz` and `cuno-<version>-aarch64-apple-darwin.tar.gz` (each with `cuno`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` at its top level), their `.sha256` files, and `install.sh`, which carry the attestation as the Windows ones do.
 - For Rust users: `cargo install --locked cuno`.
@@ -39,7 +39,7 @@ This page decides how cuno itself is distributed and run as a project. It covers
 
 The cuno home directory is `~/.cuno` on all OSes (`%USERPROFILE%\.cuno` on Windows).
 
-- Reason: a single location is easy to explain and easy to delete. Same shape as cargo / rustup. OS-specific locations (`%LOCALAPPDATA%` on Windows, XDG on Linux) follow platform conventions, but are not adopted because the location changes per OS and becomes scattered.
+- Reason: a single location is easy to explain and easy to delete. OS-specific locations (`%LOCALAPPDATA%` on Windows, XDG on Linux) follow platform conventions, but are not adopted because the location changes per OS and becomes scattered.
 
 On Linux, `~` is the environment variable `HOME`; `USERPROFILE` is not read.
 
@@ -51,14 +51,14 @@ It can be changed with the `CUNO_HOME` environment variable (same as cargo's `CA
 
 | Contents | Description |
 |---|---|
-| `config.toml` | User-level configuration ([manifest.md](manifest.md)) |
-| `bin/` | cuno itself (when installed with cuno's own installer, such as the PowerShell one-liner. When installed via winget / Scoop / `cargo install`, it is placed in each tool's location, and `cuno self update` also directs users to the respective update method) |
+| `config.toml` | User-level configuration ([Configuration files specification](manifest.md)) |
+| `bin/` | cuno itself (when installed with cuno's own installer, such as the PowerShell one-liner. When installed via `cargo install`, it is placed in cargo's location, and `cuno self update` directs users to update it with cargo) |
 | `include/<cuno version>/` | Extraction destination for bundled headers. Separated per cuno version so that updating cuno does not break builds of existing projects |
 | `registry/` | Recipe index |
 | `sources/` | Dependency sources |
 | `builds/` | Cache of built dependencies |
-| `tools/` | CMake and Ninja at pinned versions, for building recipes ([dependencies.md](dependencies.md#building)) |
-| `toolchains/` | Automatically installed compilers |
+| `tools/` | CMake and Ninja at pinned versions, for building recipes ([Dependencies specification](dependencies.md#building)) |
+| `toolchains/` | Automatically installed compilers (not implemented) |
 
 A command that builds writes the bundled headers before it builds. A file whose content is already the same is not rewritten. If they cannot be written, it is an error (exit code 3).
 
@@ -118,7 +118,7 @@ It downloads and unpacks with the `curl` and `tar` on `PATH`, and checks with `s
 
 cuno for Linux is statically linked with musl (`x86_64-unknown-linux-musl`).
 
-- Reason: one file runs on any distribution, whatever its glibc version (design principle 7 in [concept.md](../concept.md)). cuno does little computation and mostly starts other programs, so musl's slow memory allocation does not matter.
+- Reason: one file runs on any distribution, whatever its glibc version (design principle 7 in [concept](../concept.md)). cuno does little computation and mostly starts other programs, so musl's slow memory allocation does not matter.
 
 cuno for macOS is arm64 (`aarch64-apple-darwin`). `install.sh` recognizes arm64 macOS with `uname` and takes that tar.gz. On any other macOS (Intel), it stops with an error and puts nothing in place.
 
@@ -151,7 +151,7 @@ A failed download (an HTTP error included) is an error (exit code 3) naming the 
 
 ## Self-update
 
-`cuno self update` updates cuno to the latest release ([commands.md](commands.md#cuno-self-update)).
+`cuno self update` updates cuno to the latest release ([Commands specification](commands.md#cuno-self-update)).
 
 How cuno was installed is told by where the running `cuno.exe` (`cuno` on Linux) is (compared by path identity). On Linux, read `\bin\cuno.exe` below as `/bin/cuno`.
 
@@ -162,11 +162,11 @@ How cuno was installed is told by where the running `cuno.exe` (`cuno` on Linux)
 
 Reason: if the installer recorded how cuno was installed, a record that disagrees with where cuno actually is (when a cuno elsewhere is run, for example) could have the wrong `cuno.exe` rewritten. Telling by location leaves no record to disagree.
 
-Uninstalling is `cuno self uninstall` ([commands.md](commands.md#cuno-self-uninstall)).
+Uninstalling is `cuno self uninstall` ([Commands specification](commands.md#cuno-self-uninstall)).
 
 ## Platforms supported by cuno itself
 
-Supported in the order Windows x64 → Linux x64 → macOS (arm64). Intel macOS (x86_64) is not a target.
+Supported on Windows x64, Linux x64 and macOS (arm64). Intel macOS (x86_64) is not a target.
 
 ## Versioning policy
 
@@ -178,7 +178,7 @@ The only versions released are final releases, `x.y.z`, and their release candid
 
 From 1.0 onward, backward compatibility of `Cuno.toml` is guaranteed (an old `Cuno.toml` works as is with a newer cuno).
 
-Whether to release 1.0 will be considered once production adoption is reported. Completing milestones alone does not make a 1.0 ([roadmap.md](../roadmap.md)).
+We think whether to release 1.0 should be considered once production adoption is reported. Completing milestones alone does not make a 1.0 ([roadmap](../roadmap.md)).
 
 ## Release process
 
@@ -231,7 +231,7 @@ Whether to release 1.0 will be considered once production adoption is reported. 
 ## Accepting contributions
 
 - Accepted via GitHub Issues / PRs.
-- CONTRIBUTING.md includes the procedure for adding a compiler ([toolchain.md](toolchain.md)).
+- CONTRIBUTING.md is not implemented. When it is added, it includes the procedure for adding a compiler ([Toolchain specification](toolchain.md)).
 
 ## Open questions
 

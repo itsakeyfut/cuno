@@ -235,7 +235,7 @@ jobs:
       # LLVM's Clang beside Apple's, which cuno and the tests tell apart:
       # Homebrew's is keg-only, so it is put on PATH, ahead of Xcode's in
       # /usr/bin, where cuno looks for it, and the tests are pointed at it
-      # (docs/en/specs/toolchain.md, "macOS (M8)").
+      # (docs/en/specs/toolchain.md, "macOS").
       - name: Install LLVM
         if: runner.os == 'macOS'
         run: |

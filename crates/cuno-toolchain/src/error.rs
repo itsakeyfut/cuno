@@ -122,7 +122,7 @@ pub enum ToolchainError {
         host: HostOs,
     },
     /// `xcrun --show-sdk-path` named no macOS SDK
-    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// (`docs/en/specs/toolchain.md`, "macOS").
     NoMacosSdk {
         /// What it printed, or why it could not run.
         output: String,
@@ -166,7 +166,7 @@ pub enum ToolchainError {
     },
     /// The compiler selected cannot build for the target
     /// (`CompilerKind::builds_for`): `msvc` or `clang-cl` on Linux
-    /// (`docs/en/specs/toolchain.md`, "Linux (M8)").
+    /// (`docs/en/specs/toolchain.md`, "Linux").
     NotAvailable {
         /// The compiler (`msvc`).
         compiler: &'static str,
@@ -332,7 +332,7 @@ enum Found {
 /// How to install `compiler` or a tool of LLVM's on `host`, given what was
 /// `found`: on Windows GCC is MSYS2's UCRT64 one (`toolchain.md`, "MinGW
 /// (GCC)") and the rest come from LLVM's releases; on Linux each comes
-/// from the distribution's packages (`toolchain.md`, "Linux (M8)").
+/// from the distribution's packages (`toolchain.md`, "Linux").
 /// `HostOs::Other` is reached by what needs no target and so runs on any
 /// host: `cuno fmt` looking for clang-format, `cuno toolchain list` and
 /// `cuno doctor` looking for everything.
@@ -353,7 +353,7 @@ fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
         }
         (HostOs::Linux, _) => format!("{verb} {compiler} with your distribution's package manager"),
         // Apple Clang comes with Xcode's tools; LLVM's Clang and its tools
-        // from Homebrew (`docs/en/specs/toolchain.md`, "macOS (M8)").
+        // from Homebrew (`docs/en/specs/toolchain.md`, "macOS").
         (HostOs::Macos, _) if compiler == APPLE_CLANG => {
             format!("{verb} Xcode's Command Line Tools (xcode-select --install)")
         }
@@ -367,7 +367,7 @@ fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
 
 /// The end of a not-found help offering `instead`, the compiler found
 /// that selecting would use, and the two ways to select it
-/// (`toolchain.md`, "Linux (M8)"); nothing when there is none.
+/// (`toolchain.md`, "Linux"); nothing when there is none.
 fn or_instead(instead: Option<&str>) -> String {
     match instead {
         Some(other) => format!(
@@ -492,7 +492,7 @@ impl CunoError for ToolchainError {
                 TargetOs::Linux => "use gcc or clang".to_owned(),
                 TargetOs::Macos => "use apple-clang or clang".to_owned(),
                 // Apple Clang is the one compiler not available on Windows
-                // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+                // (`docs/en/specs/toolchain.md`, "macOS").
                 TargetOs::Windows => "use msvc, clang, clang-cl or gcc".to_owned(),
             }),
             ToolchainError::UnsupportedHost { .. } => {

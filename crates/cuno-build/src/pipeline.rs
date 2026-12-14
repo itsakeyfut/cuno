@@ -140,7 +140,7 @@ pub fn editor_compile(
     }
     // The build is given the SDK in its environment; an editor or a tool
     // reading the settings has none, so they name it
-    // (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    // (`docs/en/specs/toolchain.md`, "macOS").
     settings
         .build
         .flags
@@ -3458,7 +3458,7 @@ defines = [\"X=1\"]
 
     /// On macOS each command in compile_commands.json names the SDK the
     /// build is given in `SDKROOT`, which a tool reading the file does not
-    /// have; elsewhere none is named (`toolchain.md`, "macOS (M8)").
+    /// have; elsewhere none is named (`toolchain.md`, "macOS").
     ///
     /// Mutation: leave `-isysroot` out on macOS, or write it for another
     /// target; this test fails.

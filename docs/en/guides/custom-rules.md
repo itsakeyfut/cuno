@@ -1,10 +1,27 @@
 # Custom build rules
 
-This page shows how to write steps that are not C/C++ compiles, such as compiling shaders or generating code, in `Cuno.toml`, and run them as part of the build.
+Compiling shaders, generating code: steps that aren't C/C++ compiles become part of your build with a few lines in `Cuno.toml`. This page shows how.
 
 ## Writing a rule
 
-In `[[build.rule]]`, write "turn each of these files, with this command, into these outputs" ([build.md](../specs/build.md#custom-rules)). To turn GLSL shaders into SPIR-V with glslc:
+Want shaders compiled as part of the build? In CMake, you'd glob the files, make an `add_custom_command` for each one, and hook it all up to a target, something like this:
+
+```cmake
+file(GLOB SHADERS ${CMAKE_SOURCE_DIR}/shaders/*.glsl)
+foreach(src ${SHADERS})
+  get_filename_component(name ${src} NAME_WLE)
+  set(spv ${CMAKE_BINARY_DIR}/${name}.spv)
+  add_custom_command(
+    OUTPUT ${spv}
+    COMMAND glslc -fshader-stage=frag ${src} -o ${spv}
+    DEPENDS ${src})
+  list(APPEND SPVS ${spv})
+endforeach()
+add_custom_target(shaders ALL DEPENDS ${SPVS})
+add_dependencies(game shaders)
+```
+
+In cuno, you write one `[[build.rule]]`: "turn each of these files, with this command, into these outputs" ([Build specification](../specs/build.md#custom-rules)). GLSL to SPIR-V with glslc looks like this:
 
 ```toml
 [[build.rule]]
@@ -19,6 +36,8 @@ outputs = ["shaders/{stem}.spv"]
 | `command` | The command run for each input. No shell is involved; each element of the array is one argument |
 | `outputs` | The files made for each input. Paths from the rule's generated-files directory |
 
+Then just build as usual. Add `-v` to see the commands that ran.
+
 ```sh
 cuno build -v
 ```
@@ -29,13 +48,13 @@ cuno build -v
      ...
 ```
 
-- Rules run before any compile of their package. `build`, `run`, `test`, `check` and `lint` run the rules; `fmt` does not.
+- Rules run before any compile of their package. `build`, `run`, `test`, `check` and `lint` run the rules; `fmt` doesn't.
 - The command runs in the project root, in the same environment as the build (with MSVC, the Visual Studio environment).
-- The program's name (`glslc`) is searched for on `PATH`. A name containing `/` or `\` is a path from the project root.
+- The program's name (`glslc`) is looked up on `PATH`. A name containing `/` or `\` is a path from the project root.
 
 ## Placeholders
 
-The `{...}` in `command` and `outputs` are replaced for each input ([build.md](../specs/build.md#custom-rules)).
+The `{...}` in `command` and `outputs` are filled in for each input ([Build specification](../specs/build.md#custom-rules)).
 
 | Placeholder | Replaced with | Example (input `shaders/ui/solid.frag.glsl`) |
 |---|---|---|
@@ -51,14 +70,14 @@ Paths are relative to the project root, separated by `/`. Only `{stem}` and `{di
 
 ## Where generated files go, and how they are used
 
-Generated files are placed in `target/<profile>/gen/<package name>/`, and `cuno clean` removes them. Files no longer made, because a rule changed or an input was removed, are removed before the next build ([build.md](../specs/build.md#custom-rules)).
+Generated files go in `target/<profile>/gen/<package name>/`, and `cuno clean` removes them. Files no longer made, because a rule changed or an input was removed, are deleted before the next build. No stale leftovers sneaking into your build ([Build specification](../specs/build.md#custom-rules)).
 
 - A generated C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`) is compiled as a source of the package.
-- The generated-files directory is added to the include path. A generated header can be read with `#include "greeting.h"`. For a library, the packages that use it can read it too.
+- The generated-files directory is added to the include path, so a generated header is just `#include "greeting.h"`. For a library, the packages that use it can read it too.
 - Anything else (`.spv`, say) is only made.
-- One rule's output cannot be another rule's input. `inputs` never match a file in the output directory, and no order is set between rules.
+- One rule's output can't be another rule's input. `inputs` never match a file in the output directory, and no order is set between rules.
 
-A rule that embeds a data file in a header looks like this, for example. `tools/embed.py` is a script kept in the project that writes a header holding the file's contents as an array of bytes.
+Want to embed a data file in a header? Here's a rule for that. `tools/embed.py` is a script kept in the project that writes a header holding the file's contents as an array of bytes.
 
 ```toml
 [[build.rule]]
@@ -66,6 +85,8 @@ inputs = ["data/*.txt"]
 command = ["python", "tools/embed.py", "{in}", "{out}", "{stem}"]
 outputs = ["{stem}.h"]
 ```
+
+Then include the generated header directly. No include path to add.
 
 ```cpp
 #include <iostream>
@@ -80,22 +101,22 @@ int main() {
 
 ## Running only on change
 
-Like compiles, rules run only when something changed. When the command, the input and the files written to `{depfile}` are as last time, and every output is there, the rule does not run ([build.md](../specs/build.md#custom-rules)).
+Just like compiles, rules run only when something changed. If the command, the input and the files listed in `{depfile}` are the same as last time, and every output is there, the rule doesn't run ([Build specification](../specs/build.md#custom-rules)).
 
-- `{depfile}` is where the command writes, in Makefile form, the files it read (a shader's `#include`s, say). glslc's `-MD -MF` and GCC's and Clang's `-MD -MF` write this form. When it is written, changes to those files run the rule too.
-- When `{depfile}` is passed to the command and is not written, what the command read is not known, so the rule runs every time.
-- Replacing the command's program itself (a glslc update) is not seen. In that case, run `cuno clean` and then build.
+- `{depfile}` is where the command writes, in Makefile form, the files it read (a shader's `#include`s, say). glslc's `-MD -MF` and GCC's and Clang's `-MD -MF` write this form. Write it, and changes to those files rerun the rule too.
+- If `{depfile}` is passed to the command but never written, there's no telling what the command read, so the rule runs every time.
+- Swapping out the command's program itself (a glslc update) isn't noticed. When that happens, run `cuno clean` and then build.
 
 ## When a rule is written wrong
 
-So that nothing silently does nothing, cuno reports mistakes in rules as errors ([build.md](../specs/build.md#custom-rules)).
+A typo in a rule should never mean the rule silently does nothing. So cuno reports mistakes in rules as errors ([Build specification](../specs/build.md#custom-rules)).
 
-- A pattern in `inputs` that matches no file, a program that cannot be found, two outputs that are the same file and the like are errors (exit code 3) before anything runs.
-- When the command succeeds but does not make one of the outputs written, the error is `the rule for <input> did not write <output>` (exit code 1).
+- A pattern in `inputs` that matches no file, a program that can't be found, two outputs that are the same file and the like are errors (exit code 3) before anything runs.
+- When the command succeeds but doesn't make one of the outputs you wrote, the error is `the rule for <input> did not write <output>` (exit code 1).
 
 ## Rules per OS or profile
 
-Rules can also be written under `[platform.<OS>.build]` and `[profile.<name>.build]`. They are added to the rules of `[build]` ([build.md](../specs/build.md#custom-rules)). To compile HLSL shaders with dxc on Windows only:
+Rules can also go under `[platform.<OS>.build]` and `[profile.<name>.build]`. They're added to the rules of `[build]` ([Build specification](../specs/build.md#custom-rules)). HLSL shaders through dxc, on Windows only:
 
 ```toml
 [[platform.windows.build.rule]]
@@ -106,7 +127,7 @@ outputs = ["shaders/{stem}.cso"]
 
 ## A dependency's rules
 
-When a dependency package has rules, they run only when you write `allow-build = true` on that dependency in your own `Cuno.toml`. Without it, it is an error before anything runs. A rule can run any program, and this keeps a fetched package from silently running programs ([build.md](../specs/build.md#custom-rules)).
+When a dependency package has rules, they run only if you write `allow-build = true` on that dependency in your own `Cuno.toml`. Without it, it's an error before anything runs. A rule can run any program, and this keeps a fetched package from quietly running programs on your machine ([Build specification](../specs/build.md#custom-rules)).
 
 ```toml
 [dependencies]

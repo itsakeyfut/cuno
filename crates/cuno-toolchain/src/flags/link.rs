@@ -309,7 +309,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             // `-fms-runtime-lib` is left out: the objects already say which C
             // runtime they use, and the linker follows them.
             // On Linux, no target: the driver's default is the one cuno
-            // builds for (toolchain.md, "Linux (M8)"); and no lld, which the
+            // builds for (toolchain.md, "Linux"); and no lld, which the
             // system need not have, its own `ld` linking as well.
             args.extend(target_switch(input.target, input.kind).map(OsString::from));
             // On macOS the driver's own, Apple's `ld` (build.md, "Linking").

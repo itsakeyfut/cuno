@@ -1,6 +1,6 @@
 //! Libraries from recipes of a local index, built by CMake and Ninja that
 //! cuno keeps in its home, with the package's compiler, and linked into the
-//! package (`docs/en/specs/dependencies.md`, "Stage 2: using existing
+//! package (`docs/en/specs/dependencies.md`, "Using existing
 //! libraries through recipes"). Nothing reaches the network: each source is
 //! a `file://` archive, and the test's cuno home is given the CMake and
 //! Ninja on `PATH` where cuno keeps its pinned ones, with `PATH` then

@@ -118,8 +118,7 @@ pub struct Prepared {
     pub driver_include: Vec<PathBuf>,
     /// On macOS, what besides those identifies a command: the compiler's
     /// first `--version` line, the SDK's version and
-    /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS
-    /// (M8)"); empty elsewhere.
+    /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS"); empty elsewhere.
     pub macos_identity: Vec<OsString>,
 }
 
@@ -167,7 +166,7 @@ impl Prepared {
 
 /// `env` with `SDKROOT` set to the macOS SDK `xcrun --show-sdk-path`
 /// names, which honours an `SDKROOT` already set (`docs/en/specs/toolchain.md`,
-/// "macOS (M8)"). No SDK is [`ToolchainError::NoMacosSdk`].
+/// "macOS"). No SDK is [`ToolchainError::NoMacosSdk`].
 fn macos_sdk(env: Env, host: HostOs, run: &dyn Runner) -> Result<Env, ToolchainError> {
     let xcrun = host.executable("xcrun");
     let output = run
@@ -196,8 +195,7 @@ fn macos_sdk(env: Env, host: HostOs, run: &dyn Runner) -> Result<Env, ToolchainE
 /// first `--version` line, which carries Apple's build number where the
 /// version stays the same (`Apple clang version 16.0.0
 /// (clang-1600.0.26.6)`), the version of the SDK `env`'s `SDKROOT` names,
-/// and `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS
-/// (M8)"). What a program cannot be asked is left empty: the build then
+/// and `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS"). What a program cannot be asked is left empty: the build then
 /// fails or succeeds as it would, and the identity is still the same each
 /// time.
 fn macos_identity(
@@ -278,8 +276,7 @@ pub fn prepare(
             }
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => (clean, None),
             // The SDK xcrun names, as `SDKROOT`, which the Clangs read when
-            // no `-isysroot` is given (`docs/en/specs/toolchain.md`, "macOS
-            // (M8)").
+            // no `-isysroot` is given (`docs/en/specs/toolchain.md`, "macOS").
             CompilerKind::AppleClang => (macos_sdk(clean, host, run)?, None),
         };
         // LLVM's Clang on macOS reads the SDK the same way.
@@ -1196,7 +1193,7 @@ End of search list.
     /// On macOS a command is also identified by the compiler's first
     /// `--version` line, which carries Apple's build number, the SDK's
     /// version and `MACOSX_DEPLOYMENT_TARGET`, and each reaches the
-    /// identity (`toolchain.md`, "macOS (M8)").
+    /// identity (`toolchain.md`, "macOS").
     ///
     /// Mutation: leave out any of the three, or leave `macos_identity` out
     /// of `identity`; this test fails.
@@ -1242,7 +1239,7 @@ End of search list.
 
     /// An SDK path xcrun names that is not absolute is no SDK, and the
     /// error quotes what it printed; one that is becomes `SDKROOT`
-    /// (`toolchain.md`, "macOS (M8)").
+    /// (`toolchain.md`, "macOS").
     ///
     /// Mutation: take a relative path as the SDK, or drop what xcrun
     /// printed from the error; this test fails.

@@ -66,7 +66,7 @@ pub struct ResolvedPackage {
     /// `cuno-deps` resolves them.
     pub dependencies: Vec<std::sync::Arc<ResolvedPackage>>,
     /// What kind of package it is, which decides what of it is built
-    /// (`docs/en/specs/dependencies.md`, "Stage 2: using existing libraries
+    /// (`docs/en/specs/dependencies.md`, "Using existing libraries
     /// through recipes").
     pub kind: PackageKind,
     /// Where its libraries are loaded from at run time, which the links

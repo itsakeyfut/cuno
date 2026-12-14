@@ -1,6 +1,14 @@
 # cuno Roadmap
 
-The specification of each feature in [specs/](specs/README.md) is the source of truth; this document describes "in what order, and with what completion criteria". Timeline labels (MVP / Right after MVP / Dependency management stage / Later / Future) follow the definitions in [specs/README.md](specs/README.md).
+The specification of each feature in [specs/](specs/README.md) is the source of truth; this document describes "in what order, and with what completion criteria". The labels in the "Timeline in the spec" column mean the following.
+
+| Label | Meaning |
+|---|---|
+| MVP | The first version (M1–M4) |
+| Right after MVP | Top priority after the MVP (GCC support, `cuno init`, `cuno toolchain list` / `default`, `cuno self update`) |
+| Dependency management stages 1–3 | Stages of dependency management. Stage 1 is Git / URL / path, stage 2 is recipes, stage 3 is a public package service |
+| Later | After "Right after MVP". The order is decided when work begins |
+| Future | No plans to start. Considered when the need arises |
 
 ## How we proceed
 
@@ -125,7 +133,7 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 - Mechanism for invoking existing build systems (CMake, etc.) behind the scenes according to a recipe
 - `cuno vendor`
 - features, system libraries (`system = true`), license display and warnings
-- Custom rules (`[[build.rule]]`), designed according to [design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong) (allow complex configuration, and never be silently wrong)
+- Custom rules (`[[build.rule]]`), designed according to [design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong) (handle complex configuration, and never be silently wrong)
   - Lua build scripts move to "Future considerations" until a need is shown
     - Reason: they were placed here in the expectation that recipes would need them too, but the SDL3 and Vulkan SDK recipes needed only declarations (`[options]`, `[features]`, `[system]`), and generating files during a build was written as custom rules
 
@@ -204,7 +212,7 @@ Features that make cuno usable for C/C++ development outside games.
 - Migration from existing CMake projects
 - Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on)
   - Reason: many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured
-  - When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
+  - When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
 - Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
 - `cuno install` (what it installs is decided once the use is clear)
 - Automatic compiler installation (`cuno toolchain install`)
@@ -252,12 +260,12 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 - `cuno doc`
 - Ninja backend. If cuno's engine does not reach Ninja's speed in M11, this is chosen instead
 - A build cache (using sccache / ccache). No milestone is set (a cache that uses cuno's own records is tried in M11)
-  - Reason: when tried, sccache in every mode, and ccache depending on the user's settings, could make cuno use a stale object while reporting success (the dependency record stays stale on a cache hit, a header of the same name appearing earlier on the include path goes unnoticed, and saving a header during a compile corrupts the cache so that even `cuno clean` does not fix it). cuno does not enable a cache by default. When it is designed, a cache is used only when asked for explicitly, cuno decides how the tool behaves, and it is confirmed that nothing goes silently wrong ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
+  - Reason: when tried, sccache in every mode, and ccache depending on the user's settings, could make cuno use a stale object while reporting success (the dependency record stays stale on a cache hit, a header of the same name appearing earlier on the include path goes unnoticed, and saving a header during a compile corrupts the cache so that even `cuno clean` does not fix it). cuno does not enable a cache by default. When it is designed, a cache is used only when asked for explicitly, cuno decides how the tool behaves, and it is confirmed that nothing goes silently wrong ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
 - safec support
 - OS and embedded development (freestanding): building what runs with no standard library and no OS (an OS kernel, a bootloader, microcontroller firmware) from `Cuno.toml` alone. Assembly sources, freestanding settings, link settings (entry point, linker script, output format), bare-metal targets (which require cross-compilation), running `cuno run` through QEMU or a flashing tool, and guides. No milestone is set
   - Reason: it used to be in M11, but was taken out because cuno puts game development first and general C/C++ development second, with OS and embedded development after that ([concept.md](concept.md#priorities))
 - Lua build scripts (the escape hatch for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one
-  - When they are designed, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-allow-complex-configuration-and-never-be-silently-wrong))
+  - When they are designed, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
 
 ## About v1.0
 

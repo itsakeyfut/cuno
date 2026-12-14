@@ -22,7 +22,7 @@ pub enum CompilerKind {
     /// MinGW-w64's GCC (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
     Gcc,
     /// Apple Clang, macOS's, a compiler of its own with Apple's versions
-    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// (`docs/en/specs/toolchain.md`, "macOS").
     AppleClang,
 }
 
@@ -118,7 +118,7 @@ impl CompilerKind {
     /// Whether it can build for `target`: on Windows every compiler but
     /// Apple Clang; on Linux only GCC and Clang; on macOS only Apple Clang
     /// and Clang. The others are refused when selected
-    /// (`docs/en/specs/toolchain.md`, "Linux (M8)", "macOS (M8)"). A new
+    /// (`docs/en/specs/toolchain.md`, "Linux", "macOS"). A new
     /// compiler must answer here before it can be selected.
     pub fn builds_for(self, target: Target) -> bool {
         match target.os() {
@@ -173,7 +173,7 @@ impl CompilerKind {
     /// Clang it asks (`<yvals_core.h>`): on Windows cl and the Clangs do,
     /// MinGW's GCC uses libstdc++; on Linux none does, every compiler
     /// taking its own default library (`docs/en/specs/build.md`, "Settings
-    /// and flags"; `docs/en/specs/toolchain.md`, "Linux (M8)").
+    /// and flags"; `docs/en/specs/toolchain.md`, "Linux").
     pub fn uses_msvc_stl(self, target: Target) -> bool {
         match target.os() {
             TargetOs::Windows => match self {
@@ -374,7 +374,7 @@ impl CompilerKind {
 
     /// The LLVM tool it is found as, for the LLVM family. Apple Clang is
     /// found as `clang` is and told apart by what it reports
-    /// (`docs/en/specs/toolchain.md`, "macOS (M8)").
+    /// (`docs/en/specs/toolchain.md`, "macOS").
     pub fn llvm_tool(self) -> Option<Tool> {
         match self {
             CompilerKind::Msvc | CompilerKind::Gcc => None,
