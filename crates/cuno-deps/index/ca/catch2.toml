@@ -1,0 +1,22 @@
+name = "catch2"
+kind = "static"
+build-system = "cmake"
+license = "BSL-1.0"
+# Catch2Main (CMake's Catch2WithMain) before Catch2, which it uses: `ld`
+# reads them in order. A static library's members are taken only when
+# needed, so a program with a main of its own takes nothing from Catch2Main.
+links = ["Catch2Main", "Catch2"]
+
+[options]
+CATCH_INSTALL_DOCS = "OFF"
+CATCH_INSTALL_EXTRAS = "OFF"
+
+# Catch2 publishes no release archive of its own; the tag's archive is the
+# source. Version 3 and later build as a library; version 2 was a single
+# header.
+[upstream]
+git = "https://github.com/catchorg/Catch2"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/catchorg/Catch2/archive/refs/tags/{tag}.tar.gz"
+verified = "3.16.1"
+verified-sha256 = "d16bd1b8b2364918bd472cb216394acb93bde6784890df0d91bccfb3f28d777d"

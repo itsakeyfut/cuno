@@ -1,0 +1,4 @@
+RNG seed: 0
+All tests passed (2 assertions in 2 test cases)
+
+

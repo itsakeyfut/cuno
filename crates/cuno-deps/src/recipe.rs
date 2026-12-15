@@ -302,8 +302,9 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 12] = [
+const BUNDLED: [(&str, &str); 13] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
+    ("catch2", include_str!("../index/ca/catch2.toml")),
     ("entt", include_str!("../index/en/entt.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
     ("glm", include_str!("../index/gl/glm.toml")),
@@ -1185,6 +1186,20 @@ mod tests {
         for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
             let recipe = read(None, "googletest", host).unwrap().unwrap();
             assert_eq!(recipe.links, ["gtest_main", "gtest"]);
+        }
+    }
+
+    /// The bundled Catch2 links `Catch2Main` before `Catch2`, which it
+    /// uses, on every OS: `ld` reads libraries in order
+    /// (`index/ca/catch2.toml`).
+    ///
+    /// Mutation: leave the recipe out, drop `Catch2Main`, or put it after
+    /// `Catch2`; this test fails.
+    #[test]
+    fn the_bundled_catch2_links_its_main_before_itself() {
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+            let recipe = read(None, "catch2", host).unwrap().unwrap();
+            assert_eq!(recipe.links, ["Catch2Main", "Catch2"]);
         }
     }
 
