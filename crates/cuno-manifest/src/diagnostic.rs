@@ -71,12 +71,23 @@ pub struct ConfigWarning {
     pub message: String,
     /// Where, when it is in a file.
     pub location: Option<Location>,
+    /// For an unknown key close to a known one, the key meant: a
+    /// misspelling, an error in a file the user can fix
+    /// ([`refuse_misspelt`]) and only a warning in one they cannot
+    /// (`docs/en/specs/manifest.md`, "Unknown keys").
+    pub meant: Option<String>,
 }
 
 impl ConfigWarning {
-    /// The lines after the message: where it is.
+    /// The lines after the message: where it is, and the key meant.
     pub fn detail(&self) -> Vec<String> {
-        located(&self.location)
+        let mut lines = located(&self.location);
+        lines.extend(
+            self.meant
+                .as_ref()
+                .map(|k| format!("help: did you mean `{k}`?")),
+        );
+        lines
     }
 
     /// The message and the lines after it, as they are shown, one under
@@ -87,6 +98,20 @@ impl ConfigWarning {
             .chain(self.detail())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+/// The first of `warnings` that is a misspelt key, as the error it is in a
+/// file the user can fix (`docs/en/specs/manifest.md`, "Unknown keys").
+pub fn refuse_misspelt(warnings: &[ConfigWarning]) -> Result<(), ConfigError> {
+    match warnings.iter().find(|w| w.meant.is_some()) {
+        Some(w) => Err(ConfigError {
+            message: w.message.clone(),
+            location: w.location.clone(),
+            help: w.meant.as_ref().map(|k| format!("did you mean `{k}`?")),
+            quoted: Vec::new(),
+        }),
+        None => Ok(()),
     }
 }
 
@@ -184,6 +209,7 @@ mod tests {
         );
 
         let warning = ConfigWarning {
+            meant: None,
             message: "unknown key `build.wanings` in Cuno.toml, ignored".into(),
             location: Some(Location::at(file, text, 8)),
         };

@@ -80,6 +80,7 @@ impl<'a> Doc<'a> {
     /// A warning about the key at `path`.
     pub fn warning(&self, path: &str, message: String) -> ConfigWarning {
         ConfigWarning {
+            meant: None,
             message,
             location: Some(self.locate(path)),
         }
@@ -103,16 +104,17 @@ impl<'a> Doc<'a> {
         )
     }
 
-    /// The warnings for `unknown`, the keys nothing read, or the error for
-    /// the first that is close to a key its table knows, which `keys` gives
-    /// for a table's path: a misspelling is an error, and a key close to
-    /// none, which a newer cuno may know, a warning
+    /// The warnings for `unknown`, the keys nothing read: one close to a
+    /// key its table knows, which `keys` gives for a table's path, is a
+    /// misspelling and names the key meant, which makes it an error where
+    /// the file is the user's ([`crate::refuse_misspelt`]); one close to
+    /// none, which a newer cuno may know, is only a warning
     /// (`docs/en/specs/manifest.md`, "Unknown keys").
     pub fn unknowns(
         &self,
         unknown: &[String],
         keys: fn(&[&str]) -> Vec<&'static str>,
-    ) -> Result<Vec<ConfigWarning>, ConfigError> {
+    ) -> Vec<ConfigWarning> {
         let mut warnings = Vec::new();
         for path in unknown {
             let parts = split(path);
@@ -120,18 +122,16 @@ impl<'a> Doc<'a> {
                 continue;
             };
             let parent: Vec<&str> = parent.iter().map(String::as_str).collect();
-            match closest(last, &keys(&parent)) {
-                Some(meant) => {
-                    return Err(self.error(
-                        path,
-                        format!("unknown key `{path}` in {}", self.file.display()),
-                        Some(format!("did you mean `{meant}`?")),
-                    ));
-                }
-                None => warnings.push(self.unknown(path)),
-            }
+            warnings.push(match closest(last, &keys(&parent)) {
+                Some(meant) => ConfigWarning {
+                    message: format!("unknown key `{path}` in {}", self.file.display()),
+                    location: Some(self.locate(path)),
+                    meant: Some(meant.to_owned()),
+                },
+                None => self.unknown(path),
+            });
         }
-        Ok(warnings)
+        warnings
     }
 }
 
@@ -183,21 +183,30 @@ pub(crate) fn fields_of<T: DeserializeOwned>() -> Vec<&'static str> {
 }
 
 /// The key of `known` that `written` most likely misspells: the nearest
-/// within one edit for a key of four characters or fewer, two for a
-/// longer one, compared without case (`docs/en/specs/manifest.md`,
+/// within one edit for a key of four or five characters, two for a longer
+/// one, compared without case (`docs/en/specs/manifest.md`,
 /// "Unknown keys"). `None` when none is that near, or when `known` holds
 /// `written` itself.
 pub(crate) fn closest<'k>(written: &str, known: &[&'k str]) -> Option<&'k str> {
     // A key its table knows by that very name is one this file may not
     // write (`index.path` outside the user's own config), not a
-    // misspelling.
-    if known.contains(&written) {
+    // misspelling; nor is a key of three characters or fewer, which one
+    // edit takes to too many words (`lb` to `lib`, `rtt` to `rtti`).
+    let length = written.chars().count();
+    if known.contains(&written) || length < 4 {
         return None;
     }
-    let limit = if written.chars().count() <= 4 { 1 } else { 2 };
+    let limit = if length <= 5 { 1 } else { 2 };
     let written = written.to_lowercase();
     (known.iter())
-        .map(|k| (distance(&written, &k.to_lowercase()), *k))
+        .map(|k| (k, k.to_lowercase()))
+        // One that begins the other is another word, which a newer cuno
+        // may add (`libs` beside `lib`, `tests` beside `test`), not a
+        // misspelling.
+        .filter(|(_, k)| {
+            *k == written || (!written.starts_with(k.as_str()) && !k.starts_with(written.as_str()))
+        })
+        .map(|(k, lower)| (distance(&written, &lower), *k))
         .filter(|(d, _)| *d <= limit)
         .min_by_key(|(d, _)| *d)
         .map(|(_, k)| k)
@@ -314,23 +323,39 @@ fn toml_error(text: &str, file: &Path, error: &toml::de::Error) -> ConfigError {
 mod tests {
     use super::*;
 
-    /// A key one edit from a known one is its misspelling when it has four
-    /// characters or fewer, two edits when longer, case aside; a key two
-    /// edits from a short one, or one its table knows itself, is not
-    /// (`docs/en/specs/manifest.md`, "Unknown keys").
+    /// A key of four or five characters one edit from a known one is its
+    /// misspelling, a longer key two edits from one, case aside. A key of
+    /// three characters or fewer is not, nor one that begins a known key or
+    /// that a known key begins (a newer cuno's `tests` beside `test`), nor
+    /// one its table knows itself (`docs/en/specs/manifest.md`, "Unknown
+    /// keys").
     ///
     /// Mutation: count a swap as two edits, compare with case, take one
-    /// threshold for every length, or suggest a key for itself; this test
-    /// fails.
+    /// threshold for every length, match a short key, match a key a known
+    /// one begins, or suggest a key for itself; this test fails.
     #[test]
     fn a_key_is_a_misspelling_of_the_nearest_close_one() {
-        let known = ["dependencies", "build", "lib", "test", "path"];
+        let known = [
+            "dependencies",
+            "build",
+            "lib",
+            "test",
+            "path",
+            "rtti",
+            "warnings",
+        ];
         assert_eq!(closest("depedencies", &known), Some("dependencies"));
         assert_eq!(closest("biuld", &known), Some("build"));
         assert_eq!(closest("Build", &known), Some("build"));
         assert_eq!(closest("tset", &known), Some("test"));
-        assert_eq!(closest("lb", &known), Some("lib"));
-        assert_eq!(closest("lbx", &known), None);
+        assert_eq!(closest("wanrings", &known), Some("warnings"));
+        assert_eq!(closest("bulid", &known), Some("build"));
+        assert_eq!(closest("bxild", &known), Some("build"));
+        assert_eq!(closest("bxilx", &known), None);
+        assert_eq!(closest("lb", &known), None);
+        assert_eq!(closest("rtt", &known), None);
+        assert_eq!(closest("libs", &known), None);
+        assert_eq!(closest("tests", &known), None);
         assert_eq!(closest("future-table", &known), None);
         assert_eq!(closest("path", &known), None);
     }

@@ -134,12 +134,17 @@ pub(crate) fn resolve_members(
             cwd,
             options.bases,
         )?;
+        cuno_manifest::refuse_misspelt(&loaded.warnings)?;
         warnings.extend(loaded.warnings);
         members.push(ResolvedPackage::new(member.root.clone(), loaded.value));
     }
     let mut resolved = cuno_deps::resolve_workspace(members, &workspace.root, options, shell)?;
-    warnings.extend(std::mem::take(&mut resolved.warnings));
-    warnings.dedup();
+    // Each once: a member another member uses by path is read twice.
+    for said in std::mem::take(&mut resolved.warnings) {
+        if !warnings.contains(&said) {
+            warnings.push(said);
+        }
+    }
     resolved.warnings = warnings;
     Ok(resolved)
 }

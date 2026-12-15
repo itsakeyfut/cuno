@@ -136,11 +136,12 @@ A key in `Cuno.toml` / `config.toml` that cuno does not know is treated accordin
   help: did you mean `dependencies`?
   ```
 
-  - Close means that, compared without regard to case, it takes at most 1 insertion, deletion or substitution of a character, or transposition of two adjacent characters, for a key of 4 characters or fewer, and at most 2 for a key of 5 or more.
+  - Close means that, compared without regard to case, it takes at most 1 insertion, deletion or substitution of a character, or transposition of two adjacent characters, for a key of 4 or 5 characters, and at most 2 for a key of 6 or more. A key of 3 characters or fewer, and one that begins the other (`libs` and `lib`, `tests` and `test`), are not close.
+    - Reason: one character turns a short key into another word, and a key that begins another may be a different word a newer cuno adds.
   - Reason: a misspelt table is ignored whole. For the dependencies table, the build goes on with the dependencies gone, and the first sign is an unrelated compile error.
 - **No close name**: it emits a **warning** and continues.
   - Reason: so that an older cuno does not stop when reading items added in a newer cuno.
-- This holds for every file read, not only the root's `Cuno.toml`: a workspace member's, a path dependency's, a base file's `Cuno.toml`, and `config.toml`. The file is shown by its path from where cuno runs.
+- This holds for every file read, not only the root's `Cuno.toml`: a workspace member's, a path dependency's, a base file, and `config.toml`. The file is shown by its path from where cuno runs. A fetched dependency's `Cuno.toml` (Git, URL or the index) is not the user's to fix, so a misspelling there is not an error and no warning is shown ([Dependencies specification](dependencies.md#writing-dependencies)).
   - Reason: so that it is clear which file is misspelt. From a workspace root, every member's file is named `Cuno.toml`.
 
 Warnings and errors about a configuration file show the file, line and column (e.g. `--> Cuno.toml:12:1`).
@@ -699,7 +700,7 @@ A base file can hold only `[build]`, `[build.<compiler>]`, `[toolchain]`, `[fmt]
   - Keys holding paths (`include-dirs`, `lib-dirs`, `target-dir`, and `exclude` in `[fmt]` / `[lint]`).
   - Custom rules (`[[build.rule]]`).
   - Reason: a base holds only policies that fit any repository. Paths and commands from where it was fetched are not carried into the builds of the repositories that inherit it.
-- An unknown key is warned about and ignored, as in `Cuno.toml`.
+- An unknown key is treated as in `Cuno.toml` (a misspelling is an error, any other is warned about and ignored; "Unknown keys").
 
 ### Fetching and recording
 

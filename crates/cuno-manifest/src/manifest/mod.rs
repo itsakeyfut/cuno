@@ -1165,6 +1165,8 @@ pub(crate) fn table_keys(parent: &[&str]) -> Vec<&'static str> {
         ["build"] => fields_of::<RawBuild>(),
         ["build", "msvc" | "clang" | "clang-cl" | "gcc"] => fields_of::<RawFlags>(),
         ["build", "rule", _] => fields_of::<RawRule>(),
+        ["platform"] => Os::ALL.iter().map(|(_, name)| *name).collect(),
+        ["toolchain", "version"] => CompilerName::ALL.iter().map(|(_, name)| *name).collect(),
         ["platform", _] => fields_of::<RawPlatform>(),
         ["profile", _] => fields_of::<RawProfile>(),
         ["bin", _] => fields_of::<RawBin>(),
@@ -1231,7 +1233,7 @@ fn parse(
     };
     let manifest = check.manifest(raw, inherited)?;
     let mut warnings = check.warnings;
-    warnings.extend(doc.unknowns(&check.unknown, table_keys)?);
+    warnings.extend(doc.unknowns(&check.unknown, table_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok(Loaded {
         value: manifest,
@@ -1303,7 +1305,7 @@ pub(crate) fn read_inherited(
         .map(|named| check.base("base", named))
         .transpose()?;
     let mut warnings = check.warnings;
-    warnings.extend(doc.unknowns(&check.unknown, table_keys)?);
+    warnings.extend(doc.unknowns(&check.unknown, table_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     // Its own `unity-exclude` is matched from its root, as every path in
     // its tables is; a base's, which holds no paths, stays the package's
@@ -1393,7 +1395,7 @@ pub(crate) fn read_base(
     let fmt = check.fmt_layer("fmt", fmt)?;
     let lint = check.lint_layer("lint", lint)?;
     let mut warnings = check.warnings;
-    warnings.extend(doc.unknowns(&check.unknown, table_keys)?);
+    warnings.extend(doc.unknowns(&check.unknown, table_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok((
         Inherited {
@@ -2915,6 +2917,11 @@ mod tests {
             assert!(table_keys(parent).contains(&key), "{parent:?} lacks {key}");
         }
         assert!(table_keys(&["dependencies"]).is_empty());
+        // `[workspace.package]` takes what a member may inherit, not `name`.
+        assert!(!table_keys(&["workspace", "package"]).contains(&"name"));
+        assert!(table_keys(&["platform"]).contains(&"linux"));
+        assert!(table_keys(&["toolchain", "version"]).contains(&"clang-cl"));
+        assert!(table_keys(&["workspace", "toolchain", "version"]).contains(&"apple-clang"));
     }
 
     use cuno_core::ExitClass;

@@ -382,6 +382,7 @@ pub fn resolve_user(env: &Env, host: HostOs, cwd: &Path) -> Result<Loaded<Term>,
     let home = home_dir(env, host)?;
     let file = home.join("config.toml");
     let user = load_config(&file, &shown_path(&file, cwd), &home, Layer::User)?;
+    crate::refuse_misspelt(&user.warnings)?;
     Ok(Loaded {
         value: Term {
             color: user.value.color,
@@ -668,6 +669,9 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             run_dirs: Vec::new(),
         }),
     };
+    // Every file read here is the user's to fix: a misspelt key in one is
+    // an error (`docs/en/specs/manifest.md`, "Unknown keys").
+    crate::refuse_misspelt(&warnings)?;
     Ok(Loaded {
         value: settings,
         warnings,

@@ -1225,12 +1225,14 @@ impl Resolver<'_> {
                     self.options.cwd,
                     self.options.bases,
                 )?;
-                // Its warnings are the user's to see as the root's are
-                // (`docs/en/specs/manifest.md`, "Unknown keys").
-                for said in loaded.warnings {
-                    if !self.warnings.contains(&said) {
-                        self.warnings.push(said);
-                    }
+                // A package at a path of the user's is theirs to fix, and its
+                // warnings and misspellings are the root's; a fetched one's
+                // are not shown, as the user cannot fix it
+                // (`docs/en/specs/dependencies.md`, "Writing
+                // `[dependencies]`").
+                if own_origin.fetched.is_none() {
+                    cuno_manifest::refuse_misspelt(&loaded.warnings)?;
+                    self.warnings.extend(loaded.warnings);
                 }
                 let manifest = loaded.value;
                 if manifest.package.name != *name {
@@ -2405,6 +2407,7 @@ fn fold_name(name: &str) -> String {
 /// A warning that names no place in a file.
 fn warning(message: String) -> ConfigWarning {
     ConfigWarning {
+        meant: None,
         message,
         location: None,
     }
