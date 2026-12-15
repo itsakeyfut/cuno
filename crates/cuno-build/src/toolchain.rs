@@ -39,9 +39,11 @@ fn boxed(e: impl CunoError + 'static) -> Box<dyn CunoError> {
 }
 
 /// The compiler choices `member` builds with in `settings`: the user's,
-/// with the member's own `[toolchain]` where a project's would be, so each
-/// member of a workspace is asked as if it were the project
-/// (`docs/en/specs/manifest.md`, "What is shared").
+/// with the member's own `[toolchain]` in the project's place and the
+/// project's `.cuno/config.toml` choice kept. At a workspace's root no
+/// package is the project, so each member is asked as if it were
+/// (`docs/en/specs/manifest.md`, "What is shared"). Held by the workspace
+/// test `a_member_s_own_compiler_is_used_from_the_root`.
 pub fn member_choices(settings: &Settings, member: &ResolvedPackage) -> Choices {
     let mut choices = settings.compiler.clone();
     choices.project = Some(
@@ -51,10 +53,10 @@ pub fn member_choices(settings: &Settings, member: &ResolvedPackage) -> Choices 
     choices
 }
 
-/// The first member whose compiler differs from the first's, by kind or
-/// by executable, and the first, each named with its compiler as
-/// `<kind> <version>`: a workspace uses one compiler, so the build refuses
-/// and `cuno metadata` reports none (`docs/en/specs/manifest.md`, "What is
+/// The first member and, after it in order, the first whose compiler
+/// differs from its, by kind or by executable: each as its name and
+/// `<kind> <version>`, as `CommandError::DifferentCompilers` shows them.
+/// A workspace uses one compiler (`docs/en/specs/manifest.md`, "What is
 /// shared"). `None` when they all agree.
 pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String, String); 2]> {
     let (first_name, first) = selections.first()?;

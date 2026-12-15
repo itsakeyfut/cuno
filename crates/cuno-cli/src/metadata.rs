@@ -400,15 +400,23 @@ pub(crate) fn selected(
         .ok();
     }
     let mut selections = Vec::new();
+    let mut failed = false;
     for package in packages {
         let choices = cuno_build::toolchain::member_choices(settings, package);
-        let selected =
-            cuno_toolchain::select::select(&choices, found, &package.manifest.constraints, host)
-                .ok()?;
-        selections.push((package.manifest.package.name.clone(), selected));
+        match cuno_toolchain::select::select(&choices, found, &package.manifest.constraints, host) {
+            Ok(selected) => selections.push((package.manifest.package.name.clone(), selected)),
+            // Members before it that differ are still said.
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        }
     }
     if let Some(members) = cuno_build::toolchain::differing_compilers(&selections) {
         warnings.push(crate::build::CommandError::DifferentCompilers { members }.to_string());
+        return None;
+    }
+    if failed {
         return None;
     }
     selections.into_iter().next().map(|(_, s)| s)

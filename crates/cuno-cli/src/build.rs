@@ -208,8 +208,6 @@ pub(crate) fn ready_members(
 ) -> Result<toolchain::Ready, Box<dyn CunoError>> {
     let mut readied: Vec<(String, toolchain::Ready)> = Vec::new();
     for package in chosen {
-        // At the root no package is the project, so each member's own
-        // compiler is put where the project's would be.
         let mut own = settings.clone();
         own.compiler = toolchain::member_choices(settings, package);
         own.constraints = package.manifest.constraints.clone();
