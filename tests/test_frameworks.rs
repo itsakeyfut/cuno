@@ -1,0 +1,171 @@
+//! `cuno test` running GoogleTest and Catch2 suites: the framework fetched
+//! through its recipe and linked into the test build alone, each test of
+//! `tests/` listed and run on its own through the framework's interface,
+//! and the package's in-source tests still cuno's own
+//! (`docs/en/specs/testing.md`, "Requirements for B").
+//!
+//! Each fetches its framework and builds it with CMake, about a minute a
+//! compiler, so CI runs the host's compiler alone; the others are
+//! `--ignored`, run by hand.
+
+mod support;
+
+use std::process::Command;
+
+use support::compilers::{Compiler, Language, require};
+use support::{Project, Run};
+
+/// The framework, its value of `[test] framework`, and a suite of four
+/// tests: one passing, one failing at line 6, one crashing and one skipped,
+/// with their full names.
+struct Suite {
+    framework: &'static str,
+    source: &'static str,
+    passes: &'static str,
+    fails: &'static str,
+    crashes: &'static str,
+    skips: &'static str,
+}
+
+const GOOGLETEST: Suite = Suite {
+    framework: "googletest",
+    source: "#include <gtest/gtest.h>\n#include <calc.h>\n#include <cstdlib>\n\n\
+             TEST(Calc, Adds) { EXPECT_EQ(add(1, 2), 3); }\n\
+             TEST(Calc, Fails) { EXPECT_EQ(add(1, 1), 3); }\n\
+             TEST(Calc, Crashes) { std::abort(); }\n\
+             TEST(Calc, Later) { GTEST_SKIP() << \"not yet\"; }\n",
+    passes: "Calc.Adds",
+    fails: "Calc.Fails",
+    crashes: "Calc.Crashes",
+    skips: "Calc.Later",
+};
+
+const CATCH2: Suite = Suite {
+    framework: "catch2",
+    source: "#include <catch2/catch_test_macros.hpp>\n#include <calc.h>\n#include <cstdlib>\n\n\
+             TEST_CASE(\"add, of two\") { REQUIRE(add(1, 2) == 3); }\n\
+             TEST_CASE(\"add [wrongly]\") { REQUIRE(add(1, 1) == 3); }\n\
+             TEST_CASE(\"crashes\") { std::abort(); }\n\
+             TEST_CASE(\"later\") { SKIP(\"not yet\"); }\n",
+    passes: "add, of two",
+    fails: "add [wrongly]",
+    crashes: "crashes",
+    skips: "later",
+};
+
+/// A library `calc` whose body holds an in-source test of cuno's own, and
+/// whose `tests/calc.cpp` is `suite`'s, with `[test] framework` its
+/// framework and a program `src/main.cpp`.
+fn project(suite: &Suite) -> Project {
+    Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "[package]\nname = \"calc\"\nversion = \"0.1.0\"\n\n[lib]\n\n\
+                 [test]\nframework = \"{}\"\n",
+                suite.framework
+            ),
+        )
+        .file("include/calc.h", "#pragma once\nint add(int a, int b);\n")
+        .file(
+            "src/calc.cpp",
+            "#include <calc.h>\n#ifdef CUNO_TEST\n#include <cuno/test.h>\n\
+             cuno_test(\"in source\") { cuno_check_eq(add(2, 2), 4); }\n#endif\n\
+             int add(int a, int b) { return a + b; }\n",
+        )
+        .file("src/main.cpp", "int main() { return 0; }\n")
+        .file("tests/calc.cpp", suite.source)
+}
+
+fn cuno(p: &Project, args: &[&str]) -> Run {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(args).current_dir(p.path());
+    p.run_command(cmd)
+}
+
+/// `suite` under `cuno test` with `compiler`, if it is here.
+///
+/// Mutation: list or run through cuno's `--list` and `--exact`, run every
+/// test in one process, link cuno's runtime with its `main` into a
+/// `tests/` executable, leave the registrations out of it, read a skip as
+/// done, drop a failure's place, or take a filter that ran nothing for a
+/// pass; this test fails.
+fn run(suite: &Suite, name: &str, compiler: Compiler) {
+    if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
+        return;
+    }
+    let p = project(suite);
+    let run = cuno(&p, &["test", "--compiler", name]);
+    let out = run.stderr.replace('\\', "/");
+    assert_eq!(run.code, Some(1), "{out}");
+    // The in-source test, under cuno's runtime.
+    assert!(out.contains("test in source ... ok"), "{out}");
+    for (test, verdict) in [
+        (suite.passes, "ok"),
+        (suite.fails, "FAILED"),
+        (suite.crashes, "FAILED"),
+        (suite.skips, "skipped"),
+    ] {
+        assert!(
+            out.contains(&format!("test {test} ... {verdict}")),
+            "{test}: {out}"
+        );
+    }
+    assert!(out.contains("tests/calc.cpp:6"), "{out}");
+    assert!(out.contains("1 passed; 2 failed; 1 skipped"), "{out}");
+
+    // One test chosen by name: it alone runs.
+    let run = cuno(&p, &["test", suite.passes, "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains(&format!("test {} ... ok", suite.passes))
+    );
+    assert!(!run.stderr.contains(suite.fails), "{}", run.stderr);
+
+    // The program's build neither builds nor links the framework.
+    let build = cuno(&p, &["-v", "build", "--compiler", name]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    for library in ["gtest", "Catch2"] {
+        assert!(
+            !build.stderr.contains(&format!("{library}.lib"))
+                && !build.stderr.contains(&format!("lib{library}.a")),
+            "{}",
+            build.stderr
+        );
+    }
+}
+
+#[cfg(windows)]
+const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
+#[cfg(target_os = "linux")]
+const HOST: (&str, Compiler) = ("gcc", Compiler::Gcc);
+#[cfg(target_os = "macos")]
+const HOST: (&str, Compiler) = ("apple-clang", Compiler::AppleClang);
+
+#[test]
+fn a_googletest_suite_runs_on_the_host_s_compiler() {
+    run(&GOOGLETEST, HOST.0, HOST.1);
+}
+
+#[test]
+fn a_catch2_suite_runs_on_the_host_s_compiler() {
+    run(&CATCH2, HOST.0, HOST.1);
+}
+
+/// The other compilers here, run by hand: each builds its framework.
+#[test]
+#[ignore = "fetches and builds GoogleTest and Catch2 per compiler; run with --ignored"]
+fn both_suites_run_on_every_compiler() {
+    let others: &[(&str, Compiler)] = &[
+        #[cfg(windows)]
+        ("clang-cl", Compiler::ClangCl),
+        ("clang", Compiler::Clang),
+        #[cfg(windows)]
+        ("gcc", Compiler::Gcc),
+    ];
+    for &(name, compiler) in others {
+        run(&GOOGLETEST, name, compiler);
+        run(&CATCH2, name, compiler);
+    }
+}

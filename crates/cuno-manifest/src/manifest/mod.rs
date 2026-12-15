@@ -635,8 +635,11 @@ struct LintLayer {
 /// `[test]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {
-    /// `framework`; only `cuno` exists so far.
+    /// `framework`.
     pub framework: Framework,
+    /// Where `framework` is written, when it is: where a framework fetched
+    /// for the tests is said to come from.
+    pub location: Option<crate::Location>,
 }
 
 macro_rules! choices {
@@ -848,6 +851,10 @@ choices!(
     Framework {
         /// cuno's own.
         Cuno = "cuno",
+        /// GoogleTest, fetched through its recipe.
+        GoogleTest = "googletest",
+        /// Catch2, fetched through its recipe.
+        Catch2 = "catch2",
     }
 );
 
@@ -855,6 +862,7 @@ impl Default for Test {
     fn default() -> Test {
         Test {
             framework: Framework::Cuno,
+            location: None,
         }
     }
 }
@@ -2227,7 +2235,7 @@ impl Check<'_> {
 
         let test = match raw.test.and_then(|t| t.framework) {
             None => Test::default(),
-            Some(name) if ["googletest", "catch2", "doctest"].contains(&name.as_str()) => {
+            Some(name) if name == "doctest" => {
                 return Err(self.not_yet("test.framework", &format!("the test framework `{name}`")));
             }
             Some(name) => Test {
@@ -2239,6 +2247,7 @@ impl Check<'_> {
                         Framework::ALL,
                     )?
                     .unwrap_or(Framework::Cuno),
+                location: Some(self.doc.locate("test.framework")),
             },
         };
 
@@ -3362,9 +3371,9 @@ indent-width = 2
                 "not a version requirement",
             ),
             (
-                "[test]\nframework = \"googletest\"\n",
+                "[test]\nframework = \"doctest\"\n",
                 5,
-                "`googletest` is not available yet",
+                "`doctest` is not available yet",
             ),
             ("[test]\nframework = \"unity\"\n", 5, "not one of cuno"),
             (
@@ -4465,10 +4474,8 @@ indent-width = 2
             );
             assert!(loaded.value.compiler_flags.is_empty());
         }
-        for framework in ["catch2", "doctest"] {
-            let err = read(&with(&format!("[test]\nframework = \"{framework}\"\n"))).unwrap_err();
-            assert!(err.message.contains("is not available yet"), "{err}");
-        }
+        let err = read(&with("[test]\nframework = \"doctest\"\n")).unwrap_err();
+        assert!(err.message.contains("is not available yet"), "{err}");
     }
 
     /// Mutation: warn about `unity` / `precompiled-header` at their defaults,

@@ -372,6 +372,12 @@ void cuno_test_truth(int value, int expected, const char *expression, const char
     cuno_test_fail(file, line, message, fatal);
 }
 
+/* What follows lists and runs the tests. A test executable of another
+   framework (GoogleTest, Catch2) runs its own tests with its own main; it
+   takes the registrations above alone, for the package's in-source tests,
+   which run in their own executable (cuno/test_registry.c). */
+#ifndef CUNO_TEST_NO_MAIN
+
 /* A name has to be one line to be chosen with --exact. */
 static int cuno_test_check_names(void) {
     const cuno_test_entry *entry;
@@ -491,3 +497,5 @@ int main(void) {
 #else
 int main(int argc, char **argv) { return cuno_test_main(argc, argv); }
 #endif
+
+#endif /* CUNO_TEST_NO_MAIN */

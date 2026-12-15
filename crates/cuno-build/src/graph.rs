@@ -285,6 +285,10 @@ pub enum Products<'a> {
         executables: &'a [TestExecutable],
         /// The runtime's source, `cuno/test_main.c` in the cuno home.
         runtime: &'a Path,
+        /// The runtime of the executables of `tests/`: `runtime` under
+        /// cuno's own framework, its registrations alone
+        /// (`cuno/test_registry.c`) under another, whose `main` runs them.
+        tests_runtime: &'a Path,
     },
     /// What `compile_commands.json` describes: the test build's sources
     /// but for the runtime, and the entry files, compiled and never linked
@@ -839,6 +843,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         Products::Tests {
             executables,
             runtime,
+            tests_runtime,
             mode,
         } => {
             let files: Vec<usize> = p
@@ -859,18 +864,26 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             if purpose.mode == Mode::Check {
                 return Graph { steps };
             }
-            let name = runtime
-                .file_name()
-                .expect("the runtime's source is a file")
-                .to_string_lossy()
-                .into_owned();
-            let runtime = compile(
-                &Source {
-                    path: runtime.to_owned(),
-                    lang: Lang::C,
-                },
-                Some(layout.runtime_object(p.package, &name)),
-            );
+            let mut compile_runtime = |source: &Path| {
+                let name = source
+                    .file_name()
+                    .expect("the runtime's source is a file")
+                    .to_string_lossy()
+                    .into_owned();
+                compile(
+                    &Source {
+                        path: source.to_owned(),
+                        lang: Lang::C,
+                    },
+                    Some(layout.runtime_object(p.package, &name)),
+                )
+            };
+            let in_source_runtime = compile_runtime(runtime);
+            let tests_runtime = if tests_runtime == runtime {
+                in_source_runtime
+            } else {
+                compile_runtime(tests_runtime)
+            };
             match mode {
                 Mode::Compile => {}
                 Mode::Check => return Graph { steps },
@@ -892,6 +905,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                             .chain(helpers.iter().copied())
                             .collect()
                     }
+                };
+                let runtime = match &exe.file {
+                    None => in_source_runtime,
+                    Some(_) => tests_runtime,
                 };
                 let after = own
                     .into_iter()
@@ -2585,6 +2602,7 @@ mod tests {
                 mode: Mode::Compile,
                 executables: &[],
                 runtime: Path::new("C:/home/cuno/test_main.c"),
+                tests_runtime: Path::new("C:/home/cuno/test_main.c"),
             },
             Products::CompileCommands,
         ] {
@@ -2717,6 +2735,7 @@ mod tests {
                         mode: Mode::Compile,
                         executables: &[],
                         runtime: Path::new("C:/home/cuno/test_main.c"),
+                        tests_runtime: Path::new("C:/home/cuno/test_main.c"),
                     },
                     &layout,
                     None,
@@ -2820,6 +2839,7 @@ mod tests {
             mode: Mode::Compile,
             executables: &executables,
             runtime,
+            tests_runtime: runtime,
         };
 
         let (files, _) = plan_for(CompilerKind::Msvc, &c_package, programs());
@@ -2977,6 +2997,7 @@ mod tests {
             Products::Tests {
                 executables: &executables,
                 runtime: Path::new(RUNTIME),
+                tests_runtime: Path::new(RUNTIME),
                 mode: Mode::Check,
             },
             &sources,
@@ -3037,6 +3058,7 @@ mod tests {
             Products::Tests {
                 executables: &executables,
                 runtime: Path::new(RUNTIME),
+                tests_runtime: Path::new(RUNTIME),
                 mode: Mode::Compile,
             },
             &sources,
