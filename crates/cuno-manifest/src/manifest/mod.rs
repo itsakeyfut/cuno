@@ -1640,6 +1640,26 @@ impl Check<'_> {
             .chain(profiles.keys().map(|p| p.as_str().to_owned()))
             .collect();
         let written: BTreeSet<Profile> = raw.keys().map(|n| Profile::named(n)).collect();
+        // A name the workspace writes in another case is the workspace's
+        // file's as much as this one's, so both are named.
+        if let Some(inherited) = inherited {
+            for name in raw.keys() {
+                if let Some(theirs) = (inherited.profiles.keys())
+                    .find(|p| p.as_str() != name && p.as_str().eq_ignore_ascii_case(name))
+                {
+                    let prefix = format!("{at}.{}", key(name));
+                    return Err(self.error(
+                        &prefix,
+                        format!(
+                            "`{prefix}` in {} differs from `workspace.profile.{}` in {} only in case; they would build in one directory",
+                            self.doc.file.display(),
+                            key(theirs.as_str()),
+                            inherited.root.join("Cuno.toml").display()
+                        ),
+                    ));
+                }
+            }
+        }
         // Two passes: `inherits` needs every name defined, so the tables
         // are read borrowed first, and their `build` moved out after.
         for (name, table) in &raw {
@@ -1647,7 +1667,11 @@ impl Check<'_> {
             let profile = Profile::named(name);
             let workspace = theirs.and_then(|t| t.get(&profile));
             let inherits = match workspace {
-                Some(_) if !profile.is_built_in() && table.inherits.is_some() => {
+                // `dev` and `release` take no `inherits` wherever written.
+                _ if profile.is_built_in() => {
+                    self.inherits(&prefix, profile, table.inherits.clone(), &defined)?
+                }
+                Some(_) if table.inherits.is_some() => {
                     return Err(self.doc.error(
                         &format!("{prefix}.inherits"),
                         format!(

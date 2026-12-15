@@ -437,6 +437,7 @@ fn listed_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Profile, ProfileTable};
 
     /// A directory tree of `files`, each a path and its text.
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -762,6 +763,203 @@ mod tests {
         load_package(&project, Some(workspace), case, dir.path(), &crate::NoBases)
             .unwrap()
             .value
+    }
+
+    /// A workspace of `engine` and `game`, `root` written after
+    /// `[workspace]` and each member's text after its `[package]`, read as
+    /// the build reads them; and `outside`, a package beyond it.
+    fn profiled(root: &str, engine: &str, game: &str) -> (tempfile::TempDir, [Manifest; 3]) {
+        let dir = tree(&[
+            (
+                "ws/Cuno.toml",
+                &format!("[workspace]\nmembers = [\"engine\", \"game\"]\n{root}"),
+            ),
+            (
+                "ws/engine/Cuno.toml",
+                &format!("{}{engine}", package("engine")),
+            ),
+            ("ws/game/Cuno.toml", &format!("{}{game}", package("game"))),
+            ("outside/Cuno.toml", &package("outside")),
+        ]);
+        let ws = dir.path().join("ws");
+        let workspace = read_workspace(&ws, &ws, NameCase::host(), &crate::NoBases)
+            .unwrap()
+            .unwrap()
+            .value;
+        let load = |at: &Path, workspace: Option<&Workspace>| {
+            let project = Project {
+                root: at.to_owned(),
+            };
+            load_package(&project, workspace, NameCase::host(), at, &crate::NoBases)
+                .unwrap()
+                .value
+        };
+        let engine = load(&ws.join("engine"), Some(&workspace));
+        let game = load(&ws.join("game"), Some(&workspace));
+        let outside = load(&dir.path().join("outside"), None);
+        (dir, [engine, game, outside])
+    }
+
+    /// The error reading `root`'s workspace, or its member `engine` with
+    /// `engine` written in it.
+    fn profile_error(root: &str, engine: &str) -> String {
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                &format!("[workspace]\nmembers = [\"engine\"]\n{root}"),
+            ),
+            (
+                "engine/Cuno.toml",
+                &format!("{}{engine}", package("engine")),
+            ),
+        ]);
+        let workspace =
+            match read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases) {
+                Err(e) => return e.to_string(),
+                Ok(w) => w.unwrap().value,
+            };
+        let project = Project {
+            root: dir.path().join("engine"),
+        };
+        match load_package(
+            &project,
+            Some(&workspace),
+            NameCase::host(),
+            dir.path(),
+            &crate::NoBases,
+        ) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("read without an error"),
+        }
+    }
+
+    /// A member's profile of a workspace profile's name is laid over it
+    /// value by value, its `inherits` the workspace's; a member's own
+    /// profile may inherit the workspace's; and the member's `.build` layer
+    /// lies above the workspace profile's (`manifest.md`, "Inherited
+    /// settings").
+    ///
+    /// Mutation: take any one of `opt-level`, `debug-info`,
+    /// `debug-assertions` or `lto` from the member alone, leave the
+    /// workspace's names out of what a member may inherit, or lay the
+    /// workspace profile's layer above the member's; this test fails.
+    #[test]
+    fn a_member_s_profile_is_laid_over_the_workspace_s_value_by_value() {
+        let (_dir, [engine, ..]) = profiled(
+            "[workspace.profile.x]\ninherits = \"release\"\nopt-level = 1\ndebug-info = false\ndebug-assertions = true\nlto = true\n\
+             [workspace.profile.x.build]\nruntime = \"dynamic\"\n\
+             [workspace.profile.z]\ninherits = \"release\"\nlto = true\n[workspace.profile.w]\ninherits = \"release\"\n",
+            "[profile.x]\nlto = false\n[profile.x.build]\nruntime = \"static\"\n\
+             [profile.z]\nopt-level = 3\n[profile.y]\ninherits = \"w\"\n",
+            "",
+        );
+        let x = Profile::named("x");
+        assert_eq!(
+            engine.profiles[&x],
+            ProfileTable {
+                opt_level: Some(cuno_toolchain::flags::OptLevel::O1),
+                debug_info: Some(false),
+                debug_assertions: Some(true),
+                lto: Some(false),
+                inherits: Some(Profile::RELEASE),
+            }
+        );
+        let z = &engine.profiles[&Profile::named("z")];
+        assert_eq!(
+            (z.opt_level, z.lto),
+            (Some(cuno_toolchain::flags::OptLevel::O3), Some(true))
+        );
+        assert_eq!(
+            engine.profiles[&Profile::named("y")].inherits,
+            Some(Profile::named("w"))
+        );
+        let built = engine.build_settings(crate::Os::Windows, crate::CompilerName::Msvc, x);
+        assert_eq!(built.runtime, cuno_toolchain::flags::Runtime::Static);
+    }
+
+    /// A member used as another member's dependency takes the workspace
+    /// profile's layer whole, and is not warned about profiles only the
+    /// workspace writes; a dependency outside the workspace takes only
+    /// what decides binary compatibility from it; a member's own profile is
+    /// still warned about as unused (`dependencies.md`, "Building together
+    /// with dependencies").
+    ///
+    /// Mutation: warn of the workspace's profiles, stop warning of the
+    /// member's own, give an outside dependency the layer whole or nothing
+    /// of it; this test fails.
+    #[test]
+    fn a_workspace_profile_reaches_a_member_dependency_and_only_compatibility_outside() {
+        let (_dir, [engine, game, outside]) = profiled(
+            "[workspace.profile.x]\ninherits = \"release\"\n\
+             [workspace.profile.x.build]\ndefines = [\"SHIP\"]\nruntime = \"static\"\n",
+            "",
+            "[profile.own]\ninherits = \"dev\"\n",
+        );
+        let x = Profile::named("x");
+        let settings =
+            |m: &Manifest| m.build_settings(crate::Os::Windows, crate::CompilerName::Msvc, x);
+
+        let (member, warnings) = game.as_dependency_of(&engine, crate::Os::Windows);
+        assert_eq!(settings(&member).defines, ["SHIP"]);
+        assert_eq!(
+            warnings,
+            ["game has [profile.own], which a dependency's build does not use"]
+        );
+
+        let (outside, warnings) = outside.as_dependency_of(&engine, crate::Os::Windows);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let outside = settings(&outside);
+        assert!(outside.defines.is_empty(), "{:?}", outside.defines);
+        assert_eq!(outside.runtime, cuno_toolchain::flags::Runtime::Static);
+    }
+
+    /// `inherits` on `dev` or `release` is refused in a member even where the
+    /// workspace writes that profile; a member's name that differs only in
+    /// case from the workspace's names both files; and an error in
+    /// `[workspace.profile]` names `workspace.profile.<name>`
+    /// (`build.md`, "Profiles").
+    ///
+    /// Mutation: take the workspace's `inherits` for a built-in profile,
+    /// check case only over the merged names, or name a workspace
+    /// profile's error as a member's `profile.<name>`; this test fails.
+    #[test]
+    fn workspace_profile_errors_name_where_they_are_written() {
+        let built_in = profile_error(
+            "[workspace.profile.dev]\nopt-level = 1\n",
+            "[profile.dev]\ninherits = \"release\"\n",
+        );
+        assert!(
+            built_in.contains("`profile.dev` cannot have `inherits`"),
+            "{built_in}"
+        );
+
+        let case = profile_error(
+            "[workspace.profile.x]\ninherits = \"release\"\n",
+            "[profile.X]\ninherits = \"release\"\n",
+        );
+        assert!(
+            case.contains("`profile.X` in ")
+                && case.contains("differs from `workspace.profile.x` in "),
+            "{case}"
+        );
+
+        let cycle = profile_error(
+            "[workspace.profile.x]\ninherits = \"y\"\n[workspace.profile.y]\ninherits = \"x\"\n",
+            "",
+        );
+        assert!(
+            cycle.contains("`workspace.profile.x.inherits`") && cycle.contains("forms a cycle"),
+            "{cycle}"
+        );
+        let twins = profile_error(
+            "[workspace.profile.Fast]\ninherits = \"release\"\n[workspace.profile.fast]\ninherits = \"release\"\n",
+            "",
+        );
+        assert!(
+            twins.contains("`workspace.profile.")
+                && twins.contains("differs from `workspace.profile."),
+            "{twins}"
+        );
     }
 
     /// Every value a member does not write is the workspace's: each
