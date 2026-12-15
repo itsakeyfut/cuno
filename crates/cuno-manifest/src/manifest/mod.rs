@@ -5,7 +5,7 @@
 //! (the build layering) are applied where the settings are resolved, not
 //! here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use cuno_core::CunoError;
@@ -71,8 +71,19 @@ pub struct Manifest {
     pub platform: BTreeMap<Os, BuildTable>,
     /// `[profile.<name>.build]`.
     pub profile_build: BTreeMap<Profile, BuildTable>,
-    /// `[profile.<name>]`.
+    /// A member's workspace's `[workspace.profile.<name>.build]`, the layer
+    /// below the member's own `[profile.<name>.build]`
+    /// (`docs/en/specs/manifest.md`, "Inherited settings").
+    pub workspace_profile_build: BTreeMap<Profile, BuildTable>,
+    /// `[profile.<name>]`, with a member's workspace's
+    /// `[workspace.profile.<name>]` under it.
     pub profiles: BTreeMap<Profile, ProfileTable>,
+    /// The profiles this `Cuno.toml` writes itself, which a dependency's
+    /// build does not use; a workspace's are not among them.
+    pub written_profiles: BTreeSet<Profile>,
+    /// A member's workspace's root; `None` outside a workspace. A
+    /// dependency in the root's workspace takes its profile layer.
+    pub workspace_root: Option<PathBuf>,
     /// `[[bin]]`; `None` when none is written, so executables are found
     /// automatically (`build.md`).
     pub bins: Option<Vec<Bin>>,
@@ -443,6 +454,10 @@ pub struct Inherited {
     constraints: Constraints,
     fmt: FmtLayer,
     lint: LintLayer,
+    /// `[workspace.profile.<name>]`, checked.
+    profiles: BTreeMap<Profile, ProfileTable>,
+    /// `[workspace.profile.<name>.build]`.
+    profile_build: BTreeMap<Profile, BuildTable>,
 }
 
 impl Inherited {
@@ -846,6 +861,14 @@ impl Default for Test {
 
 // ---- the file as written ----
 
+/// Every profile, the `.build` tables written in one file, and the names
+/// that file writes: what `Check::profiles` reads.
+type Profiles = (
+    BTreeMap<Profile, ProfileTable>,
+    BTreeMap<Profile, BuildTable>,
+    BTreeSet<Profile>,
+);
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
@@ -1078,7 +1101,7 @@ struct RawPlatform {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
-struct RawProfile {
+pub(crate) struct RawProfile {
     opt_level: Option<toml::Value>,
     debug_info: Option<bool>,
     debug_assertions: Option<bool>,
@@ -1191,6 +1214,7 @@ pub(crate) fn read_inherited(
     toolchain: Option<RawToolchain>,
     fmt: Option<RawFmt>,
     lint: Option<RawLint>,
+    profile: Option<BTreeMap<String, RawProfile>>,
 ) -> Result<(Inherited, Vec<ConfigWarning>), ConfigError> {
     let mut check = Check {
         doc,
@@ -1228,6 +1252,8 @@ pub(crate) fn read_inherited(
     let constraints = check.constraints("workspace.toolchain", toolchain.version)?;
     let fmt = check.fmt_layer("workspace.fmt", fmt.unwrap_or_default())?;
     let lint = check.lint_layer("workspace.lint", lint.unwrap_or_default())?;
+    let (profiles, profile_build, _) =
+        check.profiles("workspace.profile", profile.unwrap_or_default(), None)?;
     // Read only when the workspace is: finding out whether a directory is
     // one fetches nothing.
     let base = (base.filter(|_| bases.is_some()))
@@ -1255,6 +1281,8 @@ pub(crate) fn read_inherited(
         constraints,
         fmt,
         lint,
+        profiles,
+        profile_build,
     };
     // Its base's tables are the layers just below its own.
     let inherited = match base {
@@ -1337,6 +1365,10 @@ pub(crate) fn read_base(
             constraints,
             fmt,
             lint,
+            // A base holds no profiles (`docs/en/specs/manifest.md`,
+            // "Shared base").
+            profiles: BTreeMap::new(),
+            profile_build: BTreeMap::new(),
         },
         warnings,
     ))
@@ -1588,6 +1620,75 @@ impl Check<'_> {
         self.doc.error(path, message, None)
     }
 
+    /// The profiles `raw` writes under `at` (`profile`, or
+    /// `workspace.profile`), each checked, with a member's workspace's
+    /// under them: a member's profile of a workspace's name is laid over
+    /// it value by value, and cannot change its `inherits`
+    /// (`docs/en/specs/manifest.md`, "Inherited settings"). Returns every
+    /// profile, the `.build` tables written here, and the names written
+    /// here.
+    fn profiles(
+        &mut self,
+        at: &str,
+        raw: BTreeMap<String, RawProfile>,
+        inherited: Option<&Inherited>,
+    ) -> Result<Profiles, ConfigError> {
+        let theirs = inherited.map(|i| &i.profiles);
+        let mut profiles = theirs.cloned().unwrap_or_default();
+        let mut profile_build = BTreeMap::new();
+        let defined: BTreeSet<String> = (raw.keys().cloned())
+            .chain(profiles.keys().map(|p| p.as_str().to_owned()))
+            .collect();
+        let written: BTreeSet<Profile> = raw.keys().map(|n| Profile::named(n)).collect();
+        // Two passes: `inherits` needs every name defined, so the tables
+        // are read borrowed first, and their `build` moved out after.
+        for (name, table) in &raw {
+            let prefix = format!("{at}.{}", key(name));
+            let profile = Profile::named(name);
+            let workspace = theirs.and_then(|t| t.get(&profile));
+            let inherits = match workspace {
+                Some(_) if !profile.is_built_in() && table.inherits.is_some() => {
+                    return Err(self.doc.error(
+                        &format!("{prefix}.inherits"),
+                        format!(
+                            "`{name}` is a profile of the workspace, whose `inherits` a member cannot change ({})",
+                            self.doc.file.display()
+                        ),
+                        Some(format!("remove `inherits` from [profile.{}]", key(name))),
+                    ));
+                }
+                Some(theirs) => theirs.inherits,
+                None => self.inherits(&prefix, profile, table.inherits.clone(), &defined)?,
+            };
+            let opt_level =
+                self.opt_level(&format!("{prefix}.opt-level"), table.opt_level.clone())?;
+            let below = workspace.cloned().unwrap_or_default();
+            profiles.insert(
+                profile,
+                ProfileTable {
+                    opt_level: opt_level.or(below.opt_level),
+                    debug_info: table.debug_info.or(below.debug_info),
+                    debug_assertions: table.debug_assertions.or(below.debug_assertions),
+                    lto: table.lto.or(below.lto),
+                    inherits,
+                },
+            );
+        }
+        for (name, table) in raw {
+            if let Some(build) = table.build {
+                profile_build.insert(
+                    Profile::named(&name),
+                    self.nested_build(&format!("{at}.{}.build", key(&name)), build)?,
+                );
+            }
+        }
+        for profile in profiles.keys() {
+            self.inheritance_ends(at, *profile, &profiles)?;
+        }
+        self.distinct_in_any_case(at, &profiles)?;
+        Ok((profiles, profile_build, written))
+    }
+
     /// `[profile.<name>] inherits`, read: none on `dev` and `release`,
     /// one on every other profile, naming one `Cuno.toml` has or a built-in
     /// one; a custom profile's name checked as well
@@ -1597,7 +1698,7 @@ impl Check<'_> {
         prefix: &str,
         profile: Profile,
         value: Option<toml::Value>,
-        defined: &BTreeMap<String, RawProfile>,
+        defined: &BTreeSet<String>,
     ) -> Result<Option<Profile>, ConfigError> {
         let file = self.doc.file.display();
         if profile.is_built_in() {
@@ -1651,7 +1752,7 @@ impl Check<'_> {
             return Err(self.error(&path, format!("`{path}` in {file} names its own profile")));
         }
         let parent = Profile::named(parent);
-        if !parent.is_built_in() && !defined.contains_key(parent.as_str()) {
+        if !parent.is_built_in() && !defined.contains(parent.as_str()) {
             return Err(self.error(
                 &path,
                 format!(
@@ -1668,16 +1769,17 @@ impl Check<'_> {
     /// "Profiles").
     fn distinct_in_any_case(
         &self,
+        at: &str,
         profiles: &BTreeMap<Profile, ProfileTable>,
     ) -> Result<(), ConfigError> {
         let names: Vec<&str> = profiles.keys().map(|p| p.as_str()).collect();
         for (i, name) in names.iter().enumerate() {
             if let Some(other) = names[..i].iter().find(|o| o.eq_ignore_ascii_case(name)) {
-                let prefix = format!("profile.{}", key(name));
+                let prefix = format!("{at}.{}", key(name));
                 return Err(self.error(
                     &prefix,
                     format!(
-                        "`{prefix}` in {} differs from `profile.{}` only in case; they would build in one directory",
+                        "`{prefix}` in {} differs from `{at}.{}` only in case; they would build in one directory",
                         self.doc.file.display(),
                         key(other)
                     ),
@@ -1691,6 +1793,7 @@ impl Check<'_> {
     /// back to a profile on the way.
     fn inheritance_ends(
         &self,
+        table: &str,
         profile: Profile,
         profiles: &BTreeMap<Profile, ProfileTable>,
     ) -> Result<(), ConfigError> {
@@ -1698,7 +1801,7 @@ impl Check<'_> {
         let mut at = profile;
         while let Some(parent) = profiles.get(&at).and_then(|t| t.inherits) {
             if seen.contains(&parent) {
-                let path = format!("profile.{}.inherits", key(profile.as_str()));
+                let path = format!("{table}.{}.inherits", key(profile.as_str()));
                 let chain: Vec<&str> = seen.iter().chain([&parent]).map(|p| p.as_str()).collect();
                 return Err(self.error(
                     &path,
@@ -2003,41 +2106,8 @@ impl Check<'_> {
             }
         }
 
-        let mut profiles = BTreeMap::new();
-        let mut profile_build = BTreeMap::new();
-        let raw_profiles = raw.profile.unwrap_or_default();
-        // Two passes: `inherits` needs every name defined, so the tables
-        // are read borrowed first, and their `build` moved out after.
-        for (name, table) in &raw_profiles {
-            let prefix = format!("profile.{}", key(name));
-            let profile = Profile::named(name);
-            let inherits =
-                self.inherits(&prefix, profile, table.inherits.clone(), &raw_profiles)?;
-            let opt_level =
-                self.opt_level(&format!("{prefix}.opt-level"), table.opt_level.clone())?;
-            profiles.insert(
-                profile,
-                ProfileTable {
-                    opt_level,
-                    debug_info: table.debug_info,
-                    debug_assertions: table.debug_assertions,
-                    lto: table.lto,
-                    inherits,
-                },
-            );
-        }
-        for (name, table) in raw_profiles {
-            if let Some(build) = table.build {
-                profile_build.insert(
-                    Profile::named(&name),
-                    self.nested_build(&format!("profile.{}.build", key(&name)), build)?,
-                );
-            }
-        }
-        for profile in profiles.keys() {
-            self.inheritance_ends(*profile, &profiles)?;
-        }
-        self.distinct_in_any_case(&profiles)?;
+        let (profiles, profile_build, written_profiles) =
+            self.profiles("profile", raw.profile.unwrap_or_default(), inherited)?;
 
         let bins = raw
             .bin
@@ -2121,7 +2191,11 @@ impl Check<'_> {
                 .unwrap_or_default(),
             platform,
             profile_build,
+            workspace_profile_build: (inherited.map(|i| i.profile_build.clone()))
+                .unwrap_or_default(),
             profiles,
+            written_profiles,
+            workspace_root: inherited.map(|i| i.root.clone()),
             bins,
             dependencies,
             lib,

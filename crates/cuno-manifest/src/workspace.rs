@@ -9,8 +9,8 @@ use cuno_core::{NameCase, paths};
 use serde::Deserialize;
 
 use crate::manifest::{
-    BaseFiles, Inherited, RawBase, RawBuild, RawFmt, RawLint, RawToolchain, RawWorkspacePackage,
-    parse_alone, parse_member, read_inherited,
+    BaseFiles, Inherited, RawBase, RawBuild, RawFmt, RawLint, RawProfile, RawToolchain,
+    RawWorkspacePackage, parse_alone, parse_member, read_inherited,
 };
 use crate::read::Doc;
 use crate::{
@@ -68,6 +68,8 @@ struct RawFile {
     base: Option<RawBase>,
     package: Option<toml::Value>,
     workspace: Option<RawWorkspace>,
+    /// Refused at a workspace's root, which builds nothing of its own.
+    profile: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -82,6 +84,7 @@ struct RawWorkspace {
     toolchain: Option<RawToolchain>,
     fmt: Option<RawFmt>,
     lint: Option<RawLint>,
+    profile: Option<std::collections::BTreeMap<String, RawProfile>>,
 }
 
 /// What a workspace root lists, before its members are read.
@@ -376,6 +379,18 @@ fn listed(
         }
         Ok(dirs)
     };
+    // A profile for every member is `[workspace.profile]`; one here would
+    // apply to none (`docs/en/specs/manifest.md`, "Inherited settings").
+    if raw.profile.is_some() {
+        return Err(doc.error(
+            "profile",
+            "`profile` cannot be written at a workspace's root".to_owned(),
+            Some(
+                "write [workspace.profile.<name>] for every member, or [profile.<name>] in a member"
+                    .to_owned(),
+            ),
+        ));
+    }
     let members = dirs("members", workspace.members)?;
     let exclude = dirs("exclude", workspace.exclude)?
         .into_iter()
@@ -395,6 +410,7 @@ fn listed(
         workspace.toolchain,
         workspace.fmt,
         workspace.lint,
+        workspace.profile,
     )?;
     Ok(Some((
         Listed {

@@ -509,6 +509,12 @@ sdl3 = "3.4"
 [workspace.build]                       # 全メンバーに重なる設定（下記）
 warnings-as-errors = true
 
+[workspace.profile.shipping]            # 全メンバーが持つプロファイル（下記）
+inherits = "release"
+
+[workspace.profile.shipping.build]
+defines = ["GAME_SHIPPING=1"]
+
 [workspace.lint]
 deny = ["bugprone-*"]
 ```
@@ -578,6 +584,8 @@ sdl3 = { workspace = true }
 | `[workspace.toolchain]` | `[toolchain]` |
 | `[workspace.fmt]` | `[fmt]`（[開発ツールの仕様](dev-tools.md#fmt)） |
 | `[workspace.lint]` | `[lint]`（[開発ツールの仕様](dev-tools.md#lint)） |
+| `[workspace.profile.<name>]` | `[profile.<name>]`（[ビルドの仕様](build.md#プロファイル)） |
+| `[workspace.profile.<name>.build]` | `[profile.<name>.build]` |
 
 ビルドの設定の層は、次の順になる（土台は[共有する土台](#共有する土台base)）。
 
@@ -588,9 +596,29 @@ sdl3 = { workspace = true }
 5. 土台の `[build.<compiler>]`
 6. `[workspace.build.<compiler>]`
 7. `[build.<compiler>]`
-8. `[profile.<name>.build]`
+8. `[workspace.profile.<name>.build]`
+9. `[profile.<name>.build]`
 
 - `[toolchain]`・`[fmt]`・`[lint]` も同じく、土台、ワークスペース、メンバーの順に重なる。
+- `[workspace.profile.<name>]` は、`dev`・`release` と独自プロファイルのどれにも書ける（独自プロファイルは、パッケージの `[profile.<name>]` と同じく `inherits` が必須）。書いたプロファイルは全メンバーが持ち、メンバーの同じ名前の `[profile.<name>]` がその上に重なる（値は上書き、`[profile.<name>.build]` のリストは追加）。
+  - ワークスペースが定義した独自プロファイルの `inherits` は、メンバーでは書けない。書けばエラー（終了コード 3）。
+
+    ```text
+    error: `<名前>` is a profile of the workspace, whose `inherits` a member cannot change (<メンバー>/Cuno.toml)
+    help: remove `inherits` from [profile.<名前>]
+    ```
+
+    - 理由: 継承元がメンバーごとに違うと、同じ名前のプロファイルで最適化などがメンバーごとに違い、メンバーを依存として使うときに互いに合わない。
+  - ワークスペースのプロファイルの層（`[workspace.profile.<name>.build]`）は、メンバーが別のメンバーの依存としてビルドされるときにも重なる。ワークスペースの外の依存とレシピには重ならない（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。
+    - 理由: 同じワークスペースのコードが、ヘッダのマクロ（`NDEBUG` 以外の、ビルドの種類を表す定義など）を同じ意味で読むようにする。外のライブラリは、その作者が決めた定義でビルドする。
+- ワークスペースのルートの `Cuno.toml` に `[profile.<name>]` を書けばエラー（終了コード 3）。
+
+  ```text
+  error: `profile` cannot be written at a workspace's root
+  help: write [workspace.profile.<名前>] for every member, or [profile.<名前>] in a member
+  ```
+
+  - 理由: どのメンバーにも効かない表を警告だけで読み飛ばすと、書いた定義のないままビルドが成功する。
 - ワークスペースの表に書いたパス（`include-dirs`・`lib-dirs`）は、ワークスペースのルートからの相対で読む。`[workspace.fmt]`・`[workspace.lint]` の `exclude` と `[workspace.build]` の `unity-exclude` のパターンも、ワークスペースのルートからのパスに当てる（例: `engine/src/gen/**`、全メンバーなら `*/src/third_party/**`）。
   - 理由: ファイルに書いたパスはそのファイルの場所から読む、という 1 つの規則にそろえる（`[workspace.dependencies]` の `path` も同じ）。
 - `path` で依存したパッケージが別のワークスペースのメンバーなら、そのワークスペースの表を受け継いで読む。どこからビルドしても同じ設定になる。

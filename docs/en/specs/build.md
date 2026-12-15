@@ -724,7 +724,7 @@ defines = ["PROFILING"]
   - Names Windows does not allow for files: `con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`
 - Two profiles that differ only in case (`Fast` and `fast`) cannot both be defined in one `Cuno.toml`. Doing so is an error (exit code 3).
   - Reason (for this item and the one above): if two builds with different settings overwrote each other in the same place, every switch would rebuild everything, and stale artifacts could be used. The default file systems of Windows and macOS are case-insensitive, so `Fast` and `fast` become the same directory. So that the same `Cuno.toml` reads the same on every OS, cuno refuses these on every OS.
-- In a workspace, each member defines a custom profile in its own `Cuno.toml`. If any member being built does not have the profile, it is an error (exit code 3) that names the member.
+- In a workspace, every member has the custom profiles written in `[workspace.profile.<name>]` ([Configuration files specification](manifest.md#inherited-settings)). A member can also define one in its own `Cuno.toml`. If any member being built does not have the profile, it is an error (exit code 3) that names the member.
   - Reason: this matches `dev` / `release`, whose settings are per member. Building a member that lacks the profile with another profile without a word would use flags other than `Cuno.toml` means.
 - Dependencies are also built with the root's profile (with its inheritance resolved) ([Dependencies specification](dependencies.md#building-together-with-dependencies)). CMake builds of recipes, as before, do not depend on the profile.
 - A profile given to `--profile` that does not exist is an error (exit code 3), which shows the ones that exist (`help: use dev, release or profiling`).

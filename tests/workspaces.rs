@@ -1252,3 +1252,135 @@ fn a_base_s_unity_exclude_is_matched_from_the_package_s_root() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(!run.stderr.contains("unity-exclude"), "{}", run.stderr);
 }
+
+/// A workspace of a library member `core` that refuses to compile unless
+/// `SHIPPING` is defined, and an app that uses it, with `profile` written
+/// at the workspace's root as given; `outside` is a path dependency of the
+/// app beyond the workspace that refuses to compile if it is defined.
+fn shipping_workspace(profile: &str) -> Project {
+    Project::new()
+        .file(
+            "ws/Cuno.toml",
+            &format!("[workspace]\nmembers = [\"core\", \"app\"]\n\n{profile}"),
+        )
+        .file(
+            "ws/core/Cuno.toml",
+            "[package]\nname = \"core\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("ws/core/include/core.h", "int core_value();\n")
+        .file(
+            "ws/core/src/core.cpp",
+            "#ifndef SHIPPING\n#error SHIPPING is not defined for core\n#endif\nint core_value() { return 1; }\n",
+        )
+        .file(
+            "ws/app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore = { path = \"../core\" }\noutside = { path = \"../../outside\" }\n",
+        )
+        .file(
+            "ws/app/src/main.cpp",
+            "#include <core.h>\n#include <outside.h>\nint main() { return core_value() + outside_value() - 3; }\n",
+        )
+        .file(
+            "outside/Cuno.toml",
+            "[package]\nname = \"outside\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
+        )
+        .file("outside/include/outside.h", "int outside_value();\n")
+        .file(
+            "outside/src/outside.cpp",
+            "#ifdef SHIPPING\n#error SHIPPING reached a dependency outside the workspace\n#endif\nint outside_value() { return 2; }\n",
+        )
+}
+
+/// A profile written once in `[workspace.profile.<name>]` is every
+/// member's: built from the root and with `-p`, its `.build` definitions
+/// reach a member built as another member's dependency, and not a
+/// dependency outside the workspace (`docs/en/specs/manifest.md`,
+/// "Inherited settings"). The same holds for `[workspace.profile.release]`.
+///
+/// Mutation: leave the workspace's profile layer out of a member's layers,
+/// out of a dependency member's, or give it to every dependency; this test
+/// fails.
+#[test]
+fn a_workspace_profile_is_every_member_s_and_reaches_its_member_dependencies() {
+    let Some(name) = compiler() else { return };
+    let p = shipping_workspace(
+        "[workspace.profile.shipping]\ninherits = \"release\"\n\n\
+         [workspace.profile.shipping.build]\ndefines = [\"SHIPPING=1\"]\n",
+    );
+    for args in [&[][..], &["-p", "app"][..]] {
+        let mut all = vec!["build", "--profile", "shipping", "--compiler", name];
+        all.extend(args);
+        let run = cuno_in(&p, "ws", &all);
+        assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
+    }
+
+    let release =
+        shipping_workspace("[workspace.profile.release.build]\ndefines = [\"SHIPPING=1\"]\n");
+    let run = cuno_in(&release, "ws", &["build", "--release", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// A member's own profile of a workspace profile's name is laid over it,
+/// its definitions added; changing `inherits` there is refused, naming the
+/// member's file; and a `[profile]` at the workspace's root, which builds
+/// nothing of its own, is refused, exit 3 (`docs/en/specs/manifest.md`,
+/// "Inherited settings").
+///
+/// Mutation: let a member's profile replace the workspace's, accept its
+/// `inherits`, or read a root `[profile]` as an unknown key again; this test
+/// fails.
+#[test]
+fn a_member_adds_to_a_workspace_profile_and_a_root_profile_is_refused() {
+    let Some(name) = compiler() else { return };
+    let ws = "[workspace.profile.shipping]\ninherits = \"release\"\n\n\
+              [workspace.profile.shipping.build]\ndefines = [\"SHIPPING=1\"]\n";
+    let p = shipping_workspace(ws).file(
+        "ws/app/Cuno.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore = { path = \"../core\" }\noutside = { path = \"../../outside\" }\n\n\
+         [profile.shipping.build]\ndefines = [\"APP_ONLY=1\"]\n",
+    );
+    let run = cuno_in(
+        &p,
+        "ws",
+        &["build", "-v", "--profile", "shipping", "--compiler", name],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let app_compile = run
+        .stderr
+        .lines()
+        .find(|l| l.contains("Running") && l.contains("main.cpp"))
+        .unwrap_or_else(|| panic!("{}", run.stderr));
+    assert!(
+        app_compile.contains("SHIPPING=1") && app_compile.contains("APP_ONLY=1"),
+        "{app_compile}"
+    );
+
+    let inherits = shipping_workspace(ws).file(
+        "ws/app/Cuno.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[profile.shipping]\ninherits = \"dev\"\n",
+    );
+    let run = cuno_in(&inherits, "ws", &["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.starts_with(
+            "error: `shipping` is a profile of the workspace, whose `inherits` a member cannot change ("
+        ) && run
+            .stderr
+            .contains("help: remove `inherits` from [profile.shipping]\n"),
+        "{}",
+        run.stderr
+    );
+
+    let root = shipping_workspace("[profile.shipping]\ninherits = \"release\"\n");
+    let run = cuno_in(&root, "ws", &["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: `profile` cannot be written at a workspace's root\n")
+            && run.stderr.contains(
+                "help: write [workspace.profile.<name>] for every member, or [profile.<name>] in a member\n"
+            ),
+        "{}",
+        run.stderr
+    );
+}
