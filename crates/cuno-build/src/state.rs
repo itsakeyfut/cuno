@@ -730,8 +730,8 @@ mod tests {
     }
 
     /// A file as a compiler spells it, in another case and with other
-    /// separators, is the file cuno wrote, as the file system finds it; a
-    /// file of another name is not.
+    /// separators on Windows, through `.` elsewhere, is the file cuno wrote,
+    /// as the file system finds it; a file of another name is not.
     ///
     /// Mutation: compare only paths spelled alike, or take two files of one
     /// name for one file; this test fails.
@@ -741,12 +741,18 @@ mod tests {
         let written = dir.path().join("gen").join("Shader.h");
         std::fs::create_dir_all(written.parent().unwrap()).unwrap();
         std::fs::write(&written, "").unwrap();
-        let spelled = PathBuf::from(
-            written
-                .to_string_lossy()
-                .replace("Shader.h", "shader.h")
-                .replace(std::path::MAIN_SEPARATOR, "/"),
-        );
+        // Windows folds case and takes either separator; elsewhere a name in
+        // another case is another file, and the path is spelled through `.`.
+        let spelled = if cfg!(windows) {
+            PathBuf::from(
+                written
+                    .to_string_lossy()
+                    .replace("Shader.h", "shader.h")
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            )
+        } else {
+            dir.path().join("gen").join(".").join("Shader.h")
+        };
         assert!(fresh().same_file(&spelled, &written));
         assert!(!fresh().same_file(&dir.path().join("gen").join("other.h"), &written));
         // A file of the same name elsewhere is another file.
