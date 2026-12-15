@@ -412,6 +412,18 @@ impl Records {
     }
 
     /// Where `path` leads, worked out once for the build.
+    /// Whether `a` and `b` are one file, as the host names files. A path
+    /// as a compiler spelled it may differ from cuno's in case or
+    /// separators, so names that differ by more than ASCII case are told
+    /// apart without asking the file system.
+    pub fn same_file(&self, a: &Path, b: &Path) -> bool {
+        a == b
+            || a.file_name()
+                .zip(b.file_name())
+                .is_some_and(|(x, y)| x.eq_ignore_ascii_case(y))
+                && self.place(a).same(&self.place(b))
+    }
+
     fn place(&self, path: &Path) -> Place {
         let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
         places
@@ -715,6 +727,28 @@ mod tests {
             &[],
             NameCase::Insensitive,
         )
+    }
+
+    /// A file as a compiler spells it, in another case and with other
+    /// separators, is the file cuno wrote, as the file system finds it; a
+    /// file of another name is not.
+    ///
+    /// Mutation: compare only paths spelled alike, or take any two names
+    /// alike; this test fails.
+    #[test]
+    fn a_file_is_the_same_however_a_compiler_spells_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let written = dir.path().join("gen").join("Shader.h");
+        std::fs::create_dir_all(written.parent().unwrap()).unwrap();
+        std::fs::write(&written, "").unwrap();
+        let spelled = PathBuf::from(
+            written
+                .to_string_lossy()
+                .replace("Shader.h", "shader.h")
+                .replace(std::path::MAIN_SEPARATOR, "/"),
+        );
+        assert!(fresh().same_file(&spelled, &written));
+        assert!(!fresh().same_file(&dir.path().join("gen").join("other.h"), &written));
     }
 
     /// A start time after every file a test writes.

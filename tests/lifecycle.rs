@@ -337,7 +337,8 @@ rows! {
         reruns: &["c:two", "link"],
         after: "3 22\n",
     },
-    #[ignore = "a generated source is recompiled within two seconds of the rule (#895)"]
+    // A generated source was recompiled by every build within two
+    // seconds of the rule writing it (#895).
     a_custom_rule_s_source: Row {
         project: rule,
         args: &[],

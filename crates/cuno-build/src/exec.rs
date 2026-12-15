@@ -326,6 +326,18 @@ pub fn execute(
                         .filter(|&&a| is_an_input(&graph.steps[a].kind))
                         .map(|&a| graph.steps[a].output.as_path())
                         .collect();
+                    // What the rules it waited for wrote: finished before it
+                    // started, though an input only where it was read.
+                    let ruled: Vec<&Path> = step
+                        .after
+                        .iter()
+                        .filter(|&&a| !is_an_input(&graph.steps[a].kind))
+                        .flat_map(|&a| {
+                            let s = &graph.steps[a];
+                            std::iter::once(s.output.as_path())
+                                .chain(s.kind.also_required().iter().map(PathBuf::as_path))
+                        })
+                        .collect();
                     let done = done.clone();
                     scope.spawn(move || {
                         // A panic is a failure that still reports back, so
@@ -350,7 +362,7 @@ pub fn execute(
                             };
                             let (output, ahead) = perform(
                                 step,
-                                &waited,
+                                (&waited, &ruled),
                                 (env, rule_env),
                                 cwd,
                                 spawner,
@@ -450,10 +462,14 @@ pub fn ninja_stage(line: &[u8]) -> Option<String> {
 /// Runs `step` and, with `records`, records it when it succeeds, as
 /// having read what it [`Step::reads`], the outputs of the steps it
 /// `waited` for, and every header its compiler named; with the files dated
-/// in the future that kept it unrecorded.
+/// in the future that kept it unrecorded. What it read of `ruled`, the
+/// outputs of the rules it waited for, is recorded as the waited-for
+/// outputs are, with no margin: this build wrote them before the step
+/// started, so a rule that just ran does not leave the step unrecorded
+/// (`docs/en/specs/build.md`, "Deciding what changed").
 fn perform(
     step: &Step,
-    waited: &[&Path],
+    (waited, ruled): (&[&Path], &[&Path]),
     (env, rule_env): (&Env, &Env),
     cwd: &Path,
     spawner: &dyn Spawner,
@@ -489,13 +505,16 @@ fn perform(
     // Headers that cannot be read leave the step unrecorded: it runs again
     // next time rather than being judged on part of what it read.
     if let Some(headers) = headers {
-        let inputs: Vec<PathBuf> = step
+        let read = step
             .reads
             .iter()
             .cloned()
-            .chain(headers.into_iter().map(|h| deps::resolve(cwd, h)))
+            .chain(headers.into_iter().map(|h| deps::resolve(cwd, h)));
+        let (ruled_read, inputs): (Vec<PathBuf>, Vec<PathBuf>) =
+            read.partition(|path| ruled.iter().any(|r| records.same_file(path, r)));
+        let built: Vec<PathBuf> = (waited.iter().map(|p| p.to_path_buf()))
+            .chain(ruled_read)
             .collect();
-        let built: Vec<PathBuf> = waited.iter().map(|p| p.to_path_buf()).collect();
         if let Err(NotRecorded::DatedAhead(ahead)) = records.record(step, &inputs, &built, started)
         {
             return (output, ahead);
