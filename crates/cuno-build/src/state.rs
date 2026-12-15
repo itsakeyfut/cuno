@@ -411,7 +411,6 @@ impl Records {
         found
     }
 
-    /// Where `path` leads, worked out once for the build.
     /// Whether `a` and `b` are one file, as the host names files. A path
     /// as a compiler spelled it may differ from cuno's in case or
     /// separators, so names that differ by more than ASCII case are told
@@ -424,6 +423,7 @@ impl Records {
                 && self.place(a).same(&self.place(b))
     }
 
+    /// Where `path` leads, worked out once for the build.
     fn place(&self, path: &Path) -> Place {
         let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
         places
@@ -733,8 +733,8 @@ mod tests {
     /// separators, is the file cuno wrote, as the file system finds it; a
     /// file of another name is not.
     ///
-    /// Mutation: compare only paths spelled alike, or take any two names
-    /// alike; this test fails.
+    /// Mutation: compare only paths spelled alike, or take two files of one
+    /// name for one file; this test fails.
     #[test]
     fn a_file_is_the_same_however_a_compiler_spells_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -749,6 +749,11 @@ mod tests {
         );
         assert!(fresh().same_file(&spelled, &written));
         assert!(!fresh().same_file(&dir.path().join("gen").join("other.h"), &written));
+        // A file of the same name elsewhere is another file.
+        let elsewhere = dir.path().join("other").join("Shader.h");
+        std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+        std::fs::write(&elsewhere, "").unwrap();
+        assert!(!fresh().same_file(&elsewhere, &written));
     }
 
     /// A start time after every file a test writes.

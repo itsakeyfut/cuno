@@ -510,8 +510,22 @@ fn perform(
             .iter()
             .cloned()
             .chain(headers.into_iter().map(|h| deps::resolve(cwd, h)));
-        let (ruled_read, inputs): (Vec<PathBuf>, Vec<PathBuf>) =
-            read.partition(|path| ruled.iter().any(|r| records.same_file(path, r)));
+        // By name first, so each read meets only the outputs of its name,
+        // however many rules and headers there are.
+        let mut by_name: std::collections::HashMap<String, Vec<&Path>> =
+            std::collections::HashMap::new();
+        for &path in ruled {
+            if let Some(name) = path.file_name() {
+                (by_name.entry(name.to_string_lossy().to_ascii_lowercase()))
+                    .or_default()
+                    .push(path);
+            }
+        }
+        let (ruled_read, inputs): (Vec<PathBuf>, Vec<PathBuf>) = read.partition(|path| {
+            (path.file_name())
+                .and_then(|name| by_name.get(&name.to_string_lossy().to_ascii_lowercase()))
+                .is_some_and(|alike| alike.iter().any(|r| records.same_file(path, r)))
+        });
         let built: Vec<PathBuf> = (waited.iter().map(|p| p.to_path_buf()))
             .chain(ruled_read)
             .collect();
@@ -1719,6 +1733,22 @@ mod tests {
             Some(&records),
             &mut |_| {},
         )
+    }
+
+    /// A source saved just before its step starts leaves the step
+    /// unrecorded, so the next build compiles it again: only what this
+    /// build's rules wrote is recorded with no margin
+    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    ///
+    /// Mutation: record every input with no margin; this test fails.
+    #[test]
+    fn a_source_saved_just_before_its_step_leaves_it_unrecorded() {
+        let (root, graph, spawner) = compile_case(Box::new(|| {}));
+        let root = root.path();
+        std::fs::write(root.join("a.cpp"), "int aa;").unwrap();
+        assert_eq!(build(root, &graph, &spawner), Ok(()));
+        assert_eq!(build(root, &graph, &spawner), Ok(()));
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 2);
     }
 
     /// With records, a step that succeeded is skipped until its source or a
