@@ -1939,6 +1939,44 @@ path = \"src/main.cpp\"
     /// Mutation: drop the `tests-` prefix, skip the duplicate check, compare
     /// names with case on Windows or without it elsewhere, or show the
     /// in-source tests as anything but `src/`; this test fails.
+    /// Under another framework, each file under `tests/` makes cuno's own
+    /// executable too, `tests-<stem>-cuno`, and a file whose own name is
+    /// that clashes with it (`docs/en/specs/testing.md`, "Requirements for
+    /// B").
+    ///
+    /// Mutation: make no cuno executable, or leave its name out of the
+    /// clash check; this test fails.
+    #[test]
+    fn another_framework_s_tests_have_cuno_s_executable_beside() {
+        let root = Path::new("C:/p");
+        let exes = test_executables(
+            root,
+            "app",
+            &with_tests(&["tests/a.cpp"]),
+            true,
+            HostOs::Windows,
+        )
+        .unwrap();
+        let named: Vec<(&str, bool)> = exes
+            .iter()
+            .map(|e| (e.name.as_str(), e.cuno_beside))
+            .collect();
+        assert_eq!(
+            named,
+            [("app", false), ("tests-a", false), ("tests-a-cuno", true)]
+        );
+        assert!(matches!(
+            test_executables(
+                root,
+                "app",
+                &with_tests(&["tests/a.cpp", "tests/a-cuno.cpp"]),
+                true,
+                HostOs::Windows,
+            ),
+            Err(BuildError::DuplicateTestName { .. })
+        ));
+    }
+
     #[test]
     fn test_executables_are_named_and_never_share_a_name() {
         let root = Path::new("C:/p");

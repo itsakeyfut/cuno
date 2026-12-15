@@ -112,6 +112,14 @@ fn run(suite: &Suite, name: &str, compiler: Compiler) {
         return;
     }
     let p = project(suite);
+    // `cuno metadata` names both executables of a `tests/` file, as the
+    // build makes them.
+    let metadata = cuno(&p, &["metadata"]);
+    assert!(
+        metadata.stdout.contains("tests-calc-cuno"),
+        "{}",
+        metadata.stdout
+    );
     // A check of the tests, first, builds the framework to compile them
     // against.
     let check = cuno(&p, &["check", "--tests", "--compiler", name]);
@@ -145,9 +153,10 @@ fn run(suite: &Suite, name: &str, compiler: Compiler) {
     );
     assert!(!out.contains("`tests/calc.cpp` registers no test"), "{out}");
 
-    // One test chosen by name: it alone runs (`tests/empty.cpp` is refused
-    // all the same, whatever the filter).
+    // One test chosen by name: it alone runs, and the run fails all the
+    // same, as `tests/empty.cpp` is refused whatever the filter.
     let run = cuno(&p, &["test", suite.passes, "--compiler", name]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert!(
         run.stderr
             .contains(&format!("test {} ... ok", suite.passes))
