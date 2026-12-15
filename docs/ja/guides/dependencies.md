@@ -46,7 +46,7 @@ cuno add glm
 glm = "1.0.3"
 ```
 
-- いまレシピがあるのは、box2d、Dear ImGui、EnTT、GLFW、GLM、nlohmann/json、SDL3、spdlog、stb、tinygltf、Vulkan です。レシピは cuno に同梱されていて、取得しません。新しいライブラリは cuno の更新で届きます（[依存ライブラリの仕様](../specs/dependencies.md#インデックスとレシピ)）。
+- いまレシピがあるのは、box2d、Dear ImGui、EnTT、GLFW、GLM、GoogleTest、nlohmann/json、SDL3、spdlog、stb、tinygltf、Vulkan です。レシピは cuno に同梱されていて、取得しません。新しいライブラリは cuno の更新で届きます（[依存ライブラリの仕様](../specs/dependencies.md#インデックスとレシピ)）。
 - 版を決めて足したいときは `cuno add sdl3@3.4` です。
 - 機能を選べるレシピもあります。Dear ImGui は、使うバックエンドを features で選びます（`glfw`・`sdl3`・`vulkan`）。選んだバックエンドが使うライブラリも、自動で依存に加わります。`vulkan` は、インストール済みの Vulkan SDK を使います（[依存ライブラリの仕様](../specs/dependencies.md#features条件付き機能)）。
 

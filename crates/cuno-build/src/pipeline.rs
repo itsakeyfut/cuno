@@ -1052,7 +1052,10 @@ fn link_inputs(
     };
     for dependency in package.dependencies_in_build_order().into_iter().rev() {
         let name = &dependency.manifest.package.name;
-        if let Some(built) = built.iter().find(|b| b.package == *name) {
+        // Every library it makes: a recipe may install several, each
+        // named in its `links` (`dependencies.md`, "Using existing
+        // libraries through recipes").
+        for built in built.iter().filter(|b| b.package == *name) {
             inputs.libraries.push(built.library.clone());
             inputs.waits.push(built.step);
         }
