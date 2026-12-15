@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-/* The runtime's interface (test_main.c), shared with cuno/test.hpp. */
+/* The runtime's interface (test_main.c). */
 
 enum { CUNO_TEST_SIGNED, CUNO_TEST_UNSIGNED, CUNO_TEST_FLOAT, CUNO_TEST_POINTER };
 enum { CUNO_TEST_EQ, CUNO_TEST_NE, CUNO_TEST_LT, CUNO_TEST_LE, CUNO_TEST_GT, CUNO_TEST_GE };
@@ -40,10 +40,6 @@ typedef struct cuno_test_value {
     } as;
 } cuno_test_value;
 
-/* `unit` stands for the translation unit registering: test.hpp passes an
- * address of which each has its own (testing.md, "Common rules"). */
-void cuno_test_register(const char *name, const char *file, int line, void (*run)(void *),
-                        void *context, const void *unit);
 void cuno_test_register_macro(const char *name, const char *file, int line,
                               void (*run)(void *));
 void cuno_test_fail(const char *file, int line, const char *message, int fatal);

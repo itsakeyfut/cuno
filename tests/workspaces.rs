@@ -150,9 +150,8 @@ fn three() -> Project {
         )
         .file(
             "game/tests/value.cpp",
-            "#include <cuno/test.hpp>\n#include <engine.h>\n\
-             static cuno::test::suite s = [] { cuno::test::test(\"value\", [] {\n\
-             cuno::test::expect(cuno::test::eq(engine_value(), 42)); }); };\n",
+            "#include <cuno/test.h>\n#include <engine.h>\n\
+             cuno_test(\"value\") { cuno_check_eq(engine_value(), 42); }\n",
         )
 }
 
@@ -396,9 +395,8 @@ fn members_run_and_test_in_their_own_root() {
             // In the first member, so a later member's passing tests cannot
             // decide the exit code.
             "engine/tests/fails.cpp",
-            "#include <cuno/test.hpp>\n\
-             static cuno::test::suite s = [] { cuno::test::test(\"fails\", [] {\n\
-             cuno::test::expect(cuno::test::eq(1, 2)); }); };\n",
+            "#include <cuno/test.h>\n\
+             cuno_test(\"fails\") { cuno_check_eq(1, 2); }\n",
         );
     let run = cuno_in(
         &p,

@@ -220,7 +220,7 @@ help: name the package with --name
 
 書き方は言語に合わせる。
 
-- C++: ヘッダは `#pragma once`。`add` は識別子の名前空間に入れる（`my-lib` なら `my_lib::add`）。C++20 以降のモダン API のテストは `cuno::test::` を省略せずに書く（`using namespace` をすると、`test` などの名前のパッケージとぶつかる）。
+- C++: ヘッダは `#pragma once`。`add` は識別子の名前空間に入れる（`my-lib` なら `my_lib::add`）。
   - 理由: 依存するパッケージどうしで、名前がぶつからないようにする。
 - C: ヘッダはインクルードガード（`<NAME>_<NAME>_H`。`my-lib` なら `MY_LIB_MY_LIB_H`）。
   - 関数名に識別子を接頭辞として付ける（`my-lib` なら `my_lib_add`）。
@@ -228,7 +228,7 @@ help: name the package with --name
   - 宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。
     - 理由: C++ のパッケージがこのライブラリに依存したとき、名前の付け方（マングリング）が合わずにリンクで失敗しないようにする。
 
-テストの書き方は `cuno new` と同じく規格で選ぶ（C++20 以降はモダン API、C++17 と C はマクロ API。[テストの仕様](testing.md)）。`main` は書かない（`cuno test` が用意する）。
+テストは `cuno new` と同じく、どの規格でも `cuno/test.h` のマクロで書く（[テストの仕様](testing.md)）。`main` は書かない（`cuno test` が用意する）。
 
 #### 表示とエラー
 

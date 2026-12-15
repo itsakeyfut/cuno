@@ -133,7 +133,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [設定�
 
 ## ctest とテストフレームワークから
 
-cuno のテストは、同梱のヘッダで書き、`cuno test` で動かします。書き方は [テストの仕様](../specs/testing.md) にあります。C++20 では `cuno/test.hpp`、C と C++17 では `cuno/test.h` を使います。
+cuno のテストは、同梱のヘッダで書き、`cuno test` で動かします。書き方は [テストの仕様](../specs/testing.md) にあります。C でも C++ のどの規格でも、`cuno/test.h` のマクロを使います。
 
 | ctest / テストフレームワークで | cuno で |
 |---|---|
@@ -142,12 +142,12 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 | `ctest -R pattern` | `cuno test pattern`（名前に含む文字列で絞り込む） |
 | `ctest -j8` | `cuno test -j 8`。テストは並列に動き（並列数の既定は CPU コア数）、1 つずつ別のプロセスで動く |
 | `ctest --output-on-failure` | 何もしない。失敗したテストの出力は既定で表示される。常に表示するなら `cuno test --nocapture` |
-| GoogleTest の `TEST(Suite, Name)` | `test("name", [] { ... })`（C++20）、`cuno_test("name")`（C / C++17） |
-| `EXPECT_EQ(a, b)` / `ASSERT_EQ(a, b)` | `expect(eq(a, b))` / `require(eq(a, b))`、または `cuno_check_eq(a, b)` / `cuno_require_eq(a, b)` |
-| Catch2 の `CHECK` / `REQUIRE`、doctest の `CHECK` / `REQUIRE` | `expect` / `require`、または `cuno_check` / `cuno_require` |
-| 浮動小数点数の比較（`EXPECT_NEAR`、`Approx`） | `approx(a, b, 誤差)`、`cuno_check_approx(a, b, 誤差)` |
-| `EXPECT_THROW` | `throws<例外型>(関数)` |
-| `GTEST_SKIP()` | `skip(理由)`、`cuno_skip(理由)` |
+| GoogleTest の `TEST(Suite, Name)` | `cuno_test("name") { ... }` |
+| `EXPECT_EQ(a, b)` / `ASSERT_EQ(a, b)` | `cuno_check_eq(a, b)` / `cuno_require_eq(a, b)` |
+| Catch2 の `CHECK` / `REQUIRE`、doctest の `CHECK` / `REQUIRE` | `cuno_check` / `cuno_require` |
+| 浮動小数点数の比較（`EXPECT_NEAR`、`Approx`） | `cuno_check_approx(a, b, 誤差)` |
+| `EXPECT_THROW` | cuno のテストにはない。例外を確かめるテストは、`[test] framework` で GoogleTest・Catch2・doctest のまま動かす |
+| `GTEST_SKIP()` | `cuno_skip(理由)` |
 | 既存の GoogleTest / Catch2 / doctest のテストをそのまま動かす | `[test] framework` にその名前（`googletest` / `catch2` / `doctest`）を書く。cuno が取ってきてビルドし、1 つずつ実行する |
 | ベンチマーク（Google Benchmark など） | 未対応（M10、`cuno bench`） |
 

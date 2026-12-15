@@ -1,6 +1,6 @@
 # testing-cpp
 
-Tests in C++20, written with `cuno/test.hpp`, which cuno bundles. Unit tests sit in `src/text.cpp` beside the code they check, inside `#ifdef CUNO_TEST`, so they can reach its unnamed namespace and are left out of `cuno build`. The integration test in `tests/trim.cpp` uses the package through its header, and is a test executable of its own.
+Tests in C++20, written with `cuno/test.h`, which cuno bundles: the same macros C and every C++ standard use. Unit tests sit in `src/text.cpp` beside the code they check, inside `#ifdef CUNO_TEST`, so they can reach its unnamed namespace and are left out of `cuno build`. The integration test in `tests/trim.cpp` uses the package through its header, and is a test executable of its own.
 
 ```sh
 cuno build

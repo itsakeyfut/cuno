@@ -208,9 +208,9 @@ support::per_compiler! {
     /// templates or in cuno's bundled test headers is a finding under the
     /// default preset.
     ///
-    /// Mutation: put `bugprone-throwing-static-initialization` or
-    /// `bugprone-exception-escape` back in the preset, or drop the NOLINT on
-    /// `CUNO_TEST_VALUE`'s conditional; the test of each compiler here fails.
+    /// Mutation: put `bugprone-exception-escape` back in the preset, or drop
+    /// the NOLINT on `CUNO_TEST_VALUE`'s conditional; the test of each
+    /// compiler here fails.
     a_fresh_package_lints_clean = fresh_package_lints_clean,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }

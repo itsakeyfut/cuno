@@ -43,23 +43,16 @@ Boom. The heavy part of testing C++ was never writing the tests; it was this set
 
 - **Nothing to fetch**: the test headers ship with cuno. Use them the moment `cuno new` finishes ([Testing specification](../specs/testing.md#requirements-for-a)).
 - **Tests live right next to your code**: write them inside `#ifdef CUNO_TEST` and they vanish from the normal build. You can even test `static` functions nobody outside the file can see ([Testing specification](../specs/testing.md#recommended-split-and-the-cuno-new-sample)).
-- **One test crashes, the rest keep going**: every test runs in its own process. Only the test that crashed fails, and even with exceptions turned off, `require` stops just that one test ([Testing specification](../specs/testing.md#execution-model-one-process-per-test)).
+- **One test crashes, the rest keep going**: every test runs in its own process. Only the test that crashed fails, and even with exceptions turned off, `cuno_require` stops just that one test ([Testing specification](../specs/testing.md#execution-model-one-process-per-test)).
 - **Parallel runs, no tangled output**: standard output and standard error are captured per test, and you only see them for the tests that failed ([Testing specification](../specs/testing.md#execution)).
 - **Your program's output can't fake a result**: results reach cuno through a file. Whatever your program prints, cuno never reads it as a result ([Testing specification](../specs/testing.md#contract-between-cuno-and-test-executables)).
 - **A test that never ran is never a pass**: if a file in `tests/` registers no tests, that's an error. Tests written for some other framework can't sneak through as a silent "0 tests, all passed" ([Testing specification](../specs/testing.md#output)).
 
-## Two ways to write tests
+## One way to write tests
 
-Not sure which header to pick? On C++20 or later, use `cuno/test.hpp`. Otherwise, `cuno/test.h`.
+In C and in every C++ standard, tests are written with the lowercase macros of the bundled header `cuno/test.h`. Even in a package that mixes C and C++, nothing changes ([Testing specification](../specs/testing.md#writing-tests-macro-api)).
 
-| Header | When to use it | Form |
-|---|---|---|
-| `cuno/test.hpp` | C++20 and later | No macros. Namespace `cuno::test` |
-| `cuno/test.h` | C (C11 and later) and C++17 | Lowercase macros. Prefix `cuno_` |
-
-Either way, running and output are exactly the same ([Testing specification](../specs/testing.md#writing-tests-two-entry-points)). Each file uses the form for its own language, such as `cuno/test.h` for a `.c` file in a C++ package ([Testing specification](../specs/testing.md#common-rules)).
-
-## Writing tests in the same file as the code (C++20)
+## Writing tests in the same file as the code
 
 Put the test right next to the function it checks. No separate test file needed. The one rule: the file with `main` (the entry file) is left out of the test build, so write tests in your other files ([Testing specification](../specs/testing.md#recommended-split-and-the-cuno-new-sample)).
 
@@ -68,25 +61,22 @@ Put the test right next to the function it checks. No separate test file needed.
 int add(int a, int b) { return a + b; }
 
 #ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
+#include <cuno/test.h>
 
-    test("add works", [] {
-        expect(eq(add(1, 2), 3));     // keeps going on failure
-        require(eq(add(0, 0), 0));    // stops this test on failure
-    });
-};
+cuno_test("add works") {
+    cuno_check_eq(add(1, 2), 3);     // keeps going on failure
+    cuno_require_eq(add(0, 0), 0);   // stops this test on failure
+}
 #endif
 ```
 
-- To register tests, just place a `suite` as a static variable. Its tests register themselves when the program starts. cuno never scans your sources to find tests ([Testing specification](../specs/testing.md#common-rules)).
-- `eq` / `ne` / `lt` / `le` / `gt` / `ge` show the values of both sides when they fail. You can write `expect(add(1, 2) == 3)` too, but then you don't get the values ([Testing specification](../specs/testing.md#modern-api-c20-and-later)).
-- There's also `approx` for floating-point numbers, `throws` / `nothrow` for exceptions, `info` for extra context and `skip` for skipping (see the table in the same section).
+- Just write `cuno_test("name")`, and the test registers itself when the program starts. cuno never scans your sources to find tests ([Testing specification](../specs/testing.md#common-rules)).
+- `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge` show the values of both sides when they fail. You can write `cuno_check(add(1, 2) == 3)` too, but then you don't get the values ([Testing specification](../specs/testing.md#writing-tests-macro-api)).
+- There's also `cuno_check_approx` for floating-point numbers, `cuno_info` for extra context and `cuno_skip` for skipping (see the table in the same section). There's nothing for checking exceptions. If you want to check exceptions, you can use GoogleTest, Catch2 or doctest ("Settings" below).
 
 ## Writing tests in C
 
-C gets tests too. A C package writes only `c-std` in `Cuno.toml` ([Configuration files specification](../specs/manifest.md#package)). In C, use the macros in `cuno/test.h`. In a build where `CUNO_TEST` is not defined, `cuno_test` disappears on its own, so you don't even need an `#ifdef` ([Testing specification](../specs/testing.md#macro-api-c--c17)).
+C gets tests too. A C package writes only `c-std` in `Cuno.toml` ([Configuration files specification](../specs/manifest.md#package)). You write them the same way as in C++, with the macros in `cuno/test.h`. In a build where `CUNO_TEST` is not defined, `cuno_test` disappears on its own, so you don't even need an `#ifdef` ([Testing specification](../specs/testing.md#writing-tests-macro-api)).
 
 ```c
 // src/clamp.c
@@ -120,17 +110,13 @@ Files in `tests/` don't need `#ifdef CUNO_TEST` around them. Drop the file in an
 
 ```cpp
 // tests/calc_test.cpp
-#include <cuno/test.hpp>
+#include <cuno/test.h>
 
 int add(int a, int b);
 
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-
-    test("add is commutative", [] {
-        expect(eq(add(2, 3), add(3, 2)));
-    });
-};
+cuno_test("add is commutative") {
+    cuno_check_eq(add(2, 3), add(3, 2));
+}
 ```
 
 - Subdirectories of `tests/` are where helper code shared between tests goes. They don't become test executables themselves ([Testing specification](../specs/testing.md#execution)).
@@ -196,6 +182,5 @@ Got tests written with GoogleTest, Catch2 or doctest? Put the framework's name (
 
 - Sanitizers (`cuno test --sanitize address` and the like): Planned (M10, #517).
 - Tests that check that something crashes: Planned (M10, #536).
-- One way to write tests for both C and C++ (the `cuno/test.h` macros): Planned (M10, #537).
 - Coverage (`cuno test --coverage`) and benchmarks (`cuno bench`): Planned (M10, [roadmap](../roadmap.md#m10-testing-enhancements)).
 - Testing in OS, embedded and other environments without a standard library: Planned (no date set, [roadmap](../roadmap.md#future-considerations)).

@@ -1709,7 +1709,7 @@ fn check_targets_package(broken: &str) -> Project {
         )
         .file(
             "tests/t.cpp",
-            &format!("{test}#include <cuno/test.hpp>\nstatic cuno::test::suite tests = [] {{\n    cuno::test::test(\"passes\", [] {{}});\n}};\n"),
+            &format!("{test}#include <cuno/test.h>\ncuno_test(\"passes\") {{}}\n"),
         )
 }
 

@@ -22,9 +22,11 @@ pub enum ListError {
         /// The two places, as shown (`src/a.cpp:3`).
         places: [String; 2],
     },
-    /// A `test.hpp` test registered more than once from one place by one
-    /// translation unit: a loop, or a function that declares it called
-    /// twice.
+    /// A test registered more than once from one place by one translation
+    /// unit, in a record that numbers its unit: the C++20 API's, which
+    /// cuno no longer ships; the record's fields stay one release
+    /// (`docs/en/specs/testing.md`, "Contract between cuno and test
+    /// executables").
     RegisteredTwice {
         /// The name.
         name: String,
@@ -76,7 +78,7 @@ impl ListError {
                 "give each registration its own name, such as with the loop's index"
             }
             ListError::InHeader { .. } => {
-                "cuno_test does not support tests in headers; move it into a source file, or use cuno/test.hpp"
+                "cuno_test does not support tests in headers; move it into a source file"
             }
             ListError::NoTest { .. } => {
                 "write its tests with cuno/test.h, or set [test] framework to the one they are written with"
@@ -139,10 +141,9 @@ pub fn tests_to_run(
                 places: [at(first), at(r)],
             });
         }
-        // One place twice is one test for `test.hpp` when the copies come
-        // from different translation units, which is how a test in a
-        // header is meant to be written; twice from one unit, the later one
-        // would never run (`testing.md`, "Common rules").
+        // One place twice from one numbered unit: the later one would never
+        // run. Only the retired C++20 API numbered its units; the macro API
+        // writes 0.
         if r.unit != 0 && earlier.iter().any(|e| e.name == r.name && e.unit == r.unit) {
             return Err(ListError::RegisteredTwice {
                 name: r.name.clone(),
@@ -188,8 +189,9 @@ pub fn tests_to_run(
 mod tests {
     use super::*;
 
-    /// A registration; a `test.hpp` one comes from a translation unit of its
-    /// own, as a header's copies do, and a macro one says none.
+    /// A registration; a record of the retired C++20 API comes from a
+    /// translation unit of its own, as a header's copies did, and a macro
+    /// one says none.
     fn registration(name: &str, file: &str, line: u32, macro_api: bool) -> Registration {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let unit = if macro_api {
@@ -289,8 +291,8 @@ mod tests {
     /// A macro-API test registered twice from one place is in a header,
     /// which that API does not support.
     ///
-    /// Mutation: merge macro registrations as `test.hpp`'s are; this test
-    /// fails.
+    /// Mutation: merge macro registrations as the retired C++20 API's were;
+    /// this test fails.
     #[test]
     fn a_macro_test_in_a_header_is_an_error() {
         let list = [
@@ -490,7 +492,7 @@ mod tests {
         let err = tests_to_run(&mixed, None, false, None, root, "tests", CASE).unwrap_err();
         assert_eq!(
             err.help(),
-            "cuno_test does not support tests in headers; move it into a source file, or use cuno/test.hpp"
+            "cuno_test does not support tests in headers; move it into a source file"
         );
     }
 

@@ -1,6 +1,6 @@
 //! cuno's bundled test headers and runtime (`crates/cuno-build/headers/cuno/`), compiled with
 //! each compiler here: tests register, run one at a time and report through
-//! the result file, in C, C++17 and C++20, in one executable; and a normal
+//! the result file, in C, C++17, C++20 and C++23, in one executable; and a normal
 //! build of a file holding tests compiles none of them.
 //! See docs/en/specs/testing.md.
 //!
@@ -102,13 +102,14 @@ enum Std {
     C11,
     Cxx17,
     Cxx20,
+    Cxx23,
 }
 
 impl Std {
     fn language(self) -> Language {
         match self {
             Std::C11 => Language::C,
-            Std::Cxx17 | Std::Cxx20 => Language::Cxx,
+            Std::Cxx17 | Std::Cxx20 | Std::Cxx23 => Language::Cxx,
         }
     }
 }
@@ -132,8 +133,18 @@ const TEST: Flags = Flags {
     lto: false,
 };
 
+const CXX17: Flags = Flags {
+    std: Std::Cxx17,
+    ..TEST
+};
+
 const CXX20: Flags = Flags {
     std: Std::Cxx20,
+    ..TEST
+};
+
+const CXX23: Flags = Flags {
+    std: Std::Cxx23,
     ..TEST
 };
 
@@ -153,6 +164,10 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
                 Std::C11 => "/std:c11",
                 Std::Cxx17 => "/std:c++17",
                 Std::Cxx20 => "/std:c++20",
+                // As cuno passes `cxx-std = "c++23"`: clang-cl ignores
+                // `/std:c++23`, so it gets clang's own switch.
+                Std::Cxx23 if compiler == Compiler::ClangCl => "/clang:-std=c++23",
+                Std::Cxx23 => "/std:c++23",
             });
             if cxx && flags.exceptions {
                 cmd.arg("/EHsc");
@@ -189,6 +204,10 @@ fn compile(compiler: Compiler, flags: Flags, source: &Path, object: &str) -> Opt
                 Std::C11 => "-std=c11",
                 Std::Cxx17 => "-std=c++17",
                 Std::Cxx20 => "-std=c++20",
+                // As cuno passes it to Apple Clang, which `gcc` is on
+                // macOS: `c++23` came with LLVM 17's.
+                Std::Cxx23 if cfg!(target_os = "macos") => "-std=c++2b",
+                Std::Cxx23 => "-std=c++23",
             });
             if cxx && !flags.exceptions {
                 cmd.arg("-fno-exceptions");
@@ -403,76 +422,106 @@ cuno_test("cxx17_fails") {
 }
 "#;
 
-const CXX20_TESTS: &str = r#"#include <cuno/test.hpp>
-#include <string>
-#include <vector>
+/// The macro API's tests for one C++ standard, every name starting with
+/// `prefix` (names must differ within one executable). The file stops
+/// unless it is compiled as at least `std`, so that a flag the compiler
+/// ignored cannot pass as that standard: `_MSVC_LANG` on cl and clang-cl,
+/// whose `__cplusplus` stays 199711 without `/Zc:__cplusplus`.
+fn cxx_tests(prefix: &str, std: Std) -> String {
+    let below = match std {
+        Std::Cxx20 => "< 202002L",
+        // GCC before 14 calls C++23 202100.
+        Std::Cxx23 => "<= 202002L",
+        Std::C11 | Std::Cxx17 => unreachable!("C and C++17 have their own sources"),
+    };
+    CXX_TESTS.replace("cxx_", prefix).replace("BELOW", below)
+}
 
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-    test("cxx20 passes", [] {
-        std::vector<int> v{1, 2, 3};
-        expect(eq(v.size(), 3));
-        expect(true);
-        expect(approx(0.1 + 0.2, 0.3, 1e-9));
-        expect(ne(std::string("a"), "b"));
-    });
-    test("cxx20 check goes on", [] {
-        info("n = ", 42);
-        expect(eq(std::string("abc"), "abd"));
-        expect(lt(2, 1));
-    });
-    test("cxx20 require ends", [] {
-        require(false);
-        expect(false);
-    });
-    test("cxx20 skips", [] { skip("later"); });
-#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-    test("cxx20 exceptions", [] {
-        expect(throws<int>([] { throw 1; }));
-        expect(nothrow([] {}));
-        expect(throws<int>([] {}));
-    });
+const CXX_TESTS: &str = r#"#include <cuno/test.h>
+#include <vector>
+#if (defined(_MSVC_LANG) ? _MSVC_LANG : __cplusplus) BELOW
+#error "not compiled as the standard this test names"
 #endif
-};
+cuno_test("cxx_passes") {
+    std::vector<int> v{1, 2, 3};
+    cuno_check_eq(v.size(), 3u);
+    cuno_check(true);
+    cuno_check_approx(0.1 + 0.2, 0.3, 1e-9);
+    cuno_check_ne(v.data(), nullptr);
+}
+cuno_test("cxx_check_goes_on") {
+    cuno_info("n = %d", 42);
+    cuno_check_eq(1 + 2, 4);
+    cuno_check_lt(2, 1);
+}
+cuno_test("cxx_require_ends") {
+    cuno_require(false);
+    cuno_check(false);
+}
+cuno_test("cxx_skips") { cuno_skip("later"); }
 "#;
 
-/// Every test, in C, C++17 and C++20 in one executable (a package
-/// may mix the two languages, testing.md, "Common rules"), is listed
-/// once, runs alone, and reports through the result file: failures with
-/// their place and values, `info`, skips, a `require` that ends the test, and
-/// the exit code.
+/// What [`cxx_tests`] reports, test by test, for the file `file` and the
+/// names starting with `prefix`.
+fn cxx_expected(file: &str, prefix: &str) -> Vec<(String, i32, String)> {
+    [
+        ("passes", 0, "done".to_owned()),
+        (
+            "check_goes_on",
+            1,
+            format!(
+                "info n = 42\n\
+                 fail {file}:15 eq(1 + 2, 4) failed\\n  left:  3\\n  right: 4\n\
+                 fail {file}:16 lt(2, 1) failed\\n  left:  2\\n  right: 1\n\
+                 done"
+            ),
+        ),
+        (
+            "require_ends",
+            1,
+            format!("fail {file}:19 require(false) failed\ndone"),
+        ),
+        ("skips", 0, "skip later".to_owned()),
+    ]
+    .into_iter()
+    .map(|(name, code, events)| (format!("{prefix}{name}"), code, events))
+    .collect()
+}
+
+/// Every test, in C, C++17, C++20 and C++23 in one executable (a package
+/// may mix the two languages, testing.md, "Common rules"), written with the
+/// one macro API, is listed once, runs alone, and reports through the
+/// result file: failures with their place and values, `info`, skips, a
+/// `require` that ends the test, and the exit code.
 ///
 /// Mutations, each failing this test:
-/// - register nothing in `cuno_test` or in `test` (the list is short);
+/// - register nothing in `cuno_test`;
 /// - drop the Clang branch's `constructor` attribute (Clang registers no C
 ///   test);
-/// - let `cuno_test_compare` or `detail::compare` pass a failed comparison;
+/// - let `cuno_test_compare` pass a failed comparison;
 /// - let a fatal failure return (the check after a `require` reports);
 /// - write `done` before running the test, or not at all;
-/// - compare a negative signed value as unsigned (`-1 < 1u` fails).
+/// - compare a negative signed value as unsigned (`-1 < 1u` fails);
+/// - in `CUNO_TEST_TRUTH`, add two enumerators of different enumerations
+///   (`expected + 0 * (CUNO_TEST_EQ + CUNO_TEST_SIGNED)`), valid C and
+///   C++17 that C++20 deprecates: every C++20 and C++23 file stops under
+///   the promised flags while C and C++17 still compile.
 #[test]
 fn tests_register_run_and_report_on_every_compiler() {
     for &compiler in COMPILERS {
         let p = Project::new()
             .file("c_tests.c", C_TESTS)
             .file("cxx17_tests.cpp", CXX17_TESTS)
-            .file("cxx20_tests.cpp", CXX20_TESTS);
-        let c = TEST;
-        let cxx17 = Flags {
-            std: Std::Cxx17,
-            ..TEST
-        };
-        let cxx20 = Flags {
-            std: Std::Cxx20,
-            ..TEST
-        };
+            .file("cxx20_tests.cpp", &cxx_tests("cxx20_", Std::Cxx20))
+            .file("cxx23_tests.cpp", &cxx_tests("cxx23_", Std::Cxx23));
         let Some(exe) = build(
             &p,
             compiler,
             &[
-                ("c_tests.c", c),
-                ("cxx17_tests.cpp", cxx17),
-                ("cxx20_tests.cpp", cxx20),
+                ("c_tests.c", TEST),
+                ("cxx17_tests.cpp", CXX17),
+                ("cxx20_tests.cpp", CXX20),
+                ("cxx23_tests.cpp", CXX23),
             ],
             true,
             "tests",
@@ -484,11 +533,11 @@ fn tests_register_run_and_report_on_every_compiler() {
             names(&p, &exe),
             "c_passes\nc_check_goes_on\nc_require_ends\nc_skips\n\
              cxx17_passes\ncxx17_fails\n\
-             cxx20 passes\ncxx20 check goes on\ncxx20 require ends\ncxx20 skips\n\
-             cxx20 exceptions\n",
+             cxx20_passes\ncxx20_check_goes_on\ncxx20_require_ends\ncxx20_skips\n\
+             cxx23_passes\ncxx23_check_goes_on\ncxx23_require_ends\ncxx23_skips\n",
             "{who}"
         );
-        let expected: [(&str, i32, &str); 11] = [
+        let mut expected: Vec<(String, i32, String)> = [
             ("c_passes", 0, "done"),
             (
                 "c_check_goes_on",
@@ -510,31 +559,16 @@ fn tests_register_run_and_report_on_every_compiler() {
                 1,
                 "fail cxx17_tests.cpp:11 require_false(true) failed\ndone",
             ),
-            ("cxx20 passes", 0, "done"),
-            (
-                "cxx20 check goes on",
-                1,
-                "info n = 42\n\
-                 fail cxx20_tests.cpp:16 eq failed\\n  left:  \"abc\"\\n  right: \"abd\"\n\
-                 fail cxx20_tests.cpp:17 lt failed\\n  left:  2\\n  right: 1\n\
-                 done",
-            ),
-            (
-                "cxx20 require ends",
-                1,
-                "fail cxx20_tests.cpp:20 require failed\ndone",
-            ),
-            ("cxx20 skips", 0, "skip later"),
-            (
-                "cxx20 exceptions",
-                1,
-                "fail cxx20_tests.cpp:28 throws failed: nothing was thrown\ndone",
-            ),
-        ];
+        ]
+        .into_iter()
+        .map(|(name, code, events)| (name.to_owned(), code, events.to_owned()))
+        .collect();
+        expected.extend(cxx_expected("cxx20_tests.cpp", "cxx20_"));
+        expected.extend(cxx_expected("cxx23_tests.cpp", "cxx23_"));
         for (name, code, events) in expected {
             assert_eq!(
-                exact(&p, &exe, name),
-                (Some(code), events.to_owned()),
+                exact(&p, &exe, &name),
+                (Some(code), events),
                 "{who}: {name}"
             );
         }
@@ -542,66 +576,77 @@ fn tests_register_run_and_report_on_every_compiler() {
 }
 
 /// `require` ends a test with exceptions disabled, as games build
-/// (testing.md, "Common rules").
+/// (testing.md, "Common rules"), in C++20 and C++23.
 ///
-/// Mutation: end a fatal failure by throwing; the file does not compile
+/// Mutation: end a fatal failure by throwing; the files do not compile
 /// without exceptions, or the check after `require` reports.
 #[test]
 fn require_ends_a_test_without_exceptions() {
     for &compiler in COMPILERS {
-        let p = Project::new().file("t.cpp", CXX20_TESTS);
-        let flags = Flags {
-            std: Std::Cxx20,
-            test: true,
-            exceptions: false,
-            lto: false,
-        };
-        let Some(exe) = build(&p, compiler, &[("t.cpp", flags)], true, "t") else {
-            continue;
-        };
-        assert!(
-            !names(&p, &exe).contains("exceptions"),
-            "{}",
-            compiler.name()
-        );
-        assert_eq!(
-            exact(&p, &exe, "cxx20 require ends"),
-            (Some(1), "fail t.cpp:20 require failed\ndone".to_owned()),
-            "{}",
-            compiler.name()
-        );
-    }
-}
-
-const SHARED_HPP: &str = r#"#include <cuno/test.hpp>
-inline int twice(int x) { return 2 * x; }
-static cuno::test::suite shared_tests = [] {
-    cuno::test::test("twice doubles", [] { cuno::test::expect(cuno::test::eq(twice(2), 4)); });
-};
-"#;
-
-/// `--list` writes a record for every registration, with the place it
-/// names and the entry it came through, and leaves telling tests apart to
-/// cuno (testing.md, "Common rules"): a C++ test in a header two files
-/// include is listed twice from one place, and two tests of one name are
-/// listed from their own places. `--exact` runs the first registration.
-///
-/// Mutation: list each name once, drop a field from the `test` record,
-/// mark a `test.hpp` registration `macro`, or number a header's two copies
-/// as one translation unit; this test fails.
-#[test]
-fn every_registration_is_listed_with_its_place() {
-    let same = "#include <cuno/test.hpp>\n\
-                static cuno::test::suite s = [] { cuno::test::test(\"same\", [] {}); };\n";
-    for &compiler in COMPILERS {
         let p = Project::new()
-            .file("shared.hpp", SHARED_HPP)
-            .file("a.cpp", &format!("#include \"shared.hpp\"\n{same}"))
-            .file("b.cpp", &format!("#include \"shared.hpp\"\n\n{same}"));
+            .file("t20.cpp", &cxx_tests("cxx20_", Std::Cxx20))
+            .file("t23.cpp", &cxx_tests("cxx23_", Std::Cxx23));
+        let off = |std| Flags {
+            std,
+            exceptions: false,
+            ..TEST
+        };
         let Some(exe) = build(
             &p,
             compiler,
-            &[("a.cpp", CXX20), ("b.cpp", CXX20)],
+            &[("t20.cpp", off(Std::Cxx20)), ("t23.cpp", off(Std::Cxx23))],
+            true,
+            "t",
+        ) else {
+            continue;
+        };
+        for (file, prefix) in [("t20.cpp", "cxx20_"), ("t23.cpp", "cxx23_")] {
+            let name = format!("{prefix}require_ends");
+            assert_eq!(
+                exact(&p, &exe, &name),
+                (
+                    Some(1),
+                    format!("fail {file}:19 require(false) failed\ndone")
+                ),
+                "{}: {name}",
+                compiler.name()
+            );
+        }
+    }
+}
+
+const SHARED_HPP: &str = r#"#include <cuno/test.h>
+inline int twice(int x) { return 2 * x; }
+cuno_test("twice doubles") { cuno_check_eq(twice(2), 4); }
+"#;
+
+/// `--list` writes a record for every registration, with the place it
+/// names, `macro` and unit 0, and leaves telling tests apart to cuno
+/// (testing.md, "Common rules"): a C++ test in a header two files include
+/// is listed twice from one place, and two tests of one name are listed
+/// from their own places. `--exact` runs the first registration, here the
+/// one that passes.
+///
+/// Mutation: list each name once, drop a field from the `test` record,
+/// write another api than `macro` or another unit than 0, or run the last
+/// registration of a name; this test fails.
+#[test]
+fn every_registration_is_listed_with_its_place() {
+    for &compiler in COMPILERS {
+        let p = Project::new()
+            .file("shared.hpp", SHARED_HPP)
+            .file(
+                "a.cpp",
+                "#include \"shared.hpp\"\ncuno_test(\"same\") { cuno_check(1); }\n",
+            )
+            .file(
+                "b.cpp",
+                "#include \"shared.hpp\"\n\ncuno_test(\"same\") { cuno_check(0); }\n",
+            );
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[("a.cpp", CXX20), ("b.cpp", CXX23)],
             true,
             "shared",
         ) else {
@@ -609,27 +654,23 @@ fn every_registration_is_listed_with_its_place() {
         };
         let who = compiler.name();
         let text = list(&p, &exe);
-        // Each record ends with the translation unit that registered it.
-        let mut listed: Vec<(&str, &str)> = text
-            .lines()
-            .map(|record| record.rsplit_once(' ').unwrap())
-            .collect();
+        let mut listed: Vec<&str> = text.lines().collect();
         listed.sort_unstable();
-        let places: Vec<&str> = listed.iter().map(|(place, _)| *place).collect();
         assert_eq!(
-            places,
+            listed,
             [
-                "test same a.cpp 3 modern",
-                "test same b.cpp 4 modern",
-                "test twice doubles shared.hpp 4 modern",
-                "test twice doubles shared.hpp 4 modern",
+                "test same a.cpp 2 macro 0",
+                "test same b.cpp 3 macro 0",
+                "test twice doubles shared.hpp 3 macro 0",
+                "test twice doubles shared.hpp 3 macro 0",
             ],
             "{who}"
         );
-        // The header's two copies come from the two files' own units, which
-        // is what makes them one test rather than one registered twice.
-        assert_ne!(listed[2].1, listed[3].1, "{who}: {text}");
-        assert!(listed.iter().all(|(_, unit)| *unit != "0"), "{who}: {text}");
+        assert_eq!(
+            exact(&p, &exe, "same"),
+            (Some(0), "done".to_owned()),
+            "{who}"
+        );
         assert_eq!(
             exact(&p, &exe, "twice doubles"),
             (Some(0), "done".to_owned()),
@@ -638,7 +679,7 @@ fn every_registration_is_listed_with_its_place() {
     }
 }
 
-/// On every compiler, in C and C++17, a macro test is named by a string
+/// On every compiler, in C, C++17 and C++23, a macro test is named by a string
 /// with spaces and non-ASCII characters, and tests on the same line of two
 /// files both register and run by that name.
 ///
@@ -659,15 +700,20 @@ fn a_string_name_registers_on_every_compiler() {
             .file(
                 "c.cpp",
                 "#include <cuno/test.h>\ncuno_test(\"c++17: 足し算\") { cuno_check(1); }\n",
+            )
+            .file(
+                "d.cpp",
+                "#include <cuno/test.h>\ncuno_test(\"c++23: 引き算\") { cuno_check(1); }\n",
             );
-        let cxx17 = Flags {
-            std: Std::Cxx17,
-            ..TEST
-        };
         let Some(exe) = build(
             &p,
             compiler,
-            &[("a.c", TEST), ("b.c", TEST), ("c.cpp", cxx17)],
+            &[
+                ("a.c", TEST),
+                ("b.c", TEST),
+                ("c.cpp", CXX17),
+                ("d.cpp", CXX23),
+            ],
             true,
             "s",
         ) else {
@@ -678,7 +724,12 @@ fn a_string_name_registers_on_every_compiler() {
         listed.sort();
         assert_eq!(
             listed,
-            ["b: same line", "c++17: 足し算", "vector push 🧠"],
+            [
+                "b: same line",
+                "c++17: 足し算",
+                "c++23: 引き算",
+                "vector push 🧠"
+            ],
             "{who}"
         );
         for name in &listed {
@@ -721,12 +772,12 @@ fn an_msvc_c_test_build_needs_its_unit() {
     );
 }
 
-/// The macro API's registrations are marked `macro`, so that cuno can
-/// refuse one compiled more than once (a test in a header). Every compiler
+/// The macro API's registrations are marked `macro`, unit 0, so that cuno
+/// can refuse one compiled more than once (a test in a header). Every compiler
 /// lists both: on MSVC each C file's registration has a name of its own,
 /// made with its `CUNO_TEST_UNIT` (testing.md, "Common rules").
 ///
-/// Mutation: mark a macro registration `modern`, leave `CUNO_TEST_UNIT` out
+/// Mutation: mark a registration other than `macro`, leave `CUNO_TEST_UNIT` out
 /// of the MSVC name (a link error), or leave it out and make the name
 /// `selectany` (one registration silently gone); this test fails.
 #[test]
@@ -754,7 +805,7 @@ fn a_macro_test_in_a_header_is_listed_or_refused() {
     }
 }
 
-/// Every C and C++ test registers through link-time optimisation, which
+/// Every C and C++20 test registers through link-time optimisation, which
 /// drops what nothing refers to (`lto = true`, build.md). A C package is
 /// built on its own: a C++ object in the same executable keeps MSVC's
 /// initialiser section alive and would hide the loss.
@@ -771,8 +822,7 @@ fn registration_survives_link_time_optimisation() {
             )
             .file(
                 "cxx.cpp",
-                "#include <cuno/test.hpp>\n\
-                 static cuno::test::suite s = [] { cuno::test::test(\"in cxx\", [] {}); };\n",
+                "#include <cuno/test.h>\ncuno_test(\"in cxx\") { cuno_check(1); }\n",
             );
         let c = Flags { lto: true, ..TEST };
         let cxx = Flags { lto: true, ..CXX20 };
@@ -793,17 +843,26 @@ fn registration_survives_link_time_optimisation() {
     }
 }
 
-/// GCC compiles tests and the runtime without a `note:`: a value travels
-/// by pointer, since passing or returning the
-/// union holding a `long double` by value makes GCC note its ABI change in
-/// GCC 4.4 (`-Wpsabi`), which `-Werror` does not stop. Linux only: MinGW's
-/// GCC passes that union by reference anyway and notes nothing.
+/// GCC compiles tests, in C, C++17, C++20 and C++23, and the runtime
+/// without a `note:`: a value travels by pointer, since passing or
+/// returning the union holding a `long double` by value makes GCC note its
+/// ABI change in GCC 4.4 (`-Wpsabi`), which `-Werror` does not stop. Linux
+/// only: MinGW's GCC passes that union by reference anyway and notes
+/// nothing.
 ///
 /// Mutation: make `cuno_test_format` take its value by value again; GCC
-/// notes the ABI change where `test.hpp` calls it and this test fails.
+/// notes the ABI change in the runtime and this test fails.
 #[cfg(target_os = "linux")]
 #[test]
 fn gcc_notes_nothing_in_the_headers() {
+    let cxx = "#include <cuno/test.h>\n\
+               cuno_test(\"values\") {\n\
+                   long double x = 1.5L;\n\
+                   cuno_check_eq(1, 1);\n\
+                   cuno_check_eq(2.0f, 2.0f);\n\
+                   cuno_check_eq(x, x);\n\
+                   cuno_check_approx(1.0, 1.0, 0.1);\n\
+               }\n";
     let p = Project::new()
         .file(
             "c.c",
@@ -816,42 +875,15 @@ fn gcc_notes_nothing_in_the_headers() {
                  cuno_check_approx(1.0, 1.0, 0.1);\n\
              }\n",
         )
-        .file(
-            "cxx17.cpp",
-            "#include <cuno/test.h>\n\
-             cuno_test(\"values\") {\n\
-                 long double x = 1.5L;\n\
-                 cuno_check_eq(1, 1);\n\
-                 cuno_check_eq(2.0f, 2.0f);\n\
-                 cuno_check_eq(x, x);\n\
-                 cuno_check_approx(1.0, 1.0, 0.1);\n\
-             }\n",
-        )
-        .file(
-            "cxx20.cpp",
-            "#include <cuno/test.hpp>\n\
-             static cuno::test::suite s = [] {\n\
-                 using namespace cuno::test;\n\
-                 test(\"values\", [] {\n\
-                     long double x = 1.5L;\n\
-                     expect(eq(1, 1));\n\
-                     expect(eq(2.0, 2.0));\n\
-                     expect(eq(x, x));\n\
-                     expect(approx(1.0, 1.0, 0.1));\n\
-                 });\n\
-             };\n",
-        );
+        .file("cxx17.cpp", cxx)
+        .file("cxx20.cpp", cxx)
+        .file("cxx23.cpp", cxx);
     let main = headers().join("cuno").join("test_main.c");
     let sources = [
         (p.path().join("c.c"), TEST),
-        (
-            p.path().join("cxx17.cpp"),
-            Flags {
-                std: Std::Cxx17,
-                ..TEST
-            },
-        ),
+        (p.path().join("cxx17.cpp"), CXX17),
         (p.path().join("cxx20.cpp"), CXX20),
+        (p.path().join("cxx23.cpp"), CXX23),
         (main, TEST),
     ];
     for (i, (source, flags)) in sources.iter().enumerate() {
@@ -870,29 +902,22 @@ fn gcc_notes_nothing_in_the_headers() {
 }
 
 /// Without `CUNO_TEST`, a file holding tests compiles with no warning and
-/// runs no test code: it links without the runtime (testing.md, "Common
-/// rules"), and a suite's function is never called.
+/// runs no test code, in C, C++17, C++20 and C++23: it links without the
+/// runtime (testing.md, "Common rules").
 ///
-/// Mutation: register in a normal build (the link fails on the runtime's
-/// missing symbols), leave out the C++ header's no-op runtime for a normal
-/// build (GCC at `-O0` then fails to link), or call the suite's function
-/// without `CUNO_TEST` (the program prints); this test fails.
+/// Mutation: register in a normal build; the link fails on the runtime's
+/// missing symbols and this test fails.
 #[test]
 fn a_normal_build_compiles_no_test() {
     let program = "int main(void) { return add(1, 2) == 3 ? 0 : 1; }\n";
     for &compiler in COMPILERS {
         let p = Project::new()
             .file("c.c", &format!("{C_TESTS}{program}"))
-            .file("cxx17.cpp", &CXX17_TESTS.replace("cxx17_", "normal17_"))
-            .file("cxx20.cpp", CXX20_TESTS)
-            .file(
-                "declares.cpp",
-                "#include <cuno/test.hpp>
-#include <cstdio>
-                 static cuno::test::suite declared = [] { std::puts(\"declared\"); };
-",
-            );
-        let normal = Flags {
+            .file("cxx17.cpp", CXX17_TESTS)
+            .file("cxx20.cpp", &cxx_tests("cxx20_", Std::Cxx20))
+            .file("cxx23.cpp", &cxx_tests("cxx23_", Std::Cxx23));
+        let normal = |std| Flags {
+            std,
             test: false,
             ..TEST
         };
@@ -900,28 +925,10 @@ fn a_normal_build_compiles_no_test() {
             &p,
             compiler,
             &[
-                ("c.c", normal),
-                (
-                    "cxx17.cpp",
-                    Flags {
-                        std: Std::Cxx17,
-                        ..normal
-                    },
-                ),
-                (
-                    "cxx20.cpp",
-                    Flags {
-                        std: Std::Cxx20,
-                        ..normal
-                    },
-                ),
-                (
-                    "declares.cpp",
-                    Flags {
-                        std: Std::Cxx20,
-                        ..normal
-                    },
-                ),
+                ("c.c", normal(Std::C11)),
+                ("cxx17.cpp", normal(Std::Cxx17)),
+                ("cxx20.cpp", normal(Std::Cxx20)),
+                ("cxx23.cpp", normal(Std::Cxx23)),
             ],
             false,
             "normal",
@@ -930,20 +937,15 @@ fn a_normal_build_compiles_no_test() {
         };
         let run = p.run(&exe, &[]);
         assert_eq!(run.code, Some(0), "{}", compiler.name());
-        assert_eq!(run.stdout, "", "{}: a suite ran", compiler.name());
     }
 }
 
-const EDGE_CPP: &str = r#"#include <cuno/test.hpp>
-#include <climits>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-    test("signs", [] { expect(eq(-1, UINT_MAX)); expect(lt(-1, 0u)); });
-    test("escapes", [] { info("a\tb\\c\rd"); });
-    test("floats", [] { expect(approx(1.5, 2.0, 0.25)); expect(eq(0.5, 0.25)); });
-    test("null text", [] { const char *p = nullptr; expect(eq(p, "x")); });
-    test("other exception", [] { expect(throws<int>([] { throw 1.0; })); });
-};
+const EDGE_CPP: &str = r#"#include <climits>
+#include <cuno/test.h>
+cuno_test("signs") { unsigned max = UINT_MAX; cuno_check_eq(-1, max); cuno_check_lt(-1, 0u); }
+cuno_test("escapes") { cuno_info("a\tb\\c\rd"); }
+cuno_test("floats") { cuno_check_approx(1.5, 2.0, 0.25); cuno_check_eq(0.5, 0.25); }
+cuno_test("null pointer") { const char *p = nullptr; cuno_check_ne(p, nullptr); }
 "#;
 
 const EDGE_C: &str = r#"#include <cuno/test.h>
@@ -957,57 +959,47 @@ cuno_test("c_floats") {
 /// The values a failure shows, and the result file's escaping, exactly.
 ///
 /// Mutations, each failing this test:
-/// - compare C++ integers after converting one to the other's type, so
-///   `eq(-1, UINT_MAX)` passes;
+/// - give `int` the unsigned kind among C++'s `cuno_test_value_of`
+///   overloads, so `eq(-1, max)` shows another left;
 /// - drop the escaping of a tab, CR or backslash in `cuno_test_field` (the
 ///   line splits where cuno reads a field);
 /// - show floating-point values, or `approx`'s two sides, any other way
 ///   (MinGW's long double through the UCRT's `snprintf`, or a `cuno_info`
 ///   of one through its `vsnprintf`, shows garbage);
-/// - show a null `const char *` as an empty string;
-/// - report an exception of another type in `throws` as anything else.
+/// - show a null pointer with `%p` rather than as `NULL`.
 #[test]
 fn failures_show_their_values_and_fields_are_escaped() {
     for &compiler in COMPILERS {
         let p = Project::new()
             .file("edge.cpp", EDGE_CPP)
             .file("edge.c", EDGE_C);
-        let cxx20 = Flags {
-            std: Std::Cxx20,
-            ..TEST
-        };
         let Some(exe) = build(
             &p,
             compiler,
-            &[("edge.cpp", cxx20), ("edge.c", TEST)],
+            &[("edge.cpp", CXX20), ("edge.c", TEST)],
             true,
             "edge",
         ) else {
             continue;
         };
-        let expected: [(&str, i32, &str); 6] = [
+        let expected: [(&str, i32, &str); 5] = [
             (
                 "signs",
                 1,
-                "fail edge.cpp:5 eq failed\\n  left:  -1\\n  right: 4294967295\ndone",
+                "fail edge.cpp:3 eq(-1, max) failed\\n  left:  -1\\n  right: 4294967295\ndone",
             ),
             ("escapes", 0, "info a\\tb\\\\c\\rd\ndone"),
             (
                 "floats",
                 1,
-                "fail edge.cpp:7 approx failed\\n  left:  1.5\\n  right: 2\n\
-                 fail edge.cpp:7 eq failed\\n  left:  0.5\\n  right: 0.25\n\
+                "fail edge.cpp:5 approx(1.5, 2.0, 0.25) failed\\n  left:  1.5\\n  right: 2\n\
+                 fail edge.cpp:5 eq(0.5, 0.25) failed\\n  left:  0.5\\n  right: 0.25\n\
                  done",
             ),
             (
-                "null text",
+                "null pointer",
                 1,
-                "fail edge.cpp:8 eq failed\\n  left:  NULL\\n  right: \"x\"\ndone",
-            ),
-            (
-                "other exception",
-                1,
-                "fail edge.cpp:9 throws failed: an exception of another type was thrown\ndone",
+                "fail edge.cpp:6 ne(p, nullptr) failed\\n  left:  NULL\\n  right: NULL\ndone",
             ),
             (
                 "c_floats",
@@ -1040,17 +1032,11 @@ fn a_test_name_must_be_one_nonempty_line() {
     for &compiler in COMPILERS {
         let p = Project::new().file(
             "names.cpp",
-            "#include <cuno/test.hpp>\n\
-             static cuno::test::suite s = [] {\n\
-             cuno::test::test(\"\", [] {});\n\
-             cuno::test::test(\"two\\nlines\", [] {});\n\
-             };\n",
+            "#include <cuno/test.h>\n\
+             cuno_test(\"\") {}\n\
+             cuno_test(\"two\\nlines\") {}\n",
         );
-        let cxx20 = Flags {
-            std: Std::Cxx20,
-            ..TEST
-        };
-        let Some(exe) = build(&p, compiler, &[("names.cpp", cxx20)], true, "names") else {
+        let Some(exe) = build(&p, compiler, &[("names.cpp", CXX20)], true, "names") else {
             continue;
         };
         let run = p.run(&exe, &["--list"]);
@@ -1064,7 +1050,7 @@ fn a_test_name_must_be_one_nonempty_line() {
             run.stderr
         );
         assert!(
-            run.stderr.contains("names.cpp:3 ") && run.stderr.contains("names.cpp:4 "),
+            run.stderr.contains("names.cpp:2 ") && run.stderr.contains("names.cpp:3 "),
             "{}: {}",
             compiler.name(),
             run.stderr
@@ -1083,11 +1069,7 @@ fn a_test_name_must_be_one_nonempty_line() {
 fn a_test_executable_run_by_hand() {
     for &compiler in COMPILERS {
         let p = Project::new().file("edge.cpp", EDGE_CPP);
-        let cxx20 = Flags {
-            std: Std::Cxx20,
-            ..TEST
-        };
-        let Some(exe) = build(&p, compiler, &[("edge.cpp", cxx20)], true, "hand") else {
+        let Some(exe) = build(&p, compiler, &[("edge.cpp", CXX23)], true, "hand") else {
             continue;
         };
         let who = compiler.name();
@@ -1170,7 +1152,7 @@ fn a_build_finds_the_bundled_headers() {
             .join("include")
             .join(env!("CARGO_PKG_VERSION"))
             .join("cuno");
-        for file in ["test.h", "test.hpp", "test_main.c"] {
+        for file in ["test.h", "test_main.c"] {
             assert_eq!(
                 std::fs::read(dir.join(file)).unwrap(),
                 std::fs::read(headers().join("cuno").join(file)).unwrap(),
@@ -1207,31 +1189,24 @@ cuno_test("c_require_approx") { cuno_require_approx(1.0, 2.0, 0.5); cuno_check(0
 cuno_test("c_skip_after_failure") { cuno_check(0); cuno_skip("later"); }
 "#;
 
-const OPS_CPP: &str = r#"#include <cuno/test.hpp>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-    test("cxx ops", [] {
-        char c = 'a';
-        expect(ne(1, 1));
-        expect(le(2, 1));
-        expect(gt(1, 2));
-        expect(ge(1, 2));
-        expect(eq(c, 'b'));
-        expect(eq(c, 'a'));
-        expect(approx(1.0, 1.5, 0.5));
-        expect(ne(1.0, 1.0));
-        expect(lt(2.0, 1.0));
-        expect(le(2.0, 1.0));
-        expect(gt(1.0, 2.0));
-        expect(ge(1.0, 2.0));
-    });
-    test("cxx require ne", [] { require(ne(1, 1)); expect(false); });
-    test("cxx skip after failure", [] { expect(false); skip("later"); });
-    test("cxx enum", [] {
-        enum class color { red = 1, green = 2 };
-        expect(eq(color::red, color::green));
-    });
-};
+const OPS_CPP: &str = r#"#include <cuno/test.h>
+cuno_test("cxx_ops") {
+    char c = 'a';
+    cuno_check_ne(1, 1);
+    cuno_check_le(2, 1);
+    cuno_check_gt(1, 2);
+    cuno_check_ge(1, 2);
+    cuno_check_eq(c, 'b');
+    cuno_check_eq(c, 'a');
+    cuno_check_approx(1.0, 1.5, 0.5);
+    cuno_check_ne(1.0, 1.0);
+    cuno_check_lt(2.0, 1.0);
+    cuno_check_le(2.0, 1.0);
+    cuno_check_gt(1.0, 2.0);
+    cuno_check_ge(1.0, 2.0);
+}
+cuno_test("cxx_require_ne") { cuno_require_ne(1, 1); cuno_check(false); }
+cuno_test("cxx_skip_after_failure") { cuno_check(false); cuno_skip("later"); }
 "#;
 
 const OPS_CXX17: &str = r#"#include <climits>
@@ -1248,7 +1223,7 @@ cuno_test("cxx17_ops") {
 }
 "#;
 
-/// Every comparison, in both entries, reports its own failure; a NaN is
+/// Every comparison, in C, C++17 and C++20, reports its own failure; a NaN is
 /// equal to nothing in C; `approx` holds at its tolerance; C++ compares
 /// characters and C compares enums; a `require` of any kind ends the test;
 /// and a skip after a failure still fails (testing.md, "Contract between
@@ -1256,10 +1231,9 @@ cuno_test("cxx17_ops") {
 ///
 /// Mutations, each failing this test:
 /// - point any `cuno_check_*` or `cuno_require_*` macro at another
-///   operator, or `ne`, `le`, `gt`, `ge` in `test.hpp`;
+///   operator;
 /// - return SAME for an unordered pair in `cuno_test_order`;
 /// - compare `approx` with `<` rather than `<=`;
-/// - send a character through `std::cmp_equal` (C++ does not compile);
 /// - match `x` itself rather than `1 ? (x) : (x)` in `CUNO_TEST_VALUE`
 ///   (MSVC does not compile the enum);
 /// - map `float` or `long double` to another kind in the `_Generic` table;
@@ -1268,8 +1242,7 @@ cuno_test("cxx17_ops") {
 /// - in `cuno_test_compare_of` (C++17), compare `&x` with `&x`, swap `&x`
 ///   and `&y`, or fill `y` from `a`;
 /// - give `unsigned long long` the signed kind, or `long long` the
-///   unsigned kind, among C++'s `cuno_test_value_of` overloads;
-/// - show an enum as 0 rather than its underlying value in `test.hpp`.
+///   unsigned kind, among C++'s `cuno_test_value_of` overloads.
 #[test]
 fn comparisons_report_exactly() {
     for &compiler in COMPILERS {
@@ -1277,14 +1250,10 @@ fn comparisons_report_exactly() {
             .file("ops.c", OPS_C)
             .file("ops.cpp", OPS_CPP)
             .file("ops17.cpp", OPS_CXX17);
-        let cxx17 = Flags {
-            std: Std::Cxx17,
-            ..TEST
-        };
         let Some(exe) = build(
             &p,
             compiler,
-            &[("ops.c", TEST), ("ops.cpp", CXX20), ("ops17.cpp", cxx17)],
+            &[("ops.c", TEST), ("ops.cpp", CXX20), ("ops17.cpp", CXX17)],
             true,
             "ops",
         ) else {
@@ -1349,39 +1318,34 @@ fn comparisons_report_exactly() {
             format!("fail ops.cpp:{line} {what} failed\\n  left:  {left}\\n  right: {right}\n")
         };
         let cxx_ops = [
-            cxx(6, "ne", "1", "1"),
-            cxx(7, "le", "2", "1"),
-            cxx(8, "gt", "1", "2"),
-            cxx(9, "ge", "1", "2"),
-            cxx(10, "eq", "97", "98"),
-            cxx(13, "ne", "1", "1"),
-            cxx(14, "lt", "2", "1"),
-            cxx(15, "le", "2", "1"),
-            cxx(16, "gt", "1", "2"),
-            cxx(17, "ge", "1", "2"),
+            cxx(4, "ne(1, 1)", "1", "1"),
+            cxx(5, "le(2, 1)", "2", "1"),
+            cxx(6, "gt(1, 2)", "1", "2"),
+            cxx(7, "ge(1, 2)", "1", "2"),
+            cxx(8, "eq(c, 'b')", "97", "98"),
+            cxx(11, "ne(1.0, 1.0)", "1", "1"),
+            cxx(12, "lt(2.0, 1.0)", "2", "1"),
+            cxx(13, "le(2.0, 1.0)", "2", "1"),
+            cxx(14, "gt(1.0, 2.0)", "1", "2"),
+            cxx(15, "ge(1.0, 2.0)", "1", "2"),
         ]
         .concat();
         assert_eq!(
-            exact(&p, &exe, "cxx ops"),
+            exact(&p, &exe, "cxx_ops"),
             (Some(1), format!("{cxx_ops}done")),
             "{who}"
         );
         assert_eq!(
-            exact(&p, &exe, "cxx require ne"),
-            (Some(1), format!("{}done", cxx(19, "ne", "1", "1"))),
+            exact(&p, &exe, "cxx_require_ne"),
+            (Some(1), format!("{}done", cxx(17, "ne(1, 1)", "1", "1"))),
             "{who}"
         );
         assert_eq!(
-            exact(&p, &exe, "cxx skip after failure"),
+            exact(&p, &exe, "cxx_skip_after_failure"),
             (
                 Some(1),
-                "fail ops.cpp:20 expect failed\nskip later".to_owned()
+                "fail ops.cpp:18 check(false) failed\nskip later".to_owned()
             ),
-            "{who}"
-        );
-        assert_eq!(
-            exact(&p, &exe, "cxx enum"),
-            (Some(1), format!("{}done", cxx(23, "eq", "1", "2"))),
             "{who}"
         );
 
@@ -1474,17 +1438,6 @@ cuno_test("c_pointers") {
 }
 "#;
 
-const POINTERS_CXX20: &str = r#"#include <cuno/test.hpp>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-    test("cxx20 pointers", [] {
-        int a[4] = {0, 1, 2, 3};
-        expect(eq(&a[0], &a[3]));
-        expect(lt(&a[3], &a[0]));
-    });
-};
-"#;
-
 /// The two addresses a `fail` record shows, read as `%p` writes them: in
 /// hexadecimal, with a `0x` or without. Panics on anything else.
 fn shown_addresses(record: &str) -> (u64, u64) {
@@ -1505,7 +1458,7 @@ fn shown_addresses(record: &str) -> (u64, u64) {
 }
 
 /// A failed comparison of two non-null pointers shows each as its address,
-/// in C, in C++17's macros and in `test.hpp`, and pointers into one array
+/// in C, C++17 and C++23, and pointers into one array
 /// compare by their order. `%p` differs between C runtimes, so the shape is
 /// checked rather than the digits: both sides read as hexadecimal
 /// addresses, neither null, `&a[3]` three `int`s above `&a[0]`.
@@ -1523,15 +1476,14 @@ fn pointers_show_their_addresses() {
                 "p17.cpp",
                 &POINTERS_C.replace("c_pointers", "cxx17_pointers"),
             )
-            .file("p20.cpp", POINTERS_CXX20);
-        let cxx17 = Flags {
-            std: Std::Cxx17,
-            ..TEST
-        };
+            .file(
+                "p23.cpp",
+                &POINTERS_C.replace("c_pointers", "cxx23_pointers"),
+            );
         let Some(exe) = build(
             &p,
             compiler,
-            &[("p.c", TEST), ("p17.cpp", cxx17), ("p20.cpp", CXX20)],
+            &[("p.c", TEST), ("p17.cpp", CXX17), ("p23.cpp", CXX23)],
             true,
             "pointers",
         ) else {
@@ -1550,9 +1502,9 @@ fn pointers_show_their_addresses() {
                 "fail p17.cpp:5 lt(&a[3], &a[0]) failed",
             ),
             (
-                "cxx20 pointers",
-                "fail p20.cpp:6 eq failed",
-                "fail p20.cpp:7 lt failed",
+                "cxx23_pointers",
+                "fail p23.cpp:4 eq(&a[0], &a[3]) failed",
+                "fail p23.cpp:5 lt(&a[3], &a[0]) failed",
             ),
         ] {
             let (code, text) = exact(&p, &exe, name);
@@ -1582,8 +1534,7 @@ fn names_and_paths_need_not_fit_the_code_page() {
     for &compiler in COMPILERS {
         let p = Project::new().file(
             "u.cpp",
-            "#include <cuno/test.hpp>\n\
-             static cuno::test::suite s = [] { cuno::test::test(\"足し算 é\", [] {}); };\n",
+            "#include <cuno/test.h>\ncuno_test(\"足し算 é\") {}\n",
         );
         let Some(exe) = build(&p, compiler, &[("u.cpp", CXX20)], true, "u") else {
             continue;
@@ -1669,7 +1620,7 @@ fn tests_made_by_a_macro_or_an_include_each_register() {
 }
 
 /// Under Clang's `-Wpedantic -Werror`, which `warnings = "pedantic"` and
-/// `warnings-as-errors` pass, a test compiles in C and C++17, test build or
+/// `warnings-as-errors` pass, a test compiles in C, C++17, C++20 and C++23, test build or
 /// not: `cuno_test` silences Clang's warning about `__COUNTER__` around
 /// itself (testing.md, "Common rules").
 ///
@@ -1681,7 +1632,20 @@ fn a_test_is_quiet_under_clangs_pedantic() {
         "p.c",
         "#include <cuno/test.h>\ncuno_test(\"plain\") { cuno_check(1); }\n",
     );
-    for (language, std) in [(Language::C, "-std=c11"), (Language::Cxx, "-std=c++17")] {
+    for (language, std) in [
+        (Language::C, "-std=c11"),
+        (Language::Cxx, "-std=c++17"),
+        (Language::Cxx, "-std=c++20"),
+        // Apple Clang before LLVM 17's spells it `c++2b`, as cuno does.
+        (
+            Language::Cxx,
+            if cfg!(target_os = "macos") {
+                "-std=c++2b"
+            } else {
+                "-std=c++23"
+            },
+        ),
+    ] {
         for test in [true, false] {
             let Some(mut cmd) = require_driver(Compiler::Clang, language) else {
                 return;
@@ -1707,26 +1671,20 @@ fn a_test_is_quiet_under_clangs_pedantic() {
     }
 }
 
-/// Tests registered from one place keep the order they were registered in,
-/// where the registry sorts by file and line (testing.md, "Common rules").
+/// Tests registered from one place, here three made by one macro on one
+/// line in C++20, keep the order they were registered in, where the
+/// registry sorts by file and line (testing.md, "Common rules").
 ///
 /// Mutation: put a registration before those at the same place; this
 /// test fails.
 #[test]
 fn tests_from_one_place_keep_their_order() {
-    let source = r#"#include <cuno/test.hpp>
-#include <initializer_list>
-static cuno::test::suite tests = [] {
-    for (const char *name : {"first", "second", "third"}) cuno::test::test(name, [] {});
-};
-"#;
+    let source = "#include <cuno/test.h>\n\
+                  #define THREE cuno_test(\"first\") {} cuno_test(\"second\") {} cuno_test(\"third\") {}\n\
+                  THREE\n";
     for &compiler in COMPILERS {
-        let p = Project::new().file("loop.cpp", source);
-        let cxx20 = Flags {
-            std: Std::Cxx20,
-            ..TEST
-        };
-        let Some(exe) = build(&p, compiler, &[("loop.cpp", cxx20)], true, "loop") else {
+        let p = Project::new().file("three.cpp", source);
+        let Some(exe) = build(&p, compiler, &[("three.cpp", CXX20)], true, "three") else {
             continue;
         };
         assert_eq!(
@@ -1738,10 +1696,10 @@ static cuno::test::suite tests = [] {
     }
 }
 
-/// The C macros, used from C++, compile under each compiler's broad
-/// warnings, `-Wold-style-cast` and `-Wdouble-promotion` among them, with a
-/// `float` compared and approximated (`docs/en/specs/testing.md`, the
-/// headers raise no warning).
+/// The C macros, used from C++17, C++20 and C++23, compile under each
+/// compiler's broad warnings, `-Wold-style-cast` and `-Wdouble-promotion`
+/// among them, with a `float` compared and approximated
+/// (`docs/en/specs/testing.md`, the headers raise no warning).
 ///
 /// Mutation: cast with `(long double)` in C++'s `CUNO_TEST_APPROX` (fails
 /// on Clang and GCC), or with `static_cast<long double>` there (fails on
@@ -1761,18 +1719,21 @@ fn the_c_macros_compile_cleanly_in_cxx() {
          }\n",
     );
     for &compiler in COMPILERS {
-        let Some(cmd) = compile(compiler, CXX20, &p.path().join("c_api.cpp"), "c_api.obj") else {
-            continue;
-        };
-        let run = p.run_command(cmd);
-        assert_eq!(
-            run.code,
-            Some(0),
-            "{}:\n{}{}",
-            compiler.name(),
-            run.stdout,
-            run.stderr
-        );
+        for flags in [CXX17, CXX20, CXX23] {
+            let Some(cmd) = compile(compiler, flags, &p.path().join("c_api.cpp"), "c_api.obj")
+            else {
+                continue;
+            };
+            let run = p.run_command(cmd);
+            assert_eq!(
+                run.code,
+                Some(0),
+                "{}:\n{}{}",
+                compiler.name(),
+                run.stdout,
+                run.stderr
+            );
+        }
     }
 }
 
@@ -1913,4 +1874,50 @@ fn the_promised_warning_flags_are_the_spec_s() {
         })
         .collect();
     assert_eq!(code, spec_table());
+}
+
+/// The C++20 API (`cuno/test.hpp`, `cuno::test::suite`) is gone from what
+/// a user reads and what cuno ships: the specs, the guides, the examples,
+/// the `cuno new` templates and the bundled headers name it nowhere; the
+/// testing spec says only that the lambda API was retired
+/// (`docs/en/specs/testing.md`, "Requirements for A").
+///
+/// Mutation: write `#include <cuno/test.hpp>` back into a template, an
+/// example or a guide; this test fails.
+#[test]
+fn the_cxx20_api_is_named_nowhere() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dirs = [
+        "docs/en/specs",
+        "docs/ja/specs",
+        "docs/en/guides",
+        "docs/ja/guides",
+        "examples",
+        "crates/cuno-cli/templates",
+        "crates/cuno-build/headers",
+    ];
+    let mut found = Vec::new();
+    let mut stack: Vec<PathBuf> = dirs.iter().map(|d| root.join(d)).collect();
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().map(Result::unwrap) {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() {
+                // Build output an example's run may leave.
+                if name != "target" {
+                    stack.push(path);
+                }
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for needle in ["test.hpp", "cuno::test"] {
+                if text.contains(needle) {
+                    found.push(format!("{}: {needle}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
 }
