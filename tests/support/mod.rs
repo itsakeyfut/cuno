@@ -23,6 +23,7 @@ pub mod compilers;
 #[cfg(target_os = "linux")]
 pub mod here;
 pub mod pe;
+pub mod tool;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
