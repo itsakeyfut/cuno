@@ -168,12 +168,18 @@ impl Env {
             .get("PATH")
             .map(|p| std::env::split_paths(p).collect())
             .unwrap_or_default();
+        // Each entry is resolved once: comparing every pair as `paths::same`
+        // does asks the file system twice per pair, which with a PATH of
+        // eighty entries cost every command over half a second.
         let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        let mut places: Vec<crate::paths::Place> = Vec::new();
         for dir in std::env::split_paths(first).chain(own) {
             if !dir.is_absolute() {
                 continue;
             }
-            if !dirs.iter().any(|d| crate::paths::same(d, &dir, self.case)) {
+            let place = crate::paths::Place::of(&dir, self.case);
+            if !places.iter().any(|p| p.same(&place)) {
+                places.push(place);
                 dirs.push(dir);
             }
         }
