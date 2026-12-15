@@ -1366,7 +1366,7 @@ pub(crate) fn read_base(
             fmt,
             lint,
             // A base holds no profiles (`docs/en/specs/manifest.md`,
-            // "Shared base").
+            // "What a base can hold").
             profiles: BTreeMap::new(),
             profile_build: BTreeMap::new(),
         },
