@@ -179,12 +179,19 @@ jobs:
   # (docs/en/specs/dependencies.md, "Building"). A release is built from a
   # release branch, so nothing is released untried on macOS. Pull requests
   # may run it again once cuno has more users on macOS.
+  # Windows runs its tests as two jobs, as its runner is CPU-bound and a
+  # single job ran past 12 minutes: part 1 keeps the name the `main`
+  # ruleset requires, and part 2 is required through `ci`.
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}${{ matrix.part == 2 && ', part 2' || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest", "ubuntu-latest"]') || fromJSON('["windows-latest", "ubuntu-latest", "macos-latest"]') }}
+        part: [1]
+        include:
+          - os: windows-latest
+            part: 2
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -246,7 +253,37 @@ jobs:
           /usr/bin/clang --version
       - if: runner.os != 'Windows'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace --no-fail-fast
+      # Part 1 on Windows: the heaviest files under tests/, about half the
+      # time. Part 2: every other target, a file under tests/ found by
+      # listing them, so a new one runs without editing this. Elsewhere:
+      # everything.
+      - name: Run the tests
+        shell: bash
+        env:
+          PART: ${{ runner.os == 'Windows' && matrix.part || 0 }}
+          HEAVY: examples build test_frameworks library
+        run: |
+          heavy=()
+          rest=()
+          for file in tests/*.rs; do
+            name=$(basename "$file" .rs)
+            case " $HEAVY " in
+              *" $name "*) heavy+=(--test "$name") ;;
+              *) rest+=(--test "$name") ;;
+            esac
+          done
+          test "${#heavy[@]}" -eq $((2 * $(wc -w <<< "$HEAVY"))) || { echo "a file named in HEAVY is missing"; exit 1; }
+          status=0
+          case "$PART" in
+            1) cargo test --locked --no-fail-fast -p cuno "${heavy[@]}" || status=1 ;;
+            2)
+              cargo test --locked --no-fail-fast --workspace --lib --bins || status=1
+              cargo test --locked --no-fail-fast -p cuno "${rest[@]}" || status=1
+              cargo test --locked --no-fail-fast --workspace --doc || status=1
+              ;;
+            *) cargo test --locked --workspace --no-fail-fast || status=1 ;;
+          esac
+          exit "$status"
 
   msrv:
     runs-on: windows-latest
