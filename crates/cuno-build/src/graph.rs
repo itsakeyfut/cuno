@@ -908,6 +908,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 };
                 let runtime = match &exe.file {
                     None => in_source_runtime,
+                    Some(_) if exe.cuno_beside => in_source_runtime,
                     Some(_) => tests_runtime,
                 };
                 let after = own
@@ -2809,6 +2810,7 @@ mod tests {
         let executables = [TestExecutable {
             name: "app".into(),
             file: None,
+            cuno_beside: false,
         }];
         let plan_for = |kind: CompilerKind, sources: &Sources, products: Products<'_>| {
             let compile = move |lang, purpose: Purpose| {
@@ -2990,9 +2992,14 @@ mod tests {
     #[test]
     fn a_check_of_the_tests_checks_the_test_build_and_links_nothing() {
         let sources = test_sources();
-        let executables =
-            crate::sources::test_executables(Path::new("C:/p"), "app", &sources, HostOs::Windows)
-                .unwrap();
+        let executables = crate::sources::test_executables(
+            Path::new("C:/p"),
+            "app",
+            &sources,
+            false,
+            HostOs::Windows,
+        )
+        .unwrap();
         let g = test_plan(
             Products::Tests {
                 executables: &executables,
@@ -3051,9 +3058,14 @@ mod tests {
         sources
             .integration_tests
             .push(source("C:/p/tests/u.cpp", Lang::Cxx));
-        let executables =
-            crate::sources::test_executables(Path::new("C:/p"), "app", &sources, HostOs::Windows)
-                .unwrap();
+        let executables = crate::sources::test_executables(
+            Path::new("C:/p"),
+            "app",
+            &sources,
+            false,
+            HostOs::Windows,
+        )
+        .unwrap();
         let g = test_plan(
             Products::Tests {
                 executables: &executables,

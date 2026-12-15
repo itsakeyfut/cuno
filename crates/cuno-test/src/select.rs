@@ -98,15 +98,25 @@ pub fn shown(file: &str, root: &Path, case: NameCase) -> String {
     }
 }
 
+/// Whether `file` itself registers one of `registrations`, as a `tests/`
+/// file must (a helper under `tests/` linked in does not count).
+pub fn registers(registrations: &[Registration], file: &Path, case: NameCase) -> bool {
+    let file = Place::of(file, case);
+    (registrations.iter()).any(|r| Place::of(Path::new(&r.file), case).same(&file))
+}
+
 /// The names to run, in the order first registered: every test of
 /// `registrations` (or, for an executable made from `tests_file`, a file
 /// under `tests/`, those placed under `root`'s `tests_dir`, the name the
 /// build gives that directory) whose name contains `filter`. A
 /// `tests_file` that registers no test itself, before the filter, is an
-/// error, whatever its helpers register (`testing.md`, "Output").
+/// error, whatever its helpers register, unless it `may_be_empty`: one of
+/// two executables of the file, whose other may hold its tests
+/// (`testing.md`, "Output", "Requirements for B").
 pub fn tests_to_run(
     registrations: &[Registration],
     tests_file: Option<&Path>,
+    may_be_empty: bool,
     filter: Option<&str>,
     root: &Path,
     tests_dir: &str,
@@ -161,9 +171,8 @@ pub fn tests_to_run(
     // registers one is linked into every such executable, and would hide a
     // file that registers none (one written for another framework).
     if let Some(file) = tests_file
-        && !registrations
-            .iter()
-            .any(|r| Place::of(Path::new(&r.file), case).same(&Place::of(file, case)))
+        && !may_be_empty
+        && !registers(registrations, file, case)
     {
         return Err(ListError::NoTest {
             file: shown(&file.to_string_lossy(), root, case),
@@ -215,7 +224,7 @@ mod tests {
             in_unit("same", "C:/p/src/loop.cpp", 3, false, 1),
             in_unit("same", "C:/p/src/loop.cpp", 3, false, 1),
         ];
-        let err = tests_to_run(&twice, None, None, root, "tests", CASE).unwrap_err();
+        let err = tests_to_run(&twice, None, false, None, root, "tests", CASE).unwrap_err();
         assert_eq!(
             err.to_string(),
             "test `same` is registered more than once from src/loop.cpp:3"
@@ -230,7 +239,7 @@ mod tests {
             in_unit("shared", "C:/p/src/h.hpp", 3, false, 2),
         ];
         assert_eq!(
-            tests_to_run(&copies, None, None, root, "tests", CASE).unwrap(),
+            tests_to_run(&copies, None, false, None, root, "tests", CASE).unwrap(),
             ["shared"]
         );
         let again_in_the_second = [
@@ -239,7 +248,7 @@ mod tests {
             in_unit("shared", "C:/p/src/h.hpp", 3, false, 2),
         ];
         assert!(matches!(
-            tests_to_run(&again_in_the_second, None, None, root, "tests", CASE),
+            tests_to_run(&again_in_the_second, None, false, None, root, "tests", CASE),
             Err(ListError::RegisteredTwice { .. })
         ));
     }
@@ -261,14 +270,15 @@ mod tests {
             registration("own", "C:/p/src/a.cpp", 9, false),
         ];
         assert_eq!(
-            tests_to_run(&list, None, None, Path::new(ROOT), "tests", CASE).unwrap(),
+            tests_to_run(&list, None, false, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["shared", "own"]
         );
         let clash = [
             registration("same", "C:/p/src/a.cpp", 2, false),
             registration("same", "C:/p/src/b.cpp", 3, false),
         ];
-        let err = tests_to_run(&clash, None, None, Path::new(ROOT), "tests", CASE).unwrap_err();
+        let err =
+            tests_to_run(&clash, None, false, None, Path::new(ROOT), "tests", CASE).unwrap_err();
         assert_eq!(
             err.to_string(),
             "two tests are named `same`: src/a.cpp:2 and src/b.cpp:3"
@@ -287,7 +297,8 @@ mod tests {
             registration("in_header", "C:/p/src/h.h", 2, true),
             registration("in_header", "C:/p/src/h.h", 2, true),
         ];
-        let err = tests_to_run(&list, None, None, Path::new(ROOT), "tests", CASE).unwrap_err();
+        let err =
+            tests_to_run(&list, None, false, None, Path::new(ROOT), "tests", CASE).unwrap_err();
         assert_eq!(
             err.to_string(),
             "the test `in_header` at src/h.h:2 is compiled more than once"
@@ -316,6 +327,7 @@ mod tests {
             tests_to_run(
                 &list,
                 Some(Path::new("C:/p/tests/adds.cpp")),
+                false,
                 None,
                 Path::new(ROOT),
                 "tests",
@@ -325,7 +337,7 @@ mod tests {
             ["adds", "helper"]
         );
         assert_eq!(
-            tests_to_run(&list, None, None, Path::new(ROOT), "tests", CASE).unwrap(),
+            tests_to_run(&list, None, false, None, Path::new(ROOT), "tests", CASE).unwrap(),
             ["adds", "in source", "helper"]
         );
         // The directory is the one the build names, not `tests` by itself
@@ -334,6 +346,7 @@ mod tests {
             tests_to_run(
                 &list,
                 Some(Path::new("C:/p/src/calc.cpp")),
+                false,
                 None,
                 Path::new(ROOT),
                 "src",
@@ -357,7 +370,7 @@ mod tests {
         let file = Path::new("C:/p/tests/calc_test.cpp");
         let in_source = [registration("in source", "C:/p/src/calc.cpp", 7, false)];
         for list in [&in_source[..], &[][..]] {
-            let err = tests_to_run(list, Some(file), None, root, "tests", CASE).unwrap_err();
+            let err = tests_to_run(list, Some(file), false, None, root, "tests", CASE).unwrap_err();
             assert_eq!(
                 err,
                 ListError::NoTest {
@@ -376,25 +389,35 @@ mod tests {
         // A helper's test does not stand in for the file's own.
         let helper_only = [registration("h", "C:/p/tests/common/h.cpp", 1, false)];
         assert!(matches!(
-            tests_to_run(&helper_only, Some(file), None, root, "tests", CASE),
+            tests_to_run(&helper_only, Some(file), false, None, root, "tests", CASE),
             Err(ListError::NoTest { .. })
         ));
         // Spelled in another case on a case-insensitive host, it is the same
         // file, and shown relative to the root.
         let spelled = Path::new("C:/P/Tests/Calc_Test.cpp");
         assert_eq!(
-            tests_to_run(&helper_only, Some(spelled), None, root, "tests", CASE).unwrap_err(),
+            tests_to_run(
+                &helper_only,
+                Some(spelled),
+                false,
+                None,
+                root,
+                "tests",
+                CASE
+            )
+            .unwrap_err(),
             ListError::NoTest {
                 file: "Tests/Calc_Test.cpp".to_owned()
             }
         );
         let own = [registration("adds", "C:/p/Tests/calc_test.cpp", 3, false)];
-        assert!(tests_to_run(&own, Some(file), None, root, "tests", CASE).is_ok());
+        assert!(tests_to_run(&own, Some(file), false, None, root, "tests", CASE).is_ok());
         let placed = [registration("adds", "C:/p/tests/calc_test.cpp", 3, false)];
         assert_eq!(
             tests_to_run(
                 &placed,
                 Some(file),
+                false,
                 Some("nothing matches"),
                 root,
                 "tests",
@@ -403,7 +426,7 @@ mod tests {
             Ok(Vec::<String>::new())
         );
         assert_eq!(
-            tests_to_run(&[], None, None, root, "tests", CASE),
+            tests_to_run(&[], None, false, None, root, "tests", CASE),
             Ok(Vec::<String>::new())
         );
     }
@@ -419,7 +442,16 @@ mod tests {
             registration("parse", "C:/p/src/a.cpp", 2, false),
         ];
         assert_eq!(
-            tests_to_run(&list, None, Some("add"), Path::new(ROOT), "tests", CASE).unwrap(),
+            tests_to_run(
+                &list,
+                None,
+                false,
+                Some("add"),
+                Path::new(ROOT),
+                "tests",
+                CASE
+            )
+            .unwrap(),
             ["add works"]
         );
     }
@@ -440,7 +472,7 @@ mod tests {
             registration("x", "C:/p/src/a.cpp", 2, false),
         ];
         assert!(matches!(
-            tests_to_run(&lines, None, None, root, "tests", CASE),
+            tests_to_run(&lines, None, false, None, root, "tests", CASE),
             Err(ListError::SameName { .. })
         ));
         let files = [
@@ -448,14 +480,14 @@ mod tests {
             registration("x", "C:/p/src/b.cpp", 1, false),
         ];
         assert!(matches!(
-            tests_to_run(&files, None, None, root, "tests", CASE),
+            tests_to_run(&files, None, false, None, root, "tests", CASE),
             Err(ListError::SameName { .. })
         ));
         let mixed = [
             registration("x", "C:/p/src/h.h", 1, false),
             registration("x", "C:/p/src/h.h", 1, true),
         ];
-        let err = tests_to_run(&mixed, None, None, root, "tests", CASE).unwrap_err();
+        let err = tests_to_run(&mixed, None, false, None, root, "tests", CASE).unwrap_err();
         assert_eq!(
             err.help(),
             "cuno_test does not support tests in headers; move it into a source file, or use cuno/test.hpp"

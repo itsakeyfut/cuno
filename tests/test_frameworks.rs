@@ -74,7 +74,21 @@ fn project(suite: &Suite) -> Project {
              int add(int a, int b) { return a + b; }\n",
         )
         .file("src/main.cpp", "int main() { return 0; }\n")
-        .file("tests/calc.cpp", suite.source)
+        // cuno's tests beside the framework's, in the same file and alone in
+        // another; and a file of neither.
+        .file(
+            "tests/calc.cpp",
+            &format!(
+                "{}#include <cuno/test.h>\ncuno_test(\"cuno beside\") {{ cuno_check_eq(add(1, 1), 3); }}\n",
+                suite.source
+            ),
+        )
+        .file(
+            "tests/alone.cpp",
+            "#include <calc.h>\n#include <cuno/test.h>\n\
+             cuno_test(\"cuno alone\") { cuno_check_eq(add(2, 3), 5); }\n",
+        )
+        .file("tests/empty.cpp", "int unused() { return 0; }\n")
 }
 
 fn cuno(p: &Project, args: &[&str]) -> Run {
@@ -89,8 +103,10 @@ fn cuno(p: &Project, args: &[&str]) -> Run {
 /// test in one process, link cuno's runtime with its `main` into a
 /// `tests/` executable, leave the registrations out of it, read a skip as
 /// done, drop a failure's place, take a filter that ran nothing for a
-/// pass, leave the framework out of `cuno check --tests`, or give the
-/// program's build its headers; this test fails.
+/// pass, leave the framework out of `cuno check --tests`, give the
+/// program's build its headers, build no cuno executable beside the
+/// framework's, refuse a file with cuno's tests alone, or accept a file of
+/// neither; this test fails.
 fn run(suite: &Suite, name: &str, compiler: Compiler) {
     if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
         return;
@@ -118,10 +134,20 @@ fn run(suite: &Suite, name: &str, compiler: Compiler) {
     }
     assert!(out.contains("tests/calc.cpp:6"), "{out}");
     assert!(out.contains("1 passed; 2 failed; 1 skipped"), "{out}");
+    // cuno's tests in `tests/` run beside the framework's, and a file of
+    // neither is refused.
+    assert!(out.contains("test cuno beside ... FAILED"), "{out}");
+    assert!(out.contains("test cuno alone ... ok"), "{out}");
+    assert!(out.contains("`tests/empty.cpp` registers no test"), "{out}");
+    assert!(
+        !out.contains("`tests/alone.cpp` registers no test"),
+        "{out}"
+    );
+    assert!(!out.contains("`tests/calc.cpp` registers no test"), "{out}");
 
-    // One test chosen by name: it alone runs.
+    // One test chosen by name: it alone runs (`tests/empty.cpp` is refused
+    // all the same, whatever the filter).
     let run = cuno(&p, &["test", suite.passes, "--compiler", name]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         run.stderr
             .contains(&format!("test {} ... ok", suite.passes))

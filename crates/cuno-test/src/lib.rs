@@ -89,6 +89,11 @@ pub struct TestExecutable {
     /// sources' tests, whatever `[test] framework` names for `tests/`
     /// (`testing.md`, "Policy: A + B").
     pub framework: Framework,
+    /// Whether it is one of the two executables of a `tests/` file under
+    /// another framework, the framework's or cuno's beside it: either may
+    /// have no test of the file, though not both (`testing.md`,
+    /// "Requirements for B").
+    pub beside: bool,
 }
 
 /// One run of a package's tests.
@@ -213,6 +218,9 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             return summary;
         }
     };
+    // For each `tests/` file of two executables, whether either listed a
+    // test of it.
+    let mut covered: Vec<(&Path, bool)> = Vec::new();
     for (index, exe) in r.executables.iter().enumerate() {
         shell.status(
             "Running",
@@ -222,7 +230,15 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             ),
         );
         match list(r, results.path(), index, exe) {
-            Ok(names) => run_executable(r, results.path(), index, &names, shell, &mut summary),
+            Ok((names, registered)) => {
+                if let (true, Some(file)) = (exe.beside, exe.tests_file.as_deref()) {
+                    match covered.iter_mut().find(|(f, _)| *f == file) {
+                        Some((_, any)) => *any |= registered,
+                        None => covered.push((file, registered)),
+                    }
+                }
+                run_executable(r, results.path(), index, &names, shell, &mut summary);
+            }
             Err(failure) => {
                 summary.unlisted += 1;
                 if let Some(output) = &failure.output {
@@ -235,6 +251,16 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
                 }
             }
         }
+    }
+    // A file neither of whose executables has a test of it: none of its
+    // tests could have run (`testing.md`, "Output").
+    for (file, _) in covered.into_iter().filter(|(_, any)| !any) {
+        let error = select::ListError::NoTest {
+            file: select::shown(&file.to_string_lossy(), r.root, r.case),
+        };
+        summary.unlisted += 1;
+        shell.error(error.to_string());
+        shell.help(error.help());
     }
     drop(results);
     summary
@@ -292,7 +318,7 @@ fn list(
     results: &Path,
     index: usize,
     exe: &TestExecutable,
-) -> Result<Vec<String>, ListFailure> {
+) -> Result<(Vec<String>, bool), ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
     let Invocation { args, vars } = exe.framework.listing(&file);
     let env = with_vars(r.env, vars);
@@ -317,14 +343,18 @@ fn list(
     })?;
     let registrations = (exe.framework.parse_registrations(&text))
         .map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
+    let registered = (exe.tests_file.as_deref())
+        .is_none_or(|file| select::registers(&registrations, file, r.case));
     select::tests_to_run(
         &registrations,
         exe.tests_file.as_deref(),
+        exe.beside,
         r.filter,
         r.root,
         r.tests_dir,
         r.case,
     )
+    .map(|names| (names, registered))
     .map_err(|e| ListFailure {
         message: e.to_string(),
         help: Some(e.help()),
@@ -715,6 +745,7 @@ mod tests {
             path: PathBuf::from(path),
             tests_file: None,
             framework: Framework::Cuno,
+            beside: false,
         }
     }
 
@@ -1077,6 +1108,7 @@ mod tests {
                 path: PathBuf::from("C:/p/tests-a.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/a.cpp")),
                 framework: Framework::Cuno,
+                beside: false,
             },
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
@@ -1123,6 +1155,7 @@ mod tests {
                 path: PathBuf::from("C:/p/tests-empty.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/empty.cpp")),
                 framework: Framework::Cuno,
+                beside: false,
             },
             exe("C:/p/app.exe"),
         ];
