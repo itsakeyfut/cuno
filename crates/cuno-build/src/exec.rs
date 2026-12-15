@@ -868,14 +868,18 @@ mod tests {
     /// (`docs/en/specs/build.md`, "Custom rules").
     ///
     /// Mutation: run a rule in the toolchain's environment, or a compile in
-    /// the rule's; this test fails.
+    /// the rule's, or hand the executor's step either environment for both;
+    /// this test fails.
     #[test]
     fn a_rule_runs_in_the_rule_environment_and_a_compile_in_the_toolchain_s() {
         struct Paths(Mutex<Vec<Option<String>>>);
         impl Spawner for Paths {
-            fn run(&self, _: &Step, env: &Env, _: &Path) -> io::Result<Output> {
+            fn run(&self, step: &Step, env: &Env, _: &Path) -> io::Result<Output> {
                 let path = env.get("PATH").map(|v| v.to_string_lossy().into_owned());
                 self.0.lock().unwrap().push(path);
+                // As a program would, so a rule that writes nothing does
+                // not fail the run before the next step.
+                std::fs::write(&step.output, "")?;
                 Ok(Output {
                     success: true,
                     stdout: Vec::new(),
@@ -907,6 +911,26 @@ mod tests {
         let seen = Paths(Mutex::new(Vec::new()));
         let _ = super::run(&rule, (&tool, &rule_env), dir.path(), &seen, &mut |_| {});
         let _ = super::run(&compile, (&tool, &rule_env), dir.path(), &seen, &mut |_| {});
+        assert_eq!(
+            *seen.0.lock().unwrap(),
+            [Some("rule".to_owned()), Some("toolchain".to_owned())]
+        );
+
+        // And through the executor, which hands both on to each step.
+        let seen = Paths(Mutex::new(Vec::new()));
+        let graph = Graph {
+            steps: vec![rule, compile],
+        };
+        let result = execute(
+            &graph,
+            (&tool, &rule_env),
+            dir.path(),
+            1,
+            &seen,
+            None,
+            &mut |_| {},
+        );
+        assert!(result.is_ok());
         assert_eq!(
             *seen.0.lock().unwrap(),
             [Some("rule".to_owned()), Some("toolchain".to_owned())]

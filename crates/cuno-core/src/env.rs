@@ -156,18 +156,23 @@ impl Env {
     /// of its own `PATH` that `first` does not hold, in their order: a
     /// program is then found where `first` puts it before where this
     /// environment added it. Entries are compared as the file system names
-    /// them, so none is listed twice. With no `first`, as it is
-    /// (`docs/en/specs/build.md`, "Custom rules").
+    /// them, so none is listed twice, and only absolute ones are kept, as
+    /// [`Env::search_dirs`] keeps: an empty or relative one would put the
+    /// rule's working directory, the project, before the rest. With no
+    /// `first`, as it is (`docs/en/specs/build.md`, "Custom rules").
     pub fn with_path_first(&self, first: Option<&OsStr>) -> Env {
         let Some(first) = first else {
             return self.clone();
         };
-        let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(first).collect();
         let own: Vec<std::path::PathBuf> = self
             .get("PATH")
             .map(|p| std::env::split_paths(p).collect())
             .unwrap_or_default();
-        for dir in own {
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        for dir in std::env::split_paths(first).chain(own) {
+            if !dir.is_absolute() {
+                continue;
+            }
             if !dirs.iter().any(|d| crate::paths::same(d, &dir, self.case)) {
                 dirs.push(dir);
             }
@@ -218,11 +223,13 @@ mod tests {
 
     /// A rule's `PATH` holds the user's entries first, then those the
     /// compiler's environment added, each once, a twin in another case once
-    /// where names fold; with no user `PATH`, the environment is as it was
+    /// where names fold, two where they do not; empty and relative entries
+    /// left out; with no user `PATH`, the environment is as it was
     /// (`docs/en/specs/build.md`, "Custom rules").
     ///
     /// Mutation: keep the environment's own order, list a directory twice,
-    /// or compare entries by their spelling; this test fails.
+    /// compare entries by their spelling or always without case, or keep an
+    /// empty or relative entry; this test fails.
     #[test]
     fn the_user_s_path_comes_first_and_each_entry_once() {
         let dir = |n: &str| std::env::temp_dir().join(n);
@@ -234,11 +241,22 @@ mod tests {
             )],
             NameCase::Insensitive,
         );
-        let user = joined(&[dir("user"), dir("other")]);
+        let mut user = joined(&[dir("user"), dir("other"), dir("user")]);
+        // An empty and a relative entry, which are not kept.
+        user.push(if cfg!(windows) { ";;bin" } else { "::bin" });
         let first = env.with_path_first(Some(&user));
         let path: Vec<_> = std::env::split_paths(first.get("PATH").unwrap()).collect();
         assert_eq!(path, [dir("user"), dir("other"), dir("sdk")]);
         assert_eq!(env.with_path_first(None).get("PATH"), env.get("PATH"));
+
+        // Where names are compared as written, `Other` and `other` are two.
+        let sensitive = Env::from_pairs(
+            [("PATH".into(), joined(&[dir("Other")]))],
+            NameCase::Sensitive,
+        );
+        let both = sensitive.with_path_first(Some(&joined(&[dir("other")])));
+        let path: Vec<_> = std::env::split_paths(both.get("PATH").unwrap()).collect();
+        assert_eq!(path.len(), 2, "{path:?}");
     }
 
     /// Only `PATH`'s absolute entries are searched, in their order; an

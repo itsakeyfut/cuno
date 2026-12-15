@@ -718,6 +718,18 @@ End of search list.
             .map(PathBuf::from)
         );
         assert!(prepared.sdk.is_none() && prepared.gcc.is_none());
+        // The PATH it was given is kept, where a rule's program is looked
+        // for first (`docs/en/specs/build.md`, "Custom rules").
+        let given = prepare(
+            &clang,
+            &env().with("PATH", "/opt/tools/bin".into()),
+            HostOs::Linux,
+            linux,
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap();
+        assert_eq!(given.user_path.as_deref(), Some("/opt/tools/bin".as_ref()));
 
         let broken = LinuxClang {
             fails: true,

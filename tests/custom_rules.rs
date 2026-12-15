@@ -370,6 +370,45 @@ fn a_rule_s_program_is_the_user_s_before_the_compiler_environment_s() {
     assert_eq!(runs(&p), ["data/x.txt"]);
 }
 
+/// A dependency's allowed rule finds its program as the package's own
+/// rules do: the user's `rc` before the Windows SDK's, with MSVC
+/// (`docs/en/specs/build.md`, "Custom rules").
+///
+/// Mutation: plan a dependency's rules in the toolchain's environment; this
+/// test fails.
+#[test]
+#[cfg(windows)]
+fn a_dependency_s_rule_program_is_the_user_s_too() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() || compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n",
+        MAIN,
+    )
+    .file(
+        "lib/Cuno.toml",
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n\
+         [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"rc\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+    )
+    .file("lib/data/x.txt", "x");
+    let bin = p.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    put_tool(&bin.join("rc.exe"));
+    let process = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&process)))
+            .unwrap()
+            .into_string()
+            .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["build", "--compiler", "msvc"]);
+    let run = p.run_command_with(cmd, &[("PATH", &path)]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(runs_in(&p.path().join("lib")), ["data/x.txt"]);
+}
+
 /// Off Windows a program is looked for by its name alone, and a file of
 /// the name that cannot run is passed over for the one after it on `PATH`
 /// (`docs/en/specs/toolchain.md`, "Detection"). The first directory holds a
