@@ -208,13 +208,8 @@ pub(crate) fn ready_members(
 ) -> Result<toolchain::Ready, Box<dyn CunoError>> {
     let mut readied: Vec<(String, toolchain::Ready)> = Vec::new();
     for package in chosen {
-        // At the root no package is the project, so each member's own
-        // compiler is put where the project's would be.
         let mut own = settings.clone();
-        own.compiler.project =
-            Some((package.manifest).project_choices(
-                (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
-            ));
+        own.compiler = toolchain::member_choices(settings, package);
         own.constraints = package.manifest.constraints.clone();
         let ready = toolchain::ready(
             ready_for,
@@ -244,32 +239,15 @@ pub(crate) fn ready_members(
         let detected = toolchain::detect(Some(settings), env, host, runner, true);
         let found = detected.found(settings.msvc_path());
         for member in others {
-            let mut choices = settings.compiler.clone();
-            choices.project = Some((member.manifest).project_choices(
-                (settings.compiler.project.as_ref()).and_then(|p| p.config.clone()),
-            ));
+            let choices = toolchain::member_choices(settings, member);
             let selected =
                 cuno_toolchain::select::select(&choices, found, &member.manifest.constraints, host)
                     .map_err(boxed)?;
             selections.push((member.manifest.package.name.clone(), selected));
         }
     }
-    let (first_name, first) = &selections[0];
-    if let Some((name, other)) =
-        (selections.iter()).find(|(_, s)| s.kind != first.kind || s.executable != first.executable)
-    {
-        return Err(Box::new(CommandError::DifferentCompilers {
-            members: [
-                (
-                    first_name.clone(),
-                    format!("{} {}", first.kind.name(), first.version),
-                ),
-                (
-                    name.clone(),
-                    format!("{} {}", other.kind.name(), other.version),
-                ),
-            ],
-        }));
+    if let Some(members) = toolchain::differing_compilers(&selections) {
+        return Err(Box::new(CommandError::DifferentCompilers { members }));
     }
     Ok(readied.swap_remove(0).1)
 }

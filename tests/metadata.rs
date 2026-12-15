@@ -402,9 +402,11 @@ fn metadata_has_no_compiler_where_none_can_be_selected() {
 }
 
 /// Members that select different compilers, which `cuno build` refuses,
-/// give a `null` compiler and the build's message as a warning.
+/// give a `null` compiler and the build's message as a warning, also when
+/// a member after them selects none.
 ///
-/// Mutation: report the first member's compiler; this test fails.
+/// Mutation: report the first member's compiler, or give up at the member
+/// that selects none before comparing the ones before it; this test fails.
 #[test]
 fn metadata_has_no_compiler_where_members_differ() {
     // The compilers cuno itself selects here: one the test support finds
@@ -438,11 +440,24 @@ fn metadata_has_no_compiler_where_members_differ() {
         )
     };
     let p = Project::new()
-        .file("ws/Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n")
+        .file(
+            "ws/Cuno.toml",
+            "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n",
+        )
         .file("ws/a/Cuno.toml", &member("a", first))
         .file("ws/a/src/main.c", "int main(void) { return 0; }\n")
         .file("ws/b/Cuno.toml", &member("b", second))
-        .file("ws/b/src/main.c", "int main(void) { return 0; }\n");
+        .file("ws/b/src/main.c", "int main(void) { return 0; }\n")
+        // No version of any compiler meets this.
+        .file(
+            "ws/c/Cuno.toml",
+            &format!(
+                "{}\n[toolchain.version]\nmsvc = \">=999\"\nclang = \">=999\"\n\
+                 clang-cl = \">=999\"\ngcc = \">=999\"\napple-clang = \">=999\"\n",
+                member("c", first)
+            ),
+        )
+        .file("ws/c/src/main.c", "int main(void) { return 0; }\n");
     let (run, json) = metadata_with(&p, "ws", &["-p", "a"]);
     assert_eq!(json["compiler"], Value::Null);
     assert!(
