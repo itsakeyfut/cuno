@@ -232,14 +232,15 @@ fn profile() -> Project {
     .file("src/one.cpp", "int one() { return FAST; }\n")
 }
 
-/// A rule that copies `data/gen.txt` to the source `gen.cpp`.
+/// A rule that copies `data/gen.txt` to two outputs, the source `gen.cpp`
+/// and the header `gen.h` it includes, which holds `two()`.
 fn rule() -> Project {
     let p = package(
         "\n[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
-         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\n\
-         outputs = [\"{stem}.cpp\"]\n",
+         command = [\"tools/tool.exe\", \"two\", \"{in}\", \"{gendir}/{stem}.cpp\", \"{gendir}/{stem}.h\"]\n\
+         outputs = [\"{stem}.cpp\", \"{stem}.h\"]\n",
     )
-    .file("data/gen.txt", "int two() { return 4; }\n");
+    .file("data/gen.txt", &generated(4));
     remove(&p, "src/two.cpp");
     std::fs::create_dir_all(p.path().join("tools")).unwrap();
     support::put_executable(
@@ -247,6 +248,15 @@ fn rule() -> Project {
         support::tool::built(HOST.0),
     );
     p
+}
+
+/// What the rule copies: as `gen.cpp` it includes itself as `gen.h`,
+/// which defines `two()` returning `n`.
+fn generated(n: u32) -> String {
+    format!(
+        "#ifndef GEN_ONCE\n#define GEN_ONCE\n#include \"gen.h\"\n#else\n\
+         int two() {{ return {n}; }}\n#endif\n"
+    )
 }
 
 /// A static library `lib`, a path dependency, whose `two()` the program
@@ -337,14 +347,15 @@ rows! {
         reruns: &["c:two", "link"],
         after: "3 22\n",
     },
-    #[ignore = "a generated source is recompiled within two seconds of the rule (#895)"]
+    // A generated source was recompiled by every build within two
+    // seconds of the rule writing it (#895).
     a_custom_rule_s_source: Row {
         project: rule,
         args: &[],
         program: "target/debug/app",
         builds: &["c:gen", "c:main", "c:one", "link", "rule"],
         first: "1 4\n",
-        change: |p| write(p, "data/gen.txt", "int two() { return 44; }\n"),
+        change: |p| write(p, "data/gen.txt", &generated(44)),
         reruns: &["c:gen", "link", "rule"],
         after: "1 44\n",
     },

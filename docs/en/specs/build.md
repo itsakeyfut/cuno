@@ -83,7 +83,7 @@ A step that fails is not recorded. The next build always runs it.
 
 Nor is a step recorded when one of its inputs was modified while it ran (whether the compiler read it before or after the change cannot be told). The next build runs it.
 
-An input modified 2 seconds or less before the step starts, or later, is also treated as modified while the step ran. But an input that cuno itself finished writing earlier in the same build, before the step started (such as the objects a link reads), gets no such margin.
+An input modified 2 seconds or less before the step starts, or later, is also treated as modified while the step ran. But an input that cuno itself finished writing earlier in the same build, before the step started (such as the objects a link reads, or a source or header a custom rule generated), gets no such margin.
 
 - Reason: file modification times are stamped by a coarser clock than the one that measures when a step starts, so a file saved just after the start can get a modification time before it (from a few to a dozen or so milliseconds on Windows; in 2-second units on FAT file systems). Without the margin, cuno would record a step whose compiler may have read the old content. The only cost of the margin is that a file saved just before a build is compiled once more by the next build. An input cuno itself has just made is finished before the step starts, so it cannot race a user's edit. Giving it the margin would put a link's objects inside it every time, and every build would link again with nothing changed.
 
