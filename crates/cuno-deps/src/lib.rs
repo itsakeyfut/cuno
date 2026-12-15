@@ -1218,14 +1218,21 @@ impl Resolver<'_> {
                     self.options.case,
                     self.options.bases,
                 )?;
-                let manifest = load_package(
+                let loaded = load_package(
                     &Project { root: dir.clone() },
                     workspace.as_ref(),
                     self.options.case,
                     self.options.cwd,
                     self.options.bases,
-                )?
-                .value;
+                )?;
+                // Its warnings are the user's to see as the root's are
+                // (`docs/en/specs/manifest.md`, "Unknown keys").
+                for said in loaded.warnings {
+                    if !self.warnings.contains(&said) {
+                        self.warnings.push(said);
+                    }
+                }
+                let manifest = loaded.value;
                 if manifest.package.name != *name {
                     return Err(entry.error(
                         format!(
