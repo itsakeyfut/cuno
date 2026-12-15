@@ -82,10 +82,38 @@ fn ascii_path(path: &Path) -> PathBuf {
 /// directory").
 pub const MARKER: &str = ".cuno-target";
 
-/// Marks `target_dir` as cuno's when it is not there yet or is empty: it
-/// is created and [`MARKER`] written in it. A directory that already holds
-/// something unmarked is left as it is, since cuno cannot tell it made it.
-pub fn claim(target_dir: &cuno_manifest::OutputDir) -> io::Result<()> {
+/// The output directory, claimed: marked as cuno's when it could be
+/// (`docs/en/specs/build.md`, "Output directory"). Only [`claim`] makes
+/// one, so a function that takes a `Claimed` cannot be called before the
+/// directory was claimed: the compiler holds the order. Most writers keep
+/// it only as that proof and write at paths their layout gives them;
+/// [`Claimed::dir`] is for one that has no other way to the directory.
+#[derive(Debug)]
+pub struct Claimed(cuno_manifest::OutputDir);
+
+impl Claimed {
+    /// The output directory.
+    pub fn dir(&self) -> &cuno_manifest::OutputDir {
+        &self.0
+    }
+}
+
+/// `target_dir` marked as cuno's when it is not there yet or is empty
+/// (created, with [`MARKER`] written in it), and handed back claimed. A
+/// directory that already holds something unmarked is left as it is, since
+/// cuno cannot tell it made it.
+///
+/// A mark that cannot be written is not an error: a directory that cannot
+/// take it cannot take what is written next either, and that write says so
+/// in its own words; one left unmarked only makes `cuno clean` refuse it
+/// (`docs/en/specs/build.md`, "Output directory").
+pub fn claim(target_dir: &cuno_manifest::OutputDir) -> Claimed {
+    let _ = mark(target_dir);
+    Claimed(target_dir.clone())
+}
+
+/// The marking [`claim`] does, with the error it leaves out.
+fn mark(target_dir: &cuno_manifest::OutputDir) -> io::Result<()> {
     let target_dir = target_dir.as_path();
     if target_dir.join(MARKER).is_file() {
         return Ok(());
@@ -707,29 +735,29 @@ mod tests {
         assert_eq!(dev.exe("app"), Path::new("C:/p/out/debug/app.exe"));
     }
 
-    /// A missing or empty output directory is claimed; one that already
-    /// holds something unmarked is not, and one claimed stays claimed.
+    /// A missing or empty output directory is marked; one that already
+    /// holds something unmarked is not, and one marked stays marked.
     ///
-    /// Mutation: claim a directory that holds something, or claim nothing
+    /// Mutation: mark a directory that holds something, or mark nothing
     /// that did not exist; this test fails.
     #[test]
     fn only_a_new_or_empty_output_directory_is_claimed() {
         let root = tempfile::tempdir().unwrap();
         let new = root.path().join("new/target");
-        claim(&cuno_manifest::OutputDir::for_tests(&new)).unwrap();
+        mark(&cuno_manifest::OutputDir::for_tests(&new)).unwrap();
         assert!(is_claimed(&cuno_manifest::OutputDir::for_tests(&new)));
-        claim(&cuno_manifest::OutputDir::for_tests(&new)).unwrap();
+        mark(&cuno_manifest::OutputDir::for_tests(&new)).unwrap();
         assert!(is_claimed(&cuno_manifest::OutputDir::for_tests(&new)));
 
         let empty = root.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
-        claim(&cuno_manifest::OutputDir::for_tests(&empty)).unwrap();
+        mark(&cuno_manifest::OutputDir::for_tests(&empty)).unwrap();
         assert!(is_claimed(&cuno_manifest::OutputDir::for_tests(&empty)));
 
         let src = root.path().join("src");
         std::fs::create_dir(&src).unwrap();
         std::fs::write(src.join("main.cpp"), "").unwrap();
-        claim(&cuno_manifest::OutputDir::for_tests(&src)).unwrap();
+        mark(&cuno_manifest::OutputDir::for_tests(&src)).unwrap();
         assert!(!is_claimed(&cuno_manifest::OutputDir::for_tests(&src)));
     }
 

@@ -222,7 +222,7 @@ pub fn run_rules(
         &GraphRun {
             packages: &[package],
             runs_in: package.root(),
-            target_dir,
+            _claimed: &layout::claim(target_dir),
             tool,
             profile: Profile::DEV,
             host,
@@ -415,8 +415,11 @@ struct GraphRun<'a, 't> {
     /// Where the steps run: the workspace's root, or the project's
     /// (`docs/en/specs/manifest.md`, "What is shared").
     runs_in: &'a Path,
-    /// The output directory, marked cuno's.
-    target_dir: &'a cuno_manifest::OutputDir,
+    /// The claim on the output directory, held as proof that it was made
+    /// before anything runs: a `GraphRun` cannot be built without one, so
+    /// keep the field although nothing reads it. The steps write at the
+    /// paths their layout gave them (`build.md`, "Output directory").
+    _claimed: &'a layout::Claimed,
     /// The compiler, named on the project's line, and what the build
     /// records judge steps by.
     tool: &'a Toolchain<'t>,
@@ -445,7 +448,6 @@ struct GraphRun<'a, 't> {
 /// fails is [`BuildError::Failed`], naming its package.
 fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result<(), BuildError> {
     let tool = run.tool;
-    let _ = layout::claim(run.target_dir);
     let records = Records::new(
         tool.identity.iter().map(OsString::as_os_str),
         &tool.include,
@@ -653,6 +655,9 @@ pub struct BuiltTest {
 struct Planned {
     /// Every step, every product set joined.
     graph: Graph,
+    /// The output directory, claimed once the plan passed its checks (see
+    /// where `plan` claims it), handed on to the graph run.
+    claimed: layout::Claimed,
     /// Where the build's outputs go: the test build's layout for a test.
     layout: Layout,
     /// Compiling or checking.
@@ -968,7 +973,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             | StepKind::Recipe { .. } => Vec::new(),
         }),
     )?;
-    write_before_steps(&before, target_dir)?;
+    // Claimed only now, after the checks: a build they refuse writes
+    // nothing (`build.md`, "Output directory").
+    let claimed = layout::claim(target_dir);
+    write_before_steps(&before, &claimed)?;
     Ok(Planned {
         graph,
         layout,
@@ -977,6 +985,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         executables,
         test,
         unmatched_workspace,
+        claimed,
     })
 }
 
@@ -1097,14 +1106,11 @@ fn before_steps(plan: &Plan<'_>) -> BeforeSteps {
     }
 }
 
-/// Writes `all`. The output directory is claimed first, as `run_graph`
-/// would claim it: a fresh one holding these files and no mark would be
-/// one `cuno clean` refuses.
-fn write_before_steps(
-    all: &[BeforeSteps],
-    target_dir: &cuno_manifest::OutputDir,
-) -> Result<(), BuildError> {
-    let _ = layout::claim(target_dir);
+/// Writes `all`, which lie under the output directory. `_claimed` is the
+/// proof that it was marked before they land in it, and is not read: a
+/// fresh directory holding these files and no mark would be one `cuno
+/// clean` refuses.
+fn write_before_steps(all: &[BeforeSteps], _claimed: &layout::Claimed) -> Result<(), BuildError> {
     for one in all {
         write_unity_files(&one.unity_dir, &one.unity)?;
         if let Some(files) = &one.pch {
@@ -1533,7 +1539,11 @@ pub fn build_members(
     if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
+    // Every request carries the settings' one output directory, so the
+    // first plan's claim stands for every member's.
+    let mut claimed = None;
     for planned in plans {
+        claimed.get_or_insert(planned.claimed);
         mode = planned.mode;
         join(&mut graph, &mut made, planned.graph)?;
         members.push((
@@ -1552,7 +1562,9 @@ pub fn build_members(
         &GraphRun {
             packages: &packages,
             runs_in: first.runs_in,
-            target_dir,
+            _claimed: claimed
+                .as_ref()
+                .expect("a build plans at least one package"),
             tool,
             profile,
             host,
