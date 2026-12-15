@@ -578,8 +578,10 @@ fn tests_register_run_and_report_on_every_compiler() {
 /// `require` ends a test with exceptions disabled, as games build
 /// (testing.md, "Common rules"), in C++20 and C++23.
 ///
-/// Mutation: end a fatal failure by throwing; the files do not compile
-/// without exceptions, or the check after `require` reports.
+/// Mutation: let a fatal failure return instead of ending the process
+/// (the check after `require` reports), or put a `try`/`catch` in the C++
+/// comparison helper (the files do not compile without exceptions); this
+/// test fails.
 #[test]
 fn require_ends_a_test_without_exceptions() {
     for &compiler in COMPILERS {
@@ -1877,13 +1879,15 @@ fn the_promised_warning_flags_are_the_spec_s() {
 }
 
 /// The C++20 API (`cuno/test.hpp`, `cuno::test::suite`) is gone from what
-/// a user reads and what cuno ships: the specs, the guides, the examples,
-/// the `cuno new` templates and the bundled headers name it nowhere; the
-/// testing spec says only that the lambda API was retired
-/// (`docs/en/specs/testing.md`, "Requirements for A").
+/// describes cuno as it is and what it ships: the specs, the guides, the
+/// README, the examples, the `cuno new` sources and templates and the
+/// bundled headers name it nowhere; the testing spec says only that the
+/// lambda API was retired (`docs/en/specs/testing.md`, "Requirements for
+/// A"). The roadmap and the changelog, which record what each milestone
+/// and release delivered, still may.
 ///
 /// Mutation: write `#include <cuno/test.hpp>` back into a template, an
-/// example or a guide; this test fails.
+/// example, a guide, the README or `cuno new`'s source; this test fails.
 #[test]
 fn the_cxx20_api_is_named_nowhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1894,9 +1898,14 @@ fn the_cxx20_api_is_named_nowhere() {
         "docs/ja/guides",
         "examples",
         "crates/cuno-cli/templates",
+        "crates/cuno-cli/src",
         "crates/cuno-build/headers",
     ];
     let mut found = Vec::new();
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    if readme.contains("test.hpp") || readme.contains("cuno::test") {
+        found.push("README.md".to_owned());
+    }
     let mut stack: Vec<PathBuf> = dirs.iter().map(|d| root.join(d)).collect();
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().map(Result::unwrap) {

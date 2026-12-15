@@ -283,6 +283,49 @@ fn an_unlisted_executable_exits_1() {
     }
 }
 
+/// A test in a header two sources include is refused when listed, with
+/// its place and how to fix it, and the run exits 1; the same header in one
+/// source alone runs its test once (`testing.md`, "Common rules").
+///
+/// Mutation: merge a header's copies into one test, or let `cuno test`
+/// succeed past the refusal; this test fails.
+#[test]
+fn a_test_in_a_header_two_sources_include_is_refused() {
+    let header = "#pragma once\n#include <cuno/test.h>\ncuno_test(\"in header\") {}\n";
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let twice = project("")
+            .file("src/shared.h", header)
+            .file("src/one.cpp", "#include \"shared.h\"\n")
+            .file("src/two.cpp", "#include \"shared.h\"\n");
+        let run = twice.cuno(&["test", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
+        let err = run.stderr.replace('\\', "/");
+        assert!(
+            err.contains("src/shared.h:3 is compiled more than once")
+                && err.contains(
+                    "help: cuno_test does not support tests in headers; move it into a source file"
+                ),
+            "{name}:\n{err}"
+        );
+        assert!(!err.contains("test in header ... ok"), "{name}:\n{err}");
+
+        let once = project("")
+            .file("src/shared.h", header)
+            .file("src/one.cpp", "#include \"shared.h\"\n");
+        let run = once.cuno(&["test", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
+        assert_eq!(
+            run.stderr.matches("test in header ... ok").count(),
+            1,
+            "{name}:\n{}",
+            run.stderr
+        );
+    }
+}
+
 /// Run from a subdirectory with `--release` and `-q`: the release build's tests
 /// run in the project root with the environment cuno was given, no `Running`
 /// line is shown, and no directory of results is left behind; without `-q`, the
