@@ -310,7 +310,7 @@ fn list(
     }
     // A list that is not there is not an empty list: taking it as one
     // would report success for tests that never ran.
-    let text = std::fs::read_to_string(&file).map_err(|e| ListFailure {
+    let text = read_text(&file).map_err(|e| ListFailure {
         message: format!("{path} wrote no list of its tests that cuno can read: {e}"),
         help: None,
         output: Some(output.clone()),
@@ -456,7 +456,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
             };
         }
     };
-    let text = match std::fs::read_to_string(file) {
+    let text = match read_text(file) {
         Ok(text) => Ok(Some(text)),
         // No file is a test that did not finish, which the report says.
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -500,6 +500,13 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         verdict,
         note,
     }
+}
+
+/// The text of a file a test executable wrote. Read leniently: on Windows a
+/// framework may write a test's name in the ANSI code page, which is not
+/// the test's verdict to pay for.
+fn read_text(file: &Path) -> io::Result<String> {
+    std::fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// `env` with `vars` set over it.

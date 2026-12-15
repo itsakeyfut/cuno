@@ -2551,6 +2551,72 @@ mod tests {
         .0
     }
 
+    /// The framework `[test]` names joins the package's dependencies as
+    /// its recipe at the checked version, for the test build alone; one
+    /// the package lists itself is left as written, and cuno's own adds
+    /// nothing (`docs/en/specs/testing.md`, "Requirements for B").
+    ///
+    /// Mutation: add nothing, overwrite the package's own entry, ask for
+    /// any version, or mark it for every build; this test fails.
+    #[test]
+    fn the_test_framework_joins_the_dependencies_for_the_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let home = dir.path().join("home");
+        let options = ResolveOptions {
+            case: NameCase::Insensitive,
+            fetch_host: cuno_core::HostOs::Windows,
+            os: Os::Windows,
+            cwd: dir.path(),
+            home: &home,
+            env: &env,
+            runner: &runner,
+            downloader: Err("no download in these tests".to_owned()),
+            network: Network::Offline,
+            lock: LockMode::Write,
+            forget: Forget::Nothing,
+            prefetched: &[],
+            bases: &cuno_manifest::NoBases,
+            index: None,
+            recipes_dir: &dir.path().join("recipes"),
+            vendor: None,
+        };
+        let package = |extra: &str| {
+            let text = format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{extra}");
+            let manifest = parse_manifest(&text, &dir.path().join(MANIFEST), dir.path())
+                .unwrap()
+                .value;
+            with_test_framework(
+                ResolvedPackage::new(dir.path().to_owned(), manifest),
+                &options,
+            )
+            .unwrap()
+            .manifest
+            .dependencies
+        };
+        let added = package("[test]\nframework = \"googletest\"\n");
+        let googletest = &added["googletest"];
+        assert_eq!(googletest.source, DependencySource::Index);
+        assert_eq!(googletest.table, "test");
+        let verified = recipe::read(None, "googletest", cuno_core::HostOs::Windows)
+            .unwrap()
+            .unwrap()
+            .upstream
+            .unwrap()
+            .verified
+            .unwrap()
+            .version;
+        assert_eq!(
+            googletest.version.as_ref().unwrap().to_string(),
+            format!("={verified}")
+        );
+        let own = package("[test]\nframework = \"catch2\"\n[dependencies]\ncatch2 = \"3.15\"\n");
+        assert_eq!(own["catch2"].table, "dependencies");
+        assert_eq!(own["catch2"].version.as_ref().unwrap().to_string(), "^3.15");
+        assert!(package("").is_empty());
+    }
+
     /// Resolves `root` with the cuno home `dir/home`, and what it printed.
     fn resolve_with(
         root: ResolvedPackage,

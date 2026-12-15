@@ -88,13 +88,18 @@ fn cuno(p: &Project, args: &[&str]) -> Run {
 /// Mutation: list or run through cuno's `--list` and `--exact`, run every
 /// test in one process, link cuno's runtime with its `main` into a
 /// `tests/` executable, leave the registrations out of it, read a skip as
-/// done, drop a failure's place, or take a filter that ran nothing for a
-/// pass; this test fails.
+/// done, drop a failure's place, take a filter that ran nothing for a
+/// pass, leave the framework out of `cuno check --tests`, or give the
+/// program's build its headers; this test fails.
 fn run(suite: &Suite, name: &str, compiler: Compiler) {
     if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
         return;
     }
     let p = project(suite);
+    // A check of the tests, first, builds the framework to compile them
+    // against.
+    let check = cuno(&p, &["check", "--tests", "--compiler", name]);
+    assert_eq!(check.code, Some(0), "{}", check.stderr);
     let run = cuno(&p, &["test", "--compiler", name]);
     let out = run.stderr.replace('\\', "/");
     assert_eq!(run.code, Some(1), "{out}");
@@ -123,17 +128,52 @@ fn run(suite: &Suite, name: &str, compiler: Compiler) {
     );
     assert!(!run.stderr.contains(suite.fails), "{}", run.stderr);
 
-    // The program's build neither builds nor links the framework.
+    // The program's build neither builds nor links the framework, nor
+    // searches its headers.
     let build = cuno(&p, &["-v", "build", "--compiler", name]);
     assert_eq!(build.code, Some(0), "{}", build.stderr);
+    let shown = build.stderr.replace('\\', "/");
     for library in ["gtest", "Catch2"] {
         assert!(
-            !build.stderr.contains(&format!("{library}.lib"))
-                && !build.stderr.contains(&format!("lib{library}.a")),
-            "{}",
-            build.stderr
+            !shown.contains(&format!("{library}.lib"))
+                && !shown.contains(&format!("lib{library}.a")),
+            "{shown}"
         );
     }
+    assert!(
+        !shown.contains(&format!("recipes/{}", suite.framework)),
+        "{shown}"
+    );
+}
+
+/// A workspace member's framework is resolved with it: offline, with
+/// nothing cached, the member's `[test] framework` is what cannot be
+/// resolved, not left out (`docs/en/specs/testing.md`, "Requirements for
+/// B").
+///
+/// Mutation: resolve a workspace's members without their framework; this
+/// test fails.
+#[test]
+fn a_workspace_member_s_framework_is_resolved_with_it() {
+    let p = Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n")
+        .file(
+            "a/Cuno.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[test]\nframework = \"catch2\"\n",
+        )
+        .file("a/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "b/Cuno.toml",
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+        )
+        .file("b/src/main.cpp", "int main() { return 0; }\n");
+    let run = cuno(&p, &["metadata", "--offline"]);
+    let err = run.stderr.replace('\\', "/");
+    assert_eq!(run.code, Some(3), "{err}");
+    assert!(
+        err.contains("`catch2`") && err.contains("a/Cuno.toml:6:1"),
+        "{err}"
+    );
 }
 
 #[cfg(windows)]

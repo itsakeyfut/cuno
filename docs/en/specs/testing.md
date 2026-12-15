@@ -291,6 +291,9 @@ doctest is not implemented. GoogleTest and Catch2 work as follows.
 - **Execution**: as in A, one process per test. Listing the tests and running a single test use the framework's own means, and the list and the results are read from the JSON file the framework writes (GoogleTest: `--gtest_list_tests` and `--gtest_filter` with `--gtest_output=json:<file>`; Catch2: `--list-tests --verbosity high` and test specs with the JSON reporter). A test's name is `suite.test` in GoogleTest and the `TEST_CASE` name in Catch2. Output is the same as in A: the location of a failure comes from the result file, and the details from the test's output.
   - When the result file does not contain the test that was asked to run, the test fails, because GoogleTest exits normally with zero tests when a filter matches nothing.
   - Catch2 exits with exit code 4 when the tests it ran were all skipped. This is treated as a skip.
+  - A GoogleTest test that is disabled (`DISABLED_`) is listed, but running it runs nothing. It is treated as a skip.
+  - The verdict is the framework's. A check whose failure is expected, such as Catch2's `[!shouldfail]` and `[!mayfail]`, is not a failure.
+  - Catch2 chooses a test by its name without regard to case. Tests whose names differ only in case cannot be run one at a time, so a test executable with such tests is shown with `error:`. When tests other than the one asked for also ran, the test fails (another test's result is not taken for its own).
   - Reason: only the crashed test fails, and the rest continue. Process isolation was Catch2's most requested issue (catchorg/Catch2#853).
 - When a file in `tests/` has no tests, it is an error, as in A, so that a run in which not one test ran is not reported as a success.
 

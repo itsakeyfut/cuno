@@ -157,6 +157,18 @@ pub fn compile_settings(
     let mut dependency_headers = Vec::new();
     let mut system_headers = Vec::new();
     for dependency in &dependencies {
+        // The test framework `[test]` names is the test build's alone
+        // (`docs/en/specs/testing.md`, "Requirements for B").
+        let for_tests_alone = (package.into_iter())
+            .flat_map(|p| {
+                p.manifest
+                    .dependencies
+                    .get(&dependency.manifest.package.name)
+            })
+            .any(|d| d.table == "test");
+        if for_tests_alone && !test {
+            continue;
+        }
         let Some(lib) = &dependency.manifest.lib else {
             continue;
         };

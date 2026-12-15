@@ -106,6 +106,19 @@ impl Framework {
             Framework::Catch2 => {
                 let json = parse_json(text)?;
                 let tests = json.get("listings").map_or(&[][..], |l| array(l, "tests"));
+                // Catch2 matches a name without case, so two names that
+                // differ only in case cannot be run one at a time.
+                let mut seen: Vec<String> = Vec::new();
+                for test in tests {
+                    let folded = string(test, "name").to_lowercase();
+                    if seen.contains(&folded) {
+                        return Err(BadRecord(format!(
+                            "two tests are named `{}` but for case, which Catch2 does not tell apart",
+                            string(test, "name")
+                        )));
+                    }
+                    seen.push(folded);
+                }
                 Ok(tests
                     .iter()
                     .map(|test| {
@@ -152,8 +165,11 @@ impl Framework {
                 let failures = (array(test, "failures").iter())
                     .map(|f| gtest_failure(string(f, "failure")))
                     .collect();
-                let ending = match string(test, "result") {
-                    "SKIPPED" => Ending::Skipped(String::new()),
+                // A disabled test (`DISABLED_`) is listed and asked for, and
+                // runs nothing: it is no pass.
+                let ending = match (string(test, "status"), string(test, "result")) {
+                    ("NOTRUN", _) => Ending::Skipped(String::from("disabled")),
+                    (_, "SKIPPED") => Ending::Skipped(String::new()),
                     _ => Ending::Done,
                 };
                 Ok(Report {
@@ -164,15 +180,29 @@ impl Framework {
             }
             Framework::Catch2 => {
                 let run = json.get("test-run").unwrap_or(&Value::Null);
+                // One test is asked for: a run of others besides would blame
+                // it for what they did.
+                if array(run, "test-cases").len() > 1 {
+                    return Err(BadRecord(format!(
+                        "Catch2 ran more tests than `{name}` when asked for it alone"
+                    )));
+                }
                 let case = (array(run, "test-cases").iter())
                     .find(|c| {
                         c.get("test-info")
                             .is_some_and(|info| string(info, "name") == name)
                     })
                     .ok_or_else(not_run)?;
+                // A failed assertion Catch2 counts as expected (`[!shouldfail]`,
+                // `[!mayfail]`) fails nothing: the run's own count says.
+                let failed = (run.pointer("/totals/test-cases/failed"))
+                    .and_then(Value::as_u64)
+                    .is_some_and(|n| n > 0);
                 let mut failures = Vec::new();
-                for run in array(case, "runs") {
-                    catch2_failures(array(run, "path"), &mut failures);
+                if failed {
+                    for run in array(case, "runs") {
+                        catch2_failures(array(run, "path"), &mut failures);
+                    }
                 }
                 let skipped = (case.pointer("/totals/assertions/skipped"))
                     .and_then(Value::as_u64)
@@ -221,7 +251,12 @@ fn catch2_reporter(file: &Path) -> OsString {
 /// a spec gives a meaning (a list, a tag, a wildcard, a negation, a quote)
 /// escaped.
 fn catch2_spec(name: &str) -> String {
-    let mut spec = String::with_capacity(name.len());
+    let mut spec = String::with_capacity(name.len() + 1);
+    // A spec starting `exclude:` excludes what follows, escaped or quoted;
+    // a leading wildcard takes the name as written.
+    if name.starts_with("exclude:") {
+        spec.push('*');
+    }
     for c in name.chars() {
         if matches!(c, '\\' | ',' | '[' | ']' | '*' | '~' | '"') {
             spec.push('\\');
@@ -383,7 +418,7 @@ mod tests {
         let failed = r#"{"test-run":{"test-cases":[{"test-info":{"name":"fails"},
             "runs":[{"path":[{"kind":"section","path":[{"kind":"assertion",
             "source-location":{"filename":"a.cpp","line":4},"status":false}]}]}],
-            "totals":{"assertions":{"skipped":0}}}]}}"#;
+            "totals":{"assertions":{"skipped":0}}}],"totals":{"test-cases":{"failed":1}}}}"#;
         let report = Framework::Catch2
             .parse_report("fails", Some(failed))
             .unwrap();
@@ -416,5 +451,53 @@ mod tests {
             catch2_spec(r#"a, [b] *c* ~d "e" \f"#),
             r#"a\, \[b\] \*c\* \~d \"e\" \\f"#
         );
+    }
+
+    /// A disabled GoogleTest test (`DISABLED_`) is asked for and runs
+    /// nothing: a skip, not a pass.
+    ///
+    /// Mutation: read it as done; this test fails.
+    #[test]
+    fn a_disabled_googletest_test_is_no_pass() {
+        let disabled = r#"{"testsuites":[{"name":"Math","testsuite":[{"name":"DISABLED_Old",
+            "status":"NOTRUN","result":"SUPPRESSED"}]}]}"#;
+        let report = Framework::GoogleTest.parse_report("Math.DISABLED_Old", Some(disabled));
+        assert!(matches!(report.unwrap().ending, Ending::Skipped(_)));
+    }
+
+    /// Catch2's own verdict stands: a failed assertion it expected
+    /// (`[!shouldfail]`) fails nothing; a run of another test besides the
+    /// one asked for is not blamed on it; two names that differ only in
+    /// case, which Catch2 cannot tell apart, are refused; a name starting
+    /// `exclude:` is matched as a name; and exit code 4 is clean only for a
+    /// skip.
+    ///
+    /// Mutation: count an expected failure, take a crowded run for the
+    /// test's own, list two names that differ in case, take `exclude:` as
+    /// an exclusion, or take 4, 1 or no code for clean after a test that
+    /// ran; this test fails.
+    #[test]
+    fn catch2_s_own_verdict_stands() {
+        let expected = r#"{"test-run":{"test-cases":[{"test-info":{"name":"sf"},
+            "runs":[{"path":[{"kind":"assertion","status":false}]}]}],
+            "totals":{"test-cases":{"failed":0,"fail-but-ok":1}}}}"#;
+        let report = Framework::Catch2
+            .parse_report("sf", Some(expected))
+            .unwrap();
+        assert!(report.failures.is_empty());
+        let crowded = r#"{"test-run":{"test-cases":[{"test-info":{"name":"a"}},{"test-info":{"name":"b"}}]}}"#;
+        assert!(Framework::Catch2.parse_report("a", Some(crowded)).is_err());
+        let twins = r#"{"listings":{"tests":[{"name":"Adds"},{"name":"adds"}]}}"#;
+        assert!(Framework::Catch2.parse_registrations(twins).is_err());
+        assert_eq!(catch2_spec("exclude:x"), "*exclude:x");
+        let done = Report {
+            failures: Vec::new(),
+            infos: Vec::new(),
+            ending: Ending::Done,
+        };
+        for code in [Some(4), Some(1), None] {
+            assert!(!Framework::Catch2.ended_cleanly(&done, code), "{code:?}");
+        }
+        assert!(Framework::Catch2.ended_cleanly(&done, Some(0)));
     }
 }
