@@ -82,10 +82,12 @@ fn ascii_path(path: &Path) -> PathBuf {
 /// directory").
 pub const MARKER: &str = ".cuno-target";
 
-/// The output directory, claimed: marked as cuno's when it could be. Only
-/// [`claim`] makes one, so a writer that takes the directory from it
-/// cannot write into one that was never claimed (`docs/en/specs/build.md`,
-/// "Output directory").
+/// The output directory, claimed: marked as cuno's when it could be
+/// (`docs/en/specs/build.md`, "Output directory"). Only [`claim`] makes
+/// one, so a function that takes a `Claimed` cannot be called before the
+/// directory was claimed: the compiler holds the order. Most writers keep
+/// it only as that proof and write at paths their layout gives them;
+/// [`Claimed::dir`] is for one that has no other way to the directory.
 #[derive(Debug)]
 pub struct Claimed(cuno_manifest::OutputDir);
 
@@ -110,9 +112,7 @@ pub fn claim(target_dir: &cuno_manifest::OutputDir) -> Claimed {
     Claimed(target_dir.clone())
 }
 
-/// Marks `target_dir` as cuno's when it is not there yet or is empty: it
-/// is created and [`MARKER`] written in it. A directory that already holds
-/// something unmarked is left as it is, since cuno cannot tell it made it.
+/// The marking [`claim`] does, with the error it leaves out.
 fn mark(target_dir: &cuno_manifest::OutputDir) -> io::Result<()> {
     let target_dir = target_dir.as_path();
     if target_dir.join(MARKER).is_file() {
@@ -735,10 +735,10 @@ mod tests {
         assert_eq!(dev.exe("app"), Path::new("C:/p/out/debug/app.exe"));
     }
 
-    /// A missing or empty output directory is claimed; one that already
-    /// holds something unmarked is not, and one claimed stays claimed.
+    /// A missing or empty output directory is marked; one that already
+    /// holds something unmarked is not, and one marked stays marked.
     ///
-    /// Mutation: claim a directory that holds something, or claim nothing
+    /// Mutation: mark a directory that holds something, or mark nothing
     /// that did not exist; this test fails.
     #[test]
     fn only_a_new_or_empty_output_directory_is_claimed() {

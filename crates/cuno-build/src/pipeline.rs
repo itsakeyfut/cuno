@@ -415,9 +415,10 @@ struct GraphRun<'a, 't> {
     /// Where the steps run: the workspace's root, or the project's
     /// (`docs/en/specs/manifest.md`, "What is shared").
     runs_in: &'a Path,
-    /// The output directory, claimed before anything runs: what the steps
-    /// write is under it, at the paths their layout gave them, so the run
-    /// only needs to hold the claim, not to read it.
+    /// The claim on the output directory, held as proof that it was made
+    /// before anything runs: a `GraphRun` cannot be built without one, so
+    /// keep the field although nothing reads it. The steps write at the
+    /// paths their layout gave them (`build.md`, "Output directory").
     _claimed: &'a layout::Claimed,
     /// The compiler, named on the project's line, and what the build
     /// records judge steps by.
@@ -654,7 +655,8 @@ pub struct BuiltTest {
 struct Planned {
     /// Every step, every product set joined.
     graph: Graph,
-    /// The output directory, claimed once the plan passed its checks.
+    /// The output directory, claimed once the plan passed its checks (see
+    /// where `plan` claims it), handed on to the graph run.
     claimed: layout::Claimed,
     /// Where the build's outputs go: the test build's layout for a test.
     layout: Layout,
@@ -1104,8 +1106,10 @@ fn before_steps(plan: &Plan<'_>) -> BeforeSteps {
     }
 }
 
-/// Writes `all`, into the output directory `_claimed` holds: a fresh one
-/// holding these files and no mark would be one `cuno clean` refuses.
+/// Writes `all`, which lie under the output directory. `_claimed` is the
+/// proof that it was marked before they land in it, and is not read: a
+/// fresh directory holding these files and no mark would be one `cuno
+/// clean` refuses.
 fn write_before_steps(all: &[BeforeSteps], _claimed: &layout::Claimed) -> Result<(), BuildError> {
     for one in all {
         write_unity_files(&one.unity_dir, &one.unity)?;
@@ -1535,8 +1539,8 @@ pub fn build_members(
     if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
-    // Every member's output directory is the one directory: the first
-    // plan's claim stands for all of them.
+    // Every request carries the settings' one output directory, so the
+    // first plan's claim stands for every member's.
     let mut claimed = None;
     for planned in plans {
         claimed.get_or_insert(planned.claimed);

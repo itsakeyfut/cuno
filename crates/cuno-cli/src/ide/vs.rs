@@ -478,7 +478,8 @@ pub(crate) fn vs(
         .or_else(|| settings.project.as_ref().map(|p| p.root().to_owned()))
         .expect("in a project or a workspace");
     // Marked as cuno's, as a build marks it, so that `cuno clean` removes
-    // it (`build.md`, "Output directory").
+    // it (`build.md`, "Output directory"). A mark that cannot be written
+    // is left to the write below to report, as `claim` says.
     let claimed = cuno_build::layout::claim(&settings.target_dir);
     let dir = claimed.dir().as_path().join(super::IDE_DIR).join("vs");
     let unwritable = |path: &Path, e: std::io::Error| {
