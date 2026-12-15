@@ -1,0 +1,21 @@
+name = "googletest"
+kind = "static"
+build-system = "cmake"
+license = "BSD-3-Clause"
+# gtest_main before gtest, which it uses: `ld` reads them in order. A static
+# library's members are taken only when needed, so a program with a main of
+# its own takes none from gtest_main.
+links = ["gtest_main", "gtest"]
+
+[options]
+BUILD_GMOCK = "OFF"
+INSTALL_GTEST = "ON"
+
+# GoogleTest publishes no release archive of its own; the tag's archive is
+# the source.
+[upstream]
+git = "https://github.com/google/googletest"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/google/googletest/archive/refs/tags/{tag}.tar.gz"
+verified = "1.18.0"
+verified-sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5"

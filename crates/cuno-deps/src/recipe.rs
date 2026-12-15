@@ -302,11 +302,12 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 11] = [
+const BUNDLED: [(&str, &str); 12] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("entt", include_str!("../index/en/entt.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
     ("glm", include_str!("../index/gl/glm.toml")),
+    ("googletest", include_str!("../index/go/googletest.toml")),
     ("imgui", include_str!("../index/im/imgui.toml")),
     (
         "nlohmann_json",
@@ -1171,6 +1172,20 @@ mod tests {
         assert_eq!(on(HostOs::Windows), ["glfw3dll"]);
         assert_eq!(on(HostOs::Linux), ["glfw"]);
         assert_eq!(on(HostOs::Macos), ["glfw"]);
+    }
+
+    /// The bundled GoogleTest links `gtest_main` before `gtest`, which it
+    /// uses, on every OS: `ld` reads libraries in order
+    /// (`index/go/googletest.toml`).
+    ///
+    /// Mutation: leave the recipe out, drop `gtest_main`, or put it after
+    /// `gtest`; this test fails.
+    #[test]
+    fn the_bundled_googletest_links_its_main_before_itself() {
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+            let recipe = read(None, "googletest", host).unwrap().unwrap();
+            assert_eq!(recipe.links, ["gtest_main", "gtest"]);
+        }
     }
 
     /// A recipe lives at the first two characters of its name, then the

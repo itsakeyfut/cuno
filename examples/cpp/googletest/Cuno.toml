@@ -1,0 +1,6 @@
+[package]
+name = "googletest-cpp"
+version = "0.1.0"
+
+[dependencies]
+googletest = "1.18.0"
