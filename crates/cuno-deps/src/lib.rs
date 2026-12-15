@@ -426,9 +426,9 @@ fn with_test_framework(
     let test = &package.manifest.test;
     let name = match test.framework {
         cuno_manifest::Framework::Cuno => return Ok(package),
-        cuno_manifest::Framework::GoogleTest | cuno_manifest::Framework::Catch2 => {
-            test.framework.as_str()
-        }
+        cuno_manifest::Framework::GoogleTest
+        | cuno_manifest::Framework::Catch2
+        | cuno_manifest::Framework::Doctest => test.framework.as_str(),
     };
     if package.manifest.dependencies.contains_key(name) {
         return Ok(package);

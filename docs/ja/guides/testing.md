@@ -185,6 +185,8 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 framework = "cuno"
 ```
 
+GoogleTest・Catch2・doctest で書いたテストがあるなら、`framework` にその名前（`"googletest"`・`"catch2"`・`"doctest"`）を書きます。cuno がフレームワークを取ってきてビルドし、`tests/` のテストを 1 つずつ実行します。このページの cuno のテストも、同じファイルに一緒に書けます（[テストの仕様](../specs/testing.md#b-の要件)）。
+
 ## 持たないもの
 
 - サブケース（doctest の `SUBCASE`）とフィクスチャ専用の仕組みはありません。共通の処理は普通の関数で書きます（[テストの仕様](../specs/testing.md#共通ルール)）。
@@ -192,7 +194,6 @@ framework = "cuno"
 
 ## 予定
 
-- GoogleTest と Catch2 のテストを `cuno test` で実行する: 予定（M10、#535）。それまでは、`tests/` に置いたそれらのテストはエラーになります。
 - サニタイザ（`cuno test --sanitize address` など）: 予定（M10、#517）。
 - クラッシュすることを確かめるテスト: 予定（M10、#536）。
 - C と C++ でテストの書き方を 1 つ（`cuno/test.h` のマクロ）にそろえる: 予定（M10、#537）。

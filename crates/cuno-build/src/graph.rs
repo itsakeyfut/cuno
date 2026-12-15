@@ -289,11 +289,26 @@ pub enum Products<'a> {
         /// cuno's own framework, its registrations alone
         /// (`cuno/test_registry.c`) under another, whose `main` runs them.
         tests_runtime: &'a Path,
+        /// The framework's own sources cuno compiles, for one of headers
+        /// alone (doctest).
+        framework_sources: Option<&'a FrameworkSources>,
     },
     /// What `compile_commands.json` describes: the test build's sources
     /// but for the runtime, and the entry files, compiled and never linked
     /// (`build.md`, "Output"). Always compiled, into the test layout.
     CompileCommands,
+}
+
+/// A framework's implementation and its `main`, compiled as C++ into the
+/// test build: both linked into the executable of a `tests/` file that runs
+/// the framework's tests, the implementation alone into the one that runs
+/// its cuno tests beside them (`testing.md`, "Requirements for B").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameworkSources {
+    /// The implementation, without `main`.
+    pub implementation: PathBuf,
+    /// The `main` that runs the framework's tests.
+    pub main: PathBuf,
 }
 
 /// What a build is planned from.
@@ -844,6 +859,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             executables,
             runtime,
             tests_runtime,
+            framework_sources,
             mode,
         } => {
             let files: Vec<usize> = p
@@ -864,7 +880,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             if purpose.mode == Mode::Check {
                 return Graph { steps };
             }
-            let mut compile_runtime = |source: &Path| {
+            let mut compile_runtime = |source: &Path, lang: Lang| {
                 let name = source
                     .file_name()
                     .expect("the runtime's source is a file")
@@ -873,17 +889,23 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 compile(
                     &Source {
                         path: source.to_owned(),
-                        lang: Lang::C,
+                        lang,
                     },
                     Some(layout.runtime_object(p.package, &name)),
                 )
             };
-            let in_source_runtime = compile_runtime(runtime);
+            let in_source_runtime = compile_runtime(runtime, Lang::C);
             let tests_runtime = if tests_runtime == runtime {
                 in_source_runtime
             } else {
-                compile_runtime(tests_runtime)
+                compile_runtime(tests_runtime, Lang::C)
             };
+            let framework = framework_sources.map(|f| {
+                (
+                    compile_runtime(&f.implementation, Lang::Cxx),
+                    compile_runtime(&f.main, Lang::Cxx),
+                )
+            });
             match mode {
                 Mode::Compile => {}
                 Mode::Check => return Graph { steps },
@@ -906,15 +928,25 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                             .collect()
                     }
                 };
-                let runtime = match &exe.file {
-                    None => in_source_runtime,
-                    Some(_) if exe.cuno_beside => in_source_runtime,
-                    Some(_) => tests_runtime,
+                // The runtime, and the framework's own objects: its
+                // implementation wherever its tests are compiled in, its
+                // `main` where it runs them.
+                let (runtime, framework): (usize, Vec<usize>) = match (&exe.file, framework) {
+                    (None, _) => (in_source_runtime, Vec::new()),
+                    (Some(_), None) if exe.cuno_beside => (in_source_runtime, Vec::new()),
+                    (Some(_), None) => (tests_runtime, Vec::new()),
+                    (Some(_), Some((implementation, _))) if exe.cuno_beside => {
+                        (in_source_runtime, vec![implementation])
+                    }
+                    (Some(_), Some((implementation, main))) => {
+                        (tests_runtime, vec![implementation, main])
+                    }
                 };
                 let after = own
                     .into_iter()
                     .chain(body.iter().copied())
                     .chain([runtime])
+                    .chain(framework)
                     .collect();
                 links.push((
                     exe.name.clone(),
@@ -2604,6 +2636,7 @@ mod tests {
                 executables: &[],
                 runtime: Path::new("C:/home/cuno/test_main.c"),
                 tests_runtime: Path::new("C:/home/cuno/test_main.c"),
+                framework_sources: None,
             },
             Products::CompileCommands,
         ] {
@@ -2737,6 +2770,7 @@ mod tests {
                         executables: &[],
                         runtime: Path::new("C:/home/cuno/test_main.c"),
                         tests_runtime: Path::new("C:/home/cuno/test_main.c"),
+                        framework_sources: None,
                     },
                     &layout,
                     None,
@@ -2842,6 +2876,7 @@ mod tests {
             executables: &executables,
             runtime,
             tests_runtime: runtime,
+            framework_sources: None,
         };
 
         let (files, _) = plan_for(CompilerKind::Msvc, &c_package, programs());
@@ -3005,6 +3040,7 @@ mod tests {
                 executables: &executables,
                 runtime: Path::new(RUNTIME),
                 tests_runtime: Path::new(RUNTIME),
+                framework_sources: None,
                 mode: Mode::Check,
             },
             &sources,
@@ -3071,6 +3107,7 @@ mod tests {
                 executables: &executables,
                 runtime: Path::new(RUNTIME),
                 tests_runtime: Path::new(RUNTIME),
+                framework_sources: None,
                 mode: Mode::Compile,
             },
             &sources,
