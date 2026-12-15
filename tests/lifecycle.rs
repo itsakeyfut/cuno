@@ -34,6 +34,8 @@ struct Row {
     /// The program run after each build, from the project's root, without
     /// its suffix.
     program: &'static str,
+    /// What the first build runs, as [`ran`] names it, sorted.
+    builds: &'static [&'static str],
     /// What it prints after the first build.
     first: &'static str,
     /// The one change made before the third build.
@@ -76,7 +78,7 @@ fn ran(run: &Run) -> Vec<String> {
             if program == "tool" {
                 return "rule".to_owned();
             }
-            if ["lib", "ar", "llvm-ar", "llvm-lib", "libtool"].contains(&program.as_str()) {
+            if ["lib", "ar"].contains(&program.as_str()) {
                 return "ar".to_owned();
             }
             if !args.iter().any(|a| *a == "/c" || *a == "-c") {
@@ -106,7 +108,8 @@ fn ran(run: &Run) -> Vec<String> {
 ///
 /// Mutation: never rerun a step whose input changed, rerun every step, or
 /// claim the output directory without marking it; every row fails. Leave a
-/// source out of every unity batch; the unity row fails.
+/// source out of every unity batch; the unity row fails. Leave a member
+/// out of the workspace; the workspace row fails.
 fn live(row: &Row) {
     let (name, compiler) = HOST;
     if require(compiler, Language::C, "x.c", "x.exe").is_none() {
@@ -130,7 +133,7 @@ fn live(row: &Row) {
     };
 
     let first = build("first build");
-    assert!(!ran(&first).is_empty(), "first build ran nothing");
+    assert_eq!(ran(&first), row.builds, "first build:\n{}", first.stderr);
     assert_eq!(printed("first build"), row.first);
 
     let again = build("nothing changed");
@@ -279,6 +282,7 @@ rows! {
         project: plain,
         args: &[],
         program: "target/debug/app",
+        builds: &["c:main", "c:one", "c:two", "link"],
         first: "1 2\n",
         change: |p| write(p, "src/one.cpp", "int one() { return 11; }\n"),
         reruns: &["c:one", "link"],
@@ -290,6 +294,7 @@ rows! {
         project: unity,
         args: &[],
         program: "target/debug/app",
+        builds: &["c:main", "c:unity", "link"],
         first: "1 2\n",
         change: |p| {
             remove(p, "src/two.cpp");
@@ -306,6 +311,7 @@ rows! {
         project: pch,
         args: &[],
         program: "target/debug/app",
+        builds: &["c:main", "c:one", "c:two", "link", "pch"],
         first: "1 2\n",
         change: |p| write(p, "src/pch.h", "#pragma once\n#define BASE 5\n"),
         reruns: &["c:main", "c:one", "c:two", "link", "pch"],
@@ -315,6 +321,7 @@ rows! {
         project: workspace,
         args: &[],
         program: "target/debug/tool",
+        builds: &["c:main", "c:main", "c:one", "c:two", "c:work", "link", "link"],
         first: "5\n",
         change: |p| write(p, "tool/src/work.cpp", "int work() { return 55; }\n"),
         reruns: &["c:work", "link"],
@@ -324,6 +331,7 @@ rows! {
         project: profile,
         args: &["--profile", "fast"],
         program: "target/fast/app",
+        builds: &["c:main", "c:one", "c:two", "link"],
         first: "3 2\n",
         change: |p| write(p, "src/two.cpp", "int two() { return 22; }\n"),
         reruns: &["c:two", "link"],
@@ -334,6 +342,7 @@ rows! {
         project: rule,
         args: &[],
         program: "target/debug/app",
+        builds: &["c:gen", "c:main", "c:one", "link", "rule"],
         first: "1 4\n",
         change: |p| write(p, "data/gen.txt", "int two() { return 44; }\n"),
         reruns: &["c:gen", "link", "rule"],
@@ -343,6 +352,7 @@ rows! {
         project: dependency,
         args: &[],
         program: "target/debug/app",
+        builds: &["ar", "c:main", "c:one", "c:two", "link"],
         first: "1 6\n",
         change: |p| write(p, "lib/src/two.cpp", "int two() { return 66; }\n"),
         reruns: &["ar", "c:two", "link"],
