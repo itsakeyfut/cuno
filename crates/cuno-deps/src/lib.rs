@@ -414,6 +414,60 @@ pub fn shown_source(source: &LockedSource) -> String {
     }
 }
 
+/// The framework `[test] framework` names, other than cuno's own, as a
+/// dependency of `package`: the recipe of its name at the version the
+/// recipe was checked with, fetched, built and locked as any recipe is and
+/// linked into the test build alone (`docs/en/specs/testing.md`,
+/// "Requirements for B"). One the package lists itself is left as written.
+fn with_test_framework(
+    mut package: ResolvedPackage,
+    options: &ResolveOptions<'_>,
+) -> Result<ResolvedPackage, ConfigError> {
+    let test = &package.manifest.test;
+    let name = match test.framework {
+        cuno_manifest::Framework::Cuno => return Ok(package),
+        cuno_manifest::Framework::GoogleTest | cuno_manifest::Framework::Catch2 => {
+            test.framework.as_str()
+        }
+    };
+    if package.manifest.dependencies.contains_key(name) {
+        return Ok(package);
+    }
+    let location = test.location.clone().unwrap_or(Location {
+        file: package.root().join(MANIFEST),
+        line: 0,
+        column: 0,
+    });
+    let refused = |message: String| ConfigError {
+        message,
+        location: Some(location.clone()),
+        help: None,
+        quoted: Vec::new(),
+    };
+    let recipe = recipe::read(options.index, name, options.fetch_host)
+        .map_err(refused)?
+        .ok_or_else(|| refused(format!("the recipe index has no recipe for `{name}`")))?;
+    let verified = (recipe.upstream.as_ref())
+        .and_then(|u| u.verified.as_ref())
+        .ok_or_else(|| refused(format!("the recipe for `{name}` names no checked version")))?;
+    let version = semver::VersionReq::parse(&format!("={}", verified.version))
+        .expect("an exact requirement of a version parses");
+    package.manifest.dependencies.insert(
+        name.to_owned(),
+        Dependency {
+            source: DependencySource::Index,
+            version: Some(version),
+            location: location.clone(),
+            table: "test",
+            features_location: location,
+            allow_build: false,
+            features: Vec::new(),
+            system: false,
+        },
+    );
+    Ok(package)
+}
+
 /// `root` with its dependencies resolved, each with its own, and the
 /// warnings resolving gave: the settings of a dependency's that the root
 /// overrides (`docs/en/specs/dependencies.md`, "Building together with
@@ -428,6 +482,7 @@ pub fn resolve(
 ) -> Result<Resolved, ConfigError> {
     let old = lock::read(root.root(), options.cwd)?;
     let dir = root.root().to_owned();
+    let root = with_test_framework(root, options)?;
     let (root, new, warnings) = resolve_graph(
         root,
         &dir,
@@ -469,6 +524,7 @@ pub fn resolve_workspace(
     let mut resolved_members = Vec::new();
     let mut nothing = true;
     for member in members {
+        let member = with_test_framework(member, options)?;
         nothing &= member.manifest.dependencies.is_empty();
         let by = member.manifest.package.name.clone();
         let (resolved, lock, said) = resolve_graph(
@@ -2493,6 +2549,72 @@ mod tests {
             LockMode::Write,
         )
         .0
+    }
+
+    /// The framework `[test]` names joins the package's dependencies as
+    /// its recipe at the checked version, for the test build alone; one
+    /// the package lists itself is left as written, and cuno's own adds
+    /// nothing (`docs/en/specs/testing.md`, "Requirements for B").
+    ///
+    /// Mutation: add nothing, overwrite the package's own entry, ask for
+    /// any version, or mark it for every build; this test fails.
+    #[test]
+    fn the_test_framework_joins_the_dependencies_for_the_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_process();
+        let runner = cuno_toolchain::SystemRunner::with_limit(GIT_TIMEOUT);
+        let home = dir.path().join("home");
+        let options = ResolveOptions {
+            case: NameCase::Insensitive,
+            fetch_host: cuno_core::HostOs::Windows,
+            os: Os::Windows,
+            cwd: dir.path(),
+            home: &home,
+            env: &env,
+            runner: &runner,
+            downloader: Err("no download in these tests".to_owned()),
+            network: Network::Offline,
+            lock: LockMode::Write,
+            forget: Forget::Nothing,
+            prefetched: &[],
+            bases: &cuno_manifest::NoBases,
+            index: None,
+            recipes_dir: &dir.path().join("recipes"),
+            vendor: None,
+        };
+        let package = |extra: &str| {
+            let text = format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n{extra}");
+            let manifest = parse_manifest(&text, &dir.path().join(MANIFEST), dir.path())
+                .unwrap()
+                .value;
+            with_test_framework(
+                ResolvedPackage::new(dir.path().to_owned(), manifest),
+                &options,
+            )
+            .unwrap()
+            .manifest
+            .dependencies
+        };
+        let added = package("[test]\nframework = \"googletest\"\n");
+        let googletest = &added["googletest"];
+        assert_eq!(googletest.source, DependencySource::Index);
+        assert_eq!(googletest.table, "test");
+        let verified = recipe::read(None, "googletest", cuno_core::HostOs::Windows)
+            .unwrap()
+            .unwrap()
+            .upstream
+            .unwrap()
+            .verified
+            .unwrap()
+            .version;
+        assert_eq!(
+            googletest.version.as_ref().unwrap().to_string(),
+            format!("={verified}")
+        );
+        let own = package("[test]\nframework = \"catch2\"\n[dependencies]\ncatch2 = \"3.15\"\n");
+        assert_eq!(own["catch2"].table, "dependencies");
+        assert_eq!(own["catch2"].version.as_ref().unwrap().to_string(), "^3.15");
+        assert!(package("").is_empty());
     }
 
     /// Resolves `root` with the cuno home `dir/home`, and what it printed.

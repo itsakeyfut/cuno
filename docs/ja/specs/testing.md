@@ -4,19 +4,19 @@ cuno でのテストの書き方と、`cuno test` がテストを見つけ、実
 
 ## 方針: A + B
 
-`cuno test` は、cuno のテストに加えて、GoogleTest・Catch2・doctest のテストも実行できるようにする（B は未実装）。cuno のテストは選択肢の 1 つで、唯一のものではない。
+`cuno test` は、cuno のテストに加えて、GoogleTest・Catch2 のテストも実行する（doctest は未実装）。cuno のテストは選択肢の 1 つで、唯一のものではない。
 
 | | 内容 | 対象 |
 |---|---|---|
 | **A. cuno のテスト** | cuno が同梱する軽量なテスト。C と C++ で 1 つの書き方 | 新しいプロジェクトの既定。C のコード、例外や RTTI のないビルド、厳しい警告設定、軽く保ちたいビルド |
-| **B. 外部のフレームワーク** | GoogleTest・Catch2・doctest をそのまま使い、取得・ビルド・実行・表示を cuno が受け持つ（未実装） | それらで書いたテストを持つ利用者。例外を確かめたいなど、A より多くを求める C++ の利用者 |
+| **B. 外部のフレームワーク** | GoogleTest・Catch2・doctest をそのまま使い、取得・ビルド・実行・表示を cuno が受け持つ（doctest は未実装） | それらで書いたテストを持つ利用者。例外を確かめたいなど、A より多くを求める C++ の利用者 |
 
 - `Cuno.toml` の `[test] framework` で選ぶ。既定は A（[設定ファイルの仕様](manifest.md#test)）。`cuno new` と `cuno init` が書くテストも A。
 - 実行の仕組みは、どのフレームワークにも共通する: 1 テスト 1 プロセス、出力の捕まえ方、名前での絞り込み、クラッシュの名前、サニタイザ。
   - 理由: GoogleTest・Catch2 の利用者の不満の多く（1 つのクラッシュで全体が止まる、導入にビルドシステムの知識が要る、テストごとの時間制限がない）は、書き方ではなく実行の側の問題で、どのフレームワークでも cuno が解決できる。A にしかないのは、C と C++ で 1 つの書き方（C の `static` 関数もその場で確かめられる）と、取得もビルドも要らないこと。
 - ソース内テスト（`#ifdef CUNO_TEST`）は、どのフレームワークを選んでも A で書く。`framework` が効くのは `tests/` のテストだけ。
   - 理由: C のコードや `static` 関数をその場で確かめられるのは A だけで、B を選んだ利用者にもそれを残す。
-- 今は A だけを使える。B のフレームワークを選ぶとエラーになる。
+- B のうち doctest は未実装で、選ぶとエラーになる。
 
 ## 背景（調査）
 
@@ -255,7 +255,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
     ```text
     error: `tests/calc_test.cpp` registers no test with cuno
-    help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet
+    help: write its tests with cuno/test.h, or set [test] framework to the one they are written with
     ```
 
     - 理由: 他のフレームワーク（GoogleTest の `TEST` など）で書いたテストは cuno に登録されず、そのままでは `running 0 tests` の成功になり、1 つも実行されないまま成功と報告される。`tests/` のファイルはテストを書くための場所なので、0 件は誤りとして扱う。ソースのテスト実行ファイル（テストを書いていないソースを含む）は 0 件でもよい。
@@ -282,13 +282,18 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 ## B の要件
 
-B は未実装。次の形にする。
+doctest は未実装。GoogleTest と Catch2 は次のとおり。
 
 - `[test] framework` の値は `googletest`・`catch2`・`doctest`。
-- **取得とビルド**: `framework` を書くだけで、cuno が同梱のレシピ（[依存の仕様](dependencies.md#インデックスとレシピ)）でフレームワークを取ってきてビルドする。版はレシピが確かめた版で、`Cuno.lock` に記録する。フレームワークはテストのビルドにだけリンクし、パッケージ本体やプログラムにはリンクしない。
+- **取得とビルド**: `framework` を書くだけで、cuno が同梱のレシピ（[依存の仕様](dependencies.md#インデックスとレシピ)）でフレームワークを取ってきてビルドする。版はレシピが確かめた版で、依存として解決し `Cuno.lock` に記録する（どのコマンドでも同じ記録になるように）。ビルドとリンクはテストのビルド（`cuno test`、`cuno check --tests`）だけで行い、パッケージ本体やプログラムのビルドでは行わない。パッケージが `[dependencies]` に同じ名前を自分で書いていれば、そちらを使う。
   - 理由: 導入にビルドシステムの知識が要ることが、GoogleTest の利用者の大きな不満だった（googletest#1666）。cuno にはテストだけの依存の仕組みがなく、依存として足すと本体にもリンクされる。
-- **テスト実行ファイル**: A と同じく、`tests/` 直下のファイルごとに 1 つ。各ファイルにはフレームワークの `main`（GoogleTest の `gtest_main`、Catch2 の `Catch2WithMain`、doctest の実装を持つ `main`）をリンクする。
-- **実行**: A と同じく 1 テスト 1 プロセス。テストの一覧と 1 つのテストの実行は、フレームワーク自身の方法で行う（GoogleTest の `--gtest_list_tests` と `--gtest_filter`、Catch2 の `--list-tests` とテスト指定など）。結果は、終了コードとフレームワークが書く結果のファイルから読む。表示は A と同じ。
+- **テスト実行ファイル**: A と同じく、`tests/` 直下のファイルごとに 1 つ。各ファイルにはフレームワークの `main`（GoogleTest の `gtest_main`、Catch2 の `Catch2WithMain`、doctest の実装を持つ `main`）をリンクする。パッケージ本体のソース内テストを登録できるように、`main` を除いた cuno の実行時ライブラリ（`cuno/test_registry.c`）もリンクする。ソース内テストは、ソース内テストの実行ファイルで cuno の実行時ライブラリが実行する。
+- **実行**: A と同じく 1 テスト 1 プロセス。テストの一覧と 1 つのテストの実行は、フレームワーク自身の方法で行い、一覧と結果はフレームワークが書く JSON のファイルから読む（GoogleTest は `--gtest_list_tests` と `--gtest_filter` に `--gtest_output=json:<ファイル>`、Catch2 は `--list-tests --verbosity high` とテスト指定に JSON のレポーター）。テストの名前は GoogleTest では `スイート.テスト`、Catch2 では `TEST_CASE` の名前。表示は A と同じで、失敗の位置は結果のファイルから、詳しい内容はテストの出力から示す。
+  - 結果のファイルが、実行を頼んだテストを含まないときは失敗にする。絞り込みが何にも当たらないと、GoogleTest は 0 件のまま正常に終わるため。
+  - Catch2 は、実行したテストがスキップだけだと終了コード 4 で終わる。これはスキップとして扱う。
+  - GoogleTest の無効にしたテスト（`DISABLED_`）は一覧に出るが、実行しても何も実行されない。スキップとして扱う。
+  - 合否はフレームワークの判定に従う。Catch2 の `[!shouldfail]`・`[!mayfail]` のように、失敗が想定どおりの確認は失敗にしない。
+  - Catch2 はテストの名前を大文字と小文字を区別せずに選ぶ。大文字と小文字だけが違う名前のテストが 1 つのテスト実行ファイルにあると、1 つずつ実行できないので、そのテスト実行ファイルを `error:` で示す。頼んだテスト以外も実行されたときは、そのテストを失敗にする（ほかのテストの結果を、そのテストのものとしない）。
   - 理由: クラッシュしたテストだけを失敗にし、残りを続けられる。Catch2 で最も要望の多い issue が、このプロセスの分離だった（catchorg/Catch2#853）。
 - `tests/` のファイルがテストを 1 つも持たないときは、A と同じくエラーにする。1 つも実行されないまま成功と報告しないため。
 

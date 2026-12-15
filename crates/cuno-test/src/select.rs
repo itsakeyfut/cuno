@@ -79,7 +79,7 @@ impl ListError {
                 "cuno_test does not support tests in headers; move it into a source file, or use cuno/test.hpp"
             }
             ListError::NoTest { .. } => {
-                "write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet"
+                "write its tests with cuno/test.h, or set [test] framework to the one they are written with"
             }
         }
     }
@@ -370,7 +370,7 @@ mod tests {
             );
             assert!(
                 err.help()
-                    .contains("tests for another framework are not run")
+                    .contains("set [test] framework to the one they are written with")
             );
         }
         // A helper's test does not stand in for the file's own.

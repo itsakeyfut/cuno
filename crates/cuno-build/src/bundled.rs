@@ -12,12 +12,16 @@ use cuno_core::{CunoError, ExitClass};
 /// Every bundled file, by its path under the include directory. The files
 /// live in the repository's `headers/`, outside this crate's directory, as
 /// the integration tests read them there too.
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 4] = [
     ("cuno/test.h", include_str!("../headers/cuno/test.h")),
     ("cuno/test.hpp", include_str!("../headers/cuno/test.hpp")),
     (
         "cuno/test_main.c",
         include_str!("../headers/cuno/test_main.c"),
+    ),
+    (
+        "cuno/test_registry.c",
+        include_str!("../headers/cuno/test_registry.c"),
     ),
 ];
 

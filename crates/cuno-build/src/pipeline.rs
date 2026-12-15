@@ -818,16 +818,21 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         LibKind::HeaderOnly => None,
     });
     let program_products = Products::Programs { mode, library };
-    // The runtime cuno's own test executables link, chosen by the framework:
-    // a match, so a framework the manifest accepts has to say what its
-    // tests link. The sources' tests stay cuno's own under every framework
-    // (`testing.md`, "Policy: A + B").
-    let runtime = match manifest.test.framework {
-        cuno_manifest::Framework::Cuno => bundled.join("cuno").join("test_main.c"),
+    // The in-source tests are cuno's own under every framework; the
+    // executables of `tests/` take the runtime the framework asks for: a
+    // match, so a framework the manifest accepts has to say what its tests
+    // link (`testing.md`, "Policy: A + B", "Requirements for B").
+    let runtime = bundled.join("cuno").join("test_main.c");
+    let tests_runtime = match manifest.test.framework {
+        cuno_manifest::Framework::Cuno => runtime.clone(),
+        cuno_manifest::Framework::GoogleTest | cuno_manifest::Framework::Catch2 => {
+            bundled.join("cuno").join("test_registry.c")
+        }
     };
     let tests_products = Products::Tests {
         executables: &executables,
         runtime: &runtime,
+        tests_runtime: &tests_runtime,
         mode,
     };
     // A match, so a new goal has to say what it makes.
@@ -877,7 +882,21 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // A check compiles no dependency, as their headers are all it reads,
     // except a recipe's: its headers are what its install writes, so a
     // check builds it as a build would (`dependencies.md`, "Building").
+    // The test framework is the test build's alone: a build of the program
+    // neither builds nor links it (`testing.md`, "Requirements for B").
+    let tests_built = match goal {
+        Goal::Test | Goal::Check { tests: true, .. } => true,
+        Goal::Build | Goal::Run { .. } | Goal::Check { tests: false, .. } => false,
+    };
+    let for_tests_alone = |dependency: &ResolvedPackage| {
+        (request.package.manifest.dependencies)
+            .get(&dependency.manifest.package.name)
+            .is_some_and(|d| d.table == "test")
+    };
     for dependency in goal.ready_for().compiled_dependencies(request.package) {
+        if !tests_built && for_tests_alone(dependency) {
+            continue;
+        }
         plan_dependency(
             request,
             dependency,

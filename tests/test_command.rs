@@ -223,7 +223,7 @@ fn a_tests_file_with_no_test_fails() {
         let err = run.stderr.replace("\r\n", "\n");
         for line in [
             "error: `tests/calc_test.cpp` registers no test with cuno\n",
-            "help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet\n",
+            "help: write its tests with cuno/test.h, or set [test] framework to the one they are written with\n",
             "test add works ... ok\n",
             "test from tests ... ok\n",
         ] {
