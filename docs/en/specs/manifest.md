@@ -90,7 +90,7 @@ public-headers = ["include"]
 sources = ["src"]
 
 [test]
-framework = "cuno"         # Test framework to use (cuno / gtest / catch2 / doctest)
+framework = "cuno"         # Test framework to use (cuno / googletest / catch2 / doctest)
 
 [profile.dev]
 opt-level = 0              # Optimization level (0 / 1 / 2 / 3 / "s")
@@ -118,7 +118,7 @@ Items and values that are not implemented fall into two categories by how they a
 
 **Error** (exit code 3): ignoring them would silently build something different from what the user intended.
 
-- `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
+- `[test] framework = "googletest"` / `"catch2"` / `"doctest"`
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link`, `default-features`, `optional` and `package` in `[dependencies]`
@@ -441,10 +441,12 @@ Values of `framework`:
 
 | Value | Meaning |
 |---|---|
-| `cuno` | cuno's own testing (`cuno/test.hpp` for C++20, `cuno/test.h` for C / C++17). Works with no setup and supports in-source tests. Default. See [Testing specification](testing.md) for details |
-| `gtest` | GoogleTest. For users with existing test assets (not implemented; specifying it is an error) |
-| `catch2` | Catch2 (not implemented; specifying it is an error) |
-| `doctest` | doctest (not implemented; specifying it is an error) |
+| `cuno` | cuno's tests (`cuno/test.h`). Works with no setup. Default. See [Testing specification](testing.md) for details |
+| `googletest` | GoogleTest. cuno fetches and builds it (not implemented; specifying it is an error) |
+| `catch2` | Catch2. Same as above (not implemented; specifying it is an error) |
+| `doctest` | doctest. Same as above (not implemented; specifying it is an error) |
+
+Whatever the value, in-source tests (`#ifdef CUNO_TEST`) are written with cuno's tests. `framework` affects only the tests in `tests/` ([Testing specification](testing.md#policy-a--b)).
 
 ### `[profile.<name>]`
 
