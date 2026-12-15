@@ -64,8 +64,8 @@ pub fn write_compile_commands(
             },
             false => error,
         };
-        let generated =
-            editor_rules(package, target_dir, host, target, tool.env, members).map_err(named)?;
+        let generated = editor_rules(package, target_dir, host, target, &tool.rule_env, members)
+            .map_err(named)?;
         let sources = sources::accepted(
             package.root(),
             &package.manifest,
@@ -189,7 +189,7 @@ pub fn run_rules(
     members: &[PathBuf],
     shell: &mut Shell,
 ) -> Result<(), BuildError> {
-    let rules = dev_rules(package, target_dir, host, target, tool.env, members)?;
+    let rules = dev_rules(package, target_dir, host, target, &tool.rule_env, members)?;
     let case = host.name_case();
     let mut steps = Vec::new();
     for theirs in &rules.dependencies {
@@ -456,7 +456,7 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     let mut progress = cuno_core::progress::Progress::default();
     let result = exec::execute(
         graph,
-        tool.env,
+        (tool.env, &tool.rule_env),
         run.runs_in,
         run.jobs,
         run.spawner,
@@ -714,7 +714,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         profile,
         host,
         target,
-        tool.env,
+        &tool.rule_env,
         request.members,
     )?;
     // Planned before any compile's settings, whose include path has their
@@ -726,7 +726,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         root,
         &gen_dir,
         target_dir.as_path(),
-        tool.env,
+        &tool.rule_env,
         host,
     )?;
     let compile = |lang: Lang, purpose: Purpose| {
@@ -2074,6 +2074,7 @@ pub(crate) mod tests {
             toolchain: Toolchain {
                 selected: gcc,
                 env: &env,
+                rule_env: env.clone(),
                 include: Vec::new(),
                 identity: Vec::new(),
             },
@@ -2267,6 +2268,7 @@ pub(crate) mod tests {
         let tool = Toolchain {
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
+            rule_env: env.clone(),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -2482,6 +2484,7 @@ pub(crate) mod tests {
             toolchain: Toolchain {
                 selected: clang(version),
                 env: &env,
+                rule_env: env.clone(),
                 include: Vec::new(),
                 identity: vec![OsString::from("22.1.8")],
             },
@@ -2713,6 +2716,7 @@ pub(crate) mod tests {
             toolchain: Toolchain {
                 selected,
                 env: &env,
+                rule_env: env.clone(),
                 include: Vec::new(),
                 identity: Vec::new(),
             },
@@ -3016,6 +3020,7 @@ pub(crate) mod tests {
         let tool = Toolchain {
             selected: clang(Version::find_in("18.1.3").unwrap()),
             env: &env,
+            rule_env: env.clone(),
             include: vec![
                 PathBuf::from("/usr/include/c++/13"),
                 PathBuf::from("/usr/include"),
@@ -3431,6 +3436,7 @@ defines = [\"X=1\"]
         let tool = Toolchain {
             selected: clang(version),
             env: &env,
+            rule_env: env.clone(),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -3470,6 +3476,7 @@ defines = [\"X=1\"]
         let tool = Toolchain {
             selected: clang(version),
             env: &env,
+            rule_env: env.clone(),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -3509,6 +3516,7 @@ defines = [\"X=1\"]
         let tool = Toolchain {
             selected: clang(version),
             env: &env,
+            rule_env: env.clone(),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };

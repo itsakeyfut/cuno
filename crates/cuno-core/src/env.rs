@@ -152,6 +152,34 @@ impl Env {
         env
     }
 
+    /// This environment with `PATH` holding `first`'s entries, then those
+    /// of its own `PATH` that `first` does not hold, in their order: a
+    /// program is then found where `first` puts it before where this
+    /// environment added it. Entries are compared as the file system names
+    /// them, so none is listed twice. With no `first`, as it is
+    /// (`docs/en/specs/build.md`, "Custom rules").
+    pub fn with_path_first(&self, first: Option<&OsStr>) -> Env {
+        let Some(first) = first else {
+            return self.clone();
+        };
+        let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(first).collect();
+        let own: Vec<std::path::PathBuf> = self
+            .get("PATH")
+            .map(|p| std::env::split_paths(p).collect())
+            .unwrap_or_default();
+        for dir in own {
+            if !dirs.iter().any(|d| crate::paths::same(d, &dir, self.case)) {
+                dirs.push(dir);
+            }
+        }
+        match std::env::join_paths(dirs) {
+            Ok(path) => self.with("PATH", path),
+            // An entry that cannot be joined back (one holding the
+            // separator) leaves the environment as it was.
+            Err(_) => self.clone(),
+        }
+    }
+
     /// This environment without the variables named in `names`, compared as
     /// this environment compares names.
     pub fn without(&self, names: &[&str]) -> Env {
@@ -187,6 +215,31 @@ pub(crate) fn fold(name: &OsStr, case: NameCase) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rule's `PATH` holds the user's entries first, then those the
+    /// compiler's environment added, each once, a twin in another case once
+    /// where names fold; with no user `PATH`, the environment is as it was
+    /// (`docs/en/specs/build.md`, "Custom rules").
+    ///
+    /// Mutation: keep the environment's own order, list a directory twice,
+    /// or compare entries by their spelling; this test fails.
+    #[test]
+    fn the_user_s_path_comes_first_and_each_entry_once() {
+        let dir = |n: &str| std::env::temp_dir().join(n);
+        let joined = |dirs: &[std::path::PathBuf]| std::env::join_paths(dirs).unwrap();
+        let env = Env::from_pairs(
+            [(
+                "PATH".into(),
+                joined(&[dir("sdk"), dir("user"), dir("Other")]),
+            )],
+            NameCase::Insensitive,
+        );
+        let user = joined(&[dir("user"), dir("other")]);
+        let first = env.with_path_first(Some(&user));
+        let path: Vec<_> = std::env::split_paths(first.get("PATH").unwrap()).collect();
+        assert_eq!(path, [dir("user"), dir("other"), dir("sdk")]);
+        assert_eq!(env.with_path_first(None).get("PATH"), env.get("PATH"));
+    }
 
     /// Only `PATH`'s absolute entries are searched, in their order; an
     /// empty or relative one is left out.

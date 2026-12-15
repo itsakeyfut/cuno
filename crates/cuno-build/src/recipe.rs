@@ -937,6 +937,7 @@ mod tests {
             let tool = Toolchain {
                 selected: clang(Version::find_in("22.1.8").unwrap()),
                 env: &env,
+                rule_env: env.clone(),
                 include: Vec::new(),
                 identity: vec![OsString::from("22.1.8")],
             };
@@ -984,6 +985,7 @@ mod tests {
         let toolchain = |selected: &'static Selected, identity: &str| Toolchain {
             selected,
             env: Box::leak(Box::new(env.clone())),
+            rule_env: env.clone(),
             include: Vec::new(),
             identity: vec![OsString::from(identity)],
         };
