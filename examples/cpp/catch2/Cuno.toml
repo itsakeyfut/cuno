@@ -1,0 +1,6 @@
+[package]
+name = "catch2-cpp"
+version = "0.1.0"
+
+[dependencies]
+catch2 = "3.16.1"
