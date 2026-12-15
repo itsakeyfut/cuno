@@ -4,7 +4,7 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
 
 ## Policy: A + B
 
-`cuno test` runs cuno's tests and tests written with GoogleTest, Catch2 and doctest. cuno's tests are one option, not the only one.
+`cuno test` is to run tests written with GoogleTest, Catch2 and doctest as well as cuno's tests (B is not implemented). cuno's tests are one option, not the only one.
 
 | | Description | Intended for |
 |---|---|---|

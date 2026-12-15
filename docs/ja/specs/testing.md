@@ -4,7 +4,7 @@ cuno でのテストの書き方と、`cuno test` がテストを見つけ、実
 
 ## 方針: A + B
 
-`cuno test` は、cuno のテストと、GoogleTest・Catch2・doctest のテストを実行する。cuno のテストは選択肢の 1 つで、唯一のものではない。
+`cuno test` は、cuno のテストに加えて、GoogleTest・Catch2・doctest のテストも実行できるようにする（B は未実装）。cuno のテストは選択肢の 1 つで、唯一のものではない。
 
 | | 内容 | 対象 |
 |---|---|---|
