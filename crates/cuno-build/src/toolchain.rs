@@ -38,6 +38,35 @@ fn boxed(e: impl CunoError + 'static) -> Box<dyn CunoError> {
     Box::new(e)
 }
 
+/// The compiler choices `member` builds with in `settings`: the user's,
+/// with the member's own `[toolchain]` where a project's would be, so each
+/// member of a workspace is asked as if it were the project
+/// (`docs/en/specs/manifest.md`, "What is shared").
+pub fn member_choices(settings: &Settings, member: &ResolvedPackage) -> Choices {
+    let mut choices = settings.compiler.clone();
+    choices.project = Some(
+        (member.manifest)
+            .project_choices((settings.compiler.project.as_ref()).and_then(|p| p.config.clone())),
+    );
+    choices
+}
+
+/// The first member whose compiler differs from the first's, by kind or
+/// by executable, and the first, each named with its compiler as
+/// `<kind> <version>`: a workspace uses one compiler, so the build refuses
+/// and `cuno metadata` reports none (`docs/en/specs/manifest.md`, "What is
+/// shared"). `None` when they all agree.
+pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String, String); 2]> {
+    let (first_name, first) = selections.first()?;
+    let (name, other) = (selections.iter())
+        .find(|(_, s)| s.kind != first.kind || s.executable != first.executable)?;
+    let shown = |s: &Selected| format!("{} {}", s.kind.name(), s.version);
+    Some([
+        (first_name.clone(), shown(first)),
+        (name.clone(), shown(other)),
+    ])
+}
+
 /// Detects Visual Studio and the LLVM tools, and GCC when `gcc` is set,
 /// the copies `[toolchain.paths]` names first; none are named when the
 /// settings could not be read. GCC is asked for, not always searched,
@@ -883,6 +912,50 @@ mod tests {
             }),
             source: Source::CommandLine,
         }
+    }
+
+    /// Members agree only on one compiler, by kind and executable: two of
+    /// one kind at different paths differ, and the first member and the
+    /// first that differs are named with `<kind> <version>`
+    /// (`docs/en/specs/manifest.md`, "What is shared").
+    ///
+    /// Mutation: compare by kind alone, or by executable alone, or name the
+    /// wrong pair; this test fails.
+    #[test]
+    fn members_differ_by_kind_or_by_executable() {
+        let at = |path: &str| Selected {
+            executable: path.into(),
+            ..selected()
+        };
+        let named = |s: Selected| ("m".to_owned(), s);
+        assert_eq!(differing_compilers(&[]), None);
+        assert_eq!(
+            differing_compilers(&[("a".to_owned(), selected()), named(selected())]),
+            None
+        );
+        assert_eq!(
+            differing_compilers(&[
+                ("a".to_owned(), selected()),
+                ("b".to_owned(), selected()),
+                ("c".to_owned(), at("D:/llvm/clang.exe")),
+            ]),
+            Some([
+                ("a".to_owned(), "clang 22.1.8".to_owned()),
+                ("c".to_owned(), "clang 22.1.8".to_owned()),
+            ])
+        );
+        let gcc = Selected {
+            kind: CompilerKind::Gcc,
+            version: Version::find_in("15.2.0").unwrap(),
+            ..selected()
+        };
+        assert_eq!(
+            differing_compilers(&[("a".to_owned(), selected()), named(gcc)]),
+            Some([
+                ("a".to_owned(), "clang 22.1.8".to_owned()),
+                ("m".to_owned(), "gcc 15.2.0".to_owned()),
+            ])
+        );
     }
 
     /// A cl older than C23 refuses the C standard a C++ package writes,

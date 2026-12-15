@@ -382,7 +382,6 @@ pub(crate) fn selected(
     let runner = cuno_toolchain::SystemRunner::new();
     let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, true);
     let found = detected.found(settings.msvc_path());
-    let config = (settings.compiler.project.as_ref()).and_then(|p| p.config.clone());
     // Every member, as a workspace uses one compiler whichever is built
     // (`manifest.md`, "What is shared"); a workspace of none asks of its
     // settings alone.
@@ -400,40 +399,19 @@ pub(crate) fn selected(
         )
         .ok();
     }
-    let mut chosen: Option<(String, cuno_toolchain::select::Selected)> = None;
+    let mut selections = Vec::new();
     for package in packages {
-        let mut choices = settings.compiler.clone();
-        choices.project = Some(package.manifest.project_choices(config.clone()));
+        let choices = cuno_build::toolchain::member_choices(settings, package);
         let selected =
             cuno_toolchain::select::select(&choices, found, &package.manifest.constraints, host)
                 .ok()?;
-        let name = package.manifest.package.name.clone();
-        match &chosen {
-            None => chosen = Some((name, selected)),
-            Some((first, other))
-                if other.kind != selected.kind || other.executable != selected.executable =>
-            {
-                warnings.push(
-                    crate::build::CommandError::DifferentCompilers {
-                        members: [
-                            (
-                                first.clone(),
-                                format!("{} {}", other.kind.name(), other.version),
-                            ),
-                            (
-                                name,
-                                format!("{} {}", selected.kind.name(), selected.version),
-                            ),
-                        ],
-                    }
-                    .to_string(),
-                );
-                return None;
-            }
-            Some(_) => {}
-        }
+        selections.push((package.manifest.package.name.clone(), selected));
     }
-    chosen.map(|(_, s)| s)
+    if let Some(members) = cuno_build::toolchain::differing_compilers(&selections) {
+        warnings.push(crate::build::CommandError::DifferentCompilers { members }.to_string());
+        return None;
+    }
+    selections.into_iter().next().map(|(_, s)| s)
 }
 
 /// What `cuno metadata` says when it leaves out the tools the project's
