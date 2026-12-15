@@ -509,6 +509,12 @@ sdl3 = "3.4"
 [workspace.build]                       # Settings layered under every member (see below)
 warnings-as-errors = true
 
+[workspace.profile.shipping]            # A profile every member has (see below)
+inherits = "release"
+
+[workspace.profile.shipping.build]
+defines = ["GAME_SHIPPING=1"]
+
 [workspace.lint]
 deny = ["bugprone-*"]
 ```
@@ -578,6 +584,8 @@ A workspace table, when written, is inherited by every member. The member's tabl
 | `[workspace.toolchain]` | `[toolchain]` |
 | `[workspace.fmt]` | `[fmt]` ([Development tools specification](dev-tools.md#fmt)) |
 | `[workspace.lint]` | `[lint]` ([Development tools specification](dev-tools.md#lint)) |
+| `[workspace.profile.<name>]` | `[profile.<name>]` ([Build specification](build.md#profiles)) |
+| `[workspace.profile.<name>.build]` | `[profile.<name>.build]` |
 
 The build settings are layered in this order (for the base, see [shared base](#shared-base-base)):
 
@@ -588,9 +596,29 @@ The build settings are layered in this order (for the base, see [shared base](#s
 5. The base's `[build.<compiler>]`
 6. `[workspace.build.<compiler>]`
 7. `[build.<compiler>]`
-8. `[profile.<name>.build]`
+8. `[workspace.profile.<name>.build]`
+9. `[profile.<name>.build]`
 
 - `[toolchain]`, `[fmt]` and `[lint]` are likewise layered in the order base, workspace, member.
+- `[workspace.profile.<name>]` can be written for `dev`, `release` and custom profiles alike (a custom profile requires `inherits`, as a package's `[profile.<name>]` does). Every member has a profile written there, and a member's `[profile.<name>]` of the same name is layered on top of it (values are overridden, lists in `[profile.<name>.build]` are appended).
+  - A member cannot write `inherits` for a custom profile the workspace defines. Writing it is an error (exit code 3).
+
+    ```text
+    error: `<name>` is a profile of the workspace, whose `inherits` a member cannot change (<member>/Cuno.toml)
+    help: remove `inherits` from [profile.<name>]
+    ```
+
+    - Reason: if the parent differed by member, a profile of one name would differ by member in optimization and the like, and members used as dependencies of one another would not match.
+  - The workspace profile layer (`[workspace.profile.<name>.build]`) also applies when a member is built as a dependency of another member. It does not apply to dependencies outside the workspace or to recipes ([Dependencies specification](dependencies.md#building-together-with-dependencies)).
+    - Reason: code in one workspace reads the macros in its headers (definitions that name the kind of build, other than `NDEBUG`, for instance) with one meaning. An outside library is built with the definitions its authors chose.
+- Writing `[profile.<name>]` in the workspace root's `Cuno.toml` is an error (exit code 3).
+
+  ```text
+  error: `profile` cannot be written at a workspace's root
+  help: write [workspace.profile.<name>] for every member, or [profile.<name>] in a member
+  ```
+
+  - Reason: if a table that applies to no member were skipped with only a warning, the build would succeed without the definitions written there.
 - A path written in a workspace table (`include-dirs`, `lib-dirs`) is read relative to the workspace root. The `exclude` patterns of `[workspace.fmt]` and `[workspace.lint]` and the `unity-exclude` patterns of `[workspace.build]` are also matched against paths from the workspace root (for example `engine/src/gen/**`, or `*/src/third_party/**` for every member).
   - Reason: one rule, that a path written in a file is read from that file's place (as `path` in `[workspace.dependencies]` is).
 - A package depended on by `path` that is a member of another workspace is read with that workspace's tables, so it is built with the same settings wherever it is built from.

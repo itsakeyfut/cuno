@@ -808,6 +808,12 @@ impl Manifest {
             platform: _,
             profile_build: _,
             profiles: _,
+            // Its own written profiles are warned about below; its
+            // workspace's profile layer is taken below, only within the
+            // root's workspace; where its workspace is, as written.
+            written_profiles: _,
+            workspace_profile_build: _,
+            workspace_root: _,
         } = &self;
         let name = &self.package.name;
         let root_name = &root.package.name;
@@ -843,8 +849,9 @@ impl Manifest {
                 ));
             }
         }
-        // A `[profile.<name>.build]` is recorded with its `[profile.<name>]`.
-        for profile in self.profiles.keys() {
+        // A `[profile.<name>.build]` is recorded with its `[profile.<name>]`;
+        // a workspace's profile is not the dependency's own.
+        for profile in &self.written_profiles {
             warnings.push(format!(
                 "{name} has [profile.{}], which a dependency's build does not use",
                 profile.as_str()
@@ -870,7 +877,24 @@ impl Manifest {
                 .insert(os, with_root(own, root.platform.get(&os)));
         }
         // The root's profiles, and of its profile build tables only what
-        // decides binary compatibility.
+        // decides binary compatibility. A member of the root's workspace
+        // takes that workspace's profile layer whole, as a member, so its
+        // code reads a header's macros as the others do; any other
+        // dependency only what decides binary compatibility
+        // (`docs/en/specs/manifest.md`, "Inherited settings").
+        let same_workspace =
+            self.workspace_root.is_some() && self.workspace_root == root.workspace_root;
+        self.workspace_profile_build = root
+            .workspace_profile_build
+            .iter()
+            .map(|(profile, table)| {
+                let table = match same_workspace {
+                    true => table.clone(),
+                    false => with_root(BuildTable::default(), Some(table)),
+                };
+                (*profile, table)
+            })
+            .collect();
         self.profiles = root.profiles.clone();
         self.profile_build = root
             .profile_build
@@ -1006,6 +1030,7 @@ impl Manifest {
             );
         }
         for profile in profile.map(|p| self.lineage(p)).unwrap_or_default() {
+            layers.extend((self.workspace_profile_build.get(&profile)).map(BuildLayer::Table));
             layers.extend(self.profile_build.get(&profile).map(BuildLayer::Table));
         }
         layers
