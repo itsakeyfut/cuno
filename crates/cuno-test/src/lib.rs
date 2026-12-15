@@ -463,7 +463,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     };
     let (report, note) = match text {
-        Ok(text) => match exe.framework.parse_report(text.as_deref()) {
+        Ok(text) => match exe.framework.parse_report(name, text.as_deref()) {
             Ok(report) => (report, None),
             Err(e) => (no_report(), Some(e.to_string())),
         },
@@ -483,7 +483,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         (_, false, None) => (Verdict::Failed, None),
         // Reported as finished, yet its process failed after: a crash on
         // the way out is a failure too.
-        (_, true, None) if output.code != Some(0) => (
+        (_, true, None) if !exe.framework.ended_cleanly(&report, output.code) => (
             Verdict::Failed,
             Some(format!(
                 "the test reported no failure, yet {}",
@@ -1129,7 +1129,7 @@ mod tests {
             assert!(
                 text.contains(
                     "error: `tests/empty.cpp` registers no test with cuno\n\
-                     help: write its tests with cuno/test.h or cuno/test.hpp; tests for another framework are not run by cuno test yet\n"
+                     help: write its tests with cuno/test.h, or set [test] framework to the one they are written with\n"
                 ),
                 "{filter:?}: {text}"
             );

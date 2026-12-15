@@ -178,7 +178,7 @@ cuno/
   - 理由: サイトを別のリポジトリへ分けるときに、`site/` を移すだけで済む。cuno 本体のビルドとテストは Node を必要としない。
 - 例外として、ロゴと端末の録画（`assets/`）は README と共有するので `assets/` に置き、サイトはそこから配信する。サイトを分けるときは、これも写す。
 
-- 同梱ヘッダ（`test.hpp` / `test.h` / `test_main.c`）は `crates/cuno-build/headers/cuno/` に、`cuno new` が生成するサンプルは `crates/cuno-cli/templates/` に置き、それぞれビルド時にバイナリへ埋め込む。
+- 同梱ヘッダ（`test.hpp` / `test.h` / `test_main.c` / `test_registry.c`）は `crates/cuno-build/headers/cuno/` に、`cuno new` が生成するサンプルは `crates/cuno-cli/templates/` に置き、それぞれビルド時にバイナリへ埋め込む。
   - 理由: crates.io に公開するパッケージには、そのクレートのディレクトリの中のファイルしか入らない。埋め込むファイルは、埋め込むクレートの中に置く必要がある。
 - ルートはワークスペースであると同時に `cuno` パッケージでもある。
   - 理由: ルートの `tests/` は、ルートがパッケージでなければどのパッケージのテストにもならず、ビルドされない。ルートを `cuno` パッケージにすることで、`tests/` が cuno バイナリの結合テストとして動く。
@@ -191,7 +191,7 @@ cuno/
 | clap | コマンド引数の解析 |
 | serde + toml | 設定ファイルの読み込み |
 | toml_edit | 設定ファイルの書き換え（`cuno add`、`cuno remove`、`cuno toolchain default`。コメントとほかのキーを残す） |
-| serde_json | JSON の読み書き（vswhere の出力、MSVC のヘッダ依存、compile_commands.json、`cuno metadata`、`cuno ide vscode`） |
+| serde_json | JSON の読み書き（vswhere の出力、MSVC のヘッダ依存、compile_commands.json、`cuno metadata`、`cuno ide vscode`、GoogleTest・Catch2 のテストの一覧と結果） |
 | yaml-rust2 | 手書きの `.clang-format` / `.clang-tidy` の読み込み（`cuno init` が取り込むとき） |
 | semver | パッケージの版の比較 |
 | sha2 | ダウンロードしたものの SHA-256 の計算（`cuno-fetch`。`cuno self update` と依存の取得が使う） |
