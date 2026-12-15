@@ -477,22 +477,17 @@ pub(crate) fn vs(
         .map(|w| w.root.clone())
         .or_else(|| settings.project.as_ref().map(|p| p.root().to_owned()))
         .expect("in a project or a workspace");
-    let dir = settings
-        .target_dir
-        .as_path()
-        .join(super::IDE_DIR)
-        .join("vs");
+    // Marked as cuno's, as a build marks it, so that `cuno clean` removes
+    // it (`build.md`, "Output directory").
+    let claimed = cuno_build::layout::claim(&settings.target_dir);
+    let dir = claimed.dir().as_path().join(super::IDE_DIR).join("vs");
     let unwritable = |path: &Path, e: std::io::Error| {
         Box::new(IdeError::Unwritable {
             path: path.to_owned(),
             reason: e.to_string(),
         }) as Box<dyn CunoError>
     };
-    // Marked as cuno's, as a build marks it, so that `cuno clean` removes
-    // it (`build.md`, "Output directory").
-    cuno_build::layout::claim(&settings.target_dir)
-        .and_then(|()| std::fs::create_dir_all(&dir))
-        .map_err(|e| unwritable(&dir, e))?;
+    std::fs::create_dir_all(&dir).map_err(|e| unwritable(&dir, e))?;
     let shown = |path: &Path| {
         (path.strip_prefix(&root).unwrap_or(path))
             .display()
