@@ -422,15 +422,21 @@ pub fn build(
             let executables: Vec<cuno_test::TestExecutable> = built
                 .test_executables
                 .into_iter()
-                .map(|test| cuno_test::TestExecutable {
-                    path: test.path,
-                    // The sources' tests are cuno's own whatever the
-                    // framework (`testing.md`, "Policy: A + B").
-                    framework: match test.file {
-                        Some(_) => test_framework(package.manifest.test.framework),
-                        None => cuno_test::Framework::Cuno,
-                    },
-                    tests_file: test.file.clone(),
+                .map(|test| {
+                    let other = test_framework(package.manifest.test.framework);
+                    // cuno's own runs the sources' tests, and a `tests/`
+                    // file's beside another framework's; the framework runs
+                    // the rest (`testing.md`, "Policy: A + B").
+                    let framework = match (&test.file, test.cuno_beside) {
+                        (Some(_), false) => other,
+                        (None, _) | (Some(_), true) => cuno_test::Framework::Cuno,
+                    };
+                    cuno_test::TestExecutable {
+                        path: test.path,
+                        framework,
+                        beside: test.file.is_some() && other != cuno_test::Framework::Cuno,
+                        tests_file: test.file.clone(),
+                    }
                 })
                 .collect();
             // Beside the test build's own output, so `cuno clean` removes

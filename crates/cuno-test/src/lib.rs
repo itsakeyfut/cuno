@@ -89,6 +89,11 @@ pub struct TestExecutable {
     /// sources' tests, whatever `[test] framework` names for `tests/`
     /// (`testing.md`, "Policy: A + B").
     pub framework: Framework,
+    /// Whether it is one of the two executables of a `tests/` file under
+    /// another framework, the framework's or cuno's beside it: either may
+    /// have no test of the file, though not both (`testing.md`,
+    /// "Requirements for B").
+    pub beside: bool,
 }
 
 /// One run of a package's tests.
@@ -213,6 +218,9 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             return summary;
         }
     };
+    // For each `tests/` file of two executables, whether either listed a
+    // test of it.
+    let mut covered: Vec<(&Path, bool)> = Vec::new();
     for (index, exe) in r.executables.iter().enumerate() {
         shell.status(
             "Running",
@@ -222,8 +230,24 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             ),
         );
         match list(r, results.path(), index, exe) {
-            Ok(names) => run_executable(r, results.path(), index, &names, shell, &mut summary),
+            Ok((names, registered)) => {
+                if let (true, Some(file)) = (exe.beside, exe.tests_file.as_deref()) {
+                    match covered.iter_mut().find(|(f, _)| *f == file) {
+                        Some((_, any)) => *any |= registered,
+                        None => covered.push((file, registered)),
+                    }
+                }
+                run_executable(r, results.path(), index, &names, shell, &mut summary);
+            }
             Err(failure) => {
+                // Its error is the file's: no second one for having no
+                // test listed.
+                if let (true, Some(file)) = (exe.beside, exe.tests_file.as_deref()) {
+                    match covered.iter_mut().find(|(f, _)| *f == file) {
+                        Some((_, any)) => *any = true,
+                        None => covered.push((file, true)),
+                    }
+                }
                 summary.unlisted += 1;
                 if let Some(output) = &failure.output {
                     raw_lines(shell, &output.stdout);
@@ -235,6 +259,16 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
                 }
             }
         }
+    }
+    // A file neither of whose executables has a test of it: none of its
+    // tests could have run (`testing.md`, "Output").
+    for (file, _) in covered.into_iter().filter(|(_, any)| !any) {
+        let error = select::ListError::NoTest {
+            file: select::shown(&file.to_string_lossy(), r.root, r.case),
+        };
+        summary.unlisted += 1;
+        shell.error(error.to_string());
+        shell.help(error.help());
     }
     drop(results);
     summary
@@ -292,7 +326,7 @@ fn list(
     results: &Path,
     index: usize,
     exe: &TestExecutable,
-) -> Result<Vec<String>, ListFailure> {
+) -> Result<(Vec<String>, bool), ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
     let Invocation { args, vars } = exe.framework.listing(&file);
     let env = with_vars(r.env, vars);
@@ -317,14 +351,18 @@ fn list(
     })?;
     let registrations = (exe.framework.parse_registrations(&text))
         .map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
+    let registered = (exe.tests_file.as_deref())
+        .is_none_or(|file| select::registers(&registrations, file, r.case));
     select::tests_to_run(
         &registrations,
         exe.tests_file.as_deref(),
+        exe.beside,
         r.filter,
         r.root,
         r.tests_dir,
         r.case,
     )
+    .map(|names| (names, registered))
     .map_err(|e| ListFailure {
         message: e.to_string(),
         help: Some(e.help()),
@@ -715,6 +753,7 @@ mod tests {
             path: PathBuf::from(path),
             tests_file: None,
             framework: Framework::Cuno,
+            beside: false,
         }
     }
 
@@ -1077,6 +1116,7 @@ mod tests {
                 path: PathBuf::from("C:/p/tests-a.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/a.cpp")),
                 framework: Framework::Cuno,
+                beside: false,
             },
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
@@ -1123,6 +1163,7 @@ mod tests {
                 path: PathBuf::from("C:/p/tests-empty.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/empty.cpp")),
                 framework: Framework::Cuno,
+                beside: false,
             },
             exe("C:/p/app.exe"),
         ];
@@ -1142,6 +1183,73 @@ mod tests {
             );
             assert!(!summary.succeeded());
         }
+    }
+
+    /// A `tests/` file's two executables under another framework: the file
+    /// is refused only when neither lists a test of it, and one that cannot
+    /// be listed is that file's one error, not followed by a second for
+    /// having no test listed (`testing.md`, "Requirements for B").
+    ///
+    /// Mutation: refuse a file one of whose executables has its tests,
+    /// accept one that neither has, or add the no-test error after a
+    /// listing that failed; this test fails.
+    #[test]
+    fn a_tests_file_of_two_executables_is_refused_only_when_both_are_empty() {
+        let pair = |name: &str| {
+            [
+                TestExecutable {
+                    path: PathBuf::from(format!("C:/p/tests-{name}.exe")),
+                    tests_file: Some(PathBuf::from(format!("C:/p/tests/{name}.cpp"))),
+                    framework: Framework::Cuno,
+                    beside: true,
+                },
+                TestExecutable {
+                    path: PathBuf::from(format!("C:/p/tests-{name}-cuno.exe")),
+                    tests_file: Some(PathBuf::from(format!("C:/p/tests/{name}.cpp"))),
+                    framework: Framework::Cuno,
+                    beside: true,
+                },
+            ]
+        };
+        let mut fake = Fake::default();
+        // `half`: its tests in the second executable alone.
+        fake.lists
+            .insert(PathBuf::from("C:/p/tests-half.exe"), Ok(String::new()));
+        fake.lists.insert(
+            PathBuf::from("C:/p/tests-half-cuno.exe"),
+            Ok("test\tok\tC:/p/tests/half.cpp\t1\tmacro\t0\n".into()),
+        );
+        fake.tests.insert("ok".into(), passing());
+        // `none`: neither has a test of it.
+        fake.lists
+            .insert(PathBuf::from("C:/p/tests-none.exe"), Ok(String::new()));
+        fake.lists
+            .insert(PathBuf::from("C:/p/tests-none-cuno.exe"), Ok(String::new()));
+        // `broken`: the first cannot be listed.
+        fake.lists
+            .insert(PathBuf::from("C:/p/tests-broken.exe"), Err(7));
+        fake.lists.insert(
+            PathBuf::from("C:/p/tests-broken-cuno.exe"),
+            Ok(String::new()),
+        );
+        let exes: Vec<TestExecutable> = ["half", "none", "broken"]
+            .iter()
+            .flat_map(|n| pair(n))
+            .collect();
+        let (summary, text) = run_with(&fake, &exes, 1, false, None);
+        assert!(
+            !text.contains("`tests/half.cpp` registers no test"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`tests/none.cpp` registers no test"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("`tests/broken.cpp` registers no test"),
+            "{text}"
+        );
+        assert_eq!((summary.passed, summary.unlisted), (1, 2), "{text}");
     }
 
     /// Under `--nocapture` a failed test's output follows its line and is

@@ -460,7 +460,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `catch2` | Catch2。同上 |
 | `doctest` | doctest。同上（未実装。指定するとエラー） |
 
-どの値でも、ソース内テスト（`#ifdef CUNO_TEST`）は cuno のテストで書く。`framework` が効くのは `tests/` のテストだけ（[テストの仕様](testing.md#方針-a--b)）。
+どの値でも、cuno のテストは使える。ソース内テスト（`#ifdef CUNO_TEST`）は cuno のテストで書き、`tests/` では選んだフレームワークのテストと cuno のテストを一緒に書ける（[テストの仕様](testing.md#方針-a--b)）。
 
 ### `[profile.<name>]`
 

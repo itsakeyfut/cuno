@@ -460,7 +460,7 @@ Values of `framework`:
 | `catch2` | Catch2. Same as above |
 | `doctest` | doctest. Same as above (not implemented; specifying it is an error) |
 
-Whatever the value, in-source tests (`#ifdef CUNO_TEST`) are written with cuno's tests. `framework` affects only the tests in `tests/` ([Testing specification](testing.md#policy-a--b)).
+Whatever the value, cuno's tests can be used. In-source tests (`#ifdef CUNO_TEST`) are written with cuno's tests, and in `tests/`, the chosen framework's tests and cuno's tests can be written together ([Testing specification](testing.md#policy-a--b)).
 
 ### `[profile.<name>]`
 

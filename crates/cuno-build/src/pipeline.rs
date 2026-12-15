@@ -648,6 +648,9 @@ pub struct BuiltTest {
     /// The source under `tests/` it is made from; `None` for the in-source
     /// tests.
     pub file: Option<PathBuf>,
+    /// Whether it runs a `tests/` file's cuno tests beside another
+    /// framework's ([`crate::sources::TestExecutable::cuno_beside`]).
+    pub cuno_beside: bool,
 }
 
 /// What [`plan`] settled for a build, before anything runs: the graph to
@@ -804,8 +807,15 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             (Mode::Compile, Some(exe))
         }
     };
+    // Under another framework, each `tests/` file also makes an executable
+    // of cuno's own, for the cuno tests written beside the framework's
+    // (`testing.md`, "Requirements for B").
+    let beside = match manifest.test.framework {
+        cuno_manifest::Framework::Cuno => false,
+        cuno_manifest::Framework::GoogleTest | cuno_manifest::Framework::Catch2 => true,
+    };
     let executables = if tests_planned {
-        sources::test_executables(root, package, &sources, host)?
+        sources::test_executables(root, package, &sources, beside, host)?
     } else {
         Vec::new()
     };
@@ -1640,6 +1650,7 @@ pub fn build_members(
                     path: layout.test_exe(package, &exe.name),
                     name: exe.name,
                     file: exe.file.map(|f| f.path),
+                    cuno_beside: exe.cuno_beside,
                 })
                 .collect();
             Built {
@@ -3364,11 +3375,13 @@ pub(crate) mod tests {
                     name: "app".into(),
                     path: bin.join("app.exe"),
                     file: None,
+                    cuno_beside: false,
                 },
                 BuiltTest {
                     name: "tests-t".into(),
                     path: bin.join("tests-t.exe"),
                     file: Some(root.path().join("tests").join("t.cpp")),
+                    cuno_beside: false,
                 },
             ]
         );

@@ -268,7 +268,11 @@ fn package(
             ));
         }
         // Named as the build names them (`build.md`, "Output directory").
-        let exes = cuno_build::sources::test_executables(resolved.root(), &name, &sources, host)?;
+        // Under another framework, a `tests/` file makes cuno's executable
+        // too (`testing.md`, "Requirements for B").
+        let beside = resolved.manifest.test.framework != cuno_manifest::Framework::Cuno;
+        let exes =
+            cuno_build::sources::test_executables(resolved.root(), &name, &sources, beside, host)?;
         for exe in exes {
             let Some(file) = exe.file else {
                 continue;
