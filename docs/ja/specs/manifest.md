@@ -90,7 +90,7 @@ public-headers = ["include"]
 sources = ["src"]
 
 [test]
-framework = "cuno"         # 使用するテストフレームワーク（cuno / gtest / catch2 / doctest）
+framework = "cuno"         # 使用するテストフレームワーク（cuno / googletest / catch2 / doctest）
 
 [profile.dev]
 opt-level = 0              # 最適化レベル（0 / 1 / 2 / 3 / "s"）
@@ -118,7 +118,7 @@ lto = false
 
 **エラーにする**（終了コード 3）: 無視すると、利用者の意図と違うものが黙ってビルドされるもの。
 
-- `[test] framework = "gtest"` / `"catch2"` / `"doctest"`
+- `[test] framework = "googletest"` / `"catch2"` / `"doctest"`
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]` の `link`・`default-features`・`optional`・`package`
@@ -441,10 +441,12 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 
 | 値 | 意味 |
 |---|---|
-| `cuno` | cuno 独自のテスト（C++20 は `cuno/test.hpp`、C / C++17 は `cuno/test.h`）。導入作業なしで使え、ソース内テストにも対応する。既定値。詳細は [テストの仕様](testing.md) |
-| `gtest` | GoogleTest。既存資産を持つ利用者向け（未実装。指定するとエラー） |
-| `catch2` | Catch2（未実装。指定するとエラー） |
-| `doctest` | doctest（未実装。指定するとエラー） |
+| `cuno` | cuno のテスト（`cuno/test.h`）。導入作業なしで使える。既定値。詳細は [テストの仕様](testing.md) |
+| `googletest` | GoogleTest。cuno が取ってきてビルドする（未実装。指定するとエラー） |
+| `catch2` | Catch2。同上（未実装。指定するとエラー） |
+| `doctest` | doctest。同上（未実装。指定するとエラー） |
+
+どの値でも、ソース内テスト（`#ifdef CUNO_TEST`）は cuno のテストで書く。`framework` が効くのは `tests/` のテストだけ（[テストの仕様](testing.md#方針-a--b)）。
 
 ### `[profile.<name>]`
 

@@ -114,7 +114,7 @@ GCC、Clang、MSVC の 3 系統すべてを対象にし、Windows と MSVC を�
 
 古い慣習のために、新しく始める人の体験を犠牲にしません。
 
-今の cuno では、対象は C++17 / C11 以降で、既定は C++20 / C17 です。C++20 では、テストをマクロなしで書けます（[テストの仕様](specs/testing.md)）。
+今の cuno では、対象は C++17 / C11 以降で、既定は C++20 / C17 です。`cuno test` は cuno のテストを実行し、GoogleTest・Catch2・doctest のテストも実行できるようにします。cuno のテストは、C と C++ で 1 つの書き方です（[テストの仕様](specs/testing.md)）。
 
 ### 7. 単一バイナリで完結する
 

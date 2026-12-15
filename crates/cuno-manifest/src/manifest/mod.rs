@@ -2182,7 +2182,7 @@ impl Check<'_> {
 
         let test = match raw.test.and_then(|t| t.framework) {
             None => Test::default(),
-            Some(name) if ["gtest", "catch2", "doctest"].contains(&name.as_str()) => {
+            Some(name) if ["googletest", "catch2", "doctest"].contains(&name.as_str()) => {
                 return Err(self.not_yet("test.framework", &format!("the test framework `{name}`")));
             }
             Some(name) => Test {
@@ -3275,9 +3275,9 @@ indent-width = 2
                 "not a version requirement",
             ),
             (
-                "[test]\nframework = \"gtest\"\n",
+                "[test]\nframework = \"googletest\"\n",
                 5,
-                "`gtest` is not available yet",
+                "`googletest` is not available yet",
             ),
             ("[test]\nframework = \"unity\"\n", 5, "not one of cuno"),
             (

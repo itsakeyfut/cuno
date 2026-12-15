@@ -4,12 +4,18 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
 
 ## Policy: A + B
 
+`cuno test` is to run tests written with GoogleTest, Catch2 and doctest as well as cuno's tests (B is not implemented). cuno's tests are one option, not the only one.
+
 | | Description | Intended for |
 |---|---|---|
-| **A. cuno's own tests** | A lightweight mechanism provided by cuno | Default for new projects |
-| **B. Existing frameworks** | Use GTest / Catch2 / doctest etc. as they are; cuno unifies discovery, execution, and output (not implemented) | Users with existing assets |
+| **A. cuno's tests** | Lightweight tests bundled with cuno. One way of writing them for both C and C++ | Default for new projects. C code, builds without exceptions or RTTI, strict warning settings, builds meant to stay light |
+| **B. External frameworks** | Use GoogleTest, Catch2 and doctest as they are; cuno takes care of fetching, building, running and output (not implemented) | Users who have tests written with them. C++ users who need more than A offers, such as checking exceptions |
 
-- Selected with `[test] framework` in `Cuno.toml` ([Configuration files specification](manifest.md)).
+- Selected with `[test] framework` in `Cuno.toml`. The default is A ([Configuration files specification](manifest.md#test)). The tests that `cuno new` and `cuno init` write are also A.
+- The execution machinery is shared by every framework: one process per test, how output is captured, filtering by name, crash names, and sanitizers.
+  - Reason: many of the complaints of GoogleTest and Catch2 users (one crash stops the whole run, setup requires knowledge of the build system, no per-test time limit) are problems with execution, not with how tests are written, and cuno can solve them for any framework. What only A has is one way of writing tests for both C and C++ (C `static` functions can also be checked in place) and needing neither fetching nor building.
+- In-source tests (`#ifdef CUNO_TEST`) are written with A whichever framework is chosen. `framework` affects only the tests in `tests/`.
+  - Reason: only A can check C code and `static` functions in place, and users who chose B keep that.
 - Today only A is available. Choosing a framework of B is an error.
 
 ## Background (research)
@@ -25,7 +31,9 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
   - **In-source tests**: Tests can be written inside implementation files, like Rust's `#[cfg(test)]`. They are active only in test builds and are removed from normal / release builds.
   - **The `tests/` directory**: Tests can be written in files separate from the implementation.
 - **Lightweight**: Keep the compile-time increase from the include on par with doctest (a few tens of ms or less per file).
-- **Modern style**: Instead of the traditional style of lining up uppercase macros, use no macros in C++20 and a lowercase style in C (see below).
+- **One way of writing**: In C and in every C++ standard, tests are written with the lowercase macro API (`cuno/test.h`). The traditional style of lining up uppercase macros is not used.
+  - The C++20 modern API (`cuno/test.hpp`) is retired (not implemented; until it is retired, the two entry points below can be used). Nothing corresponding to `throws` / `nothrow`, which check exceptions, is added to the macro API.
+  - Reason: compared side by side, in C++ the modern API's lambda style is harder to read than Catch2's `TEST_CASE`, and the macro style is not shorter either. C++ users who need more use B. A is narrowed to a style that works without exceptions and in C.
 - `cuno test` handles discovery, building, execution, and result output.
 - **The test headers are bundled with and distributed as part of cuno itself**.
 
@@ -45,7 +53,7 @@ While both styles are allowed, we recommend choosing where to write tests based 
 
 ## Writing tests: two entry points
 
-The mechanism for running tests and displaying results is shared. Only the entry point for writing tests differs by language and standard.
+The mechanism for running tests and displaying results is shared. Only the entry point for writing tests differs by language and standard. The modern API is to be retired, leaving only the macro API (not implemented; "Requirements for A").
 
 | Entry point | Header | Target | Form |
 |---|---|---|---|
@@ -256,8 +264,16 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 None of the following is implemented. We think of each taking the shape below.
 
-- **Benchmarks**: Bundle a header for `cuno bench` (like tests, with two entry points: the modern API and the macro API).
-- **Sanitizers**: Specified as in `cuno test --sanitize address`. The available kinds depend on the compiler (MSVC supports only AddressSanitizer; Clang also supports UndefinedBehaviorSanitizer etc.). Unsupported combinations produce a clear error.
+- **Benchmarks**: Bundle a header for `cuno bench` (like tests, written with the macro API).
+- **Sanitizers**: Specified with a profile's `sanitize` (to be added to [Configuration files specification](manifest.md#profilename) when implemented). For example, write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`. There is no command-line option.
+  - Reason: each profile has its own output directory, so objects built with and without sanitizers do not mix, and switching does not rebuild everything. No new rule for where things go is needed either.
+  - It applies to `cuno build`, `cuno run` and `cuno test` with that profile, and works with every framework. On Windows, cuno finds the sanitizer runtime library (DLL) and puts it on the program's `PATH`.
+  - The available kinds depend on the compiler (MSVC supports only AddressSanitizer; Clang also supports UndefinedBehaviorSanitizer etc.). Unsupported combinations are an error (exit code 3).
+  - Code can tell whether a sanitizer is enabled with `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC).
+- **Tests that expect a crash** (A only): `cuno_test_crashes("name", "text") { ... }` passes when the process terminates abnormally (a crash, `abort`, a sanitizer report, etc.) and standard error contains "text". If the text is empty, terminating abnormally is enough to pass. Finishing normally is a failure. The report shows the name of how the process stopped ([Commands specification](commands.md#cuno-run)).
+  - Reason: this is possible because each test runs in its own process. Checking the message tells apart a stop for a reason other than the expected one (another `assert`, for example). Specifying the kind of stop (memory violation, `abort`, etc.) would require deciding how Windows exception codes map to POSIX signals, and will be added when needed.
+- **JUnit report**: `cuno test --junit <path>` writes JUnit-format XML with one testcase per test, where each failure includes the location and values of the check. The same for every framework.
+  - Reason: CI can show the results of cuno's tests in its own UI.
 - **Coverage**: `cuno test --coverage` produces an HTML report (uses llvm-cov with Clang).
 
 ## Out of scope
@@ -266,9 +282,15 @@ None of the following is implemented. We think of each taking the shape below.
 
 ## Requirements for B
 
-B is not implemented.
+B is not implemented. It takes the following shape.
 
-- cuno handles setup (fetching and building the framework) and execution.
+- The values of `[test] framework` are `googletest`, `catch2` and `doctest`.
+- **Fetching and building**: just writing `framework` makes cuno fetch and build the framework with a bundled recipe ([Dependency management specification](dependencies.md#the-index-and-recipes)). The version is the one the recipe has verified, and it is recorded in `Cuno.lock`. The framework is linked only into test builds, never into the package body or programs.
+  - Reason: needing knowledge of the build system to set it up was a major complaint of GoogleTest users (googletest#1666). cuno has no mechanism for test-only dependencies, and adding the framework as a dependency would link it into the package body as well.
+- **Test executables**: as in A, one per file directly under `tests/`. Each file is linked with the framework's `main` (GoogleTest's `gtest_main`, Catch2's `Catch2WithMain`, a `main` holding doctest's implementation).
+- **Execution**: as in A, one process per test. Listing the tests and running a single test use the framework's own means (GoogleTest's `--gtest_list_tests` and `--gtest_filter`, Catch2's `--list-tests` and test specs, etc.). Results are read from the exit code and the result file the framework writes. Output is the same as in A.
+  - Reason: only the crashed test fails, and the rest continue. Process isolation was Catch2's most requested issue (catchorg/Catch2#853).
+- When a file in `tests/` has no tests, it is an error, as in A, so that a run in which not one test ran is not reported as a success.
 
 ## Open questions
 
