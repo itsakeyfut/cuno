@@ -114,6 +114,10 @@ pub(crate) fn resolve_members(
     shell: &mut Shell,
 ) -> Result<cuno_deps::ResolvedWorkspace, ConfigError> {
     let mut members = Vec::new();
+    // Each member's own warnings, shown with what resolving says: read from
+    // the root, they would otherwise go unseen (`docs/en/specs/manifest.md`,
+    // "Unknown keys").
+    let mut warnings = Vec::new();
     for member in &workspace.members {
         if let Some(package) =
             replaced.filter(|p| cuno_core::paths::same(&member.root, p.root(), options.case))
@@ -121,7 +125,7 @@ pub(crate) fn resolve_members(
             members.push(package.clone());
             continue;
         }
-        let manifest = cuno_manifest::load_package(
+        let loaded = cuno_manifest::load_package(
             &cuno_manifest::Project {
                 root: member.root.clone(),
             },
@@ -129,11 +133,20 @@ pub(crate) fn resolve_members(
             options.case,
             cwd,
             options.bases,
-        )?
-        .value;
-        members.push(ResolvedPackage::new(member.root.clone(), manifest));
+        )?;
+        cuno_manifest::refuse_misspelt(&loaded.warnings)?;
+        warnings.extend(loaded.warnings);
+        members.push(ResolvedPackage::new(member.root.clone(), loaded.value));
     }
-    cuno_deps::resolve_workspace(members, &workspace.root, options, shell)
+    let mut resolved = cuno_deps::resolve_workspace(members, &workspace.root, options, shell)?;
+    // Each once: a member another member uses by path is read twice.
+    for said in std::mem::take(&mut resolved.warnings) {
+        if !warnings.contains(&said) {
+            warnings.push(said);
+        }
+    }
+    resolved.warnings = warnings;
+    Ok(resolved)
 }
 
 /// `package` resolved: in a workspace, together with every other member,

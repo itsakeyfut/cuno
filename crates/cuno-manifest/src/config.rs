@@ -118,6 +118,22 @@ impl Tool {
     }
 }
 
+/// The keys cuno knows in the table at `parent` of a `config.toml`: what a
+/// misspelt key there is compared with (`docs/en/specs/manifest.md`,
+/// "Unknown keys").
+fn config_keys(parent: &[&str]) -> Vec<&'static str> {
+    use crate::read::fields_of;
+    match parent {
+        [] => fields_of::<RawConfig>(),
+        ["build"] => fields_of::<RawBuild>(),
+        ["toolchain"] => fields_of::<RawToolchain>(),
+        ["term"] => fields_of::<RawTerm>(),
+        ["index"] => fields_of::<RawIndex>(),
+        ["vendor"] => fields_of::<RawVendor>(),
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
 struct RawConfig {
@@ -406,7 +422,7 @@ pub fn parse_config(
         }
     };
 
-    warnings.extend(unknown.iter().map(|path| doc.unknown(path)));
+    warnings.extend(doc.unknowns(&unknown, config_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok(Loaded {
         value: Config {
@@ -427,6 +443,24 @@ pub fn parse_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each table of a `config.toml` finds the keys it knows
+    /// (`docs/en/specs/manifest.md`, "Unknown keys").
+    ///
+    /// Mutation: drop an arm of `config_keys`; this test fails.
+    #[test]
+    fn every_config_table_knows_its_keys() {
+        for (parent, key) in [
+            (&[][..], "vendor"),
+            (&["build"][..], "jobs"),
+            (&["toolchain"][..], "paths"),
+            (&["term"][..], "verbose"),
+            (&["index"][..], "path"),
+            (&["vendor"][..], "dir"),
+        ] {
+            assert!(config_keys(parent).contains(&key), "{parent:?} lacks {key}");
+        }
+    }
     use cuno_core::{CunoError, ExitClass};
 
     /// Writing the default changes `[toolchain] compiler` and nothing else:

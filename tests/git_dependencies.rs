@@ -1222,3 +1222,25 @@ fn a_dependency_s_base_is_read_from_its_own_lock() {
     assert_eq!(locked.code, Some(0), "{}", locked.stderr);
     assert!(!lock(&p).unwrap().contains("[base]"));
 }
+
+/// A fetched package's misspelt key is neither an error nor shown: the user
+/// cannot fix the file, and its warnings are not shown either
+/// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
+///
+/// Mutation: refuse a fetched package's misspelling, or show its warnings;
+/// this test fails.
+#[test]
+fn a_fetched_package_s_misspelt_key_is_left_to_it() {
+    let p = Project::new();
+    let url = repository(&p, "fmt", 1, false);
+    let root = p.path().join("fmt");
+    let manifest = root.join("Cuno.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n[biuld]\nunity = true\n")).unwrap();
+    git(&root, &["commit", "--quiet", "-am", "misspelt"]);
+    git(&root, &["tag", "--force", "v1"]);
+    let p = app(p, &format!("fmt = {{ git = \"{url}\", tag = \"v1\" }}\n"));
+    let run = cuno(&p, &["metadata"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stderr.contains("biuld"), "{}", run.stderr);
+}

@@ -107,7 +107,8 @@ A relative path in `path` is resolved from the directory of the `Cuno.toml` it i
 
 A dependency's `Cuno.toml` is read as follows.
 
-- Errors are displayed and stop the command (as for the root). Warnings (unknown keys and so on) are not displayed, because the user cannot fix that file.
+- Errors are displayed and stop the command (as for the root).
+- A fetched dependency's (Git, URL or the index) warnings (unknown keys and so on) are not displayed, and a misspelt key is not an error, because the user cannot fix that file. A path dependency (other than one inside a fetched dependency) is the user's file, so its warnings are shown and a misspelt key is an error, as for the root ([Configuration files specification](manifest.md#unknown-keys)).
 - The dependency's `Cuno.lock` is not used. The only record of the whole graph is the root's `Cuno.lock`.
 - `[[bin]]` and `[test]` are not used (neither executables nor tests are built).
 - `[toolchain.version]` is checked against the compiler the root selected; if it is not satisfied, it is an error (exit code 3). It is not used to select the compiler (the root selects it).

@@ -279,6 +279,26 @@ pub fn version_requirement(text: &str) -> Result<semver::VersionReq, String> {
     semver::VersionReq::parse(text).map_err(|e| e.to_string())
 }
 
+/// The keys a dependency's table takes: a key cuno does not know is
+/// reported as everywhere else, since a mistyped `tag` would otherwise pick
+/// the default branch without a word.
+pub(crate) const KNOWN: &[&str] = &[
+    "git",
+    "tag",
+    "rev",
+    "branch",
+    "url",
+    "path",
+    "version",
+    "link",
+    "features",
+    "system",
+    "default-features",
+    "optional",
+    "package",
+    "allow-build",
+];
+
 impl Check<'_> {
     /// One entry of `[dependencies]` (`docs/en/specs/dependencies.md`,
     /// "Writing `[dependencies]`"): exactly one source, at most one of
@@ -300,25 +320,6 @@ impl Check<'_> {
                 ..RawDependencyTable::default()
             },
             toml::Value::Table(table) => {
-                // A key cuno does not know is reported as everywhere else,
-                // since a mistyped `tag` would otherwise pick the default
-                // branch without a word.
-                const KNOWN: &[&str] = &[
-                    "git",
-                    "tag",
-                    "rev",
-                    "branch",
-                    "url",
-                    "path",
-                    "version",
-                    "link",
-                    "features",
-                    "system",
-                    "default-features",
-                    "optional",
-                    "package",
-                    "allow-build",
-                ];
                 for field in table.keys().filter(|k| !KNOWN.contains(&k.as_str())) {
                     self.unknown.push(format!("{prefix}.{}", key(field)));
                 }
@@ -903,7 +904,7 @@ mod tests {
     #[test]
     fn a_path_dependency_is_read() {
         let loaded = read(&with(
-            "[dependencies]\nfmt = { path = \"../fmt\", version = \"1.2\", tga = \"x\" }\n",
+            "[dependencies]\nfmt = { path = \"../fmt\", version = \"1.2\", colour = \"x\" }\n",
         ))
         .unwrap();
         let fmt = &loaded.value.dependencies["fmt"];
@@ -917,7 +918,7 @@ mod tests {
             loaded
                 .warnings
                 .iter()
-                .any(|w| w.message.contains("unknown key `dependencies.fmt.tga`")),
+                .any(|w| w.message.contains("unknown key `dependencies.fmt.colour`")),
             "{:?}",
             loaded.warnings
         );

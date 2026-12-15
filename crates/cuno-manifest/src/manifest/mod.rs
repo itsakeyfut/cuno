@@ -1134,6 +1134,51 @@ struct RawTest {
     framework: Option<String>,
 }
 
+/// The keys cuno knows in the table at `parent` of a `Cuno.toml`, a
+/// member's or a workspace root's, by the raw type that reads it: what a
+/// misspelt key there is compared with (`docs/en/specs/manifest.md`,
+/// "Unknown keys"). Empty for a table whose keys are the user's own
+/// names, such as `[dependencies]` or `[profile]`.
+pub(crate) fn table_keys(parent: &[&str]) -> Vec<&'static str> {
+    use crate::read::fields_of;
+    // `[workspace.<table>]` holds what a package's `[<table>]` does.
+    let (in_workspace, parent) = match parent {
+        ["workspace", rest @ ..] if !rest.is_empty() => (true, rest),
+        _ => (false, parent),
+    };
+    // A profile's or a platform's `build` is a build table like `[build]`.
+    let parent = match parent {
+        ["profile" | "platform", _, rest @ ..] if rest.first() == Some(&"build") => rest,
+        _ => parent,
+    };
+    match parent {
+        [] => {
+            let mut keys = fields_of::<RawManifest>();
+            keys.push("workspace");
+            keys
+        }
+        ["workspace"] => crate::workspace::workspace_keys(),
+        ["package"] if in_workspace => fields_of::<RawWorkspacePackage>(),
+        ["package"] => fields_of::<RawPackage>(),
+        ["base"] => fields_of::<RawBase>(),
+        ["toolchain"] => fields_of::<RawToolchain>(),
+        ["build"] => fields_of::<RawBuild>(),
+        ["build", "msvc" | "clang" | "clang-cl" | "gcc"] => fields_of::<RawFlags>(),
+        ["build", "rule", _] => fields_of::<RawRule>(),
+        ["platform"] => Os::ALL.iter().map(|(_, name)| *name).collect(),
+        ["toolchain", "version"] => CompilerName::ALL.iter().map(|(_, name)| *name).collect(),
+        ["platform", _] => fields_of::<RawPlatform>(),
+        ["profile", _] => fields_of::<RawProfile>(),
+        ["bin", _] => fields_of::<RawBin>(),
+        ["lib"] => fields_of::<RawLib>(),
+        ["test"] => fields_of::<RawTest>(),
+        ["fmt"] => fields_of::<RawFmt>(),
+        ["lint"] => fields_of::<RawLint>(),
+        ["dependencies", _] => dependency::KNOWN.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
 // ---- reading ----
 
 /// Reads `text` as `Cuno.toml`; `file` is how messages name it, and relative
@@ -1188,7 +1233,7 @@ fn parse(
     };
     let manifest = check.manifest(raw, inherited)?;
     let mut warnings = check.warnings;
-    warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
+    warnings.extend(doc.unknowns(&check.unknown, table_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok(Loaded {
         value: manifest,
@@ -1260,7 +1305,7 @@ pub(crate) fn read_inherited(
         .map(|named| check.base("base", named))
         .transpose()?;
     let mut warnings = check.warnings;
-    warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
+    warnings.extend(doc.unknowns(&check.unknown, table_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     // Its own `unity-exclude` is matched from its root, as every path in
     // its tables is; a base's, which holds no paths, stays the package's
@@ -1350,7 +1395,7 @@ pub(crate) fn read_base(
     let fmt = check.fmt_layer("fmt", fmt)?;
     let lint = check.lint_layer("lint", lint)?;
     let mut warnings = check.warnings;
-    warnings.extend(check.unknown.iter().map(|path| doc.unknown(path)));
+    warnings.extend(doc.unknowns(&check.unknown, table_keys));
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok((
         Inherited {
@@ -2837,6 +2882,48 @@ pub fn valid_package_name(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Each table of a `Cuno.toml`, a package's and a workspace root's,
+    /// finds the keys it knows, so a key one edit from one of them is
+    /// caught wherever it is written (`docs/en/specs/manifest.md`, "Unknown
+    /// keys").
+    ///
+    /// Mutation: drop an arm of `table_keys`, or map a table to another's
+    /// keys; this test fails.
+    #[test]
+    fn every_table_knows_its_keys() {
+        for (parent, key) in [
+            (&[][..], "dependencies"),
+            (&[][..], "workspace"),
+            (&["package"][..], "version"),
+            (&["workspace", "package"][..], "c-std"),
+            (&["workspace"][..], "members"),
+            (&["workspace", "build"][..], "defines"),
+            (&["base"][..], "branch"),
+            (&["toolchain"][..], "compiler"),
+            (&["build"][..], "warnings-as-errors"),
+            (&["profile", "fast", "build"][..], "unity"),
+            (&["platform", "linux", "build"][..], "links"),
+            (&["build", "clang-cl"][..], "flags"),
+            (&["build", "rule", "0"][..], "outputs"),
+            (&["platform", "linux"][..], "build"),
+            (&["profile", "fast"][..], "inherits"),
+            (&["bin", "0"][..], "subsystem"),
+            (&["lib"][..], "public-headers"),
+            (&["test"][..], "framework"),
+            (&["fmt"][..], "column-limit"),
+            (&["lint"][..], "check-options"),
+            (&["dependencies", "glfw"][..], "allow-build"),
+        ] {
+            assert!(table_keys(parent).contains(&key), "{parent:?} lacks {key}");
+        }
+        assert!(table_keys(&["dependencies"]).is_empty());
+        // `[workspace.package]` takes what a member may inherit, not `name`.
+        assert!(!table_keys(&["workspace", "package"]).contains(&"name"));
+        assert!(table_keys(&["platform"]).contains(&"linux"));
+        assert!(table_keys(&["toolchain", "version"]).contains(&"clang-cl"));
+        assert!(table_keys(&["workspace", "toolchain", "version"]).contains(&"apple-clang"));
+    }
+
     use cuno_core::ExitClass;
 
     /// Mutation: allow a leading digit, `-` or `_`, another character, or
@@ -3596,7 +3683,7 @@ indent-width = 2
             "[build]\n",                      // 4
             "unity = true\n",                 // 5
             "precompiled-header = \"p.h\"\n", // 6
-            "wanings = \"all\"\n",            // 7
+            "colour = \"all\"\n",             // 7
             "[toolchain.version]\n",          // 8
             "icx = \">=13\"\n",               // 9
             "nvcc = \">=12\"\n",              // 10
@@ -3606,7 +3693,7 @@ indent-width = 2
             "target-dir = \"t\"\n",           // 14
             "[profile.dev.build.msvc]\n",     // 15
             "flags = [\"/W0\"]\n",            // 16
-            "[package2]\n",                   // 17
+            "[extras]\n",                     // 17
         ));
         let loaded = read(&text).unwrap();
         let got: Vec<(usize, String)> = loaded
@@ -3615,7 +3702,7 @@ indent-width = 2
             .map(|w| (w.location.as_ref().unwrap().line, w.message.clone()))
             .collect();
         let expect: Vec<(usize, String)> = [
-            (7, "unknown key `build.wanings` in Cuno.toml, ignored"),
+            (7, "unknown key `build.colour` in Cuno.toml, ignored"),
             (9, "unknown key `toolchain.version.icx` in Cuno.toml, ignored"),
             (10, "unknown key `toolchain.version.nvcc` in Cuno.toml, ignored"),
             (11, "unknown key `platform.beos` in Cuno.toml, ignored"),
@@ -3627,7 +3714,7 @@ indent-width = 2
                 15,
                 "`profile.dev.build.msvc` in Cuno.toml is ignored: it can be written only in `[build]`",
             ),
-            (17, "unknown key `package2` in Cuno.toml, ignored"),
+            (17, "unknown key `extras` in Cuno.toml, ignored"),
         ]
         .iter()
         .map(|(l, m)| (*l, m.to_string()))

@@ -1384,3 +1384,158 @@ fn a_member_adds_to_a_workspace_profile_and_a_root_profile_is_refused() {
         run.stderr
     );
 }
+
+/// A misspelt key is an error, naming the file it is in and the key meant,
+/// in every file cuno reads: a member's read from the root, a path
+/// dependency's, a base file and `.cuno/config.toml`; a key close to none
+/// stays a warning naming its file (`docs/en/specs/manifest.md`, "Unknown
+/// keys").
+///
+/// Mutation: drop the members' warnings, take every unknown key for a
+/// warning, suggest nothing, show a warning read twice twice, compare no
+/// OS names, or place an error at its table rather than its key; this
+/// test fails.
+#[test]
+fn a_misspelt_key_is_an_error_in_every_file_read() {
+    let package = |name: &str, extra: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}")
+    };
+    let check = |p: &Project, dir: &str| {
+        let run = cuno_in(p, dir, &["metadata"]);
+        (run.code, run.stderr.replace('\\', "/"))
+    };
+    // A member's, from the root.
+    let p = Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"app\"]\n")
+        .file(
+            "app/Cuno.toml",
+            &package("app", "\n[depedencies]\nfoo = \"1\"\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let (code, err) = check(&p, ".");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(
+        err.contains("error: unknown key `depedencies` in app/Cuno.toml\n --> app/Cuno.toml:5:2\n")
+            && err.contains("help: did you mean `dependencies`?"),
+        "{err}"
+    );
+    // A key close to none: a warning, the member's file named.
+    let p = Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"app\"]\n")
+        .file(
+            "app/Cuno.toml",
+            &package("app", "\n[future-table]\nx = 1\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let (code, err) = check(&p, ".");
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        err.contains("warning: unknown key `future-table` in app/Cuno.toml, ignored"),
+        "{err}"
+    );
+    // A path dependency's.
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &package("app", "\n[dependencies]\nlib = { path = \"../lib\" }\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "lib/Cuno.toml",
+            &package("lib", "\n[lib]\n\n[biuld]\nunity = true\n"),
+        )
+        .file("lib/src/lib.cpp", "int lib() { return 0; }\n");
+    let (code, err) = check(&p, "app");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(
+        err.contains("unknown key `biuld` in ")
+            && err.contains("lib/Cuno.toml\n")
+            && err.contains("did you mean `build`?"),
+        "{err}"
+    );
+    // A path dependency's key close to none: a warning, shown once.
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &package("app", "\n[dependencies]\nlib = { path = \"../lib\" }\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "lib/Cuno.toml",
+            &package("lib", "\n[lib]\n\n[future-table]\nx = 1\n"),
+        )
+        .file("lib/src/lib.cpp", "int lib() { return 0; }\n");
+    let (code, err) = check(&p, "app");
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        err.matches("unknown key `future-table`").count(),
+        1,
+        "{err}"
+    );
+    // Each warning once, though a member another member uses by path, and a
+    // package two packages use, are each read twice.
+    let p = Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"m1\", \"m2\"]\n")
+        .file(
+            "m1/Cuno.toml",
+            &package(
+                "m1",
+                "\n[lib]\n\n[one-table]\nx = 1\n\n[dependencies]\nx = { path = \"../x\" }\n",
+            ),
+        )
+        .file("m1/src/m1.cpp", "int m1() { return 0; }\n")
+        .file(
+            "m2/Cuno.toml",
+            &package(
+                "m2",
+                "\n[dependencies]\nm1 = { path = \"../m1\" }\nx = { path = \"../x\" }\n",
+            ),
+        )
+        .file("m2/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "x/Cuno.toml",
+            &package("x", "\n[lib]\n\n[other-table]\nx = 1\n"),
+        )
+        .file("x/src/x.cpp", "int x() { return 0; }\n");
+    let (code, err) = check(&p, ".");
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(err.matches("unknown key `one-table`").count(), 1, "{err}");
+    assert_eq!(err.matches("unknown key `other-table`").count(), 1, "{err}");
+    // A misspelt OS name is a table ignored whole.
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &package("app", "\n[platform.linxu.build]\ndefines = [\"A\"]\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let (code, err) = check(&p, "app");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("did you mean `linux`?"), "{err}");
+    // A base file.
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            &package("app", "\n[base]\npath = \"../base.toml\"\n"),
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file("base.toml", "[build]\nwarnigns = \"all\"\n");
+    let (code, err) = check(&p, "app");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(
+        err.contains("unknown key `build.warnigns`") && err.contains("did you mean `warnings`?"),
+        "{err}"
+    );
+    // The project's config.toml.
+    let p = Project::new()
+        .file("app/Cuno.toml", &package("app", ""))
+        .file("app/src/main.cpp", "int main() { return 0; }\n")
+        .file("app/.cuno/config.toml", "[term]\ncolr = \"never\"\n");
+    let (code, err) = check(&p, "app");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(
+        err.contains("unknown key `term.colr`")
+            && err.contains("config.toml:2:1\n")
+            && err.contains("did you mean `color`?"),
+        "{err}"
+    );
+}
