@@ -48,7 +48,7 @@ impl Framework {
     }
 
     /// The tests a listing wrote, from the text of its file.
-    pub fn registrations(self, text: &str) -> Result<Vec<Registration>, BadRecord> {
+    pub fn parse_registrations(self, text: &str) -> Result<Vec<Registration>, BadRecord> {
         match self {
             Framework::Cuno => record::registrations(text),
         }
@@ -56,7 +56,7 @@ impl Framework {
 
     /// What one test reported, from the text of its file, `None` when it
     /// wrote none.
-    pub fn report(self, text: Option<&str>) -> Result<Report, BadRecord> {
+    pub fn parse_report(self, text: Option<&str>) -> Result<Report, BadRecord> {
         match self {
             Framework::Cuno => record::report(text),
         }
@@ -73,7 +73,7 @@ mod tests {
     ///
     /// Mutation: change either argument or the variable; this test fails.
     #[test]
-    fn cuno_s_own_tests_are_asked_through_its_contract() {
+    fn cuno_tests_are_listed_with_list_and_run_with_exact() {
         let file = Path::new("r.txt");
         let var = vec![("CUNO_TEST_RESULT", OsString::from("r.txt"))];
         assert_eq!(

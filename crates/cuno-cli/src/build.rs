@@ -424,6 +424,12 @@ pub fn build(
                 .into_iter()
                 .map(|test| cuno_test::TestExecutable {
                     path: test.path,
+                    // The sources' tests are cuno's own whatever the
+                    // framework (`testing.md`, "Policy: A + B").
+                    framework: match test.file {
+                        Some(_) => test_framework(package.manifest.test.framework),
+                        None => cuno_test::Framework::Cuno,
+                    },
                     tests_file: test.file.clone(),
                 })
                 .collect();
@@ -458,7 +464,6 @@ pub fn build(
             };
             let summary = cuno_test::run(
                 &cuno_test::TestRun {
-                    framework: test_framework(package.manifest.test.framework),
                     executables: &executables,
                     filter: filter.as_deref(),
                     nocapture: *nocapture,
@@ -525,9 +530,6 @@ pub fn build(
     Ok(terminated.exit_code())
 }
 
-/// The profile `--release` or `--profile` names, `dev` by default. Each
-/// package built is checked for it ([`require_profile`]) once the settings are
-/// read (`build.md`, "Profiles").
 /// The runner's framework for the one `[test] framework` names. A match,
 /// so a framework the manifest accepts is one the runner can run.
 fn test_framework(framework: cuno_manifest::Framework) -> cuno_test::Framework {
@@ -536,6 +538,9 @@ fn test_framework(framework: cuno_manifest::Framework) -> cuno_test::Framework {
     }
 }
 
+/// The profile `--release` or `--profile` names, `dev` by default. Each
+/// package built is checked for it ([`require_profile`]) once the settings are
+/// read (`build.md`, "Profiles").
 pub(crate) fn profile_named(release: bool, name: Option<&str>) -> Profile {
     match (release, name) {
         (true, _) => Profile::RELEASE,

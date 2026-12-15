@@ -85,12 +85,14 @@ pub struct TestExecutable {
     /// is one: it runs only the tests placed there, and must place one
     /// (`testing.md`, "Execution", "Output"). `None` for the sources' tests.
     pub tests_file: Option<PathBuf>,
+    /// The framework its tests are written with: always cuno's own for the
+    /// sources' tests, whatever `[test] framework` names for `tests/`
+    /// (`testing.md`, "Policy: A + B").
+    pub framework: Framework,
 }
 
 /// One run of a package's tests.
 pub struct TestRun<'a> {
-    /// The framework the executables' tests are written with.
-    pub framework: Framework,
     /// The executables, in the order to run them.
     pub executables: &'a [TestExecutable],
     /// Run only the tests whose names contain this.
@@ -292,7 +294,7 @@ fn list(
     exe: &TestExecutable,
 ) -> Result<Vec<String>, ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
-    let Invocation { args, vars } = r.framework.listing(&file);
+    let Invocation { args, vars } = exe.framework.listing(&file);
     let env = with_vars(r.env, vars);
     let path = cuno_core::program::shown(&exe.path, r.cwd).display();
     let output = r
@@ -313,8 +315,8 @@ fn list(
         help: None,
         output: Some(output.clone()),
     })?;
-    let registrations =
-        (r.framework.registrations(&text)).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
+    let registrations = (exe.framework.parse_registrations(&text))
+        .map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
     select::tests_to_run(
         &registrations,
         exe.tests_file.as_deref(),
@@ -437,7 +439,7 @@ fn run_executable(
 /// Runs test `name` of `exe` alone, its result in `file`, and judges it by
 /// that file (`testing.md`, "Contract between cuno and test executables").
 fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> Outcome {
-    let Invocation { args, vars } = r.framework.running(name, file);
+    let Invocation { args, vars } = exe.framework.running(name, file);
     let env = with_vars(r.env, vars);
     let output = match r.launcher.launch(&exe.path, &args, &env, r.root) {
         Ok(output) => output,
@@ -461,7 +463,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     };
     let (report, note) = match text {
-        Ok(text) => match r.framework.report(text.as_deref()) {
+        Ok(text) => match exe.framework.parse_report(text.as_deref()) {
             Ok(report) => (report, None),
             Err(e) => (no_report(), Some(e.to_string())),
         },
@@ -672,7 +674,6 @@ mod tests {
         let mut shell = Shell::new(Box::new(out.clone()), color, &env, false);
         let summary = run(
             &TestRun {
-                framework: Framework::Cuno,
                 executables: exes,
                 filter,
                 nocapture,
@@ -706,6 +707,7 @@ mod tests {
         TestExecutable {
             path: PathBuf::from(path),
             tests_file: None,
+            framework: Framework::Cuno,
         }
     }
 
@@ -974,7 +976,6 @@ mod tests {
         let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
         run(
             &TestRun {
-                framework: Framework::Cuno,
                 executables: &[exe("C:/p/a.exe"), exe("C:/p/b.exe")],
                 filter: None,
                 nocapture: false,
@@ -1068,6 +1069,7 @@ mod tests {
             TestExecutable {
                 path: PathBuf::from("C:/p/tests-a.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/a.cpp")),
+                framework: Framework::Cuno,
             },
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
@@ -1113,6 +1115,7 @@ mod tests {
             TestExecutable {
                 path: PathBuf::from("C:/p/tests-empty.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/empty.cpp")),
+                framework: Framework::Cuno,
             },
             exe("C:/p/app.exe"),
         ];

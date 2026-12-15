@@ -818,8 +818,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         LibKind::HeaderOnly => None,
     });
     let program_products = Products::Programs { mode, library };
-    // The runtime the framework's test executables link: a match, so a
-    // framework the manifest accepts says what its tests are built with.
+    // The runtime cuno's own test executables link, chosen by the framework:
+    // a match, so a framework the manifest accepts has to say what its
+    // tests link. The sources' tests stay cuno's own under every framework
+    // (`testing.md`, "Policy: A + B").
     let runtime = match manifest.test.framework {
         cuno_manifest::Framework::Cuno => bundled.join("cuno").join("test_main.c"),
     };

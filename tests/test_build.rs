@@ -430,6 +430,7 @@ fn the_runner_judges_what_the_build_made() {
             .map(|t| cuno_test::TestExecutable {
                 path: t.path.clone(),
                 tests_file: t.file.clone(),
+                framework: cuno_test::Framework::Cuno,
             })
             .collect();
         let scratch = tempfile::tempdir().unwrap();
@@ -438,7 +439,6 @@ fn the_runner_judges_what_the_build_made() {
         let mut shell = Shell::new(Box::new(Captured(output.clone())), None, &env, false);
         let summary = cuno_test::run(
             &cuno_test::TestRun {
-                framework: cuno_test::Framework::Cuno,
                 executables: &executables,
                 filter: None,
                 nocapture: false,
