@@ -543,6 +543,7 @@ fn test_framework(framework: cuno_manifest::Framework) -> cuno_test::Framework {
         cuno_manifest::Framework::Cuno => cuno_test::Framework::Cuno,
         cuno_manifest::Framework::GoogleTest => cuno_test::Framework::GoogleTest,
         cuno_manifest::Framework::Catch2 => cuno_test::Framework::Catch2,
+        cuno_manifest::Framework::Doctest => cuno_test::Framework::Doctest,
     }
 }
 

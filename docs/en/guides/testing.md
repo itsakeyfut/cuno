@@ -185,6 +185,8 @@ Do you need any config? Nope. `[test] framework` in `Cuno.toml` picks the test f
 framework = "cuno"
 ```
 
+Got tests written with GoogleTest, Catch2 or doctest? Put the framework's name (`"googletest"`, `"catch2"`, `"doctest"`) in `framework`. cuno fetches and builds the framework and runs the tests in `tests/` one at a time. You can write the cuno tests from this page alongside them in the same files ([Testing specification](../specs/testing.md#requirements-for-b)).
+
 ## What cuno does not have
 
 - No subcases (doctest's `SUBCASE`) and no dedicated fixture mechanism. Write shared steps as plain functions ([Testing specification](../specs/testing.md#common-rules)).
@@ -192,7 +194,6 @@ framework = "cuno"
 
 ## Planned
 
-- Running GoogleTest and Catch2 tests with `cuno test`: Planned (M10, #535). Until then, such tests placed in `tests/` are an error.
 - Sanitizers (`cuno test --sanitize address` and the like): Planned (M10, #517).
 - Tests that check that something crashes: Planned (M10, #536).
 - One way to write tests for both C and C++ (the `cuno/test.h` macros): Planned (M10, #537).

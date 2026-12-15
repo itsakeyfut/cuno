@@ -4,19 +4,18 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
 
 ## Policy: A + B
 
-`cuno test` runs tests written with GoogleTest and Catch2 as well as cuno's tests (doctest is not implemented). cuno's tests are one option, not the only one.
+`cuno test` runs tests written with GoogleTest, Catch2 and doctest as well as cuno's tests. cuno's tests are one option, not the only one.
 
 | | Description | Intended for |
 |---|---|---|
 | **A. cuno's tests** | Lightweight tests bundled with cuno. One way of writing them for both C and C++ | Default for new projects. C code, builds without exceptions or RTTI, strict warning settings, builds meant to stay light |
-| **B. External frameworks** | Use GoogleTest, Catch2 and doctest as they are; cuno takes care of fetching, building, running and output (doctest is not implemented) | Users who have tests written with them. C++ users who need more than A offers, such as checking exceptions |
+| **B. External frameworks** | Use GoogleTest, Catch2 and doctest as they are; cuno takes care of fetching, building, running and output | Users who have tests written with them. C++ users who need more than A offers, such as checking exceptions |
 
 - Selected with `[test] framework` in `Cuno.toml`. The default is A ([Configuration files specification](manifest.md#test)). The tests that `cuno new` and `cuno init` write are also A.
 - The execution machinery is shared by every framework: one process per test, how output is captured, filtering by name, crash names, and sanitizers.
   - Reason: many of the complaints of GoogleTest and Catch2 users (one crash stops the whole run, setup requires knowledge of the build system, no per-test time limit) are problems with execution, not with how tests are written, and cuno can solve them for any framework. What only A has is one way of writing tests for both C and C++ (C `static` functions can also be checked in place) and needing neither fetching nor building.
 - A can be used whichever framework is chosen. In-source tests (`#ifdef CUNO_TEST`) are written with A, and in `tests/`, B's tests and A's tests can be written even in the same file. `framework` adds one B framework to A.
   - Reason: one B framework is enough (what GoogleTest and Catch2 can do largely overlaps). A has things B lacks, such as checking C code and `static` functions in place, checks that stop the test without using exceptions, and tests that expect a crash, and users who chose B keep them.
-- Of B, doctest is not implemented, and choosing it is an error.
 
 ## Background (research)
 
@@ -282,20 +281,20 @@ None of the following is implemented. We think of each taking the shape below.
 
 ## Requirements for B
 
-doctest is not implemented. GoogleTest and Catch2 work as follows.
-
 - The values of `[test] framework` are `googletest`, `catch2` and `doctest`.
 - **Fetching and building**: just writing `framework` makes cuno fetch and build the framework with a bundled recipe ([Dependency management specification](dependencies.md#the-index-and-recipes)). The version is the one the recipe has verified; it is resolved as a dependency and recorded in `Cuno.lock` (so that every command records the same thing). It is built and linked only in test builds (`cuno test`, `cuno check --tests`), never in builds of the package body or programs. If the package writes the same name in `[dependencies]` itself, that one is used.
   - Reason: needing knowledge of the build system to set it up was a major complaint of GoogleTest users (googletest#1666). cuno has no mechanism for test-only dependencies, and adding the framework as a dependency would link it into the package body as well.
-- **Test executables**: as in A, one per file directly under `tests/`. Each file is linked with the framework's `main` (GoogleTest's `gtest_main`, Catch2's `Catch2WithMain`, a `main` holding doctest's implementation). So that the package body's in-source tests can register, cuno's runtime library without its `main` (`cuno/test_registry.c`) is linked as well. In-source tests are run by cuno's runtime library in the in-source test executable.
+- **Test executables**: as in A, one per file directly under `tests/`. Each file is linked with the framework's `main` (GoogleTest's `gtest_main`, Catch2's `Catch2WithMain`, and for doctest the `cuno/doctest_main.cpp` bundled with cuno). So that the package body's in-source tests can register, cuno's runtime library without its `main` (`cuno/test_registry.c`) is linked as well. In-source tests are run by cuno's runtime library in the in-source test executable.
   - From each file, cuno also builds an executable (`tests-<name>-cuno`) that links the same objects with cuno's runtime library (including its `main`) and the framework's library, and it runs that file's A tests. The framework's `main` is not linked, because a `main` already exists.
   - Reason: to run a single file's B tests and A tests each through their own machinery. Compilation is shared; only the linking is extra.
-- **Execution**: as in A, one process per test. Listing the tests and running a single test use the framework's own means, and the list and the results are read from the JSON file the framework writes (GoogleTest: `--gtest_list_tests` and `--gtest_filter` with `--gtest_output=json:<file>`; Catch2: `--list-tests --verbosity high` and test specs with the JSON reporter). A test's name is `suite.test` in GoogleTest and the `TEST_CASE` name in Catch2. Output is the same as in A: the location of a failure comes from the result file, and the details from the test's output.
+  - doctest is a single header and has no library. Its implementation is compiled from `cuno/doctest_impl.cpp` (`DOCTEST_CONFIG_IMPLEMENT`), bundled with cuno, and linked into both executables. `main` is provided by `cuno/doctest_main.cpp` and linked only into the framework's executable.
+- **Execution**: as in A, one process per test. Listing the tests and running a single test use the framework's own means, and the list and the results are read from the file the framework writes (GoogleTest: `--gtest_list_tests` and `--gtest_filter` with `--gtest_output=json:<file>`; Catch2: `--list-tests --verbosity high` and test specs with the JSON reporter). doctest does not write JSON, so its XML reporter is used (`--list-test-cases` and `--test-case` with `--case-sensitive=true --reporters=xml --out=<file>`). A test's name is `suite.test` in GoogleTest and the `TEST_CASE` name in Catch2 and doctest. Output is the same as in A: the location of a failure comes from the result file, and the details from the test's output.
   - When the result file does not contain the test that was asked to run, the test fails, because GoogleTest exits normally with zero tests when a filter matches nothing.
   - Catch2 exits with exit code 4 when the tests it ran were all skipped. This is treated as a skip.
   - A GoogleTest test that is disabled (`DISABLED_`) is listed, but running it runs nothing. It is treated as a skip.
-  - The verdict is the framework's. A check whose failure is expected, such as Catch2's `[!shouldfail]` and `[!mayfail]`, is not a failure.
+  - The verdict is the framework's. A check whose failure is expected, such as Catch2's `[!shouldfail]` and `[!mayfail]` and doctest's `should_fail`, `may_fail` and `expected_failures`, is not a failure. A doctest test marked `skip` is not run, because doctest itself does not list it.
   - Catch2 chooses a test by its name without regard to case. Tests whose names differ only in case cannot be run one at a time, so a test executable with such tests is shown with `error:`. When tests other than the one asked for also ran, the test fails (another test's result is not taken for its own).
+  - In a doctest test spec, `*` and `?` in a name are wildcards and cannot be escaped (`,` and `\` are escaped). So when a `*` or `?` in a name also matches other tests' names, tests other than the one asked for also run. As with Catch2, the test fails.
   - Reason: only the crashed test fails, and the rest continue. Process isolation was Catch2's most requested issue (catchorg/Catch2#853).
 - When a file in `tests/` has neither B tests nor A tests, it is an error, as in A, so that a run in which not one test ran is not reported as a success. Having only one of the two is fine.
 

@@ -118,7 +118,6 @@ lto = false
 
 **エラーにする**（終了コード 3）: 無視すると、利用者の意図と違うものが黙ってビルドされるもの。
 
-- `[test] framework = "doctest"`
 - `[lib] sources`
 - `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
 - `[dependencies]` の `link`・`default-features`・`optional`・`package`
@@ -458,7 +457,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `cuno` | cuno のテスト（`cuno/test.h`）。導入作業なしで使える。既定値。詳細は [テストの仕様](testing.md) |
 | `googletest` | GoogleTest。cuno が取ってきてビルドする |
 | `catch2` | Catch2。同上 |
-| `doctest` | doctest。同上（未実装。指定するとエラー） |
+| `doctest` | doctest。同上 |
 
 どの値でも、cuno のテストは使える。ソース内テスト（`#ifdef CUNO_TEST`）は cuno のテストで書き、`tests/` では選んだフレームワークのテストと cuno のテストを一緒に書ける（[テストの仕様](testing.md#方針-a--b)）。
 

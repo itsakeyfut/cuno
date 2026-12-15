@@ -302,9 +302,10 @@ pub fn path_in(index: &Path, name: &str) -> PathBuf {
 /// this crate's `index/`, so the published crate carries them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes"). A test keeps
 /// it the same as the directory.
-const BUNDLED: [(&str, &str); 13] = [
+const BUNDLED: [(&str, &str); 14] = [
     ("box2d", include_str!("../index/bo/box2d.toml")),
     ("catch2", include_str!("../index/ca/catch2.toml")),
+    ("doctest", include_str!("../index/do/doctest.toml")),
     ("entt", include_str!("../index/en/entt.toml")),
     ("glfw", include_str!("../index/gl/glfw.toml")),
     ("glm", include_str!("../index/gl/glm.toml")),

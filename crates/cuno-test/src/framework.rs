@@ -19,6 +19,8 @@ pub enum Framework {
     GoogleTest,
     /// Catch2 version 3, through its JSON reporter.
     Catch2,
+    /// doctest, through its XML reporter: it writes no JSON.
+    Doctest,
 }
 
 /// How to start a test executable for one question: its arguments, and the
@@ -55,6 +57,10 @@ impl Framework {
                     .collect(),
                 vars: Vec::new(),
             },
+            Framework::Doctest => Invocation {
+                args: doctest_args("--list-test-cases", file),
+                vars: Vec::new(),
+            },
         }
     }
 
@@ -80,6 +86,10 @@ impl Framework {
                     OsString::from("--reporter"),
                     catch2_reporter(file),
                 ],
+                vars: Vec::new(),
+            },
+            Framework::Doctest => Invocation {
+                args: doctest_args(&format!("--test-case={}", doctest_filter(name)), file),
                 vars: Vec::new(),
             },
         }
@@ -133,6 +143,19 @@ impl Framework {
                     })
                     .collect())
             }
+            Framework::Doctest => {
+                let xml = parse_xml(text)?;
+                Ok((xml.root_element().descendants())
+                    .filter(|n| n.has_tag_name("TestCase"))
+                    .map(|test| Registration {
+                        name: test.attribute("name").unwrap_or_default().to_owned(),
+                        file: test.attribute("filename").unwrap_or_default().to_owned(),
+                        line: attribute_number(test, "line"),
+                        macro_api: false,
+                        unit: 0,
+                    })
+                    .collect())
+            }
         }
     }
 
@@ -140,17 +163,26 @@ impl Framework {
     /// wrote none. A file that does not name the test is an error: a filter
     /// that matched nothing ran nothing, and is no pass.
     pub fn parse_report(self, name: &str, text: Option<&str>) -> Result<Report, BadRecord> {
-        let (Framework::GoogleTest | Framework::Catch2, Some(text)) = (self, text) else {
+        let (Framework::GoogleTest | Framework::Catch2 | Framework::Doctest, Some(text)) =
+            (self, text)
+        else {
             return match self {
                 Framework::Cuno => record::report(text),
                 // No file: it ended before writing one, a crash.
-                Framework::GoogleTest | Framework::Catch2 => record::report(None),
+                Framework::GoogleTest | Framework::Catch2 | Framework::Doctest => {
+                    record::report(None)
+                }
             };
         };
-        let json = parse_json(text)?;
         let not_run = || BadRecord(format!("the framework's result does not name `{name}`"));
+        if self == Framework::Doctest {
+            return doctest_report(name, text, not_run);
+        }
+        let json = parse_json(text)?;
         match self {
-            Framework::Cuno => unreachable!("cuno's own report returned above"),
+            Framework::Cuno | Framework::Doctest => {
+                unreachable!("cuno's own and doctest's reports returned above")
+            }
             Framework::GoogleTest => {
                 let test = (array(&json, "testsuites").iter())
                     .flat_map(|suite| {
@@ -225,7 +257,7 @@ impl Framework {
     /// (Catch2's 4).
     pub fn ended_cleanly(self, report: &Report, code: Option<i32>) -> bool {
         match self {
-            Framework::Cuno | Framework::GoogleTest => code == Some(0),
+            Framework::Cuno | Framework::GoogleTest | Framework::Doctest => code == Some(0),
             Framework::Catch2 => {
                 code == Some(0) || (matches!(report.ending, Ending::Skipped(_)) && code == Some(4))
             }
@@ -264,6 +296,162 @@ fn catch2_spec(name: &str) -> String {
         spec.push(c);
     }
     spec
+}
+
+/// doctest's arguments for `question`, matched with case as cuno's own
+/// names are, the XML written to `file`.
+fn doctest_args(question: &str, file: &Path) -> Vec<OsString> {
+    let mut out = OsString::from("--out=");
+    out.push(file);
+    vec![
+        OsString::from(question),
+        OsString::from("--case-sensitive=true"),
+        OsString::from("--reporters=xml"),
+        out,
+    ]
+}
+
+/// A doctest filter for the test named `name`: its list separator and
+/// escape escaped. `*` and `?` stay wildcards, which doctest gives no
+/// escape; a name they make match another runs both, and
+/// [`doctest_report`] refuses that.
+fn doctest_filter(name: &str) -> String {
+    let mut filter = String::with_capacity(name.len());
+    for c in name.chars() {
+        if matches!(c, ',' | '\\') {
+            filter.push('\\');
+        }
+        filter.push(c);
+    }
+    filter
+}
+
+/// What test `name` reported in doctest's XML `text`. Every test is in it,
+/// those not asked for marked skipped; doctest's own verdict for the test
+/// (`test_case_success`) decides, so a failure it expected
+/// (`should_fail`, `may_fail`, `expected_failures`) fails nothing.
+fn doctest_report(
+    name: &str,
+    text: &str,
+    not_run: impl Fn() -> BadRecord,
+) -> Result<Report, BadRecord> {
+    let xml = parse_xml(text)?;
+    let ran: Vec<roxmltree::Node<'_, '_>> = (xml.root_element().descendants())
+        .filter(|n| n.has_tag_name("TestCase") && n.attribute("skipped") != Some("true"))
+        .collect();
+    if ran.len() > 1 {
+        return Err(BadRecord(format!(
+            "doctest ran more tests than `{name}` when asked for it alone"
+        )));
+    }
+    let case = (ran.into_iter())
+        .find(|c| c.attribute("name") == Some(name))
+        .ok_or_else(not_run)?;
+    let succeeded = (case.children())
+        .find(|n| n.has_tag_name("OverallResultsAsserts"))
+        .and_then(|n| n.attribute("test_case_success"))
+        .ok_or_else(|| BadRecord(format!("doctest's result for `{name}` has no verdict")))?
+        == "true";
+    let mut failures = Vec::new();
+    if !succeeded {
+        let place = |n: roxmltree::Node<'_, '_>| {
+            (
+                n.attribute("filename").unwrap_or_default().to_owned(),
+                attribute_number(n, "line"),
+            )
+        };
+        for node in case.descendants() {
+            let failed_check = node.has_tag_name("Expression")
+                && node.attribute("success") == Some("false")
+                && !node
+                    .attribute("type")
+                    .unwrap_or_default()
+                    .starts_with("WARN");
+            let text = |tag: &str| {
+                (node.children())
+                    .find(|n| n.has_tag_name(tag))
+                    .and_then(|n| n.text())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            };
+            if failed_check {
+                let (file, line) = place(node);
+                let mut message = format!(
+                    "{}({}) failed",
+                    node.attribute("type").unwrap_or_default(),
+                    text("Original")
+                );
+                // What it expanded to, or the exception it did not expect.
+                for detail in [text("Expanded"), text("Exception")] {
+                    if !detail.is_empty() {
+                        message.push_str(&format!(": {detail}"));
+                    }
+                }
+                failures.push(Failure {
+                    file,
+                    line,
+                    message,
+                });
+            } else if node.has_tag_name("Message")
+                && node.attribute("type").is_some_and(|t| t.ends_with("ERROR"))
+            {
+                // `FAIL` and `FAIL_CHECK`, with what they say.
+                let (file, line) = place(node);
+                failures.push(Failure {
+                    file,
+                    line,
+                    message: text("Text"),
+                });
+            } else if node.has_tag_name("Exception")
+                && !node.parent().is_some_and(|n| n.has_tag_name("Expression"))
+            {
+                // doctest catches a crash as it does an exception, and says
+                // which it was. One inside a check is that check's.
+                let what = match node.attribute("crash") {
+                    Some("true") => "crashed",
+                    _ => "an exception was thrown",
+                };
+                let (file, line) = place(case);
+                failures.push(Failure {
+                    file,
+                    line,
+                    message: format!("{what}: {}", node.text().unwrap_or_default().trim()),
+                });
+            }
+        }
+        // Failed with nothing to point at: the test case is the place.
+        if failures.is_empty() {
+            let (file, line) = place(case);
+            // What doctest failed it for without a check: its time limit,
+            // or a test that should fail passing.
+            let message = match (case.attribute("timeout"), case.attribute("should_fail")) {
+                (Some(limit), _) => format!("the test ran past its time limit of {limit} s"),
+                (None, Some("true")) => String::from("the test passed, though it should fail"),
+                (None, _) => String::from("the test failed"),
+            };
+            failures.push(Failure {
+                file,
+                line,
+                message,
+            });
+        }
+    }
+    Ok(Report {
+        failures,
+        infos: Vec::new(),
+        ending: Ending::Done,
+    })
+}
+
+fn parse_xml(text: &str) -> Result<roxmltree::Document<'_>, BadRecord> {
+    roxmltree::Document::parse(text).map_err(|e| BadRecord(format!("the framework's XML: {e}")))
+}
+
+fn attribute_number(node: roxmltree::Node<'_, '_>, key: &str) -> u32 {
+    (node.attribute(key))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
 }
 
 fn parse_json(text: &str) -> Result<Value, BadRecord> {
@@ -439,6 +627,229 @@ mod tests {
                 .parse_report("other", Some(skipped))
                 .is_err()
         );
+    }
+
+    /// doctest is listed and run through its XML reporter, with case: its
+    /// list gives each test's place; a run's result names every test, those
+    /// not asked for skipped, nested in test suites; its own verdict
+    /// decides, so a failure it expected fails nothing and a `WARN` is no
+    /// failure; a failed check, an exception and a crash each give the
+    /// place and what happened; a run of more than the test asked for, or
+    /// none of it, is an error (as doctest 2.5.3 writes them).
+    ///
+    /// Mutation: match without case, read only the top level, take a
+    /// skipped test for the one asked for, read the failures when doctest
+    /// says the test succeeded, count a `WARN`, drop an exception or a
+    /// crash, accept a run of two, or take an unnamed result for a pass;
+    /// this test fails.
+    #[test]
+    fn doctest_s_list_and_result_are_read() {
+        let listing = Framework::Doctest.listing(Path::new("l.xml"));
+        assert!(
+            listing
+                .args
+                .contains(&OsString::from("--case-sensitive=true"))
+        );
+        assert!(listing.args.contains(&OsString::from("--list-test-cases")));
+        let list = r#"<?xml version="1.0" encoding="UTF-8"?>
+<doctest version="2.5.3">
+  <Options case_sensitive="true"/>
+  <TestCase name="adds" filename="C:\p\tests\a.cpp" line="3" skipped="false"/>
+  <TestCase name="in suite" testsuite="s" filename="C:\p\tests\a.cpp" line="5" skipped="false"/>
+  <OverallResultsTestCases unskipped="2"/>
+</doctest>"#;
+        let found = Framework::Doctest.parse_registrations(list).unwrap();
+        let names: Vec<(&str, &str, u32)> = (found.iter())
+            .map(|r| (r.name.as_str(), r.file.as_str(), r.line))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("adds", r"C:\p\tests\a.cpp", 3),
+                ("in suite", r"C:\p\tests\a.cpp", 5)
+            ]
+        );
+        let result = |cases: &str| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<doctest version="2.5.3">
+  <TestSuite>
+    <TestCase name="other" filename="a.cpp" line="2" skipped="true"/>
+    {cases}
+  </TestSuite>
+</doctest>"#
+            )
+        };
+        let failed = result(
+            r#"<TestCase name="fails" filename="a.cpp" line="4">
+      <Expression success="false" type="WARN_EQ" filename="a.cpp" line="5"><Original>w</Original></Expression>
+      <SubCase name="one" filename="a.cpp" line="6">
+        <Expression success="false" type="CHECK" filename="a.cpp" line="7">
+          <Original>x == 3</Original><Expanded>2 == 3</Expanded>
+        </Expression>
+      </SubCase>
+      <Exception crash="false">boom</Exception>
+      <Exception crash="true">SIGABRT</Exception>
+      <OverallResultsAsserts successes="0" failures="1" test_case_success="false"/>
+    </TestCase>"#,
+        );
+        let report = Framework::Doctest
+            .parse_report("fails", Some(&failed))
+            .unwrap();
+        let failures: Vec<(&str, u32, &str)> = (report.failures.iter())
+            .map(|f| (f.file.as_str(), f.line, f.message.as_str()))
+            .collect();
+        assert_eq!(
+            failures,
+            [
+                ("a.cpp", 7, "CHECK(x == 3) failed: 2 == 3"),
+                ("a.cpp", 4, "an exception was thrown: boom"),
+                ("a.cpp", 4, "crashed: SIGABRT"),
+            ]
+        );
+        let expected = result(
+            r#"<TestCase name="expected" filename="a.cpp" line="4" should_fail="true">
+      <Expression success="false" type="CHECK" filename="a.cpp" line="5"/>
+      <OverallResultsAsserts successes="0" failures="1" test_case_success="true"/>
+    </TestCase>"#,
+        );
+        let report = Framework::Doctest
+            .parse_report("expected", Some(&expected))
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert!(matches!(report.ending, Ending::Done));
+        assert!(Framework::Doctest.ended_cleanly(&report, Some(0)));
+        assert!(!Framework::Doctest.ended_cleanly(&report, Some(1)));
+        // The test asked for, not run (only skipped there), or run with
+        // another.
+        assert!(
+            Framework::Doctest
+                .parse_report("other", Some(&expected))
+                .is_err()
+        );
+        let two = result(
+            r#"<TestCase name="a*" filename="a.cpp" line="4">
+      <OverallResultsAsserts test_case_success="true"/>
+    </TestCase>
+    <TestCase name="abc" filename="a.cpp" line="5">
+      <OverallResultsAsserts test_case_success="true"/>
+    </TestCase>"#,
+        );
+        let err = Framework::Doctest
+            .parse_report("a*", Some(&two))
+            .unwrap_err();
+        assert!(err.0.contains("ran more tests than `a*`"), "{err:?}");
+    }
+
+    /// A failed doctest test says why: what `FAIL` and `FAIL_CHECK` said,
+    /// the exception a check did not expect (once, as that check's), and,
+    /// with no check to point at, its time limit or that it should have
+    /// failed (as doctest 2.5.3 writes them).
+    ///
+    /// Mutation: leave out a message, list a check's exception again on its
+    /// own, say only that the test failed, or say nothing when there is
+    /// nothing more to say; this test fails.
+    #[test]
+    fn a_failed_doctest_test_says_why() {
+        let report = |case: &str, name: &str| {
+            let text =
+                format!(r#"<doctest version="2.5.3"><TestSuite>{case}</TestSuite></doctest>"#);
+            let report = Framework::Doctest.parse_report(name, Some(&text)).unwrap();
+            (report.failures.into_iter())
+                .map(|f| (f.line, f.message))
+                .collect::<Vec<(u32, String)>>()
+        };
+        assert_eq!(
+            report(
+                r#"<TestCase name="t" filename="a.cpp" line="4">
+  <Message type="FATAL ERROR" filename="a.cpp" line="5"><Text>
+    custom message
+  </Text></Message>
+  <Message type="WARNING" filename="a.cpp" line="6"><Text>w</Text></Message>
+  <Expression success="false" type="CHECK_NOTHROW" filename="a.cpp" line="7">
+    <Original>f()</Original><Exception>"unknown exception"</Exception>
+  </Expression>
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "t"
+            ),
+            [
+                (5, String::from("custom message")),
+                (
+                    7,
+                    String::from(r#"CHECK_NOTHROW(f()) failed: "unknown exception""#)
+                ),
+            ]
+        );
+        assert_eq!(
+            report(
+                r#"<TestCase name="slow" filename="a.cpp" line="4" timeout="0.05">
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "slow"
+            ),
+            [(
+                4,
+                String::from("the test ran past its time limit of 0.05 s")
+            )]
+        );
+        assert_eq!(
+            report(
+                r#"<TestCase name="should" filename="a.cpp" line="4" should_fail="true">
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "should"
+            ),
+            [(4, String::from("the test passed, though it should fail"))]
+        );
+        assert_eq!(
+            report(
+                r#"<TestCase name="plain" filename="a.cpp" line="4">
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "plain"
+            ),
+            [(4, String::from("the test failed"))]
+        );
+    }
+
+    /// A framework's test that wrote no result ended before it could: a
+    /// crash, never a pass, whatever the framework; and a doctest result
+    /// that gives no verdict for the test is no pass either.
+    ///
+    /// Mutation: read a missing file as a finished test for any framework,
+    /// or take doctest's verdict for success when it is not there; this
+    /// test fails.
+    #[test]
+    fn a_result_not_written_or_without_a_verdict_is_no_pass() {
+        for framework in [
+            Framework::Cuno,
+            Framework::GoogleTest,
+            Framework::Catch2,
+            Framework::Doctest,
+        ] {
+            let report = framework.parse_report("t", None).unwrap();
+            assert!(matches!(report.ending, Ending::Unfinished), "{framework:?}");
+        }
+        let text = r#"<doctest version="2.5.3"><TestSuite>
+  <TestCase name="t" filename="a.cpp" line="4"></TestCase>
+</TestSuite></doctest>"#;
+        let err = Framework::Doctest
+            .parse_report("t", Some(text))
+            .unwrap_err();
+        assert!(err.0.contains("has no verdict"), "{err:?}");
+    }
+
+    /// A doctest name is matched as written but for `*` and `?`, which
+    /// doctest cannot escape: its list separator and escape are escaped.
+    ///
+    /// Mutation: escape nothing, or only one of `,` and `\`; this test
+    /// fails.
+    #[test]
+    fn a_doctest_name_is_escaped_for_its_filter() {
+        assert_eq!(doctest_filter(r"a, b\c *?"), r"a\, b\\c *?");
+        let running = Framework::Doctest.running("x, y", Path::new("r.xml"));
+        assert_eq!(running.args[0], OsString::from(r"--test-case=x\, y"));
     }
 
     /// A Catch2 name is matched as written: the characters a test spec

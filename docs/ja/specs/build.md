@@ -769,7 +769,7 @@ precompiled-header = "src/pch.h"   # パッケージのルートからのパス
 - `tests/` の統合テストとテストビルドにも使う。依存のパッケージには使わない（依存の `precompiled-header` は、その依存のビルドで使う）。
 - パスは、パッケージのルートから読む（`[workspace.build]` に書けば、ほかのパスと同じくワークスペースのルートから）。そこにヘッダのファイルがなければエラー（終了コード 3）。`compile_commands.json` を書くとき（`cuno lint` など）も同じ。
 - 後の層で `precompiled-header = ""` と書けば、前の層のヘッダを使わない（`[profile.release.build]` で release だけ切るなど）。
-- ヘッダだけのライブラリなど、ヘッダの言語のソースを持たないパッケージは、PCH を作らない。cuno のテストの実行時ライブラリ（`test_main.c`）にはヘッダを含めない（パッケージのソースではないため）。MSVC の C のテストビルドは、ソースごとに違う `CUNO_TEST_UNIT` を定義するので、ヘッダを強制で含めるだけで PCH を使わない。
+- ヘッダだけのライブラリなど、ヘッダの言語のソースを持たないパッケージは、PCH を作らない。cuno のテストの実行時ライブラリ（`test_main.c`、`test_registry.c`）と、cuno がコンパイルするフレームワークのソース（doctest の `doctest_impl.cpp`・`doctest_main.cpp`）にはヘッダを含めない（パッケージのソースではないため）。MSVC の C のテストビルドは、ソースごとに違う `CUNO_TEST_UNIT` を定義するので、ヘッダを強制で含めるだけで PCH を使わない。
 
 **ユニティビルド**: opt-in。大規模プロジェクトのフルビルド高速化用。
 

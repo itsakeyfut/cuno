@@ -19,7 +19,8 @@ use crate::BuildError;
 use crate::compdb;
 use crate::exec::{self, Event, Spawner};
 use crate::graph::{
-    self, BuiltLibrary, DependencyLibrary, Graph, Library, Plan, Products, Purpose, Step, StepKind,
+    self, BuiltLibrary, DependencyLibrary, FrameworkSources, Graph, Library, Plan, Products,
+    Purpose, Step, StepKind,
 };
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
@@ -812,7 +813,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // (`testing.md`, "Requirements for B").
     let beside = match manifest.test.framework {
         cuno_manifest::Framework::Cuno => false,
-        cuno_manifest::Framework::GoogleTest | cuno_manifest::Framework::Catch2 => true,
+        cuno_manifest::Framework::GoogleTest
+        | cuno_manifest::Framework::Catch2
+        | cuno_manifest::Framework::Doctest => true,
     };
     let executables = if tests_planned {
         sources::test_executables(root, package, &sources, beside, host)?
@@ -835,14 +838,26 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let runtime = bundled.join("cuno").join("test_main.c");
     let tests_runtime = match manifest.test.framework {
         cuno_manifest::Framework::Cuno => runtime.clone(),
-        cuno_manifest::Framework::GoogleTest | cuno_manifest::Framework::Catch2 => {
-            bundled.join("cuno").join("test_registry.c")
-        }
+        cuno_manifest::Framework::GoogleTest
+        | cuno_manifest::Framework::Catch2
+        | cuno_manifest::Framework::Doctest => bundled.join("cuno").join("test_registry.c"),
+    };
+    // A framework of headers alone is compiled from cuno's sources: doctest's
+    // implementation and its main.
+    let framework_sources = match manifest.test.framework {
+        cuno_manifest::Framework::Cuno
+        | cuno_manifest::Framework::GoogleTest
+        | cuno_manifest::Framework::Catch2 => None,
+        cuno_manifest::Framework::Doctest => Some(FrameworkSources {
+            implementation: bundled.join("cuno").join("doctest_impl.cpp"),
+            main: bundled.join("cuno").join("doctest_main.cpp"),
+        }),
     };
     let tests_products = Products::Tests {
         executables: &executables,
         runtime: &runtime,
         tests_runtime: &tests_runtime,
+        framework_sources: framework_sources.as_ref(),
         mode,
     };
     // A match, so a new goal has to say what it makes.

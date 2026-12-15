@@ -118,7 +118,6 @@ Items and values that are not implemented fall into two categories by how they a
 
 **Error** (exit code 3): ignoring them would silently build something different from what the user intended.
 
-- `[test] framework = "doctest"`
 - `[lib] sources`
 - `[target.<target>]` in `.cuno/config.toml`, `--target`
 - `link`, `default-features`, `optional` and `package` in `[dependencies]`
@@ -458,7 +457,7 @@ Values of `framework`:
 | `cuno` | cuno's tests (`cuno/test.h`). Works with no setup. Default. See [Testing specification](testing.md) for details |
 | `googletest` | GoogleTest. cuno fetches and builds it |
 | `catch2` | Catch2. Same as above |
-| `doctest` | doctest. Same as above (not implemented; specifying it is an error) |
+| `doctest` | doctest. Same as above |
 
 Whatever the value, cuno's tests can be used. In-source tests (`#ifdef CUNO_TEST`) are written with cuno's tests, and in `tests/`, the chosen framework's tests and cuno's tests can be written together ([Testing specification](testing.md#policy-a--b)).
 

@@ -150,7 +150,7 @@ cuno tests are written with the bundled headers and run with `cuno test`. How to
 | Floating-point comparison (`EXPECT_NEAR`, `Approx`) | `approx(a, b, tolerance)`, `cuno_check_approx(a, b, tolerance)` |
 | `EXPECT_THROW` | `throws<ExceptionType>(function)` |
 | `GTEST_SKIP()` | `skip(reason)`, `cuno_skip(reason)` |
-| Run existing GoogleTest / Catch2 / doctest tests as they are | Not yet supported (M10, `framework` in `[test]`). In the meantime, rewrite them as cuno tests, or put them in `src/bin/` as a separate executable and run them with `cuno run --bin` |
+| Run existing GoogleTest / Catch2 / doctest tests as they are | Write the framework's name (`googletest` / `catch2` / `doctest`) in `[test] framework`. cuno fetches and builds it, and runs the tests one at a time |
 | Benchmarks (Google Benchmark, etc.) | Not yet supported (M10, `cuno bench`) |
 
 ## From clang-format

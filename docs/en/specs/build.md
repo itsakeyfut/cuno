@@ -769,7 +769,7 @@ precompiled-header = "src/pch.h"   # Path from the package root
 - It is also used for the integration tests in `tests/` and for test builds. It is not used for dependency packages (a dependency's `precompiled-header` is used in that dependency's build).
 - The path is read from the package root (from the workspace root when written in `[workspace.build]`, as other paths there are). If no header file is there, it is an error (exit code 3). The same holds when writing `compile_commands.json` (`cuno lint` and so on).
 - `precompiled-header = ""` in a later layer turns off an earlier layer's header (for example, off for release only in `[profile.release.build]`).
-- A package with no source in the header's language, such as a header-only library, makes no PCH. The header is not included in cuno's test runtime (`test_main.c`), which is not the package's source. MSVC's test build of C defines a different `CUNO_TEST_UNIT` for each source, so there the header is only force-included and no PCH is used.
+- A package with no source in the header's language, such as a header-only library, makes no PCH. The header is not included in cuno's test runtime (`test_main.c`, `test_registry.c`) or in the framework sources cuno compiles (doctest's `doctest_impl.cpp` and `doctest_main.cpp`), which are not the package's source. MSVC's test build of C defines a different `CUNO_TEST_UNIT` for each source, so there the header is only force-included and no PCH is used.
 
 **Unity builds**: opt-in. For speeding up full builds of large projects.
 

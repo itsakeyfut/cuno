@@ -148,7 +148,7 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 | 浮動小数点数の比較（`EXPECT_NEAR`、`Approx`） | `approx(a, b, 誤差)`、`cuno_check_approx(a, b, 誤差)` |
 | `EXPECT_THROW` | `throws<例外型>(関数)` |
 | `GTEST_SKIP()` | `skip(理由)`、`cuno_skip(理由)` |
-| 既存の GoogleTest / Catch2 / doctest のテストをそのまま動かす | 未対応（M10、`[test]` の `framework`）。その間は cuno のテストに書き直すか、別の実行ファイルとして `src/bin/` に置いて `cuno run --bin` で動かす |
+| 既存の GoogleTest / Catch2 / doctest のテストをそのまま動かす | `[test] framework` にその名前（`googletest` / `catch2` / `doctest`）を書く。cuno が取ってきてビルドし、1 つずつ実行する |
 | ベンチマーク（Google Benchmark など） | 未対応（M10、`cuno bench`） |
 
 ## clang-format から

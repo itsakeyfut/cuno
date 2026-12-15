@@ -1,0 +1,16 @@
+name = "doctest"
+kind = "header-only"
+# `doctest/doctest.h` sits at the archive's top: `#include <doctest/doctest.h>`.
+# Its implementation and main are cuno's bundled `cuno/doctest_impl.cpp` and
+# `cuno/doctest_main.cpp`, compiled into the test build alone.
+include = "."
+license = "MIT"
+
+# doctest publishes no source archive of its own; the tag's archive is the
+# source.
+[upstream]
+git = "https://github.com/doctest/doctest"
+tag-pattern = "v{version}"
+url-pattern = "https://github.com/doctest/doctest/archive/refs/tags/{tag}.tar.gz"
+verified = "2.5.3"
+verified-sha256 = "174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331"

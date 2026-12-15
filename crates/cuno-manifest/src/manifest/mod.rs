@@ -855,6 +855,9 @@ choices!(
         GoogleTest = "googletest",
         /// Catch2, fetched through its recipe.
         Catch2 = "catch2",
+        /// doctest, fetched through its recipe, its implementation and
+        /// main cuno's.
+        Doctest = "doctest",
     }
 );
 
@@ -2235,9 +2238,6 @@ impl Check<'_> {
 
         let test = match raw.test.and_then(|t| t.framework) {
             None => Test::default(),
-            Some(name) if name == "doctest" => {
-                return Err(self.not_yet("test.framework", &format!("the test framework `{name}`")));
-            }
             Some(name) => Test {
                 framework: self
                     .choice(
@@ -3370,11 +3370,6 @@ indent-width = 2
                 5,
                 "not a version requirement",
             ),
-            (
-                "[test]\nframework = \"doctest\"\n",
-                5,
-                "`doctest` is not available yet",
-            ),
             ("[test]\nframework = \"unity\"\n", 5, "not one of cuno"),
             (
                 "[lib]\nkind = \"dynamic\"\n",
@@ -4456,7 +4451,7 @@ indent-width = 2
     }
 
     /// Mutation: keep or stop warning about a compiler table under a nested
-    /// build table, or accept `catch2` / `doctest`; this test fails.
+    /// build table; this test fails.
     #[test]
     fn nested_build_tables_take_only_the_shared_keys() {
         for name in ["msvc", "clang", "clang-cl", "gcc"] {
@@ -4474,8 +4469,6 @@ indent-width = 2
             );
             assert!(loaded.value.compiler_flags.is_empty());
         }
-        let err = read(&with("[test]\nframework = \"doctest\"\n")).unwrap_err();
-        assert!(err.message.contains("is not available yet"), "{err}");
     }
 
     /// Mutation: warn about `unity` / `precompiled-header` at their defaults,

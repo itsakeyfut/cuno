@@ -1,4 +1,4 @@
-//! `cuno test` running GoogleTest and Catch2 suites: the framework fetched
+//! `cuno test` running GoogleTest, Catch2 and doctest suites: the framework fetched
 //! through its recipe and linked into the test build alone, each test of
 //! `tests/` listed and run on its own through the framework's interface,
 //! and the package's in-source tests still cuno's own
@@ -16,15 +16,17 @@ use support::compilers::{Compiler, Language, require};
 use support::{Project, Run};
 
 /// The framework, its value of `[test] framework`, and a suite of four
-/// tests: one passing, one failing at line 6, one crashing and one skipped,
-/// with their full names.
+/// tests: one passing, one failing at line 6, one crashing and a fourth
+/// with its verdict (skipped, or a failure the framework expected), with
+/// their full names, and the counts the run ends with.
 struct Suite {
     framework: &'static str,
     source: &'static str,
     passes: &'static str,
     fails: &'static str,
     crashes: &'static str,
-    skips: &'static str,
+    fourth: (&'static str, &'static str),
+    counts: &'static str,
 }
 
 const GOOGLETEST: Suite = Suite {
@@ -37,7 +39,8 @@ const GOOGLETEST: Suite = Suite {
     passes: "Calc.Adds",
     fails: "Calc.Fails",
     crashes: "Calc.Crashes",
-    skips: "Calc.Later",
+    fourth: ("Calc.Later", "skipped"),
+    counts: "1 passed; 2 failed; 1 skipped",
 };
 
 const CATCH2: Suite = Suite {
@@ -50,7 +53,24 @@ const CATCH2: Suite = Suite {
     passes: "add, of two",
     fails: "add [wrongly]",
     crashes: "crashes",
-    skips: "later",
+    fourth: ("later", "skipped"),
+    counts: "1 passed; 2 failed; 1 skipped",
+};
+
+/// doctest has no skip at run time; its fourth fails as it says it will.
+/// The passing test's name holds a wildcard, which matches it alone.
+const DOCTEST: Suite = Suite {
+    framework: "doctest",
+    source: "#include <doctest/doctest.h>\n#include <calc.h>\n#include <cstdlib>\n\n\
+             TEST_CASE(\"add, of two *\") { CHECK(add(1, 2) == 3); }\n\
+             TEST_CASE(\"add wrongly\") { CHECK(add(1, 1) == 3); }\n\
+             TEST_CASE(\"crashes\") { std::abort(); }\n\
+             TEST_CASE(\"fails as expected\" * doctest::should_fail()) { CHECK(add(1, 1) == 3); }\n",
+    passes: "add, of two *",
+    fails: "add wrongly",
+    crashes: "crashes",
+    fourth: ("fails as expected", "ok"),
+    counts: "2 passed; 2 failed; 0 skipped",
 };
 
 /// A library `calc` whose body holds an in-source test of cuno's own, and
@@ -105,8 +125,9 @@ fn cuno(p: &Project, args: &[&str]) -> Run {
 /// done, drop a failure's place, take a filter that ran nothing for a
 /// pass, leave the framework out of `cuno check --tests`, give the
 /// program's build its headers, build no cuno executable beside the
-/// framework's, refuse a file with cuno's tests alone, or accept a file of
-/// neither; this test fails.
+/// framework's, refuse a file with cuno's tests alone, accept a file of
+/// neither, or leave doctest's main or its implementation out of either
+/// executable; this test fails.
 fn run(suite: &Suite, name: &str, compiler: Compiler) {
     if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
         return;
@@ -133,7 +154,7 @@ fn run(suite: &Suite, name: &str, compiler: Compiler) {
         (suite.passes, "ok"),
         (suite.fails, "FAILED"),
         (suite.crashes, "FAILED"),
-        (suite.skips, "skipped"),
+        suite.fourth,
     ] {
         assert!(
             out.contains(&format!("test {test} ... {verdict}")),
@@ -141,7 +162,7 @@ fn run(suite: &Suite, name: &str, compiler: Compiler) {
         );
     }
     assert!(out.contains("tests/calc.cpp:6"), "{out}");
-    assert!(out.contains("1 passed; 2 failed; 1 skipped"), "{out}");
+    assert!(out.contains(suite.counts), "{out}");
     // cuno's tests in `tests/` run beside the framework's, and a file of
     // neither is refused.
     assert!(out.contains("test cuno beside ... FAILED"), "{out}");
@@ -228,10 +249,15 @@ fn a_catch2_suite_runs_on_the_host_s_compiler() {
     run(&CATCH2, HOST.0, HOST.1);
 }
 
+#[test]
+fn a_doctest_suite_runs_on_the_host_s_compiler() {
+    run(&DOCTEST, HOST.0, HOST.1);
+}
+
 /// The other compilers here, run by hand: each builds its framework.
 #[test]
 #[ignore = "fetches and builds GoogleTest and Catch2 per compiler; run with --ignored"]
-fn both_suites_run_on_every_compiler() {
+fn every_suite_runs_on_every_compiler() {
     let others: &[(&str, Compiler)] = &[
         #[cfg(windows)]
         ("clang-cl", Compiler::ClangCl),
@@ -242,5 +268,6 @@ fn both_suites_run_on_every_compiler() {
     for &(name, compiler) in others {
         run(&GOOGLETEST, name, compiler);
         run(&CATCH2, name, compiler);
+        run(&DOCTEST, name, compiler);
     }
 }
