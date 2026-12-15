@@ -430,6 +430,7 @@ fn the_runner_judges_what_the_build_made() {
             .map(|t| cuno_test::TestExecutable {
                 path: t.path.clone(),
                 tests_file: t.file.clone(),
+                framework: cuno_test::Framework::Cuno,
             })
             .collect();
         let scratch = tempfile::tempdir().unwrap();

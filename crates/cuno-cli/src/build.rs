@@ -424,6 +424,12 @@ pub fn build(
                 .into_iter()
                 .map(|test| cuno_test::TestExecutable {
                     path: test.path,
+                    // The sources' tests are cuno's own whatever the
+                    // framework (`testing.md`, "Policy: A + B").
+                    framework: match test.file {
+                        Some(_) => test_framework(package.manifest.test.framework),
+                        None => cuno_test::Framework::Cuno,
+                    },
                     tests_file: test.file.clone(),
                 })
                 .collect();
@@ -522,6 +528,14 @@ pub fn build(
         }
     }
     Ok(terminated.exit_code())
+}
+
+/// The runner's framework for the one `[test] framework` names. A match,
+/// so a framework the manifest accepts is one the runner can run.
+fn test_framework(framework: cuno_manifest::Framework) -> cuno_test::Framework {
+    match framework {
+        cuno_manifest::Framework::Cuno => cuno_test::Framework::Cuno,
+    }
 }
 
 /// The profile `--release` or `--profile` names, `dev` by default. Each

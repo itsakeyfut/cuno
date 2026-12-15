@@ -4,6 +4,7 @@
 //! tests finish. See `docs/en/specs/testing.md`, "Execution" and "Output".
 //! Building them is `cuno-build`'s (`docs/en/specs/architecture.md`).
 
+pub mod framework;
 pub mod record;
 pub mod select;
 
@@ -18,6 +19,8 @@ use std::time::Instant;
 use cuno_core::scratch::Scratch;
 use cuno_core::{Env, NameCase, Shell, Style};
 
+pub use crate::framework::Framework;
+use crate::framework::Invocation;
 use crate::record::{Ending, Report};
 
 /// What a process printed and how it ended.
@@ -82,6 +85,10 @@ pub struct TestExecutable {
     /// is one: it runs only the tests placed there, and must place one
     /// (`testing.md`, "Execution", "Output"). `None` for the sources' tests.
     pub tests_file: Option<PathBuf>,
+    /// The framework its tests are written with: always cuno's own for the
+    /// sources' tests, whatever `[test] framework` names for `tests/`
+    /// (`testing.md`, "Policy: A + B").
+    pub framework: Framework,
 }
 
 /// One run of a package's tests.
@@ -287,13 +294,12 @@ fn list(
     exe: &TestExecutable,
 ) -> Result<Vec<String>, ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
-    let env = r
-        .env
-        .with("CUNO_TEST_RESULT", file.clone().into_os_string());
+    let Invocation { args, vars } = exe.framework.listing(&file);
+    let env = with_vars(r.env, vars);
     let path = cuno_core::program::shown(&exe.path, r.cwd).display();
     let output = r
         .launcher
-        .launch(&exe.path, &[OsString::from("--list")], &env, r.root)
+        .launch(&exe.path, &args, &env, r.root)
         .map_err(|e| ListFailure::new(format!("cannot run {path}: {e}")))?;
     if output.code != Some(0) {
         return Err(ListFailure {
@@ -309,8 +315,8 @@ fn list(
         help: None,
         output: Some(output.clone()),
     })?;
-    let registrations =
-        record::registrations(&text).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
+    let registrations = (exe.framework.parse_registrations(&text))
+        .map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
     select::tests_to_run(
         &registrations,
         exe.tests_file.as_deref(),
@@ -433,10 +439,8 @@ fn run_executable(
 /// Runs test `name` of `exe` alone, its result in `file`, and judges it by
 /// that file (`testing.md`, "Contract between cuno and test executables").
 fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> Outcome {
-    let env = r
-        .env
-        .with("CUNO_TEST_RESULT", file.to_owned().into_os_string());
-    let args = [OsString::from("--exact"), OsString::from(name)];
+    let Invocation { args, vars } = exe.framework.running(name, file);
+    let env = with_vars(r.env, vars);
     let output = match r.launcher.launch(&exe.path, &args, &env, r.root) {
         Ok(output) => output,
         Err(e) => {
@@ -459,7 +463,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     };
     let (report, note) = match text {
-        Ok(text) => match record::report(text.as_deref()) {
+        Ok(text) => match exe.framework.parse_report(text.as_deref()) {
             Ok(report) => (report, None),
             Err(e) => (no_report(), Some(e.to_string())),
         },
@@ -496,6 +500,12 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         verdict,
         note,
     }
+}
+
+/// `env` with `vars` set over it.
+fn with_vars(env: &Env, vars: Vec<(&'static str, OsString)>) -> Env {
+    vars.into_iter()
+        .fold(env.clone(), |env, (name, value)| env.with(name, value))
 }
 
 /// The report of a test whose result file said nothing usable: no failed
@@ -697,6 +707,7 @@ mod tests {
         TestExecutable {
             path: PathBuf::from(path),
             tests_file: None,
+            framework: Framework::Cuno,
         }
     }
 
@@ -1058,6 +1069,7 @@ mod tests {
             TestExecutable {
                 path: PathBuf::from("C:/p/tests-a.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/a.cpp")),
+                framework: Framework::Cuno,
             },
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
@@ -1103,6 +1115,7 @@ mod tests {
             TestExecutable {
                 path: PathBuf::from("C:/p/tests-empty.exe"),
                 tests_file: Some(PathBuf::from("C:/p/tests/empty.cpp")),
+                framework: Framework::Cuno,
             },
             exe("C:/p/app.exe"),
         ];
