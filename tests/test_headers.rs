@@ -1225,6 +1225,84 @@ cuno_test("cxx17_ops") {
 }
 "#;
 
+const TYPES_CPP: &str = r#"#include <climits>
+#include <cuno/test.h>
+enum color { RED, GREEN };
+cuno_test("cxx_types") {
+    signed char sc = -3;
+    short s = -4;
+    long l = -5;
+    unsigned long ul = ULONG_MAX;
+    cuno_check_eq(sc, 3);
+    cuno_check_eq(s, 4);
+    cuno_check_eq(l, 5);
+    cuno_check_eq(ul, 0);
+    cuno_check_eq(GREEN, RED);
+}
+cuno_test("cxx_require_lt") { cuno_require_lt(2, 1); cuno_check(false); }
+cuno_test("cxx_require_le") { cuno_require_le(2, 1); cuno_check(false); }
+cuno_test("cxx_require_gt") { cuno_require_gt(1, 2); cuno_check(false); }
+cuno_test("cxx_require_ge") { cuno_require_ge(1, 2); cuno_check(false); }
+"#;
+
+/// In C++, every integer type keeps its sign through a comparison (a
+/// negative `signed char`, `short` or `long`, an `unsigned long` at its
+/// maximum) and an unscoped enum compares as its value; and each ordering
+/// `require` fails on its own operator and ends the test, in C++20 and
+/// C++23 (testing.md, "Writing tests: macro API").
+///
+/// Mutation: give `signed char`, `short` or `long` the unsigned kind, or
+/// `unsigned long` the signed kind (where `long` is 64 bits), among C++'s
+/// `cuno_test_value_of` overloads; point any of `cuno_require_lt`, `_le`,
+/// `_gt`, `_ge` at another operator, or make it go on; this test fails.
+#[test]
+fn cxx_value_types_and_ordering_requires_report_exactly() {
+    let ulong_max = if cfg!(windows) {
+        u64::from(u32::MAX)
+    } else {
+        u64::MAX
+    };
+    for &compiler in COMPILERS {
+        for (flags, tag) in [(CXX20, "20"), (CXX23, "23")] {
+            let p = Project::new().file("types.cpp", TYPES_CPP);
+            let Some(exe) = build(&p, compiler, &[("types.cpp", flags)], true, "types") else {
+                continue;
+            };
+            let who = format!("{} c++{tag}", compiler.name());
+            let fail = |line: u32, what: &str, left: &str, right: &str| {
+                format!(
+                    "fail types.cpp:{line} {what} failed\\n  left:  {left}\\n  right: {right}\n"
+                )
+            };
+            let types = [
+                fail(9, "eq(sc, 3)", "-3", "3"),
+                fail(10, "eq(s, 4)", "-4", "4"),
+                fail(11, "eq(l, 5)", "-5", "5"),
+                fail(12, "eq(ul, 0)", &ulong_max.to_string(), "0"),
+                fail(13, "eq(GREEN, RED)", "1", "0"),
+            ]
+            .concat();
+            assert_eq!(
+                exact(&p, &exe, "cxx_types"),
+                (Some(1), format!("{types}done")),
+                "{who}"
+            );
+            for (name, line, what, left, right) in [
+                ("cxx_require_lt", 15, "lt(2, 1)", "2", "1"),
+                ("cxx_require_le", 16, "le(2, 1)", "2", "1"),
+                ("cxx_require_gt", 17, "gt(1, 2)", "1", "2"),
+                ("cxx_require_ge", 18, "ge(1, 2)", "1", "2"),
+            ] {
+                assert_eq!(
+                    exact(&p, &exe, name),
+                    (Some(1), format!("{}done", fail(line, what, left, right))),
+                    "{who} {name}"
+                );
+            }
+        }
+    }
+}
+
 /// Every comparison, in C, C++17 and C++20, reports its own failure; a NaN is
 /// equal to nothing in C; `approx` holds at its tolerance; C++ compares
 /// characters and C compares enums; a `require` of any kind ends the test;
