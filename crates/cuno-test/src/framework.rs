@@ -377,19 +377,37 @@ fn doctest_report(
             };
             if failed_check {
                 let (file, line) = place(node);
+                let mut message = format!(
+                    "{}({}) failed",
+                    node.attribute("type").unwrap_or_default(),
+                    text("Original")
+                );
+                // What it expanded to, or the exception it did not expect.
+                for detail in [text("Expanded"), text("Exception")] {
+                    if !detail.is_empty() {
+                        message.push_str(&format!(": {detail}"));
+                    }
+                }
                 failures.push(Failure {
                     file,
                     line,
-                    message: format!(
-                        "{}({}) failed: {}",
-                        node.attribute("type").unwrap_or_default(),
-                        text("Original"),
-                        text("Expanded")
-                    ),
+                    message,
                 });
-            } else if node.has_tag_name("Exception") {
+            } else if node.has_tag_name("Message")
+                && node.attribute("type").is_some_and(|t| t.ends_with("ERROR"))
+            {
+                // `FAIL` and `FAIL_CHECK`, with what they say.
+                let (file, line) = place(node);
+                failures.push(Failure {
+                    file,
+                    line,
+                    message: text("Text"),
+                });
+            } else if node.has_tag_name("Exception")
+                && !node.parent().is_some_and(|n| n.has_tag_name("Expression"))
+            {
                 // doctest catches a crash as it does an exception, and says
-                // which it was.
+                // which it was. One inside a check is that check's.
                 let what = match node.attribute("crash") {
                     Some("true") => "crashed",
                     _ => "an exception was thrown",
@@ -405,10 +423,17 @@ fn doctest_report(
         // Failed with nothing to point at: the test case is the place.
         if failures.is_empty() {
             let (file, line) = place(case);
+            // What doctest failed it for without a check: its time limit,
+            // or a test that should fail passing.
+            let message = match (case.attribute("timeout"), case.attribute("should_fail")) {
+                (Some(limit), _) => format!("the test ran past its time limit of {limit} s"),
+                (None, Some("true")) => String::from("the test passed, though it should fail"),
+                (None, _) => String::from("the test failed"),
+            };
             failures.push(Failure {
                 file,
                 line,
-                message: String::from("the test failed"),
+                message,
             });
         }
     }
@@ -657,7 +682,7 @@ mod tests {
         };
         let failed = result(
             r#"<TestCase name="fails" filename="a.cpp" line="4">
-      <Expression success="false" type="WARN" filename="a.cpp" line="5"><Original>w</Original></Expression>
+      <Expression success="false" type="WARN_EQ" filename="a.cpp" line="5"><Original>w</Original></Expression>
       <SubCase name="one" filename="a.cpp" line="6">
         <Expression success="false" type="CHECK" filename="a.cpp" line="7">
           <Original>x == 3</Original><Expanded>2 == 3</Expanded>
@@ -714,6 +739,105 @@ mod tests {
             .parse_report("a*", Some(&two))
             .unwrap_err();
         assert!(err.0.contains("ran more tests than `a*`"), "{err:?}");
+    }
+
+    /// A failed doctest test says why: what `FAIL` and `FAIL_CHECK` said,
+    /// the exception a check did not expect (once, as that check's), and,
+    /// with no check to point at, its time limit or that it should have
+    /// failed (as doctest 2.5.3 writes them).
+    ///
+    /// Mutation: leave out a message, list a check's exception again on its
+    /// own, say only that the test failed, or say nothing when there is
+    /// nothing more to say; this test fails.
+    #[test]
+    fn a_failed_doctest_test_says_why() {
+        let report = |case: &str, name: &str| {
+            let text =
+                format!(r#"<doctest version="2.5.3"><TestSuite>{case}</TestSuite></doctest>"#);
+            let report = Framework::Doctest.parse_report(name, Some(&text)).unwrap();
+            (report.failures.into_iter())
+                .map(|f| (f.line, f.message))
+                .collect::<Vec<(u32, String)>>()
+        };
+        assert_eq!(
+            report(
+                r#"<TestCase name="t" filename="a.cpp" line="4">
+  <Message type="FATAL ERROR" filename="a.cpp" line="5"><Text>
+    custom message
+  </Text></Message>
+  <Message type="WARNING" filename="a.cpp" line="6"><Text>w</Text></Message>
+  <Expression success="false" type="CHECK_NOTHROW" filename="a.cpp" line="7">
+    <Original>f()</Original><Exception>"unknown exception"</Exception>
+  </Expression>
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "t"
+            ),
+            [
+                (5, String::from("custom message")),
+                (
+                    7,
+                    String::from(r#"CHECK_NOTHROW(f()) failed: "unknown exception""#)
+                ),
+            ]
+        );
+        assert_eq!(
+            report(
+                r#"<TestCase name="slow" filename="a.cpp" line="4" timeout="0.05">
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "slow"
+            ),
+            [(
+                4,
+                String::from("the test ran past its time limit of 0.05 s")
+            )]
+        );
+        assert_eq!(
+            report(
+                r#"<TestCase name="should" filename="a.cpp" line="4" should_fail="true">
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "should"
+            ),
+            [(4, String::from("the test passed, though it should fail"))]
+        );
+        assert_eq!(
+            report(
+                r#"<TestCase name="plain" filename="a.cpp" line="4">
+  <OverallResultsAsserts test_case_success="false"/>
+</TestCase>"#,
+                "plain"
+            ),
+            [(4, String::from("the test failed"))]
+        );
+    }
+
+    /// A framework's test that wrote no result ended before it could: a
+    /// crash, never a pass, whatever the framework; and a doctest result
+    /// that gives no verdict for the test is no pass either.
+    ///
+    /// Mutation: read a missing file as a finished test for any framework,
+    /// or take doctest's verdict for success when it is not there; this
+    /// test fails.
+    #[test]
+    fn a_result_not_written_or_without_a_verdict_is_no_pass() {
+        for framework in [
+            Framework::Cuno,
+            Framework::GoogleTest,
+            Framework::Catch2,
+            Framework::Doctest,
+        ] {
+            let report = framework.parse_report("t", None).unwrap();
+            assert!(matches!(report.ending, Ending::Unfinished), "{framework:?}");
+        }
+        let text = r#"<doctest version="2.5.3"><TestSuite>
+  <TestCase name="t" filename="a.cpp" line="4"></TestCase>
+</TestSuite></doctest>"#;
+        let err = Framework::Doctest
+            .parse_report("t", Some(text))
+            .unwrap_err();
+        assert!(err.0.contains("has no verdict"), "{err:?}");
     }
 
     /// A doctest name is matched as written but for `*` and `?`, which

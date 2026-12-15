@@ -708,14 +708,25 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         // may not show a change inside it (`docs/en/specs/build.md`, "Build
         // settings").
         let mut after = Vec::new();
-        // cuno's test runtime is not the package's source, so the user's
-        // header is not put into it.
-        let runtime = match p.products {
-            Products::Tests { runtime, .. } => Some(runtime),
-            _ => None,
+        // cuno's own sources in the test build (its runtime, and a
+        // framework's it compiles) are not the package's, so the user's
+        // header is not put into them.
+        let cunos = match p.products {
+            Products::Tests {
+                runtime,
+                tests_runtime,
+                framework_sources,
+                ..
+            } => {
+                source.path == runtime
+                    || source.path == tests_runtime
+                    || framework_sources
+                        .is_some_and(|f| source.path == f.implementation || source.path == f.main)
+            }
+            _ => false,
         };
         let args = match &pch {
-            Some(files) if files.lang == source.lang && runtime != Some(source.path.as_path()) => {
+            Some(files) if files.lang == source.lang && !cunos => {
                 let role = if making_pch.get() {
                     Pch::Create {
                         header: &files.header,
@@ -2821,13 +2832,16 @@ mod tests {
     /// A PCH is made only where a source takes it: none for a package with
     /// no source of the header's language, such as a header-only library;
     /// none for MSVC's test build of C, whose sources each define their
-    /// own `CUNO_TEST_UNIT`; never given to cuno's test runtime; made from
+    /// own `CUNO_TEST_UNIT`; never given to cuno's test runtime or the
+    /// framework sources it compiles; made from
     /// `pch.c` for a C package on cl; and GCC's file is kept per header
     /// (`docs/en/specs/build.md`, "Build settings").
     ///
     /// Mutation: make a PCH no source takes, use it in MSVC's test build of
-    /// C, give the runtime the header, make cl's C PCH from `pch.cpp`, or
-    /// put two headers' GCC files in one directory; this test fails.
+    /// C, give the runtime or a framework's sources the header, compile
+    /// those as C, link doctest's main beside cuno's or its implementation
+    /// into either executable not at all, make cl's C PCH from `pch.cpp`,
+    /// or put two headers' GCC files in one directory; this test fails.
     #[test]
     fn a_pch_is_made_only_where_a_source_takes_it() {
         let target = Target::native(HostOs::Windows).unwrap();
@@ -2912,6 +2926,101 @@ mod tests {
                 given.args
             );
         }
+
+        // A framework's sources cuno compiles are not the package's either.
+        let doctest = FrameworkSources {
+            implementation: PathBuf::from("C:/home/cuno/doctest_impl.cpp"),
+            main: PathBuf::from("C:/home/cuno/doctest_main.cpp"),
+        };
+        let cxx_package = test_sources();
+        let with_file = [
+            TestExecutable {
+                name: "tests-t".into(),
+                file: Some(cxx_package.integration_tests[0].clone()),
+                cuno_beside: false,
+            },
+            TestExecutable {
+                name: "tests-t-cuno".into(),
+                file: Some(cxx_package.integration_tests[0].clone()),
+                cuno_beside: true,
+            },
+        ];
+        let compile = |lang, purpose: Purpose| {
+            compile_settings(
+                None,
+                CompilerKind::Clang,
+                Profile::DEV,
+                lang,
+                target,
+                Path::new(BUNDLED),
+                purpose.test,
+                purpose.mode,
+            )
+        };
+        let link = compile(Lang::Cxx, PROGRAM);
+        let products = Products::Tests {
+            mode: Mode::Compile,
+            executables: &with_file,
+            runtime,
+            tests_runtime: Path::new("C:/home/cuno/test_registry.c"),
+            framework_sources: Some(&doctest),
+        };
+        let plan = Plan {
+            kind: CompilerKind::Clang,
+            pch: Some((header, Lang::Cxx)),
+            ..unity_plan(&cxx_package, products, &layout, None, &compile, &link)
+        };
+        let graph = super::plan(&plan);
+        let given = |path: &Path| {
+            let (_, step) = (compiles(&graph).into_iter())
+                .find(|(source, _)| *source == path)
+                .unwrap_or_else(|| panic!("{} is compiled", path.display()));
+            step.args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("pch"))
+        };
+        assert!(given(Path::new("C:/p/tests/t.cpp")));
+        assert!(!given(&doctest.implementation));
+        assert!(!given(&doctest.main));
+        // Both compiled as C++; the implementation linked into both
+        // executables of the file, the main into the framework's alone,
+        // each with its runtime.
+        for source in [&doctest.implementation, &doctest.main] {
+            let (_, step) = (compiles(&graph).into_iter())
+                .find(|(s, _)| *s == source.as_path())
+                .unwrap();
+            assert!(
+                step.args
+                    .iter()
+                    .any(|a| a.to_string_lossy().starts_with("-std=c++")),
+                "{:?}",
+                step.args
+            );
+        }
+        let linked = |bin: &str| -> Vec<&Path> {
+            let step = (graph.steps.iter())
+                .find(|s| matches!(&s.kind, StepKind::Link { bin: b } if b == bin))
+                .unwrap();
+            (step.after.iter())
+                .filter_map(|&i| match &graph.steps[i].kind {
+                    StepKind::Compile { source } => Some(source.as_path()),
+                    _ => None,
+                })
+                .filter(|s| s.starts_with("C:/home"))
+                .collect()
+        };
+        assert_eq!(
+            linked("tests-t"),
+            [
+                Path::new("C:/home/cuno/test_registry.c"),
+                &doctest.implementation,
+                &doctest.main
+            ]
+        );
+        assert_eq!(
+            linked("tests-t-cuno"),
+            [runtime, doctest.implementation.as_path()]
+        );
 
         let gcc = |header: &'static str| {
             let compile = |lang, purpose: Purpose| {
