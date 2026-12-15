@@ -105,6 +105,10 @@ pub struct Prepared {
     /// The process environment with the MSVC toolset's and the Windows SDK's
     /// paths applied, or as given when no toolset is used.
     pub env: Env,
+    /// The `PATH` it was given, before any toolset's were applied: where a
+    /// custom rule's program is looked for first (`docs/en/specs/build.md`,
+    /// "Custom rules").
+    pub user_path: Option<OsString>,
     /// The Windows SDK, when a toolset is used.
     pub sdk: Option<WindowsSdk>,
     /// The variables a compiler is not given ([`Child::warned`]) that were set and are left out of
@@ -267,6 +271,7 @@ pub fn prepare(
         env: clean,
         ignored,
     } = child_env(env, Child::Compiler);
+    let given_path = env.get("PATH").map(ToOwned::to_owned);
     let Some(toolset) = &selected.msvc else {
         let (env, gcc) = match selected.kind {
             CompilerKind::Gcc => {
@@ -317,6 +322,7 @@ pub fn prepare(
         };
         return Ok(Prepared {
             env,
+            user_path: given_path,
             sdk: None,
             ignored,
             gcc,
@@ -327,6 +333,7 @@ pub fn prepare(
     let sdk = msvc::find_windows_sdk(env, registry)?;
     Ok(Prepared {
         env: msvc::resolve(toolset, &sdk).apply(&clean),
+        user_path: given_path,
         sdk: Some(sdk),
         ignored,
         gcc: None,
@@ -392,6 +399,7 @@ mod tests {
         let env = Env::from_pairs([("INCLUDE".into(), include)], NameCase::Insensitive);
         let with_toolset = Prepared {
             env: env.clone(),
+            user_path: None,
             sdk: Some(WindowsSdk {
                 dir: "C:/sdk".into(),
                 version: "10.0.28000.0".to_owned(),
@@ -407,6 +415,7 @@ mod tests {
         );
         let without = Prepared {
             env,
+            user_path: None,
             sdk: None,
             ignored: Vec::new(),
             gcc: None,
@@ -426,6 +435,7 @@ mod tests {
     fn the_compiler_and_its_environment_identify_commands() {
         let prepared = |env| Prepared {
             env,
+            user_path: None,
             sdk: None,
             ignored: Vec::new(),
             gcc: None,
@@ -462,6 +472,7 @@ mod tests {
     fn a_linux_clang_s_header_directories_identify_commands() {
         let prepared = |dirs: &[&str]| Prepared {
             env: Env::default(),
+            user_path: None,
             sdk: None,
             ignored: Vec::new(),
             gcc: None,
@@ -707,6 +718,18 @@ End of search list.
             .map(PathBuf::from)
         );
         assert!(prepared.sdk.is_none() && prepared.gcc.is_none());
+        // The PATH it was given is kept, where a rule's program is looked
+        // for first (`docs/en/specs/build.md`, "Custom rules").
+        let given = prepare(
+            &clang,
+            &env().with("PATH", "/opt/tools/bin".into()),
+            HostOs::Linux,
+            linux,
+            &Kits(PathBuf::new()),
+            &run,
+        )
+        .unwrap();
+        assert_eq!(given.user_path.as_deref(), Some("/opt/tools/bin".as_ref()));
 
         let broken = LinuxClang {
             fails: true,
@@ -1228,6 +1251,7 @@ End of search list.
         assert_eq!(got, want);
         let prepared = Prepared {
             env: Env::default(),
+            user_path: None,
             sdk: None,
             ignored: Vec::new(),
             gcc: None,

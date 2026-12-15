@@ -294,7 +294,7 @@ enum Report {
 /// step's output is shown whole when it ends.
 pub fn execute(
     graph: &Graph,
-    env: &Env,
+    (env, rule_env): (&Env, &Env),
     cwd: &Path,
     jobs: usize,
     spawner: &dyn Spawner,
@@ -348,8 +348,15 @@ pub fn execute(
                             let mut on_line = |line: &[u8]| {
                                 let _ = progress.send((i, Report::Line(line.to_vec())));
                             };
-                            let (output, ahead) =
-                                perform(step, &waited, env, cwd, spawner, records, &mut on_line);
+                            let (output, ahead) = perform(
+                                step,
+                                &waited,
+                                (env, rule_env),
+                                cwd,
+                                spawner,
+                                records,
+                                &mut on_line,
+                            );
                             Report::Ran(output, ahead)
                         }))
                         .unwrap_or_else(|_| {
@@ -447,7 +454,7 @@ pub fn ninja_stage(line: &[u8]) -> Option<String> {
 fn perform(
     step: &Step,
     waited: &[&Path],
-    env: &Env,
+    (env, rule_env): (&Env, &Env),
     cwd: &Path,
     spawner: &dyn Spawner,
     records: Option<&Records>,
@@ -458,7 +465,7 @@ fn perform(
     }
     let started = SystemTime::now();
     // As it is shown, so what is kept is what was shown.
-    let output = without_echo(step, run(step, env, cwd, spawner, on_line));
+    let output = without_echo(step, run(step, (env, rule_env), cwd, spawner, on_line));
     if !output.success {
         return (output, Vec::new());
     }
@@ -501,7 +508,7 @@ fn perform(
 /// start fails with why on its standard error.
 fn run(
     step: &Step,
-    env: &Env,
+    (env, rule_env): (&Env, &Env),
     cwd: &Path,
     spawner: &dyn Spawner,
     on_line: &mut dyn FnMut(&[u8]),
@@ -576,8 +583,10 @@ fn run(
         | StepKind::Check { .. }
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
-        | StepKind::LinkShared { .. }
-        | StepKind::Rule { .. } => env,
+        | StepKind::LinkShared { .. } => env,
+        // As its program was found (`docs/en/specs/build.md`, "Custom
+        // rules").
+        StepKind::Rule { .. } => rule_env,
     };
     let output = match &step.kind {
         // Ninja's count, in a form `ninja_stage` reads, as each line is
@@ -854,6 +863,80 @@ mod tests {
         );
     }
 
+    /// A custom rule runs in the rule environment, whose `PATH` puts the
+    /// user's first, and every other step in the toolchain's
+    /// (`docs/en/specs/build.md`, "Custom rules").
+    ///
+    /// Mutation: run a rule in the toolchain's environment, or a compile in
+    /// the rule's, or hand the executor's step either environment for both;
+    /// this test fails.
+    #[test]
+    fn a_rule_runs_in_the_rule_environment_and_a_compile_in_the_toolchain_s() {
+        struct Paths(Mutex<Vec<Option<String>>>);
+        impl Spawner for Paths {
+            fn run(&self, step: &Step, env: &Env, _: &Path) -> io::Result<Output> {
+                let path = env.get("PATH").map(|v| v.to_string_lossy().into_owned());
+                self.0.lock().unwrap().push(path);
+                // As a program would, so a rule that writes nothing does
+                // not fail the run before the next step.
+                std::fs::write(&step.output, "")?;
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let env = |path: &str| {
+            Env::from_pairs(
+                [("PATH".into(), path.into())],
+                cuno_core::NameCase::Sensitive,
+            )
+        };
+        let (tool, rule_env) = (env("toolchain"), env("rule"));
+        let rule = Step {
+            kind: StepKind::Rule {
+                input: dir.path().join("in"),
+                also: Vec::new(),
+                dir: dir.path().to_owned(),
+            },
+            output: dir.path().join("out"),
+            ..step("gen", &[])
+        };
+        let compile = Step {
+            output: dir.path().join("o"),
+            ..step("cl", &[])
+        };
+        let seen = Paths(Mutex::new(Vec::new()));
+        let _ = super::run(&rule, (&tool, &rule_env), dir.path(), &seen, &mut |_| {});
+        let _ = super::run(&compile, (&tool, &rule_env), dir.path(), &seen, &mut |_| {});
+        assert_eq!(
+            *seen.0.lock().unwrap(),
+            [Some("rule".to_owned()), Some("toolchain".to_owned())]
+        );
+
+        // And through the executor, which hands both on to each step.
+        let seen = Paths(Mutex::new(Vec::new()));
+        let graph = Graph {
+            steps: vec![rule, compile],
+        };
+        let result = execute(
+            &graph,
+            (&tool, &rule_env),
+            dir.path(),
+            1,
+            &seen,
+            None,
+            &mut |_| {},
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            *seen.0.lock().unwrap(),
+            [Some("rule".to_owned()), Some("toolchain".to_owned())]
+        );
+    }
+
     /// A recipe step shown on the progress line runs through the streaming
     /// spawner with `NINJA_STATUS` set to the form `ninja_stage` reads; one
     /// not shown runs as before (`docs/en/specs/dependencies.md`,
@@ -912,8 +995,8 @@ mod tests {
         }));
         let seen = Seen::default();
         let env = Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);
-        let _ = super::run(&shown, &env, dir.path(), &seen, &mut |_| {});
-        let _ = super::run(&recipe(None), &env, dir.path(), &seen, &mut |_| {});
+        let _ = super::run(&shown, (&env, &env), dir.path(), &seen, &mut |_| {});
+        let _ = super::run(&recipe(None), (&env, &env), dir.path(), &seen, &mut |_| {});
         assert_eq!(
             *seen.0.lock().unwrap(),
             [(true, Some(NINJA_STATUS.to_owned())), (false, None)]
@@ -1042,16 +1125,22 @@ mod tests {
             (lib.join("libg.a"), "second"),
             (lib.join("g.dll.a"), "first"),
         ]);
-        assert!(super::run(&step, &env, dir.path(), &both, &mut |_| {}).success);
+        assert!(super::run(&step, (&env, &env), dir.path(), &both, &mut |_| {}).success);
         assert_eq!(std::fs::read_to_string(&expected).unwrap(), "first");
         // Only the later one.
         std::fs::remove_file(lib.join("g.dll.a")).unwrap();
         let later = Installs(vec![(lib.join("libg.a"), "second")]);
-        assert!(super::run(&step, &env, dir.path(), &later, &mut |_| {}).success);
+        assert!(super::run(&step, (&env, &env), dir.path(), &later, &mut |_| {}).success);
         assert_eq!(std::fs::read_to_string(&expected).unwrap(), "second");
         // Neither.
         std::fs::remove_file(lib.join("libg.a")).unwrap();
-        let none = super::run(&step, &env, dir.path(), &Installs(Vec::new()), &mut |_| {});
+        let none = super::run(
+            &step,
+            (&env, &env),
+            dir.path(),
+            &Installs(Vec::new()),
+            &mut |_| {},
+        );
         assert!(!none.success);
         assert!(
             String::from_utf8_lossy(&none.stderr).contains("which the recipe's `links` names"),
@@ -1116,7 +1205,7 @@ mod tests {
             (lib.join("libg.a"), "g's stand-in"),
             (lib.join("libh.a"), "h's stand-in"),
         ]);
-        assert!(super::run(&step, &env, dir.path(), &installs, &mut |_| {}).success);
+        assert!(super::run(&step, (&env, &env), dir.path(), &installs, &mut |_| {}).success);
         assert_eq!(std::fs::read_to_string(&g).unwrap(), "g's own");
         assert_eq!(std::fs::read_to_string(&h).unwrap(), "h's stand-in");
     }
@@ -1231,7 +1320,7 @@ mod tests {
         let mut seen = Vec::new();
         let result = execute(
             graph,
-            &Env::default(),
+            (&Env::default(), &Env::default()),
             Path::new("."),
             jobs,
             fake,
@@ -1370,7 +1459,7 @@ mod tests {
             &Graph {
                 steps: vec![step("cl", &[])],
             },
-            &Env::default(),
+            (&Env::default(), &Env::default()),
             Path::new("."),
             1,
             &Missing,
@@ -1410,7 +1499,7 @@ mod tests {
         let mut stderr = String::new();
         let result = execute(
             &Graph { steps: vec![link] },
-            &Env::default(),
+            (&Env::default(), &Env::default()),
             dir.path(),
             1,
             &Spawned,
@@ -1449,7 +1538,7 @@ mod tests {
             };
             let result = execute(
                 &graph,
-                &Env::default(),
+                (&Env::default(), &Env::default()),
                 Path::new("."),
                 1,
                 &Panics,
@@ -1481,7 +1570,7 @@ mod tests {
         let fake = Fake::default();
         let result = execute(
             &Graph { steps: vec![step] },
-            &Env::default(),
+            (&Env::default(), &Env::default()),
             root.path(),
             1,
             &fake,
@@ -1604,7 +1693,7 @@ mod tests {
         let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
         execute(
             graph,
-            &Env::default(),
+            (&Env::default(), &Env::default()),
             root,
             1,
             spawner,

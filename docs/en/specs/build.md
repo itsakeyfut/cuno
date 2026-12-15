@@ -422,10 +422,12 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 | Key | Description |
 |---|---|
 | `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([Development tools specification](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
-| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (by the rule in [Toolchain specification](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
+| `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (in the order below, by the rule in [Toolchain specification](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
 | `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
 
-`command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`).
+`command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`), except that `PATH` lists the `PATH` cuno was started with first, and the directories the compiler's environment added after it, leaving out empty and relative entries (so that nothing in the project is searched first). A program given by name alone is searched for in this order too.
+
+- Reason: the compiler's environment adds the Windows SDK's `bin` and the like to the front of `PATH`. Left as it is, the SDK's program of the same name would be chosen instead of the one the user chose with their own `PATH` (the Vulkan SDK's `dxc`, for example). Because the added directories stay at the end, programs only the SDK has (`rc`, `fxc` and the like) are found as before. So that programs called from a rule are searched for in the same order, the `PATH` in the rule's environment is in the same order as well.
 
 **Placeholders** (written between `{` and `}`) are replaced for each input. `command` may use `{in}`, `{stem}`, `{dir}`, `{out}`, `{gendir}` and `{depfile}`; `outputs` may use `{stem}` and `{dir}`.
 

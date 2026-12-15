@@ -820,6 +820,10 @@ pub struct Toolchain<'a> {
     pub selected: &'a Selected,
     /// The environment it runs in.
     pub env: &'a Env,
+    /// The environment a custom rule's program is found and run in: `env`,
+    /// with the `PATH` cuno was started with before the directories `env`
+    /// added (`docs/en/specs/build.md`, "Custom rules").
+    pub rule_env: Env,
     /// The include directories its environment gives
     /// (`cuno_toolchain::prepare::Prepared::include_dirs`), for
     /// compile_commands.json and the build records.
@@ -839,6 +843,7 @@ impl<'a> Toolchain<'a> {
         Toolchain {
             selected,
             env: &prepared.env,
+            rule_env: (prepared.env).with_path_first(prepared.user_path.as_deref()),
             include: prepared.include_dirs(),
             identity: prepared.identity(&version),
         }
@@ -922,6 +927,7 @@ mod tests {
                 [("INCLUDE".into(), "C:/msvc/include;C:/sdk/ucrt".into())],
                 NameCase::Insensitive,
             ),
+            user_path: None,
             // An environment with INCLUDE is one prepared for a toolset,
             // which always has its SDK.
             sdk: Some(cuno_toolchain::msvc::WindowsSdk {
