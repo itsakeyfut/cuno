@@ -102,6 +102,132 @@ impl<'a> Doc<'a> {
             format!("unknown key `{path}` in {}, ignored", self.file.display()),
         )
     }
+
+    /// The warnings for `unknown`, the keys nothing read, or the error for
+    /// the first that is close to a key its table knows, which `keys` gives
+    /// for a table's path: a misspelling is an error, and a key close to
+    /// none, which a newer cuno may know, a warning
+    /// (`docs/en/specs/manifest.md`, "Unknown keys").
+    pub fn unknowns(
+        &self,
+        unknown: &[String],
+        keys: fn(&[&str]) -> Vec<&'static str>,
+    ) -> Result<Vec<ConfigWarning>, ConfigError> {
+        let mut warnings = Vec::new();
+        for path in unknown {
+            let parts = split(path);
+            let Some((last, parent)) = parts.split_last() else {
+                continue;
+            };
+            let parent: Vec<&str> = parent.iter().map(String::as_str).collect();
+            match closest(last, &keys(&parent)) {
+                Some(meant) => {
+                    return Err(self.error(
+                        path,
+                        format!("unknown key `{path}` in {}", self.file.display()),
+                        Some(format!("did you mean `{meant}`?")),
+                    ));
+                }
+                None => warnings.push(self.unknown(path)),
+            }
+        }
+        Ok(warnings)
+    }
+}
+
+/// The keys a struct deriving `Deserialize` reads, as serde names them:
+/// what a misspelt key in its table is compared with, taken from the
+/// struct so that it cannot fall behind a key added to it.
+pub(crate) fn fields_of<T: DeserializeOwned>() -> Vec<&'static str> {
+    use serde::de::{self, Visitor};
+
+    #[derive(Debug)]
+    struct Found(Option<&'static [&'static str]>);
+    impl std::fmt::Display for Found {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("not a struct")
+        }
+    }
+    impl std::error::Error for Found {}
+    impl de::Error for Found {
+        fn custom<M: std::fmt::Display>(_: M) -> Self {
+            Found(None)
+        }
+    }
+    /// Answers only the question a derived struct asks first, with its
+    /// field names.
+    struct Probe;
+    impl<'de> de::Deserializer<'de> for Probe {
+        type Error = Found;
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Found> {
+            Err(Found(None))
+        }
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Found> {
+            Err(Found(Some(fields)))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map enum identifier ignored_any
+        }
+    }
+    match T::deserialize(Probe) {
+        Err(Found(Some(fields))) => fields.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// The key of `known` that `written` most likely misspells: the nearest
+/// within one edit for a key of four characters or fewer, two for a
+/// longer one, compared without case (`docs/en/specs/manifest.md`,
+/// "Unknown keys"). `None` when none is that near, or when `known` holds
+/// `written` itself.
+pub(crate) fn closest<'k>(written: &str, known: &[&'k str]) -> Option<&'k str> {
+    // A key its table knows by that very name is one this file may not
+    // write (`index.path` outside the user's own config), not a
+    // misspelling.
+    if known.contains(&written) {
+        return None;
+    }
+    let limit = if written.chars().count() <= 4 { 1 } else { 2 };
+    let written = written.to_lowercase();
+    (known.iter())
+        .map(|k| (distance(&written, &k.to_lowercase()), *k))
+        .filter(|(d, _)| *d <= limit)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, k)| k)
+}
+
+/// The edits that turn `a` into `b`: inserting, deleting or replacing a
+/// character, or swapping two adjacent ones, each counting one (the
+/// restricted Damerau–Levenshtein distance).
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = best;
+        }
+    }
+    d[a.len()][b.len()]
 }
 
 /// `segment` as one part of a dotted path: bare when TOML would write it
@@ -187,6 +313,43 @@ fn toml_error(text: &str, file: &Path, error: &toml::de::Error) -> ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key one edit from a known one is its misspelling when it has four
+    /// characters or fewer, two edits when longer, case aside; a key two
+    /// edits from a short one, or one its table knows itself, is not
+    /// (`docs/en/specs/manifest.md`, "Unknown keys").
+    ///
+    /// Mutation: count a swap as two edits, compare with case, take one
+    /// threshold for every length, or suggest a key for itself; this test
+    /// fails.
+    #[test]
+    fn a_key_is_a_misspelling_of_the_nearest_close_one() {
+        let known = ["dependencies", "build", "lib", "test", "path"];
+        assert_eq!(closest("depedencies", &known), Some("dependencies"));
+        assert_eq!(closest("biuld", &known), Some("build"));
+        assert_eq!(closest("Build", &known), Some("build"));
+        assert_eq!(closest("tset", &known), Some("test"));
+        assert_eq!(closest("lb", &known), Some("lib"));
+        assert_eq!(closest("lbx", &known), None);
+        assert_eq!(closest("future-table", &known), None);
+        assert_eq!(closest("path", &known), None);
+    }
+
+    /// A derived struct's keys are its fields as serde names them, renamed
+    /// ones included.
+    ///
+    /// Mutation: give no fields, or the Rust names; this test fails.
+    #[test]
+    fn a_struct_s_keys_are_its_serde_fields() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        #[allow(dead_code)]
+        struct Shape {
+            warnings_as_errors: Option<bool>,
+            name: Option<String>,
+        }
+        assert_eq!(fields_of::<Shape>(), ["warnings-as-errors", "name"]);
+    }
     use serde::Deserialize;
 
     #[derive(Deserialize)]

@@ -87,6 +87,11 @@ struct RawWorkspace {
     profile: Option<std::collections::BTreeMap<String, RawProfile>>,
 }
 
+/// The keys `[workspace]` takes, for `table_keys`.
+pub(crate) fn workspace_keys() -> Vec<&'static str> {
+    crate::read::fields_of::<RawWorkspace>()
+}
+
 /// What a workspace root lists, before its members are read.
 struct Listed {
     root: PathBuf,
@@ -1069,7 +1074,7 @@ mod tests {
         let dir = tree(&[
             (
                 "Cuno.toml",
-                "[workspace]\nmembers = [\"engine\"]\n[workspace.fmt]\nstlye = 1\n",
+                "[workspace]\nmembers = [\"engine\"]\n[workspace.fmt]\ncolour = 1\n",
             ),
             ("engine/Cuno.toml", &package("engine")),
         ]);
@@ -1079,7 +1084,7 @@ mod tests {
         assert!(
             read.warnings
                 .iter()
-                .any(|w| w.message.contains("workspace.fmt.stlye")),
+                .any(|w| w.message.contains("workspace.fmt.colour")),
             "{:?}",
             read.warnings
         );

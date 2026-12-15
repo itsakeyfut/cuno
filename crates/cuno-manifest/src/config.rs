@@ -118,6 +118,22 @@ impl Tool {
     }
 }
 
+/// The keys cuno knows in the table at `parent` of a `config.toml`: what a
+/// misspelt key there is compared with (`docs/en/specs/manifest.md`,
+/// "Unknown keys").
+fn config_keys(parent: &[&str]) -> Vec<&'static str> {
+    use crate::read::fields_of;
+    match parent {
+        [] => fields_of::<RawConfig>(),
+        ["build"] => fields_of::<RawBuild>(),
+        ["toolchain"] => fields_of::<RawToolchain>(),
+        ["term"] => fields_of::<RawTerm>(),
+        ["index"] => fields_of::<RawIndex>(),
+        ["vendor"] => fields_of::<RawVendor>(),
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(expecting = "a table")]
 struct RawConfig {
@@ -406,7 +422,7 @@ pub fn parse_config(
         }
     };
 
-    warnings.extend(unknown.iter().map(|path| doc.unknown(path)));
+    warnings.extend(doc.unknowns(&unknown, config_keys)?);
     warnings.sort_by_key(|w| w.location.as_ref().map(|l| (l.line, l.column)));
     Ok(Loaded {
         value: Config {
