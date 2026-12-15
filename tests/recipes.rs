@@ -2391,12 +2391,14 @@ fn a_shared_package_links_a_static_recipe() {
 }
 
 /// A recipe whose `links` name two libraries has both linked into the
-/// program, on every compiler here: GoogleTest installs `gtest_main` and
-/// `gtest` (`docs/en/specs/dependencies.md`, "Using existing libraries
-/// through recipes").
+/// program, in that order, on every compiler here: GoogleTest's
+/// `gtest_main` uses `gtest`, and GNU `ld` takes from a library only what
+/// the ones before it asked for (`docs/en/specs/dependencies.md`, "Using
+/// existing libraries through recipes").
 ///
-/// Mutation: link only the first library a dependency makes; this test
-/// fails (an undefined `twin_b`).
+/// Mutation: link only the first library a dependency makes, or reverse
+/// them (caught by `ld`, on Linux); this test fails (an undefined
+/// `twin_b`).
 #[test]
 fn every_library_a_recipe_names_is_linked() {
     for &(name, compiler) in COMPILERS {
@@ -2412,7 +2414,7 @@ fn every_library_a_recipe_names_is_linked() {
             .file(
                 "app/src/main.c",
                 "#include <stdio.h>\n#include <twin.h>\n\n\
-                 int main(void) {\n    printf(\"%d\\n\", twin_a() + twin_b());\n    return 0;\n}\n",
+                 int main(void) {\n    printf(\"%d\\n\", twin_a());\n    return 0;\n}\n",
             );
         let source = Source {
             name: "twin",
@@ -2430,7 +2432,10 @@ fn every_library_a_recipe_names_is_linked() {
                     "twin.h",
                     "#pragma once\nint twin_a(void);\nint twin_b(void);\n".to_owned(),
                 ),
-                ("a.c", "int twin_a(void) { return 40; }\n".to_owned()),
+                (
+                    "a.c",
+                    "int twin_b(void);\nint twin_a(void) { return twin_b() + 40; }\n".to_owned(),
+                ),
                 ("b.c", "int twin_b(void) { return 2; }\n".to_owned()),
             ],
         };

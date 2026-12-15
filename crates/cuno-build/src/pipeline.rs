@@ -1057,9 +1057,7 @@ fn link_inputs(
         // libraries through recipes").
         for built in built.iter().filter(|b| b.package == *name) {
             inputs.libraries.push(built.library.clone());
-            if !inputs.waits.contains(&built.step) {
-                inputs.waits.push(built.step);
-            }
+            inputs.waits.push(built.step);
         }
         let own = compile_settings(
             Some(dependency),
