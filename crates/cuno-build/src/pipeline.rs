@@ -818,7 +818,11 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         LibKind::HeaderOnly => None,
     });
     let program_products = Products::Programs { mode, library };
-    let runtime = bundled.join("cuno").join("test_main.c");
+    // The runtime the framework's test executables link: a match, so a
+    // framework the manifest accepts says what its tests are built with.
+    let runtime = match manifest.test.framework {
+        cuno_manifest::Framework::Cuno => bundled.join("cuno").join("test_main.c"),
+    };
     let tests_products = Products::Tests {
         executables: &executables,
         runtime: &runtime,

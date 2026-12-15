@@ -438,6 +438,7 @@ fn the_runner_judges_what_the_build_made() {
         let mut shell = Shell::new(Box::new(Captured(output.clone())), None, &env, false);
         let summary = cuno_test::run(
             &cuno_test::TestRun {
+                framework: cuno_test::Framework::Cuno,
                 executables: &executables,
                 filter: None,
                 nocapture: false,

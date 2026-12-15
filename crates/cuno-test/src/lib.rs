@@ -4,6 +4,7 @@
 //! tests finish. See `docs/en/specs/testing.md`, "Execution" and "Output".
 //! Building them is `cuno-build`'s (`docs/en/specs/architecture.md`).
 
+pub mod framework;
 pub mod record;
 pub mod select;
 
@@ -18,6 +19,8 @@ use std::time::Instant;
 use cuno_core::scratch::Scratch;
 use cuno_core::{Env, NameCase, Shell, Style};
 
+pub use crate::framework::Framework;
+use crate::framework::Invocation;
 use crate::record::{Ending, Report};
 
 /// What a process printed and how it ended.
@@ -86,6 +89,8 @@ pub struct TestExecutable {
 
 /// One run of a package's tests.
 pub struct TestRun<'a> {
+    /// The framework the executables' tests are written with.
+    pub framework: Framework,
     /// The executables, in the order to run them.
     pub executables: &'a [TestExecutable],
     /// Run only the tests whose names contain this.
@@ -287,13 +292,12 @@ fn list(
     exe: &TestExecutable,
 ) -> Result<Vec<String>, ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
-    let env = r
-        .env
-        .with("CUNO_TEST_RESULT", file.clone().into_os_string());
+    let Invocation { args, vars } = r.framework.listing(&file);
+    let env = with_vars(r.env, vars);
     let path = cuno_core::program::shown(&exe.path, r.cwd).display();
     let output = r
         .launcher
-        .launch(&exe.path, &[OsString::from("--list")], &env, r.root)
+        .launch(&exe.path, &args, &env, r.root)
         .map_err(|e| ListFailure::new(format!("cannot run {path}: {e}")))?;
     if output.code != Some(0) {
         return Err(ListFailure {
@@ -310,7 +314,7 @@ fn list(
         output: Some(output.clone()),
     })?;
     let registrations =
-        record::registrations(&text).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
+        (r.framework.registrations(&text)).map_err(|e| ListFailure::new(format!("{path}: {e}")))?;
     select::tests_to_run(
         &registrations,
         exe.tests_file.as_deref(),
@@ -433,10 +437,8 @@ fn run_executable(
 /// Runs test `name` of `exe` alone, its result in `file`, and judges it by
 /// that file (`testing.md`, "Contract between cuno and test executables").
 fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> Outcome {
-    let env = r
-        .env
-        .with("CUNO_TEST_RESULT", file.to_owned().into_os_string());
-    let args = [OsString::from("--exact"), OsString::from(name)];
+    let Invocation { args, vars } = r.framework.running(name, file);
+    let env = with_vars(r.env, vars);
     let output = match r.launcher.launch(&exe.path, &args, &env, r.root) {
         Ok(output) => output,
         Err(e) => {
@@ -459,7 +461,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     };
     let (report, note) = match text {
-        Ok(text) => match record::report(text.as_deref()) {
+        Ok(text) => match r.framework.report(text.as_deref()) {
             Ok(report) => (report, None),
             Err(e) => (no_report(), Some(e.to_string())),
         },
@@ -496,6 +498,12 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         verdict,
         note,
     }
+}
+
+/// `env` with `vars` set over it.
+fn with_vars(env: &Env, vars: Vec<(&'static str, OsString)>) -> Env {
+    vars.into_iter()
+        .fold(env.clone(), |env, (name, value)| env.with(name, value))
 }
 
 /// The report of a test whose result file said nothing usable: no failed
@@ -664,6 +672,7 @@ mod tests {
         let mut shell = Shell::new(Box::new(out.clone()), color, &env, false);
         let summary = run(
             &TestRun {
+                framework: Framework::Cuno,
                 executables: exes,
                 filter,
                 nocapture,
@@ -965,6 +974,7 @@ mod tests {
         let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
         run(
             &TestRun {
+                framework: Framework::Cuno,
                 executables: &[exe("C:/p/a.exe"), exe("C:/p/b.exe")],
                 filter: None,
                 nocapture: false,
