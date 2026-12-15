@@ -2390,6 +2390,71 @@ fn a_shared_package_links_a_static_recipe() {
     }
 }
 
+/// A recipe whose `links` name two libraries has both linked into the
+/// program, on every compiler here: GoogleTest installs `gtest_main` and
+/// `gtest` (`docs/en/specs/dependencies.md`, "Using existing libraries
+/// through recipes").
+///
+/// Mutation: link only the first library a dependency makes; this test
+/// fails (an undefined `twin_b`).
+#[test]
+fn every_library_a_recipe_names_is_linked() {
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [dependencies]\ntwin = \"1\"\n",
+            )
+            .file(
+                "app/src/main.c",
+                "#include <stdio.h>\n#include <twin.h>\n\n\
+                 int main(void) {\n    printf(\"%d\\n\", twin_a() + twin_b());\n    return 0;\n}\n",
+            );
+        let source = Source {
+            name: "twin",
+            version: "1.0.0",
+            files: vec![
+                (
+                    "CMakeLists.txt",
+                    "cmake_minimum_required(VERSION 3.15)\nproject(twin C)\n\
+                     add_library(twin_a STATIC a.c)\nadd_library(twin_b STATIC b.c)\n\
+                     install(TARGETS twin_a twin_b ARCHIVE DESTINATION lib)\n\
+                     install(FILES twin.h DESTINATION include)\n"
+                        .to_owned(),
+                ),
+                (
+                    "twin.h",
+                    "#pragma once\nint twin_a(void);\nint twin_b(void);\n".to_owned(),
+                ),
+                ("a.c", "int twin_a(void) { return 40; }\n".to_owned()),
+                ("b.c", "int twin_b(void) { return 2; }\n".to_owned()),
+            ],
+        };
+        let version = pack(&p, &source, None);
+        let path = p.path().join("idx").join("tw").join("twin.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                "name = \"twin\"\nkind = \"static\"\nbuild-system = \"cmake\"\n\
+                 links = [\"twin_a\", \"twin_b\"]\n{version}"
+            ),
+        )
+        .unwrap();
+        set_index(&p);
+        let Some(path) = tools(&p) else {
+            return;
+        };
+        let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42", "{name}");
+    }
+}
+
 /// With `runtime = "static"`, a shared C++ library from a recipe links
 /// GCC's runtime and the C++ standard library in, on every compiler here,
 /// as cuno's own Linux links do: neither `libstdc++.so.6` nor
