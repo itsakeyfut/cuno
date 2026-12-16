@@ -170,6 +170,7 @@ cuno test              # all tests
 cuno test add          # only tests whose name contains add
 cuno test --nocapture  # also show the output of passing tests
 cuno test --release    # build with the release profile and run
+cuno test --junit target/junit.xml  # for CI, also write the results as JUnit-format XML
 ```
 
 `cuno test` builds the tests, then shows the results for each test executable. `--release`, `--profile`, `--compiler`, `--target-dir` and `-j` work just like they do for `cuno build` ([Commands specification](../specs/commands.md#cuno-test-filter)).

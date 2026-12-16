@@ -239,6 +239,47 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
     - 理由: 他のフレームワーク（GoogleTest の `TEST` など）で書いたテストは cuno に登録されず、そのままでは `running 0 tests` の成功になり、1 つも実行されないまま成功と報告される。`tests/` のファイルはテストを書くための場所なので、0 件は誤りとして扱う。ソースのテスト実行ファイル（テストを書いていないソースを含む）は 0 件でもよい。
 
+### JUnit の報告
+
+`cuno test --junit <パス>` は、表示に加えて、結果を JUnit 形式の XML に書く。CI が、cuno のテストの結果を自分の画面で示せるようにするため。どのフレームワークのテストも同じ形で書く。
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="4" failures="1" errors="1" skipped="1" time="0.051">
+  <testsuite name="tests-calc" tests="4" failures="1" errors="1" skipped="1" time="0.051">
+    <testcase name="adds" classname="calc" time="0.010"/>
+    <testcase name="add is wrong" classname="calc" time="0.012">
+      <failure message="tests/calc.cpp:6: eq(add(2, 2), 5) failed">tests/calc.cpp:6: eq(add(2, 2), 5) failed
+  left:  4
+  right: 5</failure>
+      <system-out>said before failing
+</system-out>
+    </testcase>
+    <testcase name="crashes" classname="calc" time="0.015">
+      <error type="exit code 0xC0000005, access violation" message="the test ended without reporting a result (exit code 0xC0000005, access violation)"/>
+    </testcase>
+    <testcase name="later" classname="calc" time="0.009">
+      <skipped message="not yet"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+```
+
+- テスト実行ファイルごとに 1 つの `testsuite`（`name` は実行ファイルの名前、拡張子なし）、実行したテストごとに 1 つの `testcase`（`classname` はパッケージの名前、`time` は秒）を書く。絞り込みで実行しなかったテストは書かない。
+- 失敗したテストは `failure` を持つ。`message` は最初の失敗の 1 行、中身は失敗の詳細（表示の `---- 名前 ----` の下と同じ、捕まえた出力を除く）。
+- 結果を書かずに終わったテスト（クラッシュなど）は、`failure` ではなく `error` を持ち、`type` に止まり方（「出力」の終了コードやシグナルの示し方）を書く。クラッシュを期待するテストが期待どおりに止まったものは、成功として書く。
+- スキップしたテストは `skipped` を持ち、`message` に理由を書く。
+- 失敗したテストだけ、捕まえた標準出力を `system-out`、標準エラー出力を `system-err` に書く（表示と同じく、成功したテストの出力は書かない）。
+- 一覧を取れないテスト実行ファイル（「出力」）と、どの実行ファイルにもテストのない `tests/` のファイル（「B の要件」）は、`testcase` を持たず `errors="1"` の `testsuite` として書き、エラーの文を `system-err` に書く。終了コードが 1 の実行を、テストのない成功の報告にしないため。
+- XML に書けない文字（制御文字など）は U+FFFD に置き換える。テストの出力は UTF-8 として読み、読めないバイトも U+FFFD にする。
+- ファイルは、すべてのテストを実行し終えてから 1 回だけ書く。テストが失敗しても書く。
+- 同じパスに前の実行のファイルがあれば、ビルドを始める前に消す。ビルドに失敗したときや、途中で止めたときは、ファイルは残らない。
+  - 理由: 前の実行の成功の報告が、今の実行のものとして CI に読まれないようにするため。
+- ファイルは、隣に書いてから名前を変えて置く。書いている途中で止まっても、途中までのファイルは残らない。
+- 終了コードは `--junit` の有無で変わらない。ファイルを書けないときは `warning:` を出し、テストの結果の終了コードのまま終わる。
+  - 理由: テストの結果はすでに表示した。報告のファイルを書けないことで、テストの成否を変えない。
+- パスは、ほかのコマンドラインのパスと同じく、`cuno test` を実行したディレクトリからの相対パス。ないディレクトリは作らない（書けないので `warning:` になる）。
+
 ## 未実装のもの
 
 次のものは未実装。それぞれ次の形を考えている。
@@ -249,8 +290,6 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
   - そのプロファイルの `cuno build`・`cuno run`・`cuno test` に効き、どのフレームワークでも使える。Windows では、サニタイザの実行時ライブラリ（DLL）を見つけて、プログラムの `PATH` に置く。
   - 使える種類はコンパイラにより異なる（MSVC は AddressSanitizer のみ、Clang は UndefinedBehaviorSanitizer 等も）。使えない組み合わせはエラー（終了コード 3）にする。
   - サニタイザが有効かは、コードから `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）で分かる。
-- **JUnit の報告**: `cuno test --junit <パス>` で、テストごとに 1 つの testcase を持ち、失敗に確認の位置と値を含む JUnit 形式の XML を書く。どのフレームワークでも同じ。
-  - 理由: CI が、cuno のテストの結果を自分の画面で示せる。
 - **カバレッジ**: `cuno test --coverage` で HTML レポートを出す（Clang は llvm-cov を利用）。
 
 ## 範囲外

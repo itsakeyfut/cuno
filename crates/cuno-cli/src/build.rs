@@ -280,6 +280,8 @@ pub enum Goal {
         filter: Option<String>,
         /// `--nocapture`.
         nocapture: bool,
+        /// `--junit`: where to write the JUnit report, as given.
+        junit: Option<PathBuf>,
     },
 }
 
@@ -412,11 +414,27 @@ pub fn build(
         Some(_) => settings.members.iter().collect(),
         None => chosen.clone(),
     };
+    // An earlier run's report is removed before anything is built, so a
+    // failed build or a stopped run leaves none that looks current
+    // (`testing.md`, "JUnit report"). A file that cannot be removed is
+    // the write's to report, after the tests.
+    if let Goal::Test {
+        junit: Some(path), ..
+    } = &goal
+    {
+        let _ = std::fs::remove_file(cwd.join(path));
+    }
     let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
-    if let Goal::Test { filter, nocapture } = &goal {
+    if let Goal::Test {
+        filter,
+        nocapture,
+        junit,
+    } = &goal
+    {
         // Each member's tests, in its own root, in the members' order; 0
         // only when every member's succeeded.
         let mut succeeded = true;
+        let mut suites: Vec<cuno_test::junit::Suite> = Vec::new();
         for (package, built) in chosen.iter().zip(built) {
             let root = package.root();
             let executables: Vec<cuno_test::TestExecutable> = built
@@ -475,6 +493,7 @@ pub fn build(
                     nocapture: *nocapture,
                     jobs,
                     root,
+                    package: &package.manifest.package.name,
                     cwd,
                     // The environment cuno was given, as `cuno run` passes it,
                     // with the DLLs' directory on `PATH` on Windows.
@@ -491,6 +510,19 @@ pub fn build(
             // commands.md, "`cuno test [filter]`": 0 only when every test that was
             // to run ran and none failed.
             succeeded &= summary.succeeded();
+            suites.extend(summary.suites);
+        }
+        // Written once every test has run, whatever they did; a file that
+        // cannot be written leaves the exit code to the tests (`testing.md`,
+        // "JUnit report").
+        if let Some(path) = junit {
+            let path = cwd.join(path);
+            if let Err(e) = write_whole(&path, &cuno_test::junit::xml(&suites)) {
+                shell.warning(format!(
+                    "cannot write the JUnit report {}: {e}",
+                    path.display()
+                ));
+            }
         }
         return Ok(if succeeded { 0 } else { 1 });
     }
@@ -534,6 +566,19 @@ pub fn build(
         }
     }
     Ok(terminated.exit_code())
+}
+
+/// Writes `text` to `path` whole or not at all: into a file beside it,
+/// then renamed over it, so an interrupted write never leaves a truncated
+/// file at `path` for a CI to read (`testing.md`, "JUnit report").
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })
 }
 
 /// The runner's framework for the one `[test] framework` names. A match,

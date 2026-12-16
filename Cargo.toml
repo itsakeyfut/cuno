@@ -35,6 +35,7 @@ cuno-build.workspace = true
 cuno-manifest.workspace = true
 cuno-test.workspace = true
 cuno-toolchain.workspace = true
+roxmltree.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

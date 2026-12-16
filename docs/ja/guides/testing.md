@@ -170,6 +170,7 @@ cuno test              # すべてのテスト
 cuno test add          # 名前に add を含むテストだけ
 cuno test --nocapture  # 成功したテストの出力も表示する
 cuno test --release    # リリースのプロファイルでビルドして実行する
+cuno test --junit target/junit.xml  # CI 向けに、結果を JUnit 形式の XML にも書く
 ```
 
 `cuno test` はテストのビルドを作ってから、テスト実行ファイルごとに結果を表示します。`--release`、`--profile`、`--compiler`、`--target-dir`、`-j` は `cuno build` と同じように使えます（[コマンドの仕様](../specs/commands.md#cuno-test-絞り込み)）。

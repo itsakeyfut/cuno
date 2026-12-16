@@ -166,6 +166,7 @@ dependencies = [
  "cuno-manifest",
  "cuno-test",
  "cuno-toolchain",
+ "roxmltree",
  "rustix",
  "serde_json",
  "tempfile",

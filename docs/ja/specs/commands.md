@@ -435,6 +435,7 @@ error: `target/debug/app` was killed by signal 11 (SIGSEGV)
 |---|---|
 | `[絞り込み]` | 名前に指定文字列を含むテストだけを実行する |
 | `--nocapture` | テスト中の標準出力・標準エラー出力を常に表示する（既定は失敗したテストの分だけ） |
+| `--junit <パス>` | 結果を JUnit 形式の XML にも書く（[テストの仕様](testing.md#junit-の報告)）。終了コードは変わらない |
 
 ビルド系コマンドの共通オプション（`--release`、`--profile`、`--compiler`、`--target-dir`、`-j`）も使える。
 

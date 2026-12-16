@@ -5,6 +5,7 @@
 //! Building them is `cuno-build`'s (`docs/en/specs/architecture.md`).
 
 pub mod framework;
+pub mod junit;
 pub mod record;
 pub mod select;
 
@@ -109,6 +110,9 @@ pub struct TestRun<'a> {
     /// The project's root: where tests run, what places in failures are
     /// shown relative to, and where `tests/` is.
     pub root: &'a Path,
+    /// The package whose tests these are, each test's `classname` in the
+    /// JUnit report.
+    pub package: &'a str,
     /// The current directory, which executables' paths are shown relative to,
     /// as `cuno run` shows its executable (`commands.md`, "`cuno test
     /// [filter]`").
@@ -136,7 +140,7 @@ pub struct TestRun<'a> {
 }
 
 /// How a run went.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     /// Tests that passed.
     pub passed: usize,
@@ -146,6 +150,9 @@ pub struct Summary {
     pub skipped: usize,
     /// Executables whose tests could not be listed, and so did not run.
     pub unlisted: usize,
+    /// Each executable's tests as the JUnit report tells them
+    /// (`testing.md`, "JUnit report").
+    pub suites: Vec<junit::Suite>,
 }
 
 impl Summary {
@@ -184,6 +191,11 @@ struct Outcome {
     /// Why it failed, when its report does not say: it did not finish, or
     /// its file could not be read.
     note: Option<String>,
+    /// How it ended, when it ended without reporting a result: a crash, as
+    /// the JUnit report's `error` tells it.
+    unfinished: Option<String>,
+    /// How long it took, in seconds.
+    seconds: f64,
 }
 
 /// Why an executable's tests could not be listed.
@@ -213,11 +225,20 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     let results = match own_directory(r.scratch, r.scratch_command) {
         Ok(scratch) => scratch,
         Err(e) => {
-            shell.error(format!(
+            let message = format!(
                 "cannot make a directory for the test results in {}: {e}",
                 r.scratch.display()
-            ));
+            );
+            shell.error(&message);
             summary.unlisted = r.executables.len();
+            // None of them ran: each says so in the JUnit report.
+            summary.suites = (r.executables.iter())
+                .map(|exe| junit::Suite {
+                    name: suite_name(exe),
+                    cases: Vec::new(),
+                    error: Some(message.clone()),
+                })
+                .collect();
             return summary;
         }
     };
@@ -252,6 +273,11 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
                     }
                 }
                 summary.unlisted += 1;
+                summary.suites.push(junit::Suite {
+                    name: suite_name(exe),
+                    cases: Vec::new(),
+                    error: Some(failure.message.clone()),
+                });
                 if let Some(output) = &failure.output {
                     raw_lines(shell, &output.stdout);
                     raw_lines(shell, &output.stderr);
@@ -270,6 +296,19 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             file: select::shown(&file.to_string_lossy(), r.root, r.case),
         };
         summary.unlisted += 1;
+        // Its executables listed nothing of it, and ran nothing for it: an
+        // error in the JUnit report too, under the file's first executable.
+        if let Some(exe) = (r.executables.iter()).find(|e| e.tests_file.as_deref() == Some(file)) {
+            let name = suite_name(exe);
+            match summary.suites.iter_mut().find(|s| s.name == name) {
+                Some(suite) => suite.error = Some(error.to_string()),
+                None => summary.suites.push(junit::Suite {
+                    name,
+                    cases: Vec::new(),
+                    error: Some(error.to_string()),
+                }),
+            }
+        }
         shell.error(error.to_string());
         shell.help(error.help());
     }
@@ -403,6 +442,7 @@ fn run_executable(
     let queue: Mutex<VecDeque<(usize, &ToRun)>> = Mutex::new(names.iter().enumerate().collect());
     let (sender, receiver) = mpsc::channel::<Outcome>();
     let mut failures: Vec<Outcome> = Vec::new();
+    let mut cases: Vec<junit::Case> = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
     // At least one worker, and none idle.
     let workers = r.jobs.max(1).min(names.len().max(1));
@@ -439,6 +479,7 @@ fn run_executable(
                 raw_lines(shell, &outcome.output.stdout);
                 raw_lines(shell, &outcome.output.stderr);
             }
+            cases.push(junit_case(r, &outcome));
             match outcome.verdict {
                 Verdict::Passed | Verdict::Crashed(_) => passed += 1,
                 Verdict::Skipped(_) => skipped += 1,
@@ -488,10 +529,68 @@ fn run_executable(
     summary.passed += passed;
     summary.failed += failed;
     summary.skipped += skipped;
+    summary.suites.push(junit::Suite {
+        name: suite_name(exe),
+        cases,
+        error: None,
+    });
 }
 
-/// Runs test `name` of `exe` alone, its result in `file`, and judges it by
-/// that file (`testing.md`, "Contract between cuno and test executables").
+/// The JUnit name of `exe`'s suite: its file's name without its extension.
+fn suite_name(exe: &TestExecutable) -> String {
+    (exe.path.file_stem()).map_or_else(
+        || exe.path.display().to_string(),
+        |s| s.to_string_lossy().into_owned(),
+    )
+}
+
+/// `outcome` as the JUnit report tells it (`testing.md`, "JUnit report"):
+/// a failure's details as the terminal shows them below its name, its
+/// output aside and kept for a failure alone.
+fn junit_case(r: &TestRun<'_>, outcome: &Outcome) -> junit::Case {
+    let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let (result, keep_output) = match (&outcome.verdict, &outcome.unfinished) {
+        (Verdict::Passed | Verdict::Crashed(_), _) => (junit::CaseResult::Passed, false),
+        (Verdict::Skipped(reason), _) => (junit::CaseResult::Skipped(reason.clone()), false),
+        (Verdict::Failed, Some(how)) => (
+            junit::CaseResult::Errored {
+                kind: how.clone(),
+                message: format!("the test ended without reporting a result ({how})"),
+            },
+            true,
+        ),
+        (Verdict::Failed, None) => {
+            let mut lines: Vec<String> = (outcome.report.failures.iter())
+                .map(|f| {
+                    let place = select::shown(&f.file, r.root, r.case);
+                    format!("{place}:{}: {}", f.line, f.message)
+                })
+                .collect();
+            lines.extend(outcome.report.infos.iter().map(|i| format!("info: {i}")));
+            lines.extend(outcome.note.iter().cloned());
+            let details = lines.join("\n");
+            let message = details.lines().next().unwrap_or_default().to_owned();
+            (junit::CaseResult::Failed { message, details }, true)
+        }
+    };
+    junit::Case {
+        name: outcome.name.clone(),
+        class: r.package.to_owned(),
+        seconds: outcome.seconds,
+        result,
+        stdout: if keep_output {
+            lossy(&outcome.output.stdout)
+        } else {
+            String::new()
+        },
+        stderr: if keep_output {
+            lossy(&outcome.output.stderr)
+        } else {
+            String::new()
+        },
+    }
+}
+
 /// A test to run, and the crash text it expects, if it expects one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ToRun {
@@ -499,7 +598,17 @@ struct ToRun {
     crash: Option<String>,
 }
 
+/// Runs `test` of `exe` alone, its result in `file`, and judges it by that
+/// file (`testing.md`, "Contract between cuno and test executables"),
+/// timing it.
 fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) -> Outcome {
+    let started = Instant::now();
+    let mut outcome = judge_test(r, exe, file, test);
+    outcome.seconds = started.elapsed().as_secs_f64();
+    outcome
+}
+
+fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) -> Outcome {
     let name = test.name.as_str();
     let Invocation { args, vars } = exe.framework.running(name, file);
     let env = with_vars(r.env, vars);
@@ -515,6 +624,8 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) ->
                     "cannot run {}: {e}",
                     cuno_core::program::shown(&exe.path, r.cwd).display()
                 )),
+                unfinished: None,
+                seconds: 0.0,
             };
         }
     };
@@ -542,8 +653,12 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) ->
             report,
             verdict,
             note,
+            unfinished: None,
+            seconds: 0.0,
         };
     }
+    let unfinished =
+        (report.ending == Ending::Unfinished && note.is_none()).then(|| ending.clone());
     let (verdict, note) = match (&report.ending, report.failures.is_empty(), note) {
         (_, _, Some(note)) => (Verdict::Failed, Some(note)),
         (Ending::Unfinished, _, None) => (
@@ -573,6 +688,8 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) ->
         report,
         verdict,
         note,
+        unfinished,
+        seconds: 0.0,
     }
 }
 
@@ -829,6 +946,7 @@ mod tests {
         let mut shell = Shell::new(Box::new(out.clone()), color, &env, false);
         let summary = run(
             &TestRun {
+                package: "app",
                 executables: exes,
                 filter,
                 nocapture,
@@ -872,8 +990,9 @@ mod tests {
     /// fails when its process ended before the test started (no result
     /// file: the runtime refused to run it), however it ended.
     ///
-    /// Mutation: search standard error as written, or take a test that
-    /// never started for a crash; this test fails.
+    /// Mutation: search standard error as written, take a test that never
+    /// started for a crash, or report the crash it expected as anything but
+    /// a pass in the JUnit report; this test fails.
     #[test]
     fn a_crash_test_needs_its_text_and_a_start() {
         let mut fake = Fake::default();
@@ -910,6 +1029,10 @@ mod tests {
             "{text}"
         );
         assert_eq!((summary.passed, summary.failed), (1, 1), "{text}");
+        // In the JUnit report, the crash it expected is a pass.
+        let cases = &summary.suites[0].cases;
+        let two = cases.iter().find(|c| c.name == "two lines").unwrap();
+        assert_eq!(two.result, junit::CaseResult::Passed);
     }
 
     /// With color, each verdict word takes its color, in the test lines and
@@ -1065,13 +1188,13 @@ mod tests {
                 )
         );
         assert_eq!(
-            summary,
-            Summary {
-                passed: 1,
-                failed: 1,
-                skipped: 1,
-                unlisted: 0,
-            }
+            (
+                summary.passed,
+                summary.failed,
+                summary.skipped,
+                summary.unlisted
+            ),
+            (1, 1, 1, 0)
         );
         assert!(!summary.succeeded());
     }
@@ -1177,6 +1300,7 @@ mod tests {
         let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
         run(
             &TestRun {
+                package: "app",
                 executables: &[exe("C:/p/a.exe"), exe("C:/p/b.exe")],
                 filter: None,
                 nocapture: false,
@@ -1276,13 +1400,13 @@ mod tests {
         ];
         let (summary, text) = run_with(&fake, &exes, 1, false, Some("one"));
         assert_eq!(
-            summary,
-            Summary {
-                passed: 1,
-                failed: 0,
-                skipped: 0,
-                unlisted: 1,
-            }
+            (
+                summary.passed,
+                summary.failed,
+                summary.skipped,
+                summary.unlisted
+            ),
+            (1, 0, 0, 1)
         );
         assert!(
             text.contains(
@@ -1346,8 +1470,9 @@ mod tests {
     /// having no test listed (`testing.md`, "Requirements for B").
     ///
     /// Mutation: refuse a file one of whose executables has its tests,
-    /// accept one that neither has, or add the no-test error after a
-    /// listing that failed; this test fails.
+    /// accept one that neither has, add the no-test error after a listing
+    /// that failed, or leave that error out of the JUnit report; this test
+    /// fails.
     #[test]
     fn a_tests_file_of_two_executables_is_refused_only_when_both_are_empty() {
         let pair = |name: &str| {
@@ -1405,6 +1530,18 @@ mod tests {
             "{text}"
         );
         assert_eq!((summary.passed, summary.unlisted), (1, 2), "{text}");
+        // The JUnit report says so too, rather than a suite that ran nothing.
+        let none = summary
+            .suites
+            .iter()
+            .find(|s| s.name == "tests-none")
+            .unwrap();
+        assert!(
+            (none.error.as_deref())
+                .is_some_and(|e| e.contains("`tests/none.cpp` registers no test")),
+            "{:?}",
+            summary.suites
+        );
     }
 
     /// Under `--nocapture` a failed test's output follows its line and is
@@ -1464,8 +1601,9 @@ mod tests {
     /// executable, and a run with every test passing ends `ok`.
     ///
     /// Mutation: take a missing list as an empty one (zero tests, success),
-    /// drop the help, assign rather than add a count, or print `FAILED` for
-    /// a passing run; this test fails.
+    /// drop the help, assign rather than add a count, print `FAILED` for a
+    /// passing run, or leave an unlisted executable out of the JUnit
+    /// report; this test fails.
     #[test]
     fn every_executable_counts() {
         let mut fake = Fake::default();
@@ -1493,15 +1631,18 @@ mod tests {
         ];
         let (summary, text) = run_with(&fake, &exes, 2, false, None);
         assert_eq!(
-            summary,
-            Summary {
-                passed: 4,
-                failed: 0,
-                skipped: 0,
-                unlisted: 3,
-            },
+            (
+                summary.passed,
+                summary.failed,
+                summary.skipped,
+                summary.unlisted
+            ),
+            (4, 0, 0, 3),
             "{text}"
         );
+        // Each is a suite with an error in the JUnit report.
+        let errors = summary.suites.iter().filter(|s| s.error.is_some()).count();
+        assert_eq!(errors, 3, "{:?}", summary.suites);
         assert!(
             text.contains("error: silent.exe wrote no list of its tests that cuno can read: "),
             "{text}"
