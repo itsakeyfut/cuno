@@ -1,0 +1,240 @@
+//! `cuno test` with a profile's `coverage` on every compiler here: the
+//! lines the tests ran are counted, kept to the package's `src/`, written as
+//! LCOV and summed up; the counting build stays apart from the others. See
+//! docs/en/specs/testing.md, "Coverage".
+
+mod support;
+
+use support::Project;
+use support::compilers::{Compiler, Language, require};
+
+/// The compilers of this system: MSVC and clang-cl are Windows', and GCC
+/// is run here on Linux.
+const COMPILERS: &[(&str, Compiler)] = &[
+    #[cfg(windows)]
+    ("msvc", Compiler::Msvc),
+    ("clang", Compiler::Clang),
+    #[cfg(windows)]
+    ("clang-cl", Compiler::ClangCl),
+    #[cfg(target_os = "linux")]
+    ("gcc", Compiler::Gcc),
+    #[cfg(target_os = "macos")]
+    ("apple-clang", Compiler::AppleClang),
+];
+
+/// A package whose `src/calc.c` has `used` on line 2 and `unused`'s body
+/// from line 4, an entry file calling `used`, and the two `tests/` files
+/// `a` and `b`, each calling `called` once; `extra` goes into
+/// `[profile.cov]`.
+fn project(called: &str, extra: &str) -> Project {
+    let test = |name: &str| {
+        format!(
+            "#include <cuno/test.h>\n#include \"calc.h\"\n\
+             cuno_test(\"{name}\") {{ cuno_check({called}(1) > 0); }}\n"
+        )
+    };
+    Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [profile.cov]\ninherits = \"dev\"\ncoverage = true\n{extra}"
+            ),
+        )
+        .file("src/calc.h", "int used(int x);\nint unused(int x);\n")
+        .file(
+            "src/calc.c",
+            "#include \"calc.h\"\nint used(int x) { return x + 1; }\nint unused(int x) {\n    if (x) return 2;\n    return 3;\n}\n",
+        )
+        .file(
+            "src/main.c",
+            "#include \"calc.h\"\nint main(void) { return used(1) == 2 ? 0 : 1; }\n",
+        )
+        .file("tests/a.c", &test("a"))
+        .file("tests/b.c", &test("b"))
+}
+
+/// The count `lcov` gives `line` of `src/calc.c`.
+fn hits(lcov: &str, line: u32) -> Option<u64> {
+    let record = lcov
+        .split("end_of_record")
+        .find(|r| r.contains("SF:src/calc.c\n"))?;
+    record
+        .lines()
+        .filter_map(|l| l.strip_prefix(&format!("DA:{line},")))
+        .find_map(|n| n.parse().ok())
+}
+
+/// The files under `dir`, at any depth, whose names end in `suffix`.
+fn found(dir: &std::path::Path, suffix: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.to_string_lossy().ends_with(suffix) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+support::per_compiler! {
+    /// Under `coverage = true`, `cuno test` counts the lines of `src/` the
+    /// tests ran, `used` by both `tests/` executables and `unused` by none,
+    /// writes them to `lcov.info` without the `tests/` files, and prints the
+    /// share; the two executables' counts are added (MSVC's tool counts a
+    /// line as run or not). A second run after the tests call `unused`
+    /// instead counts `used` as not run: the earlier counts are gone. The
+    /// dev profile's tests and the coverage profile's program count
+    /// nothing (`testing.md`, "Coverage").
+    ///
+    /// Mutations: drop the compile or the link flags; compile without them
+    /// in the test build; keep files outside `src/` in the report; read one
+    /// executable's counts only; keep the earlier run's counts; give the
+    /// program build the flags; each fails this test.
+    coverage_counts_the_lines_tests_run = |name: &str, compiler: Compiler| {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            return;
+        }
+        let p = project("used", "");
+        let run = p.cuno(&["test", "--profile", "cov", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
+        let lcov_path = p.path().join("target/cov/coverage/lcov.info");
+        let lcov = std::fs::read_to_string(&lcov_path).unwrap();
+        let expected_used = if compiler == Compiler::Msvc { 1 } else { 2 };
+        assert_eq!(hits(&lcov, 2), Some(expected_used), "{name}:\n{lcov}");
+        assert_eq!(hits(&lcov, 4), Some(0), "{name}:\n{lcov}");
+        assert!(!lcov.contains("SF:tests/"), "{name}:\n{lcov}");
+        assert!(
+            run.stderr.contains("\ncoverage: ")
+                && run.stderr.contains("% of lines (")
+                && run.stderr.contains("\n  src/calc.c: ")
+                && run.stderr.contains("wrote target"),
+            "{name}:\n{}",
+            run.stderr
+        );
+
+        let p = p
+            .file("tests/a.c", "#include <cuno/test.h>\n#include \"calc.h\"\ncuno_test(\"a\") { cuno_check(unused(1) == 2); }\n")
+            .file("tests/b.c", "#include <cuno/test.h>\n#include \"calc.h\"\ncuno_test(\"b\") { cuno_check(unused(0) == 3); }\n");
+        let again = p.cuno(&["test", "--profile", "cov", "--compiler", name]);
+        assert_eq!(again.code, Some(0), "{name}:\n{}", again.stderr);
+        let lcov = std::fs::read_to_string(&lcov_path).unwrap();
+        assert_eq!(hits(&lcov, 2), Some(0), "{name}:\n{lcov}");
+        assert!(hits(&lcov, 4).is_some_and(|n| n > 0), "{name}:\n{lcov}");
+
+        // Apart: the dev profile's tests and the program count nothing.
+        let dev = p.cuno(&["test", "--compiler", name]);
+        assert_eq!(dev.code, Some(0), "{name}:\n{}", dev.stderr);
+        assert!(!dev.stderr.contains("coverage:"), "{name}:\n{}", dev.stderr);
+        assert!(!p.path().join("target/debug/coverage").exists(), "{name}");
+        let program = p.cuno(&["run", "--profile", "cov", "--compiler", name]);
+        assert_eq!(program.code, Some(0), "{name}:\n{}", program.stderr);
+        assert!(found(p.path(), ".profraw").iter().all(|f| f.starts_with(p.path().join("target/cov/coverage"))), "{name}");
+        assert!(found(&p.path().join("target/cov/obj"), ".gcda").is_empty(), "{name}");
+    },
+    [
+        #[cfg(windows)]
+        msvc = Msvc,
+        clang = Clang,
+        #[cfg(windows)]
+        clang_cl = ClangCl,
+        #[cfg(target_os = "linux")]
+        gcc = Gcc,
+        #[cfg(target_os = "macos")]
+        apple_clang = AppleClang,
+    ]
+}
+
+/// A report that cannot be written is a warning, and the tests' exit code
+/// stands: here a file where the coverage directory goes.
+///
+/// Mutation: drop the warning; this test fails.
+#[test]
+fn a_report_that_cannot_be_written_is_a_warning() {
+    if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = project("used", "").file("target/cov/coverage", "in the way\n");
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "clang"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("warning: cannot write "),
+        "{}",
+        run.stderr
+    );
+}
+
+/// MSVC's coverage needs the debug information its tool reads: a profile
+/// without it is refused before anything is built.
+///
+/// Mutation: drop the refusal; this test fails.
+#[cfg(windows)]
+#[test]
+fn msvc_coverage_without_debug_information_is_refused() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = project("used", "debug-info = false\n");
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "error: coverage with msvc needs `debug-info = true` in profile `cov`\nhelp: set `debug-info = true` in [profile.cov]"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("Compiling"), "{}", run.stderr);
+}
+
+/// A workspace's report counts every member tested, each member's
+/// `src/` named from the workspace's root, with one `lcov.info` in the
+/// shared output directory.
+///
+/// Mutation: read the counts against the first test executable alone;
+/// this test fails.
+#[test]
+fn a_workspace_counts_every_member() {
+    if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let member = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [lib]\nkind = \"static\"\n\n\
+             [profile.cov]\ninherits = \"dev\"\ncoverage = true\n"
+        )
+    };
+    let source = |name: &str| format!("int {name}_one(void) {{ return 1; }}\n");
+    let test = |name: &str| {
+        format!(
+            "#include <cuno/test.h>\nint {name}_one(void);\n\
+             cuno_test(\"{name}\") {{ cuno_check({name}_one() == 1); }}\n"
+        )
+    };
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[workspace]\nmembers = [\"first\", \"second\"]\n",
+        )
+        .file("first/Cuno.toml", &member("first"))
+        .file("first/src/first.c", &source("first"))
+        .file("first/tests/t.c", &test("first"))
+        .file("second/Cuno.toml", &member("second"))
+        .file("second/src/second.c", &source("second"))
+        .file("second/tests/t.c", &test("second"));
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "clang"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let lcov = std::fs::read_to_string(p.path().join("target/cov/coverage/lcov.info")).unwrap();
+    for name in ["first", "second"] {
+        assert!(
+            lcov.contains(&format!("SF:{name}/src/{name}.c\nDA:1,1\n")),
+            "{name}:\n{lcov}"
+        );
+    }
+}

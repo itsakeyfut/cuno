@@ -159,6 +159,9 @@ pub struct ProfileSettings {
     pub lto: bool,
     /// `sanitize`.
     pub sanitize: Sanitizers,
+    /// `coverage`: the test build counts which lines run
+    /// (`docs/en/specs/testing.md`, "Coverage").
+    pub coverage: bool,
 }
 
 /// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,

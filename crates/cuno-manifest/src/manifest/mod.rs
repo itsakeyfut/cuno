@@ -276,6 +276,8 @@ pub struct ProfileTable {
     /// `sanitize`; `Some` of none when a layer writes `[]`, which clears
     /// what an earlier one asked for.
     pub sanitize: Option<cuno_toolchain::flags::Sanitizers>,
+    /// `coverage`.
+    pub coverage: Option<bool>,
     /// `inherits`: the profile this one builds on; only a custom profile
     /// has one.
     pub inherits: Option<Profile>,
@@ -1142,6 +1144,7 @@ pub(crate) struct RawProfile {
     debug_assertions: Option<bool>,
     lto: Option<bool>,
     sanitize: Option<Vec<String>>,
+    coverage: Option<bool>,
     inherits: Option<toml::Value>,
     build: Option<RawBuild>,
 }
@@ -1795,6 +1798,7 @@ impl Check<'_> {
                     debug_assertions: table.debug_assertions.or(below.debug_assertions),
                     lto: table.lto.or(below.lto),
                     sanitize: sanitize.or(below.sanitize),
+                    coverage: table.coverage.or(below.coverage),
                     inherits,
                 },
             );
@@ -3313,6 +3317,7 @@ indent-width = 2
                 debug_assertions: Some(false),
                 lto: Some(true),
                 sanitize: None,
+                coverage: None,
                 inherits: None,
             }
         );

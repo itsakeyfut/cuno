@@ -45,6 +45,9 @@ pub struct LinkInput<'a> {
     /// ([`super::asan_runtime_dir`]): Windows' clang links them by name for
     /// the C runtime's DLL, as its driver would pick the static one's.
     pub sanitizer_dir: Option<&'a Path>,
+    /// Whether it links a test executable that counts which lines run
+    /// (`docs/en/specs/testing.md`, "Coverage").
+    pub coverage: bool,
 }
 
 /// What a link makes (`docs/en/specs/build.md`, "Linking" and "Building a
@@ -347,6 +350,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             if let Some(flag) = super::compile::sanitize_flag(input.kind, driver) {
                 args.push(flag.into());
             }
+            // testing.md, "Coverage": the driver links the counting runtime.
+            if input.coverage {
+                push(&mut args, super::compile::coverage_flags(input.kind).1);
+            }
             if let Some(dir) = by_name {
                 args.push(dir.join("clang_rt.asan_dynamic-x86_64.lib").into());
                 let mut thunk = OsString::from("-Wl,-wholearchive:");
@@ -544,6 +551,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
     args.push(out);
     // Everything after `/link` goes to the linker itself.
     args.push("/link".into());
+    // testing.md, "Coverage": link.exe keeps what the counting is later put
+    // in from.
+    if input.coverage && input.kind == CompilerKind::Msvc {
+        push(&mut args, super::compile::coverage_flags(input.kind).1);
+    }
     for lib in &build.links {
         // The first name is the one cl and clang-cl are given.
         args.push(
@@ -738,6 +750,7 @@ mod tests {
                     lto_object: Path::new("obj/app.lto.o"),
                     run_dirs: &[],
                     sanitizer_dir: dir,
+                    coverage: false,
                 };
                 link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
                     .iter()
@@ -824,6 +837,7 @@ mod tests {
             lto_object: Path::new("obj/app.lto.o"),
             run_dirs: &[],
             sanitizer_dir: Some(Path::new("C:/llvm/lib/clang/22/lib/windows")),
+            coverage: false,
         };
         let args: Vec<String> = link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
             .iter()
@@ -868,6 +882,7 @@ mod tests {
             debug_assertions: true,
             lto: false,
             sanitize: Sanitizers::default(),
+            coverage: false,
         }
     }
 
@@ -935,6 +950,7 @@ mod tests {
             lto_object: Path::new("obj/app.lto.o"),
             run_dirs: &[],
             sanitizer_dir: None,
+            coverage: false,
         };
         link_args(
             &input,
@@ -1539,6 +1555,7 @@ mod tests {
                 lto_object: Path::new("obj/app.lto.o"),
                 run_dirs: &[],
                 sanitizer_dir: None,
+                coverage: false,
             };
             link_args(
                 &input,
@@ -1637,6 +1654,7 @@ mod tests {
                 lto_object,
                 run_dirs: &[],
                 sanitizer_dir: None,
+                coverage: false,
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -1701,6 +1719,7 @@ mod tests {
                 lto_object: Path::new("app.lto.o"),
                 run_dirs: &run_dirs,
                 sanitizer_dir: None,
+                coverage: false,
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -1793,6 +1812,7 @@ mod tests {
                     lto_object: Path::new("obj/app.lto.o"),
                     run_dirs: &[],
                     sanitizer_dir: None,
+                    coverage: false,
                 };
                 link_args(&input, &[PathBuf::from("a.o")], Path::new(out))
                     .into_iter()
@@ -1973,6 +1993,7 @@ mod tests {
                                 lto_object: &lto_object,
                                 run_dirs: &run_dirs,
                                 sanitizer_dir: None,
+                                coverage: false,
                             };
                             let case = format!(
                                 "{host:?} {kind:?} {output:?} lto={lto} debug-info={debug_info}"

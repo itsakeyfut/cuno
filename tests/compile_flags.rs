@@ -109,6 +109,7 @@ fn settings() -> (BuildSettings, ProfileSettings) {
             debug_assertions: true,
             lto: false,
             sanitize: Default::default(),
+            coverage: false,
         },
     )
 }
@@ -193,6 +194,7 @@ fn build(
         lto_object: std::path::Path::new("app.lto.o"),
         run_dirs: &[],
         sanitizer_dir: None,
+        coverage: false,
     };
     run(
         &kind.link_driver(windows(), program, cxx),
@@ -608,6 +610,7 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             lto_object: std::path::Path::new("app.lto.o"),
             run_dirs: &[],
             sanitizer_dir: None,
+            coverage: false,
         };
         let exe = dir.path().join("main.exe");
         let linked = run(

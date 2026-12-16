@@ -1056,6 +1056,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 lto_object: &from_root(&layout.lto_object(p.package, &dll)),
                 run_dirs: p.run_dirs,
                 sanitizer_dir: sanitizer_dir.as_deref(),
+                coverage: false,
             };
             steps.push(Step {
                 package: p.package.to_owned(),
@@ -1104,6 +1105,9 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             lto_object: &from_root(&layout.lto_object(p.package, &exe)),
             run_dirs: p.run_dirs,
             sanitizer_dir: sanitizer_dir.as_deref(),
+            // A test executable counts its lines when the profile asks
+            // (testing.md, "Coverage").
+            coverage: purpose.test && p.link.1.coverage,
         };
         steps.push(Step {
             package: p.package.to_owned(),

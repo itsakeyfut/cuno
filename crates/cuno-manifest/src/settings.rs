@@ -1082,6 +1082,7 @@ impl Manifest {
                 debug_assertions: false,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         } else {
             ProfileSettings {
@@ -1090,6 +1091,7 @@ impl Manifest {
                 debug_assertions: true,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         };
         for table in chain.iter().filter_map(|p| self.profiles.get(p)) {
@@ -1098,6 +1100,7 @@ impl Manifest {
             out.debug_assertions = table.debug_assertions.unwrap_or(out.debug_assertions);
             out.lto = table.lto.unwrap_or(out.lto);
             out.sanitize = table.sanitize.unwrap_or(out.sanitize);
+            out.coverage = table.coverage.unwrap_or(out.coverage);
         }
         out
     }
@@ -1620,6 +1623,7 @@ mod tests {
                 debug_assertions: false,
                 lto: true,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
         assert_eq!(
@@ -1950,6 +1954,7 @@ mod tests {
                 debug_assertions: true,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
         assert_eq!(
@@ -1960,6 +1965,7 @@ mod tests {
                 debug_assertions: false,
                 lto: true,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
         let bare = crate::parse_manifest(MANIFEST, Path::new("Cuno.toml"), Path::new("r"))
@@ -1973,6 +1979,7 @@ mod tests {
                 debug_assertions: false,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
     }

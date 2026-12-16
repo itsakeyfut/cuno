@@ -461,6 +461,26 @@ pub fn build(
     {
         let _ = std::fs::remove_file(cwd.join(path));
     }
+    // Coverage's tools are found, and what cannot count refused, before
+    // anything is built; the earlier run's counts are removed with its
+    // report (`testing.md`, "Coverage").
+    let mut coverage = match &goal {
+        Goal::Test { .. } => crate::coverage::prepare(
+            &chosen,
+            profile,
+            selected,
+            &settings.target_dir,
+            host,
+            build_target,
+            &roots[0],
+            env,
+        )
+        .map_err(boxed)?,
+        _ => None,
+    };
+    if let Some(coverage) = &coverage {
+        coverage.clear();
+    }
     let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
     if let Goal::Test {
         filter,
@@ -475,6 +495,12 @@ pub fn build(
         let mut succeeded = true;
         let mut suites: Vec<cuno_test::junit::Suite> = Vec::new();
         let members = chosen.len();
+        // Every test executable as built, which coverage reads its counts
+        // against.
+        let mut counted: Vec<PathBuf> = Vec::new();
+        if let Some(coverage) = coverage.as_mut() {
+            coverage.start(env, shell);
+        }
         for (position, (package, built)) in chosen.iter().zip(built).enumerate() {
             // Whether members after this one would run.
             let more = position + 1 < members;
@@ -491,8 +517,18 @@ pub fn build(
                         (Some(_), false) => other,
                         (None, _) | (Some(_), true) => cuno_test::Framework::Cuno,
                     };
+                    counted.push(test.path.clone());
+                    let path = match &coverage {
+                        Some(coverage) => coverage.executable(
+                            test.path,
+                            &package.manifest.package.name,
+                            env,
+                            shell,
+                        ),
+                        None => test.path,
+                    };
                     cuno_test::TestExecutable {
-                        path: test.path,
+                        path,
                         framework,
                         beside: test.file.is_some() && other != cuno_test::Framework::Cuno,
                         tests_file: test.file.clone(),
@@ -527,6 +563,10 @@ pub fn build(
                 }
                 // macOS's test executables record it too (`@executable_path`).
                 cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
+            };
+            let test_env = match &coverage {
+                Some(coverage) => coverage.env(&test_env),
+                None => test_env,
             };
             let summary = cuno_test::run(
                 &cuno_test::TestRun {
@@ -571,6 +611,9 @@ pub fn build(
                 }
                 break;
             }
+        }
+        if let Some(coverage) = coverage.as_mut() {
+            coverage.finish(&counted, env, cwd, shell);
         }
         // Written once every test has run, whatever they did; a file that
         // cannot be written leaves the exit code to the tests (`testing.md`,
@@ -631,7 +674,7 @@ pub fn build(
 /// Writes `text` to `path` whole or not at all: into a file beside it,
 /// then renamed over it, so an interrupted write never leaves a truncated
 /// file at `path` for a CI to read (`testing.md`, "JUnit report").
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
@@ -780,6 +823,25 @@ pub enum CommandError {
         /// The workspace's root.
         root: PathBuf,
     },
+    /// A tool the compiler's coverage needs is missing (`testing.md`,
+    /// "Coverage").
+    CoverageToolMissing {
+        /// What was looked for, and where.
+        missing: cuno_toolchain::coverage::MissingCoverageTool,
+        /// The profile asking for coverage.
+        profile: String,
+    },
+    /// MSVC's coverage in a profile without debug information.
+    CoverageNeedsDebugInfo {
+        /// The profile.
+        profile: String,
+    },
+    /// The coverage directory holds `%`, which LLVM reads as a pattern in
+    /// the file name its counts are written to.
+    CoveragePercentInPath {
+        /// The directory.
+        dir: PathBuf,
+    },
     /// The built executable could not be started.
     CannotRun {
         /// The executable.
@@ -843,6 +905,29 @@ impl fmt::Display for CommandError {
             CommandError::CannotRun { exe, reason } => {
                 write!(f, "could not run {}: {reason}", exe.display())
             }
+            CommandError::CoverageToolMissing { missing, .. } if missing.compiler == "msvc" => {
+                write!(
+                    f,
+                    "coverage with msvc needs {}, which this Visual Studio does not have",
+                    missing.tool
+                )
+            }
+            CommandError::CoverageToolMissing { missing, .. } => write!(
+                f,
+                "coverage with {} needs {}, which is not beside {}",
+                missing.compiler,
+                missing.tool,
+                missing.beside.display()
+            ),
+            CommandError::CoverageNeedsDebugInfo { profile } => write!(
+                f,
+                "coverage with msvc needs `debug-info = true` in profile `{profile}`"
+            ),
+            CommandError::CoveragePercentInPath { dir } => write!(
+                f,
+                "the coverage directory {} holds `%`, which LLVM reads as a pattern",
+                dir.display()
+            ),
         }
     }
 }
@@ -862,6 +947,9 @@ impl CunoError for CommandError {
             | CommandError::NotAMember { .. }
             | CommandError::NoMembers { .. }
             | CommandError::DifferentCompilers { .. }
+            | CommandError::CoverageToolMissing { .. }
+            | CommandError::CoverageNeedsDebugInfo { .. }
+            | CommandError::CoveragePercentInPath { .. }
             | CommandError::Unwritable { .. } => ExitClass::Setup,
             CommandError::PackageOutsideWorkspace | CommandError::WhichToRun { .. } => {
                 ExitClass::Usage
@@ -889,6 +977,23 @@ impl CunoError for CommandError {
             CommandError::DifferentCompilers { .. } => {
                 Some("select one compiler in every member's [toolchain]".to_owned())
             }
+            CommandError::CoverageToolMissing { missing, .. } if missing.compiler == "msvc" => {
+                Some("use clang-cl, or a Visual Studio that includes code coverage".to_owned())
+            }
+            CommandError::CoverageToolMissing { missing, profile } => Some(format!(
+                "install {} beside the compiler, or remove `coverage` from profile `{profile}`",
+                if missing.compiler == "gcc" {
+                    "GCC's gcov"
+                } else {
+                    "LLVM's tools"
+                }
+            )),
+            CommandError::CoverageNeedsDebugInfo { profile } => {
+                Some(format!("set `debug-info = true` in [profile.{profile}]"))
+            }
+            CommandError::CoveragePercentInPath { .. } => {
+                Some("use an output directory whose path has no `%`".to_owned())
+            }
             CommandError::TargetNotSupported
             | CommandError::CannotRun { .. }
             | CommandError::Unwritable { .. } => None,
@@ -899,6 +1004,45 @@ impl CunoError for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A coverage tool that is missing is named with where it was looked
+    /// for and what to do, MSVC's as Visual Studio's, GCC's help naming
+    /// its own tool (`docs/en/specs/testing.md`, "Coverage").
+    ///
+    /// Mutation: name MSVC's as beside `cl.exe`; give GCC LLVM's help;
+    /// this test fails.
+    #[test]
+    fn a_missing_coverage_tool_says_what_to_do() {
+        let missing =
+            |compiler: &'static str, tool: &str, beside: &str| CommandError::CoverageToolMissing {
+                missing: cuno_toolchain::coverage::MissingCoverageTool {
+                    compiler,
+                    tool: tool.to_owned(),
+                    beside: PathBuf::from(beside),
+                },
+                profile: "cov".to_owned(),
+            };
+        let said = |e: CommandError| (e.to_string(), e.help().unwrap());
+        assert_eq!(
+            said(missing("clang", "llvm-cov", "/usr/bin/clang")),
+            (
+                "coverage with clang needs llvm-cov, which is not beside /usr/bin/clang".to_owned(),
+                "install LLVM's tools beside the compiler, or remove `coverage` from profile `cov`"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            said(missing("gcc", "gcov-13", "/usr/bin/gcc-13")).1,
+            "install GCC's gcov beside the compiler, or remove `coverage` from profile `cov`"
+        );
+        assert_eq!(
+            said(missing("msvc", "Microsoft.CodeCoverage.Console", "C:/VS/cl.exe")),
+            (
+                "coverage with msvc needs Microsoft.CodeCoverage.Console, which this Visual Studio does not have".to_owned(),
+                "use clang-cl, or a Visual Studio that includes code coverage".to_owned()
+            )
+        );
+    }
 
     /// A command acts on the members `-p` names, else on the member it ran
     /// in, else on every member; what it fetches follows the same rule

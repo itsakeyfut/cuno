@@ -295,6 +295,7 @@ mod tests {
             debug_assertions: true,
             lto: false,
             sanitize: crate::flags::Sanitizers::default(),
+            coverage: false,
         };
         (build, profile)
     }
