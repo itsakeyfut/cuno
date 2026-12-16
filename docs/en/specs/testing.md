@@ -98,6 +98,7 @@ Comparisons such as `cuno_check_eq` choose how to compare from the kinds of the 
   - Two nulls are equal. When only one side is null, they are unequal, without reading the content.
   - C strings (pointers and arrays) must be terminated by `\0`.
   - `signed char *` and `unsigned char *` are compared by address, as sequences of bytes rather than strings.
+  - Strings of character types other than `char` (`wchar_t`, `char8_t`, `char16_t`, `char32_t`; `L"…"`, `u8"…"` and the like) are not yet compared by content but by address. Since the same string can pass or fail depending on the compiler and the optimisation settings, convert them to `char` strings to compare them (#938).
   - Reason: if `cuno_check_eq(name, "abc")` compared addresses, it would fail even when the contents are the same, and with a compiler that merges identical literals into one it would pass without looking at the content (reporting success and being wrong). Macros that spell out the way of comparing (GoogleTest's `EXPECT_STREQ`) make users remember which one to use.
 - **Any other C++ type**: comparing a type that has no operator is a compile error that says the values cannot be compared.
   - The operators (`operator==`, `operator<<` and the like) are declared in the same namespace as the type. The header looks for them in the type's namespace (argument-dependent lookup). Ones placed anywhere else are found by MSVC but not by clang or GCC.
