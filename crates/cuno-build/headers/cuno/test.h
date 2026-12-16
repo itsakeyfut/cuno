@@ -28,9 +28,9 @@ extern "C" {
 /* The runtime's interface (test_main.c). */
 
 enum { CUNO_TEST_SIGNED, CUNO_TEST_UNSIGNED, CUNO_TEST_FLOAT, CUNO_TEST_POINTER, CUNO_TEST_TEXT };
-/* Room for one value as a failure shows it: text is cut at 256 bytes, each
- * written as up to four characters. */
-enum { CUNO_TEST_SHOWN = 1200 };
+/* Room for one value as a failure shows it: text is cut at 256 units, each
+ * written as up to ten characters (`\UXXXXXXXX`). */
+enum { CUNO_TEST_SHOWN = 2800 };
 /* A text's size when it is not known: its data ends at the first '\0'. */
 #ifdef __cplusplus
 #define CUNO_TEST_TEXT_ENDS static_cast<size_t>(-1)
@@ -47,8 +47,11 @@ typedef struct cuno_test_value {
         long double f;
         const volatile void *p;
         struct {
+            /* The text's bytes; `width` of them to a unit: 1 for `char`
+             * and `char8_t`, 2 or 4 for C++'s wider characters. */
             const char *data;
             size_t size;
+            int width;
         } t;
     } as;
 } cuno_test_value;
@@ -152,41 +155,62 @@ template <class...> struct cuno_test_void {
 /* Text: a char pointer or array (ending in '\0'), or a string type
  * (data(), size() and length(), as std::string and std::string_view have,
  * which a std::vector<char> does not). */
-const char *cuno_test_text_data(const char *data);
-template <class T, class = void> struct cuno_test_is_text {
-    static const bool value = false;
+/* The character types text is made of, each with its own id (texts of two
+ * ids are not compared) and its width in bytes; 0 for any other type. */
+template <class C> struct cuno_test_char {
+    static const int id = 0;
+    static const int width = 0;
+};
+template <class C> struct cuno_test_char<const C> : cuno_test_char<C> {};
+#define CUNO_TEST_CHAR(type, id_)                                                              \
+    template <> struct cuno_test_char<type> {                                                  \
+        static const int id = id_;                                                             \
+        static const int width = static_cast<int>(sizeof(type));                               \
+    };
+CUNO_TEST_CHAR(char, 1)
+#if defined(__cpp_char8_t)
+CUNO_TEST_CHAR(char8_t, 2)
+#endif
+CUNO_TEST_CHAR(char16_t, 3)
+CUNO_TEST_CHAR(char32_t, 4)
+CUNO_TEST_CHAR(wchar_t, 5)
+#undef CUNO_TEST_CHAR
+/* What a value is text of: the character type of a pointer or an array
+ * (ending in a zero), or of a string type's data() (with size() and
+ * length(), as std::basic_string and std::basic_string_view have, which a
+ * std::vector does not); void for anything else. */
+template <class T, class = void> struct cuno_test_unit {
+    typedef void type;
+};
+template <class C> struct cuno_test_unit<C *, void> {
+    typedef C type;
+};
+template <class C, size_t N> struct cuno_test_unit<C[N], void> {
+    typedef C type;
 };
 template <class T>
-struct cuno_test_is_text<
-    T, typename cuno_test_void<
-           decltype(cuno_test_text_data(cuno_test_declval<const T &>().data())),
-           decltype(cuno_test_declval<const T &>().size()),
-           decltype(cuno_test_declval<const T &>().length())>::type> {
-    static const bool value = true;
+struct cuno_test_unit<
+    T, typename cuno_test_void<decltype(cuno_test_declval<const T &>().data()),
+                               decltype(cuno_test_declval<const T &>().size()),
+                               decltype(cuno_test_declval<const T &>().length())>::type> {
+    typedef typename cuno_test_unit<decltype(cuno_test_declval<const T &>().data())>::type type;
 };
-template <> struct cuno_test_is_text<char *> {
-    static const bool value = true;
-};
-template <> struct cuno_test_is_text<const char *> {
-    static const bool value = true;
-};
-template <size_t N> struct cuno_test_is_text<char[N]> {
-    static const bool value = true;
-};
-template <size_t N> struct cuno_test_is_text<const char[N]> {
-    static const bool value = true;
+template <class T> struct cuno_test_is_text {
+    static const bool value = cuno_test_char<typename cuno_test_unit<T>::type>::id != 0;
 };
 template <class T> inline void cuno_test_text_of(cuno_test_value *r, const T &v) {
+    typedef typename cuno_test_unit<T>::type unit;
     r->kind = CUNO_TEST_TEXT;
+    r->as.t.width = cuno_test_char<unit>::width;
     if constexpr (__is_class(T)) {
         /* A string type has no null: an empty one (a default
          * std::string_view's data() is null) is "". */
         size_t size = v.size();
-        r->as.t.data = size == 0 ? "" : v.data();
+        r->as.t.data = size == 0 ? "" : static_cast<const char *>(static_cast<const void *>(v.data()));
         r->as.t.size = size;
     } else {
-        const char *data = v;
-        r->as.t.data = data;
+        const unit *data = v;
+        r->as.t.data = static_cast<const char *>(static_cast<const void *>(data));
         r->as.t.size = CUNO_TEST_TEXT_ENDS;
     }
 }
@@ -320,6 +344,10 @@ inline void cuno_test_compare_of(cuno_test_how<Op, Shows>, const A &a, const B &
     cuno_test_value x;
     cuno_test_value y;
     if constexpr (cuno_test_is_text<A>::value && cuno_test_is_text<B>::value) {
+        static_assert(cuno_test_char<typename cuno_test_unit<A>::type>::id ==
+                          cuno_test_char<typename cuno_test_unit<B>::type>::id,
+                      "cuno_check_* / cuno_require_*: compares strings of different character "
+                      "types, which C++ does not compare either");
         cuno_test_text_of(&x, a);
         cuno_test_text_of(&y, b);
         cuno_test_compare(Op, &x, &y, expression, file, line, fatal);
@@ -360,6 +388,7 @@ static inline const cuno_test_value *cuno_test_text(cuno_test_value *r, const ch
     r->kind = CUNO_TEST_TEXT;
     r->as.t.data = v;
     r->as.t.size = CUNO_TEST_TEXT_ENDS;
+    r->as.t.width = 1;
     return r;
 }
 /* A float or a double widened to long double by a cast, not by passing it

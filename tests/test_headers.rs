@@ -1314,7 +1314,7 @@ cuno_test("cxx_kinds") {
     cuno_check_eq(v, (std::vector<char>{'a', 'c'}));
     cuno_check_eq(std::string("a\0b", 3), "a");
     cuno_check_eq(Big::top, Big{});
-    cuno_check_eq((Long{2000}), (Long{1}));
+    cuno_check_eq((Long{4000}), (Long{1}));
     cuno_check_eq((Pair{1, 2}), (Pair{1, 3}));
 }
 cuno_test("cxx_require_text") { cuno_require_eq(std::string("a"), "b"); cuno_info("after"); }
@@ -1420,7 +1420,7 @@ fail edge_shown.cpp:38 eq(buf, "abd") failed\n  left:  "abc"\n  right: "abd"
 fail edge_shown.cpp:39 eq(v, (std::vector<char>{{'a', 'c'}})) failed\n  left:  {{?}}\n  right: {{?}}
 fail edge_shown.cpp:40 eq(std::string("a\\0b", 3), "a") failed\n  left:  "a\\x00b"\n  right: "a"
 fail edge_shown.cpp:41 eq(Big::top, Big{{}}) failed\n  left:  18446744073709551615\n  right: 0
-fail edge_shown.cpp:42 eq((Long{{2000}}), (Long{{1}})) failed\n  left:  {xs}...\n  right: x
+fail edge_shown.cpp:42 eq((Long{{4000}}), (Long{{1}})) failed\n  left:  {xs}...\n  right: x
 fail edge_shown.cpp:43 eq((Pair{{1, 2}}), (Pair{{1, 3}})) failed\n  left:  1/2\n  right: 1/3
 done"#
                 ),
@@ -1464,7 +1464,133 @@ done"#
 }
 
 /// `CUNO_TEST_SHOWN` in `cuno/test.h`: the room one shown value has.
-const CUNO_TEST_SHOWN: usize = 1200;
+const CUNO_TEST_SHOWN: usize = 2800;
+
+const WIDE_CPP: &str = r#"#include <string>
+#include <cuno/test.h>
+cuno_test("wide_pass") {
+    wchar_t w[4] = L"abc";
+    char16_t u[4] = u"abc";
+    char32_t big[4] = U"abc";
+    cuno_check_eq(w, L"abc");
+    cuno_check_eq(u, u"abc");
+    cuno_check_eq(big, U"abc");
+    cuno_check_eq(std::wstring(L"abc"), static_cast<const wchar_t *>(w));
+    cuno_check_lt(u"ab", u"a\u00E9");
+    cuno_check_gt(U"\U0001F600", U"é");
+}
+static const char16_t *const cafe = u"caf\u00E9\n";
+static const char32_t *const smile = U"\U0001F600";
+static const wchar_t *const accent = L"\u00E9";
+cuno_test("wide_fail") { cuno_check_eq(cafe, u"cafe"); }
+cuno_test("wide32_fail") { cuno_check_eq(smile, std::u32string(U"x")); }
+cuno_test("wchar_fail") { cuno_check_eq(accent, L"e"); }
+"#;
+
+const WIDE20_CPP: &str = r#"#include <cuno/test.h>
+cuno_test("utf8_pass") {
+    char8_t a[4] = u8"abc";
+    cuno_check_eq(a, u8"abc");
+}
+cuno_test("utf8_fail") { cuno_check_eq(u8"ab", u8"ac"); }
+"#;
+
+const WIDE_C: &str = r#"#include <wchar.h>
+#include <cuno/test.h>
+cuno_test("c_wide_by_address") {
+    wchar_t w[4] = L"abc";
+    cuno_check_ne(w, L"abc");
+}
+"#;
+
+/// In C++, strings of `wchar_t`, `char16_t`, `char32_t` and `char8_t`
+/// compare by their units as `char` text does, and a failure shows each
+/// unit outside printable ASCII by its number; in C they stay compared by
+/// address (`testing.md`, "Comparing and displaying values").
+///
+/// Mutation: compare wide text by address again; compare units by bytes
+/// or as signed; drop the `\u` or `\U` display; compare wide text by
+/// content in C; this test fails.
+#[test]
+fn wide_and_unicode_strings_compare_by_their_units() {
+    for &compiler in COMPILERS {
+        let p = Project::new()
+            .file("wide.cpp", WIDE_CPP)
+            .file("wide20.cpp", WIDE20_CPP)
+            .file("wide.c", WIDE_C);
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[("wide.cpp", CXX17), ("wide20.cpp", CXX20), ("wide.c", TEST)],
+            true,
+            "wide",
+        ) else {
+            continue;
+        };
+        for (name, code, events) in [
+            ("wide_pass", 0, "done"),
+            ("c_wide_by_address", 0, "done"),
+            ("utf8_pass", 0, "done"),
+            (
+                "wide_fail",
+                1,
+                r#"fail wide.cpp:17 eq(cafe, u"cafe") failed\n  left:  "caf\\u00E9\\n"\n  right: "cafe"
+done"#,
+            ),
+            (
+                "wide32_fail",
+                1,
+                r#"fail wide.cpp:18 eq(smile, std::u32string(U"x")) failed\n  left:  "\\U0001F600"\n  right: "x"
+done"#,
+            ),
+            (
+                "wchar_fail",
+                1,
+                r#"fail wide.cpp:19 eq(accent, L"e") failed\n  left:  "\\u00E9"\n  right: "e"
+done"#,
+            ),
+            (
+                "utf8_fail",
+                1,
+                r#"fail wide20.cpp:6 eq(u8"ab", u8"ac") failed\n  left:  "ab"\n  right: "ac"
+done"#,
+            ),
+        ] {
+            assert_eq!(
+                exact(&p, &exe, name),
+                (Some(code), events.to_owned()),
+                "{}: {name}",
+                compiler.name()
+            );
+        }
+    }
+}
+
+/// Comparing strings of two character types is refused at compile time,
+/// as C++ refuses `==` between them.
+///
+/// Mutation: drop the `static_assert` on the character types; this test
+/// fails.
+#[test]
+fn strings_of_two_character_types_are_refused() {
+    for &compiler in COMPILERS {
+        let p = Project::new().file(
+            "mixed.cpp",
+            "#include <cuno/test.h>\ncuno_test(\"mixed\") { cuno_check_eq(\"a\", u\"a\"); }\n",
+        );
+        let Some(cmd) = compile(compiler, CXX17, &p.path().join("mixed.cpp"), "mixed.obj") else {
+            continue;
+        };
+        let run = p.run_command(cmd);
+        let out = format!("{}{}", run.stdout, run.stderr);
+        assert_ne!(run.code, Some(0), "{}:\n{out}", compiler.name());
+        assert!(
+            out.contains("compares strings of different character types"),
+            "{}:\n{out}",
+            compiler.name()
+        );
+    }
+}
 
 /// Comparing two values of a C++ type with no operator for the comparison
 /// is a compile error that says so, not one from inside the header.
