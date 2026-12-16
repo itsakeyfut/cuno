@@ -40,8 +40,18 @@ typedef struct cuno_test_value {
     } as;
 } cuno_test_value;
 
-void cuno_test_register_macro(const char *name, const char *file, int line,
-                              void (*run)(void *));
+/* One registration, in static storage the test's own macro places, so the
+ * runtime allocates nothing for it (testing.md, "Common rules"). `next` is
+ * the runtime's. */
+typedef struct cuno_test_entry {
+    const char *name;
+    const char *file;
+    int line;
+    void (*run)(void *);
+    struct cuno_test_entry *next;
+} cuno_test_entry;
+
+void cuno_test_register(cuno_test_entry *entry);
 /* From here on the test passes when its process ends abnormally with
  * `text` in its standard error (testing.md, "Tests that expect a crash"). */
 void cuno_test_expect_crash(const char *text);
@@ -236,7 +246,7 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define CUNO_TEST_COUNTER_QUIET
 #define CUNO_TEST_COUNTER_LOUD
 #endif
-/* `call` registers test `id` with the runtime (cuno_test_register_macro),
+/* `call` registers test `id` with the runtime (cuno_test_register),
  * made at the program's start. */
 #if defined(__cplusplus)
 #define CUNO_TEST_REGISTER(id, call)                                                           \
@@ -265,18 +275,23 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #endif
 
 #ifdef CUNO_TEST
+/* nullptr where it is had: a 0 there is -Wzero-as-null-pointer-constant. */
+#if defined(__cplusplus)
+#define CUNO_TEST_NULL nullptr
+#else
+#define CUNO_TEST_NULL NULL
+#endif
 #define cuno_test(name)                                                                        \
     CUNO_TEST_COUNTER_QUIET CUNO_TEST_AT(name, __COUNTER__) CUNO_TEST_COUNTER_LOUD
 #define CUNO_TEST_AT(name, id)                                                                 \
-    CUNO_TEST_DEFINE(id, cuno_test_register_macro(name, __FILE__, __LINE__,                    \
-                                                  CUNO_TEST_CAT(cuno_test_run_, id)))
-#define CUNO_TEST_DEFINE(id, call)                                                             \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void);                                      \
     static void CUNO_TEST_CAT(cuno_test_run_, id)(void *context) {                             \
         (void)context;                                                                         \
         CUNO_TEST_CAT(cuno_test_body_, id)();                                                  \
     }                                                                                          \
-    CUNO_TEST_REGISTER(id, call)                                                               \
+    static cuno_test_entry CUNO_TEST_CAT(cuno_test_entry_, id) = {                             \
+        name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id), CUNO_TEST_NULL};                       \
+    CUNO_TEST_REGISTER(id, cuno_test_register(&CUNO_TEST_CAT(cuno_test_entry_, id)))           \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void)
 #else
 /* Marked unused for Clang, which warns about an unused static function in
