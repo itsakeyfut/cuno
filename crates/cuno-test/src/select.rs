@@ -209,6 +209,7 @@ mod tests {
             line,
             macro_api,
             unit,
+            crash: None,
         }
     }
 

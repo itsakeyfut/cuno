@@ -122,6 +122,45 @@ cuno_test("add is commutative") {
 - `tests/` のサブディレクトリは、テストどうしで共有する補助コードの置き場所です。それ自体はテスト実行ファイルになりません（[テストの仕様](../specs/testing.md#実行)）。
 - 実装の細かいところは実装と同じファイルで、外から見た使い方は `tests/` で確かめる、という書き分けを勧めています（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
 
+## 止まることを確かめる
+
+不正な入力で止まること（`abort` や `assert`）も、テストにできます。`cuno_test_crashes` の 2 つ目の引数は、そのとき標準エラーに出るはずの文言です。
+
+```c
+// src/parse.c
+#include <stdio.h>
+#include <stdlib.h>
+
+int parse_length(const char *text) {
+    if (text == NULL) {
+        fputs("parse: null input\n", stderr);
+        abort();
+    }
+    int n = 0;
+    while (text[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+#include <cuno/test.h>
+
+cuno_test_crashes("null input is refused", "parse: null input") {
+    parse_length(NULL);
+}
+```
+
+- プロセスが異常終了し（クラッシュ、`abort`、サニタイザの報告など）、標準エラーにその文言があれば成功です。文言を `""` にすると、止まっただけで成功します。
+- 最後まで動いて終わったら失敗です。別の理由で止まった（文言がない）ときも失敗なので、想定どおりの場所で止まったことまで確かめられます。
+- `assert` は `--release` では消えるので、`assert` で止まることを確かめるテストは開発のビルドで動かします。文言には、メッセージの ASCII の部分を選びます（MSVC の `assert` は ASCII 以外を `?` にします）。
+- テストはテストごとに別のプロセスで動くので、止まるのはそのテストだけです。ほかのテストは続きます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
+
+```text
+test null input is refused ... ok (exit code 3)
+```
+
+止まり方は OS で違い、Linux では `ok (killed by signal 6, SIGABRT)` のように示します。
+
 ## 実行する
 
 一部のテストだけを動かしたいときは、名前の一部を渡すだけです。
@@ -181,6 +220,5 @@ GoogleTest・Catch2・doctest で書いたテストがあるなら、`framework`
 ## 予定
 
 - サニタイザ（`cuno test --sanitize address` など）: 予定（M10、#517）。
-- クラッシュすることを確かめるテスト: 予定（M10、#536）。
 - カバレッジ（`cuno test --coverage`）とベンチマーク（`cuno bench`）: 予定（M10、[ロードマップ](../roadmap.md#m10-テストの拡充)）。
 - OS や組み込みの、標準ライブラリのない環境でのテスト: 予定（時期未定、[ロードマップ](../roadmap.md#将来の検討事項)）。

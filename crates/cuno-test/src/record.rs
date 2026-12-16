@@ -20,6 +20,9 @@ pub struct Registration {
     /// The translation unit it was registered from, numbered from 1; 0 for
     /// the macro API, which does not say.
     pub unit: u32,
+    /// For a test expected to crash (`cuno_test_crashes`), the text its
+    /// standard error must hold; `None` for one that should end normally.
+    pub crash: Option<String>,
 }
 
 /// A failed check.
@@ -99,7 +102,11 @@ pub fn registrations(text: &str) -> Result<Vec<Registration>, BadRecord> {
         .filter(|line| !line.is_empty())
         .map(|line| {
             let f = fields(line);
-            match f.as_slice() {
+            let (f, crash) = match f.as_slice() {
+                [head @ .., crash] if f.len() == 7 => (head, Some(crash.clone())),
+                all => (all, None),
+            };
+            match f {
                 [kind, name, file, number, api, unit] if kind == "test" => {
                     let line_number = number.parse().map_err(|_| BadRecord(line.to_owned()))?;
                     let unit = unit.parse().map_err(|_| BadRecord(line.to_owned()))?;
@@ -114,6 +121,7 @@ pub fn registrations(text: &str) -> Result<Vec<Registration>, BadRecord> {
                         line: line_number,
                         macro_api,
                         unit,
+                        crash,
                     })
                 }
                 _ => Err(BadRecord(line.to_owned())),
@@ -152,14 +160,17 @@ mod tests {
     use super::*;
 
     /// Every field of a `test` record is read, escapes undone, and the API
-    /// told apart.
+    /// told apart; a seventh field is a crash test's text, empty or not,
+    /// and its absence a test that should end normally.
     ///
-    /// Mutation: swap two fields, drop an escape, or read `macro` as
-    /// `modern`; this test fails.
+    /// Mutation: swap two fields, drop an escape, read `macro` as
+    /// `modern`, or read an empty crash text as none; this test fails.
     #[test]
     fn registrations_are_read_field_by_field() {
         let text = "test\tadd works\tC:\\\\p\\\\src\\\\a.cpp\t3\tmodern\t2\n\
-                    test\ttab\\there\tb.c\t12\tmacro\t0\n";
+                    test\ttab\\there\tb.c\t12\tmacro\t0\n\
+                    test\tstops\tc.c\t4\tmacro\t0\tbad\\tstate\n\
+                    test\tany stop\tc.c\t5\tmacro\t0\t\n";
         assert_eq!(
             registrations(text).unwrap(),
             [
@@ -169,6 +180,7 @@ mod tests {
                     line: 3,
                     macro_api: false,
                     unit: 2,
+                    crash: None,
                 },
                 Registration {
                     name: "tab\there".into(),
@@ -176,6 +188,23 @@ mod tests {
                     line: 12,
                     macro_api: true,
                     unit: 0,
+                    crash: None,
+                },
+                Registration {
+                    name: "stops".into(),
+                    file: "c.c".into(),
+                    line: 4,
+                    macro_api: true,
+                    unit: 0,
+                    crash: Some("bad\tstate".into()),
+                },
+                Registration {
+                    name: "any stop".into(),
+                    file: "c.c".into(),
+                    line: 5,
+                    macro_api: true,
+                    unit: 0,
+                    crash: Some(String::new()),
                 },
             ]
         );

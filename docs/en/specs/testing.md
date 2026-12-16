@@ -74,12 +74,43 @@ cuno_test("add works") {
 | Macro | Purpose |
 |---|---|
 | `cuno_test("name")` | Defines one test. The name is a string literal and may hold spaces and non-ASCII characters (not empty, no line breaks) |
+| `cuno_test_crashes("name", "text")` | Defines one test that expects the process to terminate abnormally (see "Tests that expect a crash" below) |
 | `cuno_check(expr)` / `cuno_require(expr)` | Whether the expression is true. check continues, require aborts |
 | `cuno_check_false(expr)` / `cuno_require_false(expr)` | Whether the expression is false |
 | `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge(a, b)` | Comparisons. Display the values of both sides on failure (`cuno_require_` versions also exist) |
 | `cuno_check_approx(a, b, tolerance)` | Floating-point comparison |
 | `cuno_info(...)` | Supplementary information displayed together with a failure |
 | `cuno_skip(reason)` | Marks the test as skipped |
+
+### Tests that expect a crash
+
+```c
+cuno_test_crashes("null is refused", "parse: null input") {
+    parse(NULL);   /* assert prints "parse: null input" and calls abort */
+}
+```
+
+- A `cuno_test_crashes("name", "text")` test passes when the process terminates abnormally and standard error contains "text". If the text is empty, terminating abnormally is enough to pass.
+- Terminating abnormally means ending with a non-zero exit code or a signal after the test has started and before it has finished writing its result. This includes a crash (a memory violation, etc.), `abort`, a sanitizer report and `exit` with a non-zero code.
+  - One that ended before the test started (no result file was made: cuno's runtime refused to run it, because no test has the given name, the result file cannot be opened, and so on) does not count as terminating abnormally.
+- It fails when:
+  - it runs to the end, or ends with exit code 0 (`exit(0)`, etc.).
+  - a check fails before it ends (including an abort through `cuno_require*`). What was expected is an abnormal termination, not a failed check.
+  - it terminates abnormally, but standard error does not contain the text.
+- One that ends with `cuno_skip` is skipped, as with any other test.
+- The line of a passed test shows how the process stopped (written the same way as exit codes and signals in "Output" below).
+
+  ```text
+  test null is refused ... ok (exit code 3)
+  ```
+
+- A test that checks that an `assert` stops the code fails in a build that defines `NDEBUG` (`--release`, or any profile with `debug-assertions = false`): the `assert` is gone and the test runs to its end.
+- The `assert` of MSVC's C runtime (MSVC, clang-cl, Clang) replaces each non-ASCII character of its message with `?`. When the text is taken from an `assert`'s message, choose an ASCII part of it.
+- The text is searched for as part of the captured bytes of standard error. A line break is compared with a CRLF in standard error (what Windows' C runtimes write) read as LF, so a text holding `\n` works the same on every OS. This is the only place cuno interprets the user's output, and it searches only for the text the test itself declared (see "Contract between cuno and test executables" below).
+- On Windows, a test executable writes the C runtime's messages (`assert`, `abort`) to standard error and shows no dialog, even on a crash. `abort` ends with exit code 3 under every one of MSVC, clang-cl, Clang and GCC (MinGW), and is not handed to Windows Error Reporting.
+  - Reason: a dialog stops the test until somebody clicks a button. A message in standard error, which cuno captures, can be checked as the text.
+- Reason: this is possible because each test runs in its own process. Checking the text tells apart a stop for a reason other than the expected one (another `assert`, for example). Specifying the kind of stop (memory violation, `abort`, etc.) would require deciding how Windows exception codes map to POSIX signals, and will be added when needed.
+- Available only in A's tests. One written in `tests/` alongside B's framework runs in the executable that runs that file's A tests (`tests-<name>-cuno`; "Requirements for B").
 
 ### Common rules
 
@@ -141,13 +172,13 @@ cuno_test("add works") {
 
 | Argument | Behavior |
 |---|---|
-| `--list` | Reports the registered tests, each registration with its name, file and line. The entry-point and translation-unit fields, which used to tell the modern API apart, now always hold `macro` and `0`, and are removed in the next version |
+| `--list` | Reports the registered tests, each registration with its name, file and line. For a `cuno_test_crashes` test, it also reports the expected text. The entry-point and translation-unit fields, which used to tell the modern API apart, now always hold `macro` and `0`, and are removed in the next version |
 | `--exact <name>` | Runs only the specified test |
 
 - Results are returned via the exit code (`0` = success, anything else = failure).
-- The list of tests and each test's result (passed, failed or skipped and why, the location and values of a failed check, and `info` notes) are written, in a format interpreted only by cuno, to the file that cuno names in the environment variable `CUNO_TEST_RESULT`. Standard output and standard error belong to the user: cuno captures and displays them but does not interpret their contents.
+- The list of tests and each test's result (passed, failed or skipped and why, the location and values of a failed check, and `info` notes) are written, in a format interpreted only by cuno, to the file that cuno names in the environment variable `CUNO_TEST_RESULT`. Standard output and standard error belong to the user: cuno captures and displays them but does not interpret their contents (except for searching, in a test that expects a crash, for the text the test itself declared).
   - Reason: so that no string in the user's output can be mistaken for a result. If the list were written to standard output, a single library that prints something at program startup would be enough to corrupt test names and keep those tests from running.
-- A test that ends without writing the result file (a crash, a call to `exit`, etc.) fails, even if its exit code is 0.
+- A test that ends without writing the result file (a crash, a call to `exit`, etc.) fails, even if its exit code is 0. A test that expects a crash can pass in this case (see "Tests that expect a crash" above).
   - A crash is given the same name as in `cuno run` (an exit code on Windows, a signal on Linux; [Commands specification](commands.md#cuno-run)).
 - A test that calls `skip` after a failed check fails (failure takes precedence over skip).
 - Test names and the `CUNO_TEST_RESULT` path are passed independently of the code page, on Windows too (Japanese names and paths can be used as they are).
@@ -218,8 +249,6 @@ None of the following is implemented. We think of each taking the shape below.
   - It applies to `cuno build`, `cuno run` and `cuno test` with that profile, and works with every framework. On Windows, cuno finds the sanitizer runtime library (DLL) and puts it on the program's `PATH`.
   - The available kinds depend on the compiler (MSVC supports only AddressSanitizer; Clang also supports UndefinedBehaviorSanitizer etc.). Unsupported combinations are an error (exit code 3).
   - Code can tell whether a sanitizer is enabled with `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC).
-- **Tests that expect a crash** (A only): `cuno_test_crashes("name", "text") { ... }` passes when the process terminates abnormally (a crash, `abort`, a sanitizer report, etc.) and standard error contains "text". If the text is empty, terminating abnormally is enough to pass. Finishing normally is a failure. The report shows the name of how the process stopped ([Commands specification](commands.md#cuno-run)).
-  - Reason: this is possible because each test runs in its own process. Checking the message tells apart a stop for a reason other than the expected one (another `assert`, for example). Specifying the kind of stop (memory violation, `abort`, etc.) would require deciding how Windows exception codes map to POSIX signals, and will be added when needed.
 - **JUnit report**: `cuno test --junit <path>` writes JUnit-format XML with one testcase per test, where each failure includes the location and values of the check. The same for every framework.
   - Reason: CI can show the results of cuno's tests in its own UI.
 - **Coverage**: `cuno test --coverage` produces an HTML report (uses llvm-cov with Clang).

@@ -122,6 +122,45 @@ cuno_test("add is commutative") {
 - Subdirectories of `tests/` are where helper code shared between tests goes. They don't become test executables themselves ([Testing specification](../specs/testing.md#execution)).
 - Our recommendation: check implementation details in the same file as the code, and the usage seen from outside in `tests/` ([Testing specification](../specs/testing.md#recommended-split-and-the-cuno-new-sample)).
 
+## Checking that code stops
+
+You can also test that bad input stops the code (an `abort` or an `assert`). The second argument of `cuno_test_crashes` is the text that should appear on standard error when that happens.
+
+```c
+// src/parse.c
+#include <stdio.h>
+#include <stdlib.h>
+
+int parse_length(const char *text) {
+    if (text == NULL) {
+        fputs("parse: null input\n", stderr);
+        abort();
+    }
+    int n = 0;
+    while (text[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+#include <cuno/test.h>
+
+cuno_test_crashes("null input is refused", "parse: null input") {
+    parse_length(NULL);
+}
+```
+
+- The test passes when the process terminates abnormally (a crash, `abort`, a sanitizer report and so on) and standard error contains the text. Make the text `""` and stopping is enough to pass.
+- If it runs to the end, it fails. It also fails if it stopped for some other reason (the text is missing), so you can check that it stopped exactly where you expected.
+- `assert` is gone under `--release`, so run a test that checks an `assert` stops the code in a development build. For the text, pick an ASCII part of the message (MSVC's `assert` writes non-ASCII characters as `?`).
+- Every test runs in its own process, so only that test stops. The other tests keep going ([Testing specification](../specs/testing.md#tests-that-expect-a-crash)).
+
+```text
+test null input is refused ... ok (exit code 3)
+```
+
+How it stopped differs by OS: on Linux it reads `ok (killed by signal 6, SIGABRT)`.
+
 ## Running tests
 
 Only want some of the tests? Pass part of their name. Done.
@@ -181,6 +220,5 @@ Got tests written with GoogleTest, Catch2 or doctest? Put the framework's name (
 ## Planned
 
 - Sanitizers (`cuno test --sanitize address` and the like): Planned (M10, #517).
-- Tests that check that something crashes: Planned (M10, #536).
 - Coverage (`cuno test --coverage`) and benchmarks (`cuno bench`): Planned (M10, [roadmap](../roadmap.md#m10-testing-enhancements)).
 - Testing in OS, embedded and other environments without a standard library: Planned (no date set, [roadmap](../roadmap.md#future-considerations)).

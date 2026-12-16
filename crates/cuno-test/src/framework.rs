@@ -139,6 +139,7 @@ impl Framework {
                             line: number(place, "line"),
                             macro_api: false,
                             unit: 0,
+                            crash: None,
                         }
                     })
                     .collect())
@@ -153,6 +154,7 @@ impl Framework {
                         line: attribute_number(test, "line"),
                         macro_api: false,
                         unit: 0,
+                        crash: None,
                     })
                     .collect())
             }
@@ -480,6 +482,7 @@ fn registration(name: String, test: &Value) -> Registration {
         line: number(test, "line"),
         macro_api: false,
         unit: 0,
+        crash: None,
     }
 }
 

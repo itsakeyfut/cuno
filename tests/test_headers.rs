@@ -942,6 +942,74 @@ fn a_normal_build_compiles_no_test() {
     }
 }
 
+/// A test expecting a crash, in C and in each C++ standard, under the
+/// promised warning flags: with `CUNO_TEST` it registers and `--list`
+/// gives its text; without, it compiles to nothing that needs the runtime
+/// (testing.md, "Tests that expect a crash", "Common rules").
+///
+/// Mutation: drop or misspell `cuno_test_crashes` for a normal build, pass
+/// its text through an old-style cast, or register it as a plain test;
+/// this test fails.
+#[test]
+fn a_crash_test_registers_and_builds_cleanly() {
+    let source = |name: &str| {
+        format!("#include <cuno/test.h>\ncuno_test_crashes(\"{name}\", \"why\") {{}}\n")
+    };
+    let main = "int main(void) { return 0; }\n";
+    for &compiler in COMPILERS {
+        let p = Project::new()
+            .file("c.c", &source("c stops"))
+            .file("main.c", main)
+            .file("cxx17.cpp", &source("cxx17 stops"))
+            .file("cxx20.cpp", &source("cxx20 stops"))
+            .file("cxx23.cpp", &source("cxx23 stops"));
+        let files = |test: bool| {
+            [
+                (
+                    "c.c",
+                    Flags {
+                        std: Std::C11,
+                        test,
+                        ..TEST
+                    },
+                ),
+                ("cxx17.cpp", Flags { test, ..CXX17 }),
+                ("cxx20.cpp", Flags { test, ..CXX20 }),
+                ("cxx23.cpp", Flags { test, ..CXX23 }),
+            ]
+        };
+        let Some(exe) = build(&p, compiler, &files(true), true, "crash") else {
+            continue;
+        };
+        let listed = list(&p, &exe);
+        for (name, file) in [
+            ("c stops", "c.c"),
+            ("cxx17 stops", "cxx17.cpp"),
+            ("cxx20 stops", "cxx20.cpp"),
+            ("cxx23 stops", "cxx23.cpp"),
+        ] {
+            assert!(
+                listed.contains(&format!("test {name} {file} 2 macro 0 why")),
+                "{}: {listed}",
+                compiler.name()
+            );
+        }
+        let mut normal_files = files(false).to_vec();
+        normal_files.push((
+            "main.c",
+            Flags {
+                std: Std::C11,
+                test: false,
+                ..TEST
+            },
+        ));
+        let Some(normal) = build(&p, compiler, &normal_files, false, "normal") else {
+            continue;
+        };
+        assert_eq!(p.run(&normal, &[]).code, Some(0), "{}", compiler.name());
+    }
+}
+
 const EDGE_CPP: &str = r#"#include <climits>
 #include <cuno/test.h>
 cuno_test("signs") { unsigned max = UINT_MAX; cuno_check_eq(-1, max); cuno_check_lt(-1, 0u); }

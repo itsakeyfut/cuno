@@ -17,15 +17,20 @@
  * separated by a tab, with backslash, tab, CR and LF in a field written as
  * \\, \t, \r and \n:
  *
- *   test <name> <file> <line> <api> <unit>
+ *   test <name> <file> <line> <api> <unit> [<crash>]
  *                                  a registration (--list); <api> is always
  *                                  `macro` and <unit> always 0, kept for
  *                                  the cuno that reads them until the next
- *                                  release drops both. One test compiled
- *                                  into several translation units has a
- *                                  record for each; cuno decides which are
- *                                  the same place, by the file system
- *                                  rather than by how <file> is spelled.
+ *                                  release drops both. <crash>, present for
+ *                                  a cuno_test_crashes test alone, is the
+ *                                  text its standard error must hold when
+ *                                  its process ends abnormally, which cuno
+ *                                  checks; it may be empty. One test
+ *                                  compiled into several translation units
+ *                                  has a record for each; cuno decides
+ *                                  which are the same place, by the file
+ *                                  system rather than by how <file> is
+ *                                  spelled.
  *   fail <file> <line> <message>   a check failed (the test goes on unless
  *                                  it was a require)
  *   info <text>                    supplementary information
@@ -78,6 +83,9 @@ typedef struct cuno_test_entry {
     const char *file;
     int line;
     void (*run)(void *);
+    /* For cuno_test_crashes, the text expected in standard error; NULL for
+     * a test that should end normally. */
+    const char *crash;
     struct cuno_test_entry *next;
 } cuno_test_entry;
 
@@ -94,8 +102,8 @@ static int cuno_test_after(const cuno_test_entry *a, const cuno_test_entry *b) {
     return order > 0 || (order == 0 && a->line >= b->line);
 }
 
-void cuno_test_register_macro(const char *name, const char *file, int line,
-                              void (*run)(void *)) {
+static void cuno_test_add(const char *name, const char *crash, const char *file, int line,
+                          void (*run)(void *)) {
     cuno_test_entry *entry = (cuno_test_entry *)calloc(1, sizeof *entry);
     if (entry == NULL) {
         fputs("error: out of memory registering tests\n", stderr);
@@ -105,6 +113,7 @@ void cuno_test_register_macro(const char *name, const char *file, int line,
     entry->file = file;
     entry->line = line;
     entry->run = run;
+    entry->crash = crash;
     /* Kept in order of file, then line, after any registered at the same
      * place: compilers run a file's initialisers in different orders (GCC
      * runs its constructors last first), and the list is the same on all.
@@ -129,6 +138,15 @@ void cuno_test_register_macro(const char *name, const char *file, int line,
     }
 }
 
+void cuno_test_register_macro(const char *name, const char *file, int line,
+                              void (*run)(void *)) {
+    cuno_test_add(name, NULL, file, line, run);
+}
+
+void cuno_test_register_crash(const char *name, const char *text, const char *file, int line,
+                              void (*run)(void *)) {
+    cuno_test_add(name, text, file, line, run);
+}
 
 static void cuno_test_field(const char *text) {
     fputc('\t', cuno_test_out);
@@ -372,6 +390,9 @@ static int cuno_test_main(int argc, char **argv) {
             cuno_test_number(entry->line);
             cuno_test_field("macro");
             cuno_test_number(0);
+            if (entry->crash != NULL) {
+                cuno_test_field(entry->crash);
+            }
             cuno_test_end_record();
         }
         return 0;
@@ -410,6 +431,10 @@ static int cuno_test_main(int argc, char **argv) {
  * duplicate the linker refuses, rather than an entry point it prefers and
  * the tests never running. */
 #include <shellapi.h>
+/* The debug C runtime (`/MDd`, `/MTd`) reports through a window of its own. */
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 /* For the MSVC ABI's linkers; MinGW's GCC links shell32 by default, and
  * warns about the pragma (an error under warnings-as-errors). */
 #if defined(_MSC_VER)
@@ -417,7 +442,24 @@ static int cuno_test_main(int argc, char **argv) {
 #endif
 int main(void) {
     int argc = 0;
-    wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t **wargv;
+    /* No window ever waits for a click: the C runtime's messages (an
+     * assert, abort) go to standard error, abort does not hand the process
+     * to Windows Error Reporting, and a crash shows no dialog. A test that
+     * stops then ends at once, with its message where cuno captures it
+     * (testing.md, "Tests that expect a crash"). */
+    _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _CALL_REPORTFAULT);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#if defined(_MSC_VER) && defined(_DEBUG)
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+    wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
     char **argv;
     int i;
     if (wargv == NULL) {

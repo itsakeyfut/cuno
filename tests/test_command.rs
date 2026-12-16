@@ -283,6 +283,115 @@ fn an_unlisted_executable_exits_1() {
     }
 }
 
+/// Tests that expect a crash: a null dereference with no text and an
+/// `abort` with its text, alone or amid other output, pass, naming how the
+/// process ended, and one that skips is skipped; one that ends
+/// normally, by returning or by `exit(0)`, one that fails a check first, a
+/// `require` that ends it, and an `abort` without the text all fail, each
+/// saying why (`testing.md`, "Tests that expect a crash").
+///
+/// Mutation: pass a test that ends normally or with exit code 0, ignore
+/// the text or match it only at the start, take a failed check or a
+/// `require` for a crash, fail a skip, or leave the crash text out of
+/// `--list`; this test fails.
+#[test]
+fn a_test_that_expects_a_crash() {
+    let crashes = r#"#include <cstdio>
+#include <cstdlib>
+#include <cuno/test.h>
+cuno_test_crashes("null", "") { int *volatile p = nullptr; *p = 1; }
+cuno_test_crashes("aborts", "bad state") { std::fputs("bad state\n", stderr); std::abort(); }
+cuno_test_crashes("aborts otherwise", "bad state") { std::fputs("something else went wrong\n", stderr); std::abort(); }
+cuno_test_crashes("returns", "") {}
+cuno_test_crashes("exits 0", "") { std::exit(0); }
+cuno_test_crashes("fails a check", "") { cuno_check(false); int *volatile p = nullptr; *p = 1; }
+cuno_test_crashes("requires", "") { cuno_require(false); }
+cuno_test_crashes("says it amid", "bad state") { std::fputs("first, bad state, then more\n", stderr); std::abort(); }
+cuno_test_crashes("skips", "") { cuno_skip("not here"); }
+"#;
+    let (null, abort) = if cfg!(windows) {
+        ("exit code 0xC0000005, access violation", "exit code 3")
+    } else {
+        (
+            "killed by signal 11, SIGSEGV",
+            "killed by signal 6, SIGABRT",
+        )
+    };
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let p = project("").file("tests/crashes.cpp", crashes);
+        let run = p.cuno(&["test", "--compiler", name]);
+        let err = run.stderr.replace("\r\n", "\n");
+        assert_eq!(run.code, Some(1), "{name}:\n{err}");
+        for line in [
+            format!("test null ... ok ({null})\n"),
+            format!("test aborts ... ok ({abort})\n"),
+            format!("test says it amid ... ok ({abort})\n"),
+            "test skips ... skipped (not here)\n".to_owned(),
+            "test aborts otherwise ... FAILED\n".to_owned(),
+            "test returns ... FAILED\n".to_owned(),
+            "test exits 0 ... FAILED\n".to_owned(),
+            "test fails a check ... FAILED\n".to_owned(),
+            "test requires ... FAILED\n".to_owned(),
+            format!(
+                "---- aborts otherwise ----\nthe test ended abnormally ({abort}), but its standard error does not contain `bad state`\n"
+            ),
+            "---- returns ----\nthe test was expected to crash, but ran to its end\n".to_owned(),
+            "---- exits 0 ----\nthe test was expected to crash, but ended with exit code 0\n"
+                .to_owned(),
+            "---- fails a check ----\ntests/crashes.cpp:9: check(false) failed\n".to_owned(),
+            "---- requires ----\ntests/crashes.cpp:10: require(false) failed\n".to_owned(),
+            "test result: FAILED. 3 passed; 5 failed; 1 skipped; finished in ".to_owned(),
+        ] {
+            assert!(err.contains(&line), "{name}: no {line:?} in\n{err}");
+        }
+    }
+}
+
+/// With the debug C runtime (`/MDd`), whose reports otherwise open a
+/// window that waits for a click, `abort` and `assert` write to standard
+/// error and the test ends at once: the debug runtime's own "abort() has
+/// been called" is there to match (`testing.md`, "Tests that expect a
+/// crash").
+///
+/// Mutation: leave the debug runtime's reports where they were (a window
+/// opens, nothing reaches standard error); this test fails.
+#[cfg(windows)]
+#[test]
+fn a_crash_under_the_debug_runtime_opens_no_window() {
+    let source = r#"#include <cassert>
+#include <cstdlib>
+#include <cuno/test.h>
+cuno_test_crashes("abort", "abort() has been called") { std::abort(); }
+cuno_test_crashes("assert", "x == 1") { int x = 0; assert(x == 1); }
+"#;
+    for (name, compiler) in [("msvc", Compiler::Msvc), ("clang-cl", Compiler::ClangCl)] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!("{MANIFEST}\n[build.{name}]\nflags = [\"/MDd\"]\n"),
+            )
+            .file("src/main.cpp", "int main() { return 0; }\n")
+            .file("src/t.cpp", source);
+        let run = p.cuno(&["test", "--compiler", name]);
+        let err = run.stderr.replace("\r\n", "\n");
+        assert_eq!(run.code, Some(0), "{name}:\n{err}");
+        assert!(
+            err.contains("test abort ... ok (exit code 3)\n"),
+            "{name}:\n{err}"
+        );
+        assert!(
+            err.contains("test assert ... ok (exit code 3)\n"),
+            "{name}:\n{err}"
+        );
+    }
+}
+
 /// A test in a header two sources include is refused when listed, with
 /// its place and how to fix it, and the run exits 1; the same header in one
 /// source alone runs its test once (`testing.md`, "Common rules").
