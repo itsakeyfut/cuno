@@ -646,6 +646,8 @@ pub struct Test {
     /// `timeout`: how many seconds one test may run before it is stopped,
     /// `0` for no limit (`docs/en/specs/testing.md`, "Execution").
     pub timeout: u64,
+    /// `isolation`.
+    pub isolation: Isolation,
 }
 
 /// `[test] timeout` when it is not written.
@@ -870,12 +872,24 @@ choices!(
     }
 );
 
+choices!(
+    /// `[test] isolation`: how tests are run (`docs/en/specs/testing.md`,
+    /// "Execution").
+    Isolation {
+        /// One test to a process.
+        Process = "process",
+        /// Several tests in turn in one process.
+        Batch = "batch",
+    }
+);
+
 impl Default for Test {
     fn default() -> Test {
         Test {
             framework: Framework::Cuno,
             location: None,
             timeout: DEFAULT_TEST_TIMEOUT,
+            isolation: Isolation::Process,
         }
     }
 }
@@ -1155,6 +1169,7 @@ struct RawLib {
 struct RawTest {
     framework: Option<String>,
     timeout: Option<toml::Value>,
+    isolation: Option<String>,
 }
 
 /// The keys cuno knows in the table at `parent` of a `Cuno.toml`, a
@@ -2269,6 +2284,14 @@ impl Check<'_> {
         let raw_test = raw.test.unwrap_or_default();
         let test = Test {
             timeout: self.test_timeout(raw_test.timeout)?,
+            isolation: self
+                .choice(
+                    "test.isolation",
+                    raw_test.isolation,
+                    Isolation::parse,
+                    Isolation::ALL,
+                )?
+                .unwrap_or(Isolation::Process),
             ..match raw_test.framework {
                 None => Test::default(),
                 Some(name) => Test {
@@ -3091,6 +3114,23 @@ mod tests {
         assert_eq!((both.framework, both.timeout), (Framework::Doctest, 7));
     }
 
+    /// `[test] isolation`: one test to a process unless `batch` is written
+    /// (`docs/en/specs/manifest.md`, "`[test]`").
+    ///
+    /// Mutation: default to `batch`, or ignore the value written; this test
+    /// fails.
+    #[test]
+    fn isolation_is_a_process_per_test_unless_batch() {
+        let base = "[package]\nname = \"t\"\nversion = \"0.1.0\"\n";
+        assert_eq!(read(base).unwrap().value.test.isolation, Isolation::Process);
+        let with = |text: &str| read(&format!("{base}[test]\n{text}")).unwrap().value.test;
+        assert_eq!(with("isolation = \"batch\"\n").isolation, Isolation::Batch);
+        assert_eq!(
+            with("isolation = \"process\"\n").isolation,
+            Isolation::Process
+        );
+    }
+
     /// `[lib]` alone is a static library with `include/` for its public
     /// headers; `public-headers` is resolved against the root, in the order
     /// written; no `[lib]` is no library.
@@ -3438,6 +3478,11 @@ indent-width = 2
                 "not a version requirement",
             ),
             ("[test]\nframework = \"unity\"\n", 5, "not one of cuno"),
+            (
+                "[test]\nisolation = \"thread\"\n",
+                5,
+                "not one of process, batch",
+            ),
             (
                 "[test]\ntimeout = -1\n",
                 5,

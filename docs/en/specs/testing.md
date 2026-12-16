@@ -225,12 +225,25 @@ cuno_test("null is refused") {
   - Even if one test crashes (invalid memory access, etc.), the other tests continue and only that test is reported as failed. This is especially important in C/C++.
 - Cost: slower by the cost of process startup. In #933, on Windows it took about 14 ms per test (about 12 ms of which was starting the process itself), and 4.2 seconds for 1,000 tests (GoogleTest, running them in one process, took 11 ms). On Linux, 1,000 tests took 0.3 seconds.
 
+### Execution model: running tests together
+
+With `[test] isolation = "batch"` ([Configuration files specification](manifest.md#test)), several tests run one after another in one process. The default is `"process"` (one process per test, as above).
+
+- For each test executable, cuno splits the tests into batches, runs each batch in one process, and runs the batches in parallel. The number of batches is at least the number of parallel jobs (or the number of tests, when there are fewer), and the tests are shared out as evenly as possible. A batch holds at most 64 tests, and a batch whose names add up to more than 8,000 characters is split (because of the length limit of a command line on Windows).
+- The result of each test in a batch is read from the result file that the process writes. For cuno's tests, `--exact` is passed to the runtime library several times. For GoogleTest the names are joined with `:` in `--gtest_filter`, for Catch2 with `,` in the test spec, and for doctest with `,` in `--test-case`. A test whose name contains a character that the framework uses as a separator or for filtering and that cannot be escaped (`:`, `*`, `?` and `-` in GoogleTest; `*` and `?` in doctest) is not put in a batch and runs in its own process.
+- When a batch's process ends with a non-zero exit code (a failed check, a crash, the way a `cuno_expect_crash` test stops, or exceeding the time limit), every test in that batch is run again one test per process, and those results are shown. A test that reported no result in a batch that ended with 0 (such as a test after `cuno_skip` ended the process) is run again in the same way.
+  - The time limit of a batch is the limit for one test multiplied by the number of tests in the batch. When tests are run again, the limit for one test is used.
+  - With `--fail-fast`, once a test fails while tests are being run again, the rest of that batch's tests are not started (they count as tests not run).
+  - Reason: the failed and stopped tests can be identified without interpreting output, and a failed test's details and output are that test's own. The extra cost is paid only on failure.
+- The output of a batch that passed is shown, only with `--nocapture`, all together right after the line of the batch's last test.
+- Reason: when several tests share one process, state changed by one test (global variables, `static` variables) remains for the next, and a test that would fail on its own can pass (reporting success wrongly). So whether to batch is the user's choice, and the default is one process per test.
+
 ### Contract between cuno and test executables
 
 | Argument | Behavior |
 |---|---|
 | `--list` | Reports the registered tests, each registration with its name, file and line. The entry-point and translation-unit fields, which used to tell the modern API apart, now always hold `macro` and `0`, and are removed in the next version |
-| `--exact <name>` | Runs only the specified test |
+| `--exact <name>` | Runs only the specified test. When given more than once, runs those tests one after another in one process, and before each test's records writes a `start` record naming that test (see "Execution model: running tests together" above) |
 
 - Results are returned via the exit code (`0` = success, anything else = failure).
 - The list of tests and each test's result (passed, failed or skipped and why, the location and values of a failed check, and `info` notes) are written, in a format interpreted only by cuno, to the file that cuno names in the environment variable `CUNO_TEST_RESULT`. Standard output and standard error belong to the user: cuno captures and displays them but does not interpret their contents (except for searching, in a test that expects a crash, for the text the test itself declared).

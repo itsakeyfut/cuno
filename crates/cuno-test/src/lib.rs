@@ -119,6 +119,8 @@ pub struct TestRun<'a> {
     pub timeout: Option<Duration>,
     /// `--fail-fast`: start no test after one has failed.
     pub fail_fast: bool,
+    /// `[test] isolation = "batch"`: run several tests in one process.
+    pub batch: bool,
     /// The project's root: where tests run, what places in failures are
     /// shown relative to, and where `tests/` is.
     pub root: &'a Path,
@@ -487,7 +489,8 @@ fn run_executable(
     // Singular for one, plural for any other count (`testing.md`, "Output").
     let plural = if names.len() == 1 { "" } else { "s" };
     shell.raw(format!("\nrunning {} test{plural}\n", names.len()).as_bytes());
-    let queue: Mutex<VecDeque<(usize, &ToRun)>> = Mutex::new(names.iter().enumerate().collect());
+    let queue: Mutex<VecDeque<Vec<(usize, &ToRun)>>> =
+        Mutex::new(groups(names, r.jobs, r.batch, exe.framework).into());
     let (sender, receiver) = mpsc::channel::<Outcome>();
     let mut failures: Vec<Outcome> = Vec::new();
     let mut cases: Vec<junit::Case> = Vec::new();
@@ -508,15 +511,22 @@ fn run_executable(
                         break;
                     }
                     let next = queue.lock().unwrap().pop_front();
-                    let Some((position, name)) = next else { break };
-                    let file = results.join((r.result_file)(index, position));
-                    let outcome = run_test(r, exe, &file, name);
+                    let Some(group) = next else { break };
+                    let outcomes = match group.as_slice() {
+                        [(position, name)] => {
+                            let file = results.join((r.result_file)(index, *position));
+                            vec![run_test(r, exe, &file, name)]
+                        }
+                        _ => run_group(r, exe, results, index, &group, stop),
+                    };
                     // Set by the worker that saw it, before it could take
                     // another.
-                    if r.fail_fast && outcome.verdict == Verdict::Failed {
+                    if r.fail_fast && outcomes.iter().any(|o| o.verdict == Verdict::Failed) {
                         stop.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
-                    let _ = sender.send(outcome);
+                    for outcome in outcomes {
+                        let _ = sender.send(outcome);
+                    }
                 }
             });
         }
@@ -678,6 +688,140 @@ struct ToRun {
     name: String,
 }
 
+/// The most tests run together in one process (`testing.md`, "Execution
+/// model: running tests together").
+const MOST_TOGETHER: usize = 64;
+
+/// The most characters a group's names may take together: a command line
+/// on Windows holds 32,767, and a group's names are on it.
+const MOST_NAME_LENGTH: usize = 8_000;
+
+/// `names` as the processes to run them in, by their first test's place:
+/// each alone, or under `batch` in at least as many groups as `jobs` (as
+/// many as there are tests, when fewer), the tests shared out as evenly as
+/// can be, at most [`MOST_TOGETHER`] to a group and [`MOST_NAME_LENGTH`] of
+/// names; a test whose name the framework cannot list with others runs
+/// alone (`testing.md`, "Execution model: running tests together").
+fn groups(
+    names: &[ToRun],
+    jobs: usize,
+    batch: bool,
+    framework: Framework,
+) -> Vec<Vec<(usize, &ToRun)>> {
+    if !batch {
+        return names.iter().enumerate().map(|test| vec![test]).collect();
+    }
+    let mut groups: Vec<Vec<(usize, &ToRun)>> = Vec::new();
+    let mut together: Vec<(usize, &ToRun)> = Vec::new();
+    for (position, test) in names.iter().enumerate() {
+        if framework.can_run_together(&test.name) {
+            together.push((position, test));
+        } else {
+            groups.push(vec![(position, test)]);
+        }
+    }
+    let n = together.len();
+    if n > 0 {
+        let count = jobs.max(1).max(n.div_ceil(MOST_TOGETHER)).min(n);
+        let (base, extra) = (n / count, n % count);
+        let mut rest = together.into_iter();
+        for k in 0..count {
+            let size = base + usize::from(k < extra);
+            let mut group: Vec<(usize, &ToRun)> = Vec::new();
+            let mut length = 0;
+            for test in rest.by_ref().take(size) {
+                if !group.is_empty() && length + test.1.name.len() > MOST_NAME_LENGTH {
+                    groups.push(std::mem::take(&mut group));
+                    length = 0;
+                }
+                length += test.1.name.len() + 1;
+                group.push(test);
+            }
+            if !group.is_empty() {
+                groups.push(group);
+            }
+        }
+    }
+    groups.sort_by_key(|group| group[0].0);
+    groups
+}
+
+/// Runs `group` of `exe` in one process, its results in the file of its
+/// first test, and judges each by its part of that file. When the process
+/// ends with anything but 0 (a failure, a crash, past its limit of the
+/// per-test limit times the group's size), every test of the group runs
+/// again alone, its verdict and output its own; a test the file does not
+/// report (one after a `cuno_skip`, which ends the process) runs again
+/// alone too (`testing.md`, "Execution model: running tests together").
+fn run_group(
+    r: &TestRun<'_>,
+    exe: &TestExecutable,
+    results: &Path,
+    index: usize,
+    group: &[(usize, &ToRun)],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Vec<Outcome> {
+    let started = Instant::now();
+    let file = results.join((r.result_file)(index, group[0].0));
+    let names: Vec<&str> = group.iter().map(|(_, test)| test.name.as_str()).collect();
+    let Invocation { args, vars } = exe.framework.running_together(&names, &file);
+    let env = with_vars(r.env, vars);
+    let limit = r
+        .timeout
+        .map(|limit| limit.saturating_mul(u32::try_from(group.len()).unwrap_or(u32::MAX)));
+    let ran = r.launcher.launch(&exe.path, &args, &env, r.root, limit);
+    let text = result_text(&file);
+    // The file is the first test's too, were it to run alone.
+    let _ = std::fs::remove_file(&file);
+    // A test run again alone, unless `--fail-fast` has stopped the run:
+    // one a stop leaves out is a test not run (`testing.md`, "Execution").
+    let alone = |position: usize, test: &ToRun| {
+        if r.fail_fast && stop.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        let outcome = run_test(
+            r,
+            exe,
+            &results.join((r.result_file)(index, position)),
+            test,
+        );
+        if r.fail_fast && outcome.verdict == Verdict::Failed {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Some(outcome)
+    };
+    let output = match ran {
+        Ok(output) if !output.timed_out && output.code == Some(0) => output,
+        _ => {
+            return group
+                .iter()
+                .filter_map(|(p, test)| alone(*p, test))
+                .collect();
+        }
+    };
+    let seconds = started.elapsed().as_secs_f64() / group.len() as f64;
+    let mut outcomes = Vec::with_capacity(group.len());
+    for (i, (position, test)) in group.iter().enumerate() {
+        // The group's output goes with its last test, shown under
+        // `--nocapture` after the group's tests.
+        let shown = if i + 1 == group.len() {
+            output.clone()
+        } else {
+            ProcessOutput {
+                code: output.code,
+                ..ProcessOutput::default()
+            }
+        };
+        let outcome = judge(exe, &test.name, shown, text.clone(), true);
+        if outcome.report.ending == Ending::Unfinished {
+            outcomes.extend(alone(*position, test));
+        } else {
+            outcomes.push(Outcome { seconds, ..outcome });
+        }
+    }
+    outcomes
+}
+
 /// Runs `test` of `exe` alone, its result in `file`, and judges it by that
 /// file (`testing.md`, "Contract between cuno and test executables"),
 /// timing it.
@@ -725,14 +869,35 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
             seconds: 0.0,
         };
     }
-    let text = match read_text(file) {
+    judge(exe, name, output, result_text(file), false)
+}
+
+/// What a result file holds: `None` when there is none, a test that did not
+/// finish; an `Err` note when it cannot be read.
+fn result_text(file: &Path) -> Result<Option<String>, String> {
+    match read_text(file) {
         Ok(text) => Ok(Some(text)),
         // No file is a test that did not finish, which the report says.
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read the test's result: {e}")),
-    };
+    }
+}
+
+/// The verdict on test `name`, from how its process ended (`output`) and
+/// what its result file holds (`text`), shared with others that ran with it
+/// when `together`.
+fn judge(
+    exe: &TestExecutable,
+    name: &str,
+    output: ProcessOutput,
+    text: Result<Option<String>, String>,
+    together: bool,
+) -> Outcome {
     let (report, note) = match text {
-        Ok(text) => match exe.framework.parse_report(name, text.as_deref()) {
+        Ok(text) => match exe
+            .framework
+            .parse_report_of(name, text.as_deref(), together)
+        {
             Ok(report) => (report, None),
             Err(e) => (no_report(), Some(e.to_string())),
         },
@@ -926,6 +1091,8 @@ mod tests {
         timeout: Option<Duration>,
         /// `--fail-fast`.
         fail_fast: bool,
+        /// `[test] isolation = "batch"`.
+        batch: bool,
     }
 
     impl Launcher for Fake {
@@ -976,6 +1143,33 @@ mod tests {
             std::thread::sleep(self.hold);
             self.running.fetch_sub(1, Ordering::SeqCst);
             self.results.lock().unwrap().push(result.clone());
+            // Several `--exact`: run together, as cuno's runtime does, each
+            // test's records after its `start`; a script that ends early
+            // (a skip) leaves the rest unreported; the process fails when
+            // any did.
+            if args.len() > 2 {
+                let mut text = String::new();
+                let mut code = Some(0);
+                for name in args.iter().skip(1).step_by(2) {
+                    let name = name.to_str().unwrap();
+                    let script = &self.tests[name];
+                    text.push_str(&format!("start\t{name}\n"));
+                    text.push_str(script.records.unwrap_or(""));
+                    if script.code != Some(0) {
+                        code = script.code;
+                        break;
+                    }
+                    if script.records.is_some_and(|r| r.starts_with("skip")) {
+                        break;
+                    }
+                }
+                std::fs::write(result, text)?;
+                return Ok(ProcessOutput {
+                    code,
+                    stdout: b"together\n".to_vec(),
+                    ..ProcessOutput::default()
+                });
+            }
             let script = self.tests[args[1].to_str().unwrap()].clone();
             if script.cannot_start {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "gone"));
@@ -1060,6 +1254,7 @@ mod tests {
                 jobs,
                 timeout: fake.timeout.or(Some(Duration::from_secs(60))),
                 fail_fast: fake.fail_fast,
+                batch: fake.batch,
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
@@ -1252,6 +1447,186 @@ mod tests {
         let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
         assert_eq!((summary.passed, summary.failed, summary.not_run), (1, 1, 0));
         assert!(!out.contains("not run") && !out.contains("note:"), "{out}");
+    }
+
+    /// Under `batch`, tests run in groups of the tests divided by the jobs,
+    /// one process each, each judged by its part of the group's file; a
+    /// group that fails runs every test of it again alone, so a failure's
+    /// verdict and output are its own; a test a group left unreported (after
+    /// a skip ended the process) runs again alone (`testing.md`, "Execution
+    /// model: running tests together").
+    ///
+    /// Mutation: run each test alone; take a failing group's verdicts; drop
+    /// the rerun of an unreported test; size groups otherwise; this test
+    /// fails.
+    #[test]
+    fn batch_runs_tests_together_and_alone_only_when_needed() {
+        let launches = |fake: &Fake| fake.results.lock().unwrap().len();
+        // Six passing tests, two jobs: two groups of three.
+        let mut fake = Fake {
+            batch: true,
+            ..Fake::default()
+        };
+        let six = ["a", "b", "c", "d", "e", "f"];
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&six)));
+        for name in six {
+            fake.tests.insert(name.into(), passing());
+        }
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 2, false, None);
+        assert_eq!((summary.passed, summary.failed), (6, 0), "{out}");
+        assert_eq!(launches(&fake), 2, "{out}");
+        // A failure in a group: its tests run again alone, the failure's
+        // output its own.
+        fake.tests.insert(
+            "b".into(),
+            Script {
+                records: Some("fail\tC:/p/src/a.cpp\t3\tno\ndone\n"),
+                code: Some(1),
+                stdout: "b's own\n",
+                ..Script::default()
+            },
+        );
+        fake.results.lock().unwrap().clear();
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 2, false, None);
+        assert_eq!((summary.passed, summary.failed), (5, 1), "{out}");
+        assert_eq!(launches(&fake), 2 + 3, "{out}");
+        assert!(
+            out.contains("---- b ----\nsrc/a.cpp:3: no\nb's own\n"),
+            "{out}"
+        );
+        // A skip ends a group's process: those after it run alone.
+        fake.tests.insert(
+            "b".into(),
+            Script {
+                records: Some("skip\tlater\n"),
+                code: Some(0),
+                ..Script::default()
+            },
+        );
+        fake.results.lock().unwrap().clear();
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 2, false, None);
+        assert_eq!((summary.passed, summary.skipped), (5, 1), "{out}");
+        // The group of a, b, c, then c alone; the group of d, e, f.
+        assert_eq!(launches(&fake), 3, "{out}");
+    }
+
+    /// Groups: at least as many as the jobs (as many as the tests, when
+    /// fewer), shared out evenly, at most 64 tests and 8,000 characters of
+    /// names to one; a name the framework cannot list with others alone;
+    /// each test alone without `batch`.
+    ///
+    /// Mutation: size groups by the tests over the jobs rounded up; change
+    /// the cap; drop the length cap; put a GoogleTest name with `:` in a
+    /// group; this test fails.
+    #[test]
+    fn groups_share_tests_out_over_the_jobs() {
+        let tests = |names: Vec<String>| -> Vec<ToRun> {
+            names.into_iter().map(|name| ToRun { name }).collect()
+        };
+        let numbered = |n: usize| tests((0..n).map(|i| format!("t{i}")).collect());
+        let sizes = |names: &[ToRun], jobs: usize, framework: Framework| -> Vec<usize> {
+            groups(names, jobs, true, framework)
+                .iter()
+                .map(Vec::len)
+                .collect()
+        };
+        assert_eq!(
+            sizes(&numbered(10), 8, Framework::Cuno),
+            [2, 2, 1, 1, 1, 1, 1, 1]
+        );
+        assert_eq!(sizes(&numbered(3), 8, Framework::Cuno), [1, 1, 1]);
+        assert_eq!(sizes(&numbered(64), 1, Framework::Cuno), [64]);
+        assert_eq!(sizes(&numbered(65), 1, Framework::Cuno), [33, 32]);
+        let long = tests((0..3).map(|i| format!("{i}{}", "x".repeat(5000))).collect());
+        assert_eq!(sizes(&long, 1, Framework::Cuno), [1, 1, 1]);
+        let gtest = tests(vec!["S.a".into(), "S.b:c".into(), "S.d".into()]);
+        let made = groups(&gtest, 1, true, Framework::GoogleTest);
+        let names: Vec<Vec<&str>> = (made.iter())
+            .map(|g| g.iter().map(|(_, t)| t.name.as_str()).collect())
+            .collect();
+        assert_eq!(names, [vec!["S.a", "S.d"], vec!["S.b:c"]]);
+        assert_eq!(groups(&numbered(4), 1, false, Framework::Cuno).len(), 4);
+    }
+
+    /// Under `batch`: the group's limit is the per-test limit times its
+    /// size; a passing group's output is shown once, under `--nocapture`;
+    /// each test's time is its share of the group's; the group's results
+    /// go to its first test's file, removed before that test runs again
+    /// alone, so a test that then writes nothing is one that did not
+    /// finish; and `--fail-fast` stops the alone runs too.
+    ///
+    /// Mutation: give a group the per-test limit; show its output with
+    /// every test; give each test the group's whole time; leave the group's
+    /// file; keep running a failed group's tests alone after a failure
+    /// under `--fail-fast`; this test fails.
+    #[test]
+    fn a_group_s_limit_output_time_and_file() {
+        let mut fake = Fake {
+            batch: true,
+            hold: Duration::from_millis(90),
+            ..Fake::default()
+        };
+        let six = ["a", "b", "c", "d", "e", "f"];
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&six)));
+        for name in six {
+            fake.tests.insert(name.into(), passing());
+        }
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 2, true, None);
+        assert_eq!(out.matches("together\n").count(), 2, "{out}");
+        assert!(
+            (fake.limits.lock().unwrap().iter()).any(|l| *l == Some(Duration::from_secs(180))),
+            "{:?}",
+            fake.limits.lock().unwrap()
+        );
+        let case = &summary.suites[0].cases[0];
+        assert!(case.seconds < 0.075, "{}", case.seconds);
+        // The group's file is its first test's; that test crashing alone
+        // reads as one that did not finish, not as the group's records.
+        let mut fake = Fake {
+            batch: true,
+            ..Fake::default()
+        };
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["a", "b"])));
+        fake.tests.insert(
+            "a".into(),
+            Script {
+                code: Some(3),
+                ..Script::default()
+            },
+        );
+        fake.tests.insert("b".into(), passing());
+        let (_, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert!(
+            out.contains("---- a ----\nthe test ended without reporting a result (exit code 3)"),
+            "{out}"
+        );
+        let files = fake.results.lock().unwrap().clone();
+        assert_eq!(files[0], files[1], "{files:?}");
+        // `--fail-fast`: the failing group's tests run alone until one fails.
+        let mut fake = Fake {
+            batch: true,
+            fail_fast: true,
+            ..Fake::default()
+        };
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&six)));
+        for name in six {
+            fake.tests.insert(name.into(), passing());
+        }
+        fake.tests.insert(
+            "a".into(),
+            Script {
+                records: Some("fail\tC:/p/src/a.cpp\t3\tno\ndone\n"),
+                code: Some(1),
+                ..Script::default()
+            },
+        );
+        let (summary, _) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert_eq!((summary.failed, summary.not_run), (1, 5));
+        assert_eq!(fake.results.lock().unwrap().len(), 2);
     }
 
     /// A listing that runs past the limit is refused with the limit and how
@@ -1685,6 +2060,7 @@ mod tests {
                 jobs: 1,
                 timeout: None,
                 fail_fast: false,
+                batch: false,
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,

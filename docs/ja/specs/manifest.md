@@ -92,6 +92,7 @@ sources = ["src"]
 [test]
 framework = "cuno"         # 使用するテストフレームワーク（cuno / googletest / catch2 / doctest）
 timeout = 60               # 1 つのテストの時間制限（秒。0 で制限なし）
+isolation = "process"      # テストの動かし方（process / batch）
 
 [profile.dev]
 opt-level = 0              # 最適化レベル（0 / 1 / 2 / 3 / "s"）
@@ -451,6 +452,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 |---|---|---|
 | `framework` | `"cuno"` | 使用するテストフレームワーク |
 | `timeout` | `60` | 1 つのテストの時間制限（秒）。0 以上の整数で、`0` は制限なし。超えたテストは止めて失敗にする（[テストの仕様](testing.md#実行)）。`cuno test --timeout` で上書きする |
+| `isolation` | `"process"` | テストの動かし方 |
 
 `framework` の値:
 
@@ -462,6 +464,13 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `doctest` | doctest。同上 |
 
 どの値でも、cuno のテストは使える。ソース内テスト（`#ifdef CUNO_TEST`）は cuno のテストで書き、`tests/` では選んだフレームワークのテストと cuno のテストを一緒に書ける（[テストの仕様](testing.md#方針-a--b)）。
+
+`isolation` の値:
+
+| 値 | 意味 |
+|---|---|
+| `process` | 1 つのテストを 1 つのプロセスで動かす。テスト同士の状態が混ざらず、クラッシュしたテストだけが失敗になる。既定値 |
+| `batch` | 複数のテストを 1 つのプロセスで順に動かす。プロセスの起動が少ない分速いが、前のテストが変えた状態が次のテストに残る。失敗した組は、1 テスト 1 プロセスで動かし直して特定する（[テストの仕様](testing.md#実行方式-まとめて実行する)） |
 
 ### `[profile.<name>]`
 

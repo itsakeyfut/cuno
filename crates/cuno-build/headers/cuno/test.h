@@ -62,6 +62,9 @@ typedef struct cuno_test_entry {
     int line;
     void (*run)(void *);
     struct cuno_test_entry *next;
+    /* Whether `--exact` chose it: the runtime's, so that choosing several
+     * allocates nothing. */
+    int chosen;
 } cuno_test_entry;
 
 void cuno_test_register(cuno_test_entry *entry);
@@ -516,7 +519,7 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
         CUNO_TEST_CAT(cuno_test_body_, id)();                                                  \
     }                                                                                          \
     static cuno_test_entry CUNO_TEST_CAT(cuno_test_entry_, id) = {                             \
-        name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id), CUNO_TEST_NULL};                       \
+        name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id), CUNO_TEST_NULL, 0};                       \
     CUNO_TEST_REGISTER(id, cuno_test_register(&CUNO_TEST_CAT(cuno_test_entry_, id)))           \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void)
 #else

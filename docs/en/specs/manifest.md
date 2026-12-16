@@ -92,6 +92,7 @@ sources = ["src"]
 [test]
 framework = "cuno"         # Test framework to use (cuno / googletest / catch2 / doctest)
 timeout = 60               # Time limit for one test (seconds; 0 means no limit)
+isolation = "process"      # How tests are run (process / batch)
 
 [profile.dev]
 opt-level = 0              # Optimization level (0 / 1 / 2 / 3 / "s")
@@ -451,6 +452,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 |---|---|---|
 | `framework` | `"cuno"` | Test framework to use |
 | `timeout` | `60` | Time limit for one test (seconds). An integer of 0 or more; `0` means no limit. A test that exceeds it is stopped and fails ([Testing specification](testing.md#execution)). `cuno test --timeout` overrides it |
+| `isolation` | `"process"` | How tests are run |
 
 Values of `framework`:
 
@@ -462,6 +464,13 @@ Values of `framework`:
 | `doctest` | doctest. Same as above |
 
 Whatever the value, cuno's tests can be used. In-source tests (`#ifdef CUNO_TEST`) are written with cuno's tests, and in `tests/`, the chosen framework's tests and cuno's tests can be written together ([Testing specification](testing.md#policy-a--b)).
+
+Values of `isolation`:
+
+| Value | Meaning |
+|---|---|
+| `process` | Runs each test in its own process. State does not leak between tests, and only a test that crashes fails. Default |
+| `batch` | Runs several tests one after another in one process. Faster because fewer processes are started, but state changed by one test remains for the next. A batch that fails is run again one test per process to find which tests failed ([Testing specification](testing.md#execution-model-running-tests-together)) |
 
 ### `[profile.<name>]`
 

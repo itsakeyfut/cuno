@@ -1218,3 +1218,96 @@ fn fail_fast_stops_at_the_first_failure() {
         run.stderr
     );
 }
+
+/// Under `[test] isolation = "batch"`, tests run several to a process: 200
+/// passing tests take far fewer processes; a crash in a group fails that
+/// test alone, the tests after it still run and pass; a test expecting a
+/// crash passes; a hung test is stopped and fails alone; and a test that
+/// relies on state another left passes together and fails alone, the
+/// documented trade-off (`docs/en/specs/testing.md`, "Execution model:
+/// running tests together").
+///
+/// Mutation: ignore `isolation`; take a crashing group's verdicts; drop
+/// the rerun; this test fails.
+#[test]
+fn batch_runs_tests_several_to_a_process() {
+    let Some(&(name, _)) = COMPILERS.iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let mut many = String::from(
+        "#define _CRT_SECURE_NO_WARNINGS\n#include <stdio.h>\n#include <cuno/test.h>\n\
+         #ifdef _WIN32\n#include <process.h>\n#define PID _getpid()\n\
+         #else\n#include <unistd.h>\n#define PID getpid()\n#endif\n\
+         static void note_pid(void) {\n\
+         char name[64];\n\
+         FILE *f;\n\
+         snprintf(name, sizeof name, \"pid-%d.txt\", (int)PID);\n\
+         f = fopen(name, \"a\");\n\
+         if (f != NULL) { fputs(\"x\\n\", f); fclose(f); }\n\
+         }\n",
+    );
+    for i in 0..200 {
+        many.push_str(&format!("cuno_test(\"m{i:03}\") {{ note_pid(); }}\n"));
+    }
+    let state = "#include <cuno/test.h>\n\
+                 static int shared;\n\
+                 cuno_test(\"s1 sets\") { shared = 1; }\n\
+                 cuno_test(\"s2 relies\") { cuno_check_eq(shared, 1); }\n";
+    let edges = "#include <stdlib.h>\n#include <cuno/test.h>\n\
+                 #ifdef _WIN32\n#include <windows.h>\n#define PAUSE() Sleep(30000)\n\
+                 #else\n#include <unistd.h>\n#define PAUSE() sleep(30)\n#endif\n\
+                 cuno_test(\"e1 first\") { cuno_check(1); }\n\
+                 cuno_test(\"e2 crashes\") { abort(); }\n\
+                 cuno_test(\"e3 after the crash\") { cuno_check(1); }\n\
+                 cuno_test(\"e4 expects a crash\") { cuno_expect_crash(\"\"); abort(); }\n\
+                 cuno_test(\"e5 hangs\") { PAUSE(); }\n\
+                 cuno_test(\"e6 last\") { cuno_check(1); }\n";
+    let manifest = |isolation: &str| {
+        format!(
+            "[package]\nname = \"batch\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [test]\nisolation = \"{isolation}\"\n"
+        )
+    };
+    let p = Project::new()
+        .file("Cuno.toml", &manifest("batch"))
+        .file("src/main.c", "int main(void) { return 0; }\n")
+        .file("tests/many.c", &many)
+        .file("tests/state.c", state)
+        .file("tests/edges.c", edges);
+    let run = p.cuno(&["test", "--compiler", name, "-j", "1", "--timeout", "3"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    for line in [
+        "200 passed; 0 failed",
+        "test s2 relies ... ok",
+        "test e1 first ... ok",
+        "test e2 crashes ... FAILED",
+        "test e3 after the crash ... ok",
+        "test e4 expects a crash ... ok (",
+        "test e5 hangs ... FAILED",
+        "test e6 last ... ok",
+        "4 passed; 2 failed",
+    ] {
+        assert!(run.stderr.contains(line), "{line}\n{}", run.stderr);
+    }
+    // A file per process, a line per test in it: 200 tests, one job, in
+    // groups of at most 64.
+    let (mut processes, mut tests) = (0, 0);
+    for entry in std::fs::read_dir(p.path()).unwrap().map(Result::unwrap) {
+        if entry.file_name().to_string_lossy().starts_with("pid-") {
+            processes += 1;
+            tests += std::fs::read_to_string(entry.path())
+                .unwrap()
+                .lines()
+                .count();
+        }
+    }
+    assert_eq!((processes, tests), (4, 200));
+    // Alone, the test that relied on another's state fails.
+    std::fs::write(p.path().join("Cuno.toml"), manifest("process")).unwrap();
+    let run = p.cuno(&["test", "--compiler", name, "relies"]);
+    assert!(
+        run.code == Some(1) && run.stderr.contains("test s2 relies ... FAILED"),
+        "{}",
+        run.stderr
+    );
+}
