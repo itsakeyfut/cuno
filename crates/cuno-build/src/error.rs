@@ -541,6 +541,39 @@ impl CunoError for BuildError {
 mod tests {
     use super::*;
 
+    /// A refused sanitizer names the compiler, the sanitizer and the
+    /// profile, points at the compilers that have it, and exits 3
+    /// (`build.md`, "Sanitizers").
+    ///
+    /// Mutation: drop a part of the sentence, point at the wrong
+    /// compilers, or give it another exit class; this test fails.
+    #[test]
+    fn a_refused_sanitizer_says_where_it_is_had() {
+        let undefined = BuildError::SanitizerNotSupported {
+            compiler: "msvc",
+            sanitizer: "undefined",
+            profile: "asan".into(),
+        };
+        assert_eq!(
+            undefined.to_string(),
+            "msvc does not support `sanitize = [\"undefined\"]` in profile `asan`"
+        );
+        assert_eq!(
+            undefined.help().as_deref(),
+            Some("use clang or clang-cl for \"undefined\", or remove it from the profile")
+        );
+        assert_eq!(undefined.exit_class(), ExitClass::Setup);
+        let address = BuildError::SanitizerNotSupported {
+            compiler: "gcc",
+            sanitizer: "address",
+            profile: "asan".into(),
+        };
+        assert_eq!(
+            address.help().as_deref(),
+            Some("use msvc, clang-cl or clang for \"address\", or remove it from the profile")
+        );
+    }
+
     /// What a user reads, and the exit code, for the errors a build
     /// command meets once the package is laid out (`commands.md`, "`cuno
     /// run`" and "Exit codes").

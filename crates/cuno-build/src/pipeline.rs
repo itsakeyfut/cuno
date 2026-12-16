@@ -65,6 +65,10 @@ pub fn write_compile_commands(
             },
             false => error,
         };
+        // Described with the dev profile (build.md, "Output"), its
+        // sanitizers refused as a build of it would.
+        refuse_sanitizers(tool.selected.kind, target, &package.manifest, Profile::DEV)
+            .map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, &tool.rule_env, members)
             .map_err(named)?;
         let sources = sources::accepted(
@@ -94,6 +98,30 @@ pub fn write_compile_commands(
     }
     let context = ToolContext::of(tool.selected, &tool.include, target);
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
+}
+
+/// An error when `manifest`'s `profile` asks for a sanitizer `kind`
+/// cannot give a program for `target` (`docs/en/specs/build.md`,
+/// "Sanitizers"): every command that compiles with the profile refuses it
+/// alike, the editors' files included.
+fn refuse_sanitizers(
+    kind: cuno_toolchain::select::CompilerKind,
+    target: Target,
+    manifest: &cuno_manifest::Manifest,
+    profile: Profile,
+) -> Result<(), BuildError> {
+    match cuno_toolchain::flags::unsupported_sanitizer(
+        kind,
+        target,
+        manifest.profile_settings(profile).sanitize,
+    ) {
+        None => Ok(()),
+        Some(sanitizer) => Err(BuildError::SanitizerNotSupported {
+            compiler: kind.name(),
+            sanitizer,
+            profile: profile.as_str().to_owned(),
+        }),
+    }
 }
 
 /// A package's dev rules as an editor's files describe them, its own and
@@ -700,17 +728,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // A sanitizer the compiler cannot give is refused before anything is
     // built, rather than left out of a build that then claims to have it
     // (`build.md`, "Sanitizers").
-    if let Some(sanitizer) = cuno_toolchain::flags::unsupported_sanitizer(
-        tool.selected.kind,
-        target,
-        manifest.profile_settings(profile).sanitize,
-    ) {
-        return Err(BuildError::SanitizerNotSupported {
-            compiler: tool.selected.kind.name(),
-            sanitizer,
-            profile: profile.as_str().to_owned(),
-        });
-    }
+    refuse_sanitizers(tool.selected.kind, target, manifest, profile)?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } => false,
         Goal::Test => true,

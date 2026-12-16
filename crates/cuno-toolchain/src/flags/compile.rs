@@ -203,6 +203,13 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     // build.md, "Sanitizers": what a compiler cannot do was refused before.
     if let Some(flag) = sanitize_flag(input.kind, profile.sanitize) {
         out.0.push(flag.into());
+        // cl checks the copies of `memcpy` only as an intrinsic, which `/Od`
+        // leaves off, and warns, an error under `/WX`, that a build without
+        // debug information has AddressSanitizer on (build.md,
+        // "Sanitizers").
+        if input.kind == CompilerKind::Msvc {
+            out.push(&["/Oi", "/wd5072"]);
+        }
     }
 
     let define = if msvc_style { "/D" } else { "-D" };
@@ -515,7 +522,21 @@ pub fn asan_runtime_dir(kind: CompilerKind, executable: &Path) -> Option<PathBuf
                     .map(|e| e.path().join("lib").join("windows"))
                     .filter(|dir| dir.join(DLL).is_file())
                     .collect();
-            versions.sort();
+            // `lib/clang/<version>/lib/windows`, by the version's numbers:
+            // `22` is newer than `9`, which sorts after it as text.
+            let version = |dir: &PathBuf| -> Vec<u32> {
+                (dir.parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name))
+                .map(|v| {
+                    v.to_string_lossy()
+                        .split('.')
+                        .map(|n| n.parse().unwrap_or(0))
+                        .collect()
+                })
+                .unwrap_or_default()
+            };
+            versions.sort_by_key(version);
             versions.pop()
         }
         CompilerKind::AppleClang | CompilerKind::Gcc => None,
@@ -647,6 +668,44 @@ mod tests {
     /// Mutation: write two arguments, give MSVC the GNU spelling, let MSVC
     /// take `undefined` or MinGW's GCC `address`, or refuse Linux's GCC;
     /// this test fails.
+    /// The AddressSanitizer runtime is the one in the newest of several
+    /// LLVM versions side by side, compared by number, and none is found
+    /// where no version holds the DLL (`docs/en/specs/build.md`,
+    /// "Sanitizers").
+    ///
+    /// Mutation: compare the versions as text, or take any; this test
+    /// fails.
+    #[test]
+    fn the_newest_llvm_holds_the_asan_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let clang = bin.join("clang.exe");
+        assert_eq!(asan_runtime_dir(CompilerKind::Clang, &clang), None);
+        for version in ["9", "22", "18"] {
+            let dir = root
+                .path()
+                .join("lib/clang")
+                .join(version)
+                .join("lib/windows");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
+        }
+        assert_eq!(
+            asan_runtime_dir(CompilerKind::ClangCl, &bin.join("clang-cl.exe")),
+            Some(root.path().join("lib/clang/22/lib/windows"))
+        );
+        // MSVC's beside cl.exe, or none.
+        let cl = bin.join("cl.exe");
+        assert_eq!(asan_runtime_dir(CompilerKind::Msvc, &cl), None);
+        std::fs::write(bin.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
+        assert_eq!(asan_runtime_dir(CompilerKind::Msvc, &cl), Some(bin.clone()));
+        assert_eq!(
+            asan_runtime_dir(CompilerKind::Gcc, &bin.join("gcc.exe")),
+            None
+        );
+    }
+
     #[test]
     fn sanitizers_are_one_flag_or_refused() {
         let both = Sanitizers {
@@ -1315,6 +1374,19 @@ mod tests {
                     (&[], &["-flto"]),
                     (&[], &["-flto"]),
                     (&[], &["-flto", "-ffat-lto-objects"]),
+                ],
+            ),
+            (
+                // cl adds `/Oi`, for its `memcpy` checks, and `/wd5072`, its
+                // warning on a build without debug information (build.md,
+                // "Sanitizers").
+                "sanitize address",
+                |c| c.profile.sanitize.address = true,
+                [
+                    (&[], &["/fsanitize=address", "/Oi", "/wd5072"]),
+                    (&[], &["-fsanitize=address"]),
+                    (&[], &["-fsanitize=address"]),
+                    (&[], &["-fsanitize=address"]),
                 ],
             ),
             (

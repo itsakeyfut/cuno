@@ -496,15 +496,22 @@ fn junit_reports_every_test() {
 
 /// A package with `[profile.asan] sanitize = ["address"]`, on every
 /// compiler here that has AddressSanitizer: `cuno test --profile asan`
-/// runs a test that overflows a heap buffer and stops as it declared, and
+/// runs a test that overflows a heap buffer and one that copies over
+/// overlapping ranges (which MSVC reports only with `/Oi`), each stopping
+/// as it declared, and
 /// `cuno run --profile asan` shows the report with the source's line, the
 /// runtime's DLL found and put on `PATH` on Windows. MinGW's GCC and
 /// MSVC's `"undefined"` are refused with exit code 3, naming the compiler,
 /// the sanitizer and the profile (`build.md`, "Sanitizers").
 ///
+/// `cuno lint`'s compile_commands.json, of the dev profile, refuses the
+/// same.
+///
 /// Mutation: leave the sanitizer flag out of the compile or of the clang
-/// and clang-cl link, leave the DLL off `PATH`, or let MSVC take
-/// `"undefined"` or MinGW's GCC `"address"`; this test fails.
+/// and clang-cl link, leave `/Oi` off cl's compile, leave the DLL off
+/// `PATH`, let MSVC take
+/// `"undefined"` or MinGW's GCC `"address"`, or write compile_commands.json
+/// without refusing; this test fails.
 #[test]
 fn a_sanitizer_profile_catches_an_overflow() {
     let manifest = |extra: &str| {
@@ -521,13 +528,21 @@ fn a_sanitizer_profile_catches_an_overflow() {
                    free(p);\n\
                    return 0;\n\
                    }\n";
-    let test = "#include <stdlib.h>\n#include <cuno/test.h>\n\
+    let test = "#include <stdlib.h>\n#include <string.h>\n#include <cuno/test.h>\n\
                 cuno_test(\"overflows\") {\n\
                 cuno_expect_crash(\"heap-buffer-overflow\");\n\
                 volatile int n = 8;\n\
                 char *p = malloc(8);\n\
                 p[n] = 1;\n\
                 free(p);\n\
+                }\n\
+                cuno_test(\"overlaps\") {\n\
+                cuno_expect_crash(\"memcpy-param-overlap\");\n\
+                volatile size_t n = 16;\n\
+                char *b = malloc(32);\n\
+                memset(b, 'x', 32);\n\
+                memcpy(b + 4, b, n);\n\
+                free(b);\n\
                 }\n";
     let project = |extra: &str| {
         Project::new()
@@ -542,11 +557,13 @@ fn a_sanitizer_profile_catches_an_overflow() {
         let p = project("\"address\"");
         let run = p.cuno(&["test", "--profile", "asan", "--compiler", name]);
         assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
-        assert!(
-            run.stderr.contains("test overflows ... ok ("),
-            "{name}:\n{}",
-            run.stderr
-        );
+        for test in ["overflows", "overlaps"] {
+            assert!(
+                run.stderr.contains(&format!("test {test} ... ok (")),
+                "{name}: {test}\n{}",
+                run.stderr
+            );
+        }
         let run = p.cuno(&["run", "--profile", "asan", "--compiler", name]);
         assert_ne!(run.code, Some(0), "{name}:\n{}", run.stderr);
         let err = run.stderr.replace('\\', "/");
@@ -568,6 +585,26 @@ fn a_sanitizer_profile_catches_an_overflow() {
             }
             let run = project(extra).cuno(&["test", "--profile", "asan", "--compiler", name]);
             assert_eq!(run.code, Some(3), "{name}:\n{}", run.stderr);
+            // compile_commands.json, which `cuno lint` writes, describes the
+            // dev profile and refuses it alike.
+            let dev = Project::new()
+                .file(
+                    "Cuno.toml",
+                    &format!(
+                        "[package]\nname = \"over\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                         [profile.dev]\nsanitize = [{extra}]\n"
+                    ),
+                )
+                .file("src/main.c", program);
+            let lint = dev.cuno(&["lint", "--compiler", name]);
+            assert_eq!(lint.code, Some(3), "{name}:\n{}", lint.stderr);
+            assert!(
+                lint.stderr.contains(&format!(
+                    "error: {name} does not support `sanitize = [\"{sanitizer}\"]` in profile `dev`"
+                )),
+                "{name}:\n{}",
+                lint.stderr
+            );
             assert!(
                 run.stderr.contains(&format!(
                     "error: {name} does not support `sanitize = [\"{sanitizer}\"]` in profile `asan`"

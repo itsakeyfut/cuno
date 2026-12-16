@@ -377,7 +377,16 @@ pub fn build(
                 .iter()
                 .any(|p| p.manifest.profile_settings(profile).sanitize.address) =>
         {
-            cuno_toolchain::flags::asan_runtime_dir(selected.kind, &selected.executable)
+            let dir = cuno_toolchain::flags::asan_runtime_dir(selected.kind, &selected.executable);
+            // Not found: the program will not start, which is said now
+            // rather than left to a code from Windows.
+            if dir.is_none() {
+                shell.warning(format!(
+                    "found no AddressSanitizer runtime (clang_rt.asan_dynamic-x86_64.dll) for {}; a program built with it will not start unless the DLL is on PATH",
+                    selected.executable.display()
+                ));
+            }
+            dir
         }
         _ => None,
     };

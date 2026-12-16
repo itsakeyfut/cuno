@@ -198,17 +198,22 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
 ### Sanitizers
 
-A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) becomes the following arguments. They are given both when compiling and when linking (with MSVC, only when compiling: `link.exe` chooses the AddressSanitizer libraries from the objects).
+A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) becomes the following arguments. They are given both when compiling and when linking (with MSVC, only when compiling: `link.exe` chooses the AddressSanitizer libraries from the objects; the differences in linking are below the table).
 
 | Compiler | `"address"` | `"undefined"` |
 |---|---|---|
-| MSVC | `/fsanitize=address` | Error (exit code 3) |
+| MSVC | `/fsanitize=address /Oi /wd5072` | Error (exit code 3) |
 | clang-cl | `-fsanitize=address` | `-fsanitize=undefined` |
 | clang (Windows) | `-fsanitize=address` | `-fsanitize=undefined` |
 | GCC (Windows, MinGW) | Error (exit code 3) | Error (exit code 3) |
 | GCC and Clang (Linux), Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
 
 - When both are listed, they are combined into one argument (`-fsanitize=address,undefined`).
+- MSVC's `/Oi`: cl's AddressSanitizer checks a `memcpy` over overlapping ranges (`memcpy-param-overlap`) only when it treats `memcpy` as an intrinsic. `/Od` (`opt-level = 0`) does not, so it is added. It does not change how a correct program behaves.
+- MSVC's `/wd5072`: using AddressSanitizer without debug information (`debug-info = false`) makes cl emit warning C5072, which fails the build under `warnings-as-errors`. The warning is suppressed so that the build the configuration asks for succeeds. Reports then show no line, only the location inside the executable.
+- Differences in linking:
+  - clang-cl also adds the same `/MD` or `/MT` (`runtime`) to the link as to compiling, because the driver chooses the AddressSanitizer library that matches the specified C runtime, and the one for the static C runtime when none is specified.
+  - clang on Windows, with `runtime = "dynamic"` and `"address"`, does not give `-fsanitize=address` to the link and passes the AddressSanitizer libraries by name instead (`clang_rt.asan_dynamic-x86_64.lib` and `-Wl,-wholearchive:clang_rt.asan_dynamic_runtime_thunk-x86_64.lib`, from the same directory as the runtime library below), because the driver ignores `-fms-runtime-lib`, chooses the one for the static C runtime, and the link then collides with objects compiled for the DLL C runtime (`duplicate symbol: malloc` and the like).
 - The error text names the compiler and the value.
 
   ```text
@@ -219,9 +224,11 @@ A profile's `sanitize` ([Configuration files specification](manifest.md#profilen
   - Reason: MSVC has no UndefinedBehaviorSanitizer. MinGW's GCC does not ship the AddressSanitizer or UndefinedBehaviorSanitizer runtime libraries (checked with GCC 16.2: the link fails with undefined `__asan_*`). Building without them silently would let a result without sanitizers be mistaken for a checked one.
 - On Windows, the AddressSanitizer runtime library (DLL) is put at the front of the `PATH` of the programs that `cuno run` and `cuno test` start. With MSVC, that is the directory of `cl.exe`; with clang-cl and clang, LLVM's `lib/clang/<version>/lib/windows` (the one holding `clang_rt.asan_dynamic-x86_64.dll`).
   - Reason: without it, the program ends at startup because the DLL is missing (`0xC0000135`). Users are not made to set `PATH` by hand.
+  - When it is not found, a `warning:` says so (as things are, that program will not start).
+  - Even with `runtime = "static"`, a program built with AddressSanitizer uses this DLL (with every compiler).
+- Dependencies that a recipe builds with CMake are not given sanitizers (path dependencies and workspace members are). With MSVC, C++ code built with AddressSanitizer and code built without it cannot be linked together, because their standard library annotations (`annotate_string` and the like) do not match (`LNK2038`). For this reason, a package with a C++ recipe dependency cannot use AddressSanitizer with MSVC.
 - Code can tell whether a sanitizer is enabled: for AddressSanitizer, `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC). Code with its own memory allocator can use these to choose whether to use `ASAN_POISON_MEMORY_REGION` and the like.
 - Every row was checked with real cl 19.52, clang-cl 22, clang 22 and MinGW GCC 16.2 (on Linux, GCC 13 and Clang 18 on Ubuntu 24.04).
-  - MSVC's AddressSanitizer does not report a `memcpy` over overlapping ranges (`memcpy-param-overlap`, because the C runtime's `memcpy` handles overlap). It does report out-of-bounds accesses (`heap-buffer-overflow` and the like).
 
 ### Building a library
 

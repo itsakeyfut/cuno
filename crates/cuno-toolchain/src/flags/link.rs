@@ -781,6 +781,59 @@ mod tests {
             gcc.contains(&"-fsanitize=address,undefined".to_owned()),
             "{gcc:?}"
         );
+        let clang_cl_static = link(windows(), CompilerKind::ClangCl, &static_build, None);
+        assert!(
+            clang_cl_static.contains(&"/MT".to_owned()),
+            "{clang_cl_static:?}"
+        );
+        let linux_clang = link(linux(), CompilerKind::Clang, &build(), Some(dir));
+        assert!(
+            linux_clang.contains(&"-fsanitize=address,undefined".to_owned())
+                && !linux_clang.iter().any(|a| a.contains("clang_rt")),
+            "{linux_clang:?}"
+        );
+    }
+
+    /// Windows' clang names AddressSanitizer's libraries only when it is
+    /// asked for: `undefined` alone keeps the driver's flag and no library.
+    ///
+    /// Mutation: name the libraries whatever the profile asks for; this
+    /// test fails.
+    #[test]
+    fn undefined_alone_names_no_asan_library() {
+        let undefined = ProfileSettings {
+            sanitize: Sanitizers {
+                address: false,
+                undefined: true,
+            },
+            ..profile()
+        };
+        let build = build();
+        let input = LinkInput {
+            kind: CompilerKind::Clang,
+            target: windows(),
+            version: crate::Version::find_in("22.0.0").unwrap(),
+            build: &build,
+            profile: &undefined,
+            output: Linked::Executable {
+                subsystem: Subsystem::Console,
+                of_shared: false,
+                libraries_at: "",
+            },
+            cxx: false,
+            lto_object: Path::new("obj/app.lto.o"),
+            run_dirs: &[],
+            sanitizer_dir: Some(Path::new("C:/llvm/lib/clang/22/lib/windows")),
+        };
+        let args: Vec<String> = link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.contains(&"-fsanitize=undefined".to_owned()),
+            "{args:?}"
+        );
+        assert!(!args.iter().any(|a| a.contains("clang_rt")), "{args:?}");
     }
 
     fn windows() -> Target {
