@@ -17,23 +17,23 @@
  * separated by a tab, with backslash, tab, CR and LF in a field written as
  * \\, \t, \r and \n:
  *
- *   test <name> <file> <line> <api> <unit> [<crash>]
+ *   test <name> <file> <line> <api> <unit>
  *                                  a registration (--list); <api> is always
  *                                  `macro` and <unit> always 0, kept for
  *                                  the cuno that reads them until the next
- *                                  release drops both. <crash>, present for
- *                                  a cuno_test_crashes test alone, is the
- *                                  text its standard error must hold when
- *                                  its process ends abnormally, which cuno
- *                                  checks; it may be empty. One test
- *                                  compiled into several translation units
- *                                  has a record for each; cuno decides
- *                                  which are the same place, by the file
- *                                  system rather than by how <file> is
- *                                  spelled.
+ *                                  release drops both. One test compiled
+ *                                  into several translation units has a
+ *                                  record for each; cuno decides which are
+ *                                  the same place, by the file system
+ *                                  rather than by how <file> is spelled.
  *   fail <file> <line> <message>   a check failed (the test goes on unless
  *                                  it was a require)
  *   info <text>                    supplementary information
+ *   crash <text>                   from here on the test expects its process
+ *                                  to end abnormally with <text>, possibly
+ *                                  empty, in its standard error
+ *                                  (cuno_expect_crash); a later one replaces
+ *                                  it
  *   skip <reason>                  the test was skipped; nothing follows
  *   done                           the test ended; nothing follows
  *
@@ -83,9 +83,6 @@ typedef struct cuno_test_entry {
     const char *file;
     int line;
     void (*run)(void *);
-    /* For cuno_test_crashes, the text expected in standard error; NULL for
-     * a test that should end normally. */
-    const char *crash;
     struct cuno_test_entry *next;
 } cuno_test_entry;
 
@@ -102,8 +99,8 @@ static int cuno_test_after(const cuno_test_entry *a, const cuno_test_entry *b) {
     return order > 0 || (order == 0 && a->line >= b->line);
 }
 
-static void cuno_test_add(const char *name, const char *crash, const char *file, int line,
-                          void (*run)(void *)) {
+void cuno_test_register_macro(const char *name, const char *file, int line,
+                              void (*run)(void *)) {
     cuno_test_entry *entry = (cuno_test_entry *)calloc(1, sizeof *entry);
     if (entry == NULL) {
         fputs("error: out of memory registering tests\n", stderr);
@@ -113,7 +110,6 @@ static void cuno_test_add(const char *name, const char *crash, const char *file,
     entry->file = file;
     entry->line = line;
     entry->run = run;
-    entry->crash = crash;
     /* Kept in order of file, then line, after any registered at the same
      * place: compilers run a file's initialisers in different orders (GCC
      * runs its constructors last first), and the list is the same on all.
@@ -138,15 +134,6 @@ static void cuno_test_add(const char *name, const char *crash, const char *file,
     }
 }
 
-void cuno_test_register_macro(const char *name, const char *file, int line,
-                              void (*run)(void *)) {
-    cuno_test_add(name, NULL, file, line, run);
-}
-
-void cuno_test_register_crash(const char *name, const char *text, const char *file, int line,
-                              void (*run)(void *)) {
-    cuno_test_add(name, text, file, line, run);
-}
 
 static void cuno_test_field(const char *text) {
     fputc('\t', cuno_test_out);
@@ -194,6 +181,12 @@ void cuno_test_info(const char *text) {
 
 /* A skip after a failed check still fails the test (testing.md, "Contract
  * between cuno and test executables"). */
+void cuno_test_expect_crash(const char *text) {
+    fputs("crash", cuno_test_out);
+    cuno_test_field(text);
+    cuno_test_end_record();
+}
+
 void cuno_test_skip(const char *reason) {
     fputs("skip", cuno_test_out);
     cuno_test_field(reason);
@@ -390,9 +383,6 @@ static int cuno_test_main(int argc, char **argv) {
             cuno_test_number(entry->line);
             cuno_test_field("macro");
             cuno_test_number(0);
-            if (entry->crash != NULL) {
-                cuno_test_field(entry->crash);
-            }
             cuno_test_end_record();
         }
         return 0;

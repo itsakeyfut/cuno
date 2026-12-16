@@ -124,7 +124,7 @@ cuno_test("add is commutative") {
 
 ## Checking that code stops
 
-You can also test that bad input stops the code (an `abort` or an `assert`). The second argument of `cuno_test_crashes` is the text that should appear on standard error when that happens.
+You can also test that bad input stops the code (an `abort` or an `assert`). Call `cuno_expect_crash` before the place that should stop, and pass it the text that should appear on standard error when that happens.
 
 ```c
 // src/parse.c
@@ -145,13 +145,14 @@ int parse_length(const char *text) {
 
 #include <cuno/test.h>
 
-cuno_test_crashes("null input is refused", "parse: null input") {
+cuno_test("null input is refused") {
+    cuno_expect_crash("parse: null input");
     parse_length(NULL);
 }
 ```
 
 - The test passes when the process terminates abnormally (a crash, `abort`, a sanitizer report and so on) and standard error contains the text. Make the text `""` and stopping is enough to pass.
-- If it runs to the end, it fails. It also fails if it stopped for some other reason (the text is missing), so you can check that it stopped exactly where you expected.
+- If it runs to the end, it fails. It also fails if it stopped for some other reason (the text is missing) or stopped before `cuno_expect_crash`, so you can check that it stopped exactly where you expected.
 - `assert` is gone under `--release`, so run a test that checks an `assert` stops the code in a development build. For the text, pick an ASCII part of the message (MSVC's `assert` writes non-ASCII characters as `?`).
 - Every test runs in its own process, so only that test stops. The other tests keep going ([Testing specification](../specs/testing.md#tests-that-expect-a-crash)).
 

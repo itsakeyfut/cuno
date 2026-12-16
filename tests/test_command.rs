@@ -283,31 +283,35 @@ fn an_unlisted_executable_exits_1() {
     }
 }
 
-/// Tests that expect a crash: a null dereference with no text and an
+/// Tests that declare a crash: a null dereference with no text and an
 /// `abort` with its text, alone or amid other output, pass, naming how the
-/// process ended, and one that skips is skipped; one that ends
-/// normally, by returning or by `exit(0)`, one that fails a check first, a
-/// `require` that ends it, and an `abort` without the text all fail, each
-/// saying why (`testing.md`, "Tests that expect a crash").
+/// process ended, the last declaration counting, and one that skips is
+/// skipped; one that stops before declaring, one that ends normally (by
+/// returning or by `exit(0)`), one that fails a check first, a `require`
+/// that ends it, and an `abort` without the text all fail, each saying why
+/// (`testing.md`, "Tests that expect a crash").
 ///
 /// Mutation: pass a test that ends normally or with exit code 0, ignore
 /// the text or match it only at the start, take a failed check or a
-/// `require` for a crash, fail a skip, or leave the crash text out of
-/// `--list`; this test fails.
+/// `require` for a crash, fail a skip, keep the first declaration, or
+/// take a stop before the declaration for the expected one; this test
+/// fails.
 #[test]
 fn a_test_that_expects_a_crash() {
     let crashes = r#"#include <cstdio>
 #include <cstdlib>
 #include <cuno/test.h>
-cuno_test_crashes("null", "") { int *volatile p = nullptr; *p = 1; }
-cuno_test_crashes("aborts", "bad state") { std::fputs("bad state\n", stderr); std::abort(); }
-cuno_test_crashes("aborts otherwise", "bad state") { std::fputs("something else went wrong\n", stderr); std::abort(); }
-cuno_test_crashes("returns", "") {}
-cuno_test_crashes("exits 0", "") { std::exit(0); }
-cuno_test_crashes("fails a check", "") { cuno_check(false); int *volatile p = nullptr; *p = 1; }
-cuno_test_crashes("requires", "") { cuno_require(false); }
-cuno_test_crashes("says it amid", "bad state") { std::fputs("first, bad state, then more\n", stderr); std::abort(); }
-cuno_test_crashes("skips", "") { cuno_skip("not here"); }
+cuno_test("null") { cuno_expect_crash(""); int *volatile p = nullptr; *p = 1; }
+cuno_test("aborts") { cuno_expect_crash("bad state"); std::fputs("bad state\n", stderr); std::abort(); }
+cuno_test("aborts otherwise") { cuno_expect_crash("bad state"); std::fputs("something else went wrong\n", stderr); std::abort(); }
+cuno_test("returns") { cuno_expect_crash(""); }
+cuno_test("exits 0") { cuno_expect_crash(""); std::exit(0); }
+cuno_test("fails a check") { cuno_expect_crash(""); cuno_check(false); int *volatile p = nullptr; *p = 1; }
+cuno_test("requires") { cuno_expect_crash(""); cuno_require(false); }
+cuno_test("says it amid") { cuno_expect_crash("bad state"); std::fputs("first, bad state, then more\n", stderr); std::abort(); }
+cuno_test("skips") { cuno_expect_crash(""); cuno_skip("not here"); }
+cuno_test("too early") { int *volatile p = nullptr; *p = 1; cuno_expect_crash(""); }
+cuno_test("last one counts") { cuno_expect_crash("first"); cuno_expect_crash("second"); std::fputs("second\n", stderr); std::abort(); }
 "#;
     let (null, abort) = if cfg!(windows) {
         ("exit code 0xC0000005, access violation", "exit code 3")
@@ -329,6 +333,9 @@ cuno_test_crashes("skips", "") { cuno_skip("not here"); }
             format!("test null ... ok ({null})\n"),
             format!("test aborts ... ok ({abort})\n"),
             format!("test says it amid ... ok ({abort})\n"),
+            format!("test last one counts ... ok ({abort})\n"),
+            "test too early ... FAILED\n".to_owned(),
+            format!("---- too early ----\nthe test ended without reporting a result ({null})\n"),
             "test skips ... skipped (not here)\n".to_owned(),
             "test aborts otherwise ... FAILED\n".to_owned(),
             "test returns ... FAILED\n".to_owned(),
@@ -343,7 +350,7 @@ cuno_test_crashes("skips", "") { cuno_skip("not here"); }
                 .to_owned(),
             "---- fails a check ----\ntests/crashes.cpp:9: check(false) failed\n".to_owned(),
             "---- requires ----\ntests/crashes.cpp:10: require(false) failed\n".to_owned(),
-            "test result: FAILED. 3 passed; 5 failed; 1 skipped; finished in ".to_owned(),
+            "test result: FAILED. 4 passed; 6 failed; 1 skipped; finished in ".to_owned(),
         ] {
             assert!(err.contains(&line), "{name}: no {line:?} in\n{err}");
         }
@@ -501,8 +508,8 @@ fn a_crash_under_the_debug_runtime_opens_no_window() {
     let source = r#"#include <cassert>
 #include <cstdlib>
 #include <cuno/test.h>
-cuno_test_crashes("abort", "abort() has been called") { std::abort(); }
-cuno_test_crashes("assert", "x == 1") { int x = 0; assert(x == 1); }
+cuno_test("abort") { cuno_expect_crash("abort() has been called"); std::abort(); }
+cuno_test("assert") { cuno_expect_crash("x == 1"); int x = 0; assert(x == 1); }
 "#;
     for (name, compiler) in [("msvc", Compiler::Msvc), ("clang-cl", Compiler::ClangCl)] {
         if !here(compiler) {

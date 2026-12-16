@@ -20,9 +20,6 @@ pub struct Registration {
     /// The translation unit it was registered from, numbered from 1; 0 for
     /// the macro API, which does not say.
     pub unit: u32,
-    /// For a test expected to crash (`cuno_test_crashes`), the text its
-    /// standard error must hold; `None` for one that should end normally.
-    pub crash: Option<String>,
 }
 
 /// A failed check.
@@ -57,6 +54,10 @@ pub struct Report {
     pub infos: Vec<String>,
     /// How it ended.
     pub ending: Ending,
+    /// The text its standard error should hold when it stops, once it has
+    /// declared that it expects to (`cuno_expect_crash`): the last
+    /// declaration before it ended.
+    pub crash: Option<String>,
 }
 
 /// A line of a result file cuno cannot read: a bug in the runtime, or a
@@ -102,11 +103,7 @@ pub fn registrations(text: &str) -> Result<Vec<Registration>, BadRecord> {
         .filter(|line| !line.is_empty())
         .map(|line| {
             let f = fields(line);
-            let (f, crash) = match f.as_slice() {
-                [head @ .., crash] if f.len() == 7 => (head, Some(crash.clone())),
-                all => (all, None),
-            };
-            match f {
+            match f.as_slice() {
                 [kind, name, file, number, api, unit] if kind == "test" => {
                     let line_number = number.parse().map_err(|_| BadRecord(line.to_owned()))?;
                     let unit = unit.parse().map_err(|_| BadRecord(line.to_owned()))?;
@@ -121,7 +118,6 @@ pub fn registrations(text: &str) -> Result<Vec<Registration>, BadRecord> {
                         line: line_number,
                         macro_api,
                         unit,
-                        crash,
                     })
                 }
                 _ => Err(BadRecord(line.to_owned())),
@@ -137,6 +133,7 @@ pub fn report(text: Option<&str>) -> Result<Report, BadRecord> {
         failures: Vec::new(),
         infos: Vec::new(),
         ending: Ending::Unfinished,
+        crash: None,
     };
     for line in text.unwrap_or("").lines().filter(|line| !line.is_empty()) {
         let f = fields(line);
@@ -147,6 +144,7 @@ pub fn report(text: Option<&str>) -> Result<Report, BadRecord> {
                 message: message.clone(),
             }),
             [kind, text] if kind == "info" => report.infos.push(text.clone()),
+            [kind, text] if kind == "crash" => report.crash = Some(text.clone()),
             [kind, reason] if kind == "skip" => report.ending = Ending::Skipped(reason.clone()),
             [kind] if kind == "done" => report.ending = Ending::Done,
             _ => return Err(BadRecord(line.to_owned())),
@@ -160,17 +158,14 @@ mod tests {
     use super::*;
 
     /// Every field of a `test` record is read, escapes undone, and the API
-    /// told apart; a seventh field is a crash test's text, empty or not,
-    /// and its absence a test that should end normally.
+    /// told apart.
     ///
-    /// Mutation: swap two fields, drop an escape, read `macro` as
-    /// `modern`, or read an empty crash text as none; this test fails.
+    /// Mutation: swap two fields, drop an escape, or read `macro` as
+    /// `modern`; this test fails.
     #[test]
     fn registrations_are_read_field_by_field() {
         let text = "test\tadd works\tC:\\\\p\\\\src\\\\a.cpp\t3\tmodern\t2\n\
-                    test\ttab\\there\tb.c\t12\tmacro\t0\n\
-                    test\tstops\tc.c\t4\tmacro\t0\tbad\\tstate\n\
-                    test\tany stop\tc.c\t5\tmacro\t0\t\n";
+                    test\ttab\\there\tb.c\t12\tmacro\t0\n";
         assert_eq!(
             registrations(text).unwrap(),
             [
@@ -180,7 +175,6 @@ mod tests {
                     line: 3,
                     macro_api: false,
                     unit: 2,
-                    crash: None,
                 },
                 Registration {
                     name: "tab\there".into(),
@@ -188,25 +182,30 @@ mod tests {
                     line: 12,
                     macro_api: true,
                     unit: 0,
-                    crash: None,
-                },
-                Registration {
-                    name: "stops".into(),
-                    file: "c.c".into(),
-                    line: 4,
-                    macro_api: true,
-                    unit: 0,
-                    crash: Some("bad\tstate".into()),
-                },
-                Registration {
-                    name: "any stop".into(),
-                    file: "c.c".into(),
-                    line: 5,
-                    macro_api: true,
-                    unit: 0,
-                    crash: Some(String::new()),
                 },
             ]
+        );
+        // A seventh field was the crash text of a test that now declares it.
+        assert!(registrations("test\ta\tb.c\t1\tmacro\t0\tx\n").is_err());
+    }
+
+    /// A test's `crash` record is the text it expects, empty or not, the
+    /// last one standing; without one it expects to end normally.
+    ///
+    /// Mutation: read the record as none, keep the first of two, or read an
+    /// empty text as none; this test fails.
+    #[test]
+    fn a_crash_record_is_the_expected_text() {
+        assert_eq!(report(Some("info\tx\n")).unwrap().crash, None);
+        assert_eq!(
+            report(Some("crash\tfirst\ncrash\tbad\\tstate\n"))
+                .unwrap()
+                .crash,
+            Some("bad\tstate".to_owned())
+        );
+        assert_eq!(
+            report(Some("crash\t\n")).unwrap().crash,
+            Some(String::new())
         );
     }
 
