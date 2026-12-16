@@ -368,6 +368,30 @@ pub fn build(
         shell,
     )?;
     let (selected, prepared) = (&selected, &prepared);
+    // A Windows program built with AddressSanitizer loads its runtime's
+    // DLL: `cuno run` and `cuno test` put its directory first on PATH
+    // (`build.md`, "Sanitizers").
+    let asan_dir = match build_target.os() {
+        cuno_toolchain::TargetOs::Windows
+            if chosen
+                .iter()
+                .any(|p| p.manifest.profile_settings(profile).sanitize.address) =>
+        {
+            cuno_toolchain::flags::asan_runtime_dir(selected.kind, &selected.executable)
+        }
+        _ => None,
+    };
+    let env = &match &asan_dir {
+        Some(dir) => {
+            let mut path = std::ffi::OsString::from(dir);
+            if let Some(rest) = env.get("PATH") {
+                path.push(";");
+                path.push(rest);
+            }
+            env.with("PATH", path)
+        }
+        None => env.clone(),
+    };
     let jobs = settings.jobs.get() as usize;
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     // A workspace's steps run in its root; its members' rules need no

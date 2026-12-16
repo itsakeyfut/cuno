@@ -196,6 +196,33 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
 - Reason: a static library may be linked into the `.so` of a shared library that depends on it. When objects that are not position-independent (including Ubuntu's GCC and Clang default, `-fPIE`) use global data, the `.so` fails to link with `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` (checked with GCC 13 on Ubuntu 24.04). Where the library will be linked in is not known when it is built, so the flag is always given. `-fvisibility=hidden` is not given because a static library marks nothing public with `<NAME>_API` (it is empty), and hiding would make it unreachable to the users of a `.so` that links it in.
 
+### Sanitizers
+
+A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) becomes the following arguments. They are given both when compiling and when linking (with MSVC, only when compiling: `link.exe` chooses the AddressSanitizer libraries from the objects).
+
+| Compiler | `"address"` | `"undefined"` |
+|---|---|---|
+| MSVC | `/fsanitize=address` | Error (exit code 3) |
+| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` |
+| clang (Windows) | `-fsanitize=address` | `-fsanitize=undefined` |
+| GCC (Windows, MinGW) | Error (exit code 3) | Error (exit code 3) |
+| GCC and Clang (Linux), Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
+
+- When both are listed, they are combined into one argument (`-fsanitize=address,undefined`).
+- The error text names the compiler and the value.
+
+  ```text
+  error: msvc does not support `sanitize = ["undefined"]` in profile `asan`
+  help: use clang or clang-cl for "undefined", or remove it from the profile
+  ```
+
+  - Reason: MSVC has no UndefinedBehaviorSanitizer. MinGW's GCC does not ship the AddressSanitizer or UndefinedBehaviorSanitizer runtime libraries (checked with GCC 16.2: the link fails with undefined `__asan_*`). Building without them silently would let a result without sanitizers be mistaken for a checked one.
+- On Windows, the AddressSanitizer runtime library (DLL) is put at the front of the `PATH` of the programs that `cuno run` and `cuno test` start. With MSVC, that is the directory of `cl.exe`; with clang-cl and clang, LLVM's `lib/clang/<version>/lib/windows` (the one holding `clang_rt.asan_dynamic-x86_64.dll`).
+  - Reason: without it, the program ends at startup because the DLL is missing (`0xC0000135`). Users are not made to set `PATH` by hand.
+- Code can tell whether a sanitizer is enabled: for AddressSanitizer, `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC). Code with its own memory allocator can use these to choose whether to use `ASAN_POISON_MEMORY_REGION` and the like.
+- Every row was checked with real cl 19.52, clang-cl 22, clang 22 and MinGW GCC 16.2 (on Linux, GCC 13 and Clang 18 on Ubuntu 24.04).
+  - MSVC's AddressSanitizer does not report a `memcpy` over overlapping ranges (`memcpy-param-overlap`, because the C runtime's `memcpy` handles overlap). It does report out-of-bounds accesses (`heap-buffer-overflow` and the like).
+
 ### Building a library
 
 A `[lib]` package ([Project layout specification](project-layout.md#libraries)) makes the following from the objects of its package body. `header-only` makes nothing.

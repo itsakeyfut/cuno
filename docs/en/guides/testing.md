@@ -162,6 +162,24 @@ test null input is refused ... ok (exit code 3)
 
 How it stopped differs by OS: on Linux it reads `ok (killed by signal 6, SIGABRT)`.
 
+## Running with sanitizers
+
+Out-of-bounds accesses and undefined behavior can be caught while your tests run. Write a sanitizer profile in `Cuno.toml` and pick it with `--profile`. That's it.
+
+```toml
+[profile.asan]
+inherits = "dev"
+sanitize = ["address"]
+```
+
+```sh
+cuno test --profile asan
+```
+
+- A build with sanitizers goes into that profile's output directory. It does not mix with your usual build, and switching does not rebuild everything.
+- `"address"` (AddressSanitizer) works with every compiler except MinGW GCC on Windows. `"undefined"` (UndefinedBehaviorSanitizer) works with every compiler except MSVC and MinGW GCC. cuno tells you with an error when a combination is not supported ([Build specification](../specs/build.md#sanitizers)).
+- On Windows, cuno puts the sanitizer DLLs on `PATH`, so there is nothing to set up.
+
 ## Running tests
 
 Only want some of the tests? Pass part of their name. Done.
@@ -221,6 +239,5 @@ Got tests written with GoogleTest, Catch2 or doctest? Put the framework's name (
 
 ## Planned
 
-- Sanitizers (`cuno test --sanitize address` and the like): Planned (M10, #517).
 - Coverage (`cuno test --coverage`) and benchmarks (`cuno bench`): Planned (M10, [roadmap](../roadmap.md#m10-testing-enhancements)).
 - Testing in OS, embedded and other environments without a standard library: Planned (no date set, [roadmap](../roadmap.md#future-considerations)).

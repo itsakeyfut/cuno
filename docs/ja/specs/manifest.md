@@ -471,6 +471,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `debug-info` | `true` | `false` | デバッグ情報を出すか |
 | `debug-assertions` | `true` | `false` | `assert` を有効にするか |
 | `lto` | `false` | `false` | リンク時最適化を使うか |
+| `sanitize` | `[]` | `[]` | 使うサニタイザ（下記） |
 | `inherits` | — | — | 継承元プロファイル（独自プロファイルのみ） |
 
 `opt-level` の値（フラグは [ビルドの仕様](build.md#設定とフラグの対応) を参照）:
@@ -503,6 +504,18 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 |---|---|
 | `true` | リンク時最適化を使う。リンク時間が長くなるため opt-in |
 | `false` | 使わない。既定値 |
+
+`sanitize`（配列。次の値を並べる）:
+
+| 値 | 意味 |
+|---|---|
+| `"address"` | AddressSanitizer。範囲外のアクセス、解放後の使用などを実行時に見つけて止める |
+| `"undefined"` | UndefinedBehaviorSanitizer。符号付き整数のオーバーフローなどの未定義動作を実行時に報告する |
+
+- ほかのプロファイルの項目と同じく重ねられる。後の層の `sanitize = []` は、前の層のものを消す。
+- そのプロファイルの `cuno build`・`cuno run`・`cuno test` に効く。サニタイザを付けたものは、そのプロファイルの出力先に置かれるので、付けないものと混ざらない。
+- 使えるサニタイザはコンパイラによって違う（[ビルドの仕様](build.md#サニタイザ)）。使えない組み合わせはエラー（終了コード 3）。
+- 例: `[profile.asan]` に `inherits = "dev"` と `sanitize = ["address"]` を書き、`cuno test --profile asan` で使う。
 
 ## ワークスペース（`[workspace]`）
 

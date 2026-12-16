@@ -15,11 +15,13 @@ pub(crate) use clang_tools::include_dirs;
 pub use clang_tools::{ToolCommand, ToolContext, for_clang_tools};
 pub use cmake::{CMakeCompiler, cmake_compiler};
 pub use compile::{
-    CompileInput, LibraryKind, Mode, Pch, check_standard, color_args, compile_args, compile_flags,
-    dependency_args, editor_only_flags, header_language, pch_args,
+    CompileInput, LibraryKind, Mode, Pch, asan_runtime_dir, check_standard, color_args,
+    compile_args, compile_flags, dependency_args, editor_only_flags, header_language, pch_args,
+    sanitize_flag, unsupported_sanitizer,
 };
 pub use link::{LinkInput, Linked, library_files, library_name, link_args};
 
 pub use settings::{
-    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem, Warnings,
+    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard, Subsystem,
+    Warnings,
 };

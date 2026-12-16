@@ -494,6 +494,91 @@ fn junit_reports_every_test() {
     );
 }
 
+/// A package with `[profile.asan] sanitize = ["address"]`, on every
+/// compiler here that has AddressSanitizer: `cuno test --profile asan`
+/// runs a test that overflows a heap buffer and stops as it declared, and
+/// `cuno run --profile asan` shows the report with the source's line, the
+/// runtime's DLL found and put on `PATH` on Windows. MinGW's GCC and
+/// MSVC's `"undefined"` are refused with exit code 3, naming the compiler,
+/// the sanitizer and the profile (`build.md`, "Sanitizers").
+///
+/// Mutation: leave the sanitizer flag out of the compile or of the clang
+/// and clang-cl link, leave the DLL off `PATH`, or let MSVC take
+/// `"undefined"` or MinGW's GCC `"address"`; this test fails.
+#[test]
+fn a_sanitizer_profile_catches_an_overflow() {
+    let manifest = |extra: &str| {
+        format!(
+            "[package]\nname = \"over\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [profile.asan]\ninherits = \"dev\"\nsanitize = [{extra}]\n"
+        )
+    };
+    let program = "#include <stdlib.h>\n\
+                   int main(int argc, char **argv) {\n\
+                   (void)argv;\n\
+                   char *p = malloc(8);\n\
+                   p[7 + argc] = 1;\n\
+                   free(p);\n\
+                   return 0;\n\
+                   }\n";
+    let test = "#include <stdlib.h>\n#include <cuno/test.h>\n\
+                cuno_test(\"overflows\") {\n\
+                cuno_expect_crash(\"heap-buffer-overflow\");\n\
+                volatile int n = 8;\n\
+                char *p = malloc(8);\n\
+                p[n] = 1;\n\
+                free(p);\n\
+                }\n";
+    let project = |extra: &str| {
+        Project::new()
+            .file("Cuno.toml", &manifest(extra))
+            .file("src/main.c", program)
+            .file("tests/overflow.c", test)
+    };
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let p = project("\"address\"");
+        let run = p.cuno(&["test", "--profile", "asan", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
+        assert!(
+            run.stderr.contains("test overflows ... ok ("),
+            "{name}:\n{}",
+            run.stderr
+        );
+        let run = p.cuno(&["run", "--profile", "asan", "--compiler", name]);
+        assert_ne!(run.code, Some(0), "{name}:\n{}", run.stderr);
+        let err = run.stderr.replace('\\', "/");
+        assert!(
+            err.contains("ERROR: AddressSanitizer: heap-buffer-overflow")
+                && err.contains("main.c:5"),
+            "{name}:\n{err}"
+        );
+    }
+    #[cfg(windows)]
+    {
+        let refused = [
+            ("msvc", Compiler::Msvc, "\"undefined\"", "undefined"),
+            ("gcc", Compiler::Gcc, "\"address\"", "address"),
+        ];
+        for (name, compiler, extra, sanitizer) in refused {
+            if !here(compiler) {
+                continue;
+            }
+            let run = project(extra).cuno(&["test", "--profile", "asan", "--compiler", name]);
+            assert_eq!(run.code, Some(3), "{name}:\n{}", run.stderr);
+            assert!(
+                run.stderr.contains(&format!(
+                    "error: {name} does not support `sanitize = [\"{sanitizer}\"]` in profile `asan`"
+                )),
+                "{name}:\n{}",
+                run.stderr
+            );
+        }
+    }
+}
+
 /// With the debug C runtime (`/MDd`), whose reports otherwise open a
 /// window that waits for a click, `abort` and `assert` write to standard
 /// error and the test ends at once: the debug runtime's own "abort() has

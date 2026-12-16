@@ -243,6 +243,14 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
     - Reason: tests written for another framework (GoogleTest's `TEST` and the like) do not register with cuno, and would otherwise make `running 0 tests` a success, reporting a pass while not one test ran. A file under `tests/` is the place for tests, so none is treated as a mistake. The test executable of the sources (sources without tests included) may have none.
 
+### Sanitizers
+
+A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) builds and runs the tests with sanitizers. For example, write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`. There is no command-line option.
+
+- Reason: each profile has its own output directory, so objects built with and without sanitizers do not mix, and switching does not rebuild everything. No new rule for where things go is needed either.
+- It works for the tests of every framework. A test that a sanitizer reports and stops fails, like any other crash, and the report appears in the captured standard error. Write part of a sanitizer report (`heap-buffer-overflow` and the like) as the text of `cuno_expect_crash`, and the test can check that the code stops.
+- For the sanitizers available, their arguments and where the runtime library is put on Windows, see [Build specification](build.md#sanitizers).
+
 ### JUnit report
 
 `cuno test --junit <path>` writes the results as JUnit-format XML, in addition to the display. This lets CI show the results of cuno's tests in its own UI. Tests of every framework are written in the same form.
@@ -289,11 +297,6 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 None of the following is implemented. We think of each taking the shape below.
 
 - **Benchmarks**: Bundle a header for `cuno bench` (like tests, written with the macro API).
-- **Sanitizers**: Specified with a profile's `sanitize` (to be added to [Configuration files specification](manifest.md#profilename) when implemented). For example, write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`. There is no command-line option.
-  - Reason: each profile has its own output directory, so objects built with and without sanitizers do not mix, and switching does not rebuild everything. No new rule for where things go is needed either.
-  - It applies to `cuno build`, `cuno run` and `cuno test` with that profile, and works with every framework. On Windows, cuno finds the sanitizer runtime library (DLL) and puts it on the program's `PATH`.
-  - The available kinds depend on the compiler (MSVC supports only AddressSanitizer; Clang also supports UndefinedBehaviorSanitizer etc.). Unsupported combinations are an error (exit code 3).
-  - Code can tell whether a sanitizer is enabled with `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC).
 - **Coverage**: `cuno test --coverage` produces an HTML report (uses llvm-cov with Clang).
 
 ## Out of scope

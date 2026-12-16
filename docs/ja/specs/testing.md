@@ -243,6 +243,14 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
     - 理由: 他のフレームワーク（GoogleTest の `TEST` など）で書いたテストは cuno に登録されず、そのままでは `running 0 tests` の成功になり、1 つも実行されないまま成功と報告される。`tests/` のファイルはテストを書くための場所なので、0 件は誤りとして扱う。ソースのテスト実行ファイル（テストを書いていないソースを含む）は 0 件でもよい。
 
+### サニタイザ
+
+プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）で、テストをサニタイザ付きでビルドして実行する。たとえば `[profile.asan]` に `inherits = "dev"` と `sanitize = ["address"]` を書き、`cuno test --profile asan` で使う。コマンドラインのオプションは設けない。
+
+- 理由: プロファイルごとに出力先が分かれるので、サニタイザを付けたオブジェクトと付けないオブジェクトが混ざらず、切り替えても全体をビルドし直さない。新しい置き場所の決まりも要らない。
+- どのフレームワークのテストにも効く。サニタイザが報告して止めたテストは、ほかのクラッシュと同じく失敗で、報告は捕まえた標準エラーに出る。`cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、止まることを確かめるテストにもできる。
+- 使えるサニタイザと引数、Windows での実行時ライブラリの置き方は [ビルドの仕様](build.md#サニタイザ)。
+
 ### JUnit の報告
 
 `cuno test --junit <パス>` は、表示に加えて、結果を JUnit 形式の XML に書く。CI が、cuno のテストの結果を自分の画面で示せるようにするため。どのフレームワークのテストも同じ形で書く。
@@ -289,11 +297,6 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 次のものは未実装。それぞれ次の形を考えている。
 
 - **ベンチマーク**: `cuno bench` 用のヘッダを同梱する（テストと同じく、マクロ API の書き方）。
-- **サニタイザ**: プロファイルの `sanitize` で指定する（実装するときに [設定ファイルの仕様](manifest.md#profilename) に加える）。たとえば `[profile.asan]` に `inherits = "dev"` と `sanitize = ["address"]` を書き、`cuno test --profile asan` で使う。コマンドラインのオプションは設けない。
-  - 理由: プロファイルごとに出力先が分かれるので、サニタイザを付けたオブジェクトと付けないオブジェクトが混ざらず、切り替えても全体をビルドし直さない。新しい置き場所の決まりも要らない。
-  - そのプロファイルの `cuno build`・`cuno run`・`cuno test` に効き、どのフレームワークでも使える。Windows では、サニタイザの実行時ライブラリ（DLL）を見つけて、プログラムの `PATH` に置く。
-  - 使える種類はコンパイラにより異なる（MSVC は AddressSanitizer のみ、Clang は UndefinedBehaviorSanitizer 等も）。使えない組み合わせはエラー（終了コード 3）にする。
-  - サニタイザが有効かは、コードから `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）で分かる。
 - **カバレッジ**: `cuno test --coverage` で HTML レポートを出す（Clang は llvm-cov を利用）。
 
 ## 範囲外

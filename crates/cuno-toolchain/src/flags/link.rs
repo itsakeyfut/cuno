@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::compile::target_switch;
-use super::{BuildSettings, OptLevel, ProfileSettings, Runtime, Subsystem};
+use super::{BuildSettings, OptLevel, ProfileSettings, Runtime, Sanitizers, Subsystem};
 use crate::compiler::{CompilerKind, Family};
 use crate::{BinaryFormat, Target, TargetOs, Version};
 
@@ -41,6 +41,10 @@ pub struct LinkInput<'a> {
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     pub run_dirs: &'a [PathBuf],
+    /// Where the driver's AddressSanitizer libraries are
+    /// ([`super::asan_runtime_dir`]): Windows' clang links them by name for
+    /// the C runtime's DLL, as its driver would pick the static one's.
+    pub sanitizer_dir: Option<&'a Path>,
 }
 
 /// What a link makes (`docs/en/specs/build.md`, "Linking" and "Building a
@@ -304,7 +308,55 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             if profile.lto {
                 push(&mut args, &["-flto"]);
             }
+            // The driver picks the sanitizers' libraries for the C runtime
+            // it is told, the static one otherwise (build.md, "Sanitizers").
+            if profile.sanitize.any() {
+                push(
+                    &mut args,
+                    &[match build.runtime {
+                        Runtime::Dynamic => "/MD",
+                        Runtime::Static => "/MT",
+                    }],
+                );
+            }
         }
+        CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc => {}
+    }
+    // The drivers but MSVC's link the sanitizers' runtime when told; link.exe
+    // finds it from the objects. Windows' clang driver links the static C
+    // runtime's AddressSanitizer libraries whatever it is told, so for the
+    // DLL they are named instead (build.md, "Sanitizers").
+    match input.kind {
+        CompilerKind::Msvc => {}
+        CompilerKind::ClangCl
+        | CompilerKind::Clang
+        | CompilerKind::AppleClang
+        | CompilerKind::Gcc => {
+            let by_name = match (input.kind, format, build.runtime, input.sanitizer_dir) {
+                (CompilerKind::Clang, BinaryFormat::Coff, Runtime::Dynamic, Some(dir))
+                    if profile.sanitize.address =>
+                {
+                    Some(dir)
+                }
+                _ => None,
+            };
+            let driver = Sanitizers {
+                address: profile.sanitize.address && by_name.is_none(),
+                ..profile.sanitize
+            };
+            if let Some(flag) = super::compile::sanitize_flag(input.kind, driver) {
+                args.push(flag.into());
+            }
+            if let Some(dir) = by_name {
+                args.push(dir.join("clang_rt.asan_dynamic-x86_64.lib").into());
+                let mut thunk = OsString::from("-Wl,-wholearchive:");
+                thunk.push(dir.join("clang_rt.asan_dynamic_runtime_thunk-x86_64.lib"));
+                args.push(thunk);
+            }
+        }
+    }
+    match input.kind {
+        CompilerKind::Msvc | CompilerKind::ClangCl => {}
         CompilerKind::Clang | CompilerKind::AppleClang => {
             // `-fms-runtime-lib` is left out: the objects already say which C
             // runtime they use, and the linker follows them.
@@ -649,6 +701,88 @@ mod tests {
         }
     }
 
+    /// The sanitizers' link arguments: MSVC's link takes none, clang-cl is
+    /// told the C runtime beside `-fsanitize`, Windows' clang names
+    /// AddressSanitizer's libraries for the C runtime's DLL (and keeps the
+    /// driver's choice for the static one, and for `undefined`), and
+    /// Linux's GCC takes `-fsanitize` (`docs/en/specs/build.md`,
+    /// "Sanitizers").
+    ///
+    /// Mutation: give MSVC's link a flag, leave `/MD` or `-fsanitize` off
+    /// clang-cl's, let Windows' clang pick the libraries for the DLL, or
+    /// leave GCC's link without `-fsanitize`; this test fails.
+    #[test]
+    fn sanitizers_reach_each_link_as_it_needs() {
+        let both = ProfileSettings {
+            sanitize: Sanitizers {
+                address: true,
+                undefined: true,
+            },
+            ..profile()
+        };
+        let exe = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: false,
+            libraries_at: "",
+        };
+        let link =
+            |target: Target, kind, build: &BuildSettings, dir: Option<&Path>| -> Vec<String> {
+                let input = LinkInput {
+                    kind,
+                    target,
+                    version: crate::Version::find_in("13.0.0").unwrap(),
+                    build,
+                    profile: &both,
+                    output: exe,
+                    cxx: false,
+                    lto_object: Path::new("obj/app.lto.o"),
+                    run_dirs: &[],
+                    sanitizer_dir: dir,
+                };
+                link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
+                    .iter()
+                    .map(|a| a.to_string_lossy().replace('\\', "/"))
+                    .collect()
+            };
+        let msvc = link(windows(), CompilerKind::Msvc, &build(), None);
+        assert!(!msvc.iter().any(|a| a.contains("sanitize")), "{msvc:?}");
+        let clang_cl = link(windows(), CompilerKind::ClangCl, &build(), None);
+        assert!(
+            clang_cl.contains(&"/MD".to_owned())
+                && clang_cl.contains(&"-fsanitize=address,undefined".to_owned()),
+            "{clang_cl:?}"
+        );
+        let dir = Path::new("C:/llvm/lib/clang/22/lib/windows");
+        let clang = link(windows(), CompilerKind::Clang, &build(), Some(dir));
+        assert!(
+            clang.contains(&"-fsanitize=undefined".to_owned()),
+            "{clang:?}"
+        );
+        assert!(
+            clang.contains(&"C:/llvm/lib/clang/22/lib/windows/clang_rt.asan_dynamic-x86_64.lib".to_owned())
+                && clang.contains(
+                    &"-Wl,-wholearchive:C:/llvm/lib/clang/22/lib/windows/clang_rt.asan_dynamic_runtime_thunk-x86_64.lib"
+                        .to_owned()
+                ),
+            "{clang:?}"
+        );
+        let static_build = BuildSettings {
+            runtime: Runtime::Static,
+            ..build()
+        };
+        let clang_static = link(windows(), CompilerKind::Clang, &static_build, Some(dir));
+        assert!(
+            clang_static.contains(&"-fsanitize=address,undefined".to_owned())
+                && !clang_static.iter().any(|a| a.contains("clang_rt")),
+            "{clang_static:?}"
+        );
+        let gcc = link(linux(), CompilerKind::Gcc, &build(), None);
+        assert!(
+            gcc.contains(&"-fsanitize=address,undefined".to_owned()),
+            "{gcc:?}"
+        );
+    }
+
     fn windows() -> Target {
         Target::native(crate::HostOs::Windows).unwrap()
     }
@@ -680,6 +814,7 @@ mod tests {
             debug_info: false,
             debug_assertions: true,
             lto: false,
+            sanitize: Sanitizers::default(),
         }
     }
 
@@ -746,6 +881,7 @@ mod tests {
             cxx,
             lto_object: Path::new("obj/app.lto.o"),
             run_dirs: &[],
+            sanitizer_dir: None,
         };
         link_args(
             &input,
@@ -1349,6 +1485,7 @@ mod tests {
                 cxx: true,
                 lto_object: Path::new("obj/app.lto.o"),
                 run_dirs: &[],
+                sanitizer_dir: None,
             };
             link_args(
                 &input,
@@ -1446,6 +1583,7 @@ mod tests {
                 cxx: false,
                 lto_object,
                 run_dirs: &[],
+                sanitizer_dir: None,
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -1509,6 +1647,7 @@ mod tests {
                 cxx: false,
                 lto_object: Path::new("app.lto.o"),
                 run_dirs: &run_dirs,
+                sanitizer_dir: None,
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -1600,6 +1739,7 @@ mod tests {
                     cxx: true,
                     lto_object: Path::new("obj/app.lto.o"),
                     run_dirs: &[],
+                    sanitizer_dir: None,
                 };
                 link_args(&input, &[PathBuf::from("a.o")], Path::new(out))
                     .into_iter()
@@ -1779,6 +1919,7 @@ mod tests {
                                 cxx: true,
                                 lto_object: &lto_object,
                                 run_dirs: &run_dirs,
+                                sanitizer_dir: None,
                             };
                             let case = format!(
                                 "{host:?} {kind:?} {output:?} lto={lto} debug-info={debug_info}"

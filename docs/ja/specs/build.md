@@ -196,6 +196,33 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 - 理由: static のライブラリは、それに依存する shared のライブラリの `.so` に取り込まれることがある。位置独立でないオブジェクト（Ubuntu の GCC・Clang の既定の `-fPIE` を含む）がグローバルなデータを使うと、`.so` のリンクが `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` で失敗する（Ubuntu 24.04 の GCC 13 で確認）。どこに取り込まれるかはライブラリのビルドでは決まらないので、いつも付ける。`-fvisibility=hidden` を付けないのは、static のライブラリは `<NAME>_API` で公開を示さず（空）、隠すと、それを取り込んだ `.so` を通して使う側から見えなくなるため。
 
+### サニタイザ
+
+プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）を、次の引数にする。コンパイルとリンクの両方に付ける（MSVC はコンパイルだけ。`link.exe` はオブジェクトから AddressSanitizer のライブラリを選ぶ）。
+
+| コンパイラ | `"address"` | `"undefined"` |
+|---|---|---|
+| MSVC | `/fsanitize=address` | エラー（終了コード 3） |
+| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` |
+| clang（Windows） | `-fsanitize=address` | `-fsanitize=undefined` |
+| GCC（Windows、MinGW） | エラー（終了コード 3） | エラー（終了コード 3） |
+| GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
+
+- 両方を並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`）。
+- エラーの文はコンパイラと値を示す。
+
+  ```text
+  error: msvc does not support `sanitize = ["undefined"]` in profile `asan`
+  help: use clang or clang-cl for "undefined", or remove it from the profile
+  ```
+
+  - 理由: MSVC には UndefinedBehaviorSanitizer がない。MinGW の GCC は、AddressSanitizer・UndefinedBehaviorSanitizer の実行時ライブラリを同梱していない（GCC 16.2 で、リンクが `__asan_*` の未定義で失敗することを確認）。黙って付けずにビルドすると、サニタイザなしの結果を、確かめたものと取り違える。
+- Windows では、AddressSanitizer の実行時ライブラリ（DLL）を、`cuno run`・`cuno test` で起動するプログラムの `PATH` の先頭に置く。MSVC では `cl.exe` と同じディレクトリ、clang-cl・clang では LLVM の `lib/clang/<版>/lib/windows`（`clang_rt.asan_dynamic-x86_64.dll` を持つもの）。
+  - 理由: これがないと、プログラムは起動時に DLL がないと終わる（`0xC0000135`）。手で `PATH` を設定させない。
+- サニタイザが有効かは、コードから分かる: AddressSanitizer は `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）。独自のメモリ割り当てを持つコードは、これで `ASAN_POISON_MEMORY_REGION` などを使い分けられる。
+- どの行も、実際の cl 19.52・clang-cl 22・clang 22・MinGW GCC 16.2 で確かめた（Linux は Ubuntu 24.04 の GCC 13・Clang 18）。
+  - MSVC の AddressSanitizer は、重なる範囲への `memcpy` を報告しない（`memcpy-param-overlap`。C の実行時ライブラリの `memcpy` が重なりを扱うため）。範囲外のアクセス（`heap-buffer-overflow` など）は報告する。
+
 ### ライブラリの作成
 
 `[lib]` のパッケージ（[プロジェクト構成の仕様](project-layout.md#ライブラリ)）は、本体のオブジェクトから次のものを作る。`header-only` は何も作らない。

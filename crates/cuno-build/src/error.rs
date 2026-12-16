@@ -127,6 +127,16 @@ pub enum BuildError {
         /// tests, the file otherwise.
         sources: [String; 2],
     },
+    /// A profile's `sanitize` asks for a sanitizer the compiler does not
+    /// have (`docs/en/specs/build.md`, "Sanitizers").
+    SanitizerNotSupported {
+        /// The compiler.
+        compiler: &'static str,
+        /// The sanitizer, as written.
+        sanitizer: &'static str,
+        /// The profile.
+        profile: String,
+    },
     /// A directory of sources that could not be read.
     Unreadable {
         /// The directory, as shown.
@@ -311,6 +321,14 @@ impl fmt::Display for BuildError {
                 "two test executables are named `{name}`: {} and {}",
                 sources[0], sources[1]
             ),
+            BuildError::SanitizerNotSupported {
+                compiler,
+                sanitizer,
+                profile,
+            } => write!(
+                f,
+                "{compiler} does not support `sanitize = [\"{sanitizer}\"]` in profile `{profile}`"
+            ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
             BuildError::NoPrecompiledHeader { header } => {
                 write!(f, "the precompiled header {header} is not a file")
@@ -393,6 +411,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateName { .. }
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
+            | BuildError::SanitizerNotSupported { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
             | BuildError::Unwritten { .. }
@@ -470,6 +489,14 @@ impl CunoError for BuildError {
             } else {
                 "rename one of the files in tests/".to_owned()
             }),
+            BuildError::SanitizerNotSupported { sanitizer, .. } => Some(format!(
+                "use {} for \"{sanitizer}\", or remove it from the profile",
+                if *sanitizer == "address" {
+                    "msvc, clang-cl or clang"
+                } else {
+                    "clang or clang-cl"
+                }
+            )),
             BuildError::SeveralBins { available } | BuildError::NoSuchBin { available, .. } => {
                 Some(format!("available: {available}"))
             }

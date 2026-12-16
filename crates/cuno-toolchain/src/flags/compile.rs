@@ -4,7 +4,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
+use super::{
+    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard, Warnings,
+};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
 use crate::{Target, TargetOs, ToolchainError, Version, triple};
 
@@ -197,6 +199,10 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
             // (build.md, "Settings and flags").
             Family::Gnu => &["-flto", "-ffat-lto-objects"],
         });
+    }
+    // build.md, "Sanitizers": what a compiler cannot do was refused before.
+    if let Some(flag) = sanitize_flag(input.kind, profile.sanitize) {
+        out.0.push(flag.into());
     }
 
     let define = if msvc_style { "/D" } else { "-D" };
@@ -446,6 +452,76 @@ pub fn check_standard(
     })
 }
 
+/// The one argument that turns on `sanitizers` for `kind`, compiling or
+/// linking through its driver; `None` when none is asked for. MSVC has
+/// AddressSanitizer alone, and what a compiler cannot do is refused before
+/// a build is planned (`docs/en/specs/build.md`, "Sanitizers").
+pub fn sanitize_flag(kind: CompilerKind, sanitizers: Sanitizers) -> Option<String> {
+    let names = sanitizers.names();
+    if names.is_empty() {
+        return None;
+    }
+    let prefix = match kind {
+        CompilerKind::Msvc => "/fsanitize=",
+        CompilerKind::ClangCl
+        | CompilerKind::Clang
+        | CompilerKind::AppleClang
+        | CompilerKind::Gcc => "-fsanitize=",
+    };
+    Some(format!("{prefix}{}", names.join(",")))
+}
+
+/// The first of `sanitizers` that `kind` cannot give a program for
+/// `target`, as written: MSVC has no UndefinedBehaviorSanitizer, and
+/// MinGW's GCC ships neither runtime (`docs/en/specs/build.md`,
+/// "Sanitizers").
+pub fn unsupported_sanitizer(
+    kind: CompilerKind,
+    target: Target,
+    sanitizers: Sanitizers,
+) -> Option<&'static str> {
+    let (address, undefined) = match (kind, target.os()) {
+        (CompilerKind::Msvc, _) => (true, false),
+        (CompilerKind::Gcc, TargetOs::Windows) => (false, false),
+        (CompilerKind::Gcc, TargetOs::Linux | TargetOs::Macos)
+        | (CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang, _) => {
+            (true, true)
+        }
+    };
+    [
+        (sanitizers.address && !address, "address"),
+        (sanitizers.undefined && !undefined, "undefined"),
+    ]
+    .into_iter()
+    .find_map(|(refused, name)| refused.then_some(name))
+}
+
+/// The AddressSanitizer runtime a Windows program built by `kind`, whose
+/// driver is `executable`, loads: the directory holding
+/// `clang_rt.asan_dynamic-x86_64.dll`, beside `cl.exe` for MSVC and in the
+/// LLVM installation's `lib/clang/<version>/lib/windows` for clang-cl and
+/// clang, the newest first. `None` when there is none to find
+/// (`docs/en/specs/build.md`, "Sanitizers").
+pub fn asan_runtime_dir(kind: CompilerKind, executable: &Path) -> Option<PathBuf> {
+    const DLL: &str = "clang_rt.asan_dynamic-x86_64.dll";
+    let bin = executable.parent()?;
+    match kind {
+        CompilerKind::Msvc => bin.join(DLL).is_file().then(|| bin.to_owned()),
+        CompilerKind::ClangCl | CompilerKind::Clang => {
+            let mut versions: Vec<PathBuf> =
+                std::fs::read_dir(bin.parent()?.join("lib").join("clang"))
+                    .ok()?
+                    .filter_map(Result::ok)
+                    .map(|e| e.path().join("lib").join("windows"))
+                    .filter(|dir| dir.join(DLL).is_file())
+                    .collect();
+            versions.sort();
+            versions.pop()
+        }
+        CompilerKind::AppleClang | CompilerKind::Gcc => None,
+    }
+}
+
 #[derive(Default)]
 struct Flags(Vec<OsString>);
 
@@ -563,6 +639,56 @@ mod tests {
     /// `-include-pch`, let clang or clang-cl record the inputs' times, give
     /// GCC clang's flag, include the `.gch` itself, or leave the language a
     /// source's; this test fails.
+    /// A profile's sanitizers become one argument, MSVC's spelling for cl;
+    /// what a compiler cannot give is named: MSVC has no `undefined`, and
+    /// MinGW's GCC neither, while Linux's GCC and the Clangs have both
+    /// (`docs/en/specs/build.md`, "Sanitizers").
+    ///
+    /// Mutation: write two arguments, give MSVC the GNU spelling, let MSVC
+    /// take `undefined` or MinGW's GCC `address`, or refuse Linux's GCC;
+    /// this test fails.
+    #[test]
+    fn sanitizers_are_one_flag_or_refused() {
+        let both = Sanitizers {
+            address: true,
+            undefined: true,
+        };
+        let address = Sanitizers {
+            address: true,
+            undefined: false,
+        };
+        assert_eq!(
+            sanitize_flag(CompilerKind::Clang, Sanitizers::default()),
+            None
+        );
+        assert_eq!(
+            sanitize_flag(CompilerKind::Clang, both).as_deref(),
+            Some("-fsanitize=address,undefined")
+        );
+        assert_eq!(
+            sanitize_flag(CompilerKind::Msvc, address).as_deref(),
+            Some("/fsanitize=address")
+        );
+        let windows = Target::native(crate::HostOs::Windows).unwrap();
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        assert_eq!(
+            unsupported_sanitizer(CompilerKind::Msvc, windows, address),
+            None
+        );
+        assert_eq!(
+            unsupported_sanitizer(CompilerKind::Msvc, windows, both),
+            Some("undefined")
+        );
+        assert_eq!(
+            unsupported_sanitizer(CompilerKind::Gcc, windows, both),
+            Some("address")
+        );
+        for kind in [CompilerKind::ClangCl, CompilerKind::Clang] {
+            assert_eq!(unsupported_sanitizer(kind, windows, both), None, "{kind:?}");
+        }
+        assert_eq!(unsupported_sanitizer(CompilerKind::Gcc, linux, both), None);
+    }
+
     #[test]
     fn pch_flags_per_compiler() {
         let header = Path::new("C:/p/src/pch.h");
@@ -693,6 +819,7 @@ mod tests {
             debug_info: false,
             debug_assertions: true,
             lto: false,
+            sanitize: Sanitizers::default(),
         }
     }
 

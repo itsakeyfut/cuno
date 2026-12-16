@@ -697,6 +697,20 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
+    // A sanitizer the compiler cannot give is refused before anything is
+    // built, rather than left out of a build that then claims to have it
+    // (`build.md`, "Sanitizers").
+    if let Some(sanitizer) = cuno_toolchain::flags::unsupported_sanitizer(
+        tool.selected.kind,
+        target,
+        manifest.profile_settings(profile).sanitize,
+    ) {
+        return Err(BuildError::SanitizerNotSupported {
+            compiler: tool.selected.kind.name(),
+            sanitizer,
+            profile: profile.as_str().to_owned(),
+        });
+    }
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } => false,
         Goal::Test => true,
@@ -1947,6 +1961,7 @@ pub(crate) mod tests {
             debug_info,
             debug_assertions: true,
             lto,
+            sanitize: Default::default(),
         };
         let dev = of(OptLevel::O0, true, false);
         assert_eq!(
