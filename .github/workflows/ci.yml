@@ -179,12 +179,21 @@ jobs:
   # (docs/en/specs/dependencies.md, "Building"). A release is built from a
   # release branch, so nothing is released untried on macOS. Pull requests
   # may run it again once cuno has more users on macOS.
+  # Windows runs its tests as two jobs by what they cover, as its runner is
+  # CPU-bound and a single job ran past 12 minutes; elsewhere one job runs
+  # them all.
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest", "ubuntu-latest"]') || fromJSON('["windows-latest", "ubuntu-latest", "macos-latest"]') }}
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+        part: [all]
+        include:
+          - os: windows-latest
+            part: build
+          - os: windows-latest
+            part: project
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -246,7 +255,44 @@ jobs:
           /usr/bin/clang --version
       - if: runner.os != 'Windows'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace --no-fail-fast
+      # On Windows, `build` runs what checks cuno's builds: the build,
+      # check and run commands, toolchains, workspaces, libraries, and
+      # dependencies and recipes. `project` runs every other target: `cuno
+      # test`, the examples, the other commands, the documents' checks, and
+      # the unit and doc tests, with each file under tests/ not listed for
+      # `build` found by listing them, so a new one runs without editing
+      # this. Elsewhere: everything.
+      - name: Run the tests
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          BUILD: >-
+            build incremental compile_flags custom_rules rules gcc lifecycle
+            clean windows_environment toolchain toolchains toolchain_detection
+            compiler_selection workspaces workspace library recipes
+            dependencies git_dependencies url_dependencies dependency_commands
+        run: |
+          build=()
+          project=()
+          for file in tests/*.rs; do
+            name=$(basename "$file" .rs)
+            case " $BUILD " in
+              *" $name "*) build+=(--test "$name") ;;
+              *) project+=(--test "$name") ;;
+            esac
+          done
+          test "${#build[@]}" -eq $((2 * $(wc -w <<< "$BUILD"))) || { echo "a file named in BUILD is missing"; exit 1; }
+          status=0
+          case "$PART" in
+            build) cargo test --locked --no-fail-fast -p cuno "${build[@]}" || status=1 ;;
+            project)
+              cargo test --locked --no-fail-fast --workspace --lib --bins || status=1
+              cargo test --locked --no-fail-fast -p cuno "${project[@]}" || status=1
+              cargo test --locked --no-fail-fast --workspace --doc || status=1
+              ;;
+            *) cargo test --locked --workspace --no-fail-fast || status=1 ;;
+          esac
+          exit "$status"
 
   msrv:
     runs-on: windows-latest
