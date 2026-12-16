@@ -192,6 +192,10 @@ enum Command {
         /// Also write the results as JUnit XML to this file (for CI)
         #[arg(long, value_name = "PATH")]
         junit: Option<std::path::PathBuf>,
+        /// Stop a test that runs longer than this many seconds; 0 for no
+        /// limit (default: [test] timeout, else 60)
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<u64>,
         #[command(flatten)]
         opts: BuildOpts,
     },
@@ -1250,12 +1254,14 @@ fn dispatch(
             filter,
             nocapture,
             junit,
+            timeout,
             opts,
         }) => (
             build::Goal::Test {
                 filter,
                 nocapture,
                 junit,
+                timeout,
             },
             opts,
         ),

@@ -436,6 +436,7 @@ error: `target/debug/app` was killed by signal 11 (SIGSEGV)
 | `[filter]` | Run only tests whose names contain the given string |
 | `--nocapture` | Always show stdout and stderr during tests (by default, only for failed tests) |
 | `--junit <path>` | Also write the results as JUnit-format XML ([Testing specification](testing.md#junit-report)). The exit code does not change |
+| `--timeout <seconds>` | Time limit for one test. Takes precedence over `[test] timeout` in `Cuno.toml`. `0` means no limit ([Testing specification](testing.md#execution)) |
 
 The common options for build commands (`--release`, `--profile`, `--compiler`, `--target-dir`, `-j`) are also available.
 

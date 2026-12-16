@@ -208,7 +208,9 @@ dependencies = [
 name = "cuno-core"
 version = "0.6.0"
 dependencies = [
+ "rustix",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]

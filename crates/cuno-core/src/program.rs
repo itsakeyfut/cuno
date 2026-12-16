@@ -148,9 +148,234 @@ pub fn signal_name(n: i32) -> Option<&'static str> {
     signals.iter().find(|(s, _)| *s == n).map(|(_, name)| *name)
 }
 
+/// What a program run under a time limit did ([`output_within`]).
+#[derive(Debug)]
+pub struct Limited {
+    /// How it ended. Past the limit, how it ended once it was stopped.
+    pub status: std::process::ExitStatus,
+    /// What it wrote to stdout, up to when it ended or was stopped.
+    pub stdout: Vec<u8>,
+    /// What it wrote to stderr, likewise.
+    pub stderr: Vec<u8>,
+    /// Whether the limit passed and it was stopped.
+    pub timed_out: bool,
+}
+
+/// Runs `command` with no standard input and its output captured, like
+/// [`Command::output`], stopping it once `limit` has passed: the program
+/// and every program it started, so that none is left running or holding
+/// the output open (`docs/en/specs/testing.md`, "Execution", the time
+/// limit). On Windows they are put in a job object and the job is ended;
+/// on Linux and macOS the program starts a process group of its own and
+/// the group is killed. With no limit it waits as long as the program
+/// runs.
+pub fn output_within(
+    command: &mut Command,
+    limit: Option<std::time::Duration>,
+) -> std::io::Result<Limited> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let mut child = command.spawn()?;
+    let tree = Tree::of(&child);
+    // Each pipe drained on its own thread, so a program that fills one
+    // cannot stall; the bytes come back over a channel, so that waiting for
+    // them is bounded by the same deadline when a program it started keeps
+    // a pipe open after it exits.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            let _ = send.send(bytes);
+        });
+        receive
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let deadline = limit.map(|limit| Instant::now() + limit);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                tree.end(&mut child);
+                let _ = child.wait();
+                return Err(e);
+            }
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            timed_out = true;
+            tree.end(&mut child);
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // What the program left behind holding a pipe ends with it: at the
+    // deadline when there is one.
+    let collect = |pipe: mpsc::Receiver<Vec<u8>>| match deadline {
+        Some(deadline) => pipe
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok(),
+        None => pipe.recv().ok(),
+    };
+    let out = collect(stdout);
+    let err = collect(stderr);
+    if out.is_none() || err.is_none() {
+        tree.end(&mut child);
+    }
+    Ok(Limited {
+        status,
+        stdout: out.unwrap_or_default(),
+        stderr: err.unwrap_or_default(),
+        timed_out,
+    })
+}
+
+/// A program and what it starts, to be ended together.
+#[cfg(windows)]
+struct Tree {
+    /// The job object it was put in, or null when that failed: then only
+    /// the program itself is ended.
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl Tree {
+    /// A job object holding `child`, ending everything in it when it is
+    /// closed. What `child` starts after this is in it too; what it started
+    /// in the instructions before is not, which nothing short of starting
+    /// it suspended could close.
+    #[allow(unsafe_code)]
+    fn of(child: &std::process::Child) -> Tree {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // SAFETY: a fresh unnamed job with default security; the handles
+        // passed are the job's and `child`'s own, both open.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return Tree { job };
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&info).cast(),
+                u32::try_from(std::mem::size_of_val(&info)).unwrap_or(u32::MAX),
+            );
+            AssignProcessToJobObject(job, child.as_raw_handle());
+            Tree { job }
+        }
+    }
+
+    /// Ends the program and everything in its job.
+    #[allow(unsafe_code)]
+    fn end(&self, child: &mut std::process::Child) {
+        if !self.job.is_null() {
+            // SAFETY: the job's own handle, open until `drop`.
+            unsafe {
+                windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job, 1);
+            }
+        }
+        let _ = child.kill();
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Tree {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        if !self.job.is_null() {
+            // SAFETY: the job's own handle, closed once.
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.job);
+            }
+        }
+    }
+}
+
+/// A program and what it starts, to be ended together: the process group
+/// it leads.
+#[cfg(unix)]
+struct Tree {
+    group: rustix::process::Pid,
+}
+
+#[cfg(unix)]
+impl Tree {
+    fn of(child: &std::process::Child) -> Tree {
+        Tree {
+            group: rustix::process::Pid::from_child(child),
+        }
+    }
+
+    /// Kills the whole group.
+    fn end(&self, child: &mut std::process::Child) {
+        let _ = rustix::process::kill_process_group(self.group, rustix::process::Signal::KILL);
+        let _ = child.kill();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that runs about `seconds`, through a shell, so that the
+    /// program the limit stops has one of its own below it.
+    fn sleeper(seconds: u32) -> Command {
+        if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/c", &format!("ping -n {} 127.0.0.1", seconds + 1)]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", &format!("sleep {seconds}; echo done")]);
+            command
+        }
+    }
+
+    /// Past its limit a program is stopped, and says so, at once rather
+    /// than when it would have ended; one within it runs to its end.
+    ///
+    /// Mutation: never stop at the deadline, or report every program as
+    /// timed out; this test fails.
+    #[test]
+    fn a_program_past_its_limit_is_stopped() {
+        let started = std::time::Instant::now();
+        let run = output_within(
+            &mut sleeper(30),
+            Some(std::time::Duration::from_millis(500)),
+        )
+        .unwrap();
+        assert!(run.timed_out);
+        assert!(!run.status.success());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        let run = output_within(&mut sleeper(1), Some(std::time::Duration::from_secs(30))).unwrap();
+        assert!(!run.timed_out && run.status.success(), "{run:?}");
+        let run = output_within(&mut sleeper(1), None).unwrap();
+        assert!(!run.timed_out && run.status.success(), "{run:?}");
+    }
     use crate::NameCase;
     use std::ffi::OsStr;
 

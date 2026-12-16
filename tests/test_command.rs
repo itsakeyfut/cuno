@@ -986,3 +986,85 @@ fn the_runtime_leaves_no_leak_of_its_own() {
         );
     }
 }
+
+/// A test that runs past its time limit is stopped and fails, with the
+/// limit and how to raise it, while the test beside it passes and the run
+/// ends long before the stopped test would have: the test's own process
+/// and the one it started through `system`, which holds its output open
+/// (`docs/en/specs/testing.md`, "Execution"). `--timeout` sets the limit,
+/// `[test] timeout` does when it is not given, and `0` is none.
+///
+/// Mutation: never stop at the deadline; stop the test but not what it
+/// started; ignore `--timeout`, or `[test] timeout`; take `0` as a limit
+/// of nothing; this test fails.
+#[test]
+fn a_test_past_its_time_limit_is_stopped() {
+    let test = "#include <stdlib.h>\n#include <cuno/test.h>\n\
+                #ifdef _WIN32\n#include <windows.h>\n\
+                #define PAUSE(s) Sleep((s) * 1000)\n\
+                #define CHILD \"ping -n 4 127.0.0.1 > nul & echo x> grandchild.txt\"\n\
+                #else\n#include <unistd.h>\n\
+                #define PAUSE(s) sleep(s)\n\
+                #define CHILD \"sleep 3; touch grandchild.txt\"\n\
+                #endif\n\
+                cuno_test(\"sleeps\") { PAUSE(30); }\n\
+                cuno_test(\"waits for a child\") { cuno_check(system(CHILD) == 0); }\n\
+                cuno_test(\"pauses briefly\") { PAUSE(2); }\n\
+                cuno_test(\"quick\") { cuno_check(1); }\n";
+    let manifest = |extra: &str| {
+        format!("[package]\nname = \"slow\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n{extra}")
+    };
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let p = Project::new()
+            .file("Cuno.toml", &manifest(""))
+            .file("src/main.c", "int main(void) { return 0; }\n")
+            .file("tests/slow.c", test);
+        let started = std::time::Instant::now();
+        let run = p.cuno(&["test", "--compiler", name, "--timeout", "1"]);
+        let took = started.elapsed();
+        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
+        for line in [
+            "test sleeps ... FAILED",
+            "test waits for a child ... FAILED",
+            "test pauses briefly ... FAILED",
+            "test quick ... ok",
+            "the test did not finish within 1 second and was stopped",
+            "help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>",
+        ] {
+            assert!(run.stderr.contains(line), "{name}: {line}\n{}", run.stderr);
+        }
+        assert!(
+            took < std::time::Duration::from_secs(25),
+            "{name}: {took:?}\n{}",
+            run.stderr
+        );
+        // The shell `system` started was ended with the test, before it
+        // could write its file.
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        assert!(
+            !p.path().join("grandchild.txt").exists(),
+            "{name}: what the test started kept running"
+        );
+        // `[test] timeout` when the option is not given; `0` for none.
+        std::fs::write(
+            p.path().join("Cuno.toml"),
+            manifest("\n[test]\ntimeout = 1\n"),
+        )
+        .unwrap();
+        let run = p.cuno(&["test", "--compiler", name, "pauses"]);
+        assert!(
+            run.code == Some(1) && run.stderr.contains("test pauses briefly ... FAILED"),
+            "{name}:\n{}",
+            run.stderr
+        );
+        let run = p.cuno(&["test", "--compiler", name, "--timeout", "0", "pauses"]);
+        assert!(
+            run.code == Some(0) && run.stderr.contains("test pauses briefly ... ok"),
+            "{name}:\n{}",
+            run.stderr
+        );
+    }
+}
