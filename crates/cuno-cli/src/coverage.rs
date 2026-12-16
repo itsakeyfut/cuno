@@ -19,6 +19,13 @@ use crate::build::{CommandError, write_whole};
 /// Where the counts are kept, below the profile's directory.
 const COVERAGE_DIR: &str = "coverage";
 
+/// The file MSVC's collector writes, in the coverage directory.
+const COBERTURA: &str = "msvc.cobertura.xml";
+
+/// The most characters of `.gcda` paths one `gcov` is given: Windows'
+/// command line holds 32,767, and gcov reads no response file.
+const MOST_GCOV_ARGUMENTS: usize = 24_000;
+
 /// The coverage of one `cuno test` run.
 pub(crate) struct Coverage {
     /// The tools that read the counts.
@@ -35,6 +42,19 @@ pub(crate) struct Coverage {
     case: cuno_core::NameCase,
     /// MSVC's collecting session, once started.
     session: Option<String>,
+}
+
+/// `<profile dir>/coverage` of `profile` for the project at `root`.
+pub(crate) fn dir(
+    target_dir: &cuno_manifest::OutputDir,
+    profile: Profile,
+    root: &Path,
+    host: HostOs,
+    target: Target,
+) -> PathBuf {
+    cuno_build::layout::Layout::new(target_dir, profile, root, host, target)
+        .profile_dir()
+        .join(COVERAGE_DIR)
 }
 
 /// The coverage `packages` ask for in `profile`, or `None` when none does:
@@ -65,6 +85,17 @@ pub(crate) fn prepare(
             .any(|p| !p.manifest.profile_settings(profile).debug_info)
     {
         return Err(CommandError::CoverageNeedsDebugInfo {
+            profile: profile.as_str().to_owned(),
+        });
+    }
+    // MSVC's whole-program optimisation moves the package's code into the
+    // tests' and drops the rest, so its tool would count none of `src/`.
+    if selected.kind == CompilerKind::Msvc
+        && counted
+            .iter()
+            .any(|p| p.manifest.profile_settings(profile).lto)
+    {
+        return Err(CommandError::CoverageWithLto {
             profile: profile.as_str().to_owned(),
         });
     }
@@ -169,14 +200,18 @@ impl Coverage {
             session.as_str().into(),
             "--output-format".into(),
             "cobertura".into(),
+            // In the directory it writes to and named from there: the tool
+            // starts its background process without quoting the path, so
+            // a path holding a space would never start (testing.md,
+            // "Coverage").
             "--output".into(),
-            self.cobertura().into(),
+            COBERTURA.into(),
             "--nologo".into(),
         ];
         // The collector keeps running in the background, holding whatever
         // streams it was given open: waited for by its exit alone, with
         // none, or cuno would wait for the collector to end.
-        let started = cuno_core::program::command(console, &args, env, &self.root)
+        let started = cuno_core::program::command(console, &args, env, &self.dir)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -251,7 +286,15 @@ impl Coverage {
         shell: &mut Shell,
     ) {
         let read = match self.read(executables, env) {
-            Ok(read) => read,
+            Ok(Some(read)) => read,
+            // Nothing to report from, which a share of `0/0` would hide
+            // (testing.md, "Coverage").
+            Ok(None) => {
+                shell.warning(
+                    "the tests wrote no coverage counts, so no report was made".to_owned(),
+                );
+                return;
+            }
             Err(reason) => {
                 shell.warning(format!("cannot read the coverage counts: {reason}"));
                 return;
@@ -286,17 +329,18 @@ impl Coverage {
         }
     }
 
-    /// The counts, by each source's path as the tool wrote it.
+    /// The counts, by each source's path as the tool wrote it; `None` when
+    /// the tests wrote none to read.
     fn read(
         &mut self,
         executables: &[PathBuf],
         env: &Env,
-    ) -> Result<cuno_test::coverage::Lines, String> {
+    ) -> Result<Option<cuno_test::coverage::Lines>, String> {
         match &self.tools {
             CoverageTools::Llvm { profdata, cov } => {
                 let raw = files_named(&self.dir.join("raw"), "profraw");
                 if raw.is_empty() || executables.is_empty() {
-                    return Ok(Default::default());
+                    return Ok(None);
                 }
                 let list = self.dir.join("profraw.list");
                 let listed: String = raw.iter().map(|p| format!("{}\n", p.display())).collect();
@@ -311,52 +355,97 @@ impl Coverage {
                     merged.as_os_str().into(),
                 ];
                 run(profdata, &args, env, &self.root)?;
-                let mut args: Vec<OsString> = vec![
+                // The executables in a response file, as a workspace's can
+                // outgrow Windows' command line.
+                let mut objects = String::new();
+                for (i, exe) in executables.iter().enumerate() {
+                    if i > 0 {
+                        objects.push_str("-object\n");
+                    }
+                    objects.push_str(&quoted(exe));
+                    objects.push('\n');
+                }
+                let response = self.dir.join("objects.rsp");
+                std::fs::write(&response, objects).map_err(|e| e.to_string())?;
+                let mut response_arg = OsString::from("@");
+                response_arg.push(&response);
+                let args: Vec<OsString> = vec![
                     "export".into(),
                     "-format=lcov".into(),
                     format!("-instr-profile={}", merged.display()).into(),
-                    executables[0].as_os_str().into(),
+                    response_arg,
                 ];
-                for exe in &executables[1..] {
-                    args.extend(["-object".into(), exe.as_os_str().into()]);
-                }
-                Ok(cuno_test::coverage::read_lcov(&run(
-                    cov, &args, env, &self.root,
-                )?))
+                let text = run(cov, &args, env, &self.root)?;
+                Ok(Some(cuno_test::coverage::read_lcov(&text)))
             }
             CoverageTools::Gcov { gcov } => {
+                let gcda: Vec<PathBuf> = (self.packages.iter())
+                    .flat_map(|(_, dir)| files_named(dir, "gcda"))
+                    .collect();
+                if gcda.is_empty() {
+                    return Ok(None);
+                }
                 let mut out = cuno_test::coverage::Lines::default();
-                for (_, dir) in &self.packages {
-                    let gcda = files_named(dir, "gcda");
-                    if gcda.is_empty() {
-                        continue;
-                    }
+                // In as many runs as Windows' command line needs: each
+                // object's counts are its own, so the runs add up.
+                for batch in batches(&gcda, MOST_GCOV_ARGUMENTS) {
                     let mut args: Vec<OsString> = vec!["--json-format".into(), "--stdout".into()];
-                    args.extend(gcda.into_iter().map(OsString::from));
+                    args.extend(batch.iter().map(OsString::from));
                     // Where the compiles ran, as their sources' paths are.
                     let text = run(gcov, &args, env, &self.root)?;
                     out.add(cuno_test::coverage::read_gcov_json(&text)?);
                 }
-                Ok(out)
+                Ok(Some(out))
             }
             CoverageTools::Microsoft { console } => {
                 let Some(session) = self.session.take() else {
-                    return Ok(Default::default());
+                    return Ok(None);
                 };
                 let args: Vec<OsString> =
                     vec!["shutdown".into(), session.into(), "--nologo".into()];
                 run(console, &args, env, &self.root)?;
                 let text = std::fs::read_to_string(self.cobertura())
                     .map_err(|e| format!("{}: {e}", self.cobertura().display()))?;
-                cuno_test::coverage::read_cobertura(&text)
+                cuno_test::coverage::read_cobertura(&text).map(Some)
             }
         }
     }
 
     /// The file MSVC's collector writes.
     fn cobertura(&self) -> PathBuf {
-        self.dir.join("msvc.cobertura.xml")
+        self.dir.join(COBERTURA)
     }
+}
+
+/// `path` as one argument of an LLVM response file: quoted, and on hosts
+/// other than Windows, where a backslash escapes, with its backslashes and
+/// quotes escaped.
+fn quoted(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("\"{text}\"")
+    } else {
+        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// `paths` in runs whose lengths, a space after each, stay under `most`
+/// characters; a path longer than that alone is a run of its own.
+fn batches(paths: &[PathBuf], most: usize) -> Vec<&[PathBuf]> {
+    let mut out = Vec::new();
+    let (mut start, mut length) = (0, 0);
+    for (i, path) in paths.iter().enumerate() {
+        let size = path.as_os_str().len() + 1;
+        if i > start && length + size > most {
+            out.push(&paths[start..i]);
+            (start, length) = (i, 0);
+        }
+        length += size;
+    }
+    if start < paths.len() {
+        out.push(&paths[start..]);
+    }
+    out
 }
 
 /// Runs `tool` and returns its standard output, or why it failed.
@@ -396,4 +485,46 @@ fn files_named(dir: &Path, extension: &str) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `.gcda` paths are split into runs that stay under the limit, each
+    /// path in exactly one, in order; one longer than the limit alone is a
+    /// run of its own.
+    ///
+    /// Mutation: give every path to one run; drop the last run; this test
+    /// fails.
+    #[test]
+    fn gcov_runs_stay_under_the_command_line_limit() {
+        let paths: Vec<PathBuf> = (0..10)
+            .map(|i| PathBuf::from(format!("p{i}.gcda")))
+            .collect();
+        let runs = batches(&paths, 20);
+        assert!(
+            runs.iter()
+                .all(|run| run.iter().map(|p| p.as_os_str().len() + 1).sum::<usize>() <= 20)
+        );
+        assert_eq!(runs.concat(), paths);
+        assert_eq!(runs.len(), 5);
+        let long = vec![PathBuf::from("a".repeat(30)), PathBuf::from("b")];
+        assert_eq!(batches(&long, 20), [&long[..1], &long[1..]]);
+        assert!(batches(&[], 20).is_empty());
+    }
+
+    /// A path in an LLVM response file is one argument: quoted, with what
+    /// would end the quote escaped where a backslash escapes.
+    ///
+    /// Mutation: leave the path unquoted; escape backslashes on Windows;
+    /// this test fails.
+    #[test]
+    fn a_response_file_path_is_one_argument() {
+        if cfg!(windows) {
+            assert_eq!(quoted(Path::new(r"C:\a b\t.exe")), r#""C:\a b\t.exe""#);
+        } else {
+            assert_eq!(quoted(Path::new(r#"/a b/"q"\t"#)), r#""/a b/\"q\"\\t""#);
+        }
+    }
 }

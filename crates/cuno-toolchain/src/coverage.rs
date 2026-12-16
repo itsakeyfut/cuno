@@ -121,7 +121,9 @@ fn tools_beside(
                 Some(at) => format!("{}gcov{}", &stem[..at], &stem[at + 3..]),
                 None => "gcov".to_owned(),
             };
+            // MSYS2 ships `x86_64-w64-mingw32-gcc` beside a plain `gcov`.
             beside(&name)
+                .or_else(|| beside("gcov"))
                 .map(|gcov| CoverageTools::Gcov { gcov })
                 .ok_or_else(|| missing(&name))
         }
@@ -146,7 +148,8 @@ mod tests {
     /// belongs to; and a tool missing names itself and the compiler.
     ///
     /// Mutation: look beside the link alone, not where it leads; look for
-    /// `gcov` whatever `gcc` is named; ask `xcrun` for a
+    /// `gcov` whatever `gcc` is named; replace the first `gcc` of a name;
+    /// look for no plain `gcov` after the named one; ask `xcrun` for a
     /// clang that is not Apple's; look for MSVC's tool beside `cl.exe`;
     /// this test fails.
     #[test]
@@ -258,6 +261,41 @@ mod tests {
                 gcov: PathBuf::from("C:/msys64/ucrt64/bin/gcov.exe")
             })
         );
+        // MSYS2's `x86_64-w64-mingw32-gcc` has a plain `gcov` beside it; a
+        // name holding `gcc` twice has the last replaced; a driver without
+        // `gcc` in its name looks for `gcov`.
+        let msys = |gcc: &str| {
+            coverage_tools(
+                CompilerKind::Gcc,
+                Path::new(gcc),
+                None,
+                &there(&[
+                    "C:/msys64/ucrt64/bin/gcov.exe",
+                    "/opt/gcc-gcov/bin/gcc-gcov-13",
+                    "/usr/bin/gcov",
+                ]),
+                &no_xcrun,
+            )
+        };
+        for (gcc, gcov) in [
+            (
+                "C:/msys64/ucrt64/bin/x86_64-w64-mingw32-gcc.exe",
+                "C:/msys64/ucrt64/bin/gcov.exe",
+            ),
+            (
+                "/opt/gcc-gcov/bin/gcc-gcc-13",
+                "/opt/gcc-gcov/bin/gcc-gcov-13",
+            ),
+            ("/usr/bin/cc", "/usr/bin/gcov"),
+        ] {
+            assert_eq!(
+                msys(gcc),
+                Ok(CoverageTools::Gcov {
+                    gcov: PathBuf::from(gcov)
+                }),
+                "{gcc}"
+            );
+        }
         let cl = Path::new("C:/VS/18/Community/VC/Tools/MSVC/14.50/bin/Hostx64/x64/cl.exe");
         let console = Path::new("C:/VS/18/Community").join(MICROSOFT_CONSOLE);
         let found = {

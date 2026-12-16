@@ -478,8 +478,20 @@ pub fn build(
         .map_err(boxed)?,
         _ => None,
     };
-    if let Some(coverage) = &coverage {
-        coverage.clear();
+    match &coverage {
+        Some(coverage) => coverage.clear(),
+        // A report of an earlier run with coverage is not left to look like
+        // this one's (testing.md, "Coverage").
+        None if matches!(goal, Goal::Test { .. }) => {
+            let _ = std::fs::remove_dir_all(crate::coverage::dir(
+                &settings.target_dir,
+                profile,
+                &roots[0],
+                host,
+                build_target,
+            ));
+        }
+        None => {}
     }
     let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
     if let Goal::Test {
@@ -836,6 +848,12 @@ pub enum CommandError {
         /// The profile.
         profile: String,
     },
+    /// MSVC's coverage in a profile with `lto`, whose whole-program
+    /// optimisation leaves no `src/` code to count.
+    CoverageWithLto {
+        /// The profile.
+        profile: String,
+    },
     /// The coverage directory holds `%`, which LLVM reads as a pattern in
     /// the file name its counts are written to.
     CoveragePercentInPath {
@@ -923,6 +941,10 @@ impl fmt::Display for CommandError {
                 f,
                 "coverage with msvc needs `debug-info = true` in profile `{profile}`"
             ),
+            CommandError::CoverageWithLto { profile } => write!(
+                f,
+                "coverage with msvc cannot count a profile with `lto = true` (`{profile}`)"
+            ),
             CommandError::CoveragePercentInPath { dir } => write!(
                 f,
                 "the coverage directory {} holds `%`, which LLVM reads as a pattern",
@@ -949,6 +971,7 @@ impl CunoError for CommandError {
             | CommandError::DifferentCompilers { .. }
             | CommandError::CoverageToolMissing { .. }
             | CommandError::CoverageNeedsDebugInfo { .. }
+            | CommandError::CoverageWithLto { .. }
             | CommandError::CoveragePercentInPath { .. }
             | CommandError::Unwritable { .. } => ExitClass::Setup,
             CommandError::PackageOutsideWorkspace | CommandError::WhichToRun { .. } => {
@@ -991,6 +1014,9 @@ impl CunoError for CommandError {
             CommandError::CoverageNeedsDebugInfo { profile } => {
                 Some(format!("set `debug-info = true` in [profile.{profile}]"))
             }
+            CommandError::CoverageWithLto { profile } => Some(format!(
+                "set `lto = false` in [profile.{profile}], or use clang-cl for coverage"
+            )),
             CommandError::CoveragePercentInPath { .. } => {
                 Some("use an output directory whose path has no `%`".to_owned())
             }
@@ -1010,7 +1036,7 @@ mod tests {
     /// its own tool (`docs/en/specs/testing.md`, "Coverage").
     ///
     /// Mutation: name MSVC's as beside `cl.exe`; give GCC LLVM's help;
-    /// this test fails.
+    /// exit with another code than 3; this test fails.
     #[test]
     fn a_missing_coverage_tool_says_what_to_do() {
         let missing =
@@ -1022,6 +1048,10 @@ mod tests {
                 },
                 profile: "cov".to_owned(),
             };
+        assert_eq!(
+            missing("clang", "llvm-cov", "/usr/bin/clang").exit_class(),
+            ExitClass::Setup
+        );
         let said = |e: CommandError| (e.to_string(), e.help().unwrap());
         assert_eq!(
             said(missing("clang", "llvm-cov", "/usr/bin/clang")),

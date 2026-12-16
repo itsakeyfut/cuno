@@ -1722,6 +1722,25 @@ mod tests {
         assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
     }
 
+    /// `coverage` is read and layers as other profile keys do: through
+    /// `inherits`, and a later layer turning it off.
+    ///
+    /// Mutation: ignore `coverage`, or take a profile's own over what it
+    /// inherits only when set; this test fails.
+    #[test]
+    fn coverage_is_read_and_layered() {
+        let m = manifest(
+            "app",
+            "[profile.cov]\ninherits = \"dev\"\ncoverage = true\n\
+             [profile.still]\ninherits = \"cov\"\n\
+             [profile.off]\ninherits = \"cov\"\ncoverage = false\n",
+        );
+        assert!(m.profile_settings(Profile::named("cov")).coverage);
+        assert!(m.profile_settings(Profile::named("still")).coverage);
+        assert!(!m.profile_settings(Profile::named("off")).coverage);
+        assert!(!m.profile_settings(Profile::DEV).coverage);
+    }
+
     /// `sanitize` names its sanitizers, layers as other profile keys do,
     /// and a later layer's `[]` clears what an earlier one asked for; a
     /// value that is none is refused, naming the key and what it may be

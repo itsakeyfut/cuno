@@ -332,19 +332,23 @@ A profile's `coverage = true` ([Configuration files specification](manifest.md#p
 
 - Reason: what one wants to know is which parts of the code under test the tests went through. Counting the test code itself makes the percentage look higher. Instrumenting only some of a package's sources would split the flags of sources that share a precompiled header.
 
-**How instrumentation is added and collected** (the flags are added to the compilation of the sources in `src/` and to the linking of the test executables):
+**How instrumentation is added and collected** (the flags are added to the compilation of the test build and to the linking of the test executables):
 
 | Compiler | Compile | Link | Collection tools |
 |---|---|---|---|
 | clang, clang-cl, Apple Clang | `-fprofile-instr-generate -fcoverage-mapping` | `-fprofile-instr-generate` | `llvm-profdata`, `llvm-cov` |
 | GCC | `--coverage` | `--coverage` | `gcov` |
-| MSVC | (debug info only) | `/PROFILE` | `Microsoft.CodeCoverage.Console` |
+| MSVC | (debug info only) | `/PROFILE /OPT:NOREF` | `Microsoft.CodeCoverage.Console` |
 
 - clang family: every test process is given `target/<profile name>/coverage/raw/%p-%m.profraw` in `LLVM_PROFILE_FILE`, so that each process writes its own file. Afterwards, `llvm-profdata merge` merges them into one, and `llvm-cov export -format=lcov` reads it for all the test executables. The tools are the ones in the same directory as the compiler (for Apple Clang, found with `xcrun --find`).
-- GCC: each process adds its counts to the `.gcda` beside the object (GCC locks the file while adding, so no counts are lost even when tests run in parallel; verified with MinGW GCC 16.2 running 40 processes at once). Afterwards, `gcov --json-format` reads them. The tool is the `gcov` in the same directory as `gcc`, with the same prefix and suffix (`gcov-13` for `gcc-13`). The user's `GCOV_PREFIX` and `GCOV_PREFIX_STRIP` are not passed to the tests (the `.gcda` files would be written elsewhere and not counted).
+- GCC: each process adds its counts to the `.gcda` beside the object (GCC locks the file while adding, so no counts are lost even when tests run in parallel; verified with MinGW GCC 16.2 running 40 processes at once). Afterwards, `gcov --json-format` reads them. The tool is the `gcov` in the same directory as `gcc`, with the same prefix and suffix (`gcov-13` for `gcc-13`). If there is none, the `gcov` in the same directory (MSYS2 has only `gcov` beside `x86_64-w64-mingw32-gcc`). The user's `GCOV_PREFIX` and `GCOV_PREFIX_STRIP` are not passed to the tests (the `.gcda` files would be written elsewhere and not counted).
 - MSVC: uses `Common7/IDE/Extensions/Microsoft/CodeCoverage.Console/Microsoft.CodeCoverage.Console.exe` of the selected Visual Studio. An instrumented copy of each test executable is made (`instrument`) in `target/<profile name>/coverage/bin/<package name>/` and run, and a collecting process (`collect --server-mode`) receives the counts and writes them as Cobertura XML.
   - Reason: having the tool wrap the process on every run (`collect <program>`) takes about 1.4 seconds per process. With statically inserted instrumentation it takes about 50 ms (this approach was verified with cl 19.52 and version 18.13 of the tool that comes with Visual Studio 18 Community).
   - A profile with `debug-info = false` is an error (exit code 3), because instrumenting needs debug info.
+  - `/OPT:NOREF`: `/PROFILE` makes the linker discard functions that nothing calls (`/OPT:REF`). In an optimized build they vanish from the report, and their lines that did not run are not counted (verified: `opt-level = 2` reported `100.0% (1/1)`).
+  - A profile with `lto = true` is an error (exit code 3), because whole-program optimization inlines the code of `src/` into the test code, and not a single line of `src/` is counted.
+  - Counts only say whether a line ran (1) or not (0), because the tool does not write how many times.
+  - The collecting process is started in the directory it writes to, and is given only the file name. The tool passes paths unquoted to the process it restarts behind the scenes, so it does not start with a path that contains spaces.
   - The tool can exit with exit code 0 even when it fails. Success is judged by whether the file it should write exists.
 - When a tool is missing, it is an error (exit code 3) before the build starts.
 
@@ -374,7 +378,9 @@ wrote target/cov/coverage/lcov.info
 - The LCOV file has, per file, `SF` (the path relative to the project root, separated by `/`), a `DA` per line, `LF` and `LH`. This is the format CI services and editor extensions read. No HTML is produced (it can be made from LCOV with `genhtml` and the like).
   - Reason: to produce the same thing with every compiler. llvm-cov is the only tool that can produce HTML, so what is produced would differ by compiler.
 - Even when tests fail, the tests that ran are reported (also when stopped by `--fail-fast`). When the build fails, nothing is reported.
-- The counts of the previous run (`coverage/raw/`, GCC's `.gcda`) and `lcov.info` are removed before the tests run, so that the previous run's counts do not mix in, and no file is left that is not from the current run.
+- On the clang family and GCC, lines run by a process that did not exit normally (a test that crashed, a `cuno_expect_crash` test, a test stopped by the timeout) are not counted, because the counts are written when the process exits normally (#947). On MSVC they are counted.
+- When the tests wrote no counts at all (for example, when MinGW GCC cannot write `.gcda` files to a path containing non-ASCII characters), cuno prints a `warning:` and produces neither the percentage nor `lcov.info`, so that `0.0% (0/0)` is not presented as if it were a result.
+- The counts of the previous run (`coverage/raw/`, GCC's `.gcda`) and `lcov.info` are removed before the tests run, so that the previous run's counts do not mix in, and no file is left that is not from the current run. `cuno test` with a profile without `coverage` also removes that profile's `coverage/`.
 - The exit code is the same with or without `coverage`. When the counts cannot be collected or the file cannot be written, cuno prints a `warning:` and exits with the exit code of the test results (for the same reason as the JUnit report).
 
 ### JUnit report

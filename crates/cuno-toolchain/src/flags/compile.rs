@@ -490,7 +490,9 @@ pub fn sanitize_flag(kind: CompilerKind, sanitizers: Sanitizers) -> Option<Strin
 /// debug information and `/PROFILE`.
 pub fn coverage_flags(kind: CompilerKind) -> (&'static [&'static str], &'static [&'static str]) {
     match kind {
-        CompilerKind::Msvc => (&[], &["/PROFILE"]),
+        // `/PROFILE` drops what nothing calls (`/OPT:REF`), which would then
+        // not be counted as unrun: kept (testing.md, "Coverage").
+        CompilerKind::Msvc => (&[], &["/PROFILE", "/OPT:NOREF"]),
         CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang => (
             &["-fprofile-instr-generate", "-fcoverage-mapping"],
             &["-fprofile-instr-generate"],

@@ -222,7 +222,8 @@ mod tests {
     ///
     /// A gcov path relative to where the compile ran is joined to it.
     ///
-    /// Mutation: add a line gcov gives twice in one document; ignore
+    /// Mutation: add a line gcov or LCOV gives twice in one record, or keep
+    /// the last of them; ignore
     /// `current_working_directory`; read a
     /// Cobertura method's lines too; keep a `DA` after `end_of_record`;
     /// this test fails.
@@ -230,11 +231,14 @@ mod tests {
     fn each_tool_s_report_reads_as_its_lines() {
         let lcov = "TN:\nSF:/p/src/a.c\nDA:1,2\nDA:2,0\nend_of_record\nDA:9,9\n\
                     SF:/p/src/b.c\nDA:3,1\nend_of_record\n";
+        // A line given twice in one record counts once, the larger.
+        let twice = "SF:/p/src/c.c\nDA:5,1\nDA:5,7\nDA:5,2\nend_of_record\n";
+        assert_eq!(read_lcov(twice), lines("/p/src/c.c", &[(5, 7)]));
         let mut both = lines("/p/src/a.c", &[(1, 2), (2, 0)]);
         both.add(lines("/p/src/b.c", &[(3, 1)]));
         assert_eq!(read_lcov(lcov), both);
 
-        let gcov = r#"{"files":[{"file":"src/a.c","lines":[{"line_number":1,"count":4},{"line_number":1,"count":4},{"line_number":2,"count":0}]}]}
+        let gcov = r#"{"files":[{"file":"src/a.c","lines":[{"line_number":1,"count":4},{"line_number":1,"count":3},{"line_number":2,"count":0}]}]}
 {"files":[{"file":"src/a.c","lines":[{"line_number":1,"count":1}]}]}
 {"current_working_directory":"/p","files":[{"file":"src/b.c","lines":[{"line_number":7,"count":2}]},{"file":"/abs/c.c","lines":[{"line_number":1,"count":1}]}]}"#;
         let mut expected = lines("src/a.c", &[(1, 5), (2, 0)]);
@@ -262,14 +266,16 @@ mod tests {
     /// LCOV file has each source's lines and totals.
     ///
     /// Mutation: keep a source the name drops; replace one path's counts
-    /// with the other's; list sources under `quiet`; leave `LH` out; this
-    /// test fails.
+    /// with the other's; list sources under `quiet`; list a source with no
+    /// line that can run; leave `LH` out; this test fails.
     #[test]
     fn the_report_keeps_the_named_sources_and_adds_them_up() {
         let mut read = lines("/p/src/a.c", &[(1, 1), (2, 0)]);
         read.add(lines("/P/SRC/A.C", &[(2, 3)]));
         read.add(lines("/p/tests/t.c", &[(1, 1)]));
         read.add(lines("/p/src/b.c", &[(1, 0), (2, 0)]));
+        // A source with no line that can run is not listed in the summary.
+        read.add(lines("/p/src/empty.c", &[]));
         let named = read.named(&|path: &str| {
             let lower = path.to_ascii_lowercase();
             lower
@@ -279,6 +285,7 @@ mod tests {
         });
         let mut expected = lines("src/a.c", &[(1, 1), (2, 3)]);
         expected.add(lines("src/b.c", &[(1, 0), (2, 0)]));
+        expected.add(lines("src/empty.c", &[]));
         assert_eq!(named, expected);
         assert_eq!(
             named.summary(false),
@@ -292,7 +299,8 @@ mod tests {
         assert_eq!(
             named.lcov(),
             "TN:\nSF:src/a.c\nDA:1,1\nDA:2,3\nLF:2\nLH:2\nend_of_record\n\
-             TN:\nSF:src/b.c\nDA:1,0\nDA:2,0\nLF:2\nLH:0\nend_of_record\n"
+             TN:\nSF:src/b.c\nDA:1,0\nDA:2,0\nLF:2\nLH:0\nend_of_record\n\
+             TN:\nSF:src/empty.c\nLF:0\nLH:0\nend_of_record\n"
         );
     }
 }

@@ -93,9 +93,9 @@ support::per_compiler! {
     /// nothing (`testing.md`, "Coverage").
     ///
     /// Mutations: drop the compile or the link flags; compile without them
-    /// in the test build; keep files outside `src/` in the report; read one
-    /// executable's counts only; keep the earlier run's counts; give the
-    /// program build the flags; each fails this test.
+    /// in the test build; keep files outside `src/` in the report; keep the
+    /// earlier run's counts; give the program build the compile or the link
+    /// flags; list each source under `-q`; each fails this test.
     coverage_counts_the_lines_tests_run = |name: &str, compiler: Compiler| {
         if require(compiler, Language::C, "x.c", "x.exe").is_none() {
             return;
@@ -127,13 +127,28 @@ support::per_compiler! {
         assert_eq!(hits(&lcov, 2), Some(0), "{name}:\n{lcov}");
         assert!(hits(&lcov, 4).is_some_and(|n| n > 0), "{name}:\n{lcov}");
 
+        // `-q` keeps the share and leaves each source's out.
+        let quiet = p.cuno(&["test", "--profile", "cov", "--compiler", name, "-q"]);
+        assert!(
+            quiet.stderr.contains("coverage: ") && !quiet.stderr.contains("  src/calc.c: "),
+            "{name}:\n{}",
+            quiet.stderr
+        );
+
         // Apart: the dev profile's tests and the program count nothing.
         let dev = p.cuno(&["test", "--compiler", name]);
         assert_eq!(dev.code, Some(0), "{name}:\n{}", dev.stderr);
         assert!(!dev.stderr.contains("coverage:"), "{name}:\n{}", dev.stderr);
         assert!(!p.path().join("target/debug/coverage").exists(), "{name}");
-        let program = p.cuno(&["run", "--profile", "cov", "--compiler", name]);
+        let program = p.cuno(&["run", "--profile", "cov", "--compiler", name, "-v"]);
         assert_eq!(program.code, Some(0), "{name}:\n{}", program.stderr);
+        assert!(
+            !["-fprofile-instr-generate", "--coverage", "/PROFILE"]
+                .iter()
+                .any(|flag| program.stderr.contains(flag)),
+            "{name}:\n{}",
+            program.stderr
+        );
         assert!(found(p.path(), ".profraw").iter().all(|f| f.starts_with(p.path().join("target/cov/coverage"))), "{name}");
         assert!(found(&p.path().join("target/cov/obj"), ".gcda").is_empty(), "{name}");
     },
@@ -150,12 +165,13 @@ support::per_compiler! {
     ]
 }
 
-/// A report that cannot be written is a warning, and the tests' exit code
-/// stands: here a file where the coverage directory goes.
+/// Tests that wrote no counts give a warning and no report, rather than
+/// a share of `0/0`, and the tests' exit code stands: here a file where
+/// the counts' directory goes, so none can be written.
 ///
-/// Mutation: drop the warning; this test fails.
+/// Mutation: report the empty counts as a share; this test fails.
 #[test]
-fn a_report_that_cannot_be_written_is_a_warning() {
+fn no_counts_is_a_warning_and_no_report() {
     if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
         return;
     }
@@ -163,7 +179,9 @@ fn a_report_that_cannot_be_written_is_a_warning() {
     let run = p.cuno(&["test", "--profile", "cov", "--compiler", "clang"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
-        run.stderr.contains("warning: cannot write "),
+        run.stderr
+            .contains("warning: the tests wrote no coverage counts, so no report was made")
+            && !run.stderr.contains("coverage: "),
         "{}",
         run.stderr
     );
@@ -237,4 +255,105 @@ fn a_workspace_counts_every_member() {
             "{name}:\n{lcov}"
         );
     }
+}
+
+/// A profile that no longer asks for coverage removes the earlier report,
+/// so a CI does not read it as this run's.
+///
+/// Mutation: leave the coverage directory when no package counts; this
+/// test fails.
+#[test]
+fn a_profile_without_coverage_removes_the_earlier_report() {
+    if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = project("used", "");
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "clang"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let lcov = p.path().join("target/cov/coverage/lcov.info");
+    assert!(lcov.is_file());
+    let p = p.file(
+        "Cuno.toml",
+        "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+         [profile.cov]\ninherits = \"dev\"\ncoverage = false\n",
+    );
+    let off = p.cuno(&["test", "--profile", "cov", "--compiler", "clang"]);
+    assert_eq!(off.code, Some(0), "{}", off.stderr);
+    assert!(!lcov.exists());
+}
+
+/// MSVC counts what nothing calls in an optimised build too, which
+/// `/PROFILE` alone would drop from the executable and so from the report;
+/// a profile with `lto` is refused, its code moved into the tests'; and a
+/// project under a directory holding a space counts, the collector named
+/// its file from where it runs.
+///
+/// Mutation: drop `/OPT:NOREF`; drop the `lto` refusal; give the collector
+/// the report's whole path; this test fails.
+#[cfg(windows)]
+#[test]
+fn msvc_counts_optimised_builds_and_refuses_lto() {
+    if require(Compiler::Msvc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = project("used", "opt-level = 2\n");
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let lcov = std::fs::read_to_string(p.path().join("target/cov/coverage/lcov.info")).unwrap();
+    // `unused`, which nothing calls, is in the report, not run.
+    let unused = lcov
+        .lines()
+        .filter_map(|l| l.strip_prefix("DA:"))
+        .filter(|l| l.ends_with(",0"))
+        .count();
+    assert!(unused > 0, "{lcov}");
+
+    let p = project("used", "lto = true\n");
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "error: coverage with msvc cannot count a profile with `lto = true` (`cov`)\nhelp: set `lto = false` in [profile.cov], or use clang-cl for coverage"
+        ),
+        "{}",
+        run.stderr
+    );
+
+    let mut spaced = Project::new();
+    for (file, text) in [
+        (
+            "Cuno.toml",
+            "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[profile.cov]\ninherits = \"dev\"\ncoverage = true\n",
+        ),
+        ("src/calc.h", "int used(int x);\n"),
+        (
+            "src/calc.c",
+            "#include \"calc.h\"\nint used(int x) { return x + 1; }\n",
+        ),
+        (
+            "src/main.c",
+            "#include \"calc.h\"\nint main(void) { return used(1) == 2 ? 0 : 1; }\n",
+        ),
+        (
+            "tests/a.c",
+            "#include <cuno/test.h>\n#include \"calc.h\"\ncuno_test(\"a\") { cuno_check(used(1) == 2); }\n",
+        ),
+    ] {
+        spaced = spaced.file(&format!("with space/{file}"), text);
+    }
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["test", "--profile", "cov", "--compiler", "msvc"])
+        .current_dir(spaced.path().join("with space"));
+    let started = std::time::Instant::now();
+    let run = spaced.run_command(cmd);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stderr.contains("warning:"), "{}", run.stderr);
+    assert!(started.elapsed() < std::time::Duration::from_secs(90));
+    let lcov = std::fs::read_to_string(
+        spaced
+            .path()
+            .join("with space/target/cov/coverage/lcov.info"),
+    )
+    .unwrap();
+    assert_eq!(hits(&lcov, 2), Some(1), "{lcov}");
 }

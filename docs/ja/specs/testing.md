@@ -332,19 +332,23 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 - 理由: 知りたいのは、テストされるコードのどこをテストが通ったか。テストのコード自体を数えると、割合が高く見える。計測をパッケージのソースの一部にだけ入れると、プリコンパイル済みヘッダを共有するソースのフラグが分かれる。
 
-**計測の入れ方と集め方**（フラグは `src/` のソースのコンパイルと、テスト実行ファイルのリンクに付ける）:
+**計測の入れ方と集め方**（フラグはテストのビルドのコンパイルと、テスト実行ファイルのリンクに付ける）:
 
 | コンパイラ | コンパイル | リンク | 集める道具 |
 |---|---|---|---|
 | clang・clang-cl・Apple Clang | `-fprofile-instr-generate -fcoverage-mapping` | `-fprofile-instr-generate` | `llvm-profdata`・`llvm-cov` |
 | GCC | `--coverage` | `--coverage` | `gcov` |
-| MSVC | （デバッグ情報だけ） | `/PROFILE` | `Microsoft.CodeCoverage.Console` |
+| MSVC | （デバッグ情報だけ） | `/PROFILE /OPT:NOREF` | `Microsoft.CodeCoverage.Console` |
 
 - clang 系: どのテストのプロセスにも `LLVM_PROFILE_FILE` に `target/<プロファイル名>/coverage/raw/%p-%m.profraw` を渡し、プロセスごとのファイルに書かせる。終わったら `llvm-profdata merge` で 1 つにまとめ、`llvm-cov export -format=lcov` でテスト実行ファイルすべてについて読む。道具は、コンパイラと同じディレクトリのもの（Apple Clang は `xcrun --find` で探す）。
-- GCC: 各プロセスが、オブジェクトの隣の `.gcda` に数を足す（GCC はファイルを排他して足すので、並列に実行しても数は失われない。MinGW GCC 16.2 で、40 プロセスを同時に実行して確かめた）。終わったら `gcov --json-format` で読む。道具は、`gcc` と同じディレクトリの、同じ接頭辞・接尾辞の `gcov`（`gcc-13` なら `gcov-13`）。利用者の `GCOV_PREFIX`・`GCOV_PREFIX_STRIP` はテストに渡さない（`.gcda` がほかの場所に書かれ、数えられないため）。
+- GCC: 各プロセスが、オブジェクトの隣の `.gcda` に数を足す（GCC はファイルを排他して足すので、並列に実行しても数は失われない。MinGW GCC 16.2 で、40 プロセスを同時に実行して確かめた）。終わったら `gcov --json-format` で読む。道具は、`gcc` と同じディレクトリの、同じ接頭辞・接尾辞の `gcov`（`gcc-13` なら `gcov-13`）。なければ、同じディレクトリの `gcov`（MSYS2 の `x86_64-w64-mingw32-gcc` の隣にあるのは `gcov` だけ）。利用者の `GCOV_PREFIX`・`GCOV_PREFIX_STRIP` はテストに渡さない（`.gcda` がほかの場所に書かれ、数えられないため）。
 - MSVC: 選んだ Visual Studio の `Common7/IDE/Extensions/Microsoft/CodeCoverage.Console/Microsoft.CodeCoverage.Console.exe` を使う。各テスト実行ファイルに計測を入れた写し（`instrument`）を `target/<プロファイル名>/coverage/bin/<パッケージ名>/` に作って実行し、集める側のプロセス（`collect --server-mode`）が数を受け取って Cobertura の XML に書く。
   - 理由: 実行のたびに道具がプロセスを包む方式（`collect <プログラム>`）は、1 プロセスに約 1.4 秒かかる。静的に入れた計測なら約 50 ms（この方式は cl 19.52・Visual Studio 18 Community に付く道具の版 18.13 で確かめた）。
   - `debug-info = false` のプロファイルではエラー（終了コード 3）。計測を入れるのにデバッグ情報が要るため。
+  - `/OPT:NOREF`: `/PROFILE` は、どこからも呼ばれない関数をリンクで捨てる（`/OPT:REF`）。最適化したビルドではそれらが報告から消え、通っていない行が数えられない（`opt-level = 2` で `100.0% (1/1)` と報告されたのを確かめた）。
+  - `lto = true` のプロファイルではエラー（終了コード 3）。全体の最適化で `src/` のコードがテストのコードに埋め込まれ、`src/` の行が 1 つも数えられないため。
+  - 数は、行が実行されたか（1）されなかったか（0）だけ。道具が回数を書かないため。
+  - 集める側のプロセスは、書き出す先のディレクトリで起動し、ファイルの名前だけを渡す。道具は、裏で起動し直すプロセスにパスを引用符なしで渡すので、空白を含むパスでは起動しない。
   - 道具は、失敗しても終了コード 0 で終わることがある。成否は、書くはずのファイルがあるかで判断する。
 - 道具がないときは、ビルドを始める前にエラー（終了コード 3）にする。
 
@@ -374,7 +378,9 @@ wrote target/cov/coverage/lcov.info
 - LCOV のファイルは、ファイルごとに `SF`（プロジェクトのルートからの相対パス、区切りは `/`）・行ごとの `DA`・`LF`・`LH` を書く。CI のサービスやエディタの拡張が読む形式。HTML は出さない（LCOV から `genhtml` などで作れる）。
   - 理由: どのコンパイラでも同じものを出す。HTML を出せる道具は llvm-cov だけで、コンパイラによって出るものが変わる。
 - テストが失敗しても、実行したテストの分を報告する（`--fail-fast` で止めたときも）。ビルドに失敗したときは報告しない。
-- 前の実行の数（`coverage/raw/`、GCC の `.gcda`）と `lcov.info` は、テストを実行する前に消す。前の実行の数が混ざらず、ファイルが今の実行のものでないまま残らないように。
+- clang 系と GCC では、正常に終わらなかったプロセス（クラッシュしたテスト、`cuno_expect_crash` のテスト、時間切れで止めたテスト）が通った行は数えられない。数は、プロセスが正常に終わるときに書かれるため（#947）。MSVC では数えられる。
+- テストが数を 1 つも書かなかったとき（MinGW の GCC が ASCII 以外を含むパスに `.gcda` を書けないときなど）は、`warning:` を出し、割合も `lcov.info` も出さない。`0.0% (0/0)` を結果のように示さないため。
+- 前の実行の数（`coverage/raw/`、GCC の `.gcda`）と `lcov.info` は、テストを実行する前に消す。前の実行の数が混ざらず、ファイルが今の実行のものでないまま残らないように。`coverage` のないプロファイルの `cuno test` も、そのプロファイルの `coverage/` を消す。
 - 終了コードは `coverage` の有無で変わらない。数を集められない、またはファイルを書けないときは `warning:` を出し、テストの結果の終了コードのまま終わる（JUnit の報告と同じ理由）。
 
 ### JUnit の報告

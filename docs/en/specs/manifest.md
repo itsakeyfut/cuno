@@ -533,7 +533,7 @@ Values of `opt-level` (for the flags, see [Build specification](build.md#setting
 
 | Value | Meaning |
 |---|---|
-| `true` | In test builds, instruments the sources in the package's `src/`, and at the end of `cuno test` reports which lines ran and how many times |
+| `true` | Instruments test builds, and at the end of `cuno test` reports which lines of the package's `src/` ran and how many times |
 | `false` | Does not count. Default |
 
 - It is layered like the other profile items.
