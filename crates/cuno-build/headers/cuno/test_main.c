@@ -431,6 +431,10 @@ static int cuno_test_main(int argc, char **argv) {
  * duplicate the linker refuses, rather than an entry point it prefers and
  * the tests never running. */
 #include <shellapi.h>
+/* The debug C runtime (`/MDd`, `/MTd`) reports through a window of its own. */
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 /* For the MSVC ABI's linkers; MinGW's GCC links shell32 by default, and
  * warns about the pragma (an error under warnings-as-errors). */
 #if defined(_MSC_VER)
@@ -447,6 +451,14 @@ int main(void) {
     _set_error_mode(_OUT_TO_STDERR);
     _set_abort_behavior(0, _CALL_REPORTFAULT);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#if defined(_MSC_VER) && defined(_DEBUG)
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
     wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
     char **argv;
     int i;

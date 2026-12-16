@@ -350,6 +350,48 @@ cuno_test_crashes("skips", "") { cuno_skip("not here"); }
     }
 }
 
+/// With the debug C runtime (`/MDd`), whose reports otherwise open a
+/// window that waits for a click, `abort` and `assert` write to standard
+/// error and the test ends at once: the debug runtime's own "abort() has
+/// been called" is there to match (`testing.md`, "Tests that expect a
+/// crash").
+///
+/// Mutation: leave the debug runtime's reports where they were (a window
+/// opens, nothing reaches standard error); this test fails.
+#[cfg(windows)]
+#[test]
+fn a_crash_under_the_debug_runtime_opens_no_window() {
+    let source = r#"#include <cassert>
+#include <cstdlib>
+#include <cuno/test.h>
+cuno_test_crashes("abort", "abort() has been called") { std::abort(); }
+cuno_test_crashes("assert", "x == 1") { int x = 0; assert(x == 1); }
+"#;
+    for (name, compiler) in [("msvc", Compiler::Msvc), ("clang-cl", Compiler::ClangCl)] {
+        if !here(compiler) {
+            continue;
+        }
+        let p = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!("{MANIFEST}\n[build.{name}]\nflags = [\"/MDd\"]\n"),
+            )
+            .file("src/main.cpp", "int main() { return 0; }\n")
+            .file("src/t.cpp", source);
+        let run = p.cuno(&["test", "--compiler", name]);
+        let err = run.stderr.replace("\r\n", "\n");
+        assert_eq!(run.code, Some(0), "{name}:\n{err}");
+        assert!(
+            err.contains("test abort ... ok (exit code 3)\n"),
+            "{name}:\n{err}"
+        );
+        assert!(
+            err.contains("test assert ... ok (exit code 3)\n"),
+            "{name}:\n{err}"
+        );
+    }
+}
+
 /// A test in a header two sources include is refused when listed, with
 /// its place and how to fix it, and the run exits 1; the same header in one
 /// source alone runs its test once (`testing.md`, "Common rules").
