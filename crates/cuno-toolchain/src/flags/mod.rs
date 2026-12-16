@@ -13,7 +13,7 @@ pub use archive::{
 };
 pub(crate) use clang_tools::include_dirs;
 pub use clang_tools::{ToolCommand, ToolContext, for_clang_tools};
-pub use cmake::{CMakeCompiler, cmake_compiler};
+pub use cmake::{CMakeCompiler, CMakeSanitizers, cmake_compiler, cmake_sanitizers};
 pub use compile::{
     CompileInput, LibraryKind, Mode, Pch, asan_runtime_dir, check_standard, color_args,
     compile_args, compile_flags, dependency_args, editor_only_flags, header_language, pch_args,

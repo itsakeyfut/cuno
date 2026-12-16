@@ -724,6 +724,10 @@ On macOS, as on Linux, no target is given and static libraries are made position
 
 - Reason: if the SDK and CPU were left to CMake's guess, something built for an SDK or CPU other than cuno's builds could be used and reported as a success.
 
+If the root package's profile has `sanitize` ([Build specification](build.md#sanitizers)), the recipe's libraries are also built with the same sanitizers. The compile flags are added to CMake's default flags (`CMAKE_C_FLAGS_INIT` and `CMAKE_CXX_FLAGS_INIT`), and the link is given the sanitizer flag when CMake links through a driver (clang, GCC); with clang-cl, CMake links directly with lld-link, so the AddressSanitizer libraries and the runtime thunk are passed by name (MSVC's `link.exe` finds them from the objects). The sanitizers are part of the build key, and builds with and without sanitizers are kept separately.
+
+- Reason: a library without sanitizers does not report errors in its own code. With MSVC, C++ code built with AddressSanitizer and code built without it cannot be linked together, because their standard library annotations (`annotate_string` and the like) do not match (`LNK2038`).
+
 CMake (the configure, build and install) is not given the user's environment variables that could change what it builds (names are compared without regard to case).
 
 - Those starting with `CMAKE_`, those ending in `_ROOT` or `_DIR` (`<package>_ROOT` and `<package>_DIR`, which `find_package` searches), and those starting with `PKG_CONFIG`.

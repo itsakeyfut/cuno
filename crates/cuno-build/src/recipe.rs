@@ -12,7 +12,8 @@ use cuno_core::Shell;
 use cuno_manifest::{LibKind, Profile, RecipeBuild, ResolvedPackage};
 use cuno_toolchain::flags::Runtime;
 use cuno_toolchain::flags::{
-    cmake_compiler, library_files, shared_library_files, static_library_file,
+    Sanitizers, cmake_compiler, cmake_sanitizers, library_files, shared_library_files,
+    static_library_file,
 };
 use cuno_toolchain::{HostOs, Target, TargetOs};
 use std::ffi::OsString;
@@ -43,6 +44,7 @@ pub(crate) fn recipe_home(
     target: Target,
     dependency: &ResolvedPackage,
     recipe: &RecipeBuild,
+    sanitize: Sanitizers,
 ) -> (PathBuf, String) {
     let package = &dependency.manifest.package;
     let kind = dependency
@@ -69,6 +71,11 @@ pub(crate) fn recipe_home(
         "runtime {:?}",
         recipe_runtime(tool, profile, target, dependency)
     ));
+    // The root package's sanitizers, which the build is given: a line only
+    // where there are any, so a build without keeps its key.
+    if sanitize.any() {
+        key.push(format!("sanitize {}", sanitize.names().join(",")));
+    }
     // Their versions are in their directories' names.
     key.push(format!("cmake {}", recipe.cmake.display()));
     key.push(format!("ninja {}", recipe.ninja.display()));
@@ -146,10 +153,15 @@ pub(crate) fn hold_recipe_homes(
     // Every package's at once, each held once: a recipe two members of a
     // workspace use is one home, which a second hold would wait on forever.
     let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = (packages.iter())
-        .flat_map(|package| package.dependencies_in_build_order())
-        .filter_map(|dependency| {
+        .flat_map(|package| {
+            // The package's own sanitizers, which its recipes are built
+            // with.
+            let sanitize = package.manifest.profile_settings(profile).sanitize;
+            (package.dependencies_in_build_order().into_iter()).map(move |d| (d, sanitize))
+        })
+        .filter_map(|(dependency, sanitize)| {
             let recipe = dependency.recipe()?;
-            let (dir, key) = recipe_home(tool, profile, target, dependency, recipe);
+            let (dir, key) = recipe_home(tool, profile, target, dependency, recipe, sanitize);
             Some((dir, key, &dependency.manifest.package))
         })
         .collect();
@@ -248,6 +260,22 @@ pub(crate) fn recipe_too_deep(name: &str, build_dir: &Path, host: HostOs) -> Opt
     })
 }
 
+/// Where clang-cl's AddressSanitizer libraries are, which a recipe's link
+/// names (CMake links clang-cl's objects with lld-link); none elsewhere.
+fn sanitizer_dir(
+    kind: cuno_toolchain::select::CompilerKind,
+    executable: &Path,
+    target: Target,
+    sanitize: Sanitizers,
+) -> Option<PathBuf> {
+    match (kind, target.os()) {
+        (cuno_toolchain::select::CompilerKind::ClangCl, TargetOs::Windows) if sanitize.address => {
+            cuno_toolchain::flags::asan_runtime_dir(kind, executable)
+        }
+        _ => None,
+    }
+}
+
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its
 /// build and install, with the package's compiler and runtime, optimized
 /// with debug information whatever the profile; what it installs is linked
@@ -263,6 +291,7 @@ pub(crate) fn plan_recipe(
     target: Target,
     dependency: &ResolvedPackage,
     recipe: &RecipeBuild,
+    sanitize: Sanitizers,
     graph: &mut Graph,
     built: &mut Vec<BuiltLibrary>,
 ) -> Result<(), BuildError> {
@@ -278,7 +307,7 @@ pub(crate) fn plan_recipe(
     // Built and installed in cuno home, under the build's key, then copied
     // into the project (`dependencies.md`, "Building").
     // Claimed for its key once it is held, when the build runs.
-    let (home, _) = recipe_home(tool, profile, target, dependency, recipe);
+    let (home, _) = recipe_home(tool, profile, target, dependency, recipe, sanitize);
     let build_dir = home.join("build");
     if let Some(error) = recipe_too_deep(name, &build_dir, host) {
         return Err(error);
@@ -334,12 +363,33 @@ pub(crate) fn plan_recipe(
             args.push(define("CMAKE_OSX_SYSROOT", &sdk));
         }
     }
-    if !compiler.link_flags.is_empty() {
+    // The root package's sanitizers, so the library is checked as its
+    // code is and links with it: MSVC's standard library refuses to link
+    // code built with AddressSanitizer to code built without
+    // (`dependencies.md`, "Building"). Added to CMake's own flags.
+    let sanitizers = cmake_sanitizers(
+        kind,
+        target,
+        runtime,
+        sanitize,
+        sanitizer_dir(kind, &tool.selected.executable, target, sanitize).as_deref(),
+    );
+    if let Some(flags) = &sanitizers.compile {
+        args.push(define("CMAKE_C_FLAGS_INIT", flags));
+        args.push(define("CMAKE_CXX_FLAGS_INIT", flags));
+    }
+    let link_flags = [
+        Some(compiler.link_flags.as_str()),
+        sanitizers.link.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|flags| !flags.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    if !link_flags.is_empty() {
         for what in ["EXE", "SHARED", "MODULE"] {
-            args.push(define(
-                &format!("CMAKE_{what}_LINKER_FLAGS"),
-                &compiler.link_flags,
-            ));
+            args.push(define(&format!("CMAKE_{what}_LINKER_FLAGS"), &link_flags));
         }
     }
     // The recipe's own, which may not name what cuno sets above (`recipe`
@@ -998,9 +1048,30 @@ mod tests {
                 Target::native(HostOs::Windows).unwrap(),
                 &package,
                 recipe,
+                Sanitizers::default(),
             )
         };
         let (home, text) = key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe);
+        // The root's sanitizers name another build; without any, the key
+        // has no line for them, so a build from before keeps its own.
+        assert!(!text.contains("sanitize"), "{text}");
+        let package = ResolvedPackage::new(dir.path(), manifest(""));
+        let (sanitized, sanitized_text) = recipe_home(
+            &toolchain(base, "INCLUDE=a"),
+            Profile::DEV,
+            Target::native(HostOs::Windows).unwrap(),
+            &package,
+            &recipe,
+            Sanitizers {
+                address: true,
+                undefined: false,
+            },
+        );
+        assert_ne!(sanitized, home);
+        assert!(
+            sanitized_text.contains("sanitize address\n"),
+            "{sanitized_text}"
+        );
         assert_eq!(
             key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe).0,
             home

@@ -724,6 +724,10 @@ macOS では、Linux と同じくターゲットを渡さず、静的ライブ�
 
 - 理由: SDK と CPU を CMake の推測に任せると、cuno のビルドと違う SDK や CPU 向けに作ったものを、成功と報告して使いうる。
 
+ルートのパッケージのプロファイルに `sanitize`（[ビルドの仕様](build.md#サニタイザ)）があれば、レシピのライブラリも同じサニタイザでビルドする。コンパイルのフラグは CMake の既定のフラグ（`CMAKE_C_FLAGS_INIT`・`CMAKE_CXX_FLAGS_INIT`）に加え、リンクには、CMake がドライバ（clang・GCC）でリンクするときはそのサニタイザのフラグを加え、clang-cl では、CMake が lld-link で直接リンクするので、AddressSanitizer のライブラリとランタイムの thunk を名前で渡す（MSVC の `link.exe` はオブジェクトから見つける）。サニタイザはビルドの鍵に入り、サニタイザのあるビルドとないビルドは別に持つ。
+
+- 理由: サニタイザのないライブラリは、そのコードの誤りを報告しない。MSVC では、AddressSanitizer を付けた C++ のコードと付けないものは、標準ライブラリの注記（`annotate_string` など）が合わずリンクできない（`LNK2038`）。
+
 CMake（configure・ビルド・インストール）には、利用者の環境変数のうち、ビルドするものを変えうるものを渡さない（名前の大文字・小文字は区別しない）。
 
 - `CMAKE_` で始まるもの、`_ROOT` か `_DIR` で終わるもの（`find_package` が探す `<パッケージ>_ROOT`・`<パッケージ>_DIR`）、`PKG_CONFIG` で始まるもの。

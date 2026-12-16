@@ -226,7 +226,7 @@ A profile's `sanitize` ([Configuration files specification](manifest.md#profilen
   - Reason: without it, the program ends at startup because the DLL is missing (`0xC0000135`). Users are not made to set `PATH` by hand.
   - When it is not found, a `warning:` says so (as things are, that program will not start).
   - Even with `runtime = "static"`, a program built with AddressSanitizer uses this DLL (with every compiler).
-- Dependencies that a recipe builds with CMake are not given sanitizers (path dependencies and workspace members are). With MSVC, C++ code built with AddressSanitizer and code built without it cannot be linked together, because their standard library annotations (`annotate_string` and the like) do not match (`LNK2038`). For this reason, a package with a C++ recipe dependency cannot use AddressSanitizer with MSVC.
+- Dependencies are given the same sanitizers. Path dependencies and workspace members are built with the root's profile, and dependencies that a recipe builds with CMake with the root profile's `sanitize` ([Dependencies specification](dependencies.md#building)).
 - Code can tell whether a sanitizer is enabled: for AddressSanitizer, `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC). Code with its own memory allocator can use these to choose whether to use `ASAN_POISON_MEMORY_REGION` and the like.
 - Every row was checked with real cl 19.52, clang-cl 22, clang 22 and MinGW GCC 16.2 (on Linux, GCC 13 and Clang 18 on Ubuntu 24.04).
 
@@ -762,7 +762,7 @@ defines = ["PROFILING"]
   - Reason (for this item and the one above): if two builds with different settings overwrote each other in the same place, every switch would rebuild everything, and stale artifacts could be used. The default file systems of Windows and macOS are case-insensitive, so `Fast` and `fast` become the same directory. So that the same `Cuno.toml` reads the same on every OS, cuno refuses these on every OS.
 - In a workspace, every member has the custom profiles written in `[workspace.profile.<name>]` ([Configuration files specification](manifest.md#inherited-settings)). A member can also define one in its own `Cuno.toml`. If any member being built does not have the profile, it is an error (exit code 3) that names the member.
   - Reason: this matches `dev` / `release`, whose settings are per member. Building a member that lacks the profile with another profile without a word would use flags other than `Cuno.toml` means.
-- Dependencies are also built with the root's profile (with its inheritance resolved) ([Dependencies specification](dependencies.md#building-together-with-dependencies)). CMake builds of recipes, as before, do not depend on the profile.
+- Dependencies are also built with the root's profile (with its inheritance resolved) ([Dependencies specification](dependencies.md#building-together-with-dependencies)). CMake builds of recipes, as before, do not depend on the profile (except for `sanitize`; [Dependencies specification](dependencies.md#building)).
 - A profile given to `--profile` that does not exist is an error (exit code 3), which shows the ones that exist (`help: use dev, release or profiling`).
 
 For descriptions of each item and its values, see `[profile.<name>]` in [Configuration files specification](manifest.md).

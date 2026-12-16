@@ -239,6 +239,7 @@ pub fn run_rules(
                 target,
                 dependency,
                 recipe,
+                package.manifest.profile_settings(Profile::DEV).sanitize,
                 &mut graph,
                 &mut Vec::new(),
             )?;
@@ -1350,6 +1351,12 @@ fn plan_dependency(
                 request.target,
                 dependency,
                 recipe,
+                // The root package's, which its program is built with.
+                request
+                    .package
+                    .manifest
+                    .profile_settings(request.profile)
+                    .sanitize,
                 graph,
                 built,
             );

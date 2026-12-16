@@ -106,6 +106,65 @@ pub fn cmake_compiler(
     }
 }
 
+/// What a recipe's CMake build is given for the root package's
+/// `sanitizers`, so that its code is checked as the package's is and links
+/// with it (`docs/en/specs/dependencies.md`, "Building").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CMakeSanitizers {
+    /// Added to `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`: the compile flag
+    /// cuno's own compiles take (`sanitize_flag`).
+    pub compile: Option<String>,
+    /// Added to `CMAKE_*_LINKER_FLAGS`, for the shared libraries and
+    /// programs the recipe links: what cuno's own link takes for the
+    /// compiler (`docs/en/specs/build.md`, "Sanitizers").
+    pub link: Option<String>,
+}
+
+/// [`CMakeSanitizers`] for `kind` building for `target` with `runtime`;
+/// `sanitizer_dir` is where Windows clang's AddressSanitizer runtime is.
+pub fn cmake_sanitizers(
+    kind: CompilerKind,
+    target: Target,
+    runtime: Runtime,
+    sanitizers: crate::flags::Sanitizers,
+    sanitizer_dir: Option<&Path>,
+) -> CMakeSanitizers {
+    let Some(compile) = crate::flags::sanitize_flag(kind, sanitizers) else {
+        return CMakeSanitizers::default();
+    };
+    // Quoted: the LLVM installation is often under `Program Files`.
+    let quoted = |path: PathBuf| format!("\"{}\"", path.display());
+    let link = match (kind, target.format()) {
+        // link.exe finds the libraries from the objects.
+        (CompilerKind::Msvc, _) => None,
+        // CMake links clang-cl's objects with lld-link itself, not through
+        // clang-cl, which would add AddressSanitizer's libraries by name and
+        // its thunk for the C runtime. UndefinedBehaviorSanitizer's the
+        // objects name themselves.
+        (CompilerKind::ClangCl, BinaryFormat::Coff) if sanitizers.address => {
+            sanitizer_dir.map(|dir| {
+                let thunk = match runtime {
+                    Runtime::Dynamic => "clang_rt.asan_dynamic_runtime_thunk-x86_64.lib",
+                    Runtime::Static => "clang_rt.asan_static_runtime_thunk-x86_64.lib",
+                };
+                format!(
+                    "{} /wholearchive:{}",
+                    quoted(dir.join("clang_rt.asan_dynamic-x86_64.lib")),
+                    quoted(dir.join(thunk))
+                )
+            })
+        }
+        (CompilerKind::ClangCl, _) => None,
+        (CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc, _) => {
+            Some(compile.clone())
+        }
+    };
+    CMakeSanitizers {
+        compile: Some(compile),
+        link,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +353,64 @@ mod tests {
                 PathBuf::from("/usr/bin/clang-22"),
                 PathBuf::from("/usr/bin/clang++-22")
             )
+        );
+    }
+
+    /// A recipe's CMake is given the root package's sanitizers: the
+    /// compile flag for every compiler; at link, nothing for MSVC, whose
+    /// link finds the libraries itself; AddressSanitizer's libraries by
+    /// name and quoted, with the thunk for the C runtime, for clang-cl,
+    /// which CMake links with lld-link; the driver's flag for the drivers
+    /// CMake links through; nothing at all without sanitizers.
+    ///
+    /// Mutation: drop a compiler's flags, pick the wrong thunk, or leave a
+    /// path unquoted; this test fails.
+    #[test]
+    fn recipes_take_the_sanitizers_as_each_compiler_links_them() {
+        use crate::flags::Sanitizers;
+        let address = Sanitizers {
+            address: true,
+            undefined: false,
+        };
+        let dir = Path::new("C:/Program Files/LLVM/lib/clang/22/lib/windows");
+        let given = |kind, target, runtime, sanitizers| {
+            cmake_sanitizers(kind, target, runtime, sanitizers, Some(dir))
+        };
+        let msvc = given(CompilerKind::Msvc, windows(), Runtime::Dynamic, address);
+        assert_eq!(msvc.compile.as_deref(), Some("/fsanitize=address"));
+        assert_eq!(msvc.link, None);
+        let lib = format!(
+            "\"{}\"",
+            dir.join("clang_rt.asan_dynamic-x86_64.lib").display()
+        );
+        let clang_cl = given(CompilerKind::ClangCl, windows(), Runtime::Static, address);
+        assert_eq!(clang_cl.compile.as_deref(), Some("-fsanitize=address"));
+        assert_eq!(
+            clang_cl.link,
+            Some(format!(
+                "{lib} /wholearchive:\"{}\"",
+                dir.join("clang_rt.asan_static_runtime_thunk-x86_64.lib")
+                    .display()
+            ))
+        );
+        // CMake links through clang's driver, which takes its flag.
+        let clang = given(CompilerKind::Clang, windows(), Runtime::Dynamic, address);
+        assert_eq!(clang.link.as_deref(), Some("-fsanitize=address"));
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let both = Sanitizers {
+            address: true,
+            undefined: true,
+        };
+        let gcc = given(CompilerKind::Gcc, linux, Runtime::Dynamic, both);
+        assert_eq!(gcc.link.as_deref(), Some("-fsanitize=address,undefined"));
+        assert_eq!(
+            given(
+                CompilerKind::Clang,
+                windows(),
+                Runtime::Dynamic,
+                Sanitizers::default()
+            ),
+            CMakeSanitizers::default()
         );
     }
 }
