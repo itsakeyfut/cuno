@@ -636,7 +636,8 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
     // A test that declared it expects to stop is judged by that
     // (`testing.md`, "Tests that expect a crash").
     if let Some(text) = report.crash.clone() {
-        let (verdict, note) = crash_verdict(&report, &output, note, &text, ending);
+        // Only a result that was read holds a declaration: no note here.
+        let (verdict, note) = crash_verdict(&report, &output, &text, ending);
         return Outcome {
             name: name.to_owned(),
             output,
@@ -693,13 +694,9 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
 fn crash_verdict(
     report: &Report,
     output: &ProcessOutput,
-    note: Option<String>,
     text: &str,
     ending: String,
 ) -> (Verdict, Option<String>) {
-    if let Some(note) = note {
-        return (Verdict::Failed, Some(note));
-    }
     // A failed check is the test's own failure, whatever came after.
     if !report.failures.is_empty() {
         return (Verdict::Failed, None);

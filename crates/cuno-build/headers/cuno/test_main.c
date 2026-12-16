@@ -134,7 +134,6 @@ void cuno_test_register_macro(const char *name, const char *file, int line,
     }
 }
 
-
 static void cuno_test_field(const char *text) {
     fputc('\t', cuno_test_out);
     for (; *text != '\0'; text++) {
@@ -179,14 +178,17 @@ void cuno_test_info(const char *text) {
     cuno_test_end_record();
 }
 
-/* A skip after a failed check still fails the test (testing.md, "Contract
- * between cuno and test executables"). */
+/* From here on the test expects to stop with `text` in its standard error:
+ * flushed at once, so the record survives the stop (testing.md, "Tests
+ * that expect a crash"). */
 void cuno_test_expect_crash(const char *text) {
     fputs("crash", cuno_test_out);
     cuno_test_field(text);
     cuno_test_end_record();
 }
 
+/* A skip after a failed check still fails the test (testing.md, "Contract
+ * between cuno and test executables"). */
 void cuno_test_skip(const char *reason) {
     fputs("skip", cuno_test_out);
     cuno_test_field(reason);
