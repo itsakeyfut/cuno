@@ -1165,7 +1165,25 @@ fn fail_fast_stops_at_the_first_failure() {
         "{}",
         run.stderr
     );
-    // The packages after it in a workspace do not run either.
+    // A failure with nothing after it: no note, as nothing was left.
+    let alone = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"alone\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file("src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "tests/a.c",
+            "#include <cuno/test.h>\ncuno_test(\"only\") { cuno_check(0); }\n",
+        );
+    let run = alone.cuno(&["test", "--compiler", name, "--fail-fast"]);
+    assert!(
+        run.code == Some(1) && !run.stderr.contains("note:"),
+        "{}",
+        run.stderr
+    );
+    // The packages after it in a workspace do not run either, and the run
+    // says so though nothing of the failing package was left.
     let member = |name: &str, test: &str| {
         (
             format!("{name}/Cuno.toml"),
@@ -1192,7 +1210,10 @@ fn fail_fast_stops_at_the_first_failure() {
     assert!(
         run.code == Some(1)
             && run.stderr.contains("test first test ... FAILED")
-            && !run.stderr.contains("second test"),
+            && !run.stderr.contains("second test")
+            && run
+                .stderr
+                .contains("note: stopped at the first failure (--fail-fast)"),
         "{}",
         run.stderr
     );

@@ -1083,12 +1083,14 @@ main.cpp(1): note
         let (mut sh, out) = shell(Some(ColorChoice::Always), &[], false);
         sh.error("e");
         sh.help("h");
+        sh.note("n");
         sh.warning("w");
         sh.status("Compiling", "m");
         assert_eq!(
             out.text(),
             "\x1b[1;31merror\x1b[0m: e\n\
              \x1b[1;36mhelp\x1b[0m: h\n\
+             \x1b[1;36mnote\x1b[0m: n\n\
              \x1b[1;33mwarning\x1b[0m: w\n\
              \x1b[1;32m   Compiling\x1b[0m m\n"
         );

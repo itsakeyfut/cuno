@@ -166,6 +166,10 @@ pub struct Summary {
     pub not_run: usize,
     /// Whether `--fail-fast` stopped the run: nothing after it is to run.
     pub stopped: bool,
+    /// Whether the stop left something of this run unrun, tests or
+    /// executables: what `--fail-fast`'s note is said for (`testing.md`,
+    /// "Execution").
+    pub left: bool,
     /// Each executable's tests as the JUnit report tells them
     /// (`testing.md`, "JUnit report").
     pub suites: Vec<junit::Suite>,
@@ -263,6 +267,7 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     let mut covered: Vec<(&Path, bool)> = Vec::new();
     for (index, exe) in r.executables.iter().enumerate() {
         if summary.stopped {
+            summary.left = true;
             break;
         }
         shell.status(
@@ -308,13 +313,10 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             }
         }
     }
-    if summary.stopped {
+    if summary.left {
         // Executables were left unrun: whether a file has a test of its own
         // cannot be told from those that ran.
         covered.clear();
-        shell.note(
-            "stopped at the first failure (--fail-fast); the remaining test executables did not run",
-        );
     }
     // A file neither of whose executables has a test of it: none of its
     // tests could have run (`testing.md`, "Output").
@@ -599,6 +601,7 @@ fn run_executable(
     summary.failed += failed;
     summary.skipped += skipped;
     summary.not_run += not_run;
+    summary.left |= not_run > 0;
     summary.stopped |= stop.load(std::sync::atomic::Ordering::SeqCst);
     summary.suites.push(junit::Suite {
         name: suite_name(exe),
@@ -1132,21 +1135,16 @@ mod tests {
             out.contains("1 passed; 1 failed; 0 skipped; 3 not run; finished in"),
             "{out}"
         );
-        assert!(
-            out.contains(
-                "note: stopped at the first failure (--fail-fast); the remaining test executables did not run"
-            ),
-            "{out}"
-        );
         assert!(!out.contains("b.exe"), "{out}");
         assert_eq!(
             (
                 summary.passed,
                 summary.failed,
                 summary.not_run,
-                summary.stopped
+                summary.stopped,
+                summary.left
             ),
-            (1, 1, 3, true)
+            (1, 1, 3, true, true)
         );
         assert!(!summary.succeeded());
         assert_eq!(summary.suites.len(), 1);
@@ -1169,6 +1167,75 @@ mod tests {
         assert!(out.contains("test beside ... ok"), "{out}");
         assert_eq!(summary.failed, 1);
         assert_eq!(summary.passed + summary.failed + summary.not_run, 4);
+        // The last test of an executable failing: what follows still does
+        // not run, and the stop left something.
+        let mut fake = Fake {
+            fail_fast: true,
+            ..Fake::default()
+        };
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["first", "last"])));
+        fake.lists
+            .insert(PathBuf::from("C:/p/b.exe"), Ok(listing(&["later"])));
+        fake.tests.insert("first".into(), passing());
+        fake.tests.insert("later".into(), passing());
+        fake.tests.insert(
+            "last".into(),
+            Script {
+                records: Some("fail\tC:/p/src/a.cpp\t3\tno\ndone\n"),
+                code: Some(1),
+                ..Script::default()
+            },
+        );
+        let (summary, out) = run_with(
+            &fake,
+            &[exe("C:/p/a.exe"), exe("C:/p/b.exe")],
+            1,
+            false,
+            None,
+        );
+        assert!(!out.contains("b.exe") && !out.contains("not run"), "{out}");
+        assert_eq!(
+            (summary.stopped, summary.left, summary.not_run),
+            (true, true, 0)
+        );
+        // Nothing after the failure: stopped, with nothing left.
+        let (summary, _) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert_eq!((summary.stopped, summary.left), (true, false));
+        // A `tests/` file whose second executable the stop left unrun is
+        // not called one with no test: it may hold them.
+        let beside = |path: &str| TestExecutable {
+            path: PathBuf::from(path),
+            tests_file: Some(PathBuf::from("C:/p/tests/x.cpp")),
+            framework: Framework::Cuno,
+            beside: true,
+        };
+        let mut fake = Fake {
+            fail_fast: true,
+            ..Fake::default()
+        };
+        fake.lists.insert(
+            PathBuf::from("C:/p/tests-x.exe"),
+            Ok(listing(&["elsewhere"])),
+        );
+        fake.lists
+            .insert(PathBuf::from("C:/p/app.exe"), Ok(listing(&["boom"])));
+        fake.tests.insert(
+            "boom".into(),
+            Script {
+                records: Some("fail\tC:/p/src/a.cpp\t3\tno\ndone\n"),
+                code: Some(1),
+                ..Script::default()
+            },
+        );
+        let exes = [
+            beside("C:/p/tests-x.exe"),
+            exe("C:/p/app.exe"),
+            beside("C:/p/tests-x-cuno.exe"),
+        ];
+        let (summary, out) = run_with(&fake, &exes, 1, false, None);
+        assert!(!out.contains("registers no test"), "{out}");
+        assert_eq!((summary.unlisted, summary.left), (0, true));
         // Without it, everything runs.
         let mut fake = Fake::default();
         fake.lists

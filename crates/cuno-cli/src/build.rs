@@ -474,7 +474,10 @@ pub fn build(
         // only when every member's succeeded.
         let mut succeeded = true;
         let mut suites: Vec<cuno_test::junit::Suite> = Vec::new();
-        for (package, built) in chosen.iter().zip(built) {
+        let members = chosen.len();
+        for (position, (package, built)) in chosen.iter().zip(built).enumerate() {
+            // Whether members after this one would run.
+            let more = position + 1 < members;
             let root = package.root();
             let executables: Vec<cuno_test::TestExecutable> = built
                 .test_executables
@@ -555,11 +558,16 @@ pub fn build(
             // commands.md, "`cuno test [filter]`": 0 only when every test that was
             // to run ran and none failed.
             succeeded &= summary.succeeded();
-            let stopped = summary.stopped;
+            let (stopped, left) = (summary.stopped, summary.left);
             suites.extend(summary.suites);
-            // The packages after it do not run either (testing.md,
-            // "Execution").
+            // The packages after it do not run either, and the run says so
+            // when anything was left (testing.md, "Execution").
             if stopped {
+                if left || more {
+                    shell.note(
+                        "stopped at the first failure (--fail-fast); the remaining test executables did not run",
+                    );
+                }
                 break;
             }
         }
