@@ -91,12 +91,12 @@ static int cuno_test_failed;
 #else
 /* No cuno test runs in an executable without cuno's main (another
  * framework's), and nothing here writes a result (testing.md,
- * "Requirements for B"). Every entry point refuses first, so cl, which
- * optimised sees that, calls what follows unreachable (C4702). */
-#define CUNO_TEST_RUNNING 0
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma warning(disable : 4702)
-#endif
+ * "Requirements for B"). The flag is never set, but read at run time: a
+ * constant would let an optimiser, cl's across files under /GL and /LTCG
+ * among them, call the code after every check in the package's own tests
+ * unreachable (C4702), a warning in the user's files. */
+static volatile int cuno_test_none;
+#define CUNO_TEST_RUNNING (cuno_test_none != 0)
 #endif
 
 /* Ends the process when `macro` runs with no cuno test running: from
@@ -437,8 +437,8 @@ void cuno_test_approx(long double a, long double b, long double epsilon,
     char left[64];
     char right[64];
     char what[512];
-    cuno_test_running("a cuno check", file, line);
     long double difference = a > b ? a - b : b - a;
+    cuno_test_running("a cuno check", file, line);
     if (difference <= epsilon) {
         return;
     }

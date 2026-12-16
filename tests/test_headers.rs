@@ -1510,6 +1510,7 @@ int main(int argc, char **argv) {
     if (strcmp(what, "skip") == 0) { cuno_skip("x"); }
     if (strcmp(what, "crash") == 0) { cuno_expect_crash("x"); }
     if (strcmp(what, "type") == 0) { type_check(); }
+    if (strcmp(what, "direct") == 0) { cuno_test_fail("helper.c", 7, "x", 0); }
     puts("survived");
     return 0;
 }
@@ -1555,22 +1556,29 @@ fn cuno_macros_outside_a_test_end_the_process() {
         ) else {
             continue;
         };
+        // Each check's place, as its file name and line: compilers spell
+        // the path in `__FILE__` differently.
         for (arg, said) in [
-            ("pass", "error: a cuno check at "),
-            ("fail", "error: a cuno check at "),
-            ("eq", "error: a cuno check at "),
-            ("eq_pass", "error: a cuno check at "),
-            ("approx", "error: a cuno check at "),
+            ("pass", "user.c:7 ran outside a cuno test"),
+            ("fail", "user.c:8 ran outside a cuno test"),
+            ("eq", "user.c:9 ran outside a cuno test"),
+            ("eq_pass", "user.c:10 ran outside a cuno test"),
+            ("approx", "user.c:11 ran outside a cuno test"),
             ("info", "error: cuno_info ran outside a cuno test"),
             ("skip", "error: cuno_skip ran outside a cuno test"),
             ("crash", "error: cuno_expect_crash ran outside a cuno test"),
-            ("type", "error: a cuno check at "),
+            ("type", "user_type.cpp:4 ran outside a cuno test"),
+            (
+                "direct",
+                "error: a cuno check at helper.c:7 ran outside a cuno test",
+            ),
         ] {
             let mut cmd = Command::new(&exe);
             cmd.arg(arg);
             let run = p.run_command(cmd);
             assert!(
                 run.code == Some(2)
+                    && run.stderr.contains("error: ")
                     && run.stderr.contains(said)
                     && run
                         .stderr
@@ -1618,8 +1626,8 @@ fn a_check_before_any_test_ends_the_listing() {
 /// build compiles it: nothing there writes through a result stream that
 /// is never set, which GCC's `-Wnonnull` reported at `-O3` (#919).
 ///
-/// Mutation: compile the record writers under `CUNO_TEST_NO_MAIN` again;
-/// this test fails on GCC.
+/// Mutation: put back the runtime from before #919, which compiled the
+/// record writers here with a stream never set; this test fails on GCC.
 #[test]
 fn the_registry_compiles_cleanly_optimised() {
     let source = headers().join("cuno").join("test_registry.c");
@@ -1641,6 +1649,51 @@ fn the_registry_compiles_cleanly_optimised() {
             run.stdout,
             run.stderr
         );
+    }
+}
+
+/// In-source tests linked with `cuno/test_registry.c` under link-time
+/// optimisation, as another framework's test executable of a package with
+/// `lto = true` links them, build without a warning: the registry's
+/// refusal is not something the optimiser can see through into the
+/// package's own tests, where cl would report the code after each check
+/// unreachable (C4702) at `/LTCG`.
+///
+/// Mutation: make `CUNO_TEST_RUNNING` the constant `0` under
+/// `CUNO_TEST_NO_MAIN`; this test fails on MSVC.
+#[test]
+fn the_registry_keeps_optimised_in_source_tests_clean() {
+    let registry = headers().join("cuno");
+    let lto = Flags { lto: true, ..TEST };
+    for &compiler in COMPILERS {
+        let mut p = Project::new()
+            .file(
+                "body.c",
+                "#include <cuno/test.h>\nint twice(int x) { return 2 * x; }\n\
+                 cuno_test(\"twice\") { cuno_check(twice(1) == 2); cuno_check_eq(twice(2), 4); }\n",
+            )
+            .file(
+                "framework.c",
+                "int twice(int x);\nint main(void) { return twice(1) == 2 ? 0 : 1; }\n",
+            );
+        for name in ["test_registry.c", "test_main.c", "test.h"] {
+            p = p.file(name, &std::fs::read_to_string(registry.join(name)).unwrap());
+        }
+        if build(
+            &p,
+            compiler,
+            &[
+                ("body.c", lto),
+                ("framework.c", lto),
+                ("test_registry.c", lto),
+            ],
+            false,
+            "framework",
+        )
+        .is_none()
+        {
+            continue;
+        }
     }
 }
 
