@@ -9,7 +9,6 @@
 
 mod build;
 mod clean;
-mod coverage;
 mod deps;
 mod doctor;
 mod fmt;

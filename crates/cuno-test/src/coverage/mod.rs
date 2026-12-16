@@ -1,8 +1,10 @@
 //! What a test run's coverage counted, read from each compiler's tool and
-//! written as LCOV and a summary (`docs/en/specs/testing.md`, "Coverage").
-//! Running the tools is the caller's; this reads what they wrote.
+//! written as LCOV and a summary (`docs/en/specs/testing.md`, "Coverage");
+//! [`run`] runs the tests so that they count and the tools that read them.
 
 use std::collections::BTreeMap;
+
+pub mod run;
 
 /// How often each line of each source ran, by the path a reader was given
 /// for the source.

@@ -1,23 +1,49 @@
-//! `cuno test`'s coverage: the tools refused or found before the build, the
-//! earlier run's counts removed, the tests run so that they count, and the
-//! counts read, kept to the tested packages' `src/`, written as LCOV and
-//! summed up (`docs/en/specs/testing.md`, "Coverage").
+//! Running tests so that they count, and reporting what they counted:
+//! the earlier run's counts removed, each test given where to count, MSVC's
+//! collector and instrumented copies, and the tools that read the counts
+//! run, kept to the tested packages' `src/`, written as LCOV and summed up
+//! (`docs/en/specs/testing.md`, "Coverage"). Which tools, and whether the
+//! compiler can count at all, are the caller's to decide.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use cuno_core::paths::Place;
-use cuno_core::{Env, HostOs, Shell};
-use cuno_manifest::{Profile, ResolvedPackage};
-use cuno_toolchain::Target;
-use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::coverage::{CoverageTools, coverage_tools};
-use cuno_toolchain::select::Selected;
+use cuno_core::{Env, NameCase, Shell};
 
-use crate::build::{CommandError, write_whole};
+use super::Lines;
 
 /// Where the counts are kept, below the profile's directory.
-const COVERAGE_DIR: &str = "coverage";
+pub const COVERAGE_DIR: &str = "coverage";
+
+/// The tools that read one compiler's counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tools {
+    /// clang, clang-cl and Apple Clang: `llvm-profdata` merges the
+    /// processes' files, `llvm-cov` reads them against the executables.
+    Llvm {
+        /// `llvm-profdata`.
+        profdata: PathBuf,
+        /// `llvm-cov`.
+        cov: PathBuf,
+    },
+    /// GCC: `gcov` reads the `.gcda` files beside the objects.
+    Gcov {
+        /// `gcov`.
+        gcov: PathBuf,
+    },
+    /// MSVC: Microsoft.CodeCoverage.Console instruments the executables and
+    /// collects their counts.
+    Microsoft {
+        /// `Microsoft.CodeCoverage.Console.exe`.
+        console: PathBuf,
+    },
+}
+
+/// The coverage directory holds `%`, which LLVM reads as a pattern in the
+/// name of the file its counts are written to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PercentInPath(pub PathBuf);
 
 /// The file MSVC's collector writes, in the coverage directory.
 const COBERTURA: &str = "msvc.cobertura.xml";
@@ -27,9 +53,9 @@ const COBERTURA: &str = "msvc.cobertura.xml";
 const MOST_GCOV_ARGUMENTS: usize = 24_000;
 
 /// The coverage of one `cuno test` run.
-pub(crate) struct Coverage {
+pub struct Coverage {
     /// The tools that read the counts.
-    tools: CoverageTools,
+    tools: Tools,
     /// `<profile dir>/coverage`.
     dir: PathBuf,
     /// Each package counted: its `src/`, and the test build's directory
@@ -39,129 +65,46 @@ pub(crate) struct Coverage {
     /// where the steps ran.
     root: PathBuf,
     /// How the file system compares names.
-    case: cuno_core::NameCase,
+    case: NameCase,
     /// MSVC's collecting session, once started.
     session: Option<String>,
 }
 
-/// `<profile dir>/coverage` of `profile` for the project at `root`.
-pub(crate) fn dir(
-    target_dir: &cuno_manifest::OutputDir,
-    profile: Profile,
-    root: &Path,
-    host: HostOs,
-    target: Target,
-) -> PathBuf {
-    cuno_build::layout::Layout::new(target_dir, profile, root, host, target)
-        .profile_dir()
-        .join(COVERAGE_DIR)
-}
-
-/// The coverage `packages` ask for in `profile`, or `None` when none does:
-/// its tools found, and what cannot work refused, before anything is
-/// built. `root` is the project's, or the workspace's.
-// Each argument answers its own question; a struct would only rename them.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare(
-    packages: &[&ResolvedPackage],
-    profile: Profile,
-    selected: &Selected,
-    target_dir: &cuno_manifest::OutputDir,
-    host: HostOs,
-    target: Target,
-    root: &Path,
-    env: &Env,
-) -> Result<Option<Coverage>, CommandError> {
-    let counted: Vec<&&ResolvedPackage> = packages
-        .iter()
-        .filter(|p| p.manifest.profile_settings(profile).coverage)
-        .collect();
-    if counted.is_empty() {
-        return Ok(None);
+impl Coverage {
+    /// The coverage of a run that counts with `tools` into `dir`
+    /// (`<profile dir>/coverage`), of `packages`, each its `src/` and its
+    /// directory in the test build; `root` is the project's, or the
+    /// workspace's, where the steps ran.
+    pub fn new(
+        tools: Tools,
+        dir: PathBuf,
+        packages: &[(PathBuf, PathBuf)],
+        root: &Path,
+        case: NameCase,
+    ) -> Result<Coverage, PercentInPath> {
+        if matches!(tools, Tools::Llvm { .. }) && dir.to_string_lossy().contains('%') {
+            return Err(PercentInPath(dir));
+        }
+        Ok(Coverage {
+            tools,
+            dir,
+            packages: (packages.iter())
+                .map(|(src, test)| (Place::of(src, case), test.clone()))
+                .collect(),
+            root: root.to_owned(),
+            case,
+            session: None,
+        })
     }
-    if selected.kind == CompilerKind::Msvc
-        && counted
-            .iter()
-            .any(|p| !p.manifest.profile_settings(profile).debug_info)
-    {
-        return Err(CommandError::CoverageNeedsDebugInfo {
-            profile: profile.as_str().to_owned(),
-        });
-    }
-    // MSVC's whole-program optimisation moves the package's code into the
-    // tests' and drops the rest, so its tool would count none of `src/`.
-    if selected.kind == CompilerKind::Msvc
-        && counted
-            .iter()
-            .any(|p| p.manifest.profile_settings(profile).lto)
-    {
-        return Err(CommandError::CoverageWithLto {
-            profile: profile.as_str().to_owned(),
-        });
-    }
-    let xcrun = |name: &str| -> Option<PathBuf> {
-        let output = cuno_core::program::command(
-            Path::new("xcrun"),
-            &["--find".into(), name.into()],
-            env,
-            root,
-        )
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-        let found = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-        found.is_absolute().then_some(found)
-    };
-    // A link, such as a distribution's `/usr/bin/clang`, is looked beside
-    // where it leads too.
-    let real = std::fs::canonicalize(&selected.executable).ok();
-    let tools = coverage_tools(
-        selected.kind,
-        &selected.executable,
-        real.as_deref(),
-        &|p| p.is_file(),
-        &xcrun,
-    )
-    .map_err(|missing| CommandError::CoverageToolMissing {
-        missing,
-        profile: profile.as_str().to_owned(),
-    })?;
-    let layout = |package: &ResolvedPackage| {
-        cuno_build::layout::Layout::new(target_dir, profile, package.root(), host, target)
-    };
-    let dir = layout(counted[0]).profile_dir().join(COVERAGE_DIR);
-    if matches!(tools, CoverageTools::Llvm { .. }) && dir.to_string_lossy().contains('%') {
-        return Err(CommandError::CoveragePercentInPath { dir });
-    }
-    let case = host.name_case();
-    Ok(Some(Coverage {
-        tools,
-        dir,
-        packages: counted
-            .iter()
-            .map(|p| {
-                (
-                    Place::of(&p.root().join(cuno_build::sources::SRC_DIR), case),
-                    layout(p)
-                        .for_tests()
-                        .test_dir()
-                        .join(&p.manifest.package.name),
-                )
-            })
-            .collect(),
-        root: root.to_owned(),
-        case,
-        session: None,
-    }))
 }
 
 impl Coverage {
     /// Removes the earlier run's counts and report, so neither is taken
     /// for this run's: what cannot be removed is left to the run's own
     /// writes to fail on.
-    pub(crate) fn clear(&self) {
+    pub fn clear(&self) {
         let _ = std::fs::remove_dir_all(&self.dir);
-        if matches!(self.tools, CoverageTools::Gcov { .. }) {
+        if matches!(self.tools, Tools::Gcov { .. }) {
             for (_, dir) in &self.packages {
                 for gcda in files_named(dir, "gcda") {
                     let _ = std::fs::remove_file(gcda);
@@ -173,21 +116,21 @@ impl Coverage {
     /// The environment the tests run with: LLVM's counts written to a file
     /// per process in the coverage directory, and GCC's left beside the
     /// objects, where the user's `GCOV_PREFIX` would move them.
-    pub(crate) fn env(&self, env: &Env) -> Env {
+    pub fn env(&self, env: &Env) -> Env {
         match &self.tools {
-            CoverageTools::Llvm { .. } => {
+            Tools::Llvm { .. } => {
                 let file = self.dir.join("raw").join("%p-%m.profraw");
                 env.with("LLVM_PROFILE_FILE", file.into_os_string())
             }
-            CoverageTools::Gcov { .. } => env.without(&["GCOV_PREFIX", "GCOV_PREFIX_STRIP"]),
-            CoverageTools::Microsoft { .. } => env.clone(),
+            Tools::Gcov { .. } => env.without(&["GCOV_PREFIX", "GCOV_PREFIX_STRIP"]),
+            Tools::Microsoft { .. } => env.clone(),
         }
     }
 
     /// Starts MSVC's collecting session, which the instrumented copies
     /// report to; the other compilers' executables count by themselves.
-    pub(crate) fn start(&mut self, env: &Env, shell: &mut Shell) {
-        let CoverageTools::Microsoft { console } = &self.tools else {
+    pub fn start(&mut self, env: &Env, shell: &mut Shell) {
+        let Tools::Microsoft { console } = &self.tools else {
             return;
         };
         let _ = std::fs::create_dir_all(&self.dir);
@@ -232,15 +175,8 @@ impl Coverage {
     /// The executable to run for `exe`: itself, or for MSVC a copy of it
     /// the counting is put into, in the coverage directory. A copy that
     /// cannot be made is warned about, and `exe` runs uncounted.
-    pub(crate) fn executable(
-        &self,
-        exe: PathBuf,
-        package: &str,
-        env: &Env,
-        shell: &mut Shell,
-    ) -> PathBuf {
-        let (CoverageTools::Microsoft { console }, Some(session)) = (&self.tools, &self.session)
-        else {
+    pub fn executable(&self, exe: PathBuf, package: &str, env: &Env, shell: &mut Shell) -> PathBuf {
+        let (Tools::Microsoft { console }, Some(session)) = (&self.tools, &self.session) else {
             return exe;
         };
         let Some(name) = exe.file_name() else {
@@ -278,13 +214,7 @@ impl Coverage {
     /// read or a file that cannot be written is warned about, and leaves
     /// the exit code to the tests (`testing.md`, "Coverage").
     /// `executables` are the test executables as built.
-    pub(crate) fn finish(
-        &mut self,
-        executables: &[PathBuf],
-        env: &Env,
-        cwd: &Path,
-        shell: &mut Shell,
-    ) {
+    pub fn finish(&mut self, executables: &[PathBuf], env: &Env, cwd: &Path, shell: &mut Shell) {
         let read = match self.read(executables, env) {
             Ok(Some(read)) => read,
             // Nothing to report from, which a share of `0/0` would hide
@@ -312,8 +242,14 @@ impl Coverage {
         });
         let quiet = shell.verbosity() == cuno_core::Verbosity::Quiet;
         let lcov = self.dir.join("lcov.info");
-        let written =
-            std::fs::create_dir_all(&self.dir).and_then(|()| write_whole(&lcov, &named.lcov()));
+        let written = std::fs::create_dir_all(&self.dir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                cuno_core::rewrite::rewrite(&lcov, named.lcov().as_bytes()).map_err(|e| match e {
+                    cuno_core::rewrite::RewriteError::ReadOnly => "it is read-only".to_owned(),
+                    cuno_core::rewrite::RewriteError::Io(e) => e.to_string(),
+                })
+            });
         shell.detail("");
         for line in named.summary(quiet) {
             shell.detail(line);
@@ -331,13 +267,9 @@ impl Coverage {
 
     /// The counts, by each source's path as the tool wrote it; `None` when
     /// the tests wrote none to read.
-    fn read(
-        &mut self,
-        executables: &[PathBuf],
-        env: &Env,
-    ) -> Result<Option<cuno_test::coverage::Lines>, String> {
+    fn read(&mut self, executables: &[PathBuf], env: &Env) -> Result<Option<Lines>, String> {
         match &self.tools {
-            CoverageTools::Llvm { profdata, cov } => {
+            Tools::Llvm { profdata, cov } => {
                 let raw = files_named(&self.dir.join("raw"), "profraw");
                 if raw.is_empty() || executables.is_empty() {
                     return Ok(None);
@@ -376,16 +308,16 @@ impl Coverage {
                     response_arg,
                 ];
                 let text = run(cov, &args, env, &self.root)?;
-                Ok(Some(cuno_test::coverage::read_lcov(&text)))
+                Ok(Some(super::read_lcov(&text)))
             }
-            CoverageTools::Gcov { gcov } => {
+            Tools::Gcov { gcov } => {
                 let gcda: Vec<PathBuf> = (self.packages.iter())
                     .flat_map(|(_, dir)| files_named(dir, "gcda"))
                     .collect();
                 if gcda.is_empty() {
                     return Ok(None);
                 }
-                let mut out = cuno_test::coverage::Lines::default();
+                let mut out = Lines::default();
                 // In as many runs as Windows' command line needs: each
                 // object's counts are its own, so the runs add up.
                 for batch in batches(&gcda, MOST_GCOV_ARGUMENTS) {
@@ -393,11 +325,11 @@ impl Coverage {
                     args.extend(batch.iter().map(OsString::from));
                     // Where the compiles ran, as their sources' paths are.
                     let text = run(gcov, &args, env, &self.root)?;
-                    out.add(cuno_test::coverage::read_gcov_json(&text)?);
+                    out.add(super::read_gcov_json(&text)?);
                 }
                 Ok(Some(out))
             }
-            CoverageTools::Microsoft { console } => {
+            Tools::Microsoft { console } => {
                 let Some(session) = self.session.take() else {
                     return Ok(None);
                 };
@@ -406,7 +338,7 @@ impl Coverage {
                 run(console, &args, env, &self.root)?;
                 let text = std::fs::read_to_string(self.cobertura())
                     .map_err(|e| format!("{}: {e}", self.cobertura().display()))?;
-                cuno_test::coverage::read_cobertura(&text).map(Some)
+                super::read_cobertura(&text).map(Some)
             }
         }
     }

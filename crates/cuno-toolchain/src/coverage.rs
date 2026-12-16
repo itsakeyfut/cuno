@@ -40,6 +40,33 @@ pub struct MissingCoverageTool {
     pub beside: PathBuf,
 }
 
+/// Why a profile cannot count with a compiler (`docs/en/specs/testing.md`,
+/// "Coverage").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoverageRefusal {
+    /// MSVC's tool puts its counting in from the debug information.
+    NeedsDebugInfo,
+    /// MSVC's whole-program optimisation moves the package's code into the
+    /// tests' and drops the rest, so its tool would count none of `src/`.
+    Lto,
+}
+
+/// Why `profile` cannot count with `kind`, if it cannot.
+pub fn coverage_refusal(
+    kind: CompilerKind,
+    profile: &crate::flags::ProfileSettings,
+) -> Option<CoverageRefusal> {
+    match kind {
+        CompilerKind::Msvc if !profile.debug_info => Some(CoverageRefusal::NeedsDebugInfo),
+        CompilerKind::Msvc if profile.lto => Some(CoverageRefusal::Lto),
+        CompilerKind::Msvc
+        | CompilerKind::Clang
+        | CompilerKind::ClangCl
+        | CompilerKind::AppleClang
+        | CompilerKind::Gcc => None,
+    }
+}
+
 /// Where Visual Studio keeps its coverage tool, below the installation.
 const MICROSOFT_CONSOLE: &str =
     "Common7/IDE/Extensions/Microsoft/CodeCoverage.Console/Microsoft.CodeCoverage.Console.exe";
@@ -141,6 +168,47 @@ fn tools_beside(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MSVC refuses a profile without debug information or with `lto`; the
+    /// others count with either.
+    ///
+    /// Mutation: refuse for another compiler; let MSVC count with `lto`;
+    /// this test fails.
+    #[test]
+    fn msvc_refuses_what_its_tool_cannot_count() {
+        let profile = |debug_info, lto| crate::flags::ProfileSettings {
+            opt_level: crate::flags::OptLevel::O0,
+            debug_info,
+            debug_assertions: true,
+            lto,
+            sanitize: Default::default(),
+            coverage: true,
+        };
+        assert_eq!(
+            coverage_refusal(CompilerKind::Msvc, &profile(false, false)),
+            Some(CoverageRefusal::NeedsDebugInfo)
+        );
+        assert_eq!(
+            coverage_refusal(CompilerKind::Msvc, &profile(true, true)),
+            Some(CoverageRefusal::Lto)
+        );
+        assert_eq!(
+            coverage_refusal(CompilerKind::Msvc, &profile(true, false)),
+            None
+        );
+        for kind in [
+            CompilerKind::Clang,
+            CompilerKind::ClangCl,
+            CompilerKind::AppleClang,
+            CompilerKind::Gcc,
+        ] {
+            assert_eq!(
+                coverage_refusal(kind, &profile(false, true)),
+                None,
+                "{kind:?}"
+            );
+        }
+    }
 
     /// Each compiler's tools are found where it keeps them: an LLVM's beside
     /// the driver, Apple Clang's from `xcrun` when not beside it, GCC's

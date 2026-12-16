@@ -464,8 +464,17 @@ pub fn build(
     // Coverage's tools are found, and what cannot count refused, before
     // anything is built; the earlier run's counts are removed with its
     // report (`testing.md`, "Coverage").
+    let coverage_dir = cuno_build::layout::Layout::new(
+        &settings.target_dir,
+        profile,
+        &roots[0],
+        host,
+        build_target,
+    )
+    .profile_dir()
+    .join(cuno_test::coverage::run::COVERAGE_DIR);
     let mut coverage = match &goal {
-        Goal::Test { .. } => crate::coverage::prepare(
+        Goal::Test { .. } => prepare_coverage(
             &chosen,
             profile,
             selected,
@@ -473,6 +482,7 @@ pub fn build(
             host,
             build_target,
             &roots[0],
+            coverage_dir.clone(),
             env,
         )
         .map_err(boxed)?,
@@ -483,13 +493,7 @@ pub fn build(
         // A report of an earlier run with coverage is not left to look like
         // this one's (testing.md, "Coverage").
         None if matches!(goal, Goal::Test { .. }) => {
-            let _ = std::fs::remove_dir_all(crate::coverage::dir(
-                &settings.target_dir,
-                profile,
-                &roots[0],
-                host,
-                build_target,
-            ));
+            let _ = std::fs::remove_dir_all(&coverage_dir);
         }
         None => {}
     }
@@ -683,10 +687,100 @@ pub fn build(
     Ok(terminated.exit_code())
 }
 
+/// The coverage `packages` ask for in `profile`, or `None` when none does:
+/// what the compiler cannot count refused, and its tools found, before
+/// anything is built (`testing.md`, "Coverage"). `root` is the project's,
+/// or the workspace's.
+// Each argument answers its own question; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
+fn prepare_coverage(
+    packages: &[&ResolvedPackage],
+    profile: Profile,
+    selected: &cuno_toolchain::select::Selected,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    target: Target,
+    root: &Path,
+    dir: PathBuf,
+    env: &Env,
+) -> Result<Option<cuno_test::coverage::run::Coverage>, CommandError> {
+    use cuno_toolchain::coverage::{CoverageRefusal, CoverageTools};
+    let counted: Vec<&&ResolvedPackage> = (packages.iter())
+        .filter(|p| p.manifest.profile_settings(profile).coverage)
+        .collect();
+    if counted.is_empty() {
+        return Ok(None);
+    }
+    let name = profile.as_str().to_owned();
+    for package in &counted {
+        let settings = package.manifest.profile_settings(profile);
+        match cuno_toolchain::coverage::coverage_refusal(selected.kind, &settings) {
+            None => {}
+            Some(CoverageRefusal::NeedsDebugInfo) => {
+                return Err(CommandError::CoverageNeedsDebugInfo { profile: name });
+            }
+            Some(CoverageRefusal::Lto) => {
+                return Err(CommandError::CoverageWithLto { profile: name });
+            }
+        }
+    }
+    let xcrun = |tool: &str| -> Option<PathBuf> {
+        let output = cuno_core::program::command(
+            Path::new("xcrun"),
+            &["--find".into(), tool.into()],
+            env,
+            root,
+        )
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+        let found = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        found.is_absolute().then_some(found)
+    };
+    // A link, such as a distribution's `/usr/bin/clang`, is looked beside
+    // where it leads too.
+    let real = std::fs::canonicalize(&selected.executable).ok();
+    let tools = cuno_toolchain::coverage::coverage_tools(
+        selected.kind,
+        &selected.executable,
+        real.as_deref(),
+        &|p| p.is_file(),
+        &xcrun,
+    )
+    .map_err(|missing| CommandError::CoverageToolMissing {
+        missing,
+        profile: name,
+    })?;
+    let tools = match tools {
+        CoverageTools::Llvm { profdata, cov } => {
+            cuno_test::coverage::run::Tools::Llvm { profdata, cov }
+        }
+        CoverageTools::Gcov { gcov } => cuno_test::coverage::run::Tools::Gcov { gcov },
+        CoverageTools::Microsoft { console } => {
+            cuno_test::coverage::run::Tools::Microsoft { console }
+        }
+    };
+    let packages: Vec<(PathBuf, PathBuf)> = (counted.iter())
+        .map(|p| {
+            let layout =
+                cuno_build::layout::Layout::new(target_dir, profile, p.root(), host, target);
+            (
+                p.root().join(cuno_build::sources::SRC_DIR),
+                layout.for_tests().test_dir().join(&p.manifest.package.name),
+            )
+        })
+        .collect();
+    cuno_test::coverage::run::Coverage::new(tools, dir, &packages, root, host.name_case())
+        .map(Some)
+        .map_err(|cuno_test::coverage::run::PercentInPath(dir)| {
+            CommandError::CoveragePercentInPath { dir }
+        })
+}
+
 /// Writes `text` to `path` whole or not at all: into a file beside it,
 /// then renamed over it, so an interrupted write never leaves a truncated
 /// file at `path` for a CI to read (`testing.md`, "JUnit report").
-pub(crate) fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
