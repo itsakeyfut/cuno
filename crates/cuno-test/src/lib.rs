@@ -161,6 +161,9 @@ impl Summary {
 enum Verdict {
     /// It ran to its end with no failed check, and its process succeeded.
     Passed,
+    /// It expected a crash and got it, ending this way (`testing.md`,
+    /// "Tests that expect a crash").
+    Crashed(String),
     /// It skipped itself with no failed check before, for this reason.
     Skipped(String),
     /// Anything else: a failed check, a crash or an early exit, a result
@@ -326,7 +329,7 @@ fn list(
     results: &Path,
     index: usize,
     exe: &TestExecutable,
-) -> Result<(Vec<String>, bool), ListFailure> {
+) -> Result<(Vec<ToRun>, bool), ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
     let Invocation { args, vars } = exe.framework.listing(&file);
     let env = with_vars(r.env, vars);
@@ -362,7 +365,19 @@ fn list(
         r.tests_dir,
         r.case,
     )
-    .map(|names| (names, registered))
+    .map(|names| {
+        // Each with what it expects: the crash text of a test that should
+        // end abnormally (`testing.md`, "Tests that expect a crash").
+        let tests = (names.into_iter())
+            .map(|name| {
+                let crash = (registrations.iter())
+                    .find(|r| r.name == name)
+                    .and_then(|r| r.crash.clone());
+                ToRun { name, crash }
+            })
+            .collect();
+        (tests, registered)
+    })
     .map_err(|e| ListFailure {
         message: e.to_string(),
         help: Some(e.help()),
@@ -376,7 +391,7 @@ fn run_executable(
     r: &TestRun<'_>,
     results: &Path,
     index: usize,
-    names: &[String],
+    names: &[ToRun],
     shell: &mut Shell,
     summary: &mut Summary,
 ) {
@@ -385,7 +400,7 @@ fn run_executable(
     // Singular for one, plural for any other count (`testing.md`, "Output").
     let plural = if names.len() == 1 { "" } else { "s" };
     shell.raw(format!("\nrunning {} test{plural}\n", names.len()).as_bytes());
-    let queue: Mutex<VecDeque<(usize, &String)>> = Mutex::new(names.iter().enumerate().collect());
+    let queue: Mutex<VecDeque<(usize, &ToRun)>> = Mutex::new(names.iter().enumerate().collect());
     let (sender, receiver) = mpsc::channel::<Outcome>();
     let mut failures: Vec<Outcome> = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
@@ -410,6 +425,7 @@ fn run_executable(
             // The verdict word alone is colored (`testing.md`, "Output").
             let status = match &outcome.verdict {
                 Verdict::Passed => shell.styled(Style::Good, "ok"),
+                Verdict::Crashed(how) => format!("{} ({how})", shell.styled(Style::Good, "ok")),
                 Verdict::Skipped(reason) if reason.is_empty() => {
                     shell.styled(Style::Note, "skipped")
                 }
@@ -424,7 +440,7 @@ fn run_executable(
                 raw_lines(shell, &outcome.output.stderr);
             }
             match outcome.verdict {
-                Verdict::Passed => passed += 1,
+                Verdict::Passed | Verdict::Crashed(_) => passed += 1,
                 Verdict::Skipped(_) => skipped += 1,
                 Verdict::Failed => {
                     failed += 1;
@@ -476,7 +492,15 @@ fn run_executable(
 
 /// Runs test `name` of `exe` alone, its result in `file`, and judges it by
 /// that file (`testing.md`, "Contract between cuno and test executables").
-fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> Outcome {
+/// A test to run, and the crash text it expects, if it expects one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ToRun {
+    name: String,
+    crash: Option<String>,
+}
+
+fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) -> Outcome {
+    let name = test.name.as_str();
     let Invocation { args, vars } = exe.framework.running(name, file);
     let env = with_vars(r.env, vars);
     let output = match r.launcher.launch(&exe.path, &args, &env, r.root) {
@@ -508,6 +532,16 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         Err(note) => (no_report(), Some(note)),
     };
     let ending = how_ended(output.code, output.signal);
+    if let Some(text) = &test.crash {
+        let (verdict, note) = crash_verdict(&report, &output, note, text, ending);
+        return Outcome {
+            name: name.to_owned(),
+            output,
+            report,
+            verdict,
+            note,
+        };
+    }
     let (verdict, note) = match (&report.ending, report.failures.is_empty(), note) {
         (_, _, Some(note)) => (Verdict::Failed, Some(note)),
         (Ending::Unfinished, _, None) => (
@@ -537,6 +571,59 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, name: &str) -> O
         report,
         verdict,
         note,
+    }
+}
+
+/// The verdict on a test that expects a crash with `text` in its standard
+/// error (`testing.md`, "Tests that expect a crash"): it passes when its
+/// process ended abnormally, that is without reporting a result and with
+/// an exit code other than 0, with no failed check, and `text` (empty or
+/// not) is in what it wrote to standard error. `ending` says how it ended.
+fn crash_verdict(
+    report: &Report,
+    output: &ProcessOutput,
+    note: Option<String>,
+    text: &str,
+    ending: String,
+) -> (Verdict, Option<String>) {
+    if let Some(note) = note {
+        return (Verdict::Failed, Some(note));
+    }
+    // A failed check is the test's own failure, whatever came after.
+    if !report.failures.is_empty() {
+        return (Verdict::Failed, None);
+    }
+    match &report.ending {
+        Ending::Skipped(reason) => return (Verdict::Skipped(reason.clone()), None),
+        Ending::Done => {
+            return (
+                Verdict::Failed,
+                Some(String::from(
+                    "the test was expected to crash, but ran to its end",
+                )),
+            );
+        }
+        Ending::Unfinished if output.code == Some(0) => {
+            return (
+                Verdict::Failed,
+                Some(String::from(
+                    "the test was expected to crash, but ended with exit code 0",
+                )),
+            );
+        }
+        Ending::Unfinished => {}
+    }
+    let found =
+        text.is_empty() || (output.stderr.windows(text.len())).any(|w| w == text.as_bytes());
+    if found {
+        (Verdict::Crashed(ending), None)
+    } else {
+        (
+            Verdict::Failed,
+            Some(format!(
+                "the test ended abnormally ({ending}), but its standard error does not contain `{text}`"
+            )),
+        )
     }
 }
 

@@ -42,6 +42,10 @@ typedef struct cuno_test_value {
 
 void cuno_test_register_macro(const char *name, const char *file, int line,
                               void (*run)(void *));
+/* A test that passes when its process ends abnormally with `text` in its
+ * standard error (testing.md, "Tests that expect a crash"). */
+void cuno_test_register_crash(const char *name, const char *text, const char *file, int line,
+                              void (*run)(void *));
 void cuno_test_fail(const char *file, int line, const char *message, int fatal);
 void cuno_test_values_failed(const char *file, int line, const char *what, const char *left,
                              const char *right, int fatal);
@@ -233,11 +237,11 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define CUNO_TEST_COUNTER_QUIET
 #define CUNO_TEST_COUNTER_LOUD
 #endif
+/* `call` registers test `id` with the runtime: cuno_test_register_macro or
+ * cuno_test_register_crash, made at the program's start. */
 #if defined(__cplusplus)
-#define CUNO_TEST_REGISTER(name, id)                                                           \
-    static const int CUNO_TEST_CAT(cuno_test_registered_, id) =                                \
-        (cuno_test_register_macro(name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id)), \
-         0);
+#define CUNO_TEST_REGISTER(id, call)                                                           \
+    static const int CUNO_TEST_CAT(cuno_test_registered_, id) = (call, 0);
 #elif defined(_MSC_VER) && !defined(__clang__)
 #if defined(CUNO_TEST) && !defined(CUNO_TEST_UNIT)
 #error "cuno_test: CUNO_TEST_UNIT is not defined; build the tests with cuno test"
@@ -250,31 +254,35 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #endif
 #define CUNO_TEST_GLOBAL(id)                                                                   \
     CUNO_TEST_CAT(CUNO_TEST_CAT(cuno_test_initialiser_, CUNO_TEST_UNIT), CUNO_TEST_CAT(_, id))
-#define CUNO_TEST_REGISTER(name, id)                                                           \
-    static void CUNO_TEST_CAT(cuno_test_init_, id)(void) {                                     \
-        cuno_test_register_macro(name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id)); \
-    }                                                                                          \
+#define CUNO_TEST_REGISTER(id, call)                                                           \
+    static void CUNO_TEST_CAT(cuno_test_init_, id)(void) { call; }                             \
     __pragma(comment(linker, "/include:" CUNO_TEST_SYMBOL_PREFIX CUNO_TEST_STR(               \
                                  CUNO_TEST_GLOBAL(id))))                                       \
     __declspec(allocate(".CRT$XCU")) void (*CUNO_TEST_GLOBAL(id))(void) =                     \
         CUNO_TEST_CAT(cuno_test_init_, id);
 #else
-#define CUNO_TEST_REGISTER(name, id)                                                           \
-    __attribute__((constructor)) static void CUNO_TEST_CAT(cuno_test_init_, id)(void) {        \
-        cuno_test_register_macro(name, __FILE__, __LINE__, CUNO_TEST_CAT(cuno_test_run_, id)); \
-    }
+#define CUNO_TEST_REGISTER(id, call)                                                           \
+    __attribute__((constructor)) static void CUNO_TEST_CAT(cuno_test_init_, id)(void) { call; }
 #endif
 
 #ifdef CUNO_TEST
 #define cuno_test(name)                                                                        \
     CUNO_TEST_COUNTER_QUIET CUNO_TEST_AT(name, __COUNTER__) CUNO_TEST_COUNTER_LOUD
+#define cuno_test_crashes(name, text)                                                          \
+    CUNO_TEST_COUNTER_QUIET CUNO_TEST_CRASH_AT(name, text, __COUNTER__) CUNO_TEST_COUNTER_LOUD
 #define CUNO_TEST_AT(name, id)                                                                 \
+    CUNO_TEST_DEFINE(id, cuno_test_register_macro(name, __FILE__, __LINE__,                    \
+                                                  CUNO_TEST_CAT(cuno_test_run_, id)))
+#define CUNO_TEST_CRASH_AT(name, text, id)                                                     \
+    CUNO_TEST_DEFINE(id, cuno_test_register_crash(name, text, __FILE__, __LINE__,             \
+                                                  CUNO_TEST_CAT(cuno_test_run_, id)))
+#define CUNO_TEST_DEFINE(id, call)                                                             \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void);                                      \
     static void CUNO_TEST_CAT(cuno_test_run_, id)(void *context) {                             \
         (void)context;                                                                         \
         CUNO_TEST_CAT(cuno_test_body_, id)();                                                  \
     }                                                                                          \
-    CUNO_TEST_REGISTER(name, id)                                                               \
+    CUNO_TEST_REGISTER(id, call)                                                               \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void)
 #else
 /* Marked unused for Clang, which warns about an unused static function in
@@ -287,6 +295,7 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define cuno_test(name)                                                                        \
     CUNO_TEST_COUNTER_QUIET CUNO_TEST_UNUSED static inline void CUNO_TEST_CAT(                 \
         cuno_test_body_, __COUNTER__)(void) CUNO_TEST_COUNTER_LOUD
+#define cuno_test_crashes(name, text) cuno_test(name)
 #endif
 
 #define CUNO_TEST_TRUTH(e, expected, fatal)                                                    \
