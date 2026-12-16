@@ -70,11 +70,8 @@ pub fn xml(suites: &[Suite]) -> String {
     let skipped = |r: &CaseResult| matches!(r, CaseResult::Skipped(_));
     let unlisted = suites.iter().filter(|s| s.error.is_some()).count();
     let tests: usize = suites.iter().map(|s| s.cases.len()).sum();
-    let time: f64 = suites
-        .iter()
-        .flat_map(|s| &s.cases)
-        .map(|c| c.seconds)
-        .sum();
+    // Folded from 0.0: an empty f64 sum is -0.0, which would read -0.000.
+    let time = (suites.iter().flat_map(|s| &s.cases)).fold(0.0, |all, c| all + c.seconds);
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let _ = writeln!(
         out,
@@ -87,7 +84,7 @@ pub fn xml(suites: &[Suite]) -> String {
         let in_suite = |of: &dyn Fn(&CaseResult) -> bool| -> usize {
             suite.cases.iter().filter(|c| of(&c.result)).count()
         };
-        let suite_time: f64 = suite.cases.iter().map(|c| c.seconds).sum();
+        let suite_time = suite.cases.iter().fold(0.0, |all, c| all + c.seconds);
         let _ = write!(
             out,
             "  <testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\" time=\"{suite_time:.3}\"",
@@ -161,9 +158,9 @@ fn case_xml(out: &mut String, case: &Case) {
     out.push_str("    </testcase>\n");
 }
 
-/// `s` as XML character data: markup escaped, and each character XML 1.0
-/// cannot hold (a control character other than tab, LF and CR) replaced
-/// with U+FFFD.
+/// `s` as XML character data: markup and CR escaped, and each character
+/// XML 1.0 cannot hold (a control character other than tab, LF and CR)
+/// replaced with U+FFFD.
 fn text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -171,7 +168,9 @@ fn text(s: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '\t' | '\n' | '\r' => out.push(c),
+            '\t' | '\n' => out.push(c),
+            // A parser reads a raw CR as a line break, CRLF as LF.
+            '\r' => out.push_str("&#13;"),
             c if allowed(c) => out.push(c),
             _ => out.push('\u{FFFD}'),
         }
@@ -186,7 +185,6 @@ fn attribute(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('\t', "&#9;")
         .replace('\n', "&#10;")
-        .replace('\r', "&#13;")
 }
 
 /// Whether XML 1.0 can hold `c`.
@@ -214,9 +212,14 @@ mod tests {
     /// characters XML cannot hold are escaped so the file parses back to
     /// what was written.
     ///
+    /// A report of no test still reads `time="0.000"`, never `-0.000`.
+    ///
     /// Mutation: drop the failure or error element, count a skip as a
-    /// failure, leave `<` or `"` unescaped, or keep a control character;
-    /// this test fails.
+    /// failure or an error as one, miscount a suite, drop or misformat a
+    /// time, write the name as the classname, leave `<`, `"`, a tab, a line
+    /// break or a CR unescaped, keep a control character or U+FFFE, drop
+    /// U+D7FF, U+E000, U+FFFD or U+10000, drop standard error, or sum the
+    /// times as `f64::sum` does; this test fails.
     #[test]
     fn a_report_holds_each_result_and_parses() {
         let suites = [
@@ -226,14 +229,22 @@ mod tests {
                     case("adds", CaseResult::Passed),
                     Case {
                         stdout: "out <&>\u{1}\n".into(),
+                        stderr: "err\ttab\r\n\u{D7FF}\u{E000}\u{FFFD}\u{10000}\u{FFFE}".into(),
                         ..case(
-                            "a \"quoted\" <name>",
+                            "a \"quoted\" <name>\twith\nbreaks\r",
                             CaseResult::Failed {
                                 message: "a.cpp:6: eq(a < b) failed".into(),
                                 details: "a.cpp:6: eq(a < b) failed\n  left:  1".into(),
                             },
                         )
                     },
+                    case(
+                        "fails too",
+                        CaseResult::Failed {
+                            message: "b".into(),
+                            details: "b".into(),
+                        },
+                    ),
                     case(
                         "crashes",
                         CaseResult::Errored {
@@ -251,22 +262,49 @@ mod tests {
                 error: Some("cannot list its tests".into()),
             },
         ];
+        let empty = xml(&[Suite {
+            name: "none".into(),
+            cases: Vec::new(),
+            error: None,
+        }]);
+        assert!(
+            !empty.contains("-0.000") && empty.contains("time=\"0.000\""),
+            "{empty}"
+        );
         let text = xml(&suites);
         let doc = roxmltree::Document::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let root = doc.root_element();
         let attr =
             |n: roxmltree::Node<'_, '_>, k: &str| n.attribute(k).unwrap_or_default().to_owned();
         assert_eq!(
-            ["tests", "failures", "errors", "skipped"].map(|k| attr(root, k)),
-            ["4", "1", "2", "1"]
+            ["tests", "failures", "errors", "skipped", "time"].map(|k| attr(root, k)),
+            ["5", "2", "2", "1", "1.250"]
         );
         let first = root.children().find(|n| n.is_element()).unwrap();
-        assert_eq!(attr(first, "errors"), "1");
+        assert_eq!(
+            ["tests", "failures", "errors", "skipped", "time"].map(|k| attr(first, k)),
+            ["5", "2", "1", "1", "1.250"]
+        );
         let cases: Vec<roxmltree::Node<'_, '_>> = first
             .children()
             .filter(|n| n.has_tag_name("testcase"))
             .collect();
-        assert_eq!(attr(cases[1], "name"), "a \"quoted\" <name>");
+        // Tab, line break and CR in an attribute read back as written.
+        assert_eq!(
+            attr(cases[1], "name"),
+            "a \"quoted\" <name>\twith\nbreaks\r"
+        );
+        assert_eq!(attr(cases[1], "classname"), "calc");
+        assert_eq!(attr(cases[1], "time"), "0.250");
+        // In text too; the edges of what XML holds kept, U+FFFE replaced.
+        let err = cases[1]
+            .children()
+            .find(|n| n.has_tag_name("system-err"))
+            .unwrap();
+        assert_eq!(
+            err.text(),
+            Some("err\ttab\r\n\u{D7FF}\u{E000}\u{FFFD}\u{10000}\u{FFFD}")
+        );
         let failure = cases[1]
             .children()
             .find(|n| n.has_tag_name("failure"))
@@ -281,7 +319,7 @@ mod tests {
             .find(|n| n.has_tag_name("system-out"))
             .unwrap();
         assert_eq!(out.text(), Some("out <&>\u{FFFD}\n"));
-        let error = cases[2]
+        let error = cases[3]
             .children()
             .find(|n| n.has_tag_name("error"))
             .unwrap();
@@ -289,7 +327,7 @@ mod tests {
             attr(error, "type"),
             "exit code 0xC0000005, access violation"
         );
-        let skipped = cases[3]
+        let skipped = cases[4]
             .children()
             .find(|n| n.has_tag_name("skipped"))
             .unwrap();

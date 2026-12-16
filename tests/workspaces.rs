@@ -161,8 +161,9 @@ fn three() -> Project {
 /// "Locating the workspace and choosing targets", "What is shared").
 ///
 /// Mutation: build only the first member at the root, compile `engine`
-/// once per member, run a member `-p` did not name, or test only one
-/// member; this test fails.
+/// once per member, run a member `-p` did not name, test only one
+/// member, or keep one member's suites alone in the JUnit report; this
+/// test fails.
 #[test]
 fn the_root_builds_every_member_once() {
     let Some(name) = compiler() else { return };
@@ -186,9 +187,18 @@ fn the_root_builds_every_member_once() {
     let game = cuno_in(&p, ".", &["-q", "run", "-p", "editor", "--compiler", name]);
     assert_eq!(game.code, Some(0), "{}", game.stderr);
     assert_eq!(game.stdout.trim(), "editor 42");
-    let test = cuno_in(&p, ".", &["test", "--compiler", name]);
+    let test = cuno_in(&p, ".", &["test", "--compiler", name, "--junit", "j.xml"]);
     assert_eq!(test.code, Some(0), "{}", test.stderr);
     assert!(test.stderr.contains("test value ... ok"), "{}", test.stderr);
+    // The JUnit report holds every member's suites, not the last one's.
+    let report = std::fs::read_to_string(p.path().join("j.xml")).unwrap();
+    for member in ["engine", "game", "editor"] {
+        assert!(
+            report.contains(&format!("<testsuite name=\"{member}\"")),
+            "{member}: {report}"
+        );
+    }
+    assert!(report.contains("classname=\"game\""), "{report}");
 }
 
 /// What choosing members refuses: `-p` naming no member (exit code 3) or

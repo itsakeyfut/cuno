@@ -225,11 +225,20 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     let results = match own_directory(r.scratch, r.scratch_command) {
         Ok(scratch) => scratch,
         Err(e) => {
-            shell.error(format!(
+            let message = format!(
                 "cannot make a directory for the test results in {}: {e}",
                 r.scratch.display()
-            ));
+            );
+            shell.error(&message);
             summary.unlisted = r.executables.len();
+            // None of them ran: each says so in the JUnit report.
+            summary.suites = (r.executables.iter())
+                .map(|exe| junit::Suite {
+                    name: suite_name(exe),
+                    cases: Vec::new(),
+                    error: Some(message.clone()),
+                })
+                .collect();
             return summary;
         }
     };
@@ -287,6 +296,19 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             file: select::shown(&file.to_string_lossy(), r.root, r.case),
         };
         summary.unlisted += 1;
+        // Its executables listed nothing of it, and ran nothing for it: an
+        // error in the JUnit report too, under the file's first executable.
+        if let Some(exe) = (r.executables.iter()).find(|e| e.tests_file.as_deref() == Some(file)) {
+            let name = suite_name(exe);
+            match summary.suites.iter_mut().find(|s| s.name == name) {
+                Some(suite) => suite.error = Some(error.to_string()),
+                None => summary.suites.push(junit::Suite {
+                    name,
+                    cases: Vec::new(),
+                    error: Some(error.to_string()),
+                }),
+            }
+        }
         shell.error(error.to_string());
         shell.help(error.help());
     }
@@ -968,8 +990,9 @@ mod tests {
     /// fails when its process ended before the test started (no result
     /// file: the runtime refused to run it), however it ended.
     ///
-    /// Mutation: search standard error as written, or take a test that
-    /// never started for a crash; this test fails.
+    /// Mutation: search standard error as written, take a test that never
+    /// started for a crash, or report the crash it expected as anything but
+    /// a pass in the JUnit report; this test fails.
     #[test]
     fn a_crash_test_needs_its_text_and_a_start() {
         let mut fake = Fake::default();
@@ -1006,6 +1029,10 @@ mod tests {
             "{text}"
         );
         assert_eq!((summary.passed, summary.failed), (1, 1), "{text}");
+        // In the JUnit report, the crash it expected is a pass.
+        let cases = &summary.suites[0].cases;
+        let two = cases.iter().find(|c| c.name == "two lines").unwrap();
+        assert_eq!(two.result, junit::CaseResult::Passed);
     }
 
     /// With color, each verdict word takes its color, in the test lines and
@@ -1443,8 +1470,9 @@ mod tests {
     /// having no test listed (`testing.md`, "Requirements for B").
     ///
     /// Mutation: refuse a file one of whose executables has its tests,
-    /// accept one that neither has, or add the no-test error after a
-    /// listing that failed; this test fails.
+    /// accept one that neither has, add the no-test error after a listing
+    /// that failed, or leave that error out of the JUnit report; this test
+    /// fails.
     #[test]
     fn a_tests_file_of_two_executables_is_refused_only_when_both_are_empty() {
         let pair = |name: &str| {
@@ -1502,6 +1530,18 @@ mod tests {
             "{text}"
         );
         assert_eq!((summary.passed, summary.unlisted), (1, 2), "{text}");
+        // The JUnit report says so too, rather than a suite that ran nothing.
+        let none = summary
+            .suites
+            .iter()
+            .find(|s| s.name == "tests-none")
+            .unwrap();
+        assert!(
+            (none.error.as_deref())
+                .is_some_and(|e| e.contains("`tests/none.cpp` registers no test")),
+            "{:?}",
+            summary.suites
+        );
     }
 
     /// Under `--nocapture` a failed test's output follows its line and is
@@ -1561,8 +1601,9 @@ mod tests {
     /// executable, and a run with every test passing ends `ok`.
     ///
     /// Mutation: take a missing list as an empty one (zero tests, success),
-    /// drop the help, assign rather than add a count, or print `FAILED` for
-    /// a passing run; this test fails.
+    /// drop the help, assign rather than add a count, print `FAILED` for a
+    /// passing run, or leave an unlisted executable out of the JUnit
+    /// report; this test fails.
     #[test]
     fn every_executable_counts() {
         let mut fake = Fake::default();
@@ -1599,6 +1640,9 @@ mod tests {
             (4, 0, 0, 3),
             "{text}"
         );
+        // Each is a suite with an error in the JUnit report.
+        let errors = summary.suites.iter().filter(|s| s.error.is_some()).count();
+        assert_eq!(errors, 3, "{:?}", summary.suites);
         assert!(
             text.contains("error: silent.exe wrote no list of its tests that cuno can read: "),
             "{text}"

@@ -270,12 +270,15 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - A test that ended without writing its result (a crash and the like) has an `error`, not a `failure`, and `type` says how it stopped (in the form "Output" uses for exit codes and signals). A test that expects a crash and stopped as expected is written as a pass.
 - A skipped test has a `skipped`, with the reason in `message`.
 - Only for failed tests, the captured standard output is written to `system-out` and standard error to `system-err` (as in the display, the output of passing tests is not written).
-- A test executable whose list cannot be taken ("Output") is written as a `testsuite` with no `testcase` and `errors="1"`, with the error text in `system-err`.
+- A test executable whose list cannot be taken ("Output"), and a file under `tests/` none of whose executables has a test ("Requirements for B"), are written as a `testsuite` with no `testcase` and `errors="1"`, with the error text in `system-err`, so that a run that exits 1 is not reported as a success with no tests.
 - Characters that cannot be written in XML (control characters and the like) are replaced with U+FFFD. Test output is read as UTF-8, and bytes that cannot be read also become U+FFFD.
-- The file is written once, after all tests have run. It is written even when tests fail. It is not written when the build fails and no test ran.
+- The file is written once, after all tests have run. It is written even when tests fail.
+- A file left at the same path by an earlier run is removed before the build starts. When the build fails, or the run is stopped, no file is left.
+  - Reason: so that a CI does not read an earlier run's success as this run's.
+- The file is written beside its place and then renamed into it. A write stopped halfway leaves no partial file.
 - The exit code is the same with or without `--junit`. When the file cannot be written, cuno prints a `warning:` and exits with the exit code of the test results.
   - Reason: the test results have already been displayed. Failing to write the report file does not change whether the tests passed.
-- The path, like other paths on the command line, is relative to the directory where `cuno test` was run. An existing file is overwritten.
+- The path, like other paths on the command line, is relative to the directory where `cuno test` was run. A directory that does not exist is not made (the write fails, which is a `warning:`).
 
 ## Not implemented
 

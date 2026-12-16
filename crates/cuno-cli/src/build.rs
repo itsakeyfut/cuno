@@ -414,6 +414,16 @@ pub fn build(
         Some(_) => settings.members.iter().collect(),
         None => chosen.clone(),
     };
+    // An earlier run's report is removed before anything is built, so a
+    // failed build or a stopped run leaves none that looks current
+    // (`testing.md`, "JUnit report"). A file that cannot be removed is
+    // the write's to report, after the tests.
+    if let Goal::Test {
+        junit: Some(path), ..
+    } = &goal
+    {
+        let _ = std::fs::remove_file(cwd.join(path));
+    }
     let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
     if let Goal::Test {
         filter,
@@ -507,7 +517,7 @@ pub fn build(
         // "JUnit report").
         if let Some(path) = junit {
             let path = cwd.join(path);
-            if let Err(e) = std::fs::write(&path, cuno_test::junit::xml(&suites)) {
+            if let Err(e) = write_whole(&path, &cuno_test::junit::xml(&suites)) {
                 shell.warning(format!(
                     "cannot write the JUnit report {}: {e}",
                     path.display()
@@ -556,6 +566,19 @@ pub fn build(
         }
     }
     Ok(terminated.exit_code())
+}
+
+/// Writes `text` to `path` whole or not at all: into a file beside it,
+/// then renamed over it, so an interrupted write never leaves a truncated
+/// file at `path` for a CI to read (`testing.md`, "JUnit report").
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })
 }
 
 /// The runner's framework for the one `[test] framework` names. A match,
