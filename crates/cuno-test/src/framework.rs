@@ -95,6 +95,64 @@ impl Framework {
         }
     }
 
+    /// How to run `names` in turn in one process, their results written to
+    /// `file` (`testing.md`, "Execution model: running tests together").
+    /// Each is one [`Framework::can_run_together`] took.
+    pub fn running_together(self, names: &[&str], file: &Path) -> Invocation {
+        match self {
+            Framework::Cuno => Invocation {
+                args: (names.iter())
+                    .flat_map(|name| [OsString::from("--exact"), OsString::from(name)])
+                    .collect(),
+                vars: vec![("CUNO_TEST_RESULT", file.as_os_str().to_owned())],
+            },
+            Framework::GoogleTest => Invocation {
+                args: vec![
+                    OsString::from(format!("--gtest_filter={}", names.join(":"))),
+                    gtest_output(file),
+                ],
+                vars: Vec::new(),
+            },
+            Framework::Catch2 => Invocation {
+                args: vec![
+                    OsString::from(
+                        (names.iter())
+                            .map(|name| catch2_spec(name))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    ),
+                    OsString::from("--reporter"),
+                    catch2_reporter(file),
+                ],
+                vars: Vec::new(),
+            },
+            Framework::Doctest => Invocation {
+                args: doctest_args(
+                    &format!(
+                        "--test-case={}",
+                        (names.iter())
+                            .map(|name| doctest_filter(name))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                    file,
+                ),
+                vars: Vec::new(),
+            },
+        }
+    }
+
+    /// Whether test `name` can run with others, its name in a list of
+    /// several meaning it alone: not where a character in it is the
+    /// framework's separator or a wildcard it gives no escape.
+    pub fn can_run_together(self, name: &str) -> bool {
+        match self {
+            Framework::Cuno | Framework::Catch2 => true,
+            Framework::GoogleTest => !name.contains([':', '*', '?', '-']),
+            Framework::Doctest => !name.contains(['*', '?']),
+        }
+    }
+
     /// The tests a listing wrote, from the text of its file.
     pub fn parse_registrations(self, text: &str) -> Result<Vec<Registration>, BadRecord> {
         match self {
@@ -163,6 +221,20 @@ impl Framework {
     /// wrote none. A file that does not name the test is an error: a filter
     /// that matched nothing ran nothing, and is no pass.
     pub fn parse_report(self, name: &str, text: Option<&str>) -> Result<Report, BadRecord> {
+        self.parse_report_of(name, text, false)
+    }
+
+    /// [`Framework::parse_report`] for test `name` among several that ran
+    /// together (`together`), the others in the file too.
+    pub fn parse_report_of(
+        self,
+        name: &str,
+        text: Option<&str>,
+        together: bool,
+    ) -> Result<Report, BadRecord> {
+        if self == Framework::Cuno && together {
+            return record::report(text.and_then(|text| record::part_of(text, name)).as_deref());
+        }
         let (Framework::GoogleTest | Framework::Catch2 | Framework::Doctest, Some(text)) =
             (self, text)
         else {
@@ -176,7 +248,7 @@ impl Framework {
         };
         let not_run = || BadRecord(format!("the framework's result does not name `{name}`"));
         if self == Framework::Doctest {
-            return doctest_report(name, text, not_run);
+            return doctest_report(name, text, together, not_run);
         }
         let json = parse_json(text)?;
         match self {
@@ -215,7 +287,7 @@ impl Framework {
                 let run = json.get("test-run").unwrap_or(&Value::Null);
                 // One test is asked for: a run of others besides would blame
                 // it for what they did.
-                if array(run, "test-cases").len() > 1 {
+                if !together && array(run, "test-cases").len() > 1 {
                     return Err(BadRecord(format!(
                         "Catch2 ran more tests than `{name}` when asked for it alone"
                     )));
@@ -335,13 +407,14 @@ fn doctest_filter(name: &str) -> String {
 fn doctest_report(
     name: &str,
     text: &str,
+    together: bool,
     not_run: impl Fn() -> BadRecord,
 ) -> Result<Report, BadRecord> {
     let xml = parse_xml(text)?;
     let ran: Vec<roxmltree::Node<'_, '_>> = (xml.root_element().descendants())
         .filter(|n| n.has_tag_name("TestCase") && n.attribute("skipped") != Some("true"))
         .collect();
-    if ran.len() > 1 {
+    if !together && ran.len() > 1 {
         return Err(BadRecord(format!(
             "doctest ran more tests than `{name}` when asked for it alone"
         )));

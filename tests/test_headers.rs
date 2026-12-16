@@ -1762,7 +1762,7 @@ fn a_test_executable_run_by_hand() {
             usage
                 .stderr
                 .replace("\r\n", "\n")
-                .starts_with("usage: --list | --exact <name>\n"),
+                .starts_with("usage: --list | --exact <name> [--exact <name>]...\n"),
             "{who}"
         );
         let run = p.run(&exe, &["--exact", "escapes"]);

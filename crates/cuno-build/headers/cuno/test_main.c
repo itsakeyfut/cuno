@@ -36,6 +36,8 @@
  *                                  it
  *   skip <reason>                  the test was skipped; nothing follows
  *   done                           the test ended; nothing follows
+ *   start <name>                   with several --exact, before each test's
+ *                                  records: what follows is that test's
  *
  * A test passed when the file ends with `done` and holds no `fail`; it was
  * skipped when it ends with `skip` and holds no `fail`. A file that ends any
@@ -501,7 +503,7 @@ static int cuno_test_open(void) {
  * arguments: called once the test is found, before it runs, so that what
  * the test sees allocated is its own (testing.md, "Common rules"). */
 static int cuno_test_main(int argc, char **argv, void (*release)(int, char **)) {
-    const cuno_test_entry *entry;
+    cuno_test_entry *entry;
     if (!cuno_test_check_names()) {
         return 1;
     }
@@ -520,33 +522,59 @@ static int cuno_test_main(int argc, char **argv, void (*release)(int, char **)) 
         }
         return 0;
     }
-    if (argc != 3 || strcmp(argv[1], "--exact") != 0) {
-        fputs("usage: --list | --exact <name>\n"
-              "This is a test executable built by `cuno test`, which runs it.\n",
-              stderr);
-        return 2;
-    }
-    /* The first registration: cuno has already refused a name registered
-     * at two different places. */
-    for (entry = cuno_test_head; entry != NULL; entry = entry->next) {
-        if (strcmp(entry->name, argv[2]) == 0) {
-            break;
+    {
+        int i;
+        int chosen = 0;
+        if (argc < 3 || argc % 2 == 0) {
+            fputs("usage: --list | --exact <name> [--exact <name>]...\n"
+                  "This is a test executable built by `cuno test`, which runs it.\n",
+                  stderr);
+            return 2;
         }
+        for (i = 1; i < argc; i += 2) {
+            if (strcmp(argv[i], "--exact") != 0) {
+                fputs("usage: --list | --exact <name> [--exact <name>]...\n", stderr);
+                return 2;
+            }
+            /* The first registration: cuno has already refused a name
+             * registered at two different places. */
+            for (entry = cuno_test_head; entry != NULL; entry = entry->next) {
+                if (strcmp(entry->name, argv[i + 1]) == 0) {
+                    break;
+                }
+            }
+            if (entry == NULL) {
+                fprintf(stderr, "error: no test named `%s`\n", argv[i + 1]);
+                return 2;
+            }
+            chosen += entry->chosen == 0;
+            entry->chosen = 1;
+        }
+        if (!cuno_test_open()) {
+            return 2;
+        }
+        if (release != NULL) {
+            release(argc, argv);
+        }
+        /* Several run in turn in this one process, each's records after a
+         * `start` naming it (testing.md, "Execution model: running tests
+         * together"); a failed require or a skip ends the process, and
+         * cuno runs those after it again on their own. */
+        for (entry = cuno_test_head; entry != NULL; entry = entry->next) {
+            if (!entry->chosen) {
+                continue;
+            }
+            if (chosen > 1) {
+                fputs("start", cuno_test_out);
+                cuno_test_field(entry->name);
+                cuno_test_end_record();
+            }
+            entry->run(NULL);
+            fputs("done", cuno_test_out);
+            cuno_test_end_record();
+        }
+        return cuno_test_failed ? 1 : 0;
     }
-    if (entry == NULL) {
-        fprintf(stderr, "error: no test named `%s`\n", argv[2]);
-        return 2;
-    }
-    if (!cuno_test_open()) {
-        return 2;
-    }
-    if (release != NULL) {
-        release(argc, argv);
-    }
-    entry->run(NULL);
-    fputs("done", cuno_test_out);
-    cuno_test_end_record();
-    return cuno_test_failed ? 1 : 0;
 }
 
 #ifdef _WIN32

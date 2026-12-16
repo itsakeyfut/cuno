@@ -540,6 +540,7 @@ pub fn build(
                         .filter(|&seconds| seconds > 0)
                         .map(std::time::Duration::from_secs),
                     fail_fast: *fail_fast,
+                    batch: package.manifest.test.isolation == cuno_manifest::Isolation::Batch,
                     root,
                     package: &package.manifest.package.name,
                     cwd,

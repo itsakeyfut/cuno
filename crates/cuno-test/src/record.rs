@@ -153,9 +153,56 @@ pub fn report(text: Option<&str>) -> Result<Report, BadRecord> {
     Ok(report)
 }
 
+/// The part of a result file of several tests (`--exact` given more than
+/// once) that is test `name`'s: the lines after its `start` record, up to
+/// the next; `None` when it has none, a test that never started.
+pub fn part_of(text: &str, name: &str) -> Option<String> {
+    let mut part: Option<String> = None;
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let f = fields(line);
+        if let [kind, started] = f.as_slice()
+            && kind == "start"
+        {
+            if part.is_some() {
+                break;
+            }
+            if started == name {
+                part = Some(String::new());
+            }
+            continue;
+        }
+        if let Some(part) = part.as_mut() {
+            part.push_str(line);
+            part.push('\n');
+        }
+    }
+    part
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each test's records in a file of several are those after its own
+    /// `start`, up to the next; a test with no `start` has none.
+    ///
+    /// Mutation: run past the next `start`, or take the records before a
+    /// test's own; this test fails.
+    #[test]
+    fn each_test_s_part_of_a_shared_file_is_its_own() {
+        let text = "start\ta\ninfo\tx\ndone\nstart\tb\nfail\tf.c\t3\tno\ndone\nstart\tc\n";
+        assert_eq!(part_of(text, "a").as_deref(), Some("info\tx\ndone\n"));
+        assert_eq!(
+            part_of(text, "b").as_deref(),
+            Some("fail\tf.c\t3\tno\ndone\n")
+        );
+        assert_eq!(part_of(text, "c").as_deref(), Some(""));
+        assert_eq!(part_of(text, "d"), None);
+        assert_eq!(
+            report(part_of(text, "c").as_deref()).unwrap().ending,
+            Ending::Unfinished
+        );
+    }
 
     /// Every field of a `test` record is read, escapes undone, and the API
     /// told apart.
