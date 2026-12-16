@@ -333,10 +333,6 @@ fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
     Scratch::new(scratch, command).map_err(|(_, e)| e)
 }
 
-/// How a process ended as a person reads it: a Windows crash code, which
-/// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
-/// searched for, then its name when cuno names it; a signal by its number,
-/// then its name when cuno names it (`testing.md`, "Output").
 /// How to give a test more time (`testing.md`, "Execution").
 const TIMEOUT_HELP: &str = "raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>";
 
@@ -355,6 +351,10 @@ fn short_seconds(limit: Option<Duration>) -> String {
     format!("{}s", limit.map_or(0, |l| l.as_secs()))
 }
 
+/// How a process ended as a person reads it: a Windows crash code, which
+/// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
+/// searched for, then its name when cuno names it; a signal by its number,
+/// then its name when cuno names it (`testing.md`, "Output").
 fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
     match (code, signal) {
         (None, Some(n)) => match cuno_core::program::signal_name(n) {
@@ -878,6 +878,10 @@ mod tests {
         results: Mutex<Vec<PathBuf>>,
         /// The limit each launch was given.
         limits: Mutex<Vec<Option<Duration>>>,
+        /// Executables whose listing runs past its limit.
+        slow_lists: Vec<PathBuf>,
+        /// The run's limit, when not 60 seconds.
+        timeout: Option<Duration>,
     }
 
     impl Launcher for Fake {
@@ -893,6 +897,13 @@ mod tests {
             let result = PathBuf::from(env.get("CUNO_TEST_RESULT").unwrap());
             if self.unstartable.iter().any(|u| u == exe) {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "not there"));
+            }
+            if args[0] == "--list" && self.slow_lists.iter().any(|u| u == exe) {
+                return Ok(ProcessOutput {
+                    code: Some(1),
+                    timed_out: true,
+                    ..ProcessOutput::default()
+                });
             }
             if args[0] == "--list" && self.no_list_file.iter().any(|u| u == exe) {
                 return Ok(ProcessOutput {
@@ -1003,7 +1014,7 @@ mod tests {
                 filter,
                 nocapture,
                 jobs,
-                timeout: Some(Duration::from_secs(60)),
+                timeout: fake.timeout.or(Some(Duration::from_secs(60))),
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
@@ -1038,15 +1049,30 @@ mod tests {
         }
     }
 
-    /// A test that declared a crash (`crash` record) passes on an abnormal
-    /// end with its text in standard error, a CRLF there read as LF, and
-    /// shows how it ended. One that stopped before declaring is an ordinary
-    /// test that crashed, and fails; so does one that never started (no
-    /// result file), however it ended.
+    /// A listing that runs past the limit is refused with the limit and how
+    /// to raise it, and its executable's tests do not run.
     ///
-    /// Mutation: search standard error as written, take a stop with no
-    /// declaration for the expected one, or report the crash it expected as
-    /// anything but a pass in the JUnit report; this test fails.
+    /// Mutation: ignore `timed_out` when listing; this test fails.
+    #[test]
+    fn a_listing_past_its_limit_is_refused() {
+        let fake = Fake {
+            slow_lists: vec![PathBuf::from("C:/p/a.exe")],
+            ..Fake::default()
+        };
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert!(
+            out.contains("did not list its tests within 60 seconds and was stopped"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>"
+            ),
+            "{out}"
+        );
+        assert_eq!(summary.unlisted, 1);
+    }
+
     /// A test stopped by its time limit fails with the limit and how to
     /// raise it, as an `error` in JUnit, even when it had declared a crash;
     /// the next test still runs; every launch, listing included, is given
@@ -1056,6 +1082,25 @@ mod tests {
     /// a launch no limit; this test fails.
     #[test]
     fn a_test_past_its_limit_fails_and_says_so() {
+        // A limit of one second reads in the singular.
+        let mut fake = Fake {
+            timeout: Some(Duration::from_secs(1)),
+            ..Fake::default()
+        };
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["slow"])));
+        fake.tests.insert(
+            "slow".into(),
+            Script {
+                timed_out: true,
+                ..Script::default()
+            },
+        );
+        let (_, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert!(
+            out.contains("the test did not finish within 1 second and was stopped\n"),
+            "{out}"
+        );
         let mut fake = Fake::default();
         fake.lists
             .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["slow", "fast"])));
@@ -1096,6 +1141,15 @@ mod tests {
         assert_eq!(fake.limits.lock().unwrap().len(), 3);
     }
 
+    /// A test that declared a crash (`crash` record) passes on an abnormal
+    /// end with its text in standard error, a CRLF there read as LF, and
+    /// shows how it ended. One that stopped before declaring is an ordinary
+    /// test that crashed, and fails; so does one that never started (no
+    /// result file), however it ended.
+    ///
+    /// Mutation: search standard error as written, take a stop with no
+    /// declaration for the expected one, or report the crash it expected as
+    /// anything but a pass in the JUnit report; this test fails.
     #[test]
     fn a_crash_test_needs_its_declaration_and_text() {
         let mut fake = Fake::default();

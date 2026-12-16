@@ -8,6 +8,8 @@ use std::io::IsTerminal;
 use anstream::AutoStream;
 
 fn main() {
+    #[cfg(unix)]
+    end_tests_when_stopped();
     let code = cuno_cli::run(cuno_cli::Process {
         args: std::env::args_os().collect(),
         env: cuno_core::Env::from_process(),
@@ -71,4 +73,22 @@ fn stderr_width() -> Option<usize> {
 #[cfg(not(any(windows, unix)))]
 fn stderr_width() -> Option<usize> {
     None
+}
+
+/// On Ctrl+C, `SIGTERM` or `SIGHUP`, ends the tests that are running before
+/// cuno exits: each runs in a process group of its own, which the terminal's
+/// Ctrl+C does not reach (`docs/en/specs/testing.md`, "Execution"). Exits
+/// as a process ended by the signal reports it, 128 and the signal.
+#[cfg(unix)]
+fn end_tests_when_stopped() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            cuno_core::program::end_running();
+            std::process::exit(128 + signal);
+        }
+    });
 }

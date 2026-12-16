@@ -153,7 +153,7 @@ pub fn signal_name(n: i32) -> Option<&'static str> {
 pub struct Limited {
     /// How it ended. Past the limit, how it ended once it was stopped.
     pub status: std::process::ExitStatus,
-    /// What it wrote to stdout, up to when it ended or was stopped.
+    /// What it wrote to stdout, up to when it and what it started ended.
     pub stdout: Vec<u8>,
     /// What it wrote to stderr, likewise.
     pub stderr: Vec<u8>,
@@ -161,21 +161,27 @@ pub struct Limited {
     pub timed_out: bool,
 }
 
+/// How long the output of a program that has ended is waited for once
+/// everything it started has been ended too: only what escaped that (a
+/// process that left the group or the job) can still hold it open.
+const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Runs `command` with no standard input and its output captured, like
 /// [`Command::output`], stopping it once `limit` has passed: the program
 /// and every program it started, so that none is left running or holding
 /// the output open (`docs/en/specs/testing.md`, "Execution", the time
-/// limit). On Windows they are put in a job object and the job is ended;
-/// on Linux and macOS the program starts a process group of its own and
-/// the group is killed. With no limit it waits as long as the program
-/// runs.
+/// limit). What it started and left behind is ended when it ends, too. On
+/// Windows they are put in a job object and the job is ended; on Linux and
+/// macOS the program starts a process group of its own and the group is
+/// killed, and [`end_running`] ends every such group at once. With no
+/// limit, or one too far to reach, it waits as long as the program runs.
 pub fn output_within(
     command: &mut Command,
     limit: Option<std::time::Duration>,
 ) -> std::io::Result<Limited> {
     use std::io::Read;
     use std::process::Stdio;
-    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     command
@@ -186,24 +192,33 @@ pub fn output_within(
     std::os::unix::process::CommandExt::process_group(command, 0);
     let mut child = command.spawn()?;
     let tree = Tree::of(&child);
-    // Each pipe drained on its own thread, so a program that fills one
-    // cannot stall; the bytes come back over a channel, so that waiting for
-    // them is bounded by the same deadline when a program it started keeps
-    // a pipe open after it exits.
+    // Each pipe drained on its own thread into a buffer of its own, so a
+    // program that fills one cannot stall, and what was read is kept even
+    // when something escaped the tree and holds the pipe open.
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        let (send, receive) = mpsc::channel();
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (done, finished) = mpsc::channel::<()>();
+        let into = Arc::clone(&bytes);
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = pipe.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    into.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend_from_slice(&chunk[..n]);
+                }
             }
-            let _ = send.send(bytes);
+            let _ = done.send(());
         });
-        receive
+        (bytes, finished)
     };
     let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
     let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let deadline = limit.map(|limit| Instant::now() + limit);
+    // A limit past what the clock can hold is no limit.
+    let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {
@@ -222,25 +237,40 @@ pub fn output_within(
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    // What the program left behind holding a pipe ends with it: at the
-    // deadline when there is one.
-    let collect = |pipe: mpsc::Receiver<Vec<u8>>| match deadline {
-        Some(deadline) => pipe
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok(),
-        None => pipe.recv().ok(),
+    // The program has ended: what it started and left behind belongs to no
+    // test now, and would hold the output open.
+    tree.end(&mut child);
+    let grace = Instant::now() + OUTPUT_GRACE;
+    let take = |(bytes, finished): (Arc<Mutex<Vec<u8>>>, mpsc::Receiver<()>)| {
+        let _ = finished.recv_timeout(grace.saturating_duration_since(Instant::now()));
+        std::mem::take(&mut *bytes.lock().unwrap_or_else(|e| e.into_inner()))
     };
-    let out = collect(stdout);
-    let err = collect(stderr);
-    if out.is_none() || err.is_none() {
-        tree.end(&mut child);
-    }
     Ok(Limited {
         status,
-        stdout: out.unwrap_or_default(),
-        stderr: err.unwrap_or_default(),
+        stdout: take(stdout),
+        stderr: take(stderr),
         timed_out,
     })
+}
+
+/// Ends every process group [`output_within`] has started and not yet
+/// finished with, and what is in them: for cuno to call when it is told to
+/// stop (Ctrl+C, `SIGTERM`), as the groups do not get the terminal's
+/// signal themselves. On Windows there is nothing to do: the console's
+/// Ctrl+C reaches the tests, and their job objects end everything in them
+/// when cuno exits.
+pub fn end_running() {
+    #[cfg(unix)]
+    for group in running().lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = rustix::process::kill_process_group(*group, rustix::process::Signal::KILL);
+    }
+}
+
+/// The process groups started and not yet finished with.
+#[cfg(unix)]
+fn running() -> &'static std::sync::Mutex<Vec<rustix::process::Pid>> {
+    static RUNNING: std::sync::Mutex<Vec<rustix::process::Pid>> = std::sync::Mutex::new(Vec::new());
+    &RUNNING
 }
 
 /// A program and what it starts, to be ended together.
@@ -254,9 +284,10 @@ struct Tree {
 #[cfg(windows)]
 impl Tree {
     /// A job object holding `child`, ending everything in it when it is
-    /// closed. What `child` starts after this is in it too; what it started
-    /// in the instructions before is not, which nothing short of starting
-    /// it suspended could close.
+    /// closed, so that what is left is ended even if cuno is. What `child`
+    /// starts after this is in it too; what it started in the instructions
+    /// before is not, which nothing short of starting it suspended could
+    /// close.
     #[allow(unsafe_code)]
     fn of(child: &std::process::Child) -> Tree {
         use std::os::windows::io::AsRawHandle;
@@ -285,7 +316,8 @@ impl Tree {
         }
     }
 
-    /// Ends the program and everything in its job.
+    /// Ends the program and everything in its job, now: the output is read
+    /// to its end only once nothing holds it open.
     #[allow(unsafe_code)]
     fn end(&self, child: &mut std::process::Child) {
         if !self.job.is_null() {
@@ -312,7 +344,7 @@ impl Drop for Tree {
 }
 
 /// A program and what it starts, to be ended together: the process group
-/// it leads.
+/// it leads, known to [`end_running`] while it lasts.
 #[cfg(unix)]
 struct Tree {
     group: rustix::process::Pid,
@@ -321,15 +353,30 @@ struct Tree {
 #[cfg(unix)]
 impl Tree {
     fn of(child: &std::process::Child) -> Tree {
-        Tree {
-            group: rustix::process::Pid::from_child(child),
-        }
+        let group = rustix::process::Pid::from_child(child);
+        running()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(group);
+        Tree { group }
     }
 
-    /// Kills the whole group.
+    /// Kills the whole group. Once the program has been waited for, its id
+    /// could in principle name another group; the group lives on while any
+    /// process is left in it, which is what this ends.
     fn end(&self, child: &mut std::process::Child) {
         let _ = rustix::process::kill_process_group(self.group, rustix::process::Signal::KILL);
         let _ = child.kill();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        running()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|group| *group != self.group);
     }
 }
 
@@ -374,6 +421,48 @@ mod tests {
         let run = output_within(&mut sleeper(1), Some(std::time::Duration::from_secs(30))).unwrap();
         assert!(!run.timed_out && run.status.success(), "{run:?}");
         let run = output_within(&mut sleeper(1), None).unwrap();
+        assert!(!run.timed_out && run.status.success(), "{run:?}");
+    }
+
+    /// A program that ends leaving behind a program it started, holding its
+    /// output open, is not waited on: what it left is ended with it, and
+    /// what it wrote is kept. A limit too far for the clock is no limit.
+    ///
+    /// Mutation: wait for the output without ending what is left; drop what
+    /// was read when the pipe stays open; add the limit to the clock
+    /// unchecked; this test fails.
+    #[test]
+    fn what_a_program_leaves_behind_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // Left behind: a program that writes a file after a few seconds.
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args([
+                "/c",
+                "start /b cmd /c \"ping -n 5 127.0.0.1 > nul & echo x> late.txt\" & echo left",
+            ]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", "(sleep 4; touch late.txt) & echo left"]);
+            command
+        };
+        command.current_dir(dir.path());
+        let started = std::time::Instant::now();
+        let run = output_within(&mut command, None).unwrap();
+        // Not even the grace given to what escaped the tree.
+        assert!(started.elapsed() < OUTPUT_GRACE, "{:?}", started.elapsed());
+        assert!(!run.timed_out, "{run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stdout).contains("left"),
+            "{run:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        assert!(
+            !dir.path().join("late.txt").exists(),
+            "what the program left behind kept running"
+        );
+        let run = output_within(&mut sleeper(0), Some(std::time::Duration::MAX)).unwrap();
         assert!(!run.timed_out && run.status.success(), "{run:?}");
     }
     use crate::NameCase;

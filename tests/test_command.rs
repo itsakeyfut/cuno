@@ -1068,3 +1068,52 @@ fn a_test_past_its_time_limit_is_stopped() {
         );
     }
 }
+
+/// Ctrl+C stops the tests that are running, though each runs in a process
+/// group of its own that the terminal's signal does not reach: cuno ends
+/// them before it exits, as a process ended by the signal (130).
+///
+/// Mutation: do not end the running groups on the signal; this test fails.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_run_stops_its_tests() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"stuck\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file("src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "tests/stuck.c",
+            "#include <stdio.h>\n#include <unistd.h>\n#include <cuno/test.h>\n\
+             cuno_test(\"stuck\") {\n\
+             sleep(6);\n\
+             FILE *f = fopen(\"late.txt\", \"w\");\n\
+             if (f != NULL) { fclose(f); }\n\
+             }\n",
+        );
+    // Built first, by a run that stops the test at once, so that the
+    // signal lands while the test runs.
+    let build = p.cuno(&["test", "--timeout", "1"]);
+    assert_eq!(build.code, Some(1), "{}", build.stderr);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["test"]).current_dir(p.path());
+    support::hermetic(&mut cmd, std::env::vars_os().map(|(name, _)| name));
+    cmd.env("CUNO_HOME", p.home())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut cuno = cmd.spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&cuno),
+        rustix::process::Signal::INT,
+    )
+    .unwrap();
+    let status = cuno.wait().unwrap();
+    assert_eq!(status.code(), Some(130), "{status:?}");
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(
+        !p.path().join("late.txt").exists(),
+        "the test kept running after cuno stopped"
+    );
+}

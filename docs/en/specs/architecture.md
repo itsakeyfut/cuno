@@ -197,6 +197,7 @@ cuno/
 | semver | Comparing package versions |
 | sha2 | Computing the SHA-256 of what is downloaded (`cuno-fetch`, used by `cuno self update` and by fetching dependencies) |
 | winreg | Reading where the Windows SDK is installed (Windows only) |
+| signal-hook | Receiving signals such as Ctrl+C and ending the tests that are running (Linux and macOS only; [Testing specification](testing.md#execution)) |
 
 Embedding Lua (`cuno-script`) is not implemented, and no library for it has been added yet.
 

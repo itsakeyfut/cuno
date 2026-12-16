@@ -203,6 +203,8 @@ cuno_test("null is refused") {
 
   - In the JUnit report it is an `error`, like a test that ended without writing its result, and its `type` is `timed out after 60s`.
   - How the processes are ended: on Windows, the test's process is put in a job object and the whole job is ended. On Linux and macOS, the test's process is started in a new process group and the whole group is ended (`SIGKILL`).
+  - Even for a test that finished in time, once the test's process has ended, the processes it started and left running are ended the same way, and the output up to then is shown. This is so that a process that belongs to no test does not keep the output open and keep cuno waiting.
+  - On Linux and macOS, the terminal's Ctrl+C does not reach the tests' process groups. When cuno receives Ctrl+C, `SIGTERM` or `SIGHUP`, it ends the process groups of the tests that are running, then exits with 128 plus the signal's number (130 for Ctrl+C). On Windows, Ctrl+C reaches the tests too, and when cuno exits, the whole job is ended.
   - Reason: in C/C++, tests that hang on a deadlock, an infinite loop or waiting for input happen about as often as crashes. Without a limit, cuno waits locally with nothing moving, and on CI it waits until the job's limit and then fails without saying which test it was. There is a default so that users who do not set `timeout` do not wait forever on a hung test either. Unit tests that take more than 60 seconds are rare, and when one does, it fails with the reason and how to fix it. The processes the test started are ended too so that a leftover child process holding the output open does not keep cuno waiting.
 - If even one test fails, the exit code is non-zero.
 
