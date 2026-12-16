@@ -67,8 +67,7 @@ pub fn write_compile_commands(
         };
         // Described with the dev profile (build.md, "Output"), its
         // sanitizers refused as a build of it would.
-        refuse_sanitizers(tool.selected.kind, target, &package.manifest, Profile::DEV)
-            .map_err(named)?;
+        refuse_sanitizers(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, &tool.rule_env, members)
             .map_err(named)?;
         let sources = sources::accepted(
@@ -107,21 +106,46 @@ pub fn write_compile_commands(
 fn refuse_sanitizers(
     kind: cuno_toolchain::select::CompilerKind,
     target: Target,
-    manifest: &cuno_manifest::Manifest,
+    package: &ResolvedPackage,
     profile: Profile,
 ) -> Result<(), BuildError> {
-    match cuno_toolchain::flags::unsupported_sanitizer(
-        kind,
-        target,
-        manifest.profile_settings(profile).sanitize,
-    ) {
-        None => Ok(()),
-        Some(sanitizer) => Err(BuildError::SanitizerNotSupported {
+    use cuno_toolchain::select::CompilerKind;
+    let manifest = &package.manifest;
+    let sanitize = manifest.profile_settings(profile).sanitize;
+    if let Some(sanitizer) = cuno_toolchain::flags::unsupported_sanitizer(kind, target, sanitize) {
+        return Err(BuildError::SanitizerNotSupported {
             compiler: kind.name(),
             sanitizer,
             profile: profile.as_str().to_owned(),
-        }),
+        });
     }
+    // LLVM's UndefinedBehaviorSanitizer for C++ on Windows is built for the
+    // static C runtime alone: C++ code checked by it, the package's or a
+    // dependency's (a recipe's is C++ unless it says otherwise), does not
+    // link to the C runtime's DLL, unless AddressSanitizer's DLL brings it
+    // along.
+    let runtime = (manifest.build_settings(
+        cuno_manifest::Os::from(target.os()),
+        cuno_manifest::CompilerName::from(kind),
+        profile,
+    ))
+    .runtime;
+    let cxx = manifest.package.lang == cuno_manifest::Lang::Cxx
+        || (package.dependencies_in_build_order().into_iter())
+            .any(|d| d.manifest.package.lang == cuno_manifest::Lang::Cxx);
+    if matches!(kind, CompilerKind::Clang | CompilerKind::ClangCl)
+        && target.os() == cuno_toolchain::TargetOs::Windows
+        && sanitize.undefined
+        && !sanitize.address
+        && runtime == cuno_toolchain::flags::Runtime::Dynamic
+        && cxx
+    {
+        return Err(BuildError::UndefinedNeedsStaticRuntime {
+            compiler: kind.name(),
+            profile: profile.as_str().to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// A package's dev rules as an editor's files describe them, its own and
@@ -729,7 +753,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // A sanitizer the compiler cannot give is refused before anything is
     // built, rather than left out of a build that then claims to have it
     // (`build.md`, "Sanitizers").
-    refuse_sanitizers(tool.selected.kind, target, manifest, profile)?;
+    refuse_sanitizers(tool.selected.kind, target, package, profile)?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } => false,
         Goal::Test => true,

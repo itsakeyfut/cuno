@@ -209,6 +209,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 | GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
 
 - 両方を並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`）。
+- Windows の clang と clang-cl では、`"undefined"` だけを C の実行時ライブラリの DLL（`runtime = "dynamic"`、既定）で使い、パッケージか依存に C++ のコードがあるときは、エラー（終了コード 3）にする。LLVM の UndefinedBehaviorSanitizer の C++ の実行時ライブラリは静的な C の実行時ライブラリ用しかなく、リンクできないため（`/failifmismatch`）。`runtime = "static"` にするか、`"address"` も並べれば使える（AddressSanitizer の DLL が UndefinedBehaviorSanitizer も含む）。
 - MSVC の `/Oi`: cl の AddressSanitizer は、重なる範囲への `memcpy`（`memcpy-param-overlap`）を、`memcpy` を組み込みで扱うときにだけ確かめる。`/Od`（`opt-level = 0`）はそれをしないので、加える。正しいプログラムの動きは変わらない。
 - MSVC の `/wd5072`: デバッグ情報なし（`debug-info = false`）で AddressSanitizer を使うと、cl は警告 C5072 を出し、`warnings-as-errors` ではビルドが失敗する。設定どおりのビルドが通るように止める。報告には行が出ず、実行ファイルの中の位置だけになる。
 - リンクの違い:

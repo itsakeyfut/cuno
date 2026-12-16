@@ -209,6 +209,7 @@ A profile's `sanitize` ([Configuration files specification](manifest.md#profilen
 | GCC and Clang (Linux), Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
 
 - When both are listed, they are combined into one argument (`-fsanitize=address,undefined`).
+- On Windows clang and clang-cl, `"undefined"` alone with the C runtime's DLL (`runtime = "dynamic"`, the default) is an error (exit code 3) when the package or a dependency has C++ code. LLVM's C++ runtime for UndefinedBehaviorSanitizer exists only for the static C runtime, so it cannot be linked (`/failifmismatch`). It can be used with `runtime = "static"`, or with `"address"` listed too (the AddressSanitizer DLL includes UndefinedBehaviorSanitizer).
 - MSVC's `/Oi`: cl's AddressSanitizer checks a `memcpy` over overlapping ranges (`memcpy-param-overlap`) only when it treats `memcpy` as an intrinsic. `/Od` (`opt-level = 0`) does not, so it is added. It does not change how a correct program behaves.
 - MSVC's `/wd5072`: using AddressSanitizer without debug information (`debug-info = false`) makes cl emit warning C5072, which fails the build under `warnings-as-errors`. The warning is suppressed so that the build the configuration asks for succeeds. Reports then show no line, only the location inside the executable.
 - Differences in linking:

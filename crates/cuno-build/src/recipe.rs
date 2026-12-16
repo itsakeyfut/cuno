@@ -260,6 +260,41 @@ pub(crate) fn recipe_too_deep(name: &str, build_dir: &Path, host: HostOs) -> Opt
     })
 }
 
+/// The file CMake includes into a recipe's project to give its targets the
+/// root package's sanitizers (`CMAKE_PROJECT_INCLUDE`), from the variables
+/// `CUNO_SANITIZE_COMPILE` (C and C++ only, so an assembler is not given
+/// them) and `CUNO_SANITIZE_LINK`. The same for every recipe: written into
+/// `builds` once, and again only if it differs, through a file of this
+/// process's own so two cunos never write one at once.
+fn sanitize_include(builds: &Path) -> Result<PathBuf, BuildError> {
+    const TEXT: &str = "# Written by cuno: the root package's sanitizers, for the recipe's own\n\
+# targets alone, not CMake's checks (docs/en/specs/dependencies.md).\n\
+if(CUNO_SANITIZE_COMPILE)\n  \
+add_compile_options(\"$<$<COMPILE_LANGUAGE:C,CXX>:${CUNO_SANITIZE_COMPILE}>\")\n\
+endif()\n\
+if(CUNO_SANITIZE_LINK)\n  \
+add_link_options(${CUNO_SANITIZE_LINK})\n\
+endif()\n";
+    let path = builds.join("cuno-sanitize.cmake");
+    if std::fs::read_to_string(&path).is_ok_and(|text| text == TEXT) {
+        return Ok(path);
+    }
+    let unwritable = |path: &Path, e: std::io::Error| {
+        BuildError::HomeUnwritable(cuno_core::held::HomeUnwritable::new(path, e))
+    };
+    std::fs::create_dir_all(builds).map_err(|e| unwritable(builds, e))?;
+    let own = builds.join(format!("cuno-sanitize.cmake.{}", std::process::id()));
+    std::fs::write(&own, TEXT).map_err(|e| unwritable(&own, e))?;
+    if let Err(e) = std::fs::rename(&own, &path) {
+        let _ = std::fs::remove_file(&own);
+        // Another cuno put it there first, as it is.
+        if !std::fs::read_to_string(&path).is_ok_and(|text| text == TEXT) {
+            return Err(unwritable(&path, e));
+        }
+    }
+    Ok(path)
+}
+
 /// Where clang-cl's AddressSanitizer libraries are, which a recipe's link
 /// names (CMake links clang-cl's objects with lld-link); none elsewhere.
 fn sanitizer_dir(
@@ -366,7 +401,10 @@ pub(crate) fn plan_recipe(
     // The root package's sanitizers, so the library is checked as its
     // code is and links with it: MSVC's standard library refuses to link
     // code built with AddressSanitizer to code built without
-    // (`dependencies.md`, "Building"). Added to CMake's own flags.
+    // (`dependencies.md`, "Building"). Given to the recipe's own targets
+    // through a file CMake includes into its project, so that CMake's
+    // checks (`try_compile`, `try_run`) are not built with them and a
+    // recipe that sets its own `CMAKE_C_FLAGS` keeps them.
     let sanitizers = cmake_sanitizers(
         kind,
         target,
@@ -375,21 +413,21 @@ pub(crate) fn plan_recipe(
         sanitizer_dir(kind, &tool.selected.executable, target, sanitize).as_deref(),
     );
     if let Some(flags) = &sanitizers.compile {
-        args.push(define("CMAKE_C_FLAGS_INIT", flags));
-        args.push(define("CMAKE_CXX_FLAGS_INIT", flags));
+        args.push(define(
+            "CMAKE_PROJECT_INCLUDE",
+            &sanitize_include(&recipe.builds)?,
+        ));
+        args.push(define("CUNO_SANITIZE_COMPILE", flags));
+        if !sanitizers.link.is_empty() {
+            args.push(define("CUNO_SANITIZE_LINK", &sanitizers.link.join(";")));
+        }
     }
-    let link_flags = [
-        Some(compiler.link_flags.as_str()),
-        sanitizers.link.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|flags| !flags.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ");
-    if !link_flags.is_empty() {
+    if !compiler.link_flags.is_empty() {
         for what in ["EXE", "SHARED", "MODULE"] {
-            args.push(define(&format!("CMAKE_{what}_LINKER_FLAGS"), &link_flags));
+            args.push(define(
+                &format!("CMAKE_{what}_LINKER_FLAGS"),
+                &compiler.link_flags,
+            ));
         }
     }
     // The recipe's own, which may not name what cuno sets above (`recipe`
@@ -940,6 +978,58 @@ mod tests {
         let to = layout.beside_executables("libmini.so");
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "so, rebuilt");
         assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), new);
+    }
+
+    /// Holding a package's recipes claims the home its build plans, the
+    /// package's own sanitizers in its key: one held for another key would
+    /// leave the planned home unheld while two cunos build it.
+    ///
+    /// Mutation: hold with no sanitizers, or with another package's; this
+    /// test fails.
+    #[test]
+    fn a_recipe_is_held_where_its_sanitized_build_is() {
+        let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
+        let mut mini = ResolvedPackage::new(recipes.path(), mini);
+        let recipe = RecipeBuild {
+            source: recipes.path().join("source"),
+            editable: false,
+            dir: recipes.path().join("recipes/mini"),
+            builds: recipes.path().join("builds"),
+            options: Default::default(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("cmake"),
+            ninja: PathBuf::from("ninja"),
+        };
+        mini.kind = PackageKind::Recipe(Box::new(recipe.clone()));
+        let mini = std::sync::Arc::new(mini);
+        let (root, manifest) = package_with(
+            "[profile.dev]\nsanitize = [\"address\", \"undefined\"]\n",
+            &[],
+        );
+        let mut app = ResolvedPackage::new(root.path(), manifest);
+        app.dependencies.push(mini.clone());
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let tool = Toolchain {
+            selected: clang(Version::find_in("22.1.8").unwrap()),
+            env: &env,
+            rule_env: env.clone(),
+            include: Vec::new(),
+            identity: vec![OsString::from("22.1.8")],
+        };
+        let target = Target::native(HostOs::current()).unwrap();
+        let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
+        let held = hold_recipe_homes(&[&app], &tool, Profile::DEV, target, &mut shell).unwrap();
+        let both = Sanitizers {
+            address: true,
+            undefined: true,
+        };
+        let (planned, key) = recipe_home(&tool, Profile::DEV, target, &mini, &recipe, both);
+        assert!(key.contains("sanitize address,undefined\n"), "{key}");
+        let mut id = planned.into_os_string();
+        id.push(".id");
+        assert_eq!(std::fs::read_to_string(id).unwrap(), key);
+        drop(held);
     }
 
     /// Every input of a recipe's build changes the directory it is kept in,
