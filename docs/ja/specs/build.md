@@ -209,6 +209,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 | GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
 
 - 両方を並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`）。
+- Windows の clang と clang-cl では、`"undefined"` だけを C の実行時ライブラリの DLL（`runtime = "dynamic"`、既定）で使い、パッケージか依存に C++ のコードがあるときは、エラー（終了コード 3）にする。LLVM の UndefinedBehaviorSanitizer の C++ の実行時ライブラリは静的な C の実行時ライブラリ用しかなく、リンクできないため（`/failifmismatch`）。`runtime = "static"` にするか、`"address"` も並べれば使える（AddressSanitizer の DLL が UndefinedBehaviorSanitizer も含む）。
 - MSVC の `/Oi`: cl の AddressSanitizer は、重なる範囲への `memcpy`（`memcpy-param-overlap`）を、`memcpy` を組み込みで扱うときにだけ確かめる。`/Od`（`opt-level = 0`）はそれをしないので、加える。正しいプログラムの動きは変わらない。
 - MSVC の `/wd5072`: デバッグ情報なし（`debug-info = false`）で AddressSanitizer を使うと、cl は警告 C5072 を出し、`warnings-as-errors` ではビルドが失敗する。設定どおりのビルドが通るように止める。報告には行が出ず、実行ファイルの中の位置だけになる。
 - リンクの違い:
@@ -226,7 +227,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
   - 理由: これがないと、プログラムは起動時に DLL がないと終わる（`0xC0000135`）。手で `PATH` を設定させない。
   - 見つからないときは、`warning:` で知らせる（そのままでは、そのプログラムは起動しない）。
   - `runtime = "static"` でも、AddressSanitizer を付けたプログラムはこの DLL を使う（どのコンパイラでも）。
-- 依存のうち、レシピで CMake を使ってビルドするものには、サニタイザを付けない（パス依存とワークスペースのメンバーには付く）。MSVC では、AddressSanitizer を付けた C++ のコードと付けないものは、標準ライブラリの注記（`annotate_string` など）が合わずリンクできない（`LNK2038`）。そのため、C++ のレシピの依存を持つパッケージは、MSVC では AddressSanitizer を使えない。
+- 依存にも同じサニタイザを付ける。パス依存とワークスペースのメンバーはルートのプロファイルで、レシピで CMake を使ってビルドするものはルートのプロファイルの `sanitize` でビルドする（[依存ライブラリの仕様](dependencies.md#ビルド)）。
 - サニタイザが有効かは、コードから分かる: AddressSanitizer は `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）。独自のメモリ割り当てを持つコードは、これで `ASAN_POISON_MEMORY_REGION` などを使い分けられる。
 - どの行も、実際の cl 19.52・clang-cl 22・clang 22・MinGW GCC 16.2 で確かめた（Linux は Ubuntu 24.04 の GCC 13・Clang 18）。
 
@@ -762,7 +763,7 @@ defines = ["PROFILING"]
   - 理由（この項と上の項）: 設定の違う 2 つのビルドが同じ場所で互いを上書きすると、切り替えるたびにすべてビルドし直しになり、古い成果物を使う恐れもある。Windows と macOS の既定のファイルシステムは大文字と小文字を区別しないので、`Fast` と `fast` は同じディレクトリになる。どの OS でも同じ `Cuno.toml` が同じに読めるよう、OS によらず断る。
 - ワークスペースでは、`[workspace.profile.<名前>]` に書いた独自プロファイルを全メンバーが持つ（[設定ファイルの仕様](manifest.md#受け継ぐ設定)）。メンバーが自分の `Cuno.toml` で定義することもできる。ビルドするメンバーのどれかがそのプロファイルを持たなければ、そのメンバーを示してエラー（終了コード 3）。
   - 理由: `dev` / `release` の設定がメンバーごとなのと同じにする。持たないメンバーを別のプロファイルで黙ってビルドすると、`Cuno.toml` の意図と違うフラグになる。
-- 依存も、ルートのプロファイル（継承を解いたもの）でビルドする（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。レシピの CMake のビルドは、これまでどおりプロファイルによらない。
+- 依存も、ルートのプロファイル（継承を解いたもの）でビルドする（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。レシピの CMake のビルドは、これまでどおりプロファイルによらない（`sanitize` を除く。[依存ライブラリの仕様](dependencies.md#ビルド)）。
 - `--profile` にないプロファイルを書けばエラー（終了コード 3）で、あるものを示す（`help: use dev, release or profiling`）。
 
 各項目と値の説明は [設定ファイルの仕様](manifest.md) の `[profile.<name>]` を参照。

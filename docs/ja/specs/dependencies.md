@@ -724,6 +724,13 @@ macOS では、Linux と同じくターゲットを渡さず、静的ライブ�
 
 - 理由: SDK と CPU を CMake の推測に任せると、cuno のビルドと違う SDK や CPU 向けに作ったものを、成功と報告して使いうる。
 
+ルートのパッケージのプロファイルに `sanitize`（[ビルドの仕様](build.md#サニタイザ)）があれば、レシピのライブラリも同じサニタイザでビルドする。フラグは、cuno が書く CMake のファイルを `CMAKE_PROJECT_INCLUDE` でレシピのプロジェクトに読ませ、`add_compile_options`（C と C++ だけ）と `add_link_options` で、レシピ自身のターゲットに付ける。リンクには、CMake がドライバ（clang・GCC）でリンクするときはそのサニタイザのフラグを、clang-cl では、CMake が lld-link で直接リンクするので、AddressSanitizer のライブラリとランタイムの thunk を名前で付ける（MSVC の `link.exe` はオブジェクトから見つける）。サニタイザはビルドの鍵に入り、サニタイザのあるビルドとないビルドは別に持つ。
+
+- 理由（ファイルで渡す）: `CMAKE_C_FLAGS` などで渡すと、CMake の構成時の確かめ（`try_compile`・`try_run`）もサニタイザ付きでビルドされ、Windows の clang では実行時ライブラリの DLL が見つからず、Linux ではリークの検出で、確かめの結果が変わる（成功と報告して、違う構成でビルドする）。レシピが自分の `CMakeLists.txt` で `CMAKE_C_FLAGS` を設定すると、サニタイザも消える。
+- Linux の clang では、未定義のシンボルを許さないリンク（`-Wl,--no-undefined`・`-z defs`）をする共有ライブラリのレシピは、サニタイザ付きではリンクできないことがある（clang は共有ライブラリにサニタイザの実行時ライブラリをリンクしないため。#945）。
+
+- 理由: サニタイザのないライブラリは、そのコードの誤りを報告しない。MSVC では、AddressSanitizer を付けた C++ のコードと付けないものは、標準ライブラリの注記（`annotate_string` など）が合わずリンクできない（`LNK2038`）。
+
 CMake（configure・ビルド・インストール）には、利用者の環境変数のうち、ビルドするものを変えうるものを渡さない（名前の大文字・小文字は区別しない）。
 
 - `CMAKE_` で始まるもの、`_ROOT` か `_DIR` で終わるもの（`find_package` が探す `<パッケージ>_ROOT`・`<パッケージ>_DIR`）、`PKG_CONFIG` で始まるもの。

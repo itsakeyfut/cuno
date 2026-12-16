@@ -613,6 +613,61 @@ fn a_sanitizer_profile_catches_an_overflow() {
                 run.stderr
             );
         }
+        // clang and clang-cl: UndefinedBehaviorSanitizer alone for C++ with
+        // the C runtime's DLL is refused, as it does not link; with the
+        // static C runtime, or with AddressSanitizer too, it runs; C alone
+        // is not refused.
+        for name in ["clang", "clang-cl"] {
+            let compiler = if name == "clang" {
+                Compiler::Clang
+            } else {
+                Compiler::ClangCl
+            };
+            if !here(compiler) {
+                continue;
+            }
+            let cxx = |extra: &str| {
+                Project::new()
+                    .file(
+                        "Cuno.toml",
+                        &format!(
+                            "[package]\nname = \"ub\"\nversion = \"0.1.0\"\n\n{extra}\
+                             [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n\n\
+                             [profile.both]\ninherits = \"dev\"\nsanitize = [\"address\", \"undefined\"]\n"
+                        ),
+                    )
+                    .file("src/main.cpp", "#include <string>\nint main() { return std::string(\"a\").size() == 1 ? 0 : 1; }\n")
+            };
+            let refused = cxx("").cuno(&["run", "--profile", "ub", "--compiler", name]);
+            assert_eq!(refused.code, Some(3), "{name}:\n{}", refused.stderr);
+            assert!(
+                refused.stderr.contains(&format!(
+                    "error: {name} cannot link C++ built with `sanitize = [\"undefined\"]` in profile `ub` to the C runtime's DLL"
+                )) && refused.stderr.contains(
+                    "help: set `runtime = \"static\"` in [build], or add \"address\" to `sanitize`"
+                ),
+                "{name}:\n{}",
+                refused.stderr
+            );
+            let static_runtime = cxx("[build]\nruntime = \"static\"\n\n").cuno(&[
+                "run",
+                "--profile",
+                "ub",
+                "--compiler",
+                name,
+            ]);
+            assert_eq!(
+                static_runtime.code,
+                Some(0),
+                "{name}:\n{}",
+                static_runtime.stderr
+            );
+            let both = cxx("").cuno(&["run", "--profile", "both", "--compiler", name]);
+            assert_eq!(both.code, Some(0), "{name}:\n{}", both.stderr);
+            let c =
+                project("\"undefined\"").cuno(&["build", "--profile", "asan", "--compiler", name]);
+            assert_eq!(c.code, Some(0), "{name}:\n{}", c.stderr);
+        }
     }
 }
 

@@ -106,6 +106,63 @@ pub fn cmake_compiler(
     }
 }
 
+/// What a recipe's CMake build is given for the root package's
+/// `sanitizers`, so that its code is checked as the package's is and links
+/// with it (`docs/en/specs/dependencies.md`, "Building").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CMakeSanitizers {
+    /// The compile flag cuno's own compiles take (`sanitize_flag`), for the
+    /// recipe's C and C++.
+    pub compile: Option<String>,
+    /// What the recipe's links of shared libraries and programs take, each
+    /// one argument (`docs/en/specs/build.md`, "Sanitizers").
+    pub link: Vec<String>,
+}
+
+/// [`CMakeSanitizers`] for `kind` building for `target` with `runtime`;
+/// `sanitizer_dir` is where Windows clang's AddressSanitizer runtime is.
+pub fn cmake_sanitizers(
+    kind: CompilerKind,
+    target: Target,
+    runtime: Runtime,
+    sanitizers: crate::flags::Sanitizers,
+    sanitizer_dir: Option<&Path>,
+) -> CMakeSanitizers {
+    let Some(compile) = crate::flags::sanitize_flag(kind, sanitizers) else {
+        return CMakeSanitizers::default();
+    };
+    let link = match (kind, target.format()) {
+        // link.exe finds the libraries from the objects.
+        (CompilerKind::Msvc, _) => Vec::new(),
+        // CMake links clang-cl's objects with lld-link itself, not through
+        // clang-cl, which would add AddressSanitizer's libraries by name and
+        // its thunk for the C runtime. UndefinedBehaviorSanitizer's the
+        // objects name themselves.
+        (CompilerKind::ClangCl, BinaryFormat::Coff) if sanitizers.address => sanitizer_dir
+            .map_or_else(Vec::new, |dir| {
+                let thunk = match runtime {
+                    Runtime::Dynamic => "clang_rt.asan_dynamic_runtime_thunk-x86_64.lib",
+                    Runtime::Static => "clang_rt.asan_static_runtime_thunk-x86_64.lib",
+                };
+                vec![
+                    dir.join("clang_rt.asan_dynamic-x86_64.lib")
+                        .display()
+                        .to_string(),
+                    format!("/wholearchive:{}", dir.join(thunk).display()),
+                ]
+            }),
+        (CompilerKind::ClangCl, _) => Vec::new(),
+        // CMake links through the driver, which takes its flag.
+        (CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc, _) => {
+            vec![compile.clone()]
+        }
+    };
+    CMakeSanitizers {
+        compile: Some(compile),
+        link,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +351,100 @@ mod tests {
                 PathBuf::from("/usr/bin/clang-22"),
                 PathBuf::from("/usr/bin/clang++-22")
             )
+        );
+    }
+
+    /// A recipe's CMake is given the root package's sanitizers: the
+    /// compile flag for every compiler, address and undefined alike; at
+    /// link, nothing for MSVC, whose link finds the libraries itself;
+    /// AddressSanitizer's library and the thunk for the C runtime by name
+    /// for clang-cl, which CMake links with lld-link, and nothing for its
+    /// UndefinedBehaviorSanitizer alone, which its objects name; the
+    /// driver's flag for the drivers CMake links through, Apple's
+    /// included; nothing at all without sanitizers.
+    ///
+    /// Mutation: drop a compiler's flags; pick the wrong thunk; give
+    /// clang-cl AddressSanitizer's libraries for undefined alone; give
+    /// Apple clang none; this test fails.
+    #[test]
+    fn recipes_take_the_sanitizers_as_each_compiler_links_them() {
+        use crate::flags::Sanitizers;
+        let address = Sanitizers {
+            address: true,
+            undefined: false,
+        };
+        let undefined = Sanitizers {
+            address: false,
+            undefined: true,
+        };
+        let both = Sanitizers {
+            address: true,
+            undefined: true,
+        };
+        let dir = Path::new("C:/Program Files/LLVM/lib/clang/22/lib/windows");
+        let given = |kind, target, runtime, sanitizers| {
+            cmake_sanitizers(kind, target, runtime, sanitizers, Some(dir))
+        };
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let macos = Target::native(crate::HostOs::Macos).unwrap();
+        let msvc = given(CompilerKind::Msvc, windows(), Runtime::Dynamic, address);
+        assert_eq!(
+            (msvc.compile.as_deref(), msvc.link),
+            (Some("/fsanitize=address"), Vec::<String>::new())
+        );
+        let lib = dir
+            .join("clang_rt.asan_dynamic-x86_64.lib")
+            .display()
+            .to_string();
+        let thunk = |name: &str| format!("/wholearchive:{}", dir.join(name).display());
+        for (runtime, name) in [
+            (
+                Runtime::Dynamic,
+                "clang_rt.asan_dynamic_runtime_thunk-x86_64.lib",
+            ),
+            (
+                Runtime::Static,
+                "clang_rt.asan_static_runtime_thunk-x86_64.lib",
+            ),
+        ] {
+            let clang_cl = given(CompilerKind::ClangCl, windows(), runtime, address);
+            assert_eq!(clang_cl.compile.as_deref(), Some("-fsanitize=address"));
+            assert_eq!(clang_cl.link, [lib.clone(), thunk(name)]);
+        }
+        let clang_cl = given(
+            CompilerKind::ClangCl,
+            windows(),
+            Runtime::Dynamic,
+            undefined,
+        );
+        assert_eq!(
+            (clang_cl.compile.as_deref(), clang_cl.link),
+            (Some("-fsanitize=undefined"), Vec::<String>::new())
+        );
+        for (kind, target) in [
+            (CompilerKind::Clang, windows()),
+            (CompilerKind::Clang, linux),
+            (CompilerKind::Gcc, linux),
+            (CompilerKind::AppleClang, macos),
+        ] {
+            let told = given(kind, target, Runtime::Dynamic, both);
+            assert_eq!(
+                (told.compile.as_deref(), told.link),
+                (
+                    Some("-fsanitize=address,undefined"),
+                    vec!["-fsanitize=address,undefined".to_owned()]
+                ),
+                "{kind:?}"
+            );
+        }
+        assert_eq!(
+            given(
+                CompilerKind::Clang,
+                windows(),
+                Runtime::Dynamic,
+                Sanitizers::default()
+            ),
+            CMakeSanitizers::default()
         );
     }
 }

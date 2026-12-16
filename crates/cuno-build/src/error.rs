@@ -137,6 +137,15 @@ pub enum BuildError {
         /// The profile.
         profile: String,
     },
+    /// UndefinedBehaviorSanitizer alone for C++ with the C runtime's DLL,
+    /// which clang and clang-cl cannot link on Windows (`build.md`,
+    /// "Sanitizers").
+    UndefinedNeedsStaticRuntime {
+        /// The compiler.
+        compiler: &'static str,
+        /// The profile.
+        profile: String,
+    },
     /// A directory of sources that could not be read.
     Unreadable {
         /// The directory, as shown.
@@ -329,6 +338,10 @@ impl fmt::Display for BuildError {
                 f,
                 "{compiler} does not support `sanitize = [\"{sanitizer}\"]` in profile `{profile}`"
             ),
+            BuildError::UndefinedNeedsStaticRuntime { compiler, profile } => write!(
+                f,
+                "{compiler} cannot link C++ built with `sanitize = [\"undefined\"]` in profile `{profile}` to the C runtime's DLL"
+            ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
             BuildError::NoPrecompiledHeader { header } => {
                 write!(f, "the precompiled header {header} is not a file")
@@ -412,6 +425,7 @@ impl CunoError for BuildError {
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
             | BuildError::SanitizerNotSupported { .. }
+            | BuildError::UndefinedNeedsStaticRuntime { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
             | BuildError::Unwritten { .. }
@@ -489,6 +503,9 @@ impl CunoError for BuildError {
             } else {
                 "rename one of the files in tests/".to_owned()
             }),
+            BuildError::UndefinedNeedsStaticRuntime { .. } => Some(
+                "set `runtime = \"static\"` in [build], or add \"address\" to `sanitize`".to_owned(),
+            ),
             BuildError::SanitizerNotSupported { sanitizer, .. } => Some(format!(
                 "use {} for \"{sanitizer}\", or remove it from the profile",
                 if *sanitizer == "address" {

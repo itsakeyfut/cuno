@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use support::archive::{sha256, tar};
-use support::compilers::{Compiler, Language, require, require_on_path};
+use support::compilers::{Compiler, Language, require, require_llvm_tool, require_on_path};
 use support::{Project, Run};
 
 /// The compilers of this system: MSVC and clang-cl are Windows'.
@@ -462,6 +462,222 @@ support::per_compiler! {
     /// or have the second build configure it again; this test fails.
     recipe_libraries_are_built_and_linked = built_and_linked,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
+}
+
+/// `leaky`, a static library of C++ and C whose `leaky_size()` (C++) is 7,
+/// whose `leaky_poke(i)` (C) writes element `i` of an 8-byte heap buffer,
+/// and whose `leaky_runs()` says whether CMake's run check of a program
+/// that leaks succeeded; its CMakeLists sets `CMAKE_C_FLAGS` itself.
+fn leaky() -> Source<'static> {
+    Source {
+        name: "leaky",
+        version: "1.0.0",
+        files: vec![
+            (
+                "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.15)\nproject(leaky C CXX)\n\
+                 set(CMAKE_C_FLAGS \"\")\n\
+                 include(CheckCSourceRuns)\n\
+                 check_c_source_runs(\"#include <stdlib.h>\\nint main(void) { void *p = malloc(16); return p == 0; }\" LEAKY_RUNS)\n\
+                 add_library(leaky STATIC leaky.cpp leaky_c.c)\n\
+                 target_compile_definitions(leaky PRIVATE LEAKY_RUNS=$<BOOL:${LEAKY_RUNS}>)\n\
+                 install(TARGETS leaky ARCHIVE DESTINATION lib)\n\
+                 install(FILES leaky.h DESTINATION include)\n"
+                    .to_owned(),
+            ),
+            (
+                "leaky.h",
+                "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\
+                 int leaky_size(void);\nint leaky_poke(int i);\nint leaky_runs(void);\n\
+                 #ifdef __cplusplus\n}\n#endif\n"
+                    .to_owned(),
+            ),
+            (
+                "leaky.cpp",
+                "#include \"leaky.h\"\n#include <string>\n\
+                 int leaky_size(void) { return static_cast<int>(std::string(\"seven..\").size()); }\n\
+                 int leaky_runs(void) { return LEAKY_RUNS; }\n"
+                    .to_owned(),
+            ),
+            (
+                "leaky_c.c",
+                "#include \"leaky.h\"\n#include <stdlib.h>\n\
+                 int leaky_poke(int i) {\n\
+                 volatile int n = i;\n\
+                 char *p = (char *)malloc(8);\n\
+                 int r;\n\
+                 p[n] = 1;\n\
+                 r = p[0];\n\
+                 free(p);\n\
+                 return r;\n\
+                 }\n"
+                    .to_owned(),
+            ),
+        ],
+    }
+}
+
+support::per_compiler! {
+    /// Under a profile with `sanitize = ["address"]`, a C++ program using a
+    /// shared and a static C++ library from recipes links and runs (MSVC's
+    /// standard library refuses to link code built with AddressSanitizer
+    /// to code built without); an overflow inside the static library's own
+    /// C code is reported there, though its CMakeLists sets `CMAKE_C_FLAGS`
+    /// itself, so it was built with the sanitizer; CMake's run check of a
+    /// program that leaks still succeeds, as it is built without; and the
+    /// profile without it keeps a build of its own (`docs/en/specs/
+    /// dependencies.md`, "Building").
+    ///
+    /// The same with UndefinedBehaviorSanitizer added, where the compiler
+    /// has it.
+    ///
+    /// Mutation: give a recipe's CMake no sanitizer flags, or no link flags
+    /// for clang or clang-cl (AddressSanitizer's libraries or thunk), or
+    /// leave the sanitizers out of its key; this test fails.
+    recipe_libraries_are_built_with_the_sanitizers = sanitized,
+    [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
+}
+
+/// [`recipe_libraries_are_built_with_the_sanitizers`] on one compiler,
+/// when it is here: MinGW's GCC has no sanitizer runtime, and is refused.
+fn sanitized(name: &str, compiler: Compiler) {
+    if require(compiler, Language::C, "x.c", "x.exe").is_none()
+        || (cfg!(windows) && compiler == Compiler::Gcc)
+    {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++17\"\n\n\
+             [dependencies]\nmini = \"1\"\nleaky = \"1\"\n\n\
+             [profile.asan]\ninherits = \"dev\"\nsanitize = [\"address\"]\n\n\
+             [profile.both]\ninherits = \"dev\"\nsanitize = [\"address\", \"undefined\"]\n",
+        )
+        .file(
+            "app/src/main.cpp",
+            "#include <cstdio>\n#include <string>\n#include <mini.h>\n#include <leaky.h>\n\n\
+             int main(int argc, char **) {\n\
+                 std::string answer = std::to_string(mini_answer());\n\
+                 std::printf(\"%s %d %d\\n\", answer.c_str(), leaky_size(), leaky_runs());\n\
+                 return argc > 1 ? leaky_poke(8) : 0;\n\
+             }\n",
+        );
+    let version = pack(&p, &mini("1.0.0", false), None);
+    recipe(&p, "mini", "shared", "MINI_ANSWER = \"42\"\n", &version);
+    let version = pack(&p, &leaky(), None);
+    recipe(&p, "leaky", "static", "", &version);
+    set_index(&p);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let run = cuno(
+        &p,
+        &["run", "--compiler", name, "--profile", "asan"],
+        Some(&path),
+    );
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    assert_eq!(run.stdout.trim(), "42 7 1", "{name}");
+    let run = cuno(
+        &p,
+        &["run", "--compiler", name, "--profile", "asan", "--", "poke"],
+        Some(&path),
+    );
+    let err = run.stderr.replace('\\', "/");
+    assert!(
+        run.code != Some(0)
+            && err.contains("ERROR: AddressSanitizer: heap-buffer-overflow")
+            && err.contains("leaky_c.c"),
+        "{name}: {err}"
+    );
+    // Without the sanitizer, a build of its own.
+    let run = cuno(&p, &["run", "--compiler", name], Some(&path));
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    assert_eq!(builds(&p, "leaky").len(), 2, "{name}");
+    // UndefinedBehaviorSanitizer too, where the compiler has it: its
+    // libraries reach the recipes' links.
+    if compiler != Compiler::Msvc {
+        let run = cuno(
+            &p,
+            &["run", "--compiler", name, "--profile", "both"],
+            Some(&path),
+        );
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.stdout.trim(), "42 7 1", "{name}");
+    }
+}
+
+/// `cuno lint`, which runs the dev build's rules and so builds the recipes
+/// a source includes, builds them with the dev profile's sanitizers, as
+/// the dev build does: one build of each, not one apiece; and a C package
+/// with a C++ recipe is refused UndefinedBehaviorSanitizer alone with the
+/// C runtime's DLL on Windows clang, which does not link
+/// (`docs/en/specs/build.md`, "Sanitizers").
+///
+/// Mutation: build the recipes for lint with no sanitizers; leave the
+/// dependencies out of what makes a package C++ for the refusal; this test
+/// fails.
+#[test]
+fn recipes_are_built_alike_for_lint_and_build() {
+    if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none()
+        || require_llvm_tool("clang-tidy").is_none()
+    {
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++17\"\n\n\
+             [dependencies]\nleaky = \"1\"\n\n\
+             [profile.dev]\nsanitize = [\"address\"]\n",
+        )
+        .file(
+            "app/src/main.cpp",
+            "#include <leaky.h>\nint main() { return leaky_size() == 7 ? 0 : 1; }\n",
+        );
+    let version = pack(&p, &leaky(), None);
+    recipe(&p, "leaky", "static", "", &version);
+    set_index(&p);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let lint = cuno(&p, &["lint", "--compiler", "clang"], Some(&path));
+    assert_eq!(lint.code, Some(0), "{}", lint.stderr);
+    let build = cuno(&p, &["build", "--compiler", "clang"], Some(&path));
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    assert_eq!(builds(&p, "leaky").len(), 1);
+    if cfg!(windows) {
+        let c = Project::new()
+            .file(
+                "app/Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [dependencies]\nleaky = \"1\"\n\n\
+                 [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n",
+            )
+            .file(
+                "app/src/main.c",
+                "#include <leaky.h>\nint main(void) { return leaky_size() == 7 ? 0 : 1; }\n",
+            );
+        let version = pack(&c, &leaky(), None);
+        recipe(&c, "leaky", "static", "", &version);
+        set_index(&c);
+        let Some(path) = tools(&c) else {
+            return;
+        };
+        let refused = cuno(
+            &c,
+            &["build", "--compiler", "clang", "--profile", "ub"],
+            Some(&path),
+        );
+        assert!(
+            refused.code == Some(3)
+                && refused
+                    .stderr
+                    .contains("cannot link C++ built with `sanitize = [\"undefined\"]`"),
+            "{}",
+            refused.stderr
+        );
+    }
 }
 
 /// [`recipe_libraries_are_built_and_linked`] on one compiler, when it is
