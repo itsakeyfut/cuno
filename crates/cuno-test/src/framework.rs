@@ -672,6 +672,75 @@ mod tests {
     /// Mutation: drop the place, miss an assertion in a section, read a skip
     /// as done, take an unnamed result for a pass, or take 4 for a failure;
     /// this test fails.
+    /// Several tests run together: each framework is given them in one
+    /// question, a name its filter cannot hold left to run alone, and a
+    /// result naming them all is read test by test (`testing.md`,
+    /// "Execution model: running tests together").
+    ///
+    /// Mutation: join the names otherwise; let a GoogleTest name with `:`
+    /// or a doctest name with `*` run with others; keep refusing a Catch2 or
+    /// doctest result of several tests when they ran together; this test
+    /// fails.
+    #[test]
+    fn several_tests_run_together_in_each_framework() {
+        let file = Path::new("r");
+        let args = |framework: Framework| -> Vec<String> {
+            (framework
+                .running_together(&["a b", "c,d"], file)
+                .args
+                .iter())
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+        };
+        assert_eq!(args(Framework::Cuno), ["--exact", "a b", "--exact", "c,d"]);
+        assert_eq!(args(Framework::GoogleTest)[0], "--gtest_filter=a b:c,d");
+        assert_eq!(args(Framework::Catch2)[0], "a b,c\\,d");
+        assert_eq!(args(Framework::Doctest)[0], "--test-case=a b,c\\,d");
+        for (framework, name, together) in [
+            (Framework::Cuno, "a:b*?", true),
+            (Framework::GoogleTest, "S.a", true),
+            (Framework::GoogleTest, "S.a:b", false),
+            (Framework::GoogleTest, "S.a*", false),
+            (Framework::GoogleTest, "S.a?", false),
+            (Framework::GoogleTest, "S.a-b", false),
+            (Framework::Catch2, "a, [b] *", true),
+            (Framework::Doctest, "a, b", true),
+            (Framework::Doctest, "a*", false),
+            (Framework::Doctest, "a?", false),
+        ] {
+            assert_eq!(
+                framework.can_run_together(name),
+                together,
+                "{framework:?} {name}"
+            );
+        }
+        let catch2 = r#"{"test-run":{"test-cases":[
+            {"test-info":{"name":"a"},"runs":[],"totals":{"assertions":{"skipped":0}}},
+            {"test-info":{"name":"b"},"runs":[],"totals":{"assertions":{"skipped":0}}}],
+            "totals":{"test-cases":{"failed":0}}}}"#;
+        for name in ["a", "b"] {
+            let report = Framework::Catch2
+                .parse_report_of(name, Some(catch2), true)
+                .unwrap();
+            assert_eq!(report.ending, Ending::Done);
+        }
+        assert!(Framework::Catch2.parse_report("a", Some(catch2)).is_err());
+        let doctest = r#"<?xml version="1.0" encoding="UTF-8"?>
+<doctest version="2.5.3">
+  <TestSuite>
+    <TestCase name="a" filename="a.cpp" line="2"><OverallResultsAsserts successes="1" failures="0" test_case_success="true"/></TestCase>
+    <TestCase name="b" filename="a.cpp" line="3"><OverallResultsAsserts successes="1" failures="0" test_case_success="true"/></TestCase>
+  </TestSuite>
+</doctest>"#;
+        for name in ["a", "b"] {
+            let report = Framework::Doctest
+                .parse_report_of(name, Some(doctest), true)
+                .unwrap();
+            assert_eq!(report.ending, Ending::Done);
+        }
+        assert!(Framework::Doctest.parse_report("a", Some(doctest)).is_err());
+    }
+
     #[test]
     fn catch2_s_list_and_result_are_read() {
         let list = r#"{"listings":{"tests":[{"name":"adds","source-location":

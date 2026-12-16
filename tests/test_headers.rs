@@ -1738,9 +1738,17 @@ fn a_test_name_must_be_one_nonempty_line() {
 /// does not have, and without `CUNO_TEST_RESULT` writes the result to
 /// stderr.
 ///
-/// Mutations, each failing this test: return 0 for an unknown name; open
-/// `CUNO_TEST_RESULT` without checking it is set (the run crashes or writes
-/// nothing); accept no arguments.
+/// With `--exact` more than once it runs each, its records after a
+/// `start` naming it, a name given twice once and with no `start`; a later
+/// name it does not have, an argument that is not `--exact`, or one left
+/// without its name is refused (`testing.md`, "Contract between cuno and
+/// test executables").
+///
+/// Mutations, each failing this test: return 0 for an unknown name, first
+/// or later; open `CUNO_TEST_RESULT` without checking it is set (the run
+/// crashes or writes nothing); accept no arguments, a stray argument or one
+/// left without its name; count a name given twice twice; write `start`
+/// for one test.
 #[test]
 fn a_test_executable_run_by_hand() {
     for &compiler in COMPILERS {
@@ -1771,6 +1779,38 @@ fn a_test_executable_run_by_hand() {
             (Some(0), "info\ta\\tb\\\\c\\rd\ndone\n".to_owned()),
             "{who}"
         );
+        let twice = p.run(&exe, &["--exact", "escapes", "--exact", "escapes"]);
+        assert_eq!(
+            (twice.code, twice.stderr.replace("\r\n", "\n")),
+            (Some(0), "info\ta\\tb\\\\c\\rd\ndone\n".to_owned()),
+            "{who}"
+        );
+        let both = p.run(&exe, &["--exact", "escapes", "--exact", "signs"]);
+        let both_err = both.stderr.replace("\r\n", "\n");
+        // In the order they are registered, each after its `start`.
+        assert!(
+            both.code == Some(1)
+                && both_err.starts_with("start\tsigns\nfail\t")
+                && both_err.ends_with("done\nstart\tescapes\ninfo\ta\\tb\\\\c\\rd\ndone\n"),
+            "{who}: {both_err}"
+        );
+        let later = p.run(&exe, &["--exact", "escapes", "--exact", "nope"]);
+        assert_eq!(
+            (later.code, later.stderr.replace("\r\n", "\n")),
+            (Some(2), "error: no test named `nope`\n".to_owned()),
+            "{who}"
+        );
+        for args in [
+            &["--exact", "escapes", "--bogus", "signs"][..],
+            &["--exact", "escapes", "--exact"][..],
+        ] {
+            let refused = p.run(&exe, args);
+            assert!(
+                refused.code == Some(2) && refused.stderr.starts_with("usage: "),
+                "{who}: {args:?}: {}",
+                refused.stderr
+            );
+        }
         // The list, too, never goes to stdout, which is the user's.
         let listed = p.run(&exe, &["--list"]);
         assert_eq!(listed.code, Some(0), "{who}");
