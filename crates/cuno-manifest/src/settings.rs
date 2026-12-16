@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use cuno_core::{ColorChoice, CunoError, Env, HostOs, NameCase, cuno_home, paths};
-use cuno_toolchain::flags::{BuildSettings, ProfileSettings};
+use cuno_toolchain::flags::{BuildSettings, ProfileSettings, Sanitizers};
 use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
@@ -1081,6 +1081,7 @@ impl Manifest {
                 debug_info: false,
                 debug_assertions: false,
                 lto: false,
+                sanitize: Sanitizers::default(),
             }
         } else {
             ProfileSettings {
@@ -1088,6 +1089,7 @@ impl Manifest {
                 debug_info: true,
                 debug_assertions: true,
                 lto: false,
+                sanitize: Sanitizers::default(),
             }
         };
         for table in chain.iter().filter_map(|p| self.profiles.get(p)) {
@@ -1095,6 +1097,7 @@ impl Manifest {
             out.debug_info = table.debug_info.unwrap_or(out.debug_info);
             out.debug_assertions = table.debug_assertions.unwrap_or(out.debug_assertions);
             out.lto = table.lto.unwrap_or(out.lto);
+            out.sanitize = table.sanitize.unwrap_or(out.sanitize);
         }
         out
     }
@@ -1616,6 +1619,7 @@ mod tests {
                 debug_info: true,
                 debug_assertions: false,
                 lto: true,
+                sanitize: Sanitizers::default(),
             }
         );
         assert_eq!(
@@ -1712,6 +1716,45 @@ mod tests {
         let (dep, _) = manifest("dep", "[build]\nunity = true\n")
             .as_dependency_of(&manifest("root", ""), Os::Linux);
         assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
+    }
+
+    /// `sanitize` names its sanitizers, layers as other profile keys do,
+    /// and a later layer's `[]` clears what an earlier one asked for; a
+    /// value that is none is refused, naming the key and what it may be
+    /// (`manifest.md`, "`[profile.<name>]`").
+    ///
+    /// Mutation: ignore `sanitize`, take an inherited one over the
+    /// profile's own `[]`, or accept an unknown value; this test fails.
+    #[test]
+    fn sanitize_names_and_layers_its_sanitizers() {
+        let m = manifest(
+            "app",
+            "[profile.asan]\ninherits = \"dev\"\nsanitize = [\"address\", \"undefined\"]\n\
+             [profile.plain]\ninherits = \"asan\"\nsanitize = []\n\
+             [profile.still]\ninherits = \"asan\"\nopt-level = 1\n",
+        );
+        let both = Sanitizers {
+            address: true,
+            undefined: true,
+        };
+        assert_eq!(m.profile_settings(Profile::named("asan")).sanitize, both);
+        assert_eq!(m.profile_settings(Profile::named("still")).sanitize, both);
+        assert!(!m.profile_settings(Profile::named("plain")).sanitize.any());
+        assert!(!m.profile_settings(Profile::DEV).sanitize.any());
+        let err = crate::parse_manifest(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[profile.dev]\nsanitize = [\"thread\"]\n",
+            Path::new("Cuno.toml"),
+            Path::new("r"),
+        )
+        .unwrap_err();
+        assert!(
+            err.message
+                .contains("`profile.dev.sanitize` holds \"thread\"")
+                && err
+                    .message
+                    .contains("which is not one of address, undefined"),
+            "{err}"
+        );
     }
 
     fn manifest(name: &str, rest: &str) -> Manifest {
@@ -1906,6 +1949,7 @@ mod tests {
                 debug_info: true,
                 debug_assertions: true,
                 lto: false,
+                sanitize: Sanitizers::default(),
             }
         );
         assert_eq!(
@@ -1915,6 +1959,7 @@ mod tests {
                 debug_info: false,
                 debug_assertions: false,
                 lto: true,
+                sanitize: Sanitizers::default(),
             }
         );
         let bare = crate::parse_manifest(MANIFEST, Path::new("Cuno.toml"), Path::new("r"))
@@ -1927,6 +1972,7 @@ mod tests {
                 debug_info: false,
                 debug_assertions: false,
                 lto: false,
+                sanitize: Sanitizers::default(),
             }
         );
     }

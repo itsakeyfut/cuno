@@ -157,4 +157,47 @@ pub struct ProfileSettings {
     pub debug_assertions: bool,
     /// `lto`.
     pub lto: bool,
+    /// `sanitize`.
+    pub sanitize: Sanitizers,
+}
+
+/// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,
+/// "Sanitizers").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sanitizers {
+    /// `"address"`: AddressSanitizer.
+    pub address: bool,
+    /// `"undefined"`: UndefinedBehaviorSanitizer.
+    pub undefined: bool,
+}
+
+impl Sanitizers {
+    /// Every value of `sanitize`, as written in the file.
+    pub const NAMES: [&'static str; 2] = ["address", "undefined"];
+
+    /// Whether any is asked for.
+    pub fn any(self) -> bool {
+        self.address || self.undefined
+    }
+
+    /// The names asked for, in the order of [`Sanitizers::NAMES`].
+    pub fn names(self) -> Vec<&'static str> {
+        [(self.address, "address"), (self.undefined, "undefined")]
+            .into_iter()
+            .filter_map(|(on, name)| on.then_some(name))
+            .collect()
+    }
+
+    /// The sanitizers `names` holds, or the first name that is none.
+    pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Sanitizers, &'a str> {
+        let mut out = Sanitizers::default();
+        for name in names {
+            match name {
+                "address" => out.address = true,
+                "undefined" => out.undefined = true,
+                other => return Err(other),
+            }
+        }
+        Ok(out)
+    }
 }

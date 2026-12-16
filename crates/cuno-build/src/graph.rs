@@ -994,6 +994,14 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             .collect()
     };
     let dependency_cxx = p.dependency_libraries.iter().any(|l| l.cxx);
+    // Windows' clang links AddressSanitizer's libraries by name for the C
+    // runtime's DLL (`build.md`, "Sanitizers"): found once, when asked for.
+    let sanitizer_dir = match (p.kind, layout.target().os()) {
+        (CompilerKind::Clang, cuno_toolchain::TargetOs::Windows) if p.link.1.sanitize.address => {
+            cuno_toolchain::flags::asan_runtime_dir(p.kind, p.program)
+        }
+        _ => None,
+    };
     match library {
         None => {}
         Some(Library::Static(name)) => {
@@ -1047,6 +1055,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 cxx,
                 lto_object: &from_root(&layout.lto_object(p.package, &dll)),
                 run_dirs: p.run_dirs,
+                sanitizer_dir: sanitizer_dir.as_deref(),
             };
             steps.push(Step {
                 package: p.package.to_owned(),
@@ -1094,6 +1103,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             cxx,
             lto_object: &from_root(&layout.lto_object(p.package, &exe)),
             run_dirs: p.run_dirs,
+            sanitizer_dir: sanitizer_dir.as_deref(),
         };
         steps.push(Step {
             package: p.package.to_owned(),

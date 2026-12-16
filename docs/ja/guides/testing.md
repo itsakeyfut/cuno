@@ -162,6 +162,24 @@ test null input is refused ... ok (exit code 3)
 
 止まり方は OS で違い、Linux では `ok (killed by signal 6, SIGABRT)` のように示します。
 
+## サニタイザで動かす
+
+範囲外のアクセスや未定義動作を、テストの実行中に見つけられます。サニタイザ用のプロファイルを `Cuno.toml` に書いておき、`--profile` で選ぶだけです。
+
+```toml
+[profile.asan]
+inherits = "dev"
+sanitize = ["address"]
+```
+
+```sh
+cuno test --profile asan
+```
+
+- サニタイザを付けたビルドは、そのプロファイルの出力先に置かれます。ふだんのビルドと混ざらず、切り替えても全部をビルドし直しません。
+- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。使えない組み合わせはエラーで教えます（[ビルドの仕様](../specs/build.md#サニタイザ)）。
+- Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。
+
 ## 実行する
 
 一部のテストだけを動かしたいときは、名前の一部を渡すだけです。
@@ -221,6 +239,5 @@ GoogleTest・Catch2・doctest で書いたテストがあるなら、`framework`
 
 ## 予定
 
-- サニタイザ（`cuno test --sanitize address` など）: 予定（M10、#517）。
 - カバレッジ（`cuno test --coverage`）とベンチマーク（`cuno bench`）: 予定（M10、[ロードマップ](../roadmap.md#m10-テストの拡充)）。
 - OS や組み込みの、標準ライブラリのない環境でのテスト: 予定（時期未定、[ロードマップ](../roadmap.md#将来の検討事項)）。

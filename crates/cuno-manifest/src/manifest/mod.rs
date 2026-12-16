@@ -273,6 +273,9 @@ pub struct ProfileTable {
     pub debug_assertions: Option<bool>,
     /// `lto`.
     pub lto: Option<bool>,
+    /// `sanitize`; `Some` of none when a layer writes `[]`, which clears
+    /// what an earlier one asked for.
+    pub sanitize: Option<cuno_toolchain::flags::Sanitizers>,
     /// `inherits`: the profile this one builds on; only a custom profile
     /// has one.
     pub inherits: Option<Profile>,
@@ -1117,6 +1120,7 @@ pub(crate) struct RawProfile {
     debug_info: Option<bool>,
     debug_assertions: Option<bool>,
     lto: Option<bool>,
+    sanitize: Option<Vec<String>>,
     inherits: Option<toml::Value>,
     build: Option<RawBuild>,
 }
@@ -1742,6 +1746,23 @@ impl Check<'_> {
             };
             let opt_level =
                 self.opt_level(&format!("{prefix}.opt-level"), table.opt_level.clone())?;
+            let sanitize = match &table.sanitize {
+                None => None,
+                Some(names) => Some(
+                    cuno_toolchain::flags::Sanitizers::parse(names.iter().map(String::as_str))
+                        .map_err(|bad| {
+                            let path = format!("{prefix}.sanitize");
+                            self.error(
+                                &path,
+                                format!(
+                                    "`{path}` holds \"{bad}\" in {}, which is not one of {}",
+                                    self.doc.file.display(),
+                                    cuno_toolchain::flags::Sanitizers::NAMES.join(", ")
+                                ),
+                            )
+                        })?,
+                ),
+            };
             let below = workspace.cloned().unwrap_or_default();
             profiles.insert(
                 profile,
@@ -1750,6 +1771,7 @@ impl Check<'_> {
                     debug_info: table.debug_info.or(below.debug_info),
                     debug_assertions: table.debug_assertions.or(below.debug_assertions),
                     lto: table.lto.or(below.lto),
+                    sanitize: sanitize.or(below.sanitize),
                     inherits,
                 },
             );
@@ -3206,6 +3228,7 @@ indent-width = 2
                 debug_info: Some(true),
                 debug_assertions: Some(false),
                 lto: Some(true),
+                sanitize: None,
                 inherits: None,
             }
         );

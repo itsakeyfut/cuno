@@ -196,6 +196,40 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 - 理由: static のライブラリは、それに依存する shared のライブラリの `.so` に取り込まれることがある。位置独立でないオブジェクト（Ubuntu の GCC・Clang の既定の `-fPIE` を含む）がグローバルなデータを使うと、`.so` のリンクが `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` で失敗する（Ubuntu 24.04 の GCC 13 で確認）。どこに取り込まれるかはライブラリのビルドでは決まらないので、いつも付ける。`-fvisibility=hidden` を付けないのは、static のライブラリは `<NAME>_API` で公開を示さず（空）、隠すと、それを取り込んだ `.so` を通して使う側から見えなくなるため。
 
+### サニタイザ
+
+プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）を、次の引数にする。コンパイルとリンクの両方に付ける（MSVC はコンパイルだけ。`link.exe` はオブジェクトから AddressSanitizer のライブラリを選ぶ。リンクの違いは表の下）。
+
+| コンパイラ | `"address"` | `"undefined"` |
+|---|---|---|
+| MSVC | `/fsanitize=address /Oi /wd5072` | エラー（終了コード 3） |
+| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` |
+| clang（Windows） | `-fsanitize=address` | `-fsanitize=undefined` |
+| GCC（Windows、MinGW） | エラー（終了コード 3） | エラー（終了コード 3） |
+| GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
+
+- 両方を並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`）。
+- MSVC の `/Oi`: cl の AddressSanitizer は、重なる範囲への `memcpy`（`memcpy-param-overlap`）を、`memcpy` を組み込みで扱うときにだけ確かめる。`/Od`（`opt-level = 0`）はそれをしないので、加える。正しいプログラムの動きは変わらない。
+- MSVC の `/wd5072`: デバッグ情報なし（`debug-info = false`）で AddressSanitizer を使うと、cl は警告 C5072 を出し、`warnings-as-errors` ではビルドが失敗する。設定どおりのビルドが通るように止める。報告には行が出ず、実行ファイルの中の位置だけになる。
+- リンクの違い:
+  - clang-cl は、リンクにもコンパイルと同じ `/MD`・`/MT`（`runtime`）を加える。ドライバは、指定された C ランタイムに合う AddressSanitizer のライブラリを選び、指定がなければ静的なもの用を選ぶため。
+  - Windows の clang は、`runtime = "dynamic"` で `"address"` のとき、リンクに `-fsanitize=address` を付けず、AddressSanitizer のライブラリを名前で渡す（`clang_rt.asan_dynamic-x86_64.lib` と `-Wl,-wholearchive:clang_rt.asan_dynamic_runtime_thunk-x86_64.lib`。下記の実行時ライブラリと同じディレクトリのもの）。ドライバは `-fms-runtime-lib` を無視して静的な C ランタイム用のものを選び、DLL の C ランタイムでコンパイルしたオブジェクトとリンクが重なる（`duplicate symbol: malloc` など）ため。
+- エラーの文はコンパイラと値を示す。
+
+  ```text
+  error: msvc does not support `sanitize = ["undefined"]` in profile `asan`
+  help: use clang or clang-cl for "undefined", or remove it from the profile
+  ```
+
+  - 理由: MSVC には UndefinedBehaviorSanitizer がない。MinGW の GCC は、AddressSanitizer・UndefinedBehaviorSanitizer の実行時ライブラリを同梱していない（GCC 16.2 で、リンクが `__asan_*` の未定義で失敗することを確認）。黙って付けずにビルドすると、サニタイザなしの結果を、確かめたものと取り違える。
+- Windows では、AddressSanitizer の実行時ライブラリ（DLL）を、`cuno run`・`cuno test` で起動するプログラムの `PATH` の先頭に置く。MSVC では `cl.exe` と同じディレクトリ、clang-cl・clang では LLVM の `lib/clang/<版>/lib/windows`（`clang_rt.asan_dynamic-x86_64.dll` を持つもの）。
+  - 理由: これがないと、プログラムは起動時に DLL がないと終わる（`0xC0000135`）。手で `PATH` を設定させない。
+  - 見つからないときは、`warning:` で知らせる（そのままでは、そのプログラムは起動しない）。
+  - `runtime = "static"` でも、AddressSanitizer を付けたプログラムはこの DLL を使う（どのコンパイラでも）。
+- 依存のうち、レシピで CMake を使ってビルドするものには、サニタイザを付けない（パス依存とワークスペースのメンバーには付く）。MSVC では、AddressSanitizer を付けた C++ のコードと付けないものは、標準ライブラリの注記（`annotate_string` など）が合わずリンクできない（`LNK2038`）。そのため、C++ のレシピの依存を持つパッケージは、MSVC では AddressSanitizer を使えない。
+- サニタイザが有効かは、コードから分かる: AddressSanitizer は `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）。独自のメモリ割り当てを持つコードは、これで `ASAN_POISON_MEMORY_REGION` などを使い分けられる。
+- どの行も、実際の cl 19.52・clang-cl 22・clang 22・MinGW GCC 16.2 で確かめた（Linux は Ubuntu 24.04 の GCC 13・Clang 18）。
+
 ### ライブラリの作成
 
 `[lib]` のパッケージ（[プロジェクト構成の仕様](project-layout.md#ライブラリ)）は、本体のオブジェクトから次のものを作る。`header-only` は何も作らない。

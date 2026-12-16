@@ -127,6 +127,16 @@ pub enum BuildError {
         /// tests, the file otherwise.
         sources: [String; 2],
     },
+    /// A profile's `sanitize` asks for a sanitizer the compiler does not
+    /// have (`docs/en/specs/build.md`, "Sanitizers").
+    SanitizerNotSupported {
+        /// The compiler.
+        compiler: &'static str,
+        /// The sanitizer, as written.
+        sanitizer: &'static str,
+        /// The profile.
+        profile: String,
+    },
     /// A directory of sources that could not be read.
     Unreadable {
         /// The directory, as shown.
@@ -311,6 +321,14 @@ impl fmt::Display for BuildError {
                 "two test executables are named `{name}`: {} and {}",
                 sources[0], sources[1]
             ),
+            BuildError::SanitizerNotSupported {
+                compiler,
+                sanitizer,
+                profile,
+            } => write!(
+                f,
+                "{compiler} does not support `sanitize = [\"{sanitizer}\"]` in profile `{profile}`"
+            ),
             BuildError::Unreadable { dir, reason } => write!(f, "cannot read {dir}: {reason}"),
             BuildError::NoPrecompiledHeader { header } => {
                 write!(f, "the precompiled header {header} is not a file")
@@ -393,6 +411,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateName { .. }
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
+            | BuildError::SanitizerNotSupported { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
             | BuildError::Unwritten { .. }
@@ -470,6 +489,14 @@ impl CunoError for BuildError {
             } else {
                 "rename one of the files in tests/".to_owned()
             }),
+            BuildError::SanitizerNotSupported { sanitizer, .. } => Some(format!(
+                "use {} for \"{sanitizer}\", or remove it from the profile",
+                if *sanitizer == "address" {
+                    "msvc, clang-cl or clang"
+                } else {
+                    "clang or clang-cl"
+                }
+            )),
             BuildError::SeveralBins { available } | BuildError::NoSuchBin { available, .. } => {
                 Some(format!("available: {available}"))
             }
@@ -513,6 +540,39 @@ impl CunoError for BuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refused sanitizer names the compiler, the sanitizer and the
+    /// profile, points at the compilers that have it, and exits 3
+    /// (`build.md`, "Sanitizers").
+    ///
+    /// Mutation: drop a part of the sentence, point at the wrong
+    /// compilers, or give it another exit class; this test fails.
+    #[test]
+    fn a_refused_sanitizer_says_where_it_is_had() {
+        let undefined = BuildError::SanitizerNotSupported {
+            compiler: "msvc",
+            sanitizer: "undefined",
+            profile: "asan".into(),
+        };
+        assert_eq!(
+            undefined.to_string(),
+            "msvc does not support `sanitize = [\"undefined\"]` in profile `asan`"
+        );
+        assert_eq!(
+            undefined.help().as_deref(),
+            Some("use clang or clang-cl for \"undefined\", or remove it from the profile")
+        );
+        assert_eq!(undefined.exit_class(), ExitClass::Setup);
+        let address = BuildError::SanitizerNotSupported {
+            compiler: "gcc",
+            sanitizer: "address",
+            profile: "asan".into(),
+        };
+        assert_eq!(
+            address.help().as_deref(),
+            Some("use msvc, clang-cl or clang for \"address\", or remove it from the profile")
+        );
+    }
 
     /// What a user reads, and the exit code, for the errors a build
     /// command meets once the package is laid out (`commands.md`, "`cuno

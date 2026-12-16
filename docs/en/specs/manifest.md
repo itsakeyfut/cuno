@@ -471,6 +471,7 @@ Whatever the value, cuno's tests can be used. In-source tests (`#ifdef CUNO_TEST
 | `debug-info` | `true` | `false` | Whether to emit debug info |
 | `debug-assertions` | `true` | `false` | Whether to enable `assert` |
 | `lto` | `false` | `false` | Whether to use link-time optimization |
+| `sanitize` | `[]` | `[]` | Sanitizers to use (see below) |
 | `inherits` | — | — | Profile to inherit from (custom profiles only) |
 
 Values of `opt-level` (for the flags, see [Build specification](build.md#settings-and-flags)):
@@ -503,6 +504,18 @@ Values of `opt-level` (for the flags, see [Build specification](build.md#setting
 |---|---|
 | `true` | Uses link-time optimization. Opt-in because it lengthens link time |
 | `false` | Not used. Default |
+
+`sanitize` (an array listing the following values):
+
+| Value | Meaning |
+|---|---|
+| `"address"` | AddressSanitizer. Detects out-of-bounds accesses, use after free and the like at run time, and stops the program |
+| `"undefined"` | UndefinedBehaviorSanitizer. Reports undefined behavior such as signed integer overflow at run time |
+
+- It is layered like the other profile items. `sanitize = []` in a later layer clears what earlier layers set.
+- It applies to `cuno build`, `cuno run` and `cuno test` with that profile. What is built with sanitizers goes into that profile's output directory, so it does not mix with what is built without them.
+- The sanitizers available depend on the compiler ([Build specification](build.md#sanitizers)). An unsupported combination is an error (exit code 3).
+- Example: write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`.
 
 ## Workspaces (`[workspace]`)
 

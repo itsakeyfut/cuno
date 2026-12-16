@@ -4,7 +4,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
+use super::{
+    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard, Warnings,
+};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
 use crate::{Target, TargetOs, ToolchainError, Version, triple};
 
@@ -197,6 +199,17 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
             // (build.md, "Settings and flags").
             Family::Gnu => &["-flto", "-ffat-lto-objects"],
         });
+    }
+    // build.md, "Sanitizers": what a compiler cannot do was refused before.
+    if let Some(flag) = sanitize_flag(input.kind, profile.sanitize) {
+        out.0.push(flag.into());
+        // cl checks the copies of `memcpy` only as an intrinsic, which `/Od`
+        // leaves off, and warns, an error under `/WX`, that a build without
+        // debug information has AddressSanitizer on (build.md,
+        // "Sanitizers").
+        if input.kind == CompilerKind::Msvc {
+            out.push(&["/Oi", "/wd5072"]);
+        }
     }
 
     let define = if msvc_style { "/D" } else { "-D" };
@@ -446,6 +459,90 @@ pub fn check_standard(
     })
 }
 
+/// The one argument that turns on `sanitizers` for `kind`, compiling or
+/// linking through its driver; `None` when none is asked for. MSVC has
+/// AddressSanitizer alone, and what a compiler cannot do is refused before
+/// a build is planned (`docs/en/specs/build.md`, "Sanitizers").
+pub fn sanitize_flag(kind: CompilerKind, sanitizers: Sanitizers) -> Option<String> {
+    let names = sanitizers.names();
+    if names.is_empty() {
+        return None;
+    }
+    let prefix = match kind {
+        CompilerKind::Msvc => "/fsanitize=",
+        CompilerKind::ClangCl
+        | CompilerKind::Clang
+        | CompilerKind::AppleClang
+        | CompilerKind::Gcc => "-fsanitize=",
+    };
+    Some(format!("{prefix}{}", names.join(",")))
+}
+
+/// The first of `sanitizers` that `kind` cannot give a program for
+/// `target`, as written: MSVC has no UndefinedBehaviorSanitizer, and
+/// MinGW's GCC ships neither runtime (`docs/en/specs/build.md`,
+/// "Sanitizers").
+pub fn unsupported_sanitizer(
+    kind: CompilerKind,
+    target: Target,
+    sanitizers: Sanitizers,
+) -> Option<&'static str> {
+    let (address, undefined) = match (kind, target.os()) {
+        (CompilerKind::Msvc, _) => (true, false),
+        (CompilerKind::Gcc, TargetOs::Windows) => (false, false),
+        (CompilerKind::Gcc, TargetOs::Linux | TargetOs::Macos)
+        | (CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang, _) => {
+            (true, true)
+        }
+    };
+    [
+        (sanitizers.address && !address, "address"),
+        (sanitizers.undefined && !undefined, "undefined"),
+    ]
+    .into_iter()
+    .find_map(|(refused, name)| refused.then_some(name))
+}
+
+/// The AddressSanitizer runtime a Windows program built by `kind`, whose
+/// driver is `executable`, loads: the directory holding
+/// `clang_rt.asan_dynamic-x86_64.dll`, beside `cl.exe` for MSVC and in the
+/// LLVM installation's `lib/clang/<version>/lib/windows` for clang-cl and
+/// clang, the newest first. `None` when there is none to find
+/// (`docs/en/specs/build.md`, "Sanitizers").
+pub fn asan_runtime_dir(kind: CompilerKind, executable: &Path) -> Option<PathBuf> {
+    const DLL: &str = "clang_rt.asan_dynamic-x86_64.dll";
+    let bin = executable.parent()?;
+    match kind {
+        CompilerKind::Msvc => bin.join(DLL).is_file().then(|| bin.to_owned()),
+        CompilerKind::ClangCl | CompilerKind::Clang => {
+            let mut versions: Vec<PathBuf> =
+                std::fs::read_dir(bin.parent()?.join("lib").join("clang"))
+                    .ok()?
+                    .filter_map(Result::ok)
+                    .map(|e| e.path().join("lib").join("windows"))
+                    .filter(|dir| dir.join(DLL).is_file())
+                    .collect();
+            // `lib/clang/<version>/lib/windows`, by the version's numbers:
+            // `22` is newer than `9`, which sorts after it as text.
+            let version = |dir: &PathBuf| -> Vec<u32> {
+                (dir.parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name))
+                .map(|v| {
+                    v.to_string_lossy()
+                        .split('.')
+                        .map(|n| n.parse().unwrap_or(0))
+                        .collect()
+                })
+                .unwrap_or_default()
+            };
+            versions.sort_by_key(version);
+            versions.pop()
+        }
+        CompilerKind::AppleClang | CompilerKind::Gcc => None,
+    }
+}
+
 #[derive(Default)]
 struct Flags(Vec<OsString>);
 
@@ -563,6 +660,94 @@ mod tests {
     /// `-include-pch`, let clang or clang-cl record the inputs' times, give
     /// GCC clang's flag, include the `.gch` itself, or leave the language a
     /// source's; this test fails.
+    /// A profile's sanitizers become one argument, MSVC's spelling for cl;
+    /// what a compiler cannot give is named: MSVC has no `undefined`, and
+    /// MinGW's GCC neither, while Linux's GCC and the Clangs have both
+    /// (`docs/en/specs/build.md`, "Sanitizers").
+    ///
+    /// Mutation: write two arguments, give MSVC the GNU spelling, let MSVC
+    /// take `undefined` or MinGW's GCC `address`, or refuse Linux's GCC;
+    /// this test fails.
+    /// The AddressSanitizer runtime is the one in the newest of several
+    /// LLVM versions side by side, compared by number, and none is found
+    /// where no version holds the DLL (`docs/en/specs/build.md`,
+    /// "Sanitizers").
+    ///
+    /// Mutation: compare the versions as text, or take any; this test
+    /// fails.
+    #[test]
+    fn the_newest_llvm_holds_the_asan_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let clang = bin.join("clang.exe");
+        assert_eq!(asan_runtime_dir(CompilerKind::Clang, &clang), None);
+        for version in ["9", "22", "18"] {
+            let dir = root
+                .path()
+                .join("lib/clang")
+                .join(version)
+                .join("lib/windows");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
+        }
+        assert_eq!(
+            asan_runtime_dir(CompilerKind::ClangCl, &bin.join("clang-cl.exe")),
+            Some(root.path().join("lib/clang/22/lib/windows"))
+        );
+        // MSVC's beside cl.exe, or none.
+        let cl = bin.join("cl.exe");
+        assert_eq!(asan_runtime_dir(CompilerKind::Msvc, &cl), None);
+        std::fs::write(bin.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
+        assert_eq!(asan_runtime_dir(CompilerKind::Msvc, &cl), Some(bin.clone()));
+        assert_eq!(
+            asan_runtime_dir(CompilerKind::Gcc, &bin.join("gcc.exe")),
+            None
+        );
+    }
+
+    #[test]
+    fn sanitizers_are_one_flag_or_refused() {
+        let both = Sanitizers {
+            address: true,
+            undefined: true,
+        };
+        let address = Sanitizers {
+            address: true,
+            undefined: false,
+        };
+        assert_eq!(
+            sanitize_flag(CompilerKind::Clang, Sanitizers::default()),
+            None
+        );
+        assert_eq!(
+            sanitize_flag(CompilerKind::Clang, both).as_deref(),
+            Some("-fsanitize=address,undefined")
+        );
+        assert_eq!(
+            sanitize_flag(CompilerKind::Msvc, address).as_deref(),
+            Some("/fsanitize=address")
+        );
+        let windows = Target::native(crate::HostOs::Windows).unwrap();
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        assert_eq!(
+            unsupported_sanitizer(CompilerKind::Msvc, windows, address),
+            None
+        );
+        assert_eq!(
+            unsupported_sanitizer(CompilerKind::Msvc, windows, both),
+            Some("undefined")
+        );
+        assert_eq!(
+            unsupported_sanitizer(CompilerKind::Gcc, windows, both),
+            Some("address")
+        );
+        for kind in [CompilerKind::ClangCl, CompilerKind::Clang] {
+            assert_eq!(unsupported_sanitizer(kind, windows, both), None, "{kind:?}");
+        }
+        assert_eq!(unsupported_sanitizer(CompilerKind::Gcc, linux, both), None);
+    }
+
     #[test]
     fn pch_flags_per_compiler() {
         let header = Path::new("C:/p/src/pch.h");
@@ -693,6 +878,7 @@ mod tests {
             debug_info: false,
             debug_assertions: true,
             lto: false,
+            sanitize: Sanitizers::default(),
         }
     }
 
@@ -1188,6 +1374,19 @@ mod tests {
                     (&[], &["-flto"]),
                     (&[], &["-flto"]),
                     (&[], &["-flto", "-ffat-lto-objects"]),
+                ],
+            ),
+            (
+                // cl adds `/Oi`, for its `memcpy` checks, and `/wd5072`, its
+                // warning on a build without debug information (build.md,
+                // "Sanitizers").
+                "sanitize address",
+                |c| c.profile.sanitize.address = true,
+                [
+                    (&[], &["/fsanitize=address", "/Oi", "/wd5072"]),
+                    (&[], &["-fsanitize=address"]),
+                    (&[], &["-fsanitize=address"]),
+                    (&[], &["-fsanitize=address"]),
                 ],
             ),
             (
