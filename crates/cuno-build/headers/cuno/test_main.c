@@ -82,8 +82,46 @@
  * whatever order translation units are initialised in. */
 static cuno_test_entry *cuno_test_head;
 static cuno_test_entry *cuno_test_tail;
+#ifndef CUNO_TEST_NO_MAIN
 static FILE *cuno_test_out;
 static int cuno_test_failed;
+/* Whether a test is running: its result file is open once --exact has
+ * found it. */
+#define CUNO_TEST_RUNNING (cuno_test_out != NULL)
+#else
+/* No cuno test runs in an executable without cuno's main (another
+ * framework's), and nothing here writes a result (testing.md,
+ * "Requirements for B"). The flag is never set, but read at run time: a
+ * constant would let an optimiser, cl's across files under /GL and /LTCG
+ * among them, call the code after every check in the package's own tests
+ * unreachable (C4702), a warning in the user's files. */
+static volatile int cuno_test_none;
+#define CUNO_TEST_RUNNING (cuno_test_none != 0)
+#endif
+
+/* Ends the process when `macro` runs with no cuno test running: from
+ * another framework's test, a static initialiser or a program of the
+ * user's, where there is nowhere to write a result. Said on standard error,
+ * so the misuse is loud on every C runtime rather than lost or a silent
+ * stop (testing.md, "Common rules", "Calls outside a test"). `file` is
+ * NULL where the macro has no place. */
+static void cuno_test_running(const char *macro, const char *file, int line) {
+    if (CUNO_TEST_RUNNING) {
+        return;
+    }
+    if (file != NULL) {
+        fprintf(stderr, "error: %s at %s:%d ran outside a cuno test", macro, file, line);
+    } else {
+        fprintf(stderr, "error: %s ran outside a cuno test", macro);
+    }
+    fputs("; cuno's checks work only in a test that cuno_test defines\n", stderr);
+    fflush(stderr);
+    exit(2);
+}
+
+void cuno_test_inside(const char *file, int line) {
+    cuno_test_running("a cuno check", file, line);
+}
 /* Whether `a` goes after `b`: a later file, a later line, or the same
  * place, which keeps the order they were registered in. */
 static int cuno_test_after(const cuno_test_entry *a, const cuno_test_entry *b) {
@@ -119,6 +157,7 @@ void cuno_test_register(cuno_test_entry *entry) {
     }
 }
 
+#ifndef CUNO_TEST_NO_MAIN
 static void cuno_test_field(const char *text) {
     fputc('\t', cuno_test_out);
     for (; *text != '\0'; text++) {
@@ -142,8 +181,14 @@ static void cuno_test_end_record(void) {
     fputc('\n', cuno_test_out);
     fflush(cuno_test_out);
 }
+#endif
 
 void cuno_test_fail(const char *file, int line, const char *message, int fatal) {
+    cuno_test_running("a cuno check", file, line);
+#ifdef CUNO_TEST_NO_MAIN
+    (void)message;
+    (void)fatal;
+#else
     cuno_test_failed = 1;
     fputs("fail", cuno_test_out);
     cuno_test_field(file);
@@ -155,30 +200,46 @@ void cuno_test_fail(const char *file, int line, const char *message, int fatal) 
         cuno_test_end_record();
         exit(1);
     }
+#endif
 }
 
 void cuno_test_info(const char *text) {
+    cuno_test_running("cuno_info", NULL, 0);
+#ifdef CUNO_TEST_NO_MAIN
+    (void)text;
+#else
     fputs("info", cuno_test_out);
     cuno_test_field(text);
     cuno_test_end_record();
+#endif
 }
 
 /* From here on the test expects to stop with `text` in its standard error:
  * flushed at once, so the record survives the stop (testing.md, "Tests
  * that expect a crash"). */
 void cuno_test_expect_crash(const char *text) {
+    cuno_test_running("cuno_expect_crash", NULL, 0);
+#ifdef CUNO_TEST_NO_MAIN
+    (void)text;
+#else
     fputs("crash", cuno_test_out);
     cuno_test_field(text);
     cuno_test_end_record();
+#endif
 }
 
 /* A skip after a failed check still fails the test (testing.md, "Contract
  * between cuno and test executables"). */
 void cuno_test_skip(const char *reason) {
+    cuno_test_running("cuno_skip", NULL, 0);
+#ifdef CUNO_TEST_NO_MAIN
+    (void)reason;
+#else
     fputs("skip", cuno_test_out);
     cuno_test_field(reason);
     cuno_test_end_record();
     exit(cuno_test_failed ? 1 : 0);
+#endif
 }
 
 void cuno_test_infof(const char *format, ...) {
@@ -347,6 +408,7 @@ void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *
     char right[CUNO_TEST_SHOWN];
     cuno_test_value x = *a;
     cuno_test_value y = *b;
+    cuno_test_running("a cuno check", file, line);
     if (cuno_test_holds(op, cuno_test_order(a, b))) {
         return;
     }
@@ -376,6 +438,7 @@ void cuno_test_approx(long double a, long double b, long double epsilon,
     char right[64];
     char what[512];
     long double difference = a > b ? a - b : b - a;
+    cuno_test_running("a cuno check", file, line);
     if (difference <= epsilon) {
         return;
     }
@@ -388,6 +451,7 @@ void cuno_test_approx(long double a, long double b, long double epsilon,
 void cuno_test_truth(int value, int expected, const char *expression, const char *file,
                      int line, int fatal) {
     char message[512];
+    cuno_test_running("a cuno check", file, line);
     if ((value != 0) == (expected != 0)) {
         return;
     }

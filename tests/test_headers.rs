@@ -1495,6 +1495,208 @@ fn a_type_without_the_operator_is_refused_by_name() {
     }
 }
 
+const OUTSIDE_C: &str = r#"#include <stdio.h>
+#include <string.h>
+#include <cuno/test.h>
+void type_check(void);
+int main(int argc, char **argv) {
+    const char *what = argc > 1 ? argv[1] : "";
+    if (strcmp(what, "pass") == 0) { cuno_check(1); }
+    if (strcmp(what, "fail") == 0) { cuno_check(0); }
+    if (strcmp(what, "eq") == 0) { cuno_check_eq(1, 2); }
+    if (strcmp(what, "eq_pass") == 0) { cuno_check_eq(1, 1); }
+    if (strcmp(what, "approx") == 0) { cuno_require_approx(1.0, 1.0, 0.1); }
+    if (strcmp(what, "info") == 0) { cuno_info("x"); }
+    if (strcmp(what, "skip") == 0) { cuno_skip("x"); }
+    if (strcmp(what, "crash") == 0) { cuno_expect_crash("x"); }
+    if (strcmp(what, "type") == 0) { type_check(); }
+    if (strcmp(what, "direct") == 0) { cuno_test_fail("helper.c", 7, "x", 0); }
+    puts("survived");
+    return 0;
+}
+"#;
+
+const OUTSIDE_CPP: &str = r#"#include <cuno/test.h>
+struct Pair { int a, b; };
+inline bool operator==(const Pair &x, const Pair &y) { return x.a == y.a && x.b == y.b; }
+extern "C" void type_check(void) { cuno_check_eq((Pair{1, 2}), (Pair{1, 2})); }
+"#;
+
+/// cuno's macros run outside a cuno test (here, a program of the user's
+/// linked with `cuno/test_registry.c`, as another framework's test
+/// executable is) end the process with exit code 2 and a line naming the
+/// macro, passing or failing, on every compiler (`testing.md`, "Common
+/// rules", "Calls outside a test").
+///
+/// Mutation: drop the `cuno_test_running` call from any one entry point
+/// (`cuno_test_truth`, `cuno_test_fail`, `cuno_test_compare`,
+/// `cuno_test_approx`, `cuno_test_info`, `cuno_test_skip`,
+/// `cuno_test_expect_crash`) or `cuno_test_inside` from C++'s operator
+/// path; this test fails.
+#[test]
+fn cuno_macros_outside_a_test_end_the_process() {
+    let registry = headers().join("cuno");
+    for &compiler in COMPILERS {
+        let mut p = Project::new()
+            .file("user.c", OUTSIDE_C)
+            .file("user_type.cpp", OUTSIDE_CPP);
+        for name in ["test_registry.c", "test_main.c", "test.h"] {
+            p = p.file(name, &std::fs::read_to_string(registry.join(name)).unwrap());
+        }
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[
+                ("user.c", TEST),
+                ("user_type.cpp", CXX17),
+                ("test_registry.c", TEST),
+            ],
+            false,
+            "user",
+        ) else {
+            continue;
+        };
+        // Each check's place, as its file name and line: compilers spell
+        // the path in `__FILE__` differently.
+        for (arg, said) in [
+            ("pass", "user.c:7 ran outside a cuno test"),
+            ("fail", "user.c:8 ran outside a cuno test"),
+            ("eq", "user.c:9 ran outside a cuno test"),
+            ("eq_pass", "user.c:10 ran outside a cuno test"),
+            ("approx", "user.c:11 ran outside a cuno test"),
+            ("info", "error: cuno_info ran outside a cuno test"),
+            ("skip", "error: cuno_skip ran outside a cuno test"),
+            ("crash", "error: cuno_expect_crash ran outside a cuno test"),
+            ("type", "user_type.cpp:4 ran outside a cuno test"),
+            (
+                "direct",
+                "error: a cuno check at helper.c:7 ran outside a cuno test",
+            ),
+        ] {
+            let mut cmd = Command::new(&exe);
+            cmd.arg(arg);
+            let run = p.run_command(cmd);
+            assert!(
+                run.code == Some(2)
+                    && run.stderr.contains("error: ")
+                    && run.stderr.contains(said)
+                    && run
+                        .stderr
+                        .contains("cuno's checks work only in a test that cuno_test defines")
+                    && !run.stdout.contains("survived"),
+                "{}: {arg}: {:?}\n{}{}",
+                compiler.name(),
+                run.code,
+                run.stdout,
+                run.stderr
+            );
+        }
+    }
+}
+
+/// A check in a static initialiser of a test executable runs before any
+/// test, and ends `--list` the same way.
+///
+/// Mutation: drop the `cuno_test_running` call from `cuno_test_truth`;
+/// this test fails.
+#[test]
+fn a_check_before_any_test_ends_the_listing() {
+    for &compiler in COMPILERS {
+        let p = Project::new().file(
+            "early.cpp",
+            "#include <cuno/test.h>\nint early = (cuno_check(1), 0);\ncuno_test(\"t\") {}\n",
+        );
+        let Some(exe) = build(&p, compiler, &[("early.cpp", CXX17)], true, "early") else {
+            continue;
+        };
+        let mut cmd = Command::new(&exe);
+        cmd.arg("--list");
+        let run = p.run_command(cmd);
+        assert!(
+            run.code == Some(2) && run.stderr.contains("error: a cuno check at "),
+            "{}: {:?}\n{}",
+            compiler.name(),
+            run.code,
+            run.stderr
+        );
+    }
+}
+
+/// `cuno/test_registry.c` compiles cleanly optimised, as a release test
+/// build compiles it: nothing there writes through a result stream that
+/// is never set, which GCC's `-Wnonnull` reported at `-O3` (#919).
+///
+/// Mutation: put back the runtime from before #919, which compiled the
+/// record writers here with a stream never set; this test fails on GCC.
+#[test]
+fn the_registry_compiles_cleanly_optimised() {
+    let source = headers().join("cuno").join("test_registry.c");
+    for &compiler in COMPILERS {
+        let p = Project::new();
+        let Some(mut cmd) = compile(compiler, TEST, &source, "registry.obj") else {
+            continue;
+        };
+        match compiler {
+            Compiler::Msvc | Compiler::ClangCl => cmd.args(["/O2", "/DNDEBUG"]),
+            _ => cmd.args(["-O3", "-DNDEBUG"]),
+        };
+        let run = p.run_command(cmd);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{}:\n{}{}",
+            compiler.name(),
+            run.stdout,
+            run.stderr
+        );
+    }
+}
+
+/// In-source tests linked with `cuno/test_registry.c` under link-time
+/// optimisation, as another framework's test executable of a package with
+/// `lto = true` links them, build without a warning: the registry's
+/// refusal is not something the optimiser can see through into the
+/// package's own tests, where cl would report the code after each check
+/// unreachable (C4702) at `/LTCG`.
+///
+/// Mutation: make `CUNO_TEST_RUNNING` the constant `0` under
+/// `CUNO_TEST_NO_MAIN`; this test fails on MSVC.
+#[test]
+fn the_registry_keeps_optimised_in_source_tests_clean() {
+    let registry = headers().join("cuno");
+    let lto = Flags { lto: true, ..TEST };
+    for &compiler in COMPILERS {
+        let mut p = Project::new()
+            .file(
+                "body.c",
+                "#include <cuno/test.h>\nint twice(int x) { return 2 * x; }\n\
+                 cuno_test(\"twice\") { cuno_check(twice(1) == 2); cuno_check_eq(twice(2), 4); }\n",
+            )
+            .file(
+                "framework.c",
+                "int twice(int x);\nint main(void) { return twice(1) == 2 ? 0 : 1; }\n",
+            );
+        for name in ["test_registry.c", "test_main.c", "test.h"] {
+            p = p.file(name, &std::fs::read_to_string(registry.join(name)).unwrap());
+        }
+        if build(
+            &p,
+            compiler,
+            &[
+                ("body.c", lto),
+                ("framework.c", lto),
+                ("test_registry.c", lto),
+            ],
+            false,
+            "framework",
+        )
+        .is_none()
+        {
+            continue;
+        }
+    }
+}
+
 /// A test whose name is empty or spans lines would break the `--list`
 /// protocol, so the executable refuses to start (testing.md, "Contract
 /// between cuno and test executables").

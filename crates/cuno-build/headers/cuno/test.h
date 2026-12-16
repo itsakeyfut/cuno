@@ -80,6 +80,9 @@ void cuno_test_skip(const char *reason);
 void cuno_test_format(const cuno_test_value *value, char *buffer, size_t size);
 void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *b,
                        const char *expression, const char *file, int line, int fatal);
+/* Ends the process unless a cuno test is running (testing.md, "Common
+ * rules", "Calls outside a test"). */
+void cuno_test_inside(const char *file, int line);
 /* Comparison `op` failed for values cuno could not compare itself, shown
  * as `left` and `right`. */
 void cuno_test_shown_failed(int op, const char *expression, const char *file, int line,
@@ -322,6 +325,7 @@ inline void cuno_test_compare_of(cuno_test_how<Op, Shows>, const A &a, const B &
         cuno_test_number_of(&y, b);
         cuno_test_compare(Op, &x, &y, expression, file, line, fatal);
     } else {
+        cuno_test_inside(file, line);
         if (!cuno_test_operator<Op>::holds(a, b)) {
             char left[CUNO_TEST_SHOWN];
             char right[CUNO_TEST_SHOWN];
