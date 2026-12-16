@@ -483,6 +483,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `debug-assertions` | `true` | `false` | `assert` を有効にするか |
 | `lto` | `false` | `false` | リンク時最適化を使うか |
 | `sanitize` | `[]` | `[]` | 使うサニタイザ（下記） |
+| `coverage` | `false` | `false` | テストで、行ごとに実行された回数を数えるか（下記） |
 | `inherits` | — | — | 継承元プロファイル（独自プロファイルのみ） |
 
 `opt-level` の値（フラグは [ビルドの仕様](build.md#設定とフラグの対応) を参照）:
@@ -527,6 +528,17 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 - そのプロファイルの `cuno build`・`cuno run`・`cuno test` に効く。サニタイザを付けたものは、そのプロファイルの出力先に置かれるので、付けないものと混ざらない。
 - 使えるサニタイザはコンパイラによって違う（[ビルドの仕様](build.md#サニタイザ)）。使えない組み合わせはエラー（終了コード 3）。
 - 例: `[profile.asan]` に `inherits = "dev"` と `sanitize = ["address"]` を書き、`cuno test --profile asan` で使う。
+
+`coverage`:
+
+| 値 | 意味 |
+|---|---|
+| `true` | テストのビルドで、パッケージの `src/` のソースに計測を入れ、`cuno test` の終わりに、どの行が何回実行されたかを報告する |
+| `false` | 数えない。既定値 |
+
+- ほかのプロファイルの項目と同じく重ねられる。
+- テストのビルド（`cuno test`・`cuno check --tests`）だけに効く。そのプロファイルの `cuno build`・`cuno run` のプログラムには計測を入れない。
+- 例: `[profile.cov]` に `inherits = "dev"` と `coverage = true` を書き、`cuno test --profile cov` で使う。計測と報告は [テストの仕様](testing.md#カバレッジ)。
 
 ## ワークスペース（`[workspace]`）
 
