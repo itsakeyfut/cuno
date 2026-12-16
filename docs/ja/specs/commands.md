@@ -437,6 +437,7 @@ error: `target/debug/app` was killed by signal 11 (SIGSEGV)
 | `--nocapture` | テスト中の標準出力・標準エラー出力を常に表示する（既定は失敗したテストの分だけ） |
 | `--junit <パス>` | 結果を JUnit 形式の XML にも書く（[テストの仕様](testing.md#junit-の報告)）。終了コードは変わらない |
 | `--timeout <秒>` | 1 つのテストの時間制限。`Cuno.toml` の `[test] timeout` より優先する。`0` で制限なし（[テストの仕様](testing.md#実行)） |
+| `--fail-fast` | 最初にテストが失敗したら、新しいテストを始めない（[テストの仕様](testing.md#実行)） |
 
 ビルド系コマンドの共通オプション（`--release`、`--profile`、`--compiler`、`--target-dir`、`-j`）も使える。
 

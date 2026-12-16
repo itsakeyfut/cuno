@@ -284,6 +284,8 @@ pub enum Goal {
         junit: Option<PathBuf>,
         /// `--timeout`: seconds, over each package's `[test] timeout`.
         timeout: Option<u64>,
+        /// `--fail-fast`: stop at the first failed test.
+        fail_fast: bool,
     },
 }
 
@@ -465,13 +467,17 @@ pub fn build(
         nocapture,
         junit,
         timeout,
+        fail_fast,
     } = &goal
     {
         // Each member's tests, in its own root, in the members' order; 0
         // only when every member's succeeded.
         let mut succeeded = true;
         let mut suites: Vec<cuno_test::junit::Suite> = Vec::new();
-        for (package, built) in chosen.iter().zip(built) {
+        let members = chosen.len();
+        for (position, (package, built)) in chosen.iter().zip(built).enumerate() {
+            // Whether members after this one would run.
+            let more = position + 1 < members;
             let root = package.root();
             let executables: Vec<cuno_test::TestExecutable> = built
                 .test_executables
@@ -533,6 +539,7 @@ pub fn build(
                     timeout: Some(timeout.unwrap_or(package.manifest.test.timeout))
                         .filter(|&seconds| seconds > 0)
                         .map(std::time::Duration::from_secs),
+                    fail_fast: *fail_fast,
                     root,
                     package: &package.manifest.package.name,
                     cwd,
@@ -551,7 +558,18 @@ pub fn build(
             // commands.md, "`cuno test [filter]`": 0 only when every test that was
             // to run ran and none failed.
             succeeded &= summary.succeeded();
+            let (stopped, left) = (summary.stopped, summary.left);
             suites.extend(summary.suites);
+            // The packages after it do not run either, and the run says so
+            // when anything was left (testing.md, "Execution").
+            if stopped {
+                if left || more {
+                    shell.note(
+                        "stopped at the first failure (--fail-fast); the remaining test executables did not run",
+                    );
+                }
+                break;
+            }
         }
         // Written once every test has run, whatever they did; a file that
         // cannot be written leaves the exit code to the tests (`testing.md`,

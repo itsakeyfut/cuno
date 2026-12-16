@@ -1117,3 +1117,104 @@ fn an_interrupted_run_stops_its_tests() {
         "the test kept running after cuno stopped"
     );
 }
+
+/// `cuno test --fail-fast` starts nothing after the first failed test: the
+/// rest of its executable are counted as not run, the executables after it
+/// do not run, the run says so and exits 1; without it every test runs
+/// (`docs/en/specs/testing.md`, "Execution").
+///
+/// Mutation: ignore `--fail-fast`, or keep running later packages and
+/// executables; this test fails.
+#[test]
+fn fail_fast_stops_at_the_first_failure() {
+    let Some(&(name, _)) = COMPILERS.iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"ff\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file("src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "tests/a.c",
+            "#include <cuno/test.h>\n\
+             cuno_test(\"a fails\") { cuno_check(0); }\n\
+             cuno_test(\"a after\") { cuno_check(1); }\n",
+        )
+        .file(
+            "tests/b.c",
+            "#include <cuno/test.h>\ncuno_test(\"b runs\") { cuno_check(1); }\n",
+        );
+    let run = p.cuno(&["test", "--compiler", name, "-j", "1", "--fail-fast"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    for line in [
+        "test a fails ... FAILED",
+        "0 passed; 1 failed; 0 skipped; 1 not run; finished in",
+        "note: stopped at the first failure (--fail-fast); the remaining test executables did not run",
+    ] {
+        assert!(run.stderr.contains(line), "{line}\n{}", run.stderr);
+    }
+    assert!(!run.stderr.contains("b runs"), "{}", run.stderr);
+    let run = p.cuno(&["test", "--compiler", name, "-j", "1"]);
+    assert!(
+        run.code == Some(1)
+            && run.stderr.contains("test b runs ... ok")
+            && run.stderr.contains("test a after ... ok")
+            && !run.stderr.contains("note:"),
+        "{}",
+        run.stderr
+    );
+    // A failure with nothing after it: no note, as nothing was left.
+    let alone = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"alone\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file("src/main.c", "int main(void) { return 0; }\n")
+        .file(
+            "tests/a.c",
+            "#include <cuno/test.h>\ncuno_test(\"only\") { cuno_check(0); }\n",
+        );
+    let run = alone.cuno(&["test", "--compiler", name, "--fail-fast"]);
+    assert!(
+        run.code == Some(1) && !run.stderr.contains("note:"),
+        "{}",
+        run.stderr
+    );
+    // The packages after it in a workspace do not run either, and the run
+    // says so though nothing of the failing package was left.
+    let member = |name: &str, test: &str| {
+        (
+            format!("{name}/Cuno.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n"),
+            format!("{name}/tests/t.c"),
+            format!("#include <cuno/test.h>\ncuno_test(\"{name} test\") {{ {test} }}\n"),
+        )
+    };
+    let mut w = Project::new().file(
+        "Cuno.toml",
+        "[workspace]\nmembers = [\"first\", \"second\"]\n",
+    );
+    for (manifest, text, test, source) in [
+        member("first", "cuno_check(0);"),
+        member("second", "cuno_check(1);"),
+    ] {
+        let main = manifest.replace("Cuno.toml", "src/main.c");
+        w = w
+            .file(&manifest, &text)
+            .file(&test, &source)
+            .file(&main, "int main(void) { return 0; }\n");
+    }
+    let run = w.cuno(&["test", "--compiler", name, "-j", "1", "--fail-fast"]);
+    assert!(
+        run.code == Some(1)
+            && run.stderr.contains("test first test ... FAILED")
+            && !run.stderr.contains("second test")
+            && run
+                .stderr
+                .contains("note: stopped at the first failure (--fail-fast)"),
+        "{}",
+        run.stderr
+    );
+}

@@ -196,6 +196,9 @@ enum Command {
         /// limit (default: [test] timeout, else 60)
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
+        /// Start no further test once one has failed
+        #[arg(long)]
+        fail_fast: bool,
         #[command(flatten)]
         opts: BuildOpts,
     },
@@ -1255,6 +1258,7 @@ fn dispatch(
             nocapture,
             junit,
             timeout,
+            fail_fast,
             opts,
         }) => (
             build::Goal::Test {
@@ -1262,6 +1266,7 @@ fn dispatch(
                 nocapture,
                 junit,
                 timeout,
+                fail_fast,
             },
             opts,
         ),
