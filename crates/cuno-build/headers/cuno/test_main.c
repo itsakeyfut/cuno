@@ -95,7 +95,6 @@ static int cuno_test_after(const cuno_test_entry *a, const cuno_test_entry *b) {
  * places: linking it allocates nothing before `main` (testing.md, "Common
  * rules", "Bundled runtime"). */
 void cuno_test_register(cuno_test_entry *entry) {
-    entry->next = NULL;
     /* Kept in order of file, then line, after any registered at the same
      * place: compilers run a file's initialisers in different orders (GCC
      * runs its constructors last first), and the list is the same on all.
@@ -474,6 +473,7 @@ int main(void) {
             WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, argv[i], size, NULL, NULL);
         }
     }
+    LocalFree(wargv);
     return cuno_test_main(argc, argv, cuno_test_release);
 }
 #else
