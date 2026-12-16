@@ -438,7 +438,16 @@ static int cuno_test_main(int argc, char **argv) {
 #endif
 int main(void) {
     int argc = 0;
-    wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wchar_t **wargv;
+    /* No window ever waits for a click: the C runtime's messages (an
+     * assert, abort) go to standard error, abort does not hand the process
+     * to Windows Error Reporting, and a crash shows no dialog. A test that
+     * stops then ends at once, with its message where cuno captures it
+     * (testing.md, "Tests that expect a crash"). */
+    _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _CALL_REPORTFAULT);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
     char **argv;
     int i;
     if (wargv == NULL) {

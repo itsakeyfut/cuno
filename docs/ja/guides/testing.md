@@ -134,10 +134,11 @@ cuno_test_crashes("null is refused", "parse: null input") {
 
 - プロセスが異常終了し（クラッシュ、`abort`、サニタイザの報告など）、標準エラーにその文言があれば成功です。文言を `""` にすると、止まっただけで成功します。
 - 最後まで動いて終わったら失敗です。別の理由で止まった（文言がない）ときも失敗なので、想定どおりの場所で止まったことまで確かめられます。
+- `assert` は `--release` では消えるので、`assert` で止まることを確かめるテストは開発のビルドで動かします。文言には、メッセージの ASCII の部分を選びます（MSVC の `assert` は ASCII 以外を `?` にします）。
 - テストはテストごとに別のプロセスで動くので、止まるのはそのテストだけです。ほかのテストは続きます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
 
 ```text
-test null is refused ... ok (exit code 0xC0000409, fail fast)
+test null is refused ... ok (exit code 3)
 ```
 
 ## 実行する

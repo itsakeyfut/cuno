@@ -284,14 +284,16 @@ fn an_unlisted_executable_exits_1() {
 }
 
 /// Tests that expect a crash: a null dereference with no text and an
-/// `abort` with its text pass, naming how the process ended; one that ends
+/// `abort` with its text, alone or amid other output, pass, naming how the
+/// process ended, and one that skips is skipped; one that ends
 /// normally, by returning or by `exit(0)`, one that fails a check first, a
 /// `require` that ends it, and an `abort` without the text all fail, each
 /// saying why (`testing.md`, "Tests that expect a crash").
 ///
 /// Mutation: pass a test that ends normally or with exit code 0, ignore
-/// the text, take a failed check or a `require` for a crash, or leave the
-/// crash text out of `--list`; this test fails.
+/// the text or match it only at the start, take a failed check or a
+/// `require` for a crash, fail a skip, or leave the crash text out of
+/// `--list`; this test fails.
 #[test]
 fn a_test_that_expects_a_crash() {
     let crashes = r#"#include <cstdio>
@@ -299,17 +301,16 @@ fn a_test_that_expects_a_crash() {
 #include <cuno/test.h>
 cuno_test_crashes("null", "") { int *volatile p = nullptr; *p = 1; }
 cuno_test_crashes("aborts", "bad state") { std::fputs("bad state\n", stderr); std::abort(); }
-cuno_test_crashes("aborts otherwise", "bad state") { std::fputs("other\n", stderr); std::abort(); }
+cuno_test_crashes("aborts otherwise", "bad state") { std::fputs("something else went wrong\n", stderr); std::abort(); }
 cuno_test_crashes("returns", "") {}
 cuno_test_crashes("exits 0", "") { std::exit(0); }
 cuno_test_crashes("fails a check", "") { cuno_check(false); int *volatile p = nullptr; *p = 1; }
 cuno_test_crashes("requires", "") { cuno_require(false); }
+cuno_test_crashes("says it amid", "bad state") { std::fputs("first, bad state, then more\n", stderr); std::abort(); }
+cuno_test_crashes("skips", "") { cuno_skip("not here"); }
 "#;
     let (null, abort) = if cfg!(windows) {
-        (
-            "exit code 0xC0000005, access violation",
-            "exit code 0xC0000409, fail fast",
-        )
+        ("exit code 0xC0000005, access violation", "exit code 3")
     } else {
         (
             "killed by signal 11, SIGSEGV",
@@ -327,6 +328,8 @@ cuno_test_crashes("requires", "") { cuno_require(false); }
         for line in [
             format!("test null ... ok ({null})\n"),
             format!("test aborts ... ok ({abort})\n"),
+            format!("test says it amid ... ok ({abort})\n"),
+            "test skips ... skipped (not here)\n".to_owned(),
             "test aborts otherwise ... FAILED\n".to_owned(),
             "test returns ... FAILED\n".to_owned(),
             "test exits 0 ... FAILED\n".to_owned(),
@@ -340,7 +343,7 @@ cuno_test_crashes("requires", "") { cuno_require(false); }
                 .to_owned(),
             "---- fails a check ----\ntests/crashes.cpp:9: check(false) failed\n".to_owned(),
             "---- requires ----\ntests/crashes.cpp:10: require(false) failed\n".to_owned(),
-            "test result: FAILED. 2 passed; 5 failed; 0 skipped; finished in ".to_owned(),
+            "test result: FAILED. 3 passed; 5 failed; 1 skipped; finished in ".to_owned(),
         ] {
             assert!(err.contains(&line), "{name}: no {line:?} in\n{err}");
         }

@@ -524,6 +524,7 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) ->
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     };
+    let text_read = text.clone();
     let (report, note) = match text {
         Ok(text) => match exe.framework.parse_report(name, text.as_deref()) {
             Ok(report) => (report, None),
@@ -533,7 +534,8 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) ->
     };
     let ending = how_ended(output.code, output.signal);
     if let Some(text) = &test.crash {
-        let (verdict, note) = crash_verdict(&report, &output, note, text, ending);
+        let started = matches!(text_read, Ok(Some(_)));
+        let (verdict, note) = crash_verdict(&report, &output, started, note, text, ending);
         return Outcome {
             name: name.to_owned(),
             output,
@@ -578,10 +580,13 @@ fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) ->
 /// error (`testing.md`, "Tests that expect a crash"): it passes when its
 /// process ended abnormally, that is without reporting a result and with
 /// an exit code other than 0, with no failed check, and `text` (empty or
-/// not) is in what it wrote to standard error. `ending` says how it ended.
+/// not) is in what it wrote to standard error, a CRLF read as LF. A test
+/// that never `started` (no result file: the runtime stopped before
+/// running it) did not crash. `ending` says how it ended.
 fn crash_verdict(
     report: &Report,
     output: &ProcessOutput,
+    started: bool,
     note: Option<String>,
     text: &str,
     ending: String,
@@ -611,10 +616,17 @@ fn crash_verdict(
                 )),
             );
         }
+        Ending::Unfinished if !started => {
+            return (
+                Verdict::Failed,
+                Some(format!("the test ended before it started ({ending})")),
+            );
+        }
         Ending::Unfinished => {}
     }
-    let found =
-        text.is_empty() || (output.stderr.windows(text.len())).any(|w| w == text.as_bytes());
+    // Windows' C runtimes write a line break to standard error as CRLF.
+    let stderr = crlf_as_lf(&output.stderr);
+    let found = text.is_empty() || (stderr.windows(text.len())).any(|w| w == text.as_bytes());
     if found {
         (Verdict::Crashed(ending), None)
     } else {
@@ -625,6 +637,17 @@ fn crash_verdict(
             )),
         )
     }
+}
+
+/// `bytes` with each CRLF as LF.
+fn crlf_as_lf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for (i, &b) in bytes.iter().enumerate() {
+        if !(b == b'\r' && bytes.get(i + 1) == Some(&b'\n')) {
+            out.push(b);
+        }
+    }
+    out
 }
 
 /// The text of a file a test executable wrote. Read leniently: on Windows a
@@ -842,6 +865,51 @@ mod tests {
             framework: Framework::Cuno,
             beside: false,
         }
+    }
+
+    /// A test expecting a crash passes on an abnormal end with its text in
+    /// standard error, a CRLF there read as LF, and shows how it ended; it
+    /// fails when its process ended before the test started (no result
+    /// file: the runtime refused to run it), however it ended.
+    ///
+    /// Mutation: search standard error as written, or take a test that
+    /// never started for a crash; this test fails.
+    #[test]
+    fn a_crash_test_needs_its_text_and_a_start() {
+        let mut fake = Fake::default();
+        fake.lists.insert(
+            PathBuf::from("C:/p/app.exe"),
+            Ok("test\ttwo lines\tC:/p/src/a.cpp\t1\tmacro\t0\tone\\ntwo\n\
+                test\tnever ran\tC:/p/src/a.cpp\t2\tmacro\t0\t\n"
+                .into()),
+        );
+        fake.tests.insert(
+            "two lines".into(),
+            Script {
+                records: Some(""),
+                code: Some(3),
+                stderr: "one\r\ntwo\r\n",
+                ..Script::default()
+            },
+        );
+        fake.tests.insert(
+            "never ran".into(),
+            Script {
+                records: None,
+                code: Some(2),
+                ..Script::default()
+            },
+        );
+        let (summary, text) = run_with(&fake, &[exe("C:/p/app.exe")], 1, false, None);
+        assert!(
+            text.contains("test two lines ... ok (exit code 3)\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("---- never ran ----\nthe test ended before it started (exit code 2)\n"),
+            "{text}"
+        );
+        assert_eq!((summary.passed, summary.failed), (1, 1), "{text}");
     }
 
     /// With color, each verdict word takes its color, in the test lines and

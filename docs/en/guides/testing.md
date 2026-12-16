@@ -134,10 +134,11 @@ cuno_test_crashes("null is refused", "parse: null input") {
 
 - The test passes when the process terminates abnormally (a crash, `abort`, a sanitizer report and so on) and standard error contains the text. Make the text `""` and stopping is enough to pass.
 - If it runs to the end, it fails. It also fails if it stopped for some other reason (the text is missing), so you can check that it stopped exactly where you expected.
+- `assert` is gone under `--release`, so run a test that checks an `assert` stops the code in a development build. For the text, pick an ASCII part of the message (MSVC's `assert` writes non-ASCII characters as `?`).
 - Every test runs in its own process, so only that test stops. The other tests keep going ([Testing specification](../specs/testing.md#tests-that-expect-a-crash)).
 
 ```text
-test null is refused ... ok (exit code 0xC0000409, fail fast)
+test null is refused ... ok (exit code 3)
 ```
 
 ## Running tests

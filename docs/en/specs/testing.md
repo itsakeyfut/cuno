@@ -91,7 +91,8 @@ cuno_test_crashes("null is refused", "parse: null input") {
 ```
 
 - A `cuno_test_crashes("name", "text")` test passes when the process terminates abnormally and standard error contains "text". If the text is empty, terminating abnormally is enough to pass.
-- Terminating abnormally means ending with a non-zero exit code or a signal before the test has finished writing its result. This includes a crash (a memory violation, etc.), `abort`, a sanitizer report and `exit` with a non-zero code.
+- Terminating abnormally means ending with a non-zero exit code or a signal after the test has started and before it has finished writing its result. This includes a crash (a memory violation, etc.), `abort`, a sanitizer report and `exit` with a non-zero code.
+  - One that ended before the test started (no result file was made: cuno's runtime refused to run it, because no test has the given name, the result file cannot be opened, and so on) does not count as terminating abnormally.
 - It fails when:
   - it runs to the end, or ends with exit code 0 (`exit(0)`, etc.).
   - a check fails before it ends (including an abort through `cuno_require*`). What was expected is an abnormal termination, not a failed check.
@@ -100,11 +101,14 @@ cuno_test_crashes("null is refused", "parse: null input") {
 - The line of a passed test shows how the process stopped (written the same way as exit codes and signals in "Output" below).
 
   ```text
-  test null is refused ... ok (exit code 0xC0000409, fail fast)
+  test null is refused ... ok (exit code 3)
   ```
 
-- The text is searched for as part of the captured bytes of standard error. This is the only place cuno interprets the user's output, and it searches only for the text the test itself declared (see "Contract between cuno and test executables" below).
-- On Windows, `abort` ends with `0xC0000409` (fail fast) under every one of MSVC, clang-cl, Clang and GCC (MinGW).
+- A test that checks that an `assert` stops the code fails in a build that defines `NDEBUG` (`--release`, or any profile with `debug-assertions = false`): the `assert` is gone and the test runs to its end.
+- The `assert` of MSVC's C runtime (MSVC, clang-cl, Clang) replaces each non-ASCII character of its message with `?`. When the text is taken from an `assert`'s message, choose an ASCII part of it.
+- The text is searched for as part of the captured bytes of standard error. A line break is compared with a CRLF in standard error (what Windows' C runtimes write) read as LF, so a text holding `\n` works the same on every OS. This is the only place cuno interprets the user's output, and it searches only for the text the test itself declared (see "Contract between cuno and test executables" below).
+- On Windows, a test executable writes the C runtime's messages (`assert`, `abort`) to standard error and shows no dialog, even on a crash. `abort` ends with exit code 3 under every one of MSVC, clang-cl, Clang and GCC (MinGW), and is not handed to Windows Error Reporting.
+  - Reason: a dialog stops the test until somebody clicks a button. A message in standard error, which cuno captures, can be checked as the text.
 - Reason: this is possible because each test runs in its own process. Checking the text tells apart a stop for a reason other than the expected one (another `assert`, for example). Specifying the kind of stop (memory violation, `abort`, etc.) would require deciding how Windows exception codes map to POSIX signals, and will be added when needed.
 - Available only in A's tests. One written in `tests/` alongside B's framework runs in the executable that runs that file's A tests (`tests-<name>-cuno`; "Requirements for B").
 
