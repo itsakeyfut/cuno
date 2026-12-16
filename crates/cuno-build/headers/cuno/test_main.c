@@ -345,11 +345,21 @@ void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *
                        const char *expression, const char *file, int line, int fatal) {
     char left[CUNO_TEST_SHOWN];
     char right[CUNO_TEST_SHOWN];
+    cuno_test_value x = *a;
+    cuno_test_value y = *b;
     if (cuno_test_holds(op, cuno_test_order(a, b))) {
         return;
     }
-    cuno_test_format(a, left, sizeof left);
-    cuno_test_format(b, right, sizeof right);
+    /* Text compared with a pointer was compared by its address, and is
+     * shown as one. */
+    if ((x.kind == CUNO_TEST_TEXT) != (y.kind == CUNO_TEST_TEXT)) {
+        cuno_test_value *text = x.kind == CUNO_TEST_TEXT ? &x : &y;
+        const char *data = text->as.t.data;
+        text->kind = CUNO_TEST_POINTER;
+        text->as.p = data;
+    }
+    cuno_test_format(&x, left, sizeof left);
+    cuno_test_format(&y, right, sizeof right);
     cuno_test_shown_failed(op, expression, file, line, left, right, fatal);
 }
 

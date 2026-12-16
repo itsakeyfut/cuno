@@ -100,6 +100,7 @@ Comparisons such as `cuno_check_eq` choose how to compare from the kinds of the 
   - `signed char *` and `unsigned char *` are compared by address, as sequences of bytes rather than strings.
   - Reason: if `cuno_check_eq(name, "abc")` compared addresses, it would fail even when the contents are the same, and with a compiler that merges identical literals into one it would pass without looking at the content (reporting success and being wrong). Macros that spell out the way of comparing (GoogleTest's `EXPECT_STREQ`) make users remember which one to use.
 - **Any other C++ type**: comparing a type that has no operator is a compile error that says the values cannot be compared.
+  - The operators (`operator==`, `operator<<` and the like) are declared in the same namespace as the type. The header looks for them in the type's namespace (argument-dependent lookup). Ones placed anywhere else are found by MSVC but not by clang or GCC.
   - `operator<<` is used for display only when `<ostream>` (or a header that includes it, such as `<iostream>` or `<sstream>`) is included before `cuno/test.h`. Otherwise `{?}` is shown. Whether the check passes does not depend on the display; it is decided by the type's operators. What is written is cut when it is long, with `...` added.
   - Reason: if `cuno/test.h` included `<ostream>`, it would cost 160 to 470 ms per C++ test file (measured in #932 with cl, clang and GCC). cuno's header keeps its cost per file at or below doctest's ("Lightweight" under "Requirements for A" above).
 

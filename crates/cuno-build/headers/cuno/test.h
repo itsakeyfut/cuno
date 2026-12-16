@@ -101,9 +101,15 @@ void cuno_test_truth(int value, int expected, const char *expression, const char
 #ifdef __cplusplus
 /* Values of a type cuno cannot show are shown through its operator<< where
  * <ostream> was included before this header; the markers are the standard
- * libraries' own (MSVC's, libstdc++'s, libc++'s, older and newer). */
+ * libraries' own (MSVC's, libstdc++'s, libc++'s, older and newer;
+ * libstdc++ 16's <memory> brings std::ostream in through bits/ostream.h). */
 #if defined(_OSTREAM_) || defined(__MSVC_OSTREAM_HPP) || defined(_GLIBCXX_OSTREAM) ||            \
-    defined(_LIBCPP_OSTREAM) || defined(_LIBCPP___OSTREAM_BASIC_OSTREAM_H)
+    defined(_GLIBCXX_OSTREAM_H)
+#define CUNO_TEST_SHOWS 1
+/* libc++ without localization declares no std::streambuf. */
+#elif (defined(_LIBCPP_OSTREAM) || defined(_LIBCPP___OSTREAM_BASIC_OSTREAM_H)) &&                \
+    !defined(_LIBCPP_HAS_NO_LOCALIZATION) &&                                                   \
+    (!defined(_LIBCPP_HAS_LOCALIZATION) || _LIBCPP_HAS_LOCALIZATION)
 #define CUNO_TEST_SHOWS 1
 #else
 #define CUNO_TEST_SHOWS 0
@@ -167,8 +173,10 @@ template <size_t N> struct cuno_test_is_text<const char[N]> {
 template <class T> inline void cuno_test_text_of(cuno_test_value *r, const T &v) {
     r->kind = CUNO_TEST_TEXT;
     if constexpr (__is_class(T)) {
+        /* A string type has no null: an empty one (a default
+         * std::string_view's data() is null) is "". */
         size_t size = v.size();
-        r->as.t.data = v.data();
+        r->as.t.data = size == 0 ? "" : v.data();
         r->as.t.size = size;
     } else {
         const char *data = v;
@@ -276,7 +284,8 @@ template <int Op> struct cuno_test_operator;
         template <class A, class B> static bool holds(const A &a, const B &b) {                \
             static_assert(cuno_test_has_##name<A, B>::value,                                   \
                           "cuno_check_" #name " / cuno_require_" #name                         \
-                          ": the two values have no " #symbol " to compare them with");        \
+                          ": the two values have no " #symbol " to compare them with"         \
+                          " (declare it in the type's namespace, where the header finds it)"); \
             if constexpr (cuno_test_has_##name<A, B>::value) {                                 \
                 return !!(a symbol b);                                                         \
             } else {                                                                           \
@@ -294,9 +303,14 @@ CUNO_TEST_OPERATOR(CUNO_TEST_GE, ge, >=)
 /* Comparison `Op` of `a` and `b`. Taken by reference, so a type that
  * converts to a number but cannot be copied (std::atomic<int>) compares as
  * it is; a bit-field binds to a temporary holding its value. */
+/* The comparison and CUNO_TEST_SHOWS, passed as a value so the other
+ * arguments are deduced: GCC warns of NULL bound to a reference only where
+ * template arguments are given (-Wconversion-null). */
+template <int Op, int Shows> struct cuno_test_how {};
 template <int Op, int Shows, class A, class B>
-inline void cuno_test_compare_of(const A &a, const B &b, const char *expression,
-                                 const char *file, int line, int fatal) {
+inline void cuno_test_compare_of(cuno_test_how<Op, Shows>, const A &a, const B &b,
+                                 const char *expression, const char *file, int line,
+                                 int fatal) {
     cuno_test_value x;
     cuno_test_value y;
     if constexpr (cuno_test_is_text<A>::value && cuno_test_is_text<B>::value) {
@@ -518,7 +532,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
     cuno_test_truth((e) ? 1 : 0, expected, #e, __FILE__, __LINE__, fatal)
 #ifdef __cplusplus
 #define CUNO_TEST_COMPARE(op, a, b, fatal)                                                     \
-    cuno_test_compare_of<op, CUNO_TEST_SHOWS>(a, b, #a ", " #b, __FILE__, __LINE__, fatal)
+    cuno_test_compare_of(cuno_test_how<op, CUNO_TEST_SHOWS>(), a, b, #a ", " #b, __FILE__,     \
+                         __LINE__, fatal)
 #else
 #define CUNO_TEST_COMPARE(op, a, b, fatal)                                                     \
     cuno_test_compare(op, CUNO_TEST_VALUE(a), CUNO_TEST_VALUE(b), #a ", " #b, __FILE__,       \

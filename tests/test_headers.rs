@@ -1155,7 +1155,9 @@ cuno_test("cxx_unshown") { cuno_check_eq((Vec2{1, 2}), (Vec2{1, 2})); cuno_check
 /// Mutations, each failing this test:
 /// - compare two texts by their addresses again (`cuno_test_order`), or
 ///   drop `char *` from C's `_Generic`, or C++'s text check;
-/// - drop an escape, or the cut at 256 bytes, in `cuno_test_format_text`;
+/// - drop the escape of a tab, quote, backslash or newline, or the cut
+///   after 256 bytes, in `cuno_test_format_text` (the other escapes are
+///   [`the_edges_of_comparing_text_and_cxx_values`]'s);
 /// - read a null text rather than comparing it unread;
 /// - take a scoped enum other than as its underlying value;
 /// - ignore `<ostream>`'s marker (`CUNO_TEST_SHOWS`), or show `{?}` for a
@@ -1227,6 +1229,242 @@ done"#
         }
     }
 }
+
+const EDGE_TEXT_C: &str = r#"#include <stddef.h>
+#include <cuno/test.h>
+static char sized[301];
+static const char *filled(char c, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        sized[i] = c;
+    }
+    sized[n] = 0;
+    return sized;
+}
+cuno_test("c_passes") {
+    char buf[4] = {'a', 'b', 'c', 0};
+    const char *s = buf;
+    const char *none = NULL;
+    const char *also_none = NULL;
+    cuno_check_eq(s, "abc");
+    cuno_check_gt("abc", "ab");
+    cuno_check_ge("abd", "abc");
+    cuno_check_le("abc", "abc");
+    cuno_check_eq(none, also_none);
+}
+cuno_test("c_escapes") { cuno_check_eq("r\r\x01\x7F", "x"); }
+cuno_test("c_256") { cuno_check_eq(filled('a', 256), "x"); }
+cuno_test("c_widest") {
+    static char left[301];
+    int i;
+    for (i = 0; i < 300; i++) {
+        left[i] = 1;
+    }
+    left[300] = 0;
+    cuno_check_eq(left, filled(2, 300));
+}
+cuno_test("c_text_against_pointer") {
+    void *none = NULL;
+    cuno_check_eq("abc", none);
+}
+"#;
+
+/// A type both C++ files compare, with `operator<<` only where
+/// `<ostream>` is included.
+const PAIR: &str = "struct Pair { int a, b; };\n\
+inline bool operator==(const Pair &x, const Pair &y) { return x.a == y.a && x.b == y.b; }\n";
+
+const EDGE_SHOWN_CPP: &str = r#"#include <cstddef>
+#include <ostream>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <cuno/test.h>
+PAIR
+inline std::ostream &operator<<(std::ostream &o, const Pair &p) { return o << p.a << "/" << p.b; }
+struct Ord { int v; };
+inline bool operator==(Ord a, Ord b) { return a.v == b.v; }
+inline bool operator!=(Ord a, Ord b) { return a.v != b.v; }
+inline bool operator<(Ord a, Ord b) { return a.v < b.v; }
+inline bool operator<=(Ord a, Ord b) { return a.v <= b.v; }
+inline bool operator>(Ord a, Ord b) { return a.v > b.v; }
+inline bool operator>=(Ord a, Ord b) { return a.v >= b.v; }
+inline std::ostream &operator<<(std::ostream &o, Ord a) { return o << "ord " << a.v; }
+struct Long { int n; };
+inline bool operator==(Long a, Long b) { return a.n == b.n; }
+inline std::ostream &operator<<(std::ostream &o, Long a) { for (int i = 0; i < a.n; i++) { o << 'x'; } return o; }
+enum class Big : unsigned long long { top = 0xFFFFFFFFFFFFFFFFull };
+cuno_test("cxx_operators") {
+    cuno_check_ne((Ord{1}), (Ord{2}));
+    cuno_check_le((Ord{1}), (Ord{1}));
+    cuno_check_gt((Ord{2}), (Ord{1}));
+    cuno_check_ge((Ord{1}), (Ord{1}));
+    cuno_check_ne((Ord{1}), (Ord{1}));
+    cuno_check_le((Ord{2}), (Ord{1}));
+    cuno_check_gt((Ord{1}), (Ord{2}));
+    cuno_check_ge((Ord{1}), (Ord{2}));
+}
+cuno_test("cxx_kinds") {
+    char buf[4] = {'a', 'b', 'c', 0};
+    char *mutable_text = buf;
+    std::vector<char> v{'a', 'b'};
+    cuno_check_eq(std::string_view(), "");
+    cuno_check_eq(mutable_text, "abd");
+    cuno_check_eq(buf, "abd");
+    cuno_check_eq(v, (std::vector<char>{'a', 'c'}));
+    cuno_check_eq(std::string("a\0b", 3), "a");
+    cuno_check_eq(Big::top, Big{});
+    cuno_check_eq((Long{2000}), (Long{1}));
+    cuno_check_eq((Pair{1, 2}), (Pair{1, 3}));
+}
+cuno_test("cxx_require_text") { cuno_require_eq(std::string("a"), "b"); cuno_info("after"); }
+cuno_test("cxx_require_type") { cuno_require_eq((Ord{1}), (Ord{2})); cuno_info("after"); }
+cuno_test("cxx_null") { const char *none = nullptr; cuno_check_eq(none, NULL); }
+"#;
+
+const EDGE_UNSHOWN_CPP: &str = r#"#include <cuno/test.h>
+PAIR
+cuno_test("cxx_pair_unshown") { cuno_check_eq((Pair{1, 2}), (Pair{1, 3})); }
+"#;
+
+/// The edges of comparing text and C++ values (`testing.md`, "Comparing
+/// and displaying values"), each with a check that a mutation turns:
+/// `gt`, `ge` and `le` on text; two null texts equal; a `const char *` in
+/// C; `\r`, control bytes and DEL escaped; exactly 256 bytes uncut; two
+/// widest texts shown whole; every operator of a C++ type, passing and
+/// failing, under its own name; a `char *` and a `char` array as text; a
+/// default `std::string_view` equal to `""`; a `std::vector<char>` not
+/// text; a `std::string`'s embedded `\0`; a 64-bit scoped enum; a long
+/// `operator<<` cut with `...`; `cuno_require_` stopping the test on text
+/// and on a C++ type; a type shown in one file and not in another;
+/// `NULL` in C++ under `-Werror` (GCC's `-Wconversion-null`); and text
+/// compared with a pointer shown as an address.
+///
+/// Mutations, each failing this test: in `cuno_test_order`, return `SAME`
+/// for a longer text or `UNORDERED` for two nulls; drop `const char *` from
+/// C's `_Generic`; drop the `\r` case or `c == 0x7F`; cut at 256 bytes
+/// rather than after; shrink the failure message; swap an operator's
+/// symbol or index in `CUNO_TEST_OPERATOR`; drop the `char *` or `char[N]`
+/// text specialisation, or the `length()` requirement; measure a string
+/// type to its first `\0`; take a scoped enum as `int`; drop the
+/// streambuf's cut; pass `0` for `fatal`; pass `1` for `Shows`; give an
+/// empty string type a null `data`; give `cuno_test_compare_of` its
+/// template arguments explicitly; show text against a pointer as text.
+#[test]
+fn the_edges_of_comparing_text_and_cxx_values() {
+    for &compiler in COMPILERS {
+        let p = Project::new()
+            .file("edge_text.c", EDGE_TEXT_C)
+            .file("edge_shown.cpp", &EDGE_SHOWN_CPP.replace("PAIR\n", PAIR))
+            .file(
+                "edge_unshown.cpp",
+                &EDGE_UNSHOWN_CPP.replace("PAIR\n", PAIR),
+            );
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[
+                ("edge_text.c", TEST),
+                ("edge_shown.cpp", CXX17),
+                ("edge_unshown.cpp", CXX17),
+            ],
+            true,
+            "edges",
+        ) else {
+            continue;
+        };
+        let a256 = "a".repeat(256);
+        let ones = "\\\\x01".repeat(256);
+        let twos = "\\\\x02".repeat(256);
+        let xs = "x".repeat(CUNO_TEST_SHOWN - 4);
+        let expected: [(&str, i32, String); 10] = [
+            ("c_passes", 0, "done".to_owned()),
+            ("cxx_null", 0, "done".to_owned()),
+            (
+                "c_escapes",
+                1,
+                r#"fail edge_text.c:23 eq("r\\r\\x01\\x7F", "x") failed\n  left:  "r\\r\\x01\\x7F"\n  right: "x"
+done"#
+                    .to_owned(),
+            ),
+            (
+                "c_256",
+                1,
+                format!(
+                    "fail edge_text.c:24 eq(filled('a', 256), \"x\") failed\\n  left:  \"{a256}\"\\n  right: \"x\"\ndone"
+                ),
+            ),
+            (
+                "c_widest",
+                1,
+                format!(
+                    "fail edge_text.c:32 eq(left, filled(2, 300)) failed\\n  left:  \"{ones}\" ... (300 bytes)\\n  right: \"{twos}\" ... (300 bytes)\ndone"
+                ),
+            ),
+            (
+                "cxx_operators",
+                1,
+                "fail edge_shown.cpp:27 ne((Ord{1}), (Ord{1})) failed\\n  left:  ord 1\\n  right: ord 1\n\
+                 fail edge_shown.cpp:28 le((Ord{2}), (Ord{1})) failed\\n  left:  ord 2\\n  right: ord 1\n\
+                 fail edge_shown.cpp:29 gt((Ord{1}), (Ord{2})) failed\\n  left:  ord 1\\n  right: ord 2\n\
+                 fail edge_shown.cpp:30 ge((Ord{1}), (Ord{2})) failed\\n  left:  ord 1\\n  right: ord 2\n\
+                 done"
+                    .to_owned(),
+            ),
+            (
+                "cxx_kinds",
+                1,
+                format!(
+                    r#"fail edge_shown.cpp:37 eq(mutable_text, "abd") failed\n  left:  "abc"\n  right: "abd"
+fail edge_shown.cpp:38 eq(buf, "abd") failed\n  left:  "abc"\n  right: "abd"
+fail edge_shown.cpp:39 eq(v, (std::vector<char>{{'a', 'c'}})) failed\n  left:  {{?}}\n  right: {{?}}
+fail edge_shown.cpp:40 eq(std::string("a\\0b", 3), "a") failed\n  left:  "a\\x00b"\n  right: "a"
+fail edge_shown.cpp:41 eq(Big::top, Big{{}}) failed\n  left:  18446744073709551615\n  right: 0
+fail edge_shown.cpp:42 eq((Long{{2000}}), (Long{{1}})) failed\n  left:  {xs}...\n  right: x
+fail edge_shown.cpp:43 eq((Pair{{1, 2}}), (Pair{{1, 3}})) failed\n  left:  1/2\n  right: 1/3
+done"#
+                ),
+            ),
+            (
+                "cxx_require_text",
+                1,
+                r#"fail edge_shown.cpp:45 eq(std::string("a"), "b") failed\n  left:  "a"\n  right: "b"
+done"#
+                    .to_owned(),
+            ),
+            (
+                "cxx_require_type",
+                1,
+                "fail edge_shown.cpp:46 eq((Ord{1}), (Ord{2})) failed\\n  left:  ord 1\\n  right: ord 2\ndone"
+                    .to_owned(),
+            ),
+            (
+                "cxx_pair_unshown",
+                1,
+                "fail edge_unshown.cpp:4 eq((Pair{1, 2}), (Pair{1, 3})) failed\\n  left:  {?}\\n  right: {?}\ndone"
+                    .to_owned(),
+            ),
+        ];
+        for (name, code, events) in expected {
+            assert_eq!(
+                exact(&p, &exe, name),
+                (Some(code), events),
+                "{}: {name}",
+                compiler.name()
+            );
+        }
+        // Compared by its address, text is shown as one.
+        let (code, events) = exact(&p, &exe, "c_text_against_pointer");
+        assert!(
+            code == Some(1) && events.contains("right: NULL") && !events.contains("left:  \""),
+            "{}: {events}",
+            compiler.name()
+        );
+    }
+}
+
+/// `CUNO_TEST_SHOWN` in `cuno/test.h`: the room one shown value has.
+const CUNO_TEST_SHOWN: usize = 1200;
 
 /// Comparing two values of a C++ type with no operator for the comparison
 /// is a compile error that says so, not one from inside the header.
