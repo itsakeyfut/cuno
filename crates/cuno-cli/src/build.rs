@@ -280,6 +280,8 @@ pub enum Goal {
         filter: Option<String>,
         /// `--nocapture`.
         nocapture: bool,
+        /// `--junit`: where to write the JUnit report, as given.
+        junit: Option<PathBuf>,
     },
 }
 
@@ -413,10 +415,16 @@ pub fn build(
         None => chosen.clone(),
     };
     let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
-    if let Goal::Test { filter, nocapture } = &goal {
+    if let Goal::Test {
+        filter,
+        nocapture,
+        junit,
+    } = &goal
+    {
         // Each member's tests, in its own root, in the members' order; 0
         // only when every member's succeeded.
         let mut succeeded = true;
+        let mut suites: Vec<cuno_test::junit::Suite> = Vec::new();
         for (package, built) in chosen.iter().zip(built) {
             let root = package.root();
             let executables: Vec<cuno_test::TestExecutable> = built
@@ -475,6 +483,7 @@ pub fn build(
                     nocapture: *nocapture,
                     jobs,
                     root,
+                    package: &package.manifest.package.name,
                     cwd,
                     // The environment cuno was given, as `cuno run` passes it,
                     // with the DLLs' directory on `PATH` on Windows.
@@ -491,6 +500,19 @@ pub fn build(
             // commands.md, "`cuno test [filter]`": 0 only when every test that was
             // to run ran and none failed.
             succeeded &= summary.succeeded();
+            suites.extend(summary.suites);
+        }
+        // Written once every test has run, whatever they did; a file that
+        // cannot be written leaves the exit code to the tests (`testing.md`,
+        // "JUnit report").
+        if let Some(path) = junit {
+            let path = cwd.join(path);
+            if let Err(e) = std::fs::write(&path, cuno_test::junit::xml(&suites)) {
+                shell.warning(format!(
+                    "cannot write the JUnit report {}: {e}",
+                    path.display()
+                ));
+            }
         }
         return Ok(if succeeded { 0 } else { 1 });
     }

@@ -189,6 +189,9 @@ enum Command {
         /// Show every test's output, not only a failed one's
         #[arg(long)]
         nocapture: bool,
+        /// Also write the results as JUnit XML to this file (for CI)
+        #[arg(long, value_name = "PATH")]
+        junit: Option<std::path::PathBuf>,
         #[command(flatten)]
         opts: BuildOpts,
     },
@@ -1246,8 +1249,16 @@ fn dispatch(
         Some(Command::Test {
             filter,
             nocapture,
+            junit,
             opts,
-        }) => (build::Goal::Test { filter, nocapture }, opts),
+        }) => (
+            build::Goal::Test {
+                filter,
+                nocapture,
+                junit,
+            },
+            opts,
+        ),
         Some(Command::Clean {
             release,
             profile,

@@ -433,6 +433,7 @@ fn the_runner_judges_what_the_build_made() {
         let mut shell = Shell::new(Box::new(Captured(output.clone())), None, &env, false);
         let summary = cuno_test::run(
             &cuno_test::TestRun {
+                package: "app",
                 executables: &executables,
                 filter: None,
                 nocapture: false,

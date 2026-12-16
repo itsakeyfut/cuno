@@ -239,6 +239,44 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
     - Reason: tests written for another framework (GoogleTest's `TEST` and the like) do not register with cuno, and would otherwise make `running 0 tests` a success, reporting a pass while not one test ran. A file under `tests/` is the place for tests, so none is treated as a mistake. The test executable of the sources (sources without tests included) may have none.
 
+### JUnit report
+
+`cuno test --junit <path>` writes the results as JUnit-format XML, in addition to the display. This lets CI show the results of cuno's tests in its own UI. Tests of every framework are written in the same form.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="4" failures="1" errors="1" skipped="1" time="0.051">
+  <testsuite name="tests-calc" tests="4" failures="1" errors="1" skipped="1" time="0.051">
+    <testcase name="adds" classname="calc" time="0.010"/>
+    <testcase name="add is wrong" classname="calc" time="0.012">
+      <failure message="tests/calc.cpp:6: eq(add(2, 2), 5) failed">tests/calc.cpp:6: eq(add(2, 2), 5) failed
+  left:  4
+  right: 5</failure>
+      <system-out>said before failing
+</system-out>
+    </testcase>
+    <testcase name="crashes" classname="calc" time="0.015">
+      <error type="exit code 0xC0000005, access violation" message="the test ended without reporting a result (exit code 0xC0000005, access violation)"/>
+    </testcase>
+    <testcase name="later" classname="calc" time="0.009">
+      <skipped message="not yet"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+```
+
+- One `testsuite` is written per test executable (`name` is the executable's name, without extension), and one `testcase` per test that ran (`classname` is the package name, `time` is in seconds). Tests not run because of the name filter are not written.
+- A failed test has a `failure`. Its `message` is the first line of the first failure, and its content is the failure details (the same as under `---- name ----` in the display, without the captured output).
+- A test that ended without writing its result (a crash and the like) has an `error`, not a `failure`, and `type` says how it stopped (in the form "Output" uses for exit codes and signals). A test that expects a crash and stopped as expected is written as a pass.
+- A skipped test has a `skipped`, with the reason in `message`.
+- Only for failed tests, the captured standard output is written to `system-out` and standard error to `system-err` (as in the display, the output of passing tests is not written).
+- A test executable whose list cannot be taken ("Output") is written as a `testsuite` with no `testcase` and `errors="1"`, with the error text in `system-err`.
+- Characters that cannot be written in XML (control characters and the like) are replaced with U+FFFD. Test output is read as UTF-8, and bytes that cannot be read also become U+FFFD.
+- The file is written once, after all tests have run. It is written even when tests fail. It is not written when the build fails and no test ran.
+- The exit code is the same with or without `--junit`. When the file cannot be written, cuno prints a `warning:` and exits with the exit code of the test results.
+  - Reason: the test results have already been displayed. Failing to write the report file does not change whether the tests passed.
+- The path, like other paths on the command line, is relative to the directory where `cuno test` was run. An existing file is overwritten.
+
 ## Not implemented
 
 None of the following is implemented. We think of each taking the shape below.
@@ -249,8 +287,6 @@ None of the following is implemented. We think of each taking the shape below.
   - It applies to `cuno build`, `cuno run` and `cuno test` with that profile, and works with every framework. On Windows, cuno finds the sanitizer runtime library (DLL) and puts it on the program's `PATH`.
   - The available kinds depend on the compiler (MSVC supports only AddressSanitizer; Clang also supports UndefinedBehaviorSanitizer etc.). Unsupported combinations are an error (exit code 3).
   - Code can tell whether a sanitizer is enabled with `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC).
-- **JUnit report**: `cuno test --junit <path>` writes JUnit-format XML with one testcase per test, where each failure includes the location and values of the check. The same for every framework.
-  - Reason: CI can show the results of cuno's tests in its own UI.
 - **Coverage**: `cuno test --coverage` produces an HTML report (uses llvm-cov with Clang).
 
 ## Out of scope

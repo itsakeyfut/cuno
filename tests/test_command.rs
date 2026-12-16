@@ -350,6 +350,106 @@ cuno_test_crashes("skips", "") { cuno_skip("not here"); }
     }
 }
 
+/// `--junit` writes, once every test has run and though one failed, a
+/// JUnit file that parses: one `testsuite` per executable that ran, one
+/// `testcase` per test, with a failure's place and values and its output,
+/// a crash as an error naming how it ended, and a skip with its reason;
+/// a relative path is the current directory's, and the exit code is the
+/// tests'. A file that cannot be written is a warning and the exit code
+/// stays the tests' (`testing.md`, "JUnit report").
+///
+/// Mutation: drop the failure or the error element, skip writing when a
+/// test failed, resolve the path from the project's root, or fail the run
+/// when the file cannot be written; this test fails.
+#[test]
+fn junit_reports_every_test() {
+    let Some(&(name, _)) = COMPILERS.iter().find(|&&(_, c)| here(c)) else {
+        return;
+    };
+    let extra = "cuno_test(\"add is wrong\") { std::puts(\"said before failing\"); cuno_check_eq(add(2, 2), 5); }\n\
+                 cuno_test(\"crashes\") { int *volatile p = nullptr; *p = 1; }\n\
+                 cuno_test(\"later\") { cuno_skip(\"not yet\"); }\n";
+    let p = project(extra).file("sub/.keep", "");
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["test", "--compiler", name, "--junit", "report.xml"])
+        .current_dir(p.path().join("sub"));
+    let run = p.run_command(cmd);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let text = std::fs::read_to_string(p.path().join("sub/report.xml"))
+        .unwrap_or_else(|e| panic!("{e}\n{}", run.stderr));
+    let doc = roxmltree::Document::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let root = doc.root_element();
+    assert_eq!(root.tag_name().name(), "testsuites");
+    let attr = |n: roxmltree::Node<'_, '_>, k: &str| n.attribute(k).unwrap_or_default().to_owned();
+    assert_eq!(
+        ["tests", "failures", "errors", "skipped"].map(|k| attr(root, k)),
+        ["5", "1", "1", "1"],
+        "{text}"
+    );
+    let suites: Vec<String> = (root.children())
+        .filter(|n| n.has_tag_name("testsuite"))
+        .map(|n| attr(n, "name"))
+        .collect();
+    assert_eq!(suites, ["calc", "tests-adds"], "{text}");
+    let case = |test: &str| {
+        (root.descendants())
+            .find(|n| n.has_tag_name("testcase") && n.attribute("name") == Some(test))
+            .unwrap_or_else(|| panic!("no {test} in\n{text}"))
+    };
+    fn child<'a, 'i>(n: roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Node<'a, 'i>> {
+        n.children().find(|c| c.has_tag_name(tag))
+    }
+    assert_eq!(attr(case("add works"), "classname"), "calc");
+    assert!(
+        case("add works").children().all(|n| !n.is_element()),
+        "{text}"
+    );
+    let failure = child(case("add is wrong"), "failure").expect("a failure element");
+    assert_eq!(
+        attr(failure, "message"),
+        "src/calc.cpp:6: eq(add(2, 2), 5) failed"
+    );
+    assert!(
+        failure
+            .text()
+            .unwrap_or_default()
+            .contains("  left:  4\n  right: 5"),
+        "{text}"
+    );
+    assert!(
+        child(case("add is wrong"), "system-out")
+            .and_then(|n| n.text())
+            .is_some_and(|out| out.contains("said before failing")),
+        "{text}"
+    );
+    let error = child(case("crashes"), "error").expect("an error element");
+    let crash = if cfg!(windows) {
+        "exit code 0xC0000005, access violation"
+    } else {
+        "killed by signal 11, SIGSEGV"
+    };
+    assert_eq!(attr(error, "type"), crash, "{text}");
+    let skipped = child(case("later"), "skipped").expect("a skipped element");
+    assert_eq!(attr(skipped, "message"), "not yet");
+
+    // A path that cannot be written: a warning, and the tests' exit code.
+    let run = p.cuno(&[
+        "test",
+        "--compiler",
+        name,
+        "add works",
+        "--junit",
+        "no/such/dir/r.xml",
+    ]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("warning: cannot write the JUnit report "),
+        "{}",
+        run.stderr
+    );
+}
+
 /// With the debug C runtime (`/MDd`), whose reports otherwise open a
 /// window that waits for a click, `abort` and `assert` write to standard
 /// error and the test ends at once: the debug runtime's own "abort() has
