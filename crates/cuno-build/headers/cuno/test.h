@@ -27,7 +27,16 @@ extern "C" {
 
 /* The runtime's interface (test_main.c). */
 
-enum { CUNO_TEST_SIGNED, CUNO_TEST_UNSIGNED, CUNO_TEST_FLOAT, CUNO_TEST_POINTER };
+enum { CUNO_TEST_SIGNED, CUNO_TEST_UNSIGNED, CUNO_TEST_FLOAT, CUNO_TEST_POINTER, CUNO_TEST_TEXT };
+/* Room for one value as a failure shows it: text is cut at 256 bytes, each
+ * written as up to four characters. */
+enum { CUNO_TEST_SHOWN = 1200 };
+/* A text's size when it is not known: its data ends at the first '\0'. */
+#ifdef __cplusplus
+#define CUNO_TEST_TEXT_ENDS static_cast<size_t>(-1)
+#else
+#define CUNO_TEST_TEXT_ENDS ((size_t)-1)
+#endif
 enum { CUNO_TEST_EQ, CUNO_TEST_NE, CUNO_TEST_LT, CUNO_TEST_LE, CUNO_TEST_GT, CUNO_TEST_GE };
 
 typedef struct cuno_test_value {
@@ -37,6 +46,10 @@ typedef struct cuno_test_value {
         unsigned long long u;
         long double f;
         const volatile void *p;
+        struct {
+            const char *data;
+            size_t size;
+        } t;
     } as;
 } cuno_test_value;
 
@@ -67,6 +80,10 @@ void cuno_test_skip(const char *reason);
 void cuno_test_format(const cuno_test_value *value, char *buffer, size_t size);
 void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *b,
                        const char *expression, const char *file, int line, int fatal);
+/* Comparison `op` failed for values cuno could not compare itself, shown
+ * as `left` and `right`. */
+void cuno_test_shown_failed(int op, const char *expression, const char *file, int line,
+                            const char *left, const char *right, int fatal);
 void cuno_test_approx(long double a, long double b, long double epsilon, const char *expression,
                       const char *file, int line, int fatal);
 void cuno_test_truth(int value, int expected, const char *expression, const char *file,
@@ -76,9 +93,27 @@ void cuno_test_truth(int value, int expected, const char *expression, const char
 }
 #endif
 
-/* A value of any arithmetic or pointer type, for comparing and showing,
- * written to `r`. */
+/* What a comparison takes, chosen by the two sides' types without any
+ * standard C++ header, whose cost would be every test file's
+ * (docs/en/specs/testing.md, "Comparing and displaying values"): text by its
+ * characters, numbers, enums and pointers as the runtime compares them, and
+ * any other type through its own operator. */
 #ifdef __cplusplus
+/* Values of a type cuno cannot show are shown through its operator<< where
+ * <ostream> was included before this header; the markers are the standard
+ * libraries' own (MSVC's, libstdc++'s, libc++'s, older and newer;
+ * libstdc++ 16's <memory> brings std::ostream in through bits/ostream.h). */
+#if defined(_OSTREAM_) || defined(__MSVC_OSTREAM_HPP) || defined(_GLIBCXX_OSTREAM) ||            \
+    defined(_GLIBCXX_OSTREAM_H)
+#define CUNO_TEST_SHOWS 1
+/* libc++ without localization declares no std::streambuf. */
+#elif (defined(_LIBCPP_OSTREAM) || defined(_LIBCPP___OSTREAM_BASIC_OSTREAM_H)) &&                \
+    !defined(_LIBCPP_HAS_NO_LOCALIZATION) &&                                                   \
+    (!defined(_LIBCPP_HAS_LOCALIZATION) || _LIBCPP_HAS_LOCALIZATION)
+#define CUNO_TEST_SHOWS 1
+#else
+#define CUNO_TEST_SHOWS 0
+#endif
 #define CUNO_TEST_FROM(type, field, kind_)                                                     \
     inline void cuno_test_value_of(cuno_test_value *r, type v) {                               \
         r->kind = kind_;                                                                       \
@@ -104,18 +139,197 @@ inline void cuno_test_value_of(cuno_test_value *r, decltype(nullptr)) {
     cuno_test_value_of(r, static_cast<const volatile void *>(nullptr));
 }
 #undef CUNO_TEST_FROM
-/* cuno_test_compare on the values of `a` and `b`, each made in a local.
- * Taken by reference, so a type that converts to a number but cannot be
- * copied (std::atomic<int>) compares as it is; an array still decays and a
- * bit-field binds to a temporary holding its value. */
-template <class A, class B>
-inline void cuno_test_compare_of(int op, const A &a, const B &b, const char *expression,
-                                 const char *file, int line, int fatal) {
+template <class T> T &&cuno_test_declval() noexcept;
+template <class...> struct cuno_test_void {
+    typedef void type;
+};
+/* Text: a char pointer or array (ending in '\0'), or a string type
+ * (data(), size() and length(), as std::string and std::string_view have,
+ * which a std::vector<char> does not). */
+const char *cuno_test_text_data(const char *data);
+template <class T, class = void> struct cuno_test_is_text {
+    static const bool value = false;
+};
+template <class T>
+struct cuno_test_is_text<
+    T, typename cuno_test_void<
+           decltype(cuno_test_text_data(cuno_test_declval<const T &>().data())),
+           decltype(cuno_test_declval<const T &>().size()),
+           decltype(cuno_test_declval<const T &>().length())>::type> {
+    static const bool value = true;
+};
+template <> struct cuno_test_is_text<char *> {
+    static const bool value = true;
+};
+template <> struct cuno_test_is_text<const char *> {
+    static const bool value = true;
+};
+template <size_t N> struct cuno_test_is_text<char[N]> {
+    static const bool value = true;
+};
+template <size_t N> struct cuno_test_is_text<const char[N]> {
+    static const bool value = true;
+};
+template <class T> inline void cuno_test_text_of(cuno_test_value *r, const T &v) {
+    r->kind = CUNO_TEST_TEXT;
+    if constexpr (__is_class(T)) {
+        /* A string type has no null: an empty one (a default
+         * std::string_view's data() is null) is "". */
+        size_t size = v.size();
+        r->as.t.data = size == 0 ? "" : v.data();
+        r->as.t.size = size;
+    } else {
+        const char *data = v;
+        r->as.t.data = data;
+        r->as.t.size = CUNO_TEST_TEXT_ENDS;
+    }
+}
+/* A number, an enum or a pointer: what cuno_test_value_of takes, a scoped
+ * enum included as its underlying value. */
+template <class T, class = void> struct cuno_test_is_number {
+    static const bool value = __is_enum(T);
+};
+template <class T>
+struct cuno_test_is_number<T, typename cuno_test_void<decltype(cuno_test_value_of(
+                                  cuno_test_declval<cuno_test_value *>(),
+                                  cuno_test_declval<const T &>()))>::type> {
+    static const bool value = true;
+};
+template <class T> inline void cuno_test_number_of(cuno_test_value *r, const T &v) {
+    if constexpr (__is_enum(T)) {
+        cuno_test_value_of(r, static_cast<__underlying_type(T)>(v));
+    } else {
+        cuno_test_value_of(r, v);
+    }
+}
+#if CUNO_TEST_SHOWS
+/* Holds what operator<< writes, cut at the buffer's end. */
+struct cuno_test_streambuf : std::streambuf {
+    char *at;
+    char *end;
+    bool cut;
+    cuno_test_streambuf(char *buffer, size_t size)
+        : at(buffer), end(buffer + size - 4), cut(false) {
+        *buffer = '\0';
+    }
+    int_type overflow(int_type c) override {
+        if (c == traits_type::eof()) {
+            return c;
+        }
+        if (at < end) {
+            *at++ = static_cast<char>(c);
+            *at = '\0';
+        } else if (!cut) {
+            cut = true;
+            at[0] = '.';
+            at[1] = '.';
+            at[2] = '.';
+            at[3] = '\0';
+        }
+        return c;
+    }
+};
+template <class T, class = void> struct cuno_test_has_shift {
+    static const bool value = false;
+};
+template <class T>
+struct cuno_test_has_shift<T, typename cuno_test_void<decltype(cuno_test_declval<std::ostream &>()
+                                                               << cuno_test_declval<const T &>())>::type> {
+    static const bool value = true;
+};
+#endif
+/* `v` as a failure shows it, in `buffer`. `Shows` is CUNO_TEST_SHOWS where
+ * the comparison was written, so a file with <ostream> and one without
+ * instantiate different functions rather than two of one. */
+template <int Shows, class T> inline void cuno_test_show(const T &v, char *buffer, size_t size) {
+    if constexpr (cuno_test_is_text<T>::value) {
+        cuno_test_value value;
+        cuno_test_text_of(&value, v);
+        cuno_test_format(&value, buffer, size);
+    } else if constexpr (cuno_test_is_number<T>::value) {
+        cuno_test_value value;
+        cuno_test_number_of(&value, v);
+        cuno_test_format(&value, buffer, size);
+    }
+#if CUNO_TEST_SHOWS
+    else if constexpr (Shows != 0 && cuno_test_has_shift<T>::value) {
+        cuno_test_streambuf out(buffer, size);
+        std::ostream stream(&out);
+        stream << v;
+    }
+#endif
+    else {
+        (void)v;
+        (void)size;
+        buffer[0] = '{';
+        buffer[1] = '?';
+        buffer[2] = '}';
+        buffer[3] = '\0';
+    }
+}
+/* The types' own operator for each comparison, and whether there is one. */
+template <int Op> struct cuno_test_operator;
+#define CUNO_TEST_OPERATOR(op_, name, symbol)                                                  \
+    template <class A, class B, class = void> struct cuno_test_has_##name {                    \
+        static const bool value = false;                                                       \
+    };                                                                                         \
+    template <class A, class B>                                                                \
+    struct cuno_test_has_##name<                                                               \
+        A, B,                                                                                  \
+        typename cuno_test_void<decltype(cuno_test_declval<const A &>()                        \
+                                             symbol cuno_test_declval<const B &>())>::type> {  \
+        static const bool value = true;                                                        \
+    };                                                                                         \
+    template <> struct cuno_test_operator<op_> {                                               \
+        template <class A, class B> static bool holds(const A &a, const B &b) {                \
+            static_assert(cuno_test_has_##name<A, B>::value,                                   \
+                          "cuno_check_" #name " / cuno_require_" #name                         \
+                          ": the two values have no " #symbol " to compare them with"         \
+                          " (declare it in the type's namespace, where the header finds it)"); \
+            if constexpr (cuno_test_has_##name<A, B>::value) {                                 \
+                return !!(a symbol b);                                                         \
+            } else {                                                                           \
+                return false;                                                                  \
+            }                                                                                  \
+        }                                                                                      \
+    };
+CUNO_TEST_OPERATOR(CUNO_TEST_EQ, eq, ==)
+CUNO_TEST_OPERATOR(CUNO_TEST_NE, ne, !=)
+CUNO_TEST_OPERATOR(CUNO_TEST_LT, lt, <)
+CUNO_TEST_OPERATOR(CUNO_TEST_LE, le, <=)
+CUNO_TEST_OPERATOR(CUNO_TEST_GT, gt, >)
+CUNO_TEST_OPERATOR(CUNO_TEST_GE, ge, >=)
+#undef CUNO_TEST_OPERATOR
+/* Comparison `Op` of `a` and `b`. Taken by reference, so a type that
+ * converts to a number but cannot be copied (std::atomic<int>) compares as
+ * it is; a bit-field binds to a temporary holding its value. */
+/* The comparison and CUNO_TEST_SHOWS, passed as a value so the other
+ * arguments are deduced: GCC warns of NULL bound to a reference only where
+ * template arguments are given (-Wconversion-null). */
+template <int Op, int Shows> struct cuno_test_how {};
+template <int Op, int Shows, class A, class B>
+inline void cuno_test_compare_of(cuno_test_how<Op, Shows>, const A &a, const B &b,
+                                 const char *expression, const char *file, int line,
+                                 int fatal) {
     cuno_test_value x;
     cuno_test_value y;
-    cuno_test_value_of(&x, a);
-    cuno_test_value_of(&y, b);
-    cuno_test_compare(op, &x, &y, expression, file, line, fatal);
+    if constexpr (cuno_test_is_text<A>::value && cuno_test_is_text<B>::value) {
+        cuno_test_text_of(&x, a);
+        cuno_test_text_of(&y, b);
+        cuno_test_compare(Op, &x, &y, expression, file, line, fatal);
+    } else if constexpr (cuno_test_is_number<A>::value && cuno_test_is_number<B>::value) {
+        cuno_test_number_of(&x, a);
+        cuno_test_number_of(&y, b);
+        cuno_test_compare(Op, &x, &y, expression, file, line, fatal);
+    } else {
+        if (!cuno_test_operator<Op>::holds(a, b)) {
+            char left[CUNO_TEST_SHOWN];
+            char right[CUNO_TEST_SHOWN];
+            cuno_test_show<Shows>(a, left, sizeof left);
+            cuno_test_show<Shows>(b, right, sizeof right);
+            cuno_test_shown_failed(Op, expression, file, line, left, right, fatal);
+        }
+    }
 }
 /* An approximation's argument as a long double, cast where it is a
  * parameter: a cast of a long double prvalue (1.0L, a call) is what GCC's
@@ -135,6 +349,12 @@ CUNO_TEST_FROM(unsigned, unsigned long long, u, CUNO_TEST_UNSIGNED)
 CUNO_TEST_FROM(float, long double, f, CUNO_TEST_FLOAT)
 CUNO_TEST_FROM(pointer, const volatile void *, p, CUNO_TEST_POINTER)
 #undef CUNO_TEST_FROM
+static inline const cuno_test_value *cuno_test_text(cuno_test_value *r, const char *v) {
+    r->kind = CUNO_TEST_TEXT;
+    r->as.t.data = v;
+    r->as.t.size = CUNO_TEST_TEXT_ENDS;
+    return r;
+}
 /* A float or a double widened to long double by a cast, not by passing it
  * to cuno_test_float, so -Wdouble-promotion has nothing to say: Clang warns
  * of a double too where long double is wider, as on Linux, though not on
@@ -203,6 +423,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
         float: cuno_test_float_f,                                                              \
         double: cuno_test_float_d,                                                             \
         long double: cuno_test_float,                                                          \
+        char *: cuno_test_text,                                                                \
+        const char *: cuno_test_text,                                                          \
         default: cuno_test_pointer)(&(cuno_test_value){0, {0}}, x)
 #endif
 
@@ -310,7 +532,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
     cuno_test_truth((e) ? 1 : 0, expected, #e, __FILE__, __LINE__, fatal)
 #ifdef __cplusplus
 #define CUNO_TEST_COMPARE(op, a, b, fatal)                                                     \
-    cuno_test_compare_of(op, a, b, #a ", " #b, __FILE__, __LINE__, fatal)
+    cuno_test_compare_of(cuno_test_how<op, CUNO_TEST_SHOWS>(), a, b, #a ", " #b, __FILE__,     \
+                         __LINE__, fatal)
 #else
 #define CUNO_TEST_COMPARE(op, a, b, fatal)                                                     \
     cuno_test_compare(op, CUNO_TEST_VALUE(a), CUNO_TEST_VALUE(b), #a ", " #b, __FILE__,       \

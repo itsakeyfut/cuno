@@ -190,8 +190,53 @@ void cuno_test_infof(const char *format, ...) {
     cuno_test_info(text);
 }
 
+/* A text's size, measured where it ends at its '\0'. */
+static size_t cuno_test_text_size(const cuno_test_value *value) {
+    return value->as.t.size == CUNO_TEST_TEXT_ENDS ? strlen(value->as.t.data) : value->as.t.size;
+}
+
+/* Text as a failure shows it: quoted, with `"`, `\` and control bytes
+ * escaped, cut after its first 256 bytes with its whole size added
+ * (testing.md, "Comparing and displaying values"). `size` is at least
+ * CUNO_TEST_SHOWN. */
+static void cuno_test_format_text(const cuno_test_value *value, char *buffer, size_t size) {
+    const unsigned char *data = (const unsigned char *)value->as.t.data;
+    size_t length;
+    size_t i;
+    size_t at = 0;
+    if (data == NULL) {
+        snprintf(buffer, size, "NULL");
+        return;
+    }
+    length = cuno_test_text_size(value);
+    buffer[at++] = '"';
+    for (i = 0; i < length && i < 256; i++) {
+        unsigned char c = data[i];
+        switch (c) {
+        case '"': at += (size_t)snprintf(buffer + at, size - at, "\\\""); break;
+        case '\\': at += (size_t)snprintf(buffer + at, size - at, "\\\\"); break;
+        case '\n': at += (size_t)snprintf(buffer + at, size - at, "\\n"); break;
+        case '\r': at += (size_t)snprintf(buffer + at, size - at, "\\r"); break;
+        case '\t': at += (size_t)snprintf(buffer + at, size - at, "\\t"); break;
+        default:
+            if (c < 0x20 || c == 0x7F) {
+                at += (size_t)snprintf(buffer + at, size - at, "\\x%02X", (unsigned)c);
+            } else {
+                buffer[at++] = (char)c;
+            }
+            break;
+        }
+    }
+    buffer[at++] = '"';
+    buffer[at] = '\0';
+    if (length > 256) {
+        snprintf(buffer + at, size - at, " ... (%llu bytes)", (unsigned long long)length);
+    }
+}
+
 void cuno_test_format(const cuno_test_value *value, char *buffer, size_t size) {
     switch (value->kind) {
+    case CUNO_TEST_TEXT: cuno_test_format_text(value, buffer, size); break;
     case CUNO_TEST_SIGNED: snprintf(buffer, size, "%lld", value->as.i); break;
     case CUNO_TEST_UNSIGNED: snprintf(buffer, size, "%llu", value->as.u); break;
     case CUNO_TEST_FLOAT: cuno_test_snprintf_ld(buffer, size, "%.17Lg", value->as.f); break;
@@ -214,6 +259,23 @@ enum { CUNO_TEST_BELOW, CUNO_TEST_SAME, CUNO_TEST_ABOVE, CUNO_TEST_UNORDERED };
  * unsigned one, which C's own conversions would get wrong, and a NaN is
  * unordered with everything, so that only `ne` holds for it. */
 static int cuno_test_order(const cuno_test_value *a, const cuno_test_value *b) {
+    if (a->kind == CUNO_TEST_TEXT && b->kind == CUNO_TEST_TEXT) {
+        /* By the bytes, then the length; a null text equals only another,
+         * and is not read. */
+        size_t m;
+        size_t n;
+        int order;
+        if (a->as.t.data == NULL || b->as.t.data == NULL) {
+            return a->as.t.data == b->as.t.data ? CUNO_TEST_SAME : CUNO_TEST_UNORDERED;
+        }
+        m = cuno_test_text_size(a);
+        n = cuno_test_text_size(b);
+        order = memcmp(a->as.t.data, b->as.t.data, m < n ? m : n);
+        if (order != 0) {
+            return order < 0 ? CUNO_TEST_BELOW : CUNO_TEST_ABOVE;
+        }
+        return m < n ? CUNO_TEST_BELOW : m > n ? CUNO_TEST_ABOVE : CUNO_TEST_SAME;
+    }
     if (a->kind == CUNO_TEST_FLOAT || b->kind == CUNO_TEST_FLOAT) {
         long double x = a->kind == CUNO_TEST_FLOAT    ? a->as.f
                         : a->kind == CUNO_TEST_SIGNED ? (long double)a->as.i
@@ -226,12 +288,15 @@ static int cuno_test_order(const cuno_test_value *a, const cuno_test_value *b) {
                : x == y ? CUNO_TEST_SAME
                         : CUNO_TEST_UNORDERED;
     }
-    if (a->kind == CUNO_TEST_POINTER || b->kind == CUNO_TEST_POINTER) {
+    if (a->kind == CUNO_TEST_POINTER || b->kind == CUNO_TEST_POINTER ||
+        a->kind == CUNO_TEST_TEXT || b->kind == CUNO_TEST_TEXT) {
         /* A pointer against an integer is a pointer against NULL written as
-         * 0, which C++ allows. */
+         * 0, which C++ allows; text against a pointer is its address. */
         const char *x = a->kind == CUNO_TEST_POINTER ? (const char *)a->as.p
+                        : a->kind == CUNO_TEST_TEXT  ? a->as.t.data
                                                      : (const char *)(size_t)a->as.u;
         const char *y = b->kind == CUNO_TEST_POINTER ? (const char *)b->as.p
+                        : b->kind == CUNO_TEST_TEXT  ? b->as.t.data
                                                      : (const char *)(size_t)b->as.u;
         return x < y ? CUNO_TEST_BELOW : x > y ? CUNO_TEST_ABOVE : CUNO_TEST_SAME;
     }
@@ -270,7 +335,7 @@ static int cuno_test_holds(int op, int order) {
 
 void cuno_test_values_failed(const char *file, int line, const char *what, const char *left,
                              const char *right, int fatal) {
-    char message[1024];
+    char message[2 * CUNO_TEST_SHOWN + 600];
     snprintf(message, sizeof message, "%s failed\n  left:  %s\n  right: %s", what, left,
              right);
     cuno_test_fail(file, line, message, fatal);
@@ -278,15 +343,29 @@ void cuno_test_values_failed(const char *file, int line, const char *what, const
 
 void cuno_test_compare(int op, const cuno_test_value *a, const cuno_test_value *b,
                        const char *expression, const char *file, int line, int fatal) {
-    /* Room for any formatted number or pointer. */
-    char left[64];
-    char right[64];
-    char what[512];
+    char left[CUNO_TEST_SHOWN];
+    char right[CUNO_TEST_SHOWN];
+    cuno_test_value x = *a;
+    cuno_test_value y = *b;
     if (cuno_test_holds(op, cuno_test_order(a, b))) {
         return;
     }
-    cuno_test_format(a, left, sizeof left);
-    cuno_test_format(b, right, sizeof right);
+    /* Text compared with a pointer was compared by its address, and is
+     * shown as one. */
+    if ((x.kind == CUNO_TEST_TEXT) != (y.kind == CUNO_TEST_TEXT)) {
+        cuno_test_value *text = x.kind == CUNO_TEST_TEXT ? &x : &y;
+        const char *data = text->as.t.data;
+        text->kind = CUNO_TEST_POINTER;
+        text->as.p = data;
+    }
+    cuno_test_format(&x, left, sizeof left);
+    cuno_test_format(&y, right, sizeof right);
+    cuno_test_shown_failed(op, expression, file, line, left, right, fatal);
+}
+
+void cuno_test_shown_failed(int op, const char *expression, const char *file, int line,
+                            const char *left, const char *right, int fatal) {
+    char what[512];
     snprintf(what, sizeof what, "%s(%s)", cuno_test_op_names[op], expression);
     cuno_test_values_failed(file, line, what, left, right, fatal);
 }
