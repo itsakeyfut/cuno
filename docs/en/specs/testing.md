@@ -31,7 +31,7 @@ This page defines how tests are written in cuno, and how `cuno test` finds and r
   - **The `tests/` directory**: Tests can be written in files separate from the implementation.
 - **Lightweight**: Keep the compile-time increase from the include on par with doctest (a few tens of ms or less per file).
 - **One way of writing**: In C and in every C++ standard, tests are written with the lowercase macro API (`cuno/test.h`). The traditional style of lining up uppercase macros is not used.
-  - The C++20 modern API (`cuno/test.hpp`) is retired (not implemented; until it is retired, the two entry points below can be used). Nothing corresponding to `throws` / `nothrow`, which check exceptions, is added to the macro API.
+  - The C++20 modern API that existed before (written with lambdas) has been retired. Nothing corresponding to `throws` / `nothrow`, which check exceptions, is added to the macro API.
   - Reason: compared side by side, in C++ the modern API's lambda style is harder to read than Catch2's `TEST_CASE`, and the macro style is not shorter either. C++ users who need more use B. A is narrowed to a style that works without exceptions and in C.
 - `cuno test` handles discovery, building, execution, and result output.
 - **The test headers are bundled with and distributed as part of cuno itself**.
@@ -50,59 +50,13 @@ While both styles are allowed, we recommend choosing where to write tests based 
   - The sample also conveys the habit of "write logic and tests in the package body, and keep `main` thin".
 - Usage of `tests/` is shown in the sample of a library package (`tests/<name>.cpp`, or `tests/<name>.c` for C, created by `cuno new --lib`). Integration tests written in `tests/` work in an executable package too (they are linked with the package body).
 
-## Writing tests: two entry points
+## Writing tests: macro API
 
-The mechanism for running tests and displaying results is shared. Only the entry point for writing tests differs by language and standard. The modern API is to be retired, leaving only the macro API (not implemented; "Requirements for A").
+Tests, in C and in every C++ standard, are written with the lowercase macros of the bundled header `cuno/test.h`.
 
-| Entry point | Header | Target | Form |
-|---|---|---|---|
-| Modern API | `cuno/test.hpp` | C++20 and later | No macros. Namespace `cuno::test` |
-| Macro API | `cuno/test.h` | C (C11 and later) and C++17 | Lowercase macros. Prefix `cuno_` |
-
-### Design rationale
-
-- cuno's primary target is C++ (default C++20). Its public face is a modern style without macros.
-- In C++20, tests can be written without macros thanks to lambdas, `std::source_location` (obtaining the call site), and inline variables (boost-ext/ut is a prior example).
-- In C, macros are indispensable for registering tests and obtaining line numbers. However, the C standard `assert` is also a lowercase macro, so lowercase macros are natural in C.
+- In C, macros are indispensable for registering tests and obtaining line numbers. The C standard `assert` is also a lowercase macro, so lowercase macros are natural in C.
 - Uppercase macro names are tedious to type (heavy use of the Shift key). We standardize on lowercase.
-- Making short lowercase names (`check`, `test`, etc.) into macros would collide with users' identifiers, so macros always carry the `cuno_` prefix. The modern API avoids collisions with a namespace.
-
-### Modern API (C++20 and later)
-
-```cpp
-int add(int a, int b) { return a + b; }
-
-#ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-
-    test("add works", [] {
-        expect(eq(add(1, 2), 3));     // continues even on failure
-        require(eq(add(0, 0), 0));    // aborts this test on failure
-    });
-};
-#endif
-```
-
-- In-source tests are enclosed in `#ifdef CUNO_TEST` (the same shape as Rust's `#[cfg(test)] mod tests { ... }`). Files in `tests/` do not need to be enclosed.
-- `suite` registers the tests written inside it at program startup.
-
-| API | Purpose |
-|---|---|
-| `suite` | A group of tests. When placed as a static variable, the tests inside are registered automatically |
-| `test(name, function)` | Defines one test. The name is a string |
-| `expect(condition)` | Checks a condition. Continues even on failure |
-| `require(condition)` | Checks a condition. Aborts the test on failure |
-| `eq` / `ne` / `lt` / `le` / `gt` / `ge(a, b)` | Comparisons. Display the values of both sides on failure |
-| `approx(a, b, tolerance)` | Floating-point comparison |
-| `throws<ExceptionType>(function)` / `nothrow(function)` | Whether an exception is thrown (only in builds with exceptions enabled) |
-| `info(...)` | Supplementary information displayed together with a failure |
-| `skip(reason)` | Marks the test as skipped |
-
-- A boolean can also be passed directly, as in `expect(add(1, 2) == 3)`, but in that case the values cannot be displayed on failure. To see the values, use `eq` etc.
-
-### Macro API (C / C++17)
+- Making short lowercase names (`check`, `test`, etc.) into macros would collide with users' identifiers, so macros always carry the `cuno_` prefix.
 
 ```c
 #include <cuno/test.h>
@@ -143,24 +97,19 @@ cuno_test("add works") {
   - A warning under any other flag is outside the promise and is not treated as a defect. To widen it, add the flag to this table, and the header's tests check it too.
     - Reason: without a bound, each warning found is chased one at a time, and nothing says when the work is done.
 - **Normal builds and the runtime**: Normal builds do not link the bundled runtime.
-  - In normal builds, the C++20-and-later entry point carries its own do-nothing versions of the runtime's functions (because GCC, when not optimizing, also compiles the tests inside a suite that is never called, and they refer to the runtime).
-  - So linking objects compiled without `CUNO_TEST` and the runtime into one program makes the definitions of the same names collide under GCC, which is a link error. cuno's builds never produce this combination (a test build compiles every source with `CUNO_TEST`).
-- **Builds with exceptions disabled**: Game development often builds with exceptions disabled. Aborting a test via `require` / `cuno_require_*` must work even with exceptions disabled.
-  - How: each test runs in its own process (see "Execution model" below), so when `require` fails, the test writes its result and ends that process. Neither exceptions nor `longjmp` are used.
+- **Builds with exceptions disabled**: Game development often builds with exceptions disabled. Aborting a test via `cuno_require*` must work even with exceptions disabled.
+  - How: each test runs in its own process (see "Execution model" below), so when `cuno_require*` fails, the test writes its result and ends that process. Neither exceptions nor `longjmp` are used.
 - **Registration**: Tests are registered by static initialization at program startup. cuno does not read sources to find tests.
-  - The modern API registers through a static `suite` variable, the macro API through a function called at program startup. For MSVC's C, that function is placed in the area that lists those functions, `.CRT$XCU`; for Clang and GCC, it is given the `constructor` attribute.
+  - `cuno_test` creates a function called at program startup. For MSVC's C, that function is placed in the area that lists those functions, `.CRT$XCU`; for Clang and GCC, it is given the `constructor` attribute.
   - Reason: reading sources can miss tests that go through macros or `#if`. A missed test would never run, and the run would still be reported as a success.
   - Registered tests are kept in order of file, then line (those at the same place in the order they were registered). The order a file's initializers run in differs between compilers (GCC runs the last first), so the order is made the same on every compiler.
-- **Bundled runtime**: The registry and `main` live in a C source bundled with the headers (`cuno/test_main.c`), which is linked into every executable of a test build. Both entry points register through this C interface.
-- **Mixed languages**: Each file uses the entry point for its own language. A `.c` file in a C++ package uses `cuno/test.h`; a `.cpp` file in a C package uses the entry point that fits its standard (`cuno/test.hpp` for C++20 and later). Tests written either way register with the same runtime and run in the same test executable.
+- **Bundled runtime**: The registry and `main` live in a C source bundled with the headers (`cuno/test_main.c`), which is linked into every executable of a test build.
+- **Mixed languages**: Even in a package that mixes C and C++ files, every file is written with `cuno/test.h`. Tests written either way register with the same runtime and run in the same test executable.
 - **Test identity**: Determined by the pair of "name" and "source location (file + line)". cuno makes this decision, using the location of each registration that the test executable reports in its list.
-  - Multiple registrations from the same location (when a header is included by multiple translation units) are merged into one.
-  - Except that registering the same name from the same location more than once within one translation unit, such as a `test` inside a loop or a function containing `test` called twice, inside a suite or outside one, is an error as a duplicate.
-    - A header's tests are registered once from each translation unit, which tells the two cases apart. The modern API tells the test executable which translation unit called `test`.
-    - Reason: merged, every registration after the first would never run, and the tests would be reported as passing. Giving each registration its own name runs each.
   - Whether two locations are in the same file is decided by the file system, not by how the path is spelled (same as [Project layout specification](project-layout.md)). The same header included under different spellings, such as `"util.h"` and `"../src/util.h"`, is the same location.
   - If a test with the same name exists at a different location, it is an error as a duplicate.
-- **Tests in headers**: The modern API registers them only once via the identity rule above. The macro API does not support tests in headers; when multiple registrations from the same location are detected, it reports an error with guidance.
+- **Tests in headers**: Not supported. When multiple registrations from the same location (a header included by multiple translation units) are detected, cuno reports an error with guidance.
+  - Reason: merged into one, there would be no telling which translation unit's test ran, and every registration after the first would never run yet be reported as a success.
   - With MSVC in C, a macro-API registration has a single program-wide name (symbol). That name is made from the file's own `CUNO_TEST_UNIT` and the internal number below. Without `CUNO_TEST_UNIT` (a test build made outside cuno), the header makes it a compile error (`#error`).
     - Reason: this keeps the linker from discarding the registration functions. If they were discarded, an optimized build (`lto = true`) would run no tests at all and still be reported as a success. The name cannot be made from the test's name (a string), and made from the internal number alone it would clash, as a link error, with a test in another file (the number counts from 0 in every file). Allowing the duplicate (`selectany`) where there is no per-file value makes one of the tests vanish silently.
   - The internal names of a macro-API test are made from a number unique within the translation unit (`__COUNTER__`). Several tests made by one macro on one line (a test per type, for example) can be written, and so can a test on the same line as one in an included file.
@@ -192,7 +141,7 @@ cuno_test("add works") {
 
 | Argument | Behavior |
 |---|---|
-| `--list` | Reports the registered tests, each registration with its name, file, line, entry point (modern API / macro API) and the translation unit that registered it |
+| `--list` | Reports the registered tests, each registration with its name, file and line. The entry-point and translation-unit fields, which used to tell the modern API apart, now always hold `macro` and `0`, and are removed in the next version |
 | `--exact <name>` | Runs only the specified test |
 
 - Results are returned via the exit code (`0` = success, anything else = failure).

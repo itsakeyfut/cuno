@@ -365,9 +365,8 @@ pub fn inside_repository(dir: &Path) -> bool {
 /// The files of a new package named `name` in `standard`, which also
 /// chooses its language, by their path in the package (`commands.md`,
 /// "Generated files"), or of a library package with `lib` ("Files
-/// generated with `--lib`"). The sample's tests use the entry its
-/// standard selects (`testing.md`, "Writing tests: two
-/// entry points"). With `compiler`, the manifest chooses it in
+/// generated with `--lib`"). The sample's tests are the macro API's in
+/// every standard (`testing.md`, "Writing tests: macro API"). With `compiler`, the manifest chooses it in
 /// `[toolchain]`; without, it names none, since `Cuno.toml` is shared and
 /// a compiler found here is this machine's (`commands.md`, "`cuno new
 /// <path>`").
@@ -403,15 +402,11 @@ pub fn files(
         files.extend(library_files(name, standard, ext));
         return files;
     }
-    // Every standard named, so a new one has to choose its samples: the
-    // modern test API needs C++20, `std::println` C++23.
+    // Every standard named, so a new one has to choose its samples:
+    // `std::println` needs C++23. The tests are the macro API's in every
+    // standard (`docs/en/specs/testing.md`, "Requirements for A").
     let (calc, main, header) = match standard {
-        Standard::Cxx17 => (
-            include_str!("../templates/cxx/calc17.cpp"),
-            include_str!("../templates/cxx/main.cpp"),
-            include_str!("../templates/cxx/calc.h"),
-        ),
-        Standard::Cxx20 => (
+        Standard::Cxx17 | Standard::Cxx20 => (
             include_str!("../templates/cxx/calc.cpp"),
             include_str!("../templates/cxx/main.cpp"),
             include_str!("../templates/cxx/calc.h"),
@@ -453,14 +448,9 @@ fn library_files(name: &str, standard: Standard, ext: &str) -> Vec<(String, Stri
             .replace("@API@", &api)
             .replace("@GUARD@", &guard)
     };
-    // As in `files`: the modern test API needs C++20.
+    // Every standard named, as in `files`.
     let (header, source, tests) = match standard {
-        Standard::Cxx17 => (
-            include_str!("../templates/cxx/lib/lib.h.in"),
-            include_str!("../templates/cxx/lib/lib17.cpp.in"),
-            include_str!("../templates/cxx/lib/tests17.cpp.in"),
-        ),
-        Standard::Cxx20 | Standard::Cxx23 => (
+        Standard::Cxx17 | Standard::Cxx20 | Standard::Cxx23 => (
             include_str!("../templates/cxx/lib/lib.h.in"),
             include_str!("../templates/cxx/lib/lib.cpp.in"),
             include_str!("../templates/cxx/lib/tests.cpp.in"),
@@ -1090,12 +1080,12 @@ mod tests {
     }
 
     /// The manifest names the package, version 0.1.0 and its standard
-    /// under its language's key, and nothing else; C++17 gets the macro API's sample and
-    /// C++20 the modern one.
+    /// under its language's key, and nothing else; every C++ standard gets
+    /// the macro API's sample.
     ///
-    /// Mutation: write anything else into `Cuno.toml`, give C++17 the
-    /// sample that needs C++20, or drop either branch of the C++23 sample;
-    /// this test fails.
+    /// Mutation: write anything else into `Cuno.toml`, give a C++ standard
+    /// another test API's sample, or drop either branch of the C++23
+    /// sample; this test fails.
     #[test]
     fn the_files_fit_the_standard() {
         let cxx = files("app", Standard::Cxx20, false, None);
@@ -1111,9 +1101,11 @@ mod tests {
             names,
             ["Cuno.toml", "src/main.cpp", "src/calc.h", "src/calc.cpp"]
         );
-        assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("app", Standard::Cxx17, false, None);
-        assert!(cxx17[3].1.contains("<cuno/test.h>"));
+        // The macro API in every standard.
+        for standard in [Standard::Cxx17, Standard::Cxx20, Standard::Cxx23] {
+            let calc = &files("app", standard, false, None)[3].1;
+            assert!(calc.contains("<cuno/test.h>"), "{calc}");
+        }
         // The sample prints as its standard would: `std::cout` with '\n'
         // (never `std::endl`, which flushes each line) before C++23,
         // `std::println` from it.
@@ -1152,16 +1144,16 @@ mod tests {
     /// A library package is `[lib] kind = "static"`, a public header under
     /// `include/<name>/` declaring with `<NAME>_API`, the sample's source
     /// reading it as `<name>/<name>.h`, and an integration test reading only
-    /// that header in the test API its standard selects; no `main` (the file
+    /// that header in the macro test API; no `main` (the file
     /// list holds it). C++ puts `add` in the namespace `my_lib`; C names it
     /// `my_lib_add` and declares it `extern "C"` for a C++ package that uses
     /// it.
     ///
     /// Mutation: leave out `[lib]` in either language, write a `main`, put
     /// the header in `src/`, leave `<NAME>_API` off the declaration, include
-    /// the header by another name or not at all, give C++17 the modern test
-    /// API, or drop the namespace, the C prefix or `extern "C"`; this test
-    /// fails.
+    /// the header by another name or not at all, give any C++ standard
+    /// another test API than the macro one, or drop the namespace, the C
+    /// prefix or `extern "C"`; this test fails.
     #[test]
     fn a_library_package_has_a_public_header_and_no_main() {
         let cxx = files("my-lib", Standard::Cxx20, true, None);
@@ -1192,10 +1184,11 @@ mod tests {
             );
             assert!(!text.contains("calc"), "{file}: {text}");
         }
-        assert!(cxx[3].1.contains("<cuno/test.hpp>"));
-        let cxx17 = files("my-lib", Standard::Cxx17, true, None);
-        assert!(cxx17[2].1.contains("<cuno/test.h>"));
-        assert!(cxx17[3].1.contains("<cuno/test.h>"));
+        for standard in [Standard::Cxx17, Standard::Cxx20, Standard::Cxx23] {
+            let lib = files("my-lib", standard, true, None);
+            assert!(lib[2].1.contains("<cuno/test.h>"), "{}", lib[2].1);
+            assert!(lib[3].1.contains("<cuno/test.h>"), "{}", lib[3].1);
+        }
 
         let c = files("my-lib", Standard::C17, true, None);
         let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();

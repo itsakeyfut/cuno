@@ -221,7 +221,7 @@ Excluded:
 - `bugprone-easily-swappable-parameters`
   - Reason: very many false positives.
 - `bugprone-throwing-static-initialization`
-  - Reason: cuno's tests, `static cuno::test::suite tests = [] { ... };`, always get this finding, since the check reads through the lambda in the initializer. A static initialization that really throws always stops the program at start-up, so it is never missed silently.
+  - Reason: merely initializing a standard library type statically, as in `static const std::string name = "x";`, always gets this finding (because allocating memory may throw). A static initialization that really throws always stops the program at start-up, so it is never missed silently.
 - `bugprone-exception-escape`. `warn` turns it back on where wanted.
   - Reason: with exceptions on, which is the default `exceptions = true`, a `main` that only prints with `std::cout` or `std::println` always gets this finding, since printing may throw. An exception escaping `main` or a destructor stops the program through `std::terminate`, so it is never missed silently.
 

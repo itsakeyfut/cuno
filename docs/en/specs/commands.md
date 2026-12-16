@@ -220,7 +220,7 @@ Reason: the name becomes a C++ namespace, a C prefix and file names. With these 
 
 The code is written the way its language writes a library.
 
-- C++: the header uses `#pragma once`. `add` is in the identifier's namespace (`my_lib::add` for `my-lib`). Tests in the modern API, from C++20, write `cuno::test::` in full (a `using namespace` would collide with a package named `test` and the like).
+- C++: the header uses `#pragma once`. `add` is in the identifier's namespace (`my_lib::add` for `my-lib`).
   - Reason: so that packages that depend on one another do not collide in their names.
 - C: the header uses an include guard (`<NAME>_<NAME>_H`; `MY_LIB_MY_LIB_H` for `my-lib`).
   - The function name has the identifier as its prefix (`my_lib_add` for `my-lib`).
@@ -228,7 +228,7 @@ The code is written the way its language writes a library.
   - The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
     - Reason: so that a C++ package depending on this library does not fail to link because of how names are mangled.
 
-The tests are written as `cuno new` chooses by standard (the modern API from C++20, the macro API for C++17 and C; [Testing specification](testing.md)). No `main` is written (`cuno test` provides it).
+As with `cuno new`, the tests are written with the `cuno/test.h` macros in every standard ([Testing specification](testing.md)). No `main` is written (`cuno test` provides it).
 
 #### Output and errors
 

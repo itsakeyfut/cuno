@@ -20,17 +20,13 @@ std::string trim(std::string_view text) {
 // Unit tests sit beside the code they check, and are compiled only by
 // `cuno test`, which defines CUNO_TEST.
 #ifdef CUNO_TEST
-#include <cuno/test.hpp>
+#include <cuno/test.h>
 
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
+cuno_test("is_space knows tabs and newlines") {
+    cuno_check(is_space('\t'));
+    cuno_check(is_space('\n'));
+    cuno_check_false(is_space('x'));
+}
 
-    test("is_space knows tabs and newlines", [] {
-        expect(is_space('\t'));
-        expect(is_space('\n'));
-        expect(!is_space('x'));
-    });
-
-    test("trim of only spaces is empty", [] { expect(eq(trim("   "), std::string())); });
-};
+cuno_test("trim of only spaces is empty") { cuno_check(trim("   ").empty()); }
 #endif

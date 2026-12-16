@@ -515,8 +515,9 @@ pub fn unity_files(p: &Plan<'_>) -> Vec<UnityFile> {
     // A match, so a new kind of products has to say whether it is batched.
     let mode = match p.products {
         Products::Programs { mode, .. } => mode,
-        // Tests check the code as written, and the suites the spec
-        // recommends would share one name in a batch.
+        // Tests check the code as written, and helpers each source keeps
+        // to itself (`static` functions of one name) would clash in a
+        // batch (`docs/en/specs/build.md`, "Build settings").
         Products::Tests { .. } | Products::CompileCommands => return Vec::new(),
     };
     match mode {

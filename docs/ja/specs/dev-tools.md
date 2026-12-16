@@ -221,7 +221,7 @@ exclude = []           # 解析しないファイル
 - `bugprone-easily-swappable-parameters`
   - 理由: 誤検知が非常に多い。
 - `bugprone-throwing-static-initialization`
-  - 理由: cuno のテスト `static cuno::test::suite tests = [] { ... };` は、初期化式のラムダを辿られて必ずこの指摘を受ける。静的初期化が実際に例外を投げれば起動時に必ず止まるので、気づかないまま誤ることはない。
+  - 理由: `static const std::string name = "x";` のように、標準ライブラリの型を静的に初期化するだけで必ずこの指摘を受ける（メモリの確保が例外を投げうるため）。静的初期化が実際に例外を投げれば起動時に必ず止まるので、気づかないまま誤ることはない。
 - `bugprone-exception-escape`。必要なら `warn` で有効に戻せる。
   - 理由: 例外を使う設定、つまり既定の `exceptions = true` では、`std::cout` や `std::println` で出力するだけの `main` が、出力が例外を投げうるとして必ずこの指摘を受ける。`main` やデストラクタから漏れた例外は `std::terminate` でプログラムを止めるので、気づかないまま誤ることはない。
 

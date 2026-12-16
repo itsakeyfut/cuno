@@ -24,8 +24,9 @@ pub const MARKER: &str =
 const RECOMMENDED: &[&str] = &[
     "bugprone-*",
     "-bugprone-easily-swappable-parameters",
-    // Every C++ test suite is a static object built from a lambda, which
-    // this check reads through.
+    // Any static object of a standard type that allocates is a finding
+    // (`static const std::string`), and a throw there stops the program
+    // at start-up (`dev-tools.md`, "Contents of the presets").
     "-bugprone-throwing-static-initialization",
     // With exceptions on (the default), any `main` that prints is a finding:
     // the stream may throw. An exception that escapes stops the program
