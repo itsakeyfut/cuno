@@ -906,3 +906,83 @@ fn no_test_is_lost(name: &str, compiler: Compiler) {
         }
     }
 }
+
+/// Under the debug C runtime, a C or C++ test that allocates nothing, and
+/// whose checks pass, has no leak reported, whether it asks
+/// `_CrtDumpMemoryLeaks` during the test or at exit, and a test that leaks
+/// 42 bytes has exactly that block reported:
+/// the runtime leaves none of its own behind (`docs/en/specs/testing.md`,
+/// "Common rules", "Bundled runtime").
+///
+/// Mutation: allocate the registration in `cuno_test_register` or in C++'s
+/// registration again, allocate in a check that passes, or free the
+/// argument copies after the test runs rather than before; this test
+/// fails.
+#[cfg(windows)]
+#[test]
+fn the_runtime_leaves_no_leak_of_its_own() {
+    let manifest = "[package]\nname = \"leak\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                    [build.msvc]\nflags = [\"/MDd\"]\n\n\
+                    [build.clang-cl]\nflags = [\"/MDd\"]\n";
+    let test = "#include <crtdbg.h>\n#include <stdlib.h>\n#include <cuno/test.h>\n\
+                cuno_test(\"dumped now\") {\n\
+                cuno_check_eq(_CrtDumpMemoryLeaks(), 0);\n\
+                }\n\
+                cuno_test(\"checked at exit\") {\n\
+                _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);\n\
+                cuno_check(1);\n\
+                cuno_check_eq(1, 1);\n\
+                cuno_check_ne(\"a\", \"b\");\n\
+                cuno_check_approx(1.0, 1.0, 0.1);\n\
+                cuno_info(\"no leak\");\n\
+                }\n\
+                cuno_test(\"leaks 42 bytes\") {\n\
+                _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);\n\
+                void *p = malloc(42);\n\
+                (void)p;\n\
+                }\n";
+    let p = Project::new()
+        .file("Cuno.toml", manifest)
+        .file("src/main.c", "int main(void) { return 0; }\n")
+        .file("tests/leak.c", test)
+        .file(
+            "tests/leak_cxx.cpp",
+            "#include <crtdbg.h>\n#include <cuno/test.h>\n\
+             cuno_test(\"C++ dumped now\") {\n\
+             cuno_check_eq(_CrtDumpMemoryLeaks(), 0);\n\
+             }\n\
+             cuno_test(\"C++ checked at exit\") {\n\
+             _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);\n\
+             cuno_check_eq(1, 1);\n\
+             }\n",
+        );
+    for &(name, compiler) in COMPILERS {
+        if !matches!(compiler, Compiler::Msvc | Compiler::ClangCl) || !here(compiler) {
+            continue;
+        }
+        let run = p.cuno(&["test", "--compiler", name, "--nocapture"]);
+        assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
+        for test in ["dumped now", "C++ dumped now"] {
+            assert!(
+                run.stderr.contains(&format!("test {test} ... ok")),
+                "{name}: {test}\n{}",
+                run.stderr
+            );
+        }
+        // The one report is the leaking test's, and holds its block alone.
+        assert_eq!(
+            (
+                run.stderr.matches("Detected memory leaks!").count(),
+                run.stderr.matches("normal block").count(),
+            ),
+            (1, 1),
+            "{name}:\n{}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains(" 42 bytes long"),
+            "{name}:\n{}",
+            run.stderr
+        );
+    }
+}

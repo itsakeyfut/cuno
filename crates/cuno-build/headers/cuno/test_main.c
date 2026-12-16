@@ -78,14 +78,6 @@
 
 #include "test.h"
 
-typedef struct cuno_test_entry {
-    const char *name;
-    const char *file;
-    int line;
-    void (*run)(void *);
-    struct cuno_test_entry *next;
-} cuno_test_entry;
-
 /* Zero-initialised, so registering works from any static initialiser,
  * whatever order translation units are initialised in. */
 static cuno_test_entry *cuno_test_head;
@@ -99,17 +91,10 @@ static int cuno_test_after(const cuno_test_entry *a, const cuno_test_entry *b) {
     return order > 0 || (order == 0 && a->line >= b->line);
 }
 
-void cuno_test_register_macro(const char *name, const char *file, int line,
-                              void (*run)(void *)) {
-    cuno_test_entry *entry = (cuno_test_entry *)calloc(1, sizeof *entry);
-    if (entry == NULL) {
-        fputs("error: out of memory registering tests\n", stderr);
-        exit(1);
-    }
-    entry->name = name;
-    entry->file = file;
-    entry->line = line;
-    entry->run = run;
+/* `entry` is the registration's own static storage, which cuno_test
+ * places: linking it allocates nothing before `main` (testing.md, "Common
+ * rules", "Bundled runtime"). */
+void cuno_test_register(cuno_test_entry *entry) {
     /* Kept in order of file, then line, after any registered at the same
      * place: compilers run a file's initialisers in different orders (GCC
      * runs its constructors last first), and the list is the same on all.
@@ -369,7 +354,10 @@ static int cuno_test_open(void) {
     return 1;
 }
 
-static int cuno_test_main(int argc, char **argv) {
+/* `release`, when there is one, frees the copies `main` made of the
+ * arguments: called once the test is found, before it runs, so that what
+ * the test sees allocated is its own (testing.md, "Common rules"). */
+static int cuno_test_main(int argc, char **argv, void (*release)(int, char **)) {
     const cuno_test_entry *entry;
     if (!cuno_test_check_names()) {
         return 1;
@@ -409,6 +397,9 @@ static int cuno_test_main(int argc, char **argv) {
     if (!cuno_test_open()) {
         return 2;
     }
+    if (release != NULL) {
+        release(argc, argv);
+    }
     entry->run(NULL);
     fputs("done", cuno_test_out);
     cuno_test_end_record();
@@ -432,6 +423,13 @@ static int cuno_test_main(int argc, char **argv) {
 #if defined(_MSC_VER)
 #pragma comment(lib, "shell32")
 #endif
+static void cuno_test_release(int argc, char **argv) {
+    int i;
+    for (i = 0; i < argc; i++) {
+        free(argv[i]);
+    }
+    free(argv);
+}
 int main(void) {
     int argc = 0;
     wchar_t **wargv;
@@ -475,10 +473,11 @@ int main(void) {
             WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, argv[i], size, NULL, NULL);
         }
     }
-    return cuno_test_main(argc, argv);
+    LocalFree(wargv);
+    return cuno_test_main(argc, argv, cuno_test_release);
 }
 #else
-int main(int argc, char **argv) { return cuno_test_main(argc, argv); }
+int main(int argc, char **argv) { return cuno_test_main(argc, argv, NULL); }
 #endif
 
 #endif /* CUNO_TEST_NO_MAIN */
