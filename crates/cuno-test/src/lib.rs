@@ -405,16 +405,7 @@ fn list(
         r.case,
     )
     .map(|names| {
-        // Each with what it expects: the crash text of a test that should
-        // end abnormally (`testing.md`, "Tests that expect a crash").
-        let tests = (names.into_iter())
-            .map(|name| {
-                let crash = (registrations.iter())
-                    .find(|r| r.name == name)
-                    .and_then(|r| r.crash.clone());
-                ToRun { name, crash }
-            })
-            .collect();
+        let tests = names.into_iter().map(|name| ToRun { name }).collect();
         (tests, registered)
     })
     .map_err(|e| ListFailure {
@@ -591,11 +582,10 @@ fn junit_case(r: &TestRun<'_>, outcome: &Outcome) -> junit::Case {
     }
 }
 
-/// A test to run, and the crash text it expects, if it expects one.
+/// A test to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ToRun {
     name: String,
-    crash: Option<String>,
 }
 
 /// Runs `test` of `exe` alone, its result in `file`, and judges it by that
@@ -635,7 +625,6 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     };
-    let text_read = text.clone();
     let (report, note) = match text {
         Ok(text) => match exe.framework.parse_report(name, text.as_deref()) {
             Ok(report) => (report, None),
@@ -644,9 +633,11 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
         Err(note) => (no_report(), Some(note)),
     };
     let ending = how_ended(output.code, output.signal);
-    if let Some(text) = &test.crash {
-        let started = matches!(text_read, Ok(Some(_)));
-        let (verdict, note) = crash_verdict(&report, &output, started, note, text, ending);
+    // A test that declared it expects to stop is judged by that
+    // (`testing.md`, "Tests that expect a crash").
+    if let Some(text) = report.crash.clone() {
+        // Only a result that was read holds a declaration: no note here.
+        let (verdict, note) = crash_verdict(&report, &output, &text, ending);
         return Outcome {
             name: name.to_owned(),
             output,
@@ -693,24 +684,19 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
     }
 }
 
-/// The verdict on a test that expects a crash with `text` in its standard
-/// error (`testing.md`, "Tests that expect a crash"): it passes when its
-/// process ended abnormally, that is without reporting a result and with
-/// an exit code other than 0, with no failed check, and `text` (empty or
-/// not) is in what it wrote to standard error, a CRLF read as LF. A test
-/// that never `started` (no result file: the runtime stopped before
-/// running it) did not crash. `ending` says how it ended.
+/// The verdict on a test that declared it expects a crash with `text` in
+/// its standard error (`testing.md`, "Tests that expect a crash"): it
+/// passes when its process then ended abnormally, that is without
+/// reporting a result and with an exit code other than 0, with no failed
+/// check, and `text` (empty or not) is in what it wrote to standard error,
+/// a CRLF read as LF. Having declared it, the test had started. `ending`
+/// says how it ended.
 fn crash_verdict(
     report: &Report,
     output: &ProcessOutput,
-    started: bool,
-    note: Option<String>,
     text: &str,
     ending: String,
 ) -> (Verdict, Option<String>) {
-    if let Some(note) = note {
-        return (Verdict::Failed, Some(note));
-    }
     // A failed check is the test's own failure, whatever came after.
     if !report.failures.is_empty() {
         return (Verdict::Failed, None);
@@ -731,12 +717,6 @@ fn crash_verdict(
                 Some(String::from(
                     "the test was expected to crash, but ended with exit code 0",
                 )),
-            );
-        }
-        Ending::Unfinished if !started => {
-            return (
-                Verdict::Failed,
-                Some(format!("the test ended before it started ({ending})")),
             );
         }
         Ending::Unfinished => {}
@@ -787,6 +767,7 @@ fn no_report() -> Report {
         failures: Vec::new(),
         infos: Vec::new(),
         ending: Ending::Unfinished,
+        crash: None,
     }
 }
 
@@ -985,29 +966,37 @@ mod tests {
         }
     }
 
-    /// A test expecting a crash passes on an abnormal end with its text in
-    /// standard error, a CRLF there read as LF, and shows how it ended; it
-    /// fails when its process ended before the test started (no result
-    /// file: the runtime refused to run it), however it ended.
+    /// A test that declared a crash (`crash` record) passes on an abnormal
+    /// end with its text in standard error, a CRLF there read as LF, and
+    /// shows how it ended. One that stopped before declaring is an ordinary
+    /// test that crashed, and fails; so does one that never started (no
+    /// result file), however it ended.
     ///
-    /// Mutation: search standard error as written, take a test that never
-    /// started for a crash, or report the crash it expected as anything but
-    /// a pass in the JUnit report; this test fails.
+    /// Mutation: search standard error as written, take a stop with no
+    /// declaration for the expected one, or report the crash it expected as
+    /// anything but a pass in the JUnit report; this test fails.
     #[test]
-    fn a_crash_test_needs_its_text_and_a_start() {
+    fn a_crash_test_needs_its_declaration_and_text() {
         let mut fake = Fake::default();
         fake.lists.insert(
             PathBuf::from("C:/p/app.exe"),
-            Ok("test\ttwo lines\tC:/p/src/a.cpp\t1\tmacro\t0\tone\\ntwo\n\
-                test\tnever ran\tC:/p/src/a.cpp\t2\tmacro\t0\t\n"
-                .into()),
+            Ok(listing(&["two lines", "too early", "never ran"])),
         );
         fake.tests.insert(
             "two lines".into(),
             Script {
-                records: Some(""),
+                records: Some("crash\tone\\ntwo\n"),
                 code: Some(3),
                 stderr: "one\r\ntwo\r\n",
+                ..Script::default()
+            },
+        );
+        fake.tests.insert(
+            "too early".into(),
+            Script {
+                records: Some(""),
+                code: Some(3),
+                stderr: "anything\n",
                 ..Script::default()
             },
         );
@@ -1025,10 +1014,18 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("---- never ran ----\nthe test ended before it started (exit code 2)\n"),
+            text.contains(
+                "---- too early ----\nthe test ended without reporting a result (exit code 3)\n"
+            ),
             "{text}"
         );
-        assert_eq!((summary.passed, summary.failed), (1, 1), "{text}");
+        assert!(
+            text.contains(
+                "---- never ran ----\nthe test ended without reporting a result (exit code 2)\n"
+            ),
+            "{text}"
+        );
+        assert_eq!((summary.passed, summary.failed), (1, 2), "{text}");
         // In the JUnit report, the crash it expected is a pass.
         let cases = &summary.suites[0].cases;
         let two = cases.iter().find(|c| c.name == "two lines").unwrap();

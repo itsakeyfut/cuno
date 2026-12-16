@@ -124,7 +124,7 @@ cuno_test("add is commutative") {
 
 ## 止まることを確かめる
 
-不正な入力で止まること（`abort` や `assert`）も、テストにできます。`cuno_test_crashes` の 2 つ目の引数は、そのとき標準エラーに出るはずの文言です。
+不正な入力で止まること（`abort` や `assert`）も、テストにできます。止まるはずの場所の前で `cuno_expect_crash` を呼び、そのとき標準エラーに出るはずの文言を渡します。
 
 ```c
 // src/parse.c
@@ -145,13 +145,14 @@ int parse_length(const char *text) {
 
 #include <cuno/test.h>
 
-cuno_test_crashes("null input is refused", "parse: null input") {
+cuno_test("null input is refused") {
+    cuno_expect_crash("parse: null input");
     parse_length(NULL);
 }
 ```
 
 - プロセスが異常終了し（クラッシュ、`abort`、サニタイザの報告など）、標準エラーにその文言があれば成功です。文言を `""` にすると、止まっただけで成功します。
-- 最後まで動いて終わったら失敗です。別の理由で止まった（文言がない）ときも失敗なので、想定どおりの場所で止まったことまで確かめられます。
+- 最後まで動いて終わったら失敗です。別の理由で止まった（文言がない）ときや、`cuno_expect_crash` より前で止まったときも失敗なので、想定どおりの場所で止まったことまで確かめられます。
 - `assert` は `--release` では消えるので、`assert` で止まることを確かめるテストは開発のビルドで動かします。文言には、メッセージの ASCII の部分を選びます（MSVC の `assert` は ASCII 以外を `?` にします）。
 - テストはテストごとに別のプロセスで動くので、止まるのはそのテストだけです。ほかのテストは続きます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
 

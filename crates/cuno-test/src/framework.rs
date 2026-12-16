@@ -139,7 +139,6 @@ impl Framework {
                             line: number(place, "line"),
                             macro_api: false,
                             unit: 0,
-                            crash: None,
                         }
                     })
                     .collect())
@@ -154,7 +153,6 @@ impl Framework {
                         line: attribute_number(test, "line"),
                         macro_api: false,
                         unit: 0,
-                        crash: None,
                     })
                     .collect())
             }
@@ -210,6 +208,7 @@ impl Framework {
                     failures,
                     infos: Vec::new(),
                     ending,
+                    crash: None,
                 })
             }
             Framework::Catch2 => {
@@ -249,6 +248,7 @@ impl Framework {
                     } else {
                         Ending::Done
                     },
+                    crash: None,
                 })
             }
         }
@@ -443,6 +443,7 @@ fn doctest_report(
         failures,
         infos: Vec::new(),
         ending: Ending::Done,
+        crash: None,
     })
 }
 
@@ -482,7 +483,6 @@ fn registration(name: String, test: &Value) -> Registration {
         line: number(test, "line"),
         macro_api: false,
         unit: 0,
-        crash: None,
     }
 }
 
@@ -908,6 +908,7 @@ mod tests {
             failures: Vec::new(),
             infos: Vec::new(),
             ending: Ending::Done,
+            crash: None,
         };
         for code in [Some(4), Some(1), None] {
             assert!(!Framework::Catch2.ended_cleanly(&done, code), "{code:?}");

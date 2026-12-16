@@ -942,18 +942,19 @@ fn a_normal_build_compiles_no_test() {
     }
 }
 
-/// A test expecting a crash, in C and in each C++ standard, under the
-/// promised warning flags: with `CUNO_TEST` it registers and `--list`
-/// gives its text; without, it compiles to nothing that needs the runtime
-/// (testing.md, "Tests that expect a crash", "Common rules").
+/// A crash declared in a test, in C and in each C++ standard, under the
+/// promised warning flags: with `CUNO_TEST` the test writes the `crash`
+/// record with its text when it reaches the declaration; without, it
+/// compiles to nothing that needs the runtime (testing.md, "Tests that
+/// expect a crash", "Common rules").
 ///
-/// Mutation: drop or misspell `cuno_test_crashes` for a normal build, pass
-/// its text through an old-style cast, or register it as a plain test;
-/// this test fails.
+/// Mutation: write no record or another text, pass the text through an
+/// old-style cast, or leave `cuno_expect_crash` undefined without
+/// `CUNO_TEST`; this test fails.
 #[test]
 fn a_crash_test_registers_and_builds_cleanly() {
     let source = |name: &str| {
-        format!("#include <cuno/test.h>\ncuno_test_crashes(\"{name}\", \"why\") {{}}\n")
+        format!("#include <cuno/test.h>\ncuno_test(\"{name}\") {{ cuno_expect_crash(\"why\"); }}\n")
     };
     let main = "int main(void) { return 0; }\n";
     for &compiler in COMPILERS {
@@ -981,16 +982,11 @@ fn a_crash_test_registers_and_builds_cleanly() {
         let Some(exe) = build(&p, compiler, &files(true), true, "crash") else {
             continue;
         };
-        let listed = list(&p, &exe);
-        for (name, file) in [
-            ("c stops", "c.c"),
-            ("cxx17 stops", "cxx17.cpp"),
-            ("cxx20 stops", "cxx20.cpp"),
-            ("cxx23 stops", "cxx23.cpp"),
-        ] {
-            assert!(
-                listed.contains(&format!("test {name} {file} 2 macro 0 why")),
-                "{}: {listed}",
+        for name in ["c stops", "cxx17 stops", "cxx20 stops", "cxx23 stops"] {
+            assert_eq!(
+                exact(&p, &exe, name),
+                (Some(0), "crash why\ndone".to_owned()),
+                "{} {name}",
                 compiler.name()
             );
         }

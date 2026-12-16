@@ -42,10 +42,9 @@ typedef struct cuno_test_value {
 
 void cuno_test_register_macro(const char *name, const char *file, int line,
                               void (*run)(void *));
-/* A test that passes when its process ends abnormally with `text` in its
- * standard error (testing.md, "Tests that expect a crash"). */
-void cuno_test_register_crash(const char *name, const char *text, const char *file, int line,
-                              void (*run)(void *));
+/* From here on the test passes when its process ends abnormally with
+ * `text` in its standard error (testing.md, "Tests that expect a crash"). */
+void cuno_test_expect_crash(const char *text);
 void cuno_test_fail(const char *file, int line, const char *message, int fatal);
 void cuno_test_values_failed(const char *file, int line, const char *what, const char *left,
                              const char *right, int fatal);
@@ -237,8 +236,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define CUNO_TEST_COUNTER_QUIET
 #define CUNO_TEST_COUNTER_LOUD
 #endif
-/* `call` registers test `id` with the runtime: cuno_test_register_macro or
- * cuno_test_register_crash, made at the program's start. */
+/* `call` registers test `id` with the runtime (cuno_test_register_macro),
+ * made at the program's start. */
 #if defined(__cplusplus)
 #define CUNO_TEST_REGISTER(id, call)                                                           \
     static const int CUNO_TEST_CAT(cuno_test_registered_, id) = (call, 0);
@@ -268,13 +267,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #ifdef CUNO_TEST
 #define cuno_test(name)                                                                        \
     CUNO_TEST_COUNTER_QUIET CUNO_TEST_AT(name, __COUNTER__) CUNO_TEST_COUNTER_LOUD
-#define cuno_test_crashes(name, text)                                                          \
-    CUNO_TEST_COUNTER_QUIET CUNO_TEST_CRASH_AT(name, text, __COUNTER__) CUNO_TEST_COUNTER_LOUD
 #define CUNO_TEST_AT(name, id)                                                                 \
     CUNO_TEST_DEFINE(id, cuno_test_register_macro(name, __FILE__, __LINE__,                    \
-                                                  CUNO_TEST_CAT(cuno_test_run_, id)))
-#define CUNO_TEST_CRASH_AT(name, text, id)                                                     \
-    CUNO_TEST_DEFINE(id, cuno_test_register_crash(name, text, __FILE__, __LINE__,             \
                                                   CUNO_TEST_CAT(cuno_test_run_, id)))
 #define CUNO_TEST_DEFINE(id, call)                                                             \
     static void CUNO_TEST_CAT(cuno_test_body_, id)(void);                                      \
@@ -295,7 +289,6 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define cuno_test(name)                                                                        \
     CUNO_TEST_COUNTER_QUIET CUNO_TEST_UNUSED static inline void CUNO_TEST_CAT(                 \
         cuno_test_body_, __COUNTER__)(void) CUNO_TEST_COUNTER_LOUD
-#define cuno_test_crashes(name, text) cuno_test(name)
 #endif
 
 #define CUNO_TEST_TRUTH(e, expected, fatal)                                                    \
@@ -338,5 +331,6 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define cuno_require_approx(a, b, epsilon) CUNO_TEST_APPROX(a, b, epsilon, 1)
 #define cuno_info(...) cuno_test_infof(__VA_ARGS__)
 #define cuno_skip(reason) cuno_test_skip(reason)
+#define cuno_expect_crash(text) cuno_test_expect_crash(text)
 
 #endif
