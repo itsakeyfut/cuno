@@ -290,6 +290,12 @@ fn compile_and_link(
             if lto {
                 link.arg("-flto");
             }
+            // MinGW's C++ runtime linked in: the executables here are run
+            // directly, without the compiler's directory that cuno puts on
+            // `PATH`, so another toolchain's libstdc++-6.dll would be loaded.
+            if cfg!(windows) {
+                link.args(["-static-libstdc++", "-static-libgcc"]);
+            }
         }
     }
     let path = p.path().join(&exe);
@@ -1084,6 +1090,170 @@ fn failures_show_their_values_and_fields_are_escaped() {
                 compiler.name()
             );
         }
+    }
+}
+
+const TEXT_C: &str = r#"#include <stddef.h>
+#include <cuno/test.h>
+cuno_test("c_text") {
+    char buf[4] = {'a', 'b', 'c', 0};
+    const char *none = NULL;
+    cuno_check_eq(buf, "abc");
+    cuno_check_lt("ab", "abc");
+    cuno_check_eq(none, NULL);
+    cuno_check_ne(none, "x");
+    cuno_check_eq("a\tb\"c\\", "abd");
+    cuno_check_eq(none, "x");
+}
+cuno_test("c_long") {
+    char big[301];
+    int i;
+    for (i = 0; i < 300; i++) {
+        big[i] = (char)('a' + i % 26);
+    }
+    big[300] = 0;
+    cuno_check_eq(big, "x");
+}
+"#;
+
+const SHOWN_CPP: &str = r#"#include <ostream>
+#include <string>
+#include <string_view>
+#include <cuno/test.h>
+struct Vec3 { int x, y, z; };
+inline bool operator==(const Vec3 &a, const Vec3 &b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+inline std::ostream &operator<<(std::ostream &o, const Vec3 &v) { return o << "(" << v.x << ", " << v.y << ", " << v.z << ")"; }
+enum class State : unsigned char { idle, running = 200 };
+cuno_test("cxx_text") {
+    std::string s = "abc";
+    const char *none = nullptr;
+    cuno_check_eq(s, "abc");
+    cuno_check_eq(std::string_view("abc"), s);
+    cuno_check_eq(s.c_str(), s);
+    cuno_check_lt(s, std::string("abd"));
+    cuno_check_eq(none, nullptr);
+    cuno_check_ne(none, s);
+    cuno_check_eq(s, std::string("ab\ncd"));
+}
+cuno_test("cxx_enum") { cuno_check_eq(State::running, State::running); cuno_check_eq(State::idle, State::running); }
+cuno_test("cxx_shown") { cuno_check_eq((Vec3{1, 2, 3}), (Vec3{1, 2, 3})); cuno_check_eq((Vec3{1, 2, 3}), (Vec3{1, 2, 4})); }
+"#;
+
+const UNSHOWN_CPP: &str = r#"#include <cuno/test.h>
+struct Vec2 { int x, y; };
+inline bool operator==(const Vec2 &a, const Vec2 &b) { return a.x == b.x && a.y == b.y; }
+cuno_test("cxx_unshown") { cuno_check_eq((Vec2{1, 2}), (Vec2{1, 2})); cuno_check_eq((Vec2{1, 2}), (Vec2{1, 3})); }
+"#;
+
+/// Text compares by its characters and other C++ values through their own
+/// operators, and a failure shows each as `testing.md`, "Comparing and
+/// displaying values", says: text quoted and escaped, cut at 256 bytes
+/// with its size; a null text as `NULL`; a scoped enum as its underlying
+/// value; a type through `operator<<` where `<ostream>` came first, and as
+/// `{?}` where it did not. A pointer against text compares addresses.
+///
+/// Mutations, each failing this test:
+/// - compare two texts by their addresses again (`cuno_test_order`), or
+///   drop `char *` from C's `_Generic`, or C++'s text check;
+/// - drop an escape, or the cut at 256 bytes, in `cuno_test_format_text`;
+/// - read a null text rather than comparing it unread;
+/// - take a scoped enum other than as its underlying value;
+/// - ignore `<ostream>`'s marker (`CUNO_TEST_SHOWS`), or show `{?}` for a
+///   type with `operator<<`.
+#[test]
+fn text_and_cxx_values_compare_and_show_as_they_are() {
+    for &compiler in COMPILERS {
+        let p = Project::new()
+            .file("text.c", TEXT_C)
+            .file("shown.cpp", SHOWN_CPP)
+            .file("unshown.cpp", UNSHOWN_CPP);
+        let Some(exe) = build(
+            &p,
+            compiler,
+            &[
+                ("text.c", TEST),
+                ("shown.cpp", CXX17),
+                ("unshown.cpp", CXX17),
+            ],
+            true,
+            "text",
+        ) else {
+            continue;
+        };
+        let alphabet: String = (0..=255u8).map(|i| char::from(b'a' + i % 26)).collect();
+        let expected = [
+            (
+                "c_text",
+                r#"fail text.c:10 eq("a\\tb\\"c\\\\", "abd") failed\n  left:  "a\\tb\\"c\\\\"\n  right: "abd"
+fail text.c:11 eq(none, "x") failed\n  left:  NULL\n  right: "x"
+done"#
+                    .to_owned(),
+            ),
+            (
+                "c_long",
+                format!(
+                    "fail text.c:20 eq(big, \"x\") failed\\n  left:  \"{alphabet}\" ... (300 bytes)\\n  right: \"x\"\ndone"
+                ),
+            ),
+            (
+                "cxx_text",
+                r#"fail shown.cpp:18 eq(s, std::string("ab\\ncd")) failed\n  left:  "abc"\n  right: "ab\\ncd"
+done"#
+                    .to_owned(),
+            ),
+            (
+                "cxx_enum",
+                "fail shown.cpp:20 eq(State::idle, State::running) failed\\n  left:  0\\n  right: 200\ndone"
+                    .to_owned(),
+            ),
+            (
+                "cxx_shown",
+                "fail shown.cpp:21 eq((Vec3{1, 2, 3}), (Vec3{1, 2, 4})) failed\\n  left:  (1, 2, 3)\\n  right: (1, 2, 4)\ndone"
+                    .to_owned(),
+            ),
+            (
+                "cxx_unshown",
+                "fail unshown.cpp:4 eq((Vec2{1, 2}), (Vec2{1, 3})) failed\\n  left:  {?}\\n  right: {?}\ndone"
+                    .to_owned(),
+            ),
+        ];
+        for (name, events) in expected {
+            assert_eq!(
+                exact(&p, &exe, name),
+                (Some(1), events),
+                "{}: {name}",
+                compiler.name()
+            );
+        }
+    }
+}
+
+/// Comparing two values of a C++ type with no operator for the comparison
+/// is a compile error that says so, not one from inside the header.
+///
+/// Mutation: drop the `static_assert` in `cuno_test_operator`; this test
+/// fails.
+#[test]
+fn a_type_without_the_operator_is_refused_by_name() {
+    for &compiler in COMPILERS {
+        let p = Project::new().file(
+            "none.cpp",
+            "#include <cuno/test.h>\nstruct P { int x; };\n\
+             cuno_test(\"none\") { cuno_check_lt((P{1}), (P{2})); }\n",
+        );
+        let Some(cmd) = compile(compiler, CXX17, &p.path().join("none.cpp"), "none.obj") else {
+            continue;
+        };
+        let run = p.run_command(cmd);
+        let out = format!("{}{}", run.stdout, run.stderr);
+        assert_ne!(run.code, Some(0), "{}:\n{out}", compiler.name());
+        assert!(
+            out.contains(
+                "cuno_check_lt / cuno_require_lt: the two values have no < to compare them with"
+            ),
+            "{}:\n{out}",
+            compiler.name()
+        );
     }
 }
 

@@ -77,10 +77,31 @@ cuno_test("add works") {
 | `cuno_expect_crash("text")` | Expects the process to terminate abnormally from this point on (see "Tests that expect a crash" below) |
 | `cuno_check(expr)` / `cuno_require(expr)` | Whether the expression is true. check continues, require aborts |
 | `cuno_check_false(expr)` / `cuno_require_false(expr)` | Whether the expression is false |
-| `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge(a, b)` | Comparisons. Display the values of both sides on failure (`cuno_require_` versions also exist) |
+| `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge(a, b)` | Comparisons. Display the values of both sides on failure (`cuno_require_` versions also exist). Strings are compared by content, and C++ types with that type's operators (see "Comparing and displaying values" below) |
 | `cuno_check_approx(a, b, tolerance)` | Floating-point comparison |
 | `cuno_info(...)` | Supplementary information displayed together with a failure |
 | `cuno_skip(reason)` | Marks the test as skipped |
+
+### Comparing and displaying values
+
+Comparisons such as `cuno_check_eq` choose how to compare from the kinds of the two sides.
+
+| Both sides | How they are compared | Displayed on failure |
+|---|---|---|
+| Numbers (integers, floating-point numbers, `bool`, enumerations) | By value. Integers of different signedness are also compared by their values (`-1` is less than `0u`) | The value. An enumeration (including `enum class`) shows its underlying integer value |
+| Both strings | By content (`lt` and the like use lexicographic byte order) | The content in quotes, with line breaks and the like escaped. Anything beyond 256 bytes is omitted, and the total byte count is added |
+| Pointers (including when only one side is a string) | By address | The address. A null pointer is shown as `NULL` |
+| Any other C++ type | With that type's operators (`==`, `<`, etc.) | What `operator<<` writes. `{?}` when it cannot be written |
+
+- **Strings**: in C, `char *`, `const char *` and arrays of `char`. In C++, in addition, string types that have `data()`, `size()` and `length()` (`std::string`, `std::string_view`, etc.; not `std::vector<char>`, which has no `length()`).
+  - Only when both sides are strings are they compared by content. When one side is a pointer, as in `cuno_check_eq(p, NULL)`, they are compared by address (so a null check can be written as it is). To compare the addresses of `char *`, cast them to `(const void *)` before passing them.
+  - Two nulls are equal. When only one side is null, they are unequal, without reading the content.
+  - C strings (pointers and arrays) must be terminated by `\0`.
+  - `signed char *` and `unsigned char *` are compared by address, as sequences of bytes rather than strings.
+  - Reason: if `cuno_check_eq(name, "abc")` compared addresses, it would fail even when the contents are the same, and with a compiler that merges identical literals into one it would pass without looking at the content (reporting success and being wrong). Macros that spell out the way of comparing (GoogleTest's `EXPECT_STREQ`) make users remember which one to use.
+- **Any other C++ type**: comparing a type that has no operator is a compile error that says the values cannot be compared.
+  - `operator<<` is used for display only when `<ostream>` (or a header that includes it, such as `<iostream>` or `<sstream>`) is included before `cuno/test.h`. Otherwise `{?}` is shown. Whether the check passes does not depend on the display; it is decided by the type's operators. What is written is cut when it is long, with `...` added.
+  - Reason: if `cuno/test.h` included `<ostream>`, it would cost 160 to 470 ms per C++ test file (measured in #932 with cl, clang and GCC). cuno's header keeps its cost per file at or below doctest's ("Lightweight" under "Requirements for A" above).
 
 ### Tests that expect a crash
 
