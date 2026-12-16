@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use support::archive::{sha256, tar};
-use support::compilers::{Compiler, Language, require, require_on_path};
+use support::compilers::{Compiler, Language, require, require_llvm_tool, require_on_path};
 use support::{Project, Run};
 
 /// The compilers of this system: MSVC and clang-cl are Windows'.
@@ -620,7 +620,7 @@ fn sanitized(name: &str, compiler: Compiler) {
 #[test]
 fn recipes_are_built_alike_for_lint_and_build() {
     if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none()
-        || require_on_path("clang-tidy").is_none()
+        || require_llvm_tool("clang-tidy").is_none()
     {
         return;
     }
