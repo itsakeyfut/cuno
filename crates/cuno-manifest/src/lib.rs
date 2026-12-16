@@ -23,12 +23,12 @@ pub use diagnostic::{ConfigError, ConfigWarning, Location, refuse_misspelt, show
 pub use edit::{WrittenDependency, remove_dependencies, set_dependency, set_vendor_dir};
 pub use glob::Glob;
 pub use manifest::{
-    BaseFiles, Bin, BuildTable, CompilerName, Dependency, DependencyKey, DependencyRefusal,
-    DependencySource, Fmt, FmtStyle, Framework, GitBase, GitReference, Inherited, Lib, LibKind,
-    Lint, LintPreset, Loaded, Manifest, NOT_YET_DEPENDENCY_KEYS, NoBases, Os, PUBLIC_HEADERS,
-    Package, Profile, ProfileTable, RESERVED_PROFILE_NAMES, RootedExclude, Test, UnityExclude,
-    api_macro, check_name, dependency_value_refusal, parse_manifest, standard_key,
-    unreadable_by_clang_format, valid_package_name, version_requirement,
+    BaseFiles, Bin, BuildTable, CompilerName, DEFAULT_TEST_TIMEOUT, Dependency, DependencyKey,
+    DependencyRefusal, DependencySource, Fmt, FmtStyle, Framework, GitBase, GitReference,
+    Inherited, Lib, LibKind, Lint, LintPreset, Loaded, Manifest, NOT_YET_DEPENDENCY_KEYS, NoBases,
+    Os, PUBLIC_HEADERS, Package, Profile, ProfileTable, RESERVED_PROFILE_NAMES, RootedExclude,
+    Test, UnityExclude, api_macro, check_name, dependency_value_refusal, parse_manifest,
+    standard_key, unreadable_by_clang_format, valid_package_name, version_requirement,
 };
 pub use project::{
     MANIFEST, ManifestIn, Project, find_project, manifest_in, resolve_path, wrong_case,

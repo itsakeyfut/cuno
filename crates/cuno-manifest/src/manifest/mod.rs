@@ -643,7 +643,13 @@ pub struct Test {
     /// Where `framework` is written, when it is: where a framework fetched
     /// for the tests is said to come from.
     pub location: Option<crate::Location>,
+    /// `timeout`: how many seconds one test may run before it is stopped,
+    /// `0` for no limit (`docs/en/specs/testing.md`, "Execution").
+    pub timeout: u64,
 }
+
+/// `[test] timeout` when it is not written.
+pub const DEFAULT_TEST_TIMEOUT: u64 = 60;
 
 macro_rules! choices {
     ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
@@ -869,6 +875,7 @@ impl Default for Test {
         Test {
             framework: Framework::Cuno,
             location: None,
+            timeout: DEFAULT_TEST_TIMEOUT,
         }
     }
 }
@@ -1147,6 +1154,7 @@ struct RawLib {
 #[serde(expecting = "a table")]
 struct RawTest {
     framework: Option<String>,
+    timeout: Option<toml::Value>,
 }
 
 /// The keys cuno knows in the table at `parent` of a `Cuno.toml`, a
@@ -2258,19 +2266,24 @@ impl Check<'_> {
             }
         }
 
-        let test = match raw.test.and_then(|t| t.framework) {
-            None => Test::default(),
-            Some(name) => Test {
-                framework: self
-                    .choice(
-                        "test.framework",
-                        Some(name),
-                        Framework::parse,
-                        Framework::ALL,
-                    )?
-                    .unwrap_or(Framework::Cuno),
-                location: Some(self.doc.locate("test.framework")),
-            },
+        let raw_test = raw.test.unwrap_or_default();
+        let test = Test {
+            timeout: self.test_timeout(raw_test.timeout)?,
+            ..match raw_test.framework {
+                None => Test::default(),
+                Some(name) => Test {
+                    framework: self
+                        .choice(
+                            "test.framework",
+                            Some(name),
+                            Framework::parse,
+                            Framework::ALL,
+                        )?
+                        .unwrap_or(Framework::Cuno),
+                    location: Some(self.doc.locate("test.framework")),
+                    ..Test::default()
+                },
+            }
         };
 
         let fmt = self.fmt_layer("fmt", raw.fmt.unwrap_or_default())?;
@@ -2839,6 +2852,21 @@ impl Check<'_> {
         Ok(rules)
     }
 
+    /// `[test] timeout`: whole seconds, `0` for no limit.
+    fn test_timeout(&self, raw: Option<toml::Value>) -> Result<u64, ConfigError> {
+        match raw {
+            None => Ok(DEFAULT_TEST_TIMEOUT),
+            Some(toml::Value::Integer(seconds)) if seconds >= 0 => Ok(seconds.unsigned_abs()),
+            Some(other) => Err(self.error(
+                "test.timeout",
+                format!(
+                    "`test.timeout` is {other} in {}, which is not a number of seconds (0 or more)",
+                    self.doc.file.display()
+                ),
+            )),
+        }
+    }
+
     fn opt_level(
         &self,
         path: &str,
@@ -3045,6 +3073,22 @@ mod tests {
 
     pub(super) fn read(text: &str) -> Result<Loaded<Manifest>, ConfigError> {
         parse_manifest(text, Path::new("Cuno.toml"), &root())
+    }
+
+    /// `[test] timeout`: 60 seconds unless written, the number written,
+    /// and `0` for none (`docs/en/specs/manifest.md`, "`[test]`").
+    ///
+    /// Mutation: change the default, or ignore the value written; this
+    /// test fails.
+    #[test]
+    fn test_timeout_defaults_to_sixty_seconds() {
+        let base = "[package]\nname = \"t\"\nversion = \"0.1.0\"\n";
+        assert_eq!(read(base).unwrap().value.test.timeout, 60);
+        let with = |text: &str| read(&format!("{base}[test]\n{text}")).unwrap().value.test;
+        assert_eq!(with("timeout = 5\n").timeout, 5);
+        assert_eq!(with("timeout = 0\n").timeout, 0);
+        let both = with("framework = \"doctest\"\ntimeout = 7\n");
+        assert_eq!((both.framework, both.timeout), (Framework::Doctest, 7));
     }
 
     /// `[lib]` alone is a static library with `include/` for its public
@@ -3394,6 +3438,16 @@ indent-width = 2
                 "not a version requirement",
             ),
             ("[test]\nframework = \"unity\"\n", 5, "not one of cuno"),
+            (
+                "[test]\ntimeout = -1\n",
+                5,
+                "is -1 in Cuno.toml, which is not a number of seconds (0 or more)",
+            ),
+            (
+                "[test]\ntimeout = \"60s\"\n",
+                5,
+                "which is not a number of seconds (0 or more)",
+            ),
             (
                 "[lib]\nkind = \"dynamic\"\n",
                 5,

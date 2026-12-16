@@ -193,7 +193,19 @@ cuno_test("null is refused") {
 - The working directory during test execution is the **project root** (same as `cuno run`).
 - Tests run in parallel. The degree of parallelism is set with the common option `-j` (default is the number of CPU cores).
 - Both standard output and standard error during tests are captured, and shown only for failed tests. `--nocapture` always shows them.
-- Tests have no timeout (same as cargo). Users interrupt tests that hang.
+- **Time limit**: when a test runs longer than `[test] timeout` seconds ([Configuration files specification](manifest.md#test); the default is 60 seconds, `--timeout <seconds>` overrides it, and `0` means no limit), cuno ends the test's process and the processes it started, fails that test, and goes on with the remaining tests.
+  - The failure details say so as follows.
+
+    ```text
+    the test did not finish within 60 seconds and was stopped
+    help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>
+    ```
+
+  - In the JUnit report it is an `error`, like a test that ended without writing its result, and its `type` is `timed out after 60s`.
+  - How the processes are ended: on Windows, the test's process is put in a job object and the whole job is ended. On Linux and macOS, the test's process is started in a new process group and the whole group is ended (`SIGKILL`).
+  - Even for a test that finished in time, once the test's process has ended, the processes it started and left running are ended the same way, and the output up to then is shown. This is so that a process that belongs to no test does not keep the output open and keep cuno waiting.
+  - On Linux and macOS, the terminal's Ctrl+C does not reach the tests' process groups. When cuno receives Ctrl+C, `SIGTERM` or `SIGHUP`, it ends the process groups of the tests that are running, then exits with 128 plus the signal's number (130 for Ctrl+C). On Windows, Ctrl+C reaches the tests too, and when cuno exits, the whole job is ended.
+  - Reason: in C/C++, tests that hang on a deadlock, an infinite loop or waiting for input happen about as often as crashes. Without a limit, cuno waits locally with nothing moving, and on CI it waits until the job's limit and then fails without saying which test it was. There is a default so that users who do not set `timeout` do not wait forever on a hung test either. Unit tests that take more than 60 seconds are rare, and when one does, it fails with the reason and how to fix it. The processes the test started are ended too so that a leftover child process holding the output open does not keep cuno waiting.
 - If even one test fails, the exit code is non-zero.
 
 ### Execution model: one process per test
@@ -202,7 +214,7 @@ cuno_test("null is refused") {
 - Reasons:
   - A process has only one standard output, so the output of tests running in parallel within the same process cannot be separated. Separating processes makes it possible to have both "parallel execution" and "show output only for failed tests".
   - Even if one test crashes (invalid memory access, etc.), the other tests continue and only that test is reported as failed. This is especially important in C/C++.
-- Cost: slower by the cost of process startup (a few ms to a few tens of ms each on Windows). A "run everything in one process" mode is not implemented. We think it can be added later if this becomes a problem at the scale of thousands of tests.
+- Cost: slower by the cost of process startup. In #933, on Windows it took about 14 ms per test (about 12 ms of which was starting the process itself), and 4.2 seconds for 1,000 tests (GoogleTest, running them in one process, took 11 ms). On Linux, 1,000 tests took 0.3 seconds.
 
 ### Contract between cuno and test executables
 

@@ -29,6 +29,7 @@ windows-sys.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
+signal-hook.workspace = true
 
 [dev-dependencies]
 cuno-build.workspace = true
@@ -107,9 +108,10 @@ winreg = "0.56"
 # is not ASCII (cuno-toolchain, Windows only). winreg already depends on it.
 # The terminal's width off Windows, which the progress line is cut to (the
 # cuno binary). tempfile already depends on it.
-rustix = { version = "1.1.6", features = ["termios"] }
+rustix = { version = "1.1.6", features = ["termios", "process"] }
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 # The console's width, which the progress line is cut to (the cuno binary).
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_Console"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Foundation"] }
 
 [workspace.lints.rust]
 # `deny` rather than `forbid`: a small Windows integration module may need an

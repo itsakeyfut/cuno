@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cuno_core::scratch::Scratch;
 use cuno_core::{Env, NameCase, Shell, Style};
@@ -36,17 +36,21 @@ pub struct ProcessOutput {
     pub stdout: Vec<u8>,
     /// What it wrote to stderr.
     pub stderr: Vec<u8>,
+    /// Whether it ran past its time limit and was stopped.
+    pub timed_out: bool,
 }
 
 /// Starts a test executable and waits for it, its output captured.
 pub trait Launcher: Sync {
-    /// Runs `exe` with `args` in `cwd`, with exactly the variables of `env`.
+    /// Runs `exe` with `args` in `cwd`, with exactly the variables of `env`,
+    /// stopping it and what it started once `limit` has passed.
     fn launch(
         &self,
         exe: &Path,
         args: &[OsString],
         env: &Env,
         cwd: &Path,
+        limit: Option<Duration>,
     ) -> io::Result<ProcessOutput>;
 }
 
@@ -60,10 +64,12 @@ impl Launcher for SystemLauncher {
         args: &[OsString],
         env: &Env,
         cwd: &Path,
+        limit: Option<Duration>,
     ) -> io::Result<ProcessOutput> {
-        let output = cuno_core::program::command(exe, args, env, cwd)
-            .stdin(std::process::Stdio::null())
-            .output()?;
+        let output = cuno_core::program::output_within(
+            &mut cuno_core::program::command(exe, args, env, cwd),
+            limit,
+        )?;
         let (code, signal) = match cuno_core::program::Termination::of(output.status) {
             cuno_core::program::Termination::Exited(code) => (Some(code), None),
             cuno_core::program::Termination::Signaled(n) => (None, Some(n)),
@@ -73,6 +79,7 @@ impl Launcher for SystemLauncher {
             signal,
             stdout: output.stdout,
             stderr: output.stderr,
+            timed_out: output.timed_out,
         })
     }
 }
@@ -107,6 +114,9 @@ pub struct TestRun<'a> {
     pub nocapture: bool,
     /// How many tests run at once; zero is taken as one.
     pub jobs: usize,
+    /// How long one test may run before it is stopped and fails, `None`
+    /// for no limit (`testing.md`, "Execution").
+    pub timeout: Option<Duration>,
     /// The project's root: where tests run, what places in failures are
     /// shown relative to, and where `tests/` is.
     pub root: &'a Path,
@@ -323,6 +333,24 @@ fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
     Scratch::new(scratch, command).map_err(|(_, e)| e)
 }
 
+/// How to give a test more time (`testing.md`, "Execution").
+const TIMEOUT_HELP: &str = "raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>";
+
+/// A time limit as a sentence says it: `60 seconds`, `1 second`.
+fn seconds(limit: Option<Duration>) -> String {
+    let n = limit.map_or(0, |l| l.as_secs());
+    if n == 1 {
+        "1 second".to_owned()
+    } else {
+        format!("{n} seconds")
+    }
+}
+
+/// A time limit as JUnit's error type says it: `60s`.
+fn short_seconds(limit: Option<Duration>) -> String {
+    format!("{}s", limit.map_or(0, |l| l.as_secs()))
+}
+
 /// How a process ended as a person reads it: a Windows crash code, which
 /// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
 /// searched for, then its name when cuno names it; a signal by its number,
@@ -375,8 +403,18 @@ fn list(
     let path = cuno_core::program::shown(&exe.path, r.cwd).display();
     let output = r
         .launcher
-        .launch(&exe.path, &args, &env, r.root)
+        .launch(&exe.path, &args, &env, r.root, r.timeout)
         .map_err(|e| ListFailure::new(format!("cannot run {path}: {e}")))?;
+    if output.timed_out {
+        return Err(ListFailure {
+            message: format!(
+                "{path} did not list its tests within {} and was stopped",
+                seconds(r.timeout)
+            ),
+            help: Some(TIMEOUT_HELP),
+            output: Some(output),
+        });
+    }
     if output.code != Some(0) {
         return Err(ListFailure {
             message: format!("{path} {} listing its tests", ended_with(&output)),
@@ -494,9 +532,12 @@ fn run_executable(
             }
             if let Some(note) = &outcome.note {
                 // cuno's words, holding the executable's path and an OS
-                // error: escaped as a message is (`commands.md`, "Format").
-                shell.text(note);
-                shell.raw(b"\n");
+                // error: escaped as a message is (`commands.md`, "Format"),
+                // a line at a time (a time limit's note has a help line).
+                for line in note.lines() {
+                    shell.text(line);
+                    shell.raw(b"\n");
+                }
             }
             // Already shown after the test's line under `--nocapture`.
             if !r.nocapture {
@@ -546,7 +587,14 @@ fn junit_case(r: &TestRun<'_>, outcome: &Outcome) -> junit::Case {
         (Verdict::Failed, Some(how)) => (
             junit::CaseResult::Errored {
                 kind: how.clone(),
-                message: format!("the test ended without reporting a result ({how})"),
+                message: if outcome.output.timed_out {
+                    // The note's first line: the help is the terminal's.
+                    (outcome.note.as_deref().and_then(|n| n.lines().next()))
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    format!("the test ended without reporting a result ({how})")
+                },
             },
             true,
         ),
@@ -602,7 +650,7 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
     let name = test.name.as_str();
     let Invocation { args, vars } = exe.framework.running(name, file);
     let env = with_vars(r.env, vars);
-    let output = match r.launcher.launch(&exe.path, &args, &env, r.root) {
+    let output = match r.launcher.launch(&exe.path, &args, &env, r.root, r.timeout) {
         Ok(output) => output,
         Err(e) => {
             return Outcome {
@@ -619,6 +667,22 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
             };
         }
     };
+    // Stopped by its time limit, whatever it reported or declared: a stop
+    // by cuno is not a crash it expected (`testing.md`, "Execution").
+    if output.timed_out {
+        return Outcome {
+            name: name.to_owned(),
+            output,
+            report: no_report(),
+            verdict: Verdict::Failed,
+            note: Some(format!(
+                "the test did not finish within {} and was stopped\nhelp: {TIMEOUT_HELP}",
+                seconds(r.timeout)
+            )),
+            unfinished: Some(format!("timed out after {}", short_seconds(r.timeout))),
+            seconds: 0.0,
+        };
+    }
     let text = match read_text(file) {
         Ok(text) => Ok(Some(text)),
         // No file is a test that did not finish, which the report says.
@@ -791,6 +855,8 @@ mod tests {
         stderr: &'static str,
         /// Whether `--exact` cannot start the process.
         cannot_start: bool,
+        /// Whether the process ran past its limit and was stopped.
+        timed_out: bool,
     }
 
     /// A launcher that plays scripts instead of starting processes.
@@ -810,6 +876,12 @@ mod tests {
         hold: Duration,
         /// The result file each test was given, in the order they ran.
         results: Mutex<Vec<PathBuf>>,
+        /// The limit each launch was given.
+        limits: Mutex<Vec<Option<Duration>>>,
+        /// Executables whose listing runs past its limit.
+        slow_lists: Vec<PathBuf>,
+        /// The run's limit, when not 60 seconds.
+        timeout: Option<Duration>,
     }
 
     impl Launcher for Fake {
@@ -819,10 +891,19 @@ mod tests {
             args: &[OsString],
             env: &Env,
             _cwd: &Path,
+            limit: Option<Duration>,
         ) -> io::Result<ProcessOutput> {
+            self.limits.lock().unwrap().push(limit);
             let result = PathBuf::from(env.get("CUNO_TEST_RESULT").unwrap());
             if self.unstartable.iter().any(|u| u == exe) {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "not there"));
+            }
+            if args[0] == "--list" && self.slow_lists.iter().any(|u| u == exe) {
+                return Ok(ProcessOutput {
+                    code: Some(1),
+                    timed_out: true,
+                    ..ProcessOutput::default()
+                });
             }
             if args[0] == "--list" && self.no_list_file.iter().any(|u| u == exe) {
                 return Ok(ProcessOutput {
@@ -863,6 +944,7 @@ mod tests {
                 signal: script.signal,
                 stdout: script.stdout.as_bytes().to_vec(),
                 stderr: script.stderr.as_bytes().to_vec(),
+                timed_out: script.timed_out,
             })
         }
     }
@@ -932,6 +1014,7 @@ mod tests {
                 filter,
                 nocapture,
                 jobs,
+                timeout: fake.timeout.or(Some(Duration::from_secs(60))),
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
@@ -964,6 +1047,98 @@ mod tests {
             framework: Framework::Cuno,
             beside: false,
         }
+    }
+
+    /// A listing that runs past the limit is refused with the limit and how
+    /// to raise it, and its executable's tests do not run.
+    ///
+    /// Mutation: ignore `timed_out` when listing; this test fails.
+    #[test]
+    fn a_listing_past_its_limit_is_refused() {
+        let fake = Fake {
+            slow_lists: vec![PathBuf::from("C:/p/a.exe")],
+            ..Fake::default()
+        };
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert!(
+            out.contains("did not list its tests within 60 seconds and was stopped"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>"
+            ),
+            "{out}"
+        );
+        assert_eq!(summary.unlisted, 1);
+    }
+
+    /// A test stopped by its time limit fails with the limit and how to
+    /// raise it, as an `error` in JUnit, even when it had declared a crash;
+    /// the next test still runs; every launch, listing included, is given
+    /// the run's limit (`testing.md`, "Execution").
+    ///
+    /// Mutation: ignore `timed_out`; judge a declared crash before it; give
+    /// a launch no limit; this test fails.
+    #[test]
+    fn a_test_past_its_limit_fails_and_says_so() {
+        // A limit of one second reads in the singular.
+        let mut fake = Fake {
+            timeout: Some(Duration::from_secs(1)),
+            ..Fake::default()
+        };
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["slow"])));
+        fake.tests.insert(
+            "slow".into(),
+            Script {
+                timed_out: true,
+                ..Script::default()
+            },
+        );
+        let (_, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert!(
+            out.contains("the test did not finish within 1 second and was stopped\n"),
+            "{out}"
+        );
+        let mut fake = Fake::default();
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["slow", "fast"])));
+        fake.tests.insert(
+            "slow".into(),
+            Script {
+                records: Some("crash\tx\n"),
+                code: Some(1),
+                timed_out: true,
+                ..Script::default()
+            },
+        );
+        fake.tests.insert("fast".into(), passing());
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert!(out.contains("test slow ... FAILED\n"), "{out}");
+        assert!(out.contains("test fast ... ok\n"), "{out}");
+        assert!(
+            out.contains(
+                "---- slow ----\nthe test did not finish within 60 seconds and was stopped\n\
+                 help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>\n"
+            ),
+            "{out}"
+        );
+        assert_eq!((summary.passed, summary.failed), (1, 1));
+        let slow = summary.suites[0]
+            .cases
+            .iter()
+            .find(|c| c.name == "slow")
+            .unwrap();
+        assert_eq!(
+            slow.result,
+            junit::CaseResult::Errored {
+                kind: "timed out after 60s".into(),
+                message: "the test did not finish within 60 seconds and was stopped".into(),
+            }
+        );
+        assert!((fake.limits.lock().unwrap().iter()).all(|l| *l == Some(Duration::from_secs(60))));
+        assert_eq!(fake.limits.lock().unwrap().len(), 3);
     }
 
     /// A test that declared a crash (`crash` record) passes on an abnormal
@@ -1152,6 +1327,7 @@ mod tests {
                 stdout: "parsing\n",
                 stderr: "",
                 cannot_start: false,
+                timed_out: false,
             },
         );
         fake.tests.insert(
@@ -1302,6 +1478,7 @@ mod tests {
                 filter: None,
                 nocapture: false,
                 jobs: 1,
+                timeout: None,
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
@@ -1560,6 +1737,7 @@ mod tests {
                 stdout: "said once\n",
                 stderr: "",
                 cannot_start: false,
+                timed_out: false,
             },
         );
         let (_, text) = run_with(&fake, &[exe("C:/p/app.exe")], 1, true, None);
@@ -1798,6 +1976,7 @@ mod tests {
                 stdout: "no newline",
                 stderr: "",
                 cannot_start: false,
+                timed_out: false,
             },
         );
         fake.tests.insert(
@@ -1883,7 +2062,7 @@ mod tests {
         .map(OsString::from)
         .collect();
         let out = SystemLauncher
-            .launch(Path::new(&comspec), &args, &env, dir.path())
+            .launch(Path::new(&comspec), &args, &env, dir.path(), None)
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
         let mut lines = stdout.lines();

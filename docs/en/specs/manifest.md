@@ -91,6 +91,7 @@ sources = ["src"]
 
 [test]
 framework = "cuno"         # Test framework to use (cuno / googletest / catch2 / doctest)
+timeout = 60               # Time limit for one test (seconds; 0 means no limit)
 
 [profile.dev]
 opt-level = 0              # Optimization level (0 / 1 / 2 / 3 / "s")
@@ -449,6 +450,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | Item | Default | Description |
 |---|---|---|
 | `framework` | `"cuno"` | Test framework to use |
+| `timeout` | `60` | Time limit for one test (seconds). An integer of 0 or more; `0` means no limit. A test that exceeds it is stopped and fails ([Testing specification](testing.md#execution)). `cuno test --timeout` overrides it |
 
 Values of `framework`:
 

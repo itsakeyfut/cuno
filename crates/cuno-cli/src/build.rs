@@ -282,6 +282,8 @@ pub enum Goal {
         nocapture: bool,
         /// `--junit`: where to write the JUnit report, as given.
         junit: Option<PathBuf>,
+        /// `--timeout`: seconds, over each package's `[test] timeout`.
+        timeout: Option<u64>,
     },
 }
 
@@ -462,6 +464,7 @@ pub fn build(
         filter,
         nocapture,
         junit,
+        timeout,
     } = &goal
     {
         // Each member's tests, in its own root, in the members' order; 0
@@ -525,6 +528,11 @@ pub fn build(
                     filter: filter.as_deref(),
                     nocapture: *nocapture,
                     jobs,
+                    // The option over the package's own; `0` is no limit
+                    // (testing.md, "Execution").
+                    timeout: Some(timeout.unwrap_or(package.manifest.test.timeout))
+                        .filter(|&seconds| seconds > 0)
+                        .map(std::time::Duration::from_secs),
                     root,
                     package: &package.manifest.package.name,
                     cwd,

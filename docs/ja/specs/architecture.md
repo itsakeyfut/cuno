@@ -197,6 +197,7 @@ cuno/
 | semver | パッケージの版の比較 |
 | sha2 | ダウンロードしたものの SHA-256 の計算（`cuno-fetch`。`cuno self update` と依存の取得が使う） |
 | winreg | Windows SDK の場所の読み取り（Windows だけ） |
+| signal-hook | Ctrl+C などのシグナルを受けて、動いているテストを終わらせる（Linux と macOS だけ。[テストの仕様](testing.md#実行)） |
 
 Lua の組み込み（`cuno-script`）は未実装で、使うライブラリはまだ入れていない。
 
