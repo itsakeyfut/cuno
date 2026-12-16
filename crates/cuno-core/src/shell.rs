@@ -213,6 +213,11 @@ impl Shell {
         self.line(BOLD_CYAN, "help", message);
     }
 
+    /// `note: <message>`, something the run did that is worth knowing.
+    pub fn note(&mut self, message: impl Display) {
+        self.line(BOLD_CYAN, "note", message);
+    }
+
     /// A status line: `verb` right-aligned in 12 columns, then `message`, as
     /// in `   Compiling mygame v0.1.0`. Nothing under `-q`
     /// ([`Shell::set_verbosity`]).

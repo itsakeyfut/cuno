@@ -206,6 +206,15 @@ cuno_test("null is refused") {
   - Even for a test that finished in time, once the test's process has ended, the processes it started and left running are ended the same way, and the output up to then is shown. This is so that a process that belongs to no test does not keep the output open and keep cuno waiting.
   - On Linux and macOS, the terminal's Ctrl+C does not reach the tests' process groups. When cuno receives Ctrl+C, `SIGTERM` or `SIGHUP`, it ends the process groups of the tests that are running, then exits with 128 plus the signal's number (130 for Ctrl+C). On Windows, Ctrl+C reaches the tests too, and when cuno exits, the whole job is ended.
   - Reason: in C/C++, tests that hang on a deadlock, an infinite loop or waiting for input happen about as often as crashes. Without a limit, cuno waits locally with nothing moving, and on CI it waits until the job's limit and then fails without saying which test it was. There is a default so that users who do not set `timeout` do not wait forever on a hung test either. Unit tests that take more than 60 seconds are rare, and when one does, it fails with the reason and how to fix it. The processes the test started are ended too so that a leftover child process holding the output open does not keep cuno waiting.
+- **Stopping at the first failure**: with `--fail-fast`, once a test has failed, no new test is started. Tests already running are waited for until they finish, and their results are shown as well.
+  - The `test result:` line of that test executable shows the number of tests not started as `98 not run` (counted neither as passed nor as failed). The test executables and packages still left are not run, and the following line is printed at the end.
+
+    ```text
+    note: stopped at the first failure (--fail-fast); the remaining test executables did not run
+    ```
+
+  - Tests not started are not included in the JUnit report.
+  - Reason: by default, everything runs to the end so that one run shows every failure. This option is for long test runs where you want to learn about the first failure early. Running tests are not cut short so that every result shown is real. The wait is finite because of the time limit.
 - If even one test fails, the exit code is non-zero.
 
 ### Execution model: one process per test

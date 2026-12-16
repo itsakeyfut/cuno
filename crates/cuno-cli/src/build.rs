@@ -284,6 +284,8 @@ pub enum Goal {
         junit: Option<PathBuf>,
         /// `--timeout`: seconds, over each package's `[test] timeout`.
         timeout: Option<u64>,
+        /// `--fail-fast`: stop at the first failed test.
+        fail_fast: bool,
     },
 }
 
@@ -465,6 +467,7 @@ pub fn build(
         nocapture,
         junit,
         timeout,
+        fail_fast,
     } = &goal
     {
         // Each member's tests, in its own root, in the members' order; 0
@@ -533,6 +536,7 @@ pub fn build(
                     timeout: Some(timeout.unwrap_or(package.manifest.test.timeout))
                         .filter(|&seconds| seconds > 0)
                         .map(std::time::Duration::from_secs),
+                    fail_fast: *fail_fast,
                     root,
                     package: &package.manifest.package.name,
                     cwd,
@@ -551,7 +555,13 @@ pub fn build(
             // commands.md, "`cuno test [filter]`": 0 only when every test that was
             // to run ran and none failed.
             succeeded &= summary.succeeded();
+            let stopped = summary.stopped;
             suites.extend(summary.suites);
+            // The packages after it do not run either (testing.md,
+            // "Execution").
+            if stopped {
+                break;
+            }
         }
         // Written once every test has run, whatever they did; a file that
         // cannot be written leaves the exit code to the tests (`testing.md`,

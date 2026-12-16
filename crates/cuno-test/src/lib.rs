@@ -117,6 +117,8 @@ pub struct TestRun<'a> {
     /// How long one test may run before it is stopped and fails, `None`
     /// for no limit (`testing.md`, "Execution").
     pub timeout: Option<Duration>,
+    /// `--fail-fast`: start no test after one has failed.
+    pub fail_fast: bool,
     /// The project's root: where tests run, what places in failures are
     /// shown relative to, and where `tests/` is.
     pub root: &'a Path,
@@ -160,6 +162,10 @@ pub struct Summary {
     pub skipped: usize,
     /// Executables whose tests could not be listed, and so did not run.
     pub unlisted: usize,
+    /// Tests not started, as `--fail-fast` stopped the run.
+    pub not_run: usize,
+    /// Whether `--fail-fast` stopped the run: nothing after it is to run.
+    pub stopped: bool,
     /// Each executable's tests as the JUnit report tells them
     /// (`testing.md`, "JUnit report").
     pub suites: Vec<junit::Suite>,
@@ -256,6 +262,9 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     // test of it.
     let mut covered: Vec<(&Path, bool)> = Vec::new();
     for (index, exe) in r.executables.iter().enumerate() {
+        if summary.stopped {
+            break;
+        }
         shell.status(
             "Running",
             format!(
@@ -298,6 +307,14 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
                 }
             }
         }
+    }
+    if summary.stopped {
+        // Executables were left unrun: whether a file has a test of its own
+        // cannot be told from those that ran.
+        covered.clear();
+        shell.note(
+            "stopped at the first failure (--fail-fast); the remaining test executables did not run",
+        );
     }
     // A file neither of whose executables has a test of it: none of its
     // tests could have run (`testing.md`, "Output").
@@ -475,16 +492,29 @@ fn run_executable(
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
     // At least one worker, and none idle.
     let workers = r.jobs.max(1).min(names.len().max(1));
+    // Set once a test has failed under `--fail-fast`: no worker takes
+    // another, and those running finish (`testing.md`, "Execution").
+    let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             let sender = sender.clone();
             let queue = &queue;
+            let stop = &stop;
             scope.spawn(move || {
                 loop {
+                    if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
                     let next = queue.lock().unwrap().pop_front();
                     let Some((position, name)) = next else { break };
                     let file = results.join((r.result_file)(index, position));
-                    let _ = sender.send(run_test(r, exe, &file, name));
+                    let outcome = run_test(r, exe, &file, name);
+                    // Set by the worker that saw it, before it could take
+                    // another.
+                    if r.fail_fast && outcome.verdict == Verdict::Failed {
+                        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    let _ = sender.send(outcome);
                 }
             });
         }
@@ -551,9 +581,16 @@ fn run_executable(
     } else {
         shell.styled(Style::Bad, "FAILED")
     };
+    // Tests `--fail-fast` left unstarted: said, and counted as neither.
+    let not_run = names.len() - (passed + failed + skipped);
+    let not_run_part = if not_run > 0 {
+        format!(" {not_run} not run;")
+    } else {
+        String::new()
+    };
     shell.raw(
         format!(
-            "\ntest result: {verdict}. {passed} passed; {failed} failed; {skipped} skipped; finished in {:.2}s\n",
+            "\ntest result: {verdict}. {passed} passed; {failed} failed; {skipped} skipped;{not_run_part} finished in {:.2}s\n",
             started.elapsed().as_secs_f64()
         )
         .as_bytes(),
@@ -561,6 +598,8 @@ fn run_executable(
     summary.passed += passed;
     summary.failed += failed;
     summary.skipped += skipped;
+    summary.not_run += not_run;
+    summary.stopped |= stop.load(std::sync::atomic::Ordering::SeqCst);
     summary.suites.push(junit::Suite {
         name: suite_name(exe),
         cases,
@@ -882,6 +921,8 @@ mod tests {
         slow_lists: Vec<PathBuf>,
         /// The run's limit, when not 60 seconds.
         timeout: Option<Duration>,
+        /// `--fail-fast`.
+        fail_fast: bool,
     }
 
     impl Launcher for Fake {
@@ -1015,6 +1056,7 @@ mod tests {
                 nocapture,
                 jobs,
                 timeout: fake.timeout.or(Some(Duration::from_secs(60))),
+                fail_fast: fake.fail_fast,
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
@@ -1047,6 +1089,102 @@ mod tests {
             framework: Framework::Cuno,
             beside: false,
         }
+    }
+
+    /// Under `--fail-fast`, no test starts after one has failed: the rest
+    /// are counted as not run, neither passed nor failed, kept out of the
+    /// JUnit report, and the executables after it do not run; the run ends
+    /// with a note. A test running beside the failing one still finishes
+    /// and is reported (`testing.md`, "Execution").
+    ///
+    /// Mutation: keep starting tests after a failure; count tests not run
+    /// as passed; run the later executables; leave out the note or the
+    /// count; this test fails.
+    #[test]
+    fn fail_fast_starts_nothing_after_a_failure() {
+        let failing = Script {
+            records: Some("fail\tC:/p/src/a.cpp\t3\tno\ndone\n"),
+            code: Some(1),
+            ..Script::default()
+        };
+        let mut fake = Fake {
+            fail_fast: true,
+            ..Fake::default()
+        };
+        fake.lists.insert(
+            PathBuf::from("C:/p/a.exe"),
+            Ok(listing(&["one", "two", "three", "four", "five"])),
+        );
+        fake.lists
+            .insert(PathBuf::from("C:/p/b.exe"), Ok(listing(&["later"])));
+        for name in ["one", "three", "four", "five", "later"] {
+            fake.tests.insert(name.into(), passing());
+        }
+        fake.tests.insert("two".into(), failing.clone());
+        let (summary, out) = run_with(
+            &fake,
+            &[exe("C:/p/a.exe"), exe("C:/p/b.exe")],
+            1,
+            false,
+            None,
+        );
+        assert!(
+            out.contains("1 passed; 1 failed; 0 skipped; 3 not run; finished in"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "note: stopped at the first failure (--fail-fast); the remaining test executables did not run"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("b.exe"), "{out}");
+        assert_eq!(
+            (
+                summary.passed,
+                summary.failed,
+                summary.not_run,
+                summary.stopped
+            ),
+            (1, 1, 3, true)
+        );
+        assert!(!summary.succeeded());
+        assert_eq!(summary.suites.len(), 1);
+        assert_eq!(summary.suites[0].cases.len(), 2);
+        // Two at once: the test beside the failing one is reported.
+        let mut fake = Fake {
+            fail_fast: true,
+            hold: Duration::from_millis(50),
+            ..Fake::default()
+        };
+        fake.lists.insert(
+            PathBuf::from("C:/p/a.exe"),
+            Ok(listing(&["fails", "beside", "after", "last"])),
+        );
+        fake.tests.insert("fails".into(), failing);
+        for name in ["beside", "after", "last"] {
+            fake.tests.insert(name.into(), passing());
+        }
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 2, false, None);
+        assert!(out.contains("test beside ... ok"), "{out}");
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.passed + summary.failed + summary.not_run, 4);
+        // Without it, everything runs.
+        let mut fake = Fake::default();
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&["a", "b"])));
+        fake.tests.insert(
+            "a".into(),
+            Script {
+                records: Some("fail\tC:/p/src/a.cpp\t3\tno\ndone\n"),
+                code: Some(1),
+                ..Script::default()
+            },
+        );
+        fake.tests.insert("b".into(), passing());
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
+        assert_eq!((summary.passed, summary.failed, summary.not_run), (1, 1, 0));
+        assert!(!out.contains("not run") && !out.contains("note:"), "{out}");
     }
 
     /// A listing that runs past the limit is refused with the limit and how
@@ -1479,6 +1617,7 @@ mod tests {
                 nocapture: false,
                 jobs: 1,
                 timeout: None,
+                fail_fast: false,
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
