@@ -254,18 +254,29 @@ void cuno_test_infof(const char *format, ...) {
 }
 
 /* A text's size, measured where it ends at its '\0'. */
-/* Unit `i` of a text, as an unsigned number: a byte, or a C++ wide
- * character of 2 or 4 bytes. */
-static unsigned long cuno_test_unit(const cuno_test_value *value, size_t i) {
-    const char *at = value->as.t.data + i * (size_t)value->as.t.width;
+/* Unit `i` of a text, as a number: a byte, or a C++ wide character of 2
+ * or 4 bytes, unsigned unless its width is negative (a signed wchar_t). */
+static long long cuno_test_unit_at(const cuno_test_value *value, size_t i) {
+    int width = value->as.t.width < 0 ? -value->as.t.width : value->as.t.width;
+    const char *at = value->as.t.data + i * (size_t)width;
     switch (value->as.t.width) {
     case 2: {
         unsigned short unit;
         memcpy(&unit, at, sizeof unit);
         return unit;
     }
+    case -2: {
+        short unit;
+        memcpy(&unit, at, sizeof unit);
+        return unit;
+    }
     case 4: {
         unsigned int unit;
+        memcpy(&unit, at, sizeof unit);
+        return unit;
+    }
+    case -4: {
+        int unit;
         memcpy(&unit, at, sizeof unit);
         return unit;
     }
@@ -279,10 +290,10 @@ static size_t cuno_test_text_size(const cuno_test_value *value) {
     if (value->as.t.size != CUNO_TEST_TEXT_ENDS) {
         return value->as.t.size;
     }
-    if (value->as.t.width <= 1) {
+    if (value->as.t.width == 1) {
         return strlen(value->as.t.data);
     }
-    while (cuno_test_unit(value, n) != 0) {
+    while (cuno_test_unit_at(value, n) != 0) {
         n++;
     }
     return n;
@@ -303,11 +314,15 @@ static void cuno_test_format_text(const cuno_test_value *value, char *buffer, si
     }
     length = cuno_test_text_size(value);
     buffer[at++] = '"';
-    if (value->as.t.width > 1) {
+    if (value->as.t.width != 1) {
         /* A C++ wide string: printable ASCII as it is, the same escapes,
          * every other unit by its number. */
         for (i = 0; i < length && i < 256; i++) {
-            unsigned long c = cuno_test_unit(value, i);
+            /* Shown by its bits: a negative signed wchar_t as its two's
+             * complement. */
+            unsigned long c = (unsigned long)cuno_test_unit_at(value, i) &
+                              (value->as.t.width == 2 || value->as.t.width == -2 ? 0xFFFFUL
+                                                                                 : 0xFFFFFFFFUL);
             switch (c) {
             case '"': at += (size_t)snprintf(buffer + at, size - at, "\\\""); break;
             case '\\': at += (size_t)snprintf(buffer + at, size - at, "\\\\"); break;
@@ -390,16 +405,13 @@ static int cuno_test_order(const cuno_test_value *a, const cuno_test_value *b) {
         if (a->as.t.data == NULL || b->as.t.data == NULL) {
             return a->as.t.data == b->as.t.data ? CUNO_TEST_SAME : CUNO_TEST_UNORDERED;
         }
-        if (a->as.t.width != b->as.t.width) {
-            return CUNO_TEST_UNORDERED;
-        }
         m = cuno_test_text_size(a);
         n = cuno_test_text_size(b);
         /* Unit by unit, each an unsigned number: bytes in their order, and
          * wide characters by value whatever the machine's byte order. */
         for (i = 0; i < m && i < n; i++) {
-            unsigned long x = cuno_test_unit(a, i);
-            unsigned long y = cuno_test_unit(b, i);
+            long long x = cuno_test_unit_at(a, i);
+            long long y = cuno_test_unit_at(b, i);
             if (x != y) {
                 return x < y ? CUNO_TEST_BELOW : CUNO_TEST_ABOVE;
             }

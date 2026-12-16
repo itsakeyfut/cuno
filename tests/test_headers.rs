@@ -1485,6 +1485,35 @@ static const wchar_t *const accent = L"\u00E9";
 cuno_test("wide_fail") { cuno_check_eq(cafe, u"cafe"); }
 cuno_test("wide32_fail") { cuno_check_eq(smile, std::u32string(U"x")); }
 cuno_test("wchar_fail") { cuno_check_eq(accent, L"e"); }
+static const char16_t *const escapes = u"\"\\\r\t\x01\x7F\u0100\uFFFF z";
+static const char32_t boundary[3] = {0xFFFF, 0x10000, 0};
+static const char32_t high[2] = {0x80000000u, 0};
+static const struct {
+    char16_t text[3];
+    char16_t after[2];
+} packed = {{u'a', u'b', u'c'}, {u'd', 0}};
+static char32_t many[301];
+cuno_test("wide_more_pass") {
+    cuno_check_gt(u"\uFFFF", u"a");
+    cuno_check_lt(u"ab", u"abc");
+    cuno_check_gt(high, U"a");
+    cuno_check_eq(packed.text, u"abc");
+    const wchar_t below[2] = {static_cast<wchar_t>(-1), 0};
+    if (static_cast<wchar_t>(-1) < 0) {
+        cuno_check_lt(below, L"a");
+    } else {
+        cuno_check_gt(below, L"a");
+    }
+}
+cuno_test("wide_escapes") { cuno_check_eq(escapes, u"x"); }
+cuno_test("wide_boundary") { cuno_check_eq(boundary, U"x"); }
+cuno_test("wide_zero") { cuno_check_eq(std::u16string(u"a\0b", 3), u"a"); }
+cuno_test("wide_long") {
+    for (int i = 0; i < 300; i++) {
+        many[i] = 0x10FFFF;
+    }
+    cuno_check_eq(many, U"x");
+}
 "#;
 
 const WIDE20_CPP: &str = r#"#include <cuno/test.h>
@@ -1508,9 +1537,11 @@ cuno_test("c_wide_by_address") {
 /// unit outside printable ASCII by its number; in C they stay compared by
 /// address (`testing.md`, "Comparing and displaying values").
 ///
-/// Mutation: compare wide text by address again; compare units by bytes
-/// or as signed; drop the `\u` or `\U` display; compare wide text by
-/// content in C; this test fails.
+/// Mutation: compare wide text by address again; compare units by bytes,
+/// or a `char16_t` or `char32_t` unit as signed, or a signed `wchar_t` as
+/// unsigned; drop an escape, the `\u` or `\U` display, their boundary, or
+/// the cut after 256 units; read an array past its end; compare wide text
+/// by content in C; this test fails.
 #[test]
 fn wide_and_unicode_strings_compare_by_their_units() {
     for &compiler in COMPILERS {
@@ -1549,6 +1580,25 @@ done"#,
                 r#"fail wide.cpp:19 eq(accent, L"e") failed\n  left:  "\\u00E9"\n  right: "e"
 done"#,
             ),
+            ("wide_more_pass", 0, "done"),
+            (
+                "wide_escapes",
+                1,
+                r#"fail wide.cpp:40 eq(escapes, u"x") failed\n  left:  "\\"\\\\\\r\\t\\u0001\\u007F\\u0100\\uFFFF z"\n  right: "x"
+done"#,
+            ),
+            (
+                "wide_boundary",
+                1,
+                r#"fail wide.cpp:41 eq(boundary, U"x") failed\n  left:  "\\uFFFF\\U00010000"\n  right: "x"
+done"#,
+            ),
+            (
+                "wide_zero",
+                1,
+                r#"fail wide.cpp:42 eq(std::u16string(u"a\\0b", 3), u"a") failed\n  left:  "a\\u0000b"\n  right: "a"
+done"#,
+            ),
             (
                 "utf8_fail",
                 1,
@@ -1563,32 +1613,91 @@ done"#,
                 compiler.name()
             );
         }
+        // 256 units of the widest display, then the count: the room for a
+        // shown value holds them.
+        let left = format!("\"{}\" ... (300 units)", "\\\\U0010FFFF".repeat(256));
+        assert_eq!(
+            exact(&p, &exe, "wide_long"),
+            (
+                Some(1),
+                format!(
+                    "fail wide.cpp:47 eq(many, U\"x\") failed\\n  left:  {left}\\n  right: \"x\"\ndone"
+                )
+            ),
+            "{}",
+            compiler.name()
+        );
+    }
+}
+
+/// Where `wchar_t` is another name for `unsigned short` (MSVC's
+/// `/Zc:wchar_t-`), an `unsigned short` pointer stays a pointer, not text
+/// read to a zero it may not have.
+///
+/// Mutation: specialise `cuno_test_char` for `wchar_t` whatever
+/// `_NATIVE_WCHAR_T_DEFINED` says; this test fails.
+#[test]
+fn unsigned_short_is_no_text_where_wchar_t_is_it() {
+    for &compiler in COMPILERS {
+        if !matches!(compiler, Compiler::Msvc | Compiler::ClangCl) {
+            continue;
+        }
+        let p = Project::new().file(
+            "short.cpp",
+            "#include <cuno/test.h>\n\
+             static_assert(!cuno_test_is_text<unsigned short *>::value, \"unsigned short is text\");\n",
+        );
+        let Some(mut cmd) = compile(compiler, CXX17, &p.path().join("short.cpp"), "short.obj")
+        else {
+            continue;
+        };
+        cmd.arg("/Zc:wchar_t-");
+        let run = p.run_command(cmd);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{}:\n{}{}",
+            compiler.name(),
+            run.stdout,
+            run.stderr
+        );
     }
 }
 
 /// Comparing strings of two character types is refused at compile time,
 /// as C++ refuses `==` between them.
 ///
-/// Mutation: drop the `static_assert` on the character types; this test
-/// fails.
+/// Mutation: drop the `static_assert` on the character types, or give two
+/// character types one id; this test fails.
 #[test]
 fn strings_of_two_character_types_are_refused() {
     for &compiler in COMPILERS {
-        let p = Project::new().file(
-            "mixed.cpp",
-            "#include <cuno/test.h>\ncuno_test(\"mixed\") { cuno_check_eq(\"a\", u\"a\"); }\n",
-        );
-        let Some(cmd) = compile(compiler, CXX17, &p.path().join("mixed.cpp"), "mixed.obj") else {
-            continue;
-        };
-        let run = p.run_command(cmd);
-        let out = format!("{}{}", run.stdout, run.stderr);
-        assert_ne!(run.code, Some(0), "{}:\n{out}", compiler.name());
-        assert!(
-            out.contains("compares strings of different character types"),
-            "{}:\n{out}",
-            compiler.name()
-        );
+        for (pair, flags) in [
+            (r#""a", u"a""#, CXX17),
+            (r#"L"a", u"a""#, CXX17),
+            (r#"U"a", u"a""#, CXX17),
+            (r#"L"a", U"a""#, CXX17),
+            (r#"u8"a", "a""#, CXX20),
+        ] {
+            let p = Project::new().file(
+                "mixed.cpp",
+                &format!(
+                    "#include <cuno/test.h>\ncuno_test(\"mixed\") {{ cuno_check_eq({pair}); }}\n"
+                ),
+            );
+            let Some(cmd) = compile(compiler, flags, &p.path().join("mixed.cpp"), "mixed.obj")
+            else {
+                continue;
+            };
+            let run = p.run_command(cmd);
+            let out = format!("{}{}", run.stdout, run.stderr);
+            assert_ne!(run.code, Some(0), "{}: {pair}:\n{out}", compiler.name());
+            assert!(
+                out.contains("compares strings of different character types"),
+                "{}: {pair}:\n{out}",
+                compiler.name()
+            );
+        }
     }
 }
 

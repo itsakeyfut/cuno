@@ -48,7 +48,8 @@ typedef struct cuno_test_value {
         const volatile void *p;
         struct {
             /* The text's bytes; `width` of them to a unit: 1 for `char`
-             * and `char8_t`, 2 or 4 for C++'s wider characters. */
+             * and `char8_t`, 2 or 4 for C++'s wider characters, negative
+             * for a signed `wchar_t`, whose units order as signed. */
             const char *data;
             size_t size;
             int width;
@@ -173,7 +174,11 @@ CUNO_TEST_CHAR(char8_t, 2)
 #endif
 CUNO_TEST_CHAR(char16_t, 3)
 CUNO_TEST_CHAR(char32_t, 4)
+/* Not where wchar_t is another name for unsigned short (MSVC's
+ * /Zc:wchar_t-): every unsigned short pointer would be text then. */
+#if !defined(_MSC_VER) || defined(_NATIVE_WCHAR_T_DEFINED)
 CUNO_TEST_CHAR(wchar_t, 5)
+#endif
 #undef CUNO_TEST_CHAR
 /* What a value is text of: the character type of a pointer or an array
  * (ending in a zero), or of a string type's data() (with size() and
@@ -198,16 +203,39 @@ struct cuno_test_unit<
 template <class T> struct cuno_test_is_text {
     static const bool value = cuno_test_char<typename cuno_test_unit<T>::type>::id != 0;
 };
+/* An array's length, 0 for anything else. */
+template <class T> struct cuno_test_extent {
+    static const size_t value = 0;
+};
+template <class C, size_t N> struct cuno_test_extent<C[N]> {
+    static const size_t value = N;
+};
+/* How many units of `data` come before its first zero, at most `most`. */
+template <class C> inline size_t cuno_test_units_in(const C *data, size_t most) {
+    size_t n = 0;
+    while (n < most && data[n] != C()) {
+        n++;
+    }
+    return n;
+}
 template <class T> inline void cuno_test_text_of(cuno_test_value *r, const T &v) {
     typedef typename cuno_test_unit<T>::type unit;
     r->kind = CUNO_TEST_TEXT;
-    r->as.t.width = cuno_test_char<unit>::width;
+    /* `wchar_t` orders as C++ orders it, signed where it is (Linux's);
+     * `char` orders as unsigned, as std::char_traits<char> does. */
+    r->as.t.width = cuno_test_char<unit>::width *
+                    (cuno_test_char<unit>::id == 5 && unit(-1) < unit(0) ? -1 : 1);
     if constexpr (__is_class(T)) {
         /* A string type has no null: an empty one (a default
          * std::string_view's data() is null) is "". */
         size_t size = v.size();
         r->as.t.data = size == 0 ? "" : static_cast<const char *>(static_cast<const void *>(v.data()));
         r->as.t.size = size;
+    } else if constexpr (cuno_test_extent<T>::value != 0) {
+        /* An array is read to its first zero, never past its end. */
+        const unit *data = v;
+        r->as.t.data = static_cast<const char *>(static_cast<const void *>(data));
+        r->as.t.size = cuno_test_units_in(data, cuno_test_extent<T>::value);
     } else {
         const unit *data = v;
         r->as.t.data = static_cast<const char *>(static_cast<const void *>(data));
