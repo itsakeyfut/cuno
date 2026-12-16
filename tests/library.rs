@@ -43,7 +43,7 @@ fn package() -> Project {
         )
         .file(
             "src/add.cpp",
-            "#include <my-lib/add.h>\n\nint add(int a, int b) { return a + b; }\n\n#ifdef CUNO_TEST\n#include <cuno/test.hpp>\n\nstatic cuno::test::suite tests = [] {\n    using namespace cuno::test;\n    test(\"add adds\", [] { expect(eq(add(1, 2), 3)); });\n};\n#endif\n",
+            "#include <my-lib/add.h>\n\nint add(int a, int b) { return a + b; }\n\n#ifdef CUNO_TEST\n#include <cuno/test.h>\n\ncuno_test(\"add adds\") { cuno_check_eq(add(1, 2), 3); }\n#endif\n",
         )
         .file(
             "src/twice.cpp",
@@ -248,9 +248,9 @@ support::per_compiler! {
     ///
     /// A package named `test` builds and tests too.
     ///
-    /// Mutation: put an unused variable in a template, have the integration
-    /// test include the public header by a name it does not have, or bring
-    /// in `cuno::test` with `using namespace`; a test here fails. (What the files hold is held by the unit
+    /// Mutation: put an unused variable in a template, or have the
+    /// integration test include the public header by a name it does not
+    /// have; a test here fails. (What the files hold is held by the unit
     /// test `a_library_package_has_a_public_header_and_no_main`.)
     every_generated_library_builds_tests_and_lints = generated_library,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]

@@ -169,11 +169,8 @@ const MANIFEST: &str = "[package]\nname = \"calc\"\nversion = \"0.1.0\"\n";
 const CALC: &str = r#"int add(int a, int b) { return a + b; }
 
 #ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-    test("add in source", [] { expect(eq(add(1, 2), 3)); });
-};
+#include <cuno/test.h>
+cuno_test("add in source") { cuno_check_eq(add(1, 2), 3); }
 #endif
 "#;
 
@@ -186,13 +183,10 @@ const SUB: &str = "int sub(int a, int b) { return a - b; }
 
 const HELPER: &str = "int twice(int x) { return 2 * x; }\n";
 
-const ADDS: &str = r#"#include <cuno/test.hpp>
+const ADDS: &str = r#"#include <cuno/test.h>
 int add(int a, int b);
 int twice(int x);
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-    test("add from tests", [] { expect(eq(twice(add(1, 1)), 4)); });
-};
+cuno_test("add from tests") { cuno_check_eq(twice(add(1, 1)), 4); }
 "#;
 
 const C_TEST: &str = r#"#include <cuno/test.h>
@@ -267,8 +261,8 @@ fn each_test_executable_holds_its_own_tests() {
 /// A macro test is named by a string, spaces and non-ASCII included, and
 /// two C files of one name in two directories, each with a test on the
 /// same line, both register and run,
-/// with and without link-time optimisation (testing.md, "Macro API (C /
-/// C++17)", "Common rules").
+/// with and without link-time optimisation (testing.md, "Writing tests:
+/// macro API", "Common rules").
 ///
 /// Mutations, each failing this test: register under the line instead of
 /// the name; leave `CUNO_TEST_UNIT` out of the MSVC registration's name (a
@@ -354,9 +348,8 @@ fn a_test_and_the_body_see_one_definition() {
             )
             .file(
                 "tests/calc.cpp",
-                "#include <cuno/test.hpp>\n#include \"calc.h\"\n\
-                 static cuno::test::suite s = [] { using namespace cuno::test;\n\
-                 test(\"set\", [] { Calc c; set(c, 7); expect(eq(c.value, 7)); }); };\n",
+                "#include <cuno/test.h>\n#include \"calc.h\"\n\
+                 cuno_test(\"set\") { Calc c; set(c, 7); cuno_check_eq(c.value, 7); }\n",
             );
         let tests = build_tests(&p, name);
         let mut cmd = Command::new(&tests[1].path);

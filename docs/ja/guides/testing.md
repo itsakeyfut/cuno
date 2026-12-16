@@ -43,23 +43,16 @@ C++ のテストで重いのは、書き方よりもこの導入の手間です�
 
 - **取ってくるものがない**: テスト用ヘッダは cuno に同梱されています。`cuno new` の直後から使えます（[テストの仕様](../specs/testing.md#a-の要件)）。
 - **実装と同じファイルに書ける**: テストは `#ifdef CUNO_TEST` の中に書き、通常のビルドからは取り除かれます。外から見えない `static` 関数もテストできます（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
-- **1 つのテストが壊れても、ほかは続く**: テストはテストごとに別のプロセスで動きます。クラッシュしたテストだけが失敗になり、例外を切ったビルドでも `require` はそのテストだけを止めます（[テストの仕様](../specs/testing.md#実行方式-1-テスト-1-プロセス)）。
+- **1 つのテストが壊れても、ほかは続く**: テストはテストごとに別のプロセスで動きます。クラッシュしたテストだけが失敗になり、例外を切ったビルドでも `cuno_require` はそのテストだけを止めます（[テストの仕様](../specs/testing.md#実行方式-1-テスト-1-プロセス)）。
 - **並列に実行しても、出力が混ざらない**: 標準出力と標準エラー出力はテストごとに捕まえ、失敗したテストの分だけ表示します（[テストの仕様](../specs/testing.md#実行)）。
 - **プログラムの出力で結果を取り違えない**: 結果はファイルで cuno に渡します。プログラムが何を表示しても、cuno はそれを結果として読みません（[テストの仕様](../specs/testing.md#cuno-とテスト実行ファイルの約束事)）。
 - **実行されないテストを成功にしない**: `tests/` のファイルがテストを 1 つも登録しなければ、エラーになります。ほかのフレームワークで書いたテストが、黙って 0 件の成功になることはありません（[テストの仕様](../specs/testing.md#出力)）。
 
-## 書き方は 2 つ
+## 書き方は 1 つ
 
-どちらのヘッダを使えばいいか迷ったら、C++20 以降なら `cuno/test.hpp`、それ以外なら `cuno/test.h` です。
+テストは、C でも C++ のどの規格でも、同梱のヘッダ `cuno/test.h` の小文字のマクロで書きます。C と C++ が混ざったパッケージでも、書き方は変わりません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
 
-| ヘッダ | 使う場面 | 形 |
-|---|---|---|
-| `cuno/test.hpp` | C++20 以降 | マクロなし。名前空間 `cuno::test` |
-| `cuno/test.h` | C（C11 以降）と C++17 | 小文字のマクロ。接頭辞 `cuno_` |
-
-どちらで書いても、実行と表示は同じです（[テストの仕様](../specs/testing.md#書き方-2-つの入口)）。C++ のパッケージの `.c` ファイルには `cuno/test.h` を使うなど、ファイルごとにその言語の書き方を使います（[テストの仕様](../specs/testing.md#共通ルール)）。
-
-## 実装と同じファイルに書く（C++20）
+## 実装と同じファイルに書く
 
 テストは、確かめたい関数のすぐ隣に書けます。テスト用のファイルを別に用意する必要はありません。ただし `main` のあるファイル（エントリファイル）はテストのビルドに入らないので、テストはそれ以外のファイルに書きます（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
 
@@ -68,25 +61,22 @@ C++ のテストで重いのは、書き方よりもこの導入の手間です�
 int add(int a, int b) { return a + b; }
 
 #ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
+#include <cuno/test.h>
 
-    test("add works", [] {
-        expect(eq(add(1, 2), 3));     // 失敗しても続ける
-        require(eq(add(0, 0), 0));    // 失敗したらこのテストを止める
-    });
-};
+cuno_test("add works") {
+    cuno_check_eq(add(1, 2), 3);     // 失敗しても続ける
+    cuno_require_eq(add(0, 0), 0);   // 失敗したらこのテストを止める
+}
 #endif
 ```
 
-- テストの登録は、`suite` を静的変数として置くだけです。中のテストはプログラムの開始時に登録されます。cuno はソースを読んでテストを探しません（[テストの仕様](../specs/testing.md#共通ルール)）。
-- `eq` / `ne` / `lt` / `le` / `gt` / `ge` は、失敗したときに両辺の値を表示します。`expect(add(1, 2) == 3)` と書くこともできますが、値は表示されません（[テストの仕様](../specs/testing.md#モダン-apic20-以降)）。
-- ほかに、浮動小数点数の `approx`、例外の `throws` / `nothrow`、補足の `info`、スキップの `skip` があります（同じ節の表）。
+- `cuno_test("名前")` と書くだけで、テストはプログラムの開始時に登録されます。cuno はソースを読んでテストを探しません（[テストの仕様](../specs/testing.md#共通ルール)）。
+- `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge` は、失敗したときに両辺の値を表示します。`cuno_check(add(1, 2) == 3)` と書くこともできますが、値は表示されません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
+- ほかに、浮動小数点数の `cuno_check_approx`、補足の `cuno_info`、スキップの `cuno_skip` があります（同じ節の表）。例外を確かめるものはありません。例外を確かめたいなら、GoogleTest・Catch2・doctest を使えます（下の「設定」）。
 
 ## C で書く
 
-C でもテストは書けます。C のパッケージは、`Cuno.toml` に `c-std` だけを書きます（[設定ファイルの仕様](../specs/manifest.md#package)）。C では `cuno/test.h` のマクロを使います。`CUNO_TEST` が定義されていないビルドでは、`cuno_test` は自動で消えるので、`#ifdef` で囲む必要もありません（[テストの仕様](../specs/testing.md#マクロ-apic--c17)）。
+C でもテストは書けます。C のパッケージは、`Cuno.toml` に `c-std` だけを書きます（[設定ファイルの仕様](../specs/manifest.md#package)）。書き方は C++ と同じ `cuno/test.h` のマクロです。`CUNO_TEST` が定義されていないビルドでは、`cuno_test` は自動で消えるので、`#ifdef` で囲む必要もありません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
 
 ```c
 // src/clamp.c
@@ -120,17 +110,13 @@ int add(int a, int b) { return a + b; }
 
 ```cpp
 // tests/calc_test.cpp
-#include <cuno/test.hpp>
+#include <cuno/test.h>
 
 int add(int a, int b);
 
-static cuno::test::suite tests = [] {
-    using namespace cuno::test;
-
-    test("add is commutative", [] {
-        expect(eq(add(2, 3), add(3, 2)));
-    });
-};
+cuno_test("add is commutative") {
+    cuno_check_eq(add(2, 3), add(3, 2));
+}
 ```
 
 - `tests/` のサブディレクトリは、テストどうしで共有する補助コードの置き場所です。それ自体はテスト実行ファイルになりません（[テストの仕様](../specs/testing.md#実行)）。
@@ -196,6 +182,5 @@ GoogleTest・Catch2・doctest で書いたテストがあるなら、`framework`
 
 - サニタイザ（`cuno test --sanitize address` など）: 予定（M10、#517）。
 - クラッシュすることを確かめるテスト: 予定（M10、#536）。
-- C と C++ でテストの書き方を 1 つ（`cuno/test.h` のマクロ）にそろえる: 予定（M10、#537）。
 - カバレッジ（`cuno test --coverage`）とベンチマーク（`cuno bench`）: 予定（M10、[ロードマップ](../roadmap.md#m10-テストの拡充)）。
 - OS や組み込みの、標準ライブラリのない環境でのテスト: 予定（時期未定、[ロードマップ](../roadmap.md#将来の検討事項)）。

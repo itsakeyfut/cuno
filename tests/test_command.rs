@@ -40,25 +40,21 @@ const MANIFEST: &str = "[package]\nname = \"calc\"\nversion = \"0.1.0\"\n";
 const MAIN: &str = "int add(int a, int b);\nint main() { return add(1, 2) == 3 ? 0 : 1; }\n";
 
 /// `src/calc.cpp` holding in-source tests: `extra` is added to them, from
-/// line 8, which the failure places asserted below count on.
+/// line 6, which the failure places asserted below count on.
 fn calc(extra: &str) -> String {
     format!(
         "#include <cstdio>\n\
          int add(int a, int b) {{ return a + b; }}\n\
          #ifdef CUNO_TEST\n\
-         #include <cuno/test.hpp>\n\
-         static cuno::test::suite tests = [] {{\n\
-         using namespace cuno::test;\n\
-         test(\"add works\", [] {{ std::puts(\"from add works\"); expect(eq(add(1, 2), 3)); }});\n\
+         #include <cuno/test.h>\n\
+         cuno_test(\"add works\") {{ std::puts(\"from add works\"); cuno_check_eq(add(1, 2), 3); }}\n\
          {extra}\
-         }};\n\
          #endif\n"
     )
 }
 
-const INTEGRATION: &str = "#include <cuno/test.hpp>\nint add(int, int);\n\
-     static cuno::test::suite s = [] { cuno::test::test(\"from tests\", [] {\n\
-     cuno::test::expect(cuno::test::eq(add(1, 1), 2)); }); };\n";
+const INTEGRATION: &str = "#include <cuno/test.h>\nint add(int, int);\n\
+     cuno_test(\"from tests\") { cuno_check_eq(add(1, 1), 2); }\n";
 
 fn project(extra: &str) -> Project {
     Project::new()
@@ -114,15 +110,15 @@ fn a_test_writes_where_the_build_measured() {
     };
     // The second test of the first executable. The directory is the
     // result file's own: the test project's path holds `cuno-test-` too.
-    let extra = "test(\"knows its file\", [] {\n\
+    let extra = "cuno_test(\"knows its file\") {\n\
          const char* r = std::getenv(\"CUNO_TEST_RESULT\");\n\
          std::string s = r ? r : \"\";\n\
          std::string end = \"result-0-1.txt\";\n\
-         expect(s.size() > end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0);\n\
+         cuno_check(s.size() > end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0);\n\
          std::string dir = s.substr(0, s.size() - end.size() - 1);\n\
          std::string name = dir.substr(dir.find_last_of(\"\\\\/\") + 1);\n\
-         expect(name.rfind(\"cuno-test-\", 0) == 0);\n\
-         });\n";
+         cuno_check(name.rfind(\"cuno-test-\", 0) == 0);\n\
+         }\n";
     let source = calc(extra).replace(
         "#include <cstdio>\n",
         "#include <cstdio>\n#include <cstdlib>\n#include <string>\n",
@@ -146,8 +142,8 @@ fn a_test_writes_where_the_build_measured() {
 /// as passed, or hide a failure's output; this test fails.
 #[test]
 fn a_failing_test_exits_1_with_its_output() {
-    let extra = "test(\"add is wrong\", [] { std::puts(\"said before failing\"); expect(eq(add(2, 2), 5)); });\n\
-                 test(\"crashes\", [] { int *volatile p = nullptr; *p = 1; });\n";
+    let extra = "cuno_test(\"add is wrong\") { std::puts(\"said before failing\"); cuno_check_eq(add(2, 2), 5); }\n\
+                 cuno_test(\"crashes\") { int *volatile p = nullptr; *p = 1; }\n";
     let crash = if cfg!(windows) {
         "---- crashes ----\nthe test ended without reporting a result (exit code 0xC0000005, access violation)\n"
     } else {
@@ -165,7 +161,7 @@ fn a_failing_test_exits_1_with_its_output() {
             "test add works ... ok\n",
             "test add is wrong ... FAILED\n",
             "test crashes ... FAILED\n",
-            "---- add is wrong ----\nsrc/calc.cpp:8: eq failed\n  left:  4\n  right: 5\nsaid before failing\n",
+            "---- add is wrong ----\nsrc/calc.cpp:6: eq(add(2, 2), 5) failed\n  left:  4\n  right: 5\nsaid before failing\n",
             crash,
             "test result: FAILED. 1 passed; 2 failed; 0 skipped; finished in ",
             "test from tests ... ok\n",
@@ -246,7 +242,7 @@ fn a_failed_build_exits_1() {
         if !here(compiler) {
             continue;
         }
-        let p = project("test(\"broken\", [] { this does not compile; });\n");
+        let p = project("cuno_test(\"broken\") { this does not compile; }\n");
         let run = p.cuno(&["test", "--compiler", name]);
         assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
         assert!(
@@ -273,8 +269,8 @@ fn an_unlisted_executable_exits_1() {
         }
         let p = project("").file(
             "src/more.cpp",
-            "#ifdef CUNO_TEST\n#include <cuno/test.hpp>\n\
-             static cuno::test::suite s = [] { cuno::test::test(\"add works\", [] {}); };\n#endif\n",
+            "#ifdef CUNO_TEST\n#include <cuno/test.h>\n\
+             cuno_test(\"add works\") {}\n#endif\n",
         );
         let run = p.cuno(&["test", "--compiler", name]);
         assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
@@ -287,88 +283,46 @@ fn an_unlisted_executable_exits_1() {
     }
 }
 
-/// One translation unit registering one name from one place twice is
-/// refused, naming the place, rather than merged into one test that would
-/// leave the failing copy unrun: a loop in a suite, a helper two suites of
-/// one file call, and a loop outside any suite. A header's test that two
-/// sources include, from a suite or outside one, still runs once
-/// (`testing.md`, "Common rules").
+/// A test in a header two sources include is refused when listed, with
+/// its place and how to fix it, and the run exits 1; the same header in one
+/// source alone runs its test once (`testing.md`, "Common rules").
 ///
-/// Mutation: give every registration one unit (pass the same address from
-/// `test`), or every one its own; this test fails.
+/// Mutation: merge a header's copies into one test, or let `cuno test`
+/// succeed past the refusal; this test fails.
 #[test]
-fn a_test_registered_twice_by_one_translation_unit_is_refused() {
-    let looped = r#"#ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static cuno::test::suite s = [] {
-    for (int i = 0; i < 2; i++) cuno::test::test("same", [i] { cuno::test::expect(cuno::test::eq(i, 0)); });
-};
-#endif
-"#;
-    let helper = r#"#ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static void declare(int v) { cuno::test::test("same", [v] { cuno::test::expect(cuno::test::eq(v, 0)); }); }
-static cuno::test::suite a = [] { declare(0); };
-static cuno::test::suite b = [] { declare(1); };
-#endif
-"#;
-    let outside = r#"#ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static int declare() {
-    for (int i = 0; i < 2; i++) cuno::test::test("same", [i] { cuno::test::expect(cuno::test::eq(i, 0)); });
-    return 0;
-}
-static int declared = declare();
-#endif
-"#;
-    let header = r#"#pragma once
-#ifdef CUNO_TEST
-#include <cuno/test.hpp>
-static cuno::test::suite in_suite = [] { cuno::test::test("in suite", [] {}); };
-static int outside = (cuno::test::test("outside", [] {}), 0);
-#endif
-"#;
+fn a_test_in_a_header_two_sources_include_is_refused() {
+    let header = "#pragma once\n#include <cuno/test.h>\ncuno_test(\"in header\") {}\n";
     for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
         }
-        for (case, source, line) in [
-            ("loop", looped, 4),
-            ("helper", helper, 3),
-            ("outside", outside, 4),
-        ] {
-            let p = project("").file("src/twice.cpp", source);
-            let run = p.cuno(&["test", "--compiler", name]);
-            assert_eq!(run.code, Some(1), "{name} {case}:\n{}", run.stderr);
-            assert!(
-                run.stderr.contains(&format!(
-                    "error: test `same` is registered more than once from src/twice.cpp:{line}\n\
-                     help: give each registration its own name, such as with the loop's index\n"
-                )),
-                "{name} {case}:\n{}",
-                run.stderr
-            );
-            assert!(
-                !run.stderr.contains("test same ... ok"),
-                "{name} {case}:\n{}",
-                run.stderr
-            );
-        }
+        let twice = project("")
+            .file("src/shared.h", header)
+            .file("src/one.cpp", "#include \"shared.h\"\n")
+            .file("src/two.cpp", "#include \"shared.h\"\n");
+        let run = twice.cuno(&["test", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
+        let err = run.stderr.replace('\\', "/");
+        assert!(
+            err.contains("src/shared.h:3 is compiled more than once")
+                && err.contains(
+                    "help: cuno_test does not support tests in headers; move it into a source file"
+                ),
+            "{name}:\n{err}"
+        );
+        assert!(!err.contains("test in header ... ok"), "{name}:\n{err}");
 
-        let shared = project("")
-            .file("src/shared.hpp", header)
-            .file("src/one.cpp", "#include \"shared.hpp\"\n")
-            .file("src/two.cpp", "#include \"shared.hpp\"\n");
-        let run = shared.cuno(&["test", "--compiler", name]);
+        let once = project("")
+            .file("src/shared.h", header)
+            .file("src/one.cpp", "#include \"shared.h\"\n");
+        let run = once.cuno(&["test", "--compiler", name]);
         assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
-        for test in ["in suite", "outside"] {
-            assert_eq!(
-                run.stderr.matches(&format!("test {test} ... ok")).count(),
-                1,
-                "{name}:\n{}",
-                run.stderr
-            );
-        }
+        assert_eq!(
+            run.stderr.matches("test in header ... ok").count(),
+            1,
+            "{name}:\n{}",
+            run.stderr
+        );
     }
 }
 
@@ -385,14 +339,14 @@ static int outside = (cuno::test::test("outside", [] {}), 0);
 /// fails.
 #[test]
 fn a_release_run_from_a_subdirectory() {
-    let probe = "test(\"sees its world\", [] {\n\
+    let probe = "cuno_test(\"sees its world\") {\n\
                  const char *v = std::getenv(\"CALC_PROBE\");\n\
-                 require(v != nullptr);\n\
-                 expect(eq(std::string(v), std::string(\"given\")));\n\
+                 cuno_require(v != nullptr);\n\
+                 cuno_check(std::string(v) == \"given\");\n\
                  std::FILE *f = std::fopen(\"Cuno.toml\", \"r\");\n\
-                 expect(f != nullptr);\n\
+                 cuno_check(f != nullptr);\n\
                  if (f) std::fclose(f);\n\
-                 });\n";
+                 }\n";
     for &(name, compiler) in COMPILERS {
         if !here(compiler) {
             continue;
@@ -455,14 +409,12 @@ const C_CALC: &str = "#include <cuno/test.h>\n\
      cuno_test(\"adds\") { cuno_check_eq(add(1, 2), 3); }\n\
      cuno_test(\"adds_zero\") { cuno_check_eq(add(0, 0), 0); }\n";
 
-/// Two in-source tests in `calc.cpp`, written with the C++ header.
+/// Two in-source tests in `calc.cpp`, written in C++.
 const CXX_CALC: &str = "int add(int a, int b) { return a + b; }\n\
      #ifdef CUNO_TEST\n\
-     #include <cuno/test.hpp>\n\
-     static cuno::test::suite tests = [] {\n\
-     cuno::test::test(\"adds\", [] { cuno::test::expect(cuno::test::eq(add(1, 2), 3)); });\n\
-     cuno::test::test(\"adds zero\", [] { cuno::test::expect(cuno::test::eq(add(0, 0), 0)); });\n\
-     };\n\
+     #include <cuno/test.h>\n\
+     cuno_test(\"adds\") { cuno_check_eq(add(1, 2), 3); }\n\
+     cuno_test(\"adds zero\") { cuno_check_eq(add(0, 0), 0); }\n\
      #endif\n";
 
 /// A package's files, as `(path, contents)`.
@@ -506,9 +458,8 @@ const SHAPES: [(&str, &str, Files); 3] = [
             ("src/calc.c", C_CALC),
             (
                 "tests/adds.cpp",
-                "#include <cuno/test.hpp>\nextern \"C\" int add(int, int);\n\
-             static cuno::test::suite s = [] { cuno::test::test(\"from tests\", [] {\n\
-             cuno::test::expect(cuno::test::eq(add(1, 1), 2)); }); };\n",
+                "#include <cuno/test.h>\nextern \"C\" int add(int, int);\n\
+             cuno_test(\"from tests\") { cuno_check_eq(add(1, 1), 2); }\n",
             ),
         ],
     ),

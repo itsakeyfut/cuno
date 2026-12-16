@@ -195,10 +195,11 @@ support::per_compiler! {
     /// tests and runs on every compiler, and with no warning even at the
     /// strictest settings a user may add (pedantic, warnings as errors, and for
     /// C++ no exceptions or RTTI): the sample is code cuno wrote into their
-    /// package. Each sample uses the test entry its standard selects
-    /// (`testing.md`, "Recommended split and the `cuno new` sample").
+    /// package. Each sample's tests are the macro API's, which C++20 and
+    /// C++23 build and run like C and C++17 (`testing.md`, "Recommended
+    /// split and the `cuno new` sample").
     ///
-    /// Mutation: give C++17 or C++23 the other entry, put a warning in a
+    /// Mutation: break the macro API under C++20 only, put a warning in a
     /// sample, put the tests in the entry file, map a standard to another,
     /// have `main` print anything else, or drop the C++23 sample's
     /// `std::format` fallback (GCC 13's libstdc++ has no `<print>`); a test

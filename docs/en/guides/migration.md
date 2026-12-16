@@ -135,7 +135,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [Configuration files sp
 
 ## From ctest and test frameworks
 
-cuno tests are written with the bundled headers and run with `cuno test`. How to write them is in [Testing specification](../specs/testing.md). Use `cuno/test.hpp` in C++20, and `cuno/test.h` in C and C++17.
+cuno tests are written with the bundled headers and run with `cuno test`. How to write them is in [Testing specification](../specs/testing.md). In C and in every C++ standard, use the macros in `cuno/test.h`.
 
 | In ctest / a test framework | In cuno |
 |---|---|
@@ -144,12 +144,12 @@ cuno tests are written with the bundled headers and run with `cuno test`. How to
 | `ctest -R pattern` | `cuno test pattern` (filters by a substring of the name) |
 | `ctest -j8` | `cuno test -j 8`. Tests run in parallel (by default as many at once as there are CPU cores), each in its own process |
 | `ctest --output-on-failure` | Nothing to do. The output of failed tests is shown by default. To always show it, use `cuno test --nocapture` |
-| GoogleTest's `TEST(Suite, Name)` | `test("name", [] { ... })` (C++20), `cuno_test("name")` (C / C++17) |
-| `EXPECT_EQ(a, b)` / `ASSERT_EQ(a, b)` | `expect(eq(a, b))` / `require(eq(a, b))`, or `cuno_check_eq(a, b)` / `cuno_require_eq(a, b)` |
-| Catch2's `CHECK` / `REQUIRE`, doctest's `CHECK` / `REQUIRE` | `expect` / `require`, or `cuno_check` / `cuno_require` |
-| Floating-point comparison (`EXPECT_NEAR`, `Approx`) | `approx(a, b, tolerance)`, `cuno_check_approx(a, b, tolerance)` |
-| `EXPECT_THROW` | `throws<ExceptionType>(function)` |
-| `GTEST_SKIP()` | `skip(reason)`, `cuno_skip(reason)` |
+| GoogleTest's `TEST(Suite, Name)` | `cuno_test("name") { ... }` |
+| `EXPECT_EQ(a, b)` / `ASSERT_EQ(a, b)` | `cuno_check_eq(a, b)` / `cuno_require_eq(a, b)` |
+| Catch2's `CHECK` / `REQUIRE`, doctest's `CHECK` / `REQUIRE` | `cuno_check` / `cuno_require` |
+| Floating-point comparison (`EXPECT_NEAR`, `Approx`) | `cuno_check_approx(a, b, tolerance)` |
+| `EXPECT_THROW` | Not in cuno's tests. Run tests that check exceptions as they are, with GoogleTest, Catch2 or doctest via `[test] framework` |
+| `GTEST_SKIP()` | `cuno_skip(reason)` |
 | Run existing GoogleTest / Catch2 / doctest tests as they are | Write the framework's name (`googletest` / `catch2` / `doctest`) in `[test] framework`. cuno fetches and builds it, and runs the tests one at a time |
 | Benchmarks (Google Benchmark, etc.) | Not yet supported (M10, `cuno bench`) |
 

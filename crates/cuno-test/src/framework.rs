@@ -13,7 +13,7 @@ use crate::record::{self, BadRecord, Ending, Failure, Registration, Report};
 /// The framework a package's `tests/` are written with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framework {
-    /// cuno's own (`cuno/test.h`, `cuno/test.hpp`).
+    /// cuno's own (`cuno/test.h`).
     Cuno,
     /// GoogleTest, through its JSON output (`--gtest_output=json`).
     GoogleTest,
