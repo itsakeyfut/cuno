@@ -124,11 +124,29 @@ cuno_test("add is commutative") {
 
 ## 止まることを確かめる
 
-不正な入力で `assert` が止めること、壊れた状態で `abort` することも、テストにできます。`cuno_test_crashes` の 2 つ目の引数は、そのとき標準エラーに出るはずの文言です。
+不正な入力で止まること（`abort` や `assert`）も、テストにできます。`cuno_test_crashes` の 2 つ目の引数は、そのとき標準エラーに出るはずの文言です。
 
 ```c
-cuno_test_crashes("null is refused", "parse: null input") {
-    parse(NULL);
+// src/parse.c
+#include <stdio.h>
+#include <stdlib.h>
+
+int parse_length(const char *text) {
+    if (text == NULL) {
+        fputs("parse: null input\n", stderr);
+        abort();
+    }
+    int n = 0;
+    while (text[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+#include <cuno/test.h>
+
+cuno_test_crashes("null input is refused", "parse: null input") {
+    parse_length(NULL);
 }
 ```
 
@@ -138,8 +156,10 @@ cuno_test_crashes("null is refused", "parse: null input") {
 - テストはテストごとに別のプロセスで動くので、止まるのはそのテストだけです。ほかのテストは続きます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
 
 ```text
-test null is refused ... ok (exit code 3)
+test null input is refused ... ok (exit code 3)
 ```
+
+止まり方は OS で違い、Linux では `ok (killed by signal 6, SIGABRT)` のように示します。
 
 ## 実行する
 

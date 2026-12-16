@@ -106,7 +106,9 @@ fn the_testing_guide_examples_pass() {
             let written: usize = example
                 .files
                 .iter()
-                .map(|(_, code)| code.matches("test(\"").count())
+                .map(|(_, code)| {
+                    code.matches("test(\"").count() + code.matches("test_crashes(\"").count()
+                })
                 .sum();
             let passed: usize = run
                 .stderr

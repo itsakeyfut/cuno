@@ -124,11 +124,29 @@ cuno_test("add is commutative") {
 
 ## Checking that code stops
 
-You can also test that an `assert` stops bad input, or that broken state ends in `abort`. The second argument of `cuno_test_crashes` is the text that should appear on standard error when that happens.
+You can also test that bad input stops the code (an `abort` or an `assert`). The second argument of `cuno_test_crashes` is the text that should appear on standard error when that happens.
 
 ```c
-cuno_test_crashes("null is refused", "parse: null input") {
-    parse(NULL);
+// src/parse.c
+#include <stdio.h>
+#include <stdlib.h>
+
+int parse_length(const char *text) {
+    if (text == NULL) {
+        fputs("parse: null input\n", stderr);
+        abort();
+    }
+    int n = 0;
+    while (text[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+#include <cuno/test.h>
+
+cuno_test_crashes("null input is refused", "parse: null input") {
+    parse_length(NULL);
 }
 ```
 
@@ -138,8 +156,10 @@ cuno_test_crashes("null is refused", "parse: null input") {
 - Every test runs in its own process, so only that test stops. The other tests keep going ([Testing specification](../specs/testing.md#tests-that-expect-a-crash)).
 
 ```text
-test null is refused ... ok (exit code 3)
+test null input is refused ... ok (exit code 3)
 ```
+
+How it stopped differs by OS: on Linux it reads `ok (killed by signal 6, SIGABRT)`.
 
 ## Running tests
 
