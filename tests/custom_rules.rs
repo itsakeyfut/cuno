@@ -1251,3 +1251,98 @@ fn a_rule_may_be_written_before_its_sources() {
         run.stderr
     );
 }
+
+/// A rule's `commands` run in order for each input: the first writes the
+/// output, the second only the dependency file, as dxc's two runs do, and
+/// the rule runs again when a file the dependency file names changes and
+/// not otherwise; editing only the second command runs it again too
+/// (`build.md`, "Custom rules", "Several commands").
+///
+/// Mutation: run only the first command; leave the later commands out of
+/// what the rule records; this test fails.
+#[test]
+fn a_rule_s_commands_run_in_order() {
+    if compiler().is_none() {
+        return;
+    }
+    let rule = |extra: &str| {
+        format!(
+            "[[build.rule]]\ninputs = [\"shaders/*.hlsl\"]\n\
+             commands = [[\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"], \
+             [\"tools/tool.exe\", \"dep\", \"{{in}}\", \"{{depfile}}\", \"inc/common.h\"{extra}]]\n\
+             outputs = [\"{{stem}}.cso\"]\n"
+        )
+    };
+    let p = project(&rule(""), MAIN)
+        .file("shaders/blur.hlsl", "b1")
+        .file("inc/common.h", "c1");
+    rewrite(&p.path().join("inc/common.h"), "c1", 60);
+    let first = build(&p);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    assert_eq!(runs(&p), ["shaders/blur.hlsl", "shaders/blur.hlsl"]);
+    assert_eq!(
+        std::fs::read_to_string(gen_dir(&p).join("blur.cso")).unwrap(),
+        "b1"
+    );
+    let again = build(&p);
+    assert_eq!(again.code, Some(0), "{}", again.stderr);
+    assert!(runs(&p).is_empty());
+    // The file only the second command's dependency file names.
+    rewrite(&p.path().join("inc/common.h"), "c2", 30);
+    let changed = build(&p);
+    assert_eq!(changed.code, Some(0), "{}", changed.stderr);
+    assert_eq!(runs(&p), ["shaders/blur.hlsl", "shaders/blur.hlsl"]);
+    // Only the second command edited.
+    let p = p.file(
+        "Cuno.toml",
+        &format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}",
+            rule(", \"x\"")
+        ),
+    );
+    let edited = build(&p);
+    assert_eq!(edited.code, Some(0), "{}", edited.stderr);
+    assert_eq!(runs(&p), ["shaders/blur.hlsl", "shaders/blur.hlsl"]);
+}
+
+/// A command of `commands` that fails stops the rule: the later ones do
+/// not run, the build fails (exit 1), and the rule is not recorded, so the
+/// next build runs it again (`build.md`, "Custom rules", "Errors").
+///
+/// Mutation: run the rest after the first command fails, or after a later
+/// one does; record a failed rule; this test fails.
+#[test]
+fn a_failing_command_stops_its_rule() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         commands = [[\"tools/tool.exe\", \"fail\", \"{in}\", \"{out}\"], \
+         [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]]\n\
+         outputs = [\"{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/d.txt", "d1");
+    let run = build(&p);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(runs(&p), ["data/d.txt"]);
+    assert!(!gen_dir(&p).join("d.bin").exists());
+    let again = build(&p);
+    assert_eq!(again.code, Some(1), "{}", again.stderr);
+    assert_eq!(runs(&p), ["data/d.txt"]);
+
+    // A later command failing stops the ones after it as well.
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         commands = [[\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"], \
+         [\"tools/tool.exe\", \"fail\", \"{in}\", \"{out}\"], \
+         [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]]\n\
+         outputs = [\"{stem}.bin\"]\n",
+        MAIN,
+    )
+    .file("data/d.txt", "d1");
+    let run = build(&p);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(runs(&p), ["data/d.txt", "data/d.txt"]);
+}

@@ -8,7 +8,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use cuno_core::{Env, NameCase, paths};
-use cuno_manifest::{ConfigError, Glob, Placeholder, Profile, ResolvedPackage, Rule, joined};
+use cuno_manifest::{
+    ConfigError, Glob, Placeholder, Profile, ResolvedPackage, Rule, Template, joined,
+};
 use cuno_toolchain::{HostOs, Target};
 
 use crate::deps::Headers;
@@ -41,7 +43,9 @@ pub fn plan(
     let mut made: HashMap<OsString, (String, &Rule)> = HashMap::new();
     let mut every_output: Vec<(PathBuf, String, &Rule)> = Vec::new();
     for &rule in rules {
-        let program = program(rule, root, env, host)?;
+        let programs = (rule.commands.iter())
+            .map(|command| program(rule, command, root, env, host))
+            .collect::<Result<Vec<_>, _>>()?;
         for input in inputs(rule, root, target_dir, case)? {
             let input_path = root.join(&input);
             let (dir, name) = match input.rsplit_once('/') {
@@ -110,9 +114,18 @@ pub fn plan(
                 Placeholder::GenDir => shown(gen_dir, root, case),
                 Placeholder::DepFile => shown(&depfile, root, case),
             };
-            let args: Vec<OsString> = rule.command[1..]
-                .iter()
-                .map(|arg| OsString::from(arg.expand(value)))
+            let args_of = |command: &[Template]| -> Vec<OsString> {
+                command[1..]
+                    .iter()
+                    .map(|arg| OsString::from(arg.expand(value)))
+                    .collect()
+            };
+            let args = args_of(&rule.commands[0]);
+            // The rest, run in order after the first (build.md, "Custom
+            // rules", "Several commands").
+            let then = (programs.iter().zip(&rule.commands))
+                .skip(1)
+                .map(|(program, command)| (program.clone(), args_of(command)))
                 .collect();
             let mut outputs = outputs.into_iter();
             let output = outputs
@@ -123,9 +136,10 @@ pub fn plan(
                 kind: StepKind::Rule {
                     input: input_path.clone(),
                     also: outputs.collect(),
+                    then,
                     dir: root.to_path_buf(),
                 },
-                program: program.clone(),
+                program: programs[0].clone(),
                 args,
                 output,
                 after: Vec::new(),
@@ -241,12 +255,18 @@ pub fn remove_orphans(gen_dir: &Path, steps: &[Step], case: NameCase) -> Result<
     Ok(())
 }
 
-/// The program of `rule`'s command: a name with no `/` or `\` looked for
-/// in the absolute directories of `PATH` ([`Env::search_dirs`]), never in
-/// the project, which Windows would search first; anything else a path
-/// from `root`.
-fn program(rule: &Rule, root: &Path, env: &Env, host: HostOs) -> Result<PathBuf, BuildError> {
-    let written = rule.command[0].expand(|_| String::new());
+/// The program of `command`, one of `rule`'s: a name with no `/` or `\`
+/// looked for in the absolute directories of `PATH` ([`Env::search_dirs`]),
+/// never in the project, which Windows would search first; anything else a
+/// path from `root`.
+fn program(
+    rule: &Rule,
+    command: &[Template],
+    root: &Path,
+    env: &Env,
+    host: HostOs,
+) -> Result<PathBuf, BuildError> {
+    let written = command[0].expand(|_| String::new());
     if written.contains(['/', '\\']) {
         let path = paths::lexical(&root.join(&written));
         // Not checked for an execute permission: a path the user wrote is
@@ -636,6 +656,7 @@ mod tests {
             kind: StepKind::Rule {
                 input: PathBuf::from("data/x.txt"),
                 also: Vec::new(),
+                then: Vec::new(),
                 dir: PathBuf::from("root"),
             },
             program: PathBuf::from("tool"),

@@ -635,6 +635,35 @@ fn run(
         _ => spawner.run(step, env, cwd),
     }
     .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
+    // A rule's later commands, each once the one before succeeded, their
+    // output after its own; the first that fails fails the step
+    // (`docs/en/specs/build.md`, "Custom rules", "Several commands").
+    let output = match &step.kind {
+        StepKind::Rule { then, .. } if output.success && !then.is_empty() => {
+            let mut output = output;
+            for (program, args) in then {
+                let next = Step {
+                    program: program.clone(),
+                    args: args.clone(),
+                    color: Vec::new(),
+                    dependency: Vec::new(),
+                    response: None,
+                    ..step.clone()
+                };
+                let ran = spawner.run(&next, env, cwd).unwrap_or_else(|e| {
+                    failed(format!("could not run {}: {e}", program.display()))
+                });
+                output.stdout.extend(ran.stdout);
+                output.stderr.extend(ran.stderr);
+                if !ran.success {
+                    output.success = false;
+                    break;
+                }
+            }
+            output
+        }
+        _ => output,
+    };
     // A match rather than an `if`, so a new kind of step has to say whether
     // it needs a stamp.
     match step.kind {
@@ -932,6 +961,7 @@ mod tests {
             kind: StepKind::Rule {
                 input: dir.path().join("in"),
                 also: Vec::new(),
+                then: Vec::new(),
                 dir: dir.path().to_owned(),
             },
             output: dir.path().join("out"),

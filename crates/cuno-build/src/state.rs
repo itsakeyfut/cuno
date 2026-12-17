@@ -314,6 +314,17 @@ impl Records {
         for arg in step.run_args() {
             framed(&mut bytes, arg.as_encoded_bytes());
         }
+        // A rule's later commands are its command too: editing one runs the
+        // rule again (`build.md`, "Custom rules", "Deciding what changed").
+        if let StepKind::Rule { then, .. } = &step.kind {
+            for (program, args) in then {
+                framed(&mut bytes, b"then");
+                framed(&mut bytes, program.as_os_str().as_encoded_bytes());
+                for arg in args {
+                    framed(&mut bytes, arg.as_encoded_bytes());
+                }
+            }
+        }
         fnv(&bytes)
     }
 

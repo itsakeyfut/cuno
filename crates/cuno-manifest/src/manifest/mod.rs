@@ -1127,6 +1127,7 @@ struct RawFlags {
 struct RawRule {
     inputs: Option<Vec<String>>,
     command: Option<Vec<String>>,
+    commands: Option<Vec<Vec<String>>>,
     outputs: Option<Vec<String>>,
     allow_empty: Option<bool>,
 }
@@ -2810,7 +2811,46 @@ impl Check<'_> {
                 None => Err(self.error(&at, format!("the rule in {file} has no `{key}`"))),
             };
             let inputs = required("inputs", raw.inputs)?;
-            let command = required("command", raw.command)?;
+            // `command`, or `commands` run in order: one of them, and no
+            // command in them empty (build.md, "Custom rules", "Several
+            // commands"). Each with the key path its errors are shown at.
+            let commands: Vec<(String, Vec<String>)> = match (raw.command, raw.commands) {
+                (Some(_), Some(_)) => {
+                    return Err(self.doc.error(
+                        &at,
+                        format!("the rule in {file} has both `command` and `commands`"),
+                        Some("keep one of them".to_owned()),
+                    ));
+                }
+                (None, None) => {
+                    return Err(self.error(&at, format!("the rule in {file} has no `command`")));
+                }
+                (Some(command), None) => {
+                    vec![(format!("{at}.command"), required("command", Some(command))?)]
+                }
+                (None, Some(commands)) => {
+                    if commands.is_empty() {
+                        return Err(self.error(
+                            &format!("{at}.commands"),
+                            format!("`commands` of the rule in {file} is empty"),
+                        ));
+                    }
+                    let mut out = Vec::new();
+                    for (j, command) in commands.into_iter().enumerate() {
+                        if command.is_empty() {
+                            return Err(self.error(
+                                &format!("{at}.commands.{j}"),
+                                format!(
+                                    "command {} of `commands` of the rule in {file} is empty",
+                                    j + 1
+                                ),
+                            ));
+                        }
+                        out.push((format!("{at}.commands.{j}"), command));
+                    }
+                    out
+                }
+            };
             let outputs = required("outputs", raw.outputs)?;
             let inputs = self.globs(&format!("{at}.inputs"), Some(inputs))?;
             let template = |key: &str, j: usize, written: &str| {
@@ -2823,22 +2863,27 @@ impl Check<'_> {
                     )
                 })
             };
-            let command = command
-                .iter()
-                .enumerate()
-                .map(|(j, arg)| template("command", j, arg))
-                .collect::<Result<Vec<_>, _>>()?;
-            // The program is found before any input is known, so it cannot
-            // depend on one, and an empty one names nothing.
-            let program = &command[0];
-            if program.pieces.is_empty() || program.placeholders().next().is_some() {
-                return Err(self.error(
-                    &format!("{at}.command.0"),
-                    format!(
-                        "the rule's program \"{}\" in {file} is empty or holds a placeholder",
-                        program.written
-                    ),
-                ));
+            let mut parsed_commands = Vec::new();
+            for (path, command) in &commands {
+                let key = path.strip_prefix(&format!("{at}.")).unwrap_or(path);
+                let command = command
+                    .iter()
+                    .enumerate()
+                    .map(|(j, arg)| template(key, j, arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                // The program is found before any input is known, so it
+                // cannot depend on one, and an empty one names nothing.
+                let program = &command[0];
+                if program.pieces.is_empty() || program.placeholders().next().is_some() {
+                    return Err(self.error(
+                        &format!("{path}.0"),
+                        format!(
+                            "the rule's program \"{}\" in {file} is empty or holds a placeholder",
+                            program.written
+                        ),
+                    ));
+                }
+                parsed_commands.push((path.clone(), command));
             }
             let outputs = outputs
                 .iter()
@@ -2858,12 +2903,14 @@ impl Check<'_> {
                 .collect::<Result<Vec<_>, _>>()?;
             // `{out}` is one path: with several outputs it would be none of them.
             if outputs.len() > 1
-                && let Some(j) = command
-                    .iter()
-                    .position(|arg| arg.placeholders().any(|p| p == Placeholder::Out))
+                && let Some((path, j)) = parsed_commands.iter().find_map(|(path, command)| {
+                    (command.iter())
+                        .position(|arg| arg.placeholders().any(|p| p == Placeholder::Out))
+                        .map(|j| (path, j))
+                })
             {
                 return Err(self.doc.error(
-                    &format!("{at}.command.{j}"),
+                    &format!("{path}.{j}"),
                     format!(
                         "the rule in {file} uses `{{out}}` and has {} outputs",
                         outputs.len()
@@ -2873,7 +2920,7 @@ impl Check<'_> {
             }
             rules.push(Rule {
                 inputs,
-                command,
+                commands: parsed_commands.into_iter().map(|(_, c)| c).collect(),
                 outputs,
                 allow_empty: raw.allow_empty.unwrap_or(false),
                 location: self.doc.locate(&at),
@@ -4456,8 +4503,7 @@ indent-width = 2
         let first = &m.build.rules[0];
         assert_eq!(first.inputs, [Glob::parse("shaders/**/*.glsl").unwrap()]);
         assert_eq!(
-            first
-                .command
+            first.commands[0]
                 .iter()
                 .map(|t| t.written.as_str())
                 .collect::<Vec<_>>(),
@@ -4468,7 +4514,7 @@ indent-width = 2
         let programs = |os, profile| {
             m.rules(os, profile)
                 .iter()
-                .map(|r| r.command[0].written.clone())
+                .map(|r| r.commands[0][0].written.clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -4477,6 +4523,68 @@ indent-width = 2
         );
         assert_eq!(programs(Os::Windows, Profile::DEV), ["glslc", "rc"]);
         assert_eq!(programs(Os::Linux, Profile::DEV), ["glslc", "x"]);
+    }
+
+    /// `commands` is read as the commands to run in order, `command` as a
+    /// list of one; both, neither, an empty `commands`, an empty command in
+    /// it, or a placeholder in a later command's program are refused at the
+    /// rule's key (`build.md`, "Custom rules", "Errors").
+    ///
+    /// Mutation: accept both keys, or an empty command; read only the
+    /// first of `commands`; check the program of the first command alone;
+    /// this test fails.
+    #[test]
+    fn a_rule_runs_its_commands_in_order() {
+        let rule = |keys: &str| {
+            read(&with(&format!(
+                "[[build.rule]]\ninputs = [\"*.x\"]\noutputs = [\"{{stem}}.y\"]\n{keys}"
+            )))
+        };
+        let programs = |keys: &str| -> Vec<Vec<String>> {
+            rule(keys).unwrap().value.build.rules[0]
+                .commands
+                .iter()
+                .map(|c| c.iter().map(|a| a.written.clone()).collect())
+                .collect()
+        };
+        assert_eq!(
+            programs("commands = [[\"a\", \"{in}\"], [\"b\", \"{depfile}\"]]\n"),
+            [vec!["a", "{in}"], vec!["b", "{depfile}"]]
+        );
+        assert_eq!(
+            programs("command = [\"a\", \"{in}\"]\n"),
+            [vec!["a", "{in}"]]
+        );
+        assert!(
+            rule("commands = [[\"a\"], [\"b\", \"{depfile}\"]]\n")
+                .unwrap()
+                .value
+                .build
+                .rules[0]
+                .uses_depfile()
+        );
+        for (keys, said) in [
+            (
+                "command = [\"a\"]\ncommands = [[\"b\"]]\n",
+                "has both `command` and `commands`",
+            ),
+            ("", "has no `command`"),
+            (
+                "commands = []\n",
+                "`commands` of the rule in Cuno.toml is empty",
+            ),
+            (
+                "commands = [[\"a\"], []]\n",
+                "command 2 of `commands` of the rule in Cuno.toml is empty",
+            ),
+            (
+                "commands = [[\"a\"], [\"{in}\"]]\n",
+                "is empty or holds a placeholder",
+            ),
+        ] {
+            let error = rule(keys).unwrap_err().to_string();
+            assert!(error.contains(said), "{keys}: {error}");
+        }
     }
 
     /// `allow-empty` is read as written, `false` when it is not; a value

@@ -459,11 +459,26 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 | `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([Development tools specification](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
 | `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (in the order below, by the rule in [Toolchain specification](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
 | `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
+| `commands` | Instead of `command`, an array of the commands to run, in order ("Several commands" below). Write only one of `command` and `commands` |
 | `allow-empty` | When `true`, a pattern in `inputs` may match no file ("Errors" below). Defaults to `false` |
 
 `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`), except that `PATH` lists the `PATH` cuno was started with first, and the directories the compiler's environment added after it, leaving out empty and relative entries (so that nothing in the project is searched first). A program given by name alone is searched for in this order too.
 
 - Reason: the compiler's environment adds the Windows SDK's `bin` and the like to the front of `PATH`. Left as it is, the SDK's program of the same name would be chosen instead of the one the user chose with their own `PATH` (the Vulkan SDK's `dxc`, for example). Because the added directories stay at the end, programs only the SDK has (`rc`, `fxc` and the like) are found as before. So that programs called from a rule are searched for in the same order, the `PATH` in the rule's environment is in the same order as well.
+
+**Several commands**: the commands listed in `commands` run for each input, in the order written. If one fails, the rest do not run and the rule fails ("Errors" below). Each command is written, and its program searched for, as with `command`, and placeholders may be used in any of them.
+
+```toml
+[[build.rule]]
+inputs   = ["shaders/**/*.hlsl"]
+commands = [
+    ["dxc", "-T", "ps_6_0", "{in}", "-Fo", "{out}"],
+    ["dxc", "-T", "ps_6_0", "{in}", "-MD", "-MF", "{depfile}"],  # A run that writes only the dependency file
+]
+outputs  = ["shaders/{stem}.cso"]
+```
+
+- Reason: dxc makes no code in the run that writes the dependency file (`-MD -MF`). Following includes through the dependency file takes two runs, and users should not have to write a wrapper script for it.
 
 **Placeholders** (written between `{` and `}`) are replaced for each input. `command` may use `{in}`, `{stem}`, `{dir}`, `{out}`, `{gendir}` and `{depfile}`; `outputs` may use `{stem}` and `{dir}`.
 
@@ -496,7 +511,7 @@ Those that are paths (`{in}`, `{out}`, `{gendir}`, `{depfile}`) are relative to 
 
 **Order**: the package's rule steps finish before any compile of the package. No order is set between rules (one rule's output cannot be another's input: `inputs` never match the output directory).
 
-**Deciding what changed**: as for any other step ([Deciding what changed](#deciding-what-changed)). When the command after replacement, the input and the files written to `{depfile}` are as last time, and every output is there, the rule does not run. An update of the command's program itself (a new `glslc`) is not seen.
+**Deciding what changed**: as for any other step ([Deciding what changed](#deciding-what-changed)). When the command after replacement (all of them, with `commands`), the input and the files written to `{depfile}` are as last time, and every output is there, the rule does not run. An update of the command's program itself (a new `glslc`) is not seen.
 
 When a rule's output changes, only the sources that read it (included it) are compiled again. That a compile runs after the rules is not, by itself, an input of it.
 
@@ -537,7 +552,7 @@ The generated-files directory of a permitted dependency's rules is `<target-dir>
 **Errors** ([design principle 9](../concept.md#9-handle-complex-configuration-and-never-be-silently-wrong); no silent doing nothing):
 
 - When the settings are read (exit code 3, naming which rule in `Cuno.toml`):
-  - `inputs`, `command` or `outputs` missing or empty.
+  - `inputs` or `outputs` missing or empty. Both `command` and `commands` present, neither present, or either empty (an empty command inside `commands` included).
   - A program that is empty or holds a placeholder.
   - An unknown placeholder, a placeholder where it cannot be used, or `{out}` when `outputs` has two or more entries.
   - `..`, an absolute path or an empty output in `outputs`.
@@ -550,7 +565,7 @@ The generated-files directory of a permitted dependency's rules is `<target-dir>
   - An output that is the generated-files directory itself (an output of `{dir}` alone for an input in the root).
   - The command's program not found (a name is looked for only in `PATH`'s absolute directories, never in the project's).
 - When it runs (exit code 1, as a failed compile):
-  - The command fails.
+  - The command fails (with `commands`, the first one that fails; the rest do not run).
   - It succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`). The outputs and the dependency file are removed before it runs, so what an earlier run left is never taken for this run's.
 
 The command's output is shown as a compiler's is ([Commands specification](commands.md#format)). With `-v`, the command run is shown.
