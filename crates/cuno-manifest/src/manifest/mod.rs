@@ -4186,15 +4186,6 @@ indent-width = 2
         assert_eq!(empty.lint.preset, LintPreset::Recommended);
     }
 
-    /// A value `[fmt]` or `[lint]` cannot take is an error at its line, and
-    /// an unknown key there is a warning, the rest still read.
-    ///
-    /// Mutation: accept an unknown style or preset, a zero width or a
-    /// string for `use-tabs`, a `*` in a check option's check, an option
-    /// name or value type clang-tidy's file cannot hold, a control
-    /// character or U+FEFF in a value, an unquoted odd key in an error's
-    /// place, or a check name's `.` unexplained, or ignore an unknown key
-    /// silently; this test fails.
     /// A layer over another keeps `unity` unless it sets it, and appends
     /// its `unity-exclude` to the other's, as every list
     /// (`manifest.md`, "Settings layering").
@@ -4249,6 +4240,15 @@ indent-width = 2
         assert_eq!(turned_off.precompiled_header, Some(PathBuf::new()));
     }
 
+    /// A value `[fmt]` or `[lint]` cannot take is an error at its line, and
+    /// an unknown key there is a warning, the rest still read.
+    ///
+    /// Mutation: accept an unknown style or preset, a zero width or a
+    /// string for `use-tabs`, a `*` in a check option's check, an option
+    /// name or value type clang-tidy's file cannot hold, a control
+    /// character or U+FEFF in a value, an unquoted odd key in an error's
+    /// place, or a check name's `.` unexplained, or ignore an unknown key
+    /// silently; this test fails.
     #[test]
     fn fmt_and_lint_values_are_checked() {
         for (rest, key) in [

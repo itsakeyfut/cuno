@@ -661,7 +661,7 @@ The sources made by rules and the generated-files directory ([Custom rules](#cus
 
 The header dependency arguments ([Always-on flags](#always-on-flags)) are left out of each compile's command. They make the compiler write a file that cuno uses to decide what changed, and have no bearing on what the source means.
 
-It is written to a new file beside it, named after the cuno process (`compile_commands.json.<process id>.partial`), then renamed. Two builds running at once never use the same one. Whatever is already at that name (such as a link a project put there) is removed first; if it cannot be, nothing is written and the warning below is given. Either way, nothing is written through it.
+It is written to a new file beside it, named after the cuno process (`compile_commands.json.<process id>.partial`), then renamed. Two builds running at once never use the same one. Whatever is already at that name (such as a link the project put there) is removed first; if it cannot be, nothing is written and the warning below is given. Either way, nothing is written through it.
 
 If the file cannot be written, cuno prints a warning and the build continues.
 
@@ -757,7 +757,7 @@ Lengths are counted in UTF-16 units. This does not depend on Windows' long path 
 
 `cuno test` also checks the temporary files a run creates, at the longest their names can be (`test/cuno-test-4294967295-99/result-99999-99999.txt`, the process ID and the numbers at their most digits).
 
-The records kept beside an output (`<output>.cuno-state`, `<output>.cuno-output`) are each written to a new file in the record's own directory, under a name of the cuno process and the record (`.cuno-partial-<process id>-<n>`), and then renamed to the record's name. Two builds or steps running at once never share one; whatever is already at that name (a link a project put there, for instance) is removed first, and if it cannot be, nothing is written (for `.cuno-state` that step runs again next time; for `.cuno-output` nothing is shown the next time it is up to date). This `.partial` is checked too, at its longest (`.cuno-partial-4294967295-18446744073709551615`), in each output's directory.
+The records kept beside an output (`<output>.cuno-state`, `<output>.cuno-output`) are each written to a new file in the record's own directory, under a name of the cuno process and the record (`.cuno-partial-<process id>-<n>`), and then renamed to the record's name. Two builds or steps running at once never share one; whatever is already at that name (a link the project put there, for instance) is removed first, and if it cannot be, nothing is written (for `.cuno-state` that step runs again next time; for `.cuno-output` nothing is shown the next time it is up to date). This `.partial` is checked too, at its longest (`.cuno-partial-4294967295-18446744073709551615`), in each output's directory.
 
 A header dependency file and a PDB are shorter than the record of the same object or executable, so checking the records is enough.
 

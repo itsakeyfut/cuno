@@ -825,16 +825,6 @@ impl Values<'_> {
     }
 }
 
-/// The settings, with `[term] color` applied to `shell` before the warnings
-/// they raised are printed, so every command colors as configured
-/// (`docs/en/specs/commands.md`, "Available for all commands"). An error
-/// comes back before any configuration file is applied, so it is shown as
-/// `--color` and `NO_COLOR` alone decide.
-/// A reader of bases from Git for a package read after the settings were:
-/// its own base was recorded then, and a base another project names is
-/// that project's to record, so only a commit recorded is used, nothing is
-/// written and nothing shown (`docs/en/specs/manifest.md`, "Fetching and
-/// recording").
 /// A workspace's members read as they are written, no dependency
 /// resolved, for a command that needs their settings and builds nothing;
 /// none outside a workspace.
@@ -869,6 +859,11 @@ pub(crate) fn members_as_written(
     Ok(members)
 }
 
+/// A reader of bases from Git for a package read after the settings were:
+/// its own base was recorded then, and a base another project names is
+/// that project's to record, so only a commit recorded is used, nothing is
+/// written and nothing shown (`docs/en/specs/manifest.md`, "Fetching and
+/// recording").
 pub(crate) fn quiet_bases<'a>(
     home: &Path,
     network: cuno_deps::Network,
@@ -919,6 +914,12 @@ impl std::io::Write for Captured {
 /// as `fetching` allows (`forget`: resolved again, as `cuno update` does),
 /// what was fetched shown before the settings' warnings
 /// (`docs/en/specs/manifest.md`, "Fetching and recording").
+///
+/// The settings come back with `[term] color` applied to `shell` before
+/// the warnings they raised are printed, so every command colors as
+/// configured (`docs/en/specs/commands.md`, "Available for all commands").
+/// An error comes back before any configuration file is applied, so it is
+/// shown as `--color` and `NO_COLOR` alone decide.
 fn resolve_settings(
     inputs: Inputs0<'_>,
     fetching: Fetching,
@@ -1040,14 +1041,6 @@ impl CunoError for DriveRelativePath {
     }
 }
 
-/// `settings` with the project's dependencies resolved, fetched as
-/// `fetching` allows (`docs/en/specs/dependencies.md`, "Resolution" and
-/// "When sources are fetched and what is used"), and their warnings
-/// printed: for the commands that build or analyse the package, which see
-/// the same dependencies. `cuno fmt` reads none, as it formats the
-/// package's own files alone. A command calls it once its own arguments are
-/// checked, so that an error in them is reported before anything is
-/// fetched.
 /// Whether a command fetches the tools a recipe builds with: one that
 /// builds does, one that only reads the graph does not
 /// (`docs/en/specs/dependencies.md`, "Building").
@@ -1059,6 +1052,14 @@ pub(crate) enum Tools {
     Leave,
 }
 
+/// `settings` with the project's dependencies resolved, fetched as
+/// `fetching` allows (`docs/en/specs/dependencies.md`, "Resolution" and
+/// "When sources are fetched and what is used"), and their warnings
+/// printed: for the commands that build or analyse the package, which see
+/// the same dependencies. `cuno fmt` reads none, as it formats the
+/// package's own files alone. A command calls it once its own arguments are
+/// checked, so that an error in them is reported before anything is
+/// fetched.
 // The host and the target travel apart (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_dependencies(

@@ -1,9 +1,10 @@
 //! The test build (`cuno_build::pipeline`, `Goal::Test`) with each real
 //! compiler: a package with in-source tests and tests under `tests/` builds
 //! into test executables that list and run their own tests, and leaves the
-//! program alone. `cuno test` will run the same build from the command
-//! line; until it exists the pipeline is driven here as cuno-cli drives it.
-//! See docs/en/specs/testing.md and docs/en/specs/build.md.
+//! program alone. `cuno test` runs the same build from the command line
+//! (`tests/test_command.rs`); here the pipeline is driven directly, as
+//! cuno-cli drives it, so what the build itself makes is checked apart from
+//! the runner. See docs/en/specs/testing.md and docs/en/specs/build.md.
 
 mod support;
 

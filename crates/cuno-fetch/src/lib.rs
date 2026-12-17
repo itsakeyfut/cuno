@@ -416,11 +416,6 @@ mod tests {
         );
     }
 
-    /// The hash of a known file, as `sha256sum` prints it, and a missing
-    /// file named in the error.
-    ///
-    /// Mutation: hash only the first buffer, print upper case, or lose the
-    /// path; this test fails.
     /// A SHA-256 is read in lower case, and anything but 64 hexadecimal
     /// digits is refused; its short form is its first 16 digits.
     ///
@@ -439,6 +434,11 @@ mod tests {
         assert_eq!(Sha256Digest::parse(&format!("{}g", &upper[..63])), None);
     }
 
+    /// The hash of a known file, as `sha256sum` prints it, and a missing
+    /// file named in the error.
+    ///
+    /// Mutation: hash only the first buffer, print upper case, or lose the
+    /// path; this test fails.
     #[test]
     fn a_file_is_hashed_as_sha256sum_prints_it() {
         let dir = tempfile::tempdir().unwrap();
