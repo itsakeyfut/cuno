@@ -1122,11 +1122,13 @@ struct RawFlags {
 
 /// One `[[build.rule]]` as written.
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
 #[serde(expecting = "a table")]
 struct RawRule {
     inputs: Option<Vec<String>>,
     command: Option<Vec<String>>,
     outputs: Option<Vec<String>>,
+    allow_empty: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -2873,6 +2875,7 @@ impl Check<'_> {
                 inputs,
                 command,
                 outputs,
+                allow_empty: raw.allow_empty.unwrap_or(false),
                 location: self.doc.locate(&at),
             });
         }
@@ -4474,6 +4477,26 @@ indent-width = 2
         );
         assert_eq!(programs(Os::Windows, Profile::DEV), ["glslc", "rc"]);
         assert_eq!(programs(Os::Linux, Profile::DEV), ["glslc", "x"]);
+    }
+
+    /// `allow-empty` is read as written, `false` when it is not; a value
+    /// that is not a boolean is refused (`build.md`, "Custom rules").
+    ///
+    /// Mutation: read it as `true` whatever is written, or ignore it; this
+    /// test fails.
+    #[test]
+    fn a_rule_says_whether_its_inputs_may_match_nothing() {
+        let allow = |extra: &str| {
+            read(&with(&format!(
+                "[[build.rule]]\ninputs = [\"*.x\"]\ncommand = [\"t\", \"{{in}}\"]\n\
+                 outputs = [\"{{stem}}.y\"]\n{extra}"
+            )))
+            .map(|m| m.value.build.rules[0].allow_empty)
+        };
+        assert!(!allow("").unwrap());
+        assert!(allow("allow-empty = true\n").unwrap());
+        assert!(!allow("allow-empty = false\n").unwrap());
+        assert!(allow("allow-empty = \"yes\"\n").is_err());
     }
 
     /// Every case the spec makes an error when the settings are read is

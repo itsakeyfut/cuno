@@ -459,6 +459,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 | `inputs` | An array of globs for the files to turn. Matched against paths from the project root, written as `[fmt] exclude` is ([Development tools specification](dev-tools.md#target-files)). They never match a file in the output directory (`target-dir`) |
 | `command` | The command to run, as an array. No shell is involved; each element is one argument. The first element is the program: a name with no `/` or `\` is searched for on `PATH` (in the order below, by the rule in [Toolchain specification](toolchain.md#detection); on Windows, when its extension is not `.exe`, the name with `.exe` added is searched for first), one with them is a path from the project root. The program cannot hold a placeholder |
 | `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
+| `allow-empty` | When `true`, a pattern in `inputs` may match no file ("Errors" below). Defaults to `false` |
 
 `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`), except that `PATH` lists the `PATH` cuno was started with first, and the directories the compiler's environment added after it, leaving out empty and relative entries (so that nothing in the project is searched first). A program given by name alone is searched for in this order too.
 
@@ -542,7 +543,8 @@ The generated-files directory of a permitted dependency's rules is `<target-dir>
   - `..`, an absolute path or an empty output in `outputs`.
   - A glob that cannot be read (one starting with a drive letter (`C:`) or `/` included).
 - When the build is planned (exit code 3, before anything runs):
-  - A pattern in `inputs` that matches no file.
+  - A pattern in `inputs` that matches no file (except in a rule with `allow-empty = true`, which runs nothing when no file matches).
+    - Reason (an error by default): to catch a mistyped pattern. Only when a rule is written before there are sources for it (`shaders/cs/*.hlsl` before the first compute shader is written) does `allow-empty` permit it.
   - Two outputs (of one input, or of two inputs or two rules) that are the same file.
   - An output that overlaps another output's directory (`out` and `out/x.h`).
   - An output that is the generated-files directory itself (an output of `{dir}` alone for an input in the root).
