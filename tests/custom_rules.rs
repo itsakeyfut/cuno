@@ -1346,3 +1346,68 @@ fn a_failing_command_stops_its_rule() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert_eq!(runs(&p), ["data/d.txt", "data/d.txt"]);
 }
+
+/// Each command of `commands` runs its own program, found as `command`'s
+/// is: one that is not there is refused before anything runs; a later
+/// command's output is shown after the first's, and `-v` shows each
+/// command; and replacing only a later command's program runs the rule
+/// again (`build.md`, "Custom rules").
+///
+/// Mutation: run a later command with the first's program; drop a later
+/// command's output; show only the first command under `-v`; leave a later
+/// command's program out of what the rule records; this test fails.
+#[test]
+fn each_command_runs_its_own_program() {
+    if compiler().is_none() {
+        return;
+    }
+    let rule = |second: &str| {
+        format!(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             commands = [[\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"], \
+             [\"{second}\", \"name\", \"{{in}}\", \"{{out}}\"]]\n\
+             outputs = [\"{{stem}}.bin\"]\n"
+        )
+    };
+    let p = project(&rule("tools/other.exe"), MAIN).file("data/d.txt", "d1");
+    put_tool(&p.path().join("tools/other.exe"));
+    let run = p.cuno(&["build", "-v", "--compiler", compiler().unwrap()]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let written = std::fs::read_to_string(gen_dir(&p).join("d.bin")).unwrap();
+    assert!(written.contains("other"), "{written}");
+    assert!(
+        run.stderr.contains("said data/d.txt") && run.stderr.contains("warned data/d.txt"),
+        "{}",
+        run.stderr
+    );
+    let running: Vec<&str> = (run.stderr.lines())
+        .filter(|l| l.contains("Running") && l.contains("data/d.txt"))
+        .collect();
+    assert!(
+        running.len() == 2 && running[0].contains("copy") && running[1].contains("name"),
+        "{}",
+        run.stderr
+    );
+    runs(&p);
+    // Only the later command's program replaced.
+    let p = p.file(
+        "Cuno.toml",
+        &format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n{}",
+            rule("tools/tool.exe")
+        ),
+    );
+    let again = build(&p);
+    assert_eq!(again.code, Some(0), "{}", again.stderr);
+    assert_eq!(runs(&p), ["data/d.txt", "data/d.txt"]);
+
+    let missing = project(&rule("tools/missing.exe"), MAIN).file("data/d.txt", "d1");
+    let run = build(&missing);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("missing.exe is not there"),
+        "{}",
+        run.stderr
+    );
+    assert!(runs(&missing).is_empty());
+}

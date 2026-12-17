@@ -4531,8 +4531,9 @@ indent-width = 2
     /// rule's key (`build.md`, "Custom rules", "Errors").
     ///
     /// Mutation: accept both keys, or an empty command; read only the
-    /// first of `commands`; check the program of the first command alone;
-    /// this test fails.
+    /// first of `commands`; check the program, or `{out}`, of the first
+    /// command alone; name a later command's error as `command`'s; this
+    /// test fails.
     #[test]
     fn a_rule_runs_its_commands_in_order() {
         let rule = |keys: &str| {
@@ -4581,10 +4582,22 @@ indent-width = 2
                 "commands = [[\"a\"], [\"{in}\"]]\n",
                 "is empty or holds a placeholder",
             ),
+            (
+                "commands = [[\"a\"], [\"b\", \"{nope}\"]]\n",
+                "in `commands.1` of the rule",
+            ),
         ] {
             let error = rule(keys).unwrap_err().to_string();
             assert!(error.contains(said), "{keys}: {error}");
         }
+        // `{out}` is one path in a later command too.
+        let two = read(&with(
+            "[[build.rule]]\ninputs = [\"*.x\"]\noutputs = [\"{stem}.y\", \"{stem}.z\"]\n\
+             commands = [[\"a\"], [\"b\", \"{out}\"]]\n",
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(two.contains("uses `{out}` and has 2 outputs"), "{two}");
     }
 
     /// `allow-empty` is read as written, `false` when it is not; a value

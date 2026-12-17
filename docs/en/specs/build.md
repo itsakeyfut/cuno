@@ -568,7 +568,7 @@ The generated-files directory of a permitted dependency's rules is `<target-dir>
   - The command fails (with `commands`, the first one that fails; the rest do not run).
   - It succeeds without writing one of the outputs it declares (`the rule for <input> did not write <output>`). The outputs and the dependency file are removed before it runs, so what an earlier run left is never taken for this run's.
 
-The command's output is shown as a compiler's is ([Commands specification](commands.md#format)). With `-v`, the command run is shown.
+The command's output is shown as a compiler's is ([Commands specification](commands.md#format)). With `-v`, the command run is shown. With `commands`, every command is shown in order when the rule's step starts (a later one is shown even if an earlier one fails and it is not run). The output is shown joined in the commands' order, standard output and standard error each.
 
 ## Output
 
