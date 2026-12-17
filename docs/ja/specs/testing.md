@@ -322,6 +322,67 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 - どのフレームワークのテストにも効く。サニタイザが報告して止めたテストは、ほかのクラッシュと同じく失敗で、報告は捕まえた標準エラーに出る。`cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、止まることを確かめるテストにもできる。
 - 使えるサニタイザと引数、Windows での実行時ライブラリの置き方は [ビルドの仕様](build.md#サニタイザ)。
 
+### カバレッジ
+
+プロファイルの `coverage = true`（[設定ファイルの仕様](manifest.md#profilename)）で、テストがパッケージのコードのどの行を何回実行したかを数え、`cuno test` の終わりに報告する。たとえば `[profile.cov]` に `inherits = "dev"` と `coverage = true` を書き、`cuno test --profile cov` で使う。コマンドラインのオプションは設けない。
+
+- 理由: サニタイザと同じく、プロファイルごとに出力先が分かれるので、計測を入れたオブジェクトと入れないものが混ざらず、新しい置き場所の決まりも要らない。
+
+**数えるもの**: テストしたパッケージ（ワークスペースでは対象にした各メンバー）の `src/` のソースだけ。`tests/` のファイル、依存、テストのフレームワーク、cuno の実行時ライブラリ、ルールが作ったソースは数えない。計測はテストのビルドのコンパイルすべてに入れ、報告で `src/` の行だけを残す。依存は計測を入れずにビルドする。
+
+- 理由: 知りたいのは、テストされるコードのどこをテストが通ったか。テストのコード自体を数えると、割合が高く見える。計測をパッケージのソースの一部にだけ入れると、プリコンパイル済みヘッダを共有するソースのフラグが分かれる。
+
+**計測の入れ方と集め方**（フラグはテストのビルドのコンパイルと、テスト実行ファイルのリンクに付ける）:
+
+| コンパイラ | コンパイル | リンク | 集める道具 |
+|---|---|---|---|
+| clang・clang-cl・Apple Clang | `-fprofile-instr-generate -fcoverage-mapping` | `-fprofile-instr-generate` | `llvm-profdata`・`llvm-cov` |
+| GCC | `--coverage` | `--coverage` | `gcov` |
+| MSVC | （デバッグ情報だけ） | `/PROFILE /OPT:NOREF` | `Microsoft.CodeCoverage.Console` |
+
+- clang 系: どのテストのプロセスにも `LLVM_PROFILE_FILE` に `target/<プロファイル名>/coverage/raw/%p-%m.profraw` を渡し、プロセスごとのファイルに書かせる。終わったら `llvm-profdata merge` で 1 つにまとめ、`llvm-cov export -format=lcov` でテスト実行ファイルすべてについて読む。道具は、コンパイラと同じディレクトリのもの（Apple Clang は `xcrun --find` で探す）。
+- GCC: 各プロセスが、オブジェクトの隣の `.gcda` に数を足す（GCC はファイルを排他して足すので、並列に実行しても数は失われない。MinGW GCC 16.2 で、40 プロセスを同時に実行して確かめた）。終わったら `gcov --json-format` で読む。道具は、`gcc` と同じディレクトリの、同じ接頭辞・接尾辞の `gcov`（`gcc-13` なら `gcov-13`）。なければ、同じディレクトリの `gcov`（MSYS2 の `x86_64-w64-mingw32-gcc` の隣にあるのは `gcov` だけ）。利用者の `GCOV_PREFIX`・`GCOV_PREFIX_STRIP` はテストに渡さない（`.gcda` がほかの場所に書かれ、数えられないため）。
+- MSVC: 選んだ Visual Studio の `Common7/IDE/Extensions/Microsoft/CodeCoverage.Console/Microsoft.CodeCoverage.Console.exe` を使う。各テスト実行ファイルに計測を入れた写し（`instrument`）を `target/<プロファイル名>/coverage/bin/<パッケージ名>/` に作って実行し、集める側のプロセス（`collect --server-mode`）が数を受け取って Cobertura の XML に書く。
+  - 理由: 実行のたびに道具がプロセスを包む方式（`collect <プログラム>`）は、1 プロセスに約 1.4 秒かかる。静的に入れた計測なら約 50 ms（この方式は cl 19.52・Visual Studio 18 Community に付く道具の版 18.13 で確かめた）。
+  - `debug-info = false` のプロファイルではエラー（終了コード 3）。計測を入れるのにデバッグ情報が要るため。
+  - `/OPT:NOREF`: `/PROFILE` は、どこからも呼ばれない関数をリンクで捨てる（`/OPT:REF`）。最適化したビルドではそれらが報告から消え、通っていない行が数えられない（`opt-level = 2` で `100.0% (1/1)` と報告されたのを確かめた）。
+  - `lto = true` のプロファイルではエラー（終了コード 3）。全体の最適化で `src/` のコードがテストのコードに埋め込まれ、`src/` の行が 1 つも数えられないため。
+  - 数は、行が実行されたか（1）されなかったか（0）だけ。道具が回数を書かないため。
+  - 集める側のプロセスは、書き出す先のディレクトリで起動し、ファイルの名前だけを渡す。道具は、裏で起動し直すプロセスにパスを引用符なしで渡すので、空白を含むパスでは起動しない。
+  - 道具は、失敗しても終了コード 0 で終わることがある。成否は、書くはずのファイルがあるかで判断する。
+- 道具がないときは、ビルドを始める前にエラー（終了コード 3）にする。
+
+  ```text
+  error: coverage with clang needs llvm-cov, which is not beside C:/Program Files/LLVM/bin/clang.exe
+  help: install LLVM's tools beside the compiler, or remove `coverage` from profile `cov`
+  ```
+
+  ```text
+  error: coverage with msvc needs Microsoft.CodeCoverage.Console, which this Visual Studio does not have
+  help: use clang-cl, or a Visual Studio that includes code coverage
+  ```
+
+  - 理由: 黙って数えずに終わると、報告がないことに気づくのが遅れる。Visual Studio の Build Tools だけの環境に、この道具があるかは確かめていない。
+
+**報告**: すべてのテストを実行し終えてから、テストの結果の後に、行の割合を標準エラーに出し、LCOV のファイルを `target/<プロファイル名>/coverage/lcov.info` に書く。
+
+```text
+coverage: 82.4% of lines (412/500)
+  src/calc.c: 90.0% (45/50)
+  src/parse.c: 81.5% (367/450)
+wrote target/cov/coverage/lcov.info
+```
+
+- 行は、計測が実行できる行として数えた行（空行やコメントは数えない）。1 つのソースが複数のテスト実行ファイルにリンクされるときは、同じ行の数を足す。
+- 割合は小数第 1 位まで、切り捨てて示す（すべては通っていないのに `100.0%` と示さない）。ファイルはパスの順。`-q` ではファイルごとの行を出さない。
+- LCOV のファイルは、ファイルごとに `SF`（プロジェクトのルートからの相対パス、区切りは `/`）・行ごとの `DA`・`LF`・`LH` を書く。CI のサービスやエディタの拡張が読む形式。HTML は出さない（LCOV から `genhtml` などで作れる）。
+  - 理由: どのコンパイラでも同じものを出す。HTML を出せる道具は llvm-cov だけで、コンパイラによって出るものが変わる。
+- テストが失敗しても、実行したテストの分を報告する（`--fail-fast` で止めたときも）。ビルドに失敗したときは報告しない。
+- clang 系と GCC では、正常に終わらなかったプロセス（クラッシュしたテスト、`cuno_expect_crash` のテスト、時間切れで止めたテスト）が通った行は数えられない。数は、プロセスが正常に終わるときに書かれるため（#947）。MSVC では数えられる。
+- テストが数を 1 つも書かなかったとき（MinGW の GCC が ASCII 以外を含むパスに `.gcda` を書けないときなど）は、`warning:` を出し、割合も `lcov.info` も出さない。`0.0% (0/0)` を結果のように示さないため。
+- 前の実行の数（`coverage/raw/`、GCC の `.gcda`）と `lcov.info` は、テストを実行する前に消す。前の実行の数が混ざらず、ファイルが今の実行のものでないまま残らないように。`coverage` のないプロファイルの `cuno test` も、そのプロファイルの `coverage/` を消す。
+- 終了コードは `coverage` の有無で変わらない。数を集められない、またはファイルを書けないときは `warning:` を出し、テストの結果の終了コードのまま終わる（JUnit の報告と同じ理由）。
+
 ### JUnit の報告
 
 `cuno test --junit <パス>` は、表示に加えて、結果を JUnit 形式の XML に書く。CI が、cuno のテストの結果を自分の画面で示せるようにするため。どのフレームワークのテストも同じ形で書く。
@@ -368,7 +429,6 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 次のものは未実装。それぞれ次の形を考えている。
 
 - **ベンチマーク**: `cuno bench` 用のヘッダを同梱する（テストと同じく、マクロ API の書き方）。
-- **カバレッジ**: `cuno test --coverage` で HTML レポートを出す（Clang は llvm-cov を利用）。
 
 ## 範囲外
 
@@ -396,4 +456,3 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 ## 未決
 
 - ベンチマーク API
-- カバレッジの MSVC での実現方法

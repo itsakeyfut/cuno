@@ -867,6 +867,7 @@ mod tests {
                 debug_assertions: Some(true),
                 lto: Some(false),
                 sanitize: None,
+                coverage: None,
                 inherits: Some(Profile::RELEASE),
             }
         );

@@ -4,6 +4,7 @@
 //! tests finish. See `docs/en/specs/testing.md`, "Execution" and "Output".
 //! Building them is `cuno-build`'s (`docs/en/specs/architecture.md`).
 
+pub mod coverage;
 pub mod framework;
 pub mod junit;
 pub mod record;

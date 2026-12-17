@@ -483,6 +483,7 @@ Values of `isolation`:
 | `debug-assertions` | `true` | `false` | Whether to enable `assert` |
 | `lto` | `false` | `false` | Whether to use link-time optimization |
 | `sanitize` | `[]` | `[]` | Sanitizers to use (see below) |
+| `coverage` | `false` | `false` | Whether tests count how many times each line ran (see below) |
 | `inherits` | — | — | Profile to inherit from (custom profiles only) |
 
 Values of `opt-level` (for the flags, see [Build specification](build.md#settings-and-flags)):
@@ -527,6 +528,17 @@ Values of `opt-level` (for the flags, see [Build specification](build.md#setting
 - It applies to `cuno build`, `cuno run` and `cuno test` with that profile. What is built with sanitizers goes into that profile's output directory, so it does not mix with what is built without them.
 - The sanitizers available depend on the compiler ([Build specification](build.md#sanitizers)). An unsupported combination is an error (exit code 3).
 - Example: write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`.
+
+`coverage`:
+
+| Value | Meaning |
+|---|---|
+| `true` | Instruments test builds, and at the end of `cuno test` reports which lines of the package's `src/` ran and how many times |
+| `false` | Does not count. Default |
+
+- It is layered like the other profile items.
+- It applies only to test builds (`cuno test`, `cuno check --tests`). The programs of `cuno build` and `cuno run` with that profile are not instrumented.
+- Example: write `inherits = "dev"` and `coverage = true` in `[profile.cov]`, and use it with `cuno test --profile cov`. For instrumentation and the report, see [Testing specification](testing.md#coverage).
 
 ## Workspaces (`[workspace]`)
 

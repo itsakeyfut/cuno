@@ -2011,6 +2011,7 @@ pub(crate) mod tests {
             debug_assertions: true,
             lto,
             sanitize: Default::default(),
+            coverage: false,
         };
         let dev = of(OptLevel::O0, true, false);
         assert_eq!(

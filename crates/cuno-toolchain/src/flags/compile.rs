@@ -212,6 +212,11 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         }
     }
 
+    // testing.md, "Coverage": a test build's sources count their lines.
+    if input.test && profile.coverage {
+        out.push(coverage_flags(input.kind).0);
+    }
+
     let define = if msvc_style { "/D" } else { "-D" };
     let mut defines: Vec<&str> = build.defines.iter().map(String::as_str).collect();
     if !profile.debug_assertions {
@@ -476,6 +481,24 @@ pub fn sanitize_flag(kind: CompilerKind, sanitizers: Sanitizers) -> Option<Strin
         | CompilerKind::Gcc => "-fsanitize=",
     };
     Some(format!("{prefix}{}", names.join(",")))
+}
+
+/// The arguments that count which lines run: what each compile of a test
+/// build takes, then what each link of a test executable takes
+/// (`docs/en/specs/testing.md`, "Coverage"). MSVC compiles nothing more:
+/// its counting is put into the linked executable afterwards, from its
+/// debug information and `/PROFILE`.
+pub fn coverage_flags(kind: CompilerKind) -> (&'static [&'static str], &'static [&'static str]) {
+    match kind {
+        // `/PROFILE` drops what nothing calls (`/OPT:REF`), which would then
+        // not be counted as unrun: kept (testing.md, "Coverage").
+        CompilerKind::Msvc => (&[], &["/PROFILE", "/OPT:NOREF"]),
+        CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang => (
+            &["-fprofile-instr-generate", "-fcoverage-mapping"],
+            &["-fprofile-instr-generate"],
+        ),
+        CompilerKind::Gcc => (&["--coverage"], &["--coverage"]),
+    }
 }
 
 /// The first of `sanitizers` that `kind` cannot give a program for
@@ -879,6 +902,7 @@ mod tests {
             debug_assertions: true,
             lto: false,
             sanitize: Sanitizers::default(),
+            coverage: false,
         }
     }
 

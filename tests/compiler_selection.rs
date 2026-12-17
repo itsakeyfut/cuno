@@ -93,6 +93,7 @@ fn probe(
         debug_assertions: true,
         lto: false,
         sanitize: Default::default(),
+        coverage: false,
     };
     let input = CompileInput {
         kind: selected.kind,

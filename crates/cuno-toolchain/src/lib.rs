@@ -4,6 +4,7 @@
 //! See `docs/en/specs/toolchain.md`.
 
 pub mod compiler;
+pub mod coverage;
 mod error;
 pub mod flags;
 pub mod gcc;

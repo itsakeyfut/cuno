@@ -1082,6 +1082,7 @@ impl Manifest {
                 debug_assertions: false,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         } else {
             ProfileSettings {
@@ -1090,6 +1091,7 @@ impl Manifest {
                 debug_assertions: true,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         };
         for table in chain.iter().filter_map(|p| self.profiles.get(p)) {
@@ -1098,6 +1100,7 @@ impl Manifest {
             out.debug_assertions = table.debug_assertions.unwrap_or(out.debug_assertions);
             out.lto = table.lto.unwrap_or(out.lto);
             out.sanitize = table.sanitize.unwrap_or(out.sanitize);
+            out.coverage = table.coverage.unwrap_or(out.coverage);
         }
         out
     }
@@ -1620,6 +1623,7 @@ mod tests {
                 debug_assertions: false,
                 lto: true,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
         assert_eq!(
@@ -1716,6 +1720,25 @@ mod tests {
         let (dep, _) = manifest("dep", "[build]\nunity = true\n")
             .as_dependency_of(&manifest("root", ""), Os::Linux);
         assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
+    }
+
+    /// `coverage` is read and layers as other profile keys do: through
+    /// `inherits`, and a later layer turning it off.
+    ///
+    /// Mutation: ignore `coverage`, or take a profile's own over what it
+    /// inherits only when set; this test fails.
+    #[test]
+    fn coverage_is_read_and_layered() {
+        let m = manifest(
+            "app",
+            "[profile.cov]\ninherits = \"dev\"\ncoverage = true\n\
+             [profile.still]\ninherits = \"cov\"\n\
+             [profile.off]\ninherits = \"cov\"\ncoverage = false\n",
+        );
+        assert!(m.profile_settings(Profile::named("cov")).coverage);
+        assert!(m.profile_settings(Profile::named("still")).coverage);
+        assert!(!m.profile_settings(Profile::named("off")).coverage);
+        assert!(!m.profile_settings(Profile::DEV).coverage);
     }
 
     /// `sanitize` names its sanitizers, layers as other profile keys do,
@@ -1950,6 +1973,7 @@ mod tests {
                 debug_assertions: true,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
         assert_eq!(
@@ -1960,6 +1984,7 @@ mod tests {
                 debug_assertions: false,
                 lto: true,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
         let bare = crate::parse_manifest(MANIFEST, Path::new("Cuno.toml"), Path::new("r"))
@@ -1973,6 +1998,7 @@ mod tests {
                 debug_assertions: false,
                 lto: false,
                 sanitize: Sanitizers::default(),
+                coverage: false,
             }
         );
     }
