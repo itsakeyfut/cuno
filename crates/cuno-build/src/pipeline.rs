@@ -109,7 +109,6 @@ fn refuse_sanitizers(
     package: &ResolvedPackage,
     profile: Profile,
 ) -> Result<(), BuildError> {
-    use cuno_toolchain::select::CompilerKind;
     let manifest = &package.manifest;
     let sanitize = manifest.profile_settings(profile).sanitize;
     if let Some(sanitizer) = cuno_toolchain::flags::unsupported_sanitizer(kind, target, sanitize) {
@@ -133,8 +132,7 @@ fn refuse_sanitizers(
     let cxx = manifest.package.lang == cuno_manifest::Lang::Cxx
         || (package.dependencies_in_build_order().into_iter())
             .any(|d| d.manifest.package.lang == cuno_manifest::Lang::Cxx);
-    if matches!(kind, CompilerKind::Clang | CompilerKind::ClangCl)
-        && target.os() == cuno_toolchain::TargetOs::Windows
+    if cuno_toolchain::flags::ubsan_cxx_needs_static_runtime(target, kind)
         && sanitize.undefined
         && !sanitize.address
         && runtime == cuno_toolchain::flags::Runtime::Dynamic

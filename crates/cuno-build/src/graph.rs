@@ -6,8 +6,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use cuno_toolchain::compiler::Syntax;
-use cuno_toolchain::compiler::{CompilerKind, Dependencies};
+use cuno_toolchain::compiler::{CompilerKind, Dependencies, PchScheme};
 use cuno_toolchain::flags::{
     BuildSettings, Lang, LinkInput, Linked, Mode, Pch, ProfileSettings, Subsystem, archive_args,
     archiver, color_args, compile_args, dependency_args, header_language, library_files, link_args,
@@ -212,15 +211,7 @@ pub struct Step {
     pub response: Option<Quoting>,
 }
 
-/// The rules a tool reads a response file with (`docs/en/specs/build.md`,
-/// "Response files").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quoting {
-    /// Windows' command-line rules: MSVC's tools, clang-cl and `llvm-lib`.
-    Windows,
-    /// GNU's: GCC, clang (on Windows too) and `ar`.
-    Gnu,
-}
+pub use cuno_toolchain::flags::response::Quoting;
 
 impl Step {
     /// Every argument the step runs with, color aside: `args`, then
@@ -427,7 +418,7 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
     // (`cuno_toolchain::flags`). A PCH made with one value would cause a
     // warning (C4651) in every other source, so there the header is only
     // force-included.
-    let per_source = p.kind == CompilerKind::Msvc && lang == Lang::C && purpose.test;
+    let per_source = cuno_toolchain::flags::test_unit_per_source(p.kind, lang, purpose.test);
     let made = purpose.mode == Mode::Compile
         && !per_source
         && !matches!(p.products, Products::CompileCommands { .. });
@@ -443,8 +434,8 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
         .to_string_lossy()
         .into_owned();
     let mut written = None;
-    let (source, output, pch) = match (p.kind.syntax(), p.kind) {
-        (Syntax::Cl, _) => {
+    let (source, output, pch) = match p.kind.pch_scheme() {
+        PchScheme::Cl => {
             let stub = dir.join(match lang {
                 Lang::C => "pch.c",
                 Lang::Cxx => "pch.cpp",
@@ -470,7 +461,7 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
         // if GCC cannot use it, the file, which still includes the header.
         // In a directory named after the header's path, so the file never
         // holds another text.
-        (Syntax::Gnu, CompilerKind::Gcc) => {
+        PchScheme::Gch => {
             let hash = crate::state::fnv(header.as_os_str().as_encoded_bytes());
             let dir = dir.join(format!("{hash:016x}"));
             let stub = dir.join(&name);
@@ -478,7 +469,7 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
             written = Some(format!("#include \"{}\"\n", header.display()));
             (stub, gch.clone(), gch)
         }
-        (Syntax::Gnu, _) => {
+        PchScheme::ClangPch => {
             let pch = dir.join(format!("{name}.pch"));
             (header.to_owned(), pch.clone(), pch)
         }
@@ -838,7 +829,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         );
         making_pch.set(false);
         pch_step.set(Some(made));
-        if p.kind.syntax() == Syntax::Cl {
+        if p.kind.pch_scheme() == PchScheme::Cl {
             body.push(made);
         }
     }
@@ -1066,11 +1057,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     let dependency_cxx = p.dependency_libraries.iter().any(|l| l.cxx);
     // Windows' clang links AddressSanitizer's libraries by name for the C
     // runtime's DLL (`build.md`, "Sanitizers"): found once, when asked for.
-    let sanitizer_dir = match (p.kind, layout.target().os()) {
-        (CompilerKind::Clang, cuno_toolchain::TargetOs::Windows) if p.link.1.sanitize.address => {
-            cuno_toolchain::flags::asan_runtime_dir(p.kind, p.program)
-        }
-        _ => None,
+    let sanitizer_dir = if p.link.1.sanitize.address {
+        cuno_toolchain::flags::asan_dir_for_driver_link(layout.target(), p.kind, p.program)
+    } else {
+        None
     };
     match library {
         None => {}
@@ -1095,7 +1085,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 color: Vec::new(),
                 takes_color: false,
                 dependency: Vec::new(),
-                response: response(layout.target(), p.kind, Linking::Archive),
+                response: cuno_toolchain::flags::response::archive_quoting(layout.target(), p.kind),
             });
         }
         // The DLL beside the executables, where Windows looks for it; the
@@ -1153,7 +1143,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 color: Vec::new(),
                 takes_color: false,
                 dependency: Vec::new(),
-                response: response(layout.target(), p.kind, Linking::Link),
+                response: cuno_toolchain::flags::response::link_quoting(layout.target(), p.kind),
             });
         }
     }
@@ -1201,36 +1191,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             color: Vec::new(),
             takes_color: false,
             dependency: Vec::new(),
-            response: response(layout.target(), p.kind, Linking::Link),
+            response: cuno_toolchain::flags::response::link_quoting(layout.target(), p.kind),
         });
     }
     Graph { steps }
-}
-
-/// What a step whose arguments grow with the objects does.
-#[derive(Clone, Copy)]
-enum Linking {
-    /// A link, run through the compiler's driver.
-    Link,
-    /// An archive, run with [`archiver`]'s tool.
-    Archive,
-}
-
-/// How a link or an archive for `target` built with `kind` passes its
-/// arguments: through a response file quoted as its tool reads one, on
-/// Windows, where they would pass the command-line limit; `None` elsewhere
-/// (`docs/en/specs/build.md`, "Response files").
-fn response(target: Target, kind: CompilerKind, linking: Linking) -> Option<Quoting> {
-    if target.os() != cuno_toolchain::TargetOs::Windows {
-        return None;
-    }
-    Some(match (kind, linking) {
-        (CompilerKind::Msvc | CompilerKind::ClangCl, _) => Quoting::Windows,
-        // `llvm-lib` reads Windows rules; the clang driver reads GNU ones
-        // on Windows too.
-        (CompilerKind::Clang, Linking::Archive) => Quoting::Windows,
-        (CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang, _) => Quoting::Gnu,
-    })
 }
 
 /// The libraries of `links` found in `lib-dirs` for `target`: for each,

@@ -410,3 +410,46 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
         assert!(listed.contains(&format!("\"{name}\"")), "{name}");
     }
 }
+
+/// Code outside cuno-toolchain does not decide anything by naming a
+/// compiler kind (`architecture.md`, "Dependencies between crates"): the
+/// build asks cuno-toolchain, where each decision is one match over every
+/// kind. Each file is read up to its `#[cfg(test)]`, because tests build
+/// fixtures for each kind.
+///
+/// Mutation: put `p.kind == CompilerKind::Msvc` back into
+/// `crates/cuno-build/src/graph.rs`; this test fails.
+#[test]
+fn cuno_build_compares_no_compiler_kinds() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-build/src");
+    let mut found = Vec::new();
+    let mut files = vec![dir];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("#[cfg(test)]") {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or_default();
+            // A variant, not a method such as `CompilerKind::found_by_running`.
+            let variant = code
+                .match_indices("CompilerKind::")
+                .any(|(i, m)| code[i + m.len()..].starts_with(|c: char| c.is_ascii_uppercase()));
+            if variant {
+                found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "cuno-build compares compiler kinds; ask cuno-toolchain instead:\n{}",
+        found.join("\n")
+    );
+}

@@ -35,6 +35,21 @@ pub enum Syntax {
     Gnu,
 }
 
+/// How a compiler makes and reads a precompiled header
+/// (`docs/en/specs/build.md`, "Build settings").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PchScheme {
+    /// cl's: `/Yc` compiles a stub source into an object that is linked,
+    /// and writes the `.pch` beside it with `/Fp`.
+    Cl,
+    /// GCC's: a `.gch` beside a file of the header's name, which
+    /// `-include` finds.
+    Gch,
+    /// Clang's: the header compiled on its own into a `.pch`, which
+    /// `-include-pch` reads.
+    ClangPch,
+}
+
 /// Whose compiler it is, which decides its linker, its link-time
 /// optimisation and whether it needs a target and the MSVC standard library
 /// check.
@@ -88,6 +103,15 @@ impl CompilerKind {
         match self {
             CompilerKind::Msvc | CompilerKind::ClangCl => Syntax::Cl,
             CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang => Syntax::Gnu,
+        }
+    }
+
+    /// How it makes and reads a precompiled header.
+    pub fn pch_scheme(self) -> PchScheme {
+        match self {
+            CompilerKind::Msvc | CompilerKind::ClangCl => PchScheme::Cl,
+            CompilerKind::Gcc => PchScheme::Gch,
+            CompilerKind::Clang | CompilerKind::AppleClang => PchScheme::ClangPch,
         }
     }
 
