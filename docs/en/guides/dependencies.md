@@ -129,7 +129,7 @@ cuno build --offline  # do not use the network; error if something is not in the
 
 ## License warnings
 
-Finding out the night before release that you've been linking a GPL library is no fun, so cuno tells you on every build. It warns when an LGPL library is linked statically, and when a GPL or AGPL library is linked. The build keeps going. Before you distribute, check what the license asks of you ([Dependencies specification](../specs/dependencies.md#linking)).
+Finding out just before release that you've been linking a GPL library is no fun, so cuno tells you on every build. It warns when an LGPL library is linked statically, and when a GPL or AGPL library is linked. The build keeps going. Before you distribute, check what the license asks of you ([Dependencies specification](../specs/dependencies.md#linking)).
 
 ## Planned
 

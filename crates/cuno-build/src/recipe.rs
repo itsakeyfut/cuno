@@ -1040,13 +1040,6 @@ mod tests {
         drop(held);
     }
 
-    /// Every input of a recipe's build changes the directory it is kept in,
-    /// one at a time: its options, links and version, its source, the
-    /// compiler's kind, path, version and environment, the runtime, and
-    /// CMake and Ninja; the same inputs give the same directory, and the
-    /// whole key is what its `.id` checks (`dependencies.md`, "Building").
-    ///
-    /// Mutation: leave any of these out of the key; this test fails.
     /// A recipe two members of a workspace use is held once for a build of
     /// both: held twice, the second hold would wait on the first forever
     /// (`docs/en/specs/dependencies.md`, "Building").
@@ -1106,6 +1099,13 @@ mod tests {
         assert_eq!(held, 1);
     }
 
+    /// Every input of a recipe's build changes the directory it is kept in,
+    /// one at a time: its options, links and version, its source, the
+    /// compiler's kind, path, version and environment, the runtime, and
+    /// CMake and Ninja; the same inputs give the same directory, and the
+    /// whole key is what its `.id` checks (`dependencies.md`, "Building").
+    ///
+    /// Mutation: leave any of these out of the key; this test fails.
     #[test]
     fn a_recipe_s_key_holds_every_input_of_its_build() {
         let dir = tempfile::tempdir().unwrap();
