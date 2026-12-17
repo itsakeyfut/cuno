@@ -55,7 +55,7 @@ mod tests {
     /// Mutations:
     /// - swap the link rows of MSVC and clang;
     /// - read clang's archive with GNU rules;
-    /// - return a quoting on Linux.
+    /// - return a quoting on Linux or macOS.
     ///
     /// Each makes this test fail.
     #[test]
@@ -66,14 +66,21 @@ mod tests {
             (CompilerKind::ClangCl, Quoting::Windows, Quoting::Windows),
             (CompilerKind::Clang, Quoting::Gnu, Quoting::Windows),
             (CompilerKind::Gcc, Quoting::Gnu, Quoting::Gnu),
+            (CompilerKind::AppleClang, Quoting::Gnu, Quoting::Gnu),
         ] {
             assert_eq!(link_quoting(windows, kind), Some(link), "{kind:?}");
             assert_eq!(archive_quoting(windows, kind), Some(archive), "{kind:?}");
         }
-        let linux = Target::native(HostOs::Linux).unwrap();
-        for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
-            assert_eq!(link_quoting(linux, kind), None);
-            assert_eq!(archive_quoting(linux, kind), None);
+        for host in [HostOs::Linux, HostOs::Macos] {
+            let target = Target::native(host).unwrap();
+            for kind in [
+                CompilerKind::Gcc,
+                CompilerKind::Clang,
+                CompilerKind::AppleClang,
+            ] {
+                assert_eq!(link_quoting(target, kind), None, "{host:?}");
+                assert_eq!(archive_quoting(target, kind), None, "{host:?}");
+            }
         }
     }
 }

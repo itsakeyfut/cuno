@@ -763,62 +763,6 @@ mod tests {
     /// - refuse Linux's GCC
     ///
     /// Each makes this test fail.
-    /// Each sanitizer decision names the compilers that need it, on
-    /// Windows alone: the AddressSanitizer directory for cuno's own link
-    /// is Windows clang's, the one for a CMake link is clang-cl's, and
-    /// UndefinedBehaviorSanitizer for C++ needs the static runtime under
-    /// both Clangs (`docs/en/specs/build.md`, "Sanitizers").
-    ///
-    /// Mutations:
-    /// - return no directory for clang's driver link;
-    /// - return no directory for clang-cl's CMake link;
-    /// - let the Clangs' UndefinedBehaviorSanitizer take the DLL runtime;
-    /// - return a directory, or `true`, on Linux.
-    ///
-    /// Each makes this test fail.
-    #[test]
-    fn sanitizer_decisions_name_the_compilers_that_need_them() {
-        let root = tempfile::tempdir().unwrap();
-        let bin = root.path().join("bin");
-        let dir = root.path().join("lib/clang/22/lib/windows");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(dir.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
-        let exe = bin.join("clang.exe");
-        let windows = Target::native(crate::HostOs::Windows).unwrap();
-        let linux = Target::native(crate::HostOs::Linux).unwrap();
-        let some = Some(dir.clone());
-        for (kind, driver, cmake, ubsan) in [
-            (CompilerKind::Clang, some.clone(), None, true),
-            (CompilerKind::ClangCl, None, some.clone(), true),
-            (CompilerKind::Msvc, None, None, false),
-            (CompilerKind::Gcc, None, None, false),
-        ] {
-            assert_eq!(
-                asan_dir_for_driver_link(windows, kind, &exe),
-                driver,
-                "{kind:?}"
-            );
-            assert_eq!(
-                asan_dir_for_cmake_link(windows, kind, &exe),
-                cmake,
-                "{kind:?}"
-            );
-            assert_eq!(
-                ubsan_cxx_needs_static_runtime(windows, kind),
-                ubsan,
-                "{kind:?}"
-            );
-            assert_eq!(
-                asan_dir_for_driver_link(linux, kind, &exe),
-                None,
-                "{kind:?}"
-            );
-            assert_eq!(asan_dir_for_cmake_link(linux, kind, &exe), None, "{kind:?}");
-            assert!(!ubsan_cxx_needs_static_runtime(linux, kind), "{kind:?}");
-        }
-    }
-
     /// The AddressSanitizer runtime is the one in the newest of several
     /// LLVM versions side by side, compared by number, and none is found
     /// where no version holds the DLL (`docs/en/specs/build.md`,
@@ -855,6 +799,72 @@ mod tests {
             asan_runtime_dir(CompilerKind::Gcc, &bin.join("gcc.exe")),
             None
         );
+    }
+
+    /// Each sanitizer decision names the compilers that need it, on
+    /// Windows alone: the AddressSanitizer directory for cuno's own link
+    /// is Windows clang's, the one for a CMake link is clang-cl's, and
+    /// UndefinedBehaviorSanitizer for C++ needs the static runtime under
+    /// both Clangs (`docs/en/specs/build.md`, "Sanitizers").
+    ///
+    /// Mutations:
+    /// - return no directory for clang's driver link;
+    /// - return no directory for clang-cl's CMake link;
+    /// - let the Clangs' UndefinedBehaviorSanitizer take the DLL runtime;
+    /// - return a directory, or `true`, on Linux or macOS.
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn sanitizer_decisions_name_the_compilers_that_need_them() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let dir = root.path().join("lib/clang/22/lib/windows");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
+        let exe = bin.join("clang.exe");
+        let windows = Target::native(crate::HostOs::Windows).unwrap();
+        let elsewhere = [
+            Target::native(crate::HostOs::Linux).unwrap(),
+            Target::native(crate::HostOs::Macos).unwrap(),
+        ];
+        let some = Some(dir.clone());
+        for (kind, driver, cmake, ubsan) in [
+            (CompilerKind::Clang, some.clone(), None, true),
+            (CompilerKind::ClangCl, None, some.clone(), true),
+            (CompilerKind::Msvc, None, None, false),
+            (CompilerKind::Gcc, None, None, false),
+            (CompilerKind::AppleClang, None, None, false),
+        ] {
+            assert_eq!(
+                asan_dir_for_driver_link(windows, kind, &exe),
+                driver,
+                "{kind:?}"
+            );
+            assert_eq!(
+                asan_dir_for_cmake_link(windows, kind, &exe),
+                cmake,
+                "{kind:?}"
+            );
+            assert_eq!(
+                ubsan_cxx_needs_static_runtime(windows, kind),
+                ubsan,
+                "{kind:?}"
+            );
+            for target in elsewhere {
+                assert_eq!(
+                    asan_dir_for_driver_link(target, kind, &exe),
+                    None,
+                    "{kind:?}"
+                );
+                assert_eq!(
+                    asan_dir_for_cmake_link(target, kind, &exe),
+                    None,
+                    "{kind:?}"
+                );
+                assert!(!ubsan_cxx_needs_static_runtime(target, kind), "{kind:?}");
+            }
+        }
     }
 
     #[test]

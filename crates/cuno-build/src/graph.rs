@@ -2927,6 +2927,8 @@ mod tests {
     /// Mutations:
     /// - make a PCH no source takes
     /// - use it in MSVC's test build of C
+    /// - leave it unmade in MSVC's program build of C, or its test build
+    ///   of C++
     /// - give the runtime or a framework's sources the header
     /// - compile those as C
     /// - link doctest's main beside cuno's, or link its implementation into
@@ -2953,26 +2955,30 @@ mod tests {
             file: None,
             cuno_beside: false,
         }];
-        let plan_for = |kind: CompilerKind, sources: &Sources, products: Products<'_>| {
-            let compile = move |lang, purpose: Purpose| {
-                compile_settings(
-                    None,
+        let plan_for_lang =
+            |kind: CompilerKind, sources: &Sources, products: Products<'_>, pch: Lang| {
+                let compile = move |lang, purpose: Purpose| {
+                    compile_settings(
+                        None,
+                        kind,
+                        Profile::DEV,
+                        lang,
+                        target,
+                        Path::new(BUNDLED),
+                        purpose.test,
+                        purpose.mode,
+                    )
+                };
+                let link = compile(Lang::C, PROGRAM);
+                let plan = Plan {
                     kind,
-                    Profile::DEV,
-                    lang,
-                    target,
-                    Path::new(BUNDLED),
-                    purpose.test,
-                    purpose.mode,
-                )
+                    pch: Some((header, pch)),
+                    ..unity_plan(sources, products, &layout, None, &compile, &link)
+                };
+                (pch_files(&plan, purpose(&plan)), super::plan(&plan))
             };
-            let link = compile(Lang::C, PROGRAM);
-            let plan = Plan {
-                kind,
-                pch: Some((header, Lang::C)),
-                ..unity_plan(sources, products, &layout, None, &compile, &link)
-            };
-            (pch_files(&plan, purpose(&plan)), super::plan(&plan))
+        let plan_for = |kind: CompilerKind, sources: &Sources, products: Products<'_>| {
+            plan_for_lang(kind, sources, products, Lang::C)
         };
         let programs = || Products::Programs {
             mode: Mode::Compile,
@@ -2987,10 +2993,16 @@ mod tests {
         };
 
         let (files, _) = plan_for(CompilerKind::Msvc, &c_package, programs());
+        let files = files.unwrap();
         assert_eq!(
-            files.unwrap().source,
+            files.source,
             Path::new("C:/p/target/debug/obj/app/pch/pch.c")
         );
+        // Only a test build of C gives each source its own unit: MSVC's
+        // program build of C and its test build of C++ make their PCH.
+        assert!(files.made);
+        let (files, _) = plan_for_lang(CompilerKind::Msvc, &test_sources(), tests(), Lang::Cxx);
+        assert!(files.unwrap().made);
         let none = Sources {
             bins: Vec::new(),
             body: Vec::new(),

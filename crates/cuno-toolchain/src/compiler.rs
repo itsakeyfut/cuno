@@ -466,6 +466,24 @@ impl CompilerKind {
 mod tests {
     use super::*;
 
+    /// Each compiler's PCH scheme: cl's for cl and clang-cl, GCC's `.gch`,
+    /// and Clang's `.pch` for both Clang and Apple Clang.
+    ///
+    /// Mutation: give clang-cl Clang's scheme, or Apple Clang GCC's; this
+    /// test fails.
+    #[test]
+    fn each_compiler_has_its_pch_scheme() {
+        for (kind, scheme) in [
+            (CompilerKind::Msvc, PchScheme::Cl),
+            (CompilerKind::ClangCl, PchScheme::Cl),
+            (CompilerKind::Gcc, PchScheme::Gch),
+            (CompilerKind::Clang, PchScheme::ClangPch),
+            (CompilerKind::AppleClang, PchScheme::ClangPch),
+        ] {
+            assert_eq!(kind.pch_scheme(), scheme, "{kind:?}");
+        }
+    }
+
     /// On Windows every kind but GCC uses an MSVC toolset, and none does
     /// elsewhere. Every kind is tested, so a new one will be too.
     ///
