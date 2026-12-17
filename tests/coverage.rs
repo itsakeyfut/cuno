@@ -165,6 +165,51 @@ support::per_compiler! {
     ]
 }
 
+support::per_compiler! {
+    /// Under `coverage = true`, `isolation = "batch"` runs every test in
+    /// its own process, so no test is run twice and counted twice: with a
+    /// failing test and one that ends without a result (`exit(0)`), each
+    /// line of `src/` is counted as often as the tests ran it. MSVC's tool
+    /// counts a line as run or not (`testing.md`, "Coverage").
+    ///
+    /// Mutation: keep `isolation = "batch"` under coverage; the batch is
+    /// rerun and every count doubles, so this test fails.
+    coverage_counts_each_test_once_under_batch = |name: &str, compiler: Compiler| {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            return;
+        }
+        let p = project("used", "\n[test]\nisolation = \"batch\"\n")
+            .file("tests/b.c", "")
+            .file(
+                "tests/a.c",
+                "#include <stdlib.h>\n#include <cuno/test.h>\n#include \"calc.h\"\n\
+                 cuno_test(\"a\") { cuno_check(used(1) == 2); }\n\
+                 cuno_test(\"b\") { cuno_check(used(2) == 3); }\n\
+                 cuno_test(\"c fails\") { cuno_check(unused(1) == 3); }\n\
+                 cuno_test(\"d exits\") { unused(0); exit(0); }\n",
+            );
+        let run = p.cuno(&["test", "--profile", "cov", "--compiler", name, "-j", "1"]);
+        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
+        let lcov = std::fs::read_to_string(p.path().join("target/cov/coverage/lcov.info")).unwrap();
+        // `used` ran twice, `unused`'s test once each way, `return 3;` once.
+        let (used, branch, last) = if compiler == Compiler::Msvc { (1, 1, 1) } else { (2, 2, 1) };
+        assert_eq!(hits(&lcov, 2), Some(used), "{name}:\n{lcov}");
+        assert_eq!(hits(&lcov, 4), Some(branch), "{name}:\n{lcov}");
+        assert_eq!(hits(&lcov, 5), Some(last), "{name}:\n{lcov}");
+    },
+    [
+        #[cfg(windows)]
+        msvc = Msvc,
+        clang = Clang,
+        #[cfg(windows)]
+        clang_cl = ClangCl,
+        #[cfg(target_os = "linux")]
+        gcc = Gcc,
+        #[cfg(target_os = "macos")]
+        apple_clang = AppleClang,
+    ]
+}
+
 /// Tests that wrote no counts give a warning and no report, rather than
 /// a share of `0/0`, and the tests' exit code stands: here a file where
 /// the counts' directory goes, so none can be written.
