@@ -100,7 +100,7 @@ pub fn write_compile_commands(
 }
 
 /// An error when `manifest`'s `profile` enables a sanitizer that `kind`
-/// cannot provide for a program for `target` (`docs/en/specs/build.md`,
+/// cannot provide for a program built for `target` (`docs/en/specs/build.md`,
 /// "Sanitizers"): every command that compiles with the profile refuses it
 /// alike, the editors' files included.
 fn refuse_sanitizers(
@@ -658,7 +658,7 @@ impl PackageLines {
                 }
             }
             // Color passes through only from a step whose compiler cuno
-            // requested it from (commands.md, "Format").
+            // asked for color (commands.md, "Format").
             Event::Finished(step, output) => {
                 let asked = !step.color.is_empty();
                 shell.tool_output(&output.stdout, asked);

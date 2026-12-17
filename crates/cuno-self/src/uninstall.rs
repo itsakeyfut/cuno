@@ -101,7 +101,7 @@ pub struct RegistryPath {
     pub env: Env,
 }
 
-/// `<cuno home>\bin from PATH`, as the question and the report word it.
+/// `<cuno home>\bin from PATH`, as the prompt and the report show it.
 fn path_entry(cuno_home: &Path) -> String {
     format!("{} from PATH", cuno_home.join("bin").display())
 }
@@ -168,7 +168,7 @@ fn env_line(cuno_home: &Path) -> String {
     format!(". \"{}/env\"", cuno_home.display())
 }
 
-/// The line out of `file`, as the question and the report word it.
+/// The line out of `file`, as the prompt and the report show it.
 fn line_from(cuno_home: &Path, file: &Path) -> String {
     format!(
         "the line that reads {}/env from {}",
@@ -694,8 +694,8 @@ mod tests {
         (user_home, cuno_home, line)
     }
 
-    /// The line `install.sh` added to `file`, as the question and the
-    /// report word it.
+    /// The line `install.sh` added to `file`, as the prompt and the
+    /// report show it.
     fn said(cuno_home: &Path, file: &Path) -> String {
         format!(
             "the line that reads {}/env from {}",
