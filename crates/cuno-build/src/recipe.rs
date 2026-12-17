@@ -659,43 +659,51 @@ pub(crate) fn place_recipe_shared_libraries(
                 continue;
             }
             let to = layout.beside_executables(&entry.file_name().to_string_lossy());
-            let same = |a: &Path, b: &Path| {
-                let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
-                    return false;
-                };
-                a.len() == b.len() && a.modified().ok() == b.modified().ok()
-            };
-            if same(&from, &to) {
-                continue;
-            }
-            if let Some(dir) = to.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| BuildError::NotPlaced {
-                    file: dir.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-            }
-            let not_placed = |e: std::io::Error| BuildError::NotPlaced {
-                file: to.display().to_string(),
-                reason: e.to_string(),
-            };
-            // A copy cannot be written over a read-only one, as the copy of
-            // an installed library may be: the old copy goes first.
-            if to.symlink_metadata().is_ok() {
-                std::fs::remove_file(&to).map_err(not_placed)?;
-            }
-            std::fs::copy(&from, &to).map_err(not_placed)?;
-            // The copy keeps the original's time, so the next build finds
-            // it the same: Windows' copy keeps it itself; elsewhere it is
-            // set through a handle opened for reading, which a read-only
-            // copy allows its owner, where one opened for writing is
-            // refused.
-            #[cfg(not(windows))]
-            if let Ok(modified) = std::fs::metadata(&from).and_then(|m| m.modified()) {
-                std::fs::File::open(&to)
-                    .and_then(|file| file.set_modified(modified))
-                    .map_err(not_placed)?;
-            }
+            place_copy(&from, &to)?;
         }
+    }
+    Ok(())
+}
+
+/// `from` copied to `to`, keeping its time, unless a file of the same size
+/// and time is there already: how a recipe's shared libraries and a rule's
+/// outputs are put beside the executables (`docs/en/specs/build.md`,
+/// "Output", "Custom rules").
+pub(crate) fn place_copy(from: &Path, to: &Path) -> Result<(), BuildError> {
+    let same = |a: &Path, b: &Path| {
+        let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+            return false;
+        };
+        a.len() == b.len() && a.modified().ok() == b.modified().ok()
+    };
+    if same(from, to) {
+        return Ok(());
+    }
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| BuildError::NotPlaced {
+            file: dir.display().to_string(),
+            reason: e.to_string(),
+        })?;
+    }
+    let not_placed = |e: std::io::Error| BuildError::NotPlaced {
+        file: to.display().to_string(),
+        reason: e.to_string(),
+    };
+    // A copy cannot be written over a read-only one, as the copy of an
+    // installed library may be: the old copy goes first.
+    if to.symlink_metadata().is_ok() {
+        std::fs::remove_file(to).map_err(not_placed)?;
+    }
+    std::fs::copy(from, to).map_err(not_placed)?;
+    // The copy keeps the original's time, so the next build finds it the
+    // same: Windows' copy keeps it itself; elsewhere it is set through a
+    // handle opened for reading, which a read-only copy allows its owner,
+    // where one opened for writing is refused.
+    #[cfg(not(windows))]
+    if let Ok(modified) = std::fs::metadata(from).and_then(|m| m.modified()) {
+        std::fs::File::open(to)
+            .and_then(|file| file.set_modified(modified))
+            .map_err(not_placed)?;
     }
     Ok(())
 }

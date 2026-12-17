@@ -1411,3 +1411,233 @@ fn each_command_runs_its_own_program() {
     );
     assert!(runs(&missing).is_empty());
 }
+
+/// A body function that reads `data/x.txt` from its own executable's
+/// directory into `out`: 0 when it cannot.
+const READS_BESIDE: &str = r#"#include <cstdio>
+#include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+static void own_path(char *buffer, unsigned long size) { GetModuleFileNameA(nullptr, buffer, size); }
+#else
+#include <unistd.h>
+static void own_path(char *buffer, unsigned long size) {
+    long n = (long)readlink("/proc/self/exe", buffer, size - 1);
+    buffer[n > 0 ? n : 0] = 0;
+}
+#endif
+int read_beside(char *out, int size) {
+    char path[4096] = {0};
+    own_path(path, sizeof path);
+    char *slash = std::strrchr(path, '/');
+    char *back = std::strrchr(path, '\\');
+    if (back > slash) slash = back;
+    if (slash) slash[1] = 0;
+    std::strcat(path, "data/x.txt");
+    std::FILE *file = std::fopen(path, "rb");
+    if (!file) return 0;
+    std::size_t n = std::fread(out, 1, (std::size_t)size - 1, file);
+    out[n] = 0;
+    std::fclose(file);
+    return 1;
+}
+"#;
+
+/// A program printing what `read_beside` read, or `missing`.
+const PRINTS_BESIDE: &str = r#"#include <cstdio>
+int read_beside(char *out, int size);
+int main() {
+    char text[64];
+    if (!read_beside(text, sizeof text)) { std::puts("missing"); return 1; }
+    std::printf("read %s\n", text);
+    return 0;
+}
+"#;
+
+/// The rule that makes `data/x.txt` from `assets/x.txt` and copies it
+/// beside the executables.
+const BESIDE_RULE: &str = "[[build.rule]]\ninputs = [\"assets/*.txt\"]\n\
+     command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\n\
+     outputs = [\"data/{stem}.txt\"]\nallow-empty = true\nbeside-executables = true\n";
+
+/// A rule's output with `beside-executables` is copied beside the program,
+/// the tests and the benchmarks, so each reads it from its own directory,
+/// the program under `cuno run` and run directly; `cuno check` copies
+/// nothing; and once the rule no longer makes it, the copy is removed
+/// (`build.md`, "Custom rules").
+///
+/// Mutation: drop the copy; copy beside programs only, or not beside the
+/// benchmarks; leave old copies;
+/// copy under `cuno check`; this test fails.
+#[test]
+fn a_rule_s_outputs_are_read_beside_the_executables() {
+    let Some(name) = compiler() else {
+        return;
+    };
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let p = project(BESIDE_RULE, PRINTS_BESIDE)
+        .file("src/beside.cpp", READS_BESIDE)
+        .file("assets/x.txt", "hello")
+        .file(
+            "tests/beside.cpp",
+            "#include <cuno/test.h>\nint read_beside(char *out, int size);\n\
+             cuno_test(\"reads beside\") {\n    char text[64];\n    cuno_require(read_beside(text, sizeof text));\n\
+             cuno_check_eq(text[0], 'h');\n}\n",
+        );
+    let check = p.cuno(&["check", "--compiler", name]);
+    assert_eq!(check.code, Some(0), "{}", check.stderr);
+    assert!(!p.path().join("target/debug/data/x.txt").exists());
+
+    let run = p.cuno(&["run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim_end(), "read hello");
+    let exe = p
+        .path()
+        .join(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX));
+    let direct = std::process::Command::new(&exe)
+        .current_dir(std::env::temp_dir())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&direct.stdout).trim_end(),
+        "read hello"
+    );
+    let test = p.cuno(&["test", "--compiler", name]);
+    assert_eq!(test.code, Some(0), "{}{}", test.stdout, test.stderr);
+    let p = p.file(
+        "benches/b.cpp",
+        "#include <cuno/bench.h>\ncuno_bench(\"b\") {\n    cuno_bench_loop {\n        cuno_bench_keep(1);\n    }\n}\n",
+    );
+    let bench = p.cuno(&["bench", "--compiler", name]);
+    assert_eq!(bench.code, Some(0), "{}", bench.stderr);
+    assert_eq!(
+        std::fs::read_to_string(p.path().join("target/release/bench/app/bin/data/x.txt")).unwrap(),
+        "hello"
+    );
+
+    std::fs::remove_file(p.path().join("assets/x.txt")).unwrap();
+    let after = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(after.code, Some(0), "{}", after.stderr);
+    assert!(!p.path().join("target/debug/data/x.txt").exists());
+}
+
+/// Two members whose rules place the same path beside the shared
+/// executables' directory are refused before anything runs (exit 3).
+///
+/// Mutation: drop the check; this test fails.
+#[test]
+fn two_packages_placing_one_path_are_refused() {
+    let Some(name) = compiler() else {
+        return;
+    };
+    let mut p = Project::new().file("Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n");
+    for member in ["a", "b"] {
+        p = p
+            .file(
+                &format!("{member}/Cuno.toml"),
+                &format!("[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n{BESIDE_RULE}"),
+            )
+            .file(&format!("{member}/src/main.cpp"), MAIN)
+            .file(&format!("{member}/assets/x.txt"), member);
+        let tools = p.path().join(member).join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        put_tool(&tools.join("tool.exe"));
+    }
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "error: `data/x.txt` would be placed beside the executables by both `a` and `b`\nhelp: give the outputs of one of their rules another path"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!p.path().join("target/debug/a").exists() || runs_in(&p.path().join("a")).is_empty());
+}
+
+/// Every output of a `beside-executables` rule is copied, and a rule
+/// without it copies nothing; an allowed dependency's rule is copied beside
+/// its user's executables; a changed output is copied again, and a copy
+/// removed by hand is put back; an output named as the program would
+/// replace it, and is refused before anything runs (`build.md`, "Custom
+/// rules").
+///
+/// Mutation: copy every rule's outputs; copy only a rule's first output;
+/// leave the dependencies' rules out; skip a copy whose time differs; leave
+/// out the check against what the build writes; this test fails.
+#[test]
+fn what_a_rule_places_beside_the_executables() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n\n\
+         [[build.rule]]\ninputs = [\"assets/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"two\", \"{in}\", \"{gendir}/data/{stem}.a\", \"{gendir}/data/{stem}.b\"]\n\
+         outputs = [\"data/{stem}.a\", \"data/{stem}.b\"]\nbeside-executables = true\n\n\
+         [[build.rule]]\ninputs = [\"other/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"other/{stem}.txt\"]\n",
+        MAIN,
+    )
+    .file("assets/x.txt", "x1")
+    .file("other/o.txt", "o")
+    .file(
+        "lib/Cuno.toml",
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n\
+         [[build.rule]]\ninputs = [\"shaders/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"shaders/{stem}.txt\"]\n\
+         beside-executables = true\n",
+    )
+    .file("lib/src/lib.cpp", "int lib_one() { return 1; }\n")
+    .file("lib/shaders/s.txt", "s");
+    std::fs::create_dir_all(p.path().join("lib/tools")).unwrap();
+    put_tool(&p.path().join("lib/tools/tool.exe"));
+    let out = p.path().join("target/debug");
+    let run = build(&p);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    for (file, text) in [
+        ("data/x.a", "x1"),
+        ("data/x.b", "x1"),
+        ("shaders/s.txt", "s"),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(out.join(file)).unwrap(),
+            text,
+            "{file}"
+        );
+    }
+    assert!(!out.join("other/o.txt").exists());
+
+    // The same length: only the time tells the copy apart.
+    rewrite(&p.path().join("assets/x.txt"), "x2", 30);
+    std::fs::remove_file(out.join("shaders/s.txt")).unwrap();
+    let again = build(&p);
+    assert_eq!(again.code, Some(0), "{}", again.stderr);
+    assert_eq!(std::fs::read_to_string(out.join("data/x.a")).unwrap(), "x2");
+    assert_eq!(
+        std::fs::read_to_string(out.join("shaders/s.txt")).unwrap(),
+        "s"
+    );
+
+    let over = project(
+        &format!(
+            "[[build.rule]]\ninputs = [\"assets/*.txt\"]\n\
+             command = [\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"]\n\
+             outputs = [\"app{}\"]\nbeside-executables = true\n",
+            std::env::consts::EXE_SUFFIX
+        ),
+        MAIN,
+    )
+    .file("assets/x.txt", "x");
+    let run = build(&over);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "from the rules of `app` would replace a file cuno makes beside the executables"
+        ),
+        "{}",
+        run.stderr
+    );
+}

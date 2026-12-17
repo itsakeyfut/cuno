@@ -72,6 +72,9 @@ pub enum StepKind {
         /// in order once the one before succeeded (`build.md`, "Custom
         /// rules", "Several commands").
         then: Vec<(PathBuf, Vec<OsString>)>,
+        /// Whether its outputs are copied beside the executables after the
+        /// build (`build.md`, "Custom rules", `beside-executables`).
+        beside: bool,
         /// The root of the package whose rule it is, where the executor
         /// runs it in place of the graph's directory: its relative paths
         /// are written from there (`build.md`, "Custom rules", "A

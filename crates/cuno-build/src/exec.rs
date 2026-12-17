@@ -962,6 +962,7 @@ mod tests {
                 input: dir.path().join("in"),
                 also: Vec::new(),
                 then: Vec::new(),
+                beside: false,
                 dir: dir.path().to_owned(),
             },
             output: dir.path().join("out"),

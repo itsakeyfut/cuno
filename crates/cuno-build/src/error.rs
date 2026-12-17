@@ -127,6 +127,22 @@ pub enum BuildError {
         /// tests, the file otherwise.
         sources: [String; 2],
     },
+    /// Two packages whose rules place the same path beside one directory of
+    /// executables (`build.md`, "Custom rules", `beside-executables`).
+    PlacedTwice {
+        /// The path, under the directory, with `/`.
+        path: String,
+        /// The two packages.
+        packages: [String; 2],
+    },
+    /// A rule's output placed beside the executables over a file the build
+    /// makes there, or one cuno keeps for itself.
+    PlacedOverCuno {
+        /// The path, under the directory, with `/`.
+        path: String,
+        /// The package whose rule it is.
+        package: String,
+    },
     /// Two files in `benches/` that make benchmark executables of one name.
     DuplicateBenchName {
         /// The name.
@@ -337,6 +353,17 @@ impl fmt::Display for BuildError {
                 "two test executables are named `{name}`: {} and {}",
                 sources[0], sources[1]
             ),
+            BuildError::PlacedTwice {
+                path,
+                packages: [a, b],
+            } => write!(
+                f,
+                "`{path}` would be placed beside the executables by both `{a}` and `{b}`"
+            ),
+            BuildError::PlacedOverCuno { path, package } => write!(
+                f,
+                "`{path}` from the rules of `{package}` would replace a file cuno makes beside the executables"
+            ),
             BuildError::DuplicateBenchName { name, sources } => write!(
                 f,
                 "two benchmark executables are named `{name}`: {} and {}",
@@ -437,6 +464,8 @@ impl CunoError for BuildError {
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
             | BuildError::DuplicateBenchName { .. }
+            | BuildError::PlacedTwice { .. }
+            | BuildError::PlacedOverCuno { .. }
             | BuildError::SanitizerNotSupported { .. }
             | BuildError::UndefinedNeedsStaticRuntime { .. }
             | BuildError::Unreadable { .. }
@@ -516,6 +545,12 @@ impl CunoError for BuildError {
             } else {
                 "rename one of the files in tests/".to_owned()
             }),
+            BuildError::PlacedTwice { .. } => {
+                Some("give the outputs of one of their rules another path".to_owned())
+            }
+            BuildError::PlacedOverCuno { .. } => {
+                Some("give the rule's output another path".to_owned())
+            }
             BuildError::DuplicateBenchName { .. } => {
                 Some("rename one of the files in benches/".to_owned())
             }

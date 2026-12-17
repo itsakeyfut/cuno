@@ -4,6 +4,7 @@
 //! See `docs/en/specs/build.md`.
 
 mod ascii;
+mod beside;
 pub mod bundled;
 mod compdb;
 mod deps;
