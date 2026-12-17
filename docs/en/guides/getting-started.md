@@ -1,12 +1,12 @@
 # Getting started
 
-Install cuno, create your first program, build it, run it, test it. Three commands get you there: `cuno new`, `cuno run` and `cuno test`.
+This page walks through installing cuno, creating a first program, building and running it, and testing it. It uses three commands: `cuno new`, `cuno run` and `cuno test`.
 
 ## What cuno is
 
-cuno builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`. MSVC, Clang or GCC: the same `Cuno.toml` produces flags that mean the same thing on every one of them. No CMake, no Ninja: cuno calls the compiler itself ([concept](../concept.md), [Build specification](../specs/build.md#build-engine)).
+cuno is a tool that builds, runs, tests, formats and lints C and C++ from one `Cuno.toml`. Whether you use MSVC, Clang or GCC, the same `Cuno.toml` produces flags with the same meaning. CMake and Ninja are not needed; cuno calls the compiler itself ([concept](../concept.md), [Build specification](../specs/build.md#build-engine)).
 
-Starting a project with CMake, you wrote a `CMakeLists.txt`, configured, built, then went looking for the executable:
+With CMake, you write a `CMakeLists.txt`, configure, build, and then find the executable and run it.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -14,13 +14,13 @@ cmake --build build
 ./build/hello
 ```
 
-With cuno, that's one line:
+With cuno, this is one line.
 
 ```sh
 cuno run
 ```
 
-Using MSVC on Windows? No Developer Command Prompt required. cuno finds Visual Studio and sets up the environment it needs by itself ([Toolchain specification](../specs/toolchain.md#environment-resolution-on-windows)).
+Using MSVC on Windows does not require opening a Developer Command Prompt either. cuno finds Visual Studio and assembles the environment variables it needs by itself ([Toolchain specification](../specs/toolchain.md#environment-resolution-on-windows)).
 
 ## Installation
 
@@ -36,19 +36,19 @@ On Linux (x86_64) and macOS (Apple silicon), run this in a shell. There is no cu
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/releases/latest/download/install.sh | sh
 ```
 
-- cuno lands in `~/.cuno/bin` (`%USERPROFILE%\.cuno\bin` on Windows) and is added to `PATH`. Open a new terminal and `cuno` is ready ([Distribution specification](../specs/distribution.md#cuno-home-directory)).
-- Rust user? `cargo install --locked cuno` works too ([Distribution specification](../specs/distribution.md#installation)).
-- Want the latest version? Just run `cuno self update`. If you installed with `cargo install`, run `cargo install --locked cuno` again instead ([Commands specification](../specs/commands.md#cuno-self-update)).
+- cuno is installed in `~/.cuno/bin` (`%USERPROFILE%\.cuno\bin` on Windows) and added to `PATH`. `cuno` is available from a newly opened terminal ([Distribution specification](../specs/distribution.md#cuno-home-directory)).
+- If you use Rust, `cargo install --locked cuno` installs it too ([Distribution specification](../specs/distribution.md#installation)).
+- To update cuno to a new version, run `cuno self update`. If you installed it with `cargo install`, run `cargo install --locked cuno` again instead ([Commands specification](../specs/commands.md#cuno-self-update)).
 
-cuno does not ship a compiler. Install Visual Studio or LLVM on Windows (see [Compilers and toolchains](compilers.md) for how), GCC or Clang on Linux, and Apple Clang (the Xcode Command Line Tools) or LLVM's Clang on macOS ([Toolchain specification](../specs/toolchain.md#supported-compilers)).
+cuno does not include a compiler. Install Visual Studio or LLVM on Windows (see [Compilers and toolchains](compilers.md) for how), GCC or Clang on Linux, and Apple Clang (the Xcode Command Line Tools) or LLVM's Clang on macOS ([Toolchain specification](../specs/toolchain.md#supported-compilers)).
 
-Not sure cuno can see your compiler? Run `cuno doctor` ([Commands specification](../specs/commands.md#cuno-doctor)).
+To check that cuno can see a compiler, run `cuno doctor` ([Commands specification](../specs/commands.md#cuno-doctor)).
 
 ```sh
 cuno doctor
 ```
 
-If anything is wrong, it tells you how to fix each problem and exits with code 1. Besides anything that would stop a build, it also flags clang-format and clang-tidy, which `cuno fmt` and `cuno lint` use, when they are missing. Only building? You can live without those two.
+If there are problems, it shows a fix for each one and exits with code 1. Besides problems that prevent building, it also reports missing clang-format and clang-tidy, which `cuno fmt` and `cuno lint` use, as problems. For building only, those two are not needed.
 
 ## Your first program
 
@@ -69,7 +69,7 @@ hello/
     └── calc.h
 ```
 
-Here's the whole `Cuno.toml`: the package's name, its version and the C++ standard ([Commands specification](../specs/commands.md#generated-files)).
+`Cuno.toml` holds only the package's name, its version and the C++ standard ([Commands specification](../specs/commands.md#generated-files)).
 
 ```toml
 [package]
@@ -78,7 +78,7 @@ version = "0.1.0"
 cxx-std = "c++20"
 ```
 
-The CMake version of the same thing lists every source by hand:
+Writing the same thing in CMake means listing the sources one by one.
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
@@ -88,10 +88,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(hello src/main.cpp src/calc.cpp)
 ```
 
-In cuno, you never list sources in `Cuno.toml`. `src/main.cpp` is the file with `main` (the entry file), and every other source in `src/` is built along with it as the package body. New file? Drop it in `src/`. Done ([Project layout specification](../specs/project-layout.md)).
+In cuno, there is no need to list sources in `Cuno.toml`. `src/main.cpp` is the file with `main` (the entry file), and the other sources in `src/` are built along with it as the package body. To add a file, put it in `src/` ([Project layout specification](../specs/project-layout.md)).
 
-- Prefer C? Run `cuno new hello --std c17` and you get `src/main.c` and `src/calc.c` ([Commands specification](../specs/commands.md#cuno-new-path)).
-- Already have a directory? `cuno init` turns it into a package ([Commands specification](../specs/commands.md#cuno-init-path)).
+- A C package is created with `cuno new hello --std c17`, which makes `src/main.c` and `src/calc.c` ([Commands specification](../specs/commands.md#cuno-new-path)).
+- To turn an existing directory into a package, use `cuno init` ([Commands specification](../specs/commands.md#cuno-init-path)).
 
 ## Building and running
 
@@ -108,14 +108,12 @@ cuno run
 1 + 2 = 3
 ```
 
-That's it.
-
-- The `Compiling` line shows which compiler was used, and its version. If you don't pick one, you get MSVC on Windows, GCC on Linux and Apple Clang on macOS ([Toolchain specification](../specs/toolchain.md#selection)).
-- Everything built goes into `target/`. Build without running: `cuno build`. Optimized build: `cuno run --release` ([Commands specification](../specs/commands.md#cuno-build--cuno-check)).
+- The `Compiling` line shows the compiler used and its version. When no compiler is chosen, MSVC is selected on Windows, GCC on Linux and Apple Clang on macOS ([Toolchain specification](../specs/toolchain.md#selection)).
+- What is built is placed in `target/`. To build only, use `cuno build`; for an optimized build, `cuno run --release` ([Commands specification](../specs/commands.md#cuno-build--cuno-check)).
 
 ## Testing
 
-`src/calc.cpp` already has tests, right next to the function they test. No test framework to install, nothing to wire into the build: the test header ships with cuno and works straight after `cuno new` ([Testing specification](../specs/testing.md#requirements-for-a)). Run them with `cuno test` ([Commands specification](../specs/commands.md#cuno-test-filter)).
+`src/calc.cpp` has tests written alongside its function. There is no need to install a test framework or add it to the build: the test header is included with cuno and can be used right after `cuno new` ([Testing specification](../specs/testing.md#requirements-for-a)). Run them with `cuno test` ([Commands specification](../specs/commands.md#cuno-test-filter)).
 
 ```sh
 cuno test
@@ -136,7 +134,7 @@ How to write tests is covered in [Testing](testing.md).
 
 ## What to read next
 
-- [Compilers and toolchains](compilers.md): want Clang or GCC instead? Start here.
+- [Compilers and toolchains](compilers.md): how to switch to Clang or GCC.
 - [Testing](testing.md): writing and running tests.
 - [Migrating from other tools](migration.md): how to do in cuno what you did with CMake or Visual Studio.
 

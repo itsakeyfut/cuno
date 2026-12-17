@@ -17,7 +17,7 @@
 
 ## `Cuno.toml` の基本
 
-`cuno new` が書く `Cuno.toml` は、パッケージの名前と版、規格だけです。ほかの項目は、書かなければ既定値になります（[設定ファイルの仕様](../specs/manifest.md#package)）。
+`cuno new` が書く `Cuno.toml` は、パッケージの名前とバージョン、規格だけです。ほかの項目は、書かなければ既定値になります（[設定ファイルの仕様](../specs/manifest.md#package)）。
 
 ```toml
 [package]
@@ -26,17 +26,7 @@ version = "0.1.0"
 cxx-std = "c++20"   # C のパッケージなら c-std = "c17"
 ```
 
-警告を増やして、警告をエラーにしたい。CMake では、コンパイラごとにフラグを書き分けていたはずです。
-
-```cmake
-if(MSVC)
-  target_compile_options(mygame PRIVATE /W4 /WX)
-else()
-  target_compile_options(mygame PRIVATE -Wall -Wextra -Werror)
-endif()
-```
-
-cuno では、こう書くだけです。MSVC と clang-cl には `/W4 /WX`、Clang と GCC には `-Wall -Wextra -Werror` を cuno が渡します（[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
+警告を増やして警告をエラーにするには、次のように書きます。MSVC と clang-cl には `/W4 /WX`、Clang と GCC には `-Wall -Wextra -Werror` を cuno が渡します（[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
 
 ```toml
 [build]
@@ -62,7 +52,7 @@ lib-dirs = ["third_party/lib"]
 
 ## 条件ごとに足す
 
-Windows のときだけ `NOMINMAX` を定義したい、MSVC のときだけフラグを足したい、デバッグビルドのときだけマクロを定義したい。CMake では `if` とジェネレーター式を組み合わせていたはずです。
+Windows のときだけ `NOMINMAX` を定義する、MSVC のときだけフラグを足す、デバッグビルドのときだけマクロを定義する、といった条件つきの設定は、CMake では `if` とジェネレーター式を組み合わせて書きます。
 
 ```cmake
 if(WIN32)
@@ -77,7 +67,7 @@ endif()
 target_compile_definitions(mygame PRIVATE $<$<CONFIG:Debug>:GAME_DEBUG>)
 ```
 
-cuno では、OS、コンパイラ、プロファイルごとの表に書くだけで、`[build]` へ設定が足されます。
+cuno では、OS、コンパイラ、プロファイルごとの表に書くと、`[build]` へ設定が足されます。
 
 ```toml
 [platform.windows.build]   # Windows 向けのビルドのときだけ
@@ -119,7 +109,7 @@ cuno の設定にないものだけを、`[build.<compiler>]` の `flags` と `[
 
 ## マシンごとの設定
 
-自分のマシンでは Clang を使いたい、LLVM を変わった場所に入れている。そんな、人やマシンによって違う設定は `Cuno.toml` に書かず、`.cuno/config.toml` かユーザー単位の `config.toml` に書きます（[設定ファイルの仕様](../specs/manifest.md#項目)）。
+自分のマシンでは Clang を使う、LLVM を変わった場所に入れている、といった人やマシンによって違う設定は、`Cuno.toml` に書かず、`.cuno/config.toml` かユーザー単位の `config.toml` に書きます（[設定ファイルの仕様](../specs/manifest.md#項目)）。
 
 ```toml
 # .cuno/config.toml
@@ -147,12 +137,12 @@ color = "always"                # auto / always / never
 5. ユーザー単位の `config.toml`
 6. 既定値
 
-プロジェクトが `Cuno.toml` で決めたことは、個人の全体の設定より優先されます。このマシンのこのプロジェクトだけで変えたいときは、`.cuno/config.toml` に書けば済みます。
+プロジェクトが `Cuno.toml` で決めたことは、個人の全体の設定より優先されます。このマシンのこのプロジェクトだけで変えるには、`.cuno/config.toml` に書きます。
 
 - `.cuno/config.toml` と `Cuno.toml` に書く `target-dir` は、プロジェクトの中に限ります。外を指すとエラーになります。出力先をプロジェクトの外（速いディスクなど）に置くなら、ユーザー単位の `config.toml`、`CUNO_TARGET_DIR`、`--target-dir` のどれかで指定します（[ビルドの仕様](../specs/build.md#出力先ディレクトリ)）。
 
-- どのプロジェクトでも同じコンパイラを使いたいときは、`cuno toolchain default <コンパイラ>` を一度実行すれば、ユーザー単位の `[toolchain] compiler` に書かれます（[コマンドの仕様](../specs/commands.md#cuno-toolchain-default-コンパイラ)）。
-- 環境変数は、値が空なら設定されていないものとして扱います。その実行だけ外したいときは、`CUNO_TARGET_DIR= cuno build` のように書きます。
+- どのプロジェクトでも同じコンパイラを使うには、`cuno toolchain default <コンパイラ>` を一度実行します。ユーザー単位の `[toolchain] compiler` に書かれます（[コマンドの仕様](../specs/commands.md#cuno-toolchain-default-コンパイラ)）。
+- 環境変数は、値が空なら設定されていないものとして扱います。その実行だけ外すには、`CUNO_TARGET_DIR= cuno build` のように書きます。
 
 ## パスの書き方
 
@@ -175,4 +165,4 @@ Windows では、ドライブを書かずに `/` や `\` で始まるパス（`/
 ## 予定
 
 - ビルドキャッシュ（`[build] cache`）: 使いません。`none` 以外を書くと、警告を出して無視されます。時期は未定（[ロードマップ](../roadmap.md#将来の検討事項)）。
-- `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ビルド対象環境>]`: 予定（時期未定、#619）。`[platform.android.build]` と `[platform.wasm.build]` はいまも書けますが、その OS 向けにはまだビルドできないので、効く場面はありません。
+- `[platform.android.build]` と `[platform.wasm.build]`、クロスコンパイルのための `[target.<ターゲット>]`: 予定（時期未定、#619）。`[platform.android.build]` と `[platform.wasm.build]` はいまも書けますが、その OS 向けにはまだビルドできないので、効く場面はありません。

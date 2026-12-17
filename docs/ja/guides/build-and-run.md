@@ -4,14 +4,14 @@
 
 ## ビルドする
 
-CMake では、まず構成してからビルドしていたはずです。設定を変えたら構成し直し、ビルドの種類ごとにディレクトリを分けることもあったでしょう。
+CMake では、まず構成してからビルドします。設定を変えたら構成し直し、ビルドの種類ごとにディレクトリを分けることもあります。
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ```
 
-cuno には構成の手順がありません。ビルドしたいときは、これだけです。
+cuno には構成の手順がなく、`cuno build` でビルドします。
 
 ```sh
 cuno build
@@ -22,10 +22,10 @@ cuno build
     Finished `dev` profile [unoptimized + debuginfo] in 1.06s
 ```
 
-- `Compiling` の行には、パッケージの名前と版、使ったコンパイラとその版が出ます。依存があれば、依存ごとにも 1 行出ます（[コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)）。
+- `Compiling` の行には、パッケージの名前とバージョン、使ったコンパイラとそのバージョンが出ます。依存があれば、依存ごとにも 1 行出ます（[コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)）。
 - 実際にどんなコマンドラインでコンパイラが呼ばれているか見たいときは、`-v` を付けます。コンパイルとリンクのたびに、実行するコマンドラインを `Running` の行に示します。`-q` では、エラーと警告とコンパイラの出力だけになります。
 - 失敗すると、コンパイラの出力の後に `error: could not compile`（リンクなら `could not link`）が出て、終了コードは `1` です。
-- 別のコンパイラで試したいときは、`cuno build --compiler clang` のように選べます。`Cuno.toml` はそのままで、同じ意味のフラグが Clang 向けに作られます（[コマンドの仕様](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)、[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
+- 別のコンパイラを使うには、`cuno build --compiler clang` のように選びます。`Cuno.toml` はそのままで、同じ意味のフラグが Clang 向けに作られます（[コマンドの仕様](../specs/commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)、[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
 
 ## 変わったところだけビルドし直す
 
@@ -65,7 +65,7 @@ cuno run -- --width 1280   # -- の後ろはプログラムへの引数
 
 ## 最適化してビルドする
 
-CMake なら `CMAKE_BUILD_TYPE=Release` で構成し直すか、マルチ構成のジェネレーターで `--config Release` を付けるところです。cuno では `--release` を付けるだけで、`release` プロファイルでビルドします。付けなければ `dev` プロファイルです（[ビルドの仕様](../specs/build.md#プロファイル)）。
+CMake なら `CMAKE_BUILD_TYPE=Release` で構成し直すか、マルチ構成のジェネレーターで `--config Release` を付けるところです。cuno では `--release` を付けると、`release` プロファイルでビルドします。付けなければ `dev` プロファイルです（[ビルドの仕様](../specs/build.md#プロファイル)）。
 
 ```sh
 cuno build --release
@@ -84,7 +84,7 @@ cuno run --release
 | `assert`（`debug-assertions`） | 有効 | 無効（`NDEBUG` を定義） |
 | リンク時最適化（`lto`） | なし | なし |
 
-release でもデバッガで追いたい、リンク時最適化も効かせたい、というときは？ `Cuno.toml` の `[profile.dev]` と `[profile.release]` で、それぞれの値を変えられます（[設定ファイルの仕様](../specs/manifest.md#profilename)）。
+release でもデバッガで追えるようにする、リンク時最適化を効かせる、といった変更は、`Cuno.toml` の `[profile.dev]` と `[profile.release]` に書きます（[設定ファイルの仕様](../specs/manifest.md#profilename)）。
 
 ```toml
 [profile.release]
@@ -137,7 +137,7 @@ MSVC と GCC では、`cuno check` はリンクしないだけで、ビルドと
 
 ## 消す
 
-`rm -rf build` のように出力先を手で消していたなら、代わりに `cuno clean` を使います。
+出力先を消すには、`rm -rf build` のように手で消す代わりに `cuno clean` を使います。
 
 ```sh
 cuno clean            # target/ をすべて消す
@@ -148,11 +148,11 @@ cuno clean --release  # target/release/ だけを消す
      Removed 28 files
 ```
 
-cuno は、自分で作った出力先と、空のまま使い始めた出力先にだけ印（`.cuno-target`）を置き、印のないディレクトリは消しません。`target-dir` を書き間違えても、ほかのディレクトリが消えることはないので安心です（[コマンドの仕様](../specs/commands.md#cuno-clean)）。
+cuno は、自分で作った出力先と、空のまま使い始めた出力先にだけ印（`.cuno-target`）を置き、印のないディレクトリは消しません。`target-dir` を書き間違えても、ほかのディレクトリは消えません（[コマンドの仕様](../specs/commands.md#cuno-clean)）。
 
 ## 複数の実行ファイル
 
-ゲーム本体のほかに、アセットを変換するツールも作りたい。CMake なら、共通部分をライブラリにまとめ、実行ファイルごとに `add_executable` を書いてリンクしていたはずです。
+ゲーム本体とアセットを変換するツールのように、1 つのパッケージから複数の実行ファイルを作ることがあります。CMake では、共通部分をライブラリにまとめ、実行ファイルごとに `add_executable` を書いてリンクします。
 
 ```cmake
 add_library(app_core STATIC src/calc.cpp)
@@ -162,7 +162,7 @@ target_link_libraries(app PRIVATE app_core)
 target_link_libraries(tool PRIVATE app_core)
 ```
 
-cuno では、`src/bin/` の直下にソースを置くだけです。1 つずつ別の実行ファイルになり、名前はファイル名です（[設定ファイルの仕様](../specs/manifest.md#bin)）。
+cuno では、`src/bin/` の直下にソースを置くと、1 つずつ別の実行ファイルになります。名前はファイル名です（[設定ファイルの仕様](../specs/manifest.md#bin)）。
 
 ```text
 src/
@@ -180,7 +180,7 @@ src/
   help: available: app, tool
   ```
 
-- 名前や場所を自分で決めたいとき、たとえば Windows でコンソールの窓を出さずにゲームを起動したいときは、`Cuno.toml` に `[[bin]]` を書きます。`[[bin]]` を 1 つでも書くと、`src/bin/` の自動検出は止まり、書いたものだけが実行ファイルになります（[設定ファイルの仕様](../specs/manifest.md#bin)）。
+- 名前や場所を自分で決めるには（たとえば Windows でコンソールの窓を出さずにゲームを起動するには）、`Cuno.toml` に `[[bin]]` を書きます。`[[bin]]` を 1 つでも書くと、`src/bin/` の自動検出は止まり、書いたものだけが実行ファイルになります（[設定ファイルの仕様](../specs/manifest.md#bin)）。
 
   ```toml
   [[bin]]

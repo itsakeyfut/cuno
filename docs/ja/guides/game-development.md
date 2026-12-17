@@ -1,27 +1,10 @@
 # ゲーム開発向けの設定
 
-cuno の既定は、どの C/C++ のプロジェクトでもそのまま動くように選んでいます。ゲーム開発では、例外や RTTI を切る、C ランタイムを実行ファイルに取り込むなど、既定とは違う設定を選ぶことがよくあります。cuno なら、どれも `Cuno.toml` に 1 行書くだけで、コンパイラごとに書き分ける必要はありません。
-
-このページは、そうした設定を `Cuno.toml` にどう書くかと、選んだときに何ができなくなるかをまとめます。
+このページでは、例外や RTTI を切る、C ランタイムを実行ファイルに取り込むなど、ゲーム開発でよく選ぶ設定を `Cuno.toml` にどう書くかと、選んだときに何ができなくなるかをまとめます。cuno の既定は、どの C/C++ のプロジェクトでもそのまま動くように選んであり、ゲームではそれと違う設定を選ぶことがよくあります。どの設定も `Cuno.toml` に 1 行で書き、コンパイラごとに書き分けません。
 
 ## まとめ
 
-CMake で同じことをしようとすると、コンパイラごとに分岐を書くことになります。たとえば、次のような記述です。
-
-```cmake
-if(MSVC)
-  string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-  target_compile_options(game PRIVATE /GR- /D_HAS_EXCEPTIONS=0
-    $<$<CONFIG:Release>:/WX>)
-  set_property(TARGET game PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
-else()
-  target_compile_options(game PRIVATE -fno-exceptions -fno-rtti
-    $<$<CONFIG:Release>:-Werror>)
-endif()
-set_property(TARGET game PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
-```
-
-cuno では、ゲームでよく選ぶ設定をまとめて書くと、次のようになります。
+ゲームでよく選ぶ設定をまとめて書くと、次のようになります。CMake の記述との対応は [ほかのツールからの移行](migration.md) にあります。
 
 ```toml
 [build]
@@ -36,13 +19,13 @@ lto = true            # リリースでリンク時最適化を使う
 warnings-as-errors = true   # リリースのビルドでは警告をエラーにする
 ```
 
-`if(MSVC)` のような分岐は要りません。MSVC、clang-cl、clang、GCC のどれを使っても、cuno がそれぞれのフラグに変換します（[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
+MSVC、clang-cl、clang、GCC のどれを使っても、cuno がそれぞれのフラグに変換します（[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
 
 `cuno new` が作るパッケージは、この設定のまま MSVC、clang-cl、clang でビルド・実行・テストできます。cuno のテスト用ヘッダ（`cuno/test.h`）も、例外と RTTI を切った設定で動きます。
 
 ## 例外を切る（`exceptions = false`）
 
-例外を使わないゲームでは、これを書くだけです。
+例外を使わないときは、次のように書きます。
 
 ```toml
 [build]
@@ -58,7 +41,7 @@ exceptions = false
 
 ## RTTI を切る（`rtti = false`）
 
-RTTI も、1 行で切れます。
+RTTI を切るときは、次のように書きます。
 
 ```toml
 [build]
@@ -70,7 +53,7 @@ rtti = false
 
 ## C ランタイムを取り込む（`runtime = "static"`）
 
-配布するときにランタイムの DLL を同梱したくないなら、これです。
+配布するときにランタイムの DLL を同梱しないようにするには、次のように書きます。
 
 ```toml
 [build]
@@ -87,7 +70,7 @@ runtime = "static"
 
 ## リリースでリンク時最適化を使う（`lto = true`）
 
-リリースのビルドだけでリンク時最適化を使いたいときは、`[profile.release]` に書きます。
+リリースのビルドだけでリンク時最適化を使うには、`[profile.release]` に書きます。
 
 ```toml
 [profile.release]
@@ -99,7 +82,7 @@ lto = true
 
 ## 警告をエラーにする（`warnings-as-errors = true`）
 
-警告を残したまま出荷したくないときは、これを書きます。
+警告を残したまま出荷しないようにするには、次のように書きます。
 
 ```toml
 [profile.release.build]

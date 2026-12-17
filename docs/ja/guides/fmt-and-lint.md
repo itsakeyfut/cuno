@@ -1,12 +1,10 @@
 # 整形と静的解析
 
-コードをそろえたいときは `cuno fmt`、怪しいところを見つけたいときは `cuno lint` です。どちらも設定は `Cuno.toml` の `[fmt]` と `[lint]` に書くだけで、ツールごとの設定ファイルを自分で用意する必要はありません。
-
-このページでは、`cuno fmt` での整形と `cuno lint` での静的解析、そしてその調整のしかたを紹介します。
+このページでは、`cuno fmt` での整形と `cuno lint` での静的解析、そしてその調整のしかたを案内します。設定は `Cuno.toml` の `[fmt]` と `[lint]` に書き、ツールごとの設定ファイルを自分で用意する必要はありません。
 
 ## これまでのやり方と比べると
 
-clang-format と clang-tidy を自分で使うなら、たとえばこうしていたはずです。
+clang-format と clang-tidy を直接使うときは、たとえば次のようにします。
 
 ```sh
 # .clang-format と .clang-tidy を手で書いて、リポジトリに置く
@@ -33,13 +31,13 @@ cuno lint          # 静的解析する
 | `cuno fmt` | clang-format | `Cuno.toml` の `[fmt]` |
 | `cuno lint` | clang-tidy | `Cuno.toml` の `[lint]` |
 
-- clang-format と clang-tidy は、版 17 以上が要ります。LLVM と一緒に入ります。見つからないときは、入れ方を示してエラー（終了コード 3）になります。入っているかどうかは `cuno doctor` で確かめられます（[開発ツールの仕様](../specs/dev-tools.md#ツールのバージョン)）。
+- clang-format と clang-tidy は、バージョン 17 以上が要ります。LLVM と一緒に入ります。見つからないときは、入れ方を示してエラー（終了コード 3）になります。入っているかどうかは `cuno doctor` で確かめられます（[開発ツールの仕様](../specs/dev-tools.md#ツールのバージョン)）。
 - `.clang-format` と `.clang-tidy` は自分で書きません。cuno が `Cuno.toml` から作り、プロジェクトの直下に置きます。エディタの clangd もこれを読むので、エディタの整形・解析と `cuno fmt`・`cuno lint` の結果が一致します（[開発ツールの仕様](../specs/dev-tools.md#設定)）。
 - cuno が作った `.clang-format` と `.clang-tidy` を書き換えても、次に作るときに上書きされます。自分で書いた `.clang-format` や `.clang-tidy` がすでにあるときは、上書きせずに残し、警告を出します。
 
 ## 整形する
 
-整形したいときは、これだけです。
+`cuno fmt` で整形します。
 
 ```sh
 cuno fmt
@@ -52,7 +50,7 @@ cuno fmt
 - 整形するのは、パッケージのソースとヘッダです。`build` と `lint` が使うファイルと同じものを整形するので、対象を自分で列挙する必要はありません（[開発ツールの仕様](../specs/dev-tools.md#対象ファイル)）。
 - `cuno fmt` はコンパイラを使いません。コンパイラのない CI でも動きます。
 
-CI で整形崩れを止めたいときは、`--check` を使います。何も書き換えず、整形されていないファイルがあれば終了コード 1 になります（[コマンドの仕様](../specs/commands.md#cuno-fmt)）。
+CI で整形崩れを止めるには、`--check` を使います。何も書き換えず、整形されていないファイルがあれば終了コード 1 になります（[コマンドの仕様](../specs/commands.md#cuno-fmt)）。
 
 ```sh
 cuno fmt --check
@@ -63,15 +61,15 @@ error: `src/mul.cpp` is not formatted
 help: run cuno fmt to format them
 ```
 
-どのファイルが崩れているかだけを 1 行ずつ示すので、直し方は `cuno fmt` を実行するだけです。
+整形されていないファイルを 1 行ずつ示します。直すには `cuno fmt` を実行します。
 
 ## 整形のスタイル
 
-すでに手書きの `.clang-format` / `.clang-tidy` がありますか。そのディレクトリで `cuno init` を実行すると、その設定を `Cuno.toml` の `[fmt]` / `[lint]` に取り込みます（[コマンドの仕様](../specs/commands.md#cuno-init-パス)）。
+手書きの `.clang-format` / `.clang-tidy` があるディレクトリで `cuno init` を実行すると、その設定を `Cuno.toml` の `[fmt]` / `[lint]` に取り込みます（[コマンドの仕様](../specs/commands.md#cuno-init-パス)）。
 
 何も書かなければ、cuno の既定のスタイルで整形します。インデントは 4（スペース）、1 行は 100 文字まで、波括弧は同じ行、ポインタは C++ では `int* p`、C では `int *p` で、`#include` は並べ替えます（[開発ツールの仕様](../specs/dev-tools.md#cuno-既定スタイルstyle--cuno)）。
 
-見慣れたスタイルに変えたいときは、`style` を 1 行書くだけです。細かいところは、その下の項目で上書きできます。
+ほかのスタイルにするには、`style` にその名前を書きます。細かいところは、その下の項目で上書きできます。
 
 ```toml
 [fmt]
@@ -95,7 +93,7 @@ AllowShortFunctionsOnASingleLine = "Empty"
 
 ## 静的解析する
 
-静的解析も、コマンド 1 つです。
+`cuno lint` で静的解析します。
 
 ```sh
 cuno lint
@@ -111,12 +109,12 @@ C:\work\app\src\nul.cpp:1:22: warning: use nullptr [modernize-use-nullptr]
 
 - 指摘は clang-tidy の表示のまま出します。エディタや CI がそのまま読めます（[コマンドの仕様](../specs/commands.md#cuno-lint)）。
 - ビルドと同じコンパイラと、`Cuno.toml` と同じフラグで解析します。解析のためにフラグを書き直す必要はありません。テストのコード（`CUNO_TEST` の中）も解析します（[開発ツールの仕様](../specs/dev-tools.md#対象ファイル)）。
-- 自動で直したいときは `cuno lint --fix` です。自動で直せる指摘をソースに直します。ヘッダは書き換えません。ヘッダへの指摘は、`--fix` なしの `cuno lint` で確かめます（[コマンドの仕様](../specs/commands.md#cuno-lint)）。
+- `cuno lint --fix` は、自動で直せる指摘をソースに直します。ヘッダは書き換えません。ヘッダへの指摘は、`--fix` なしの `cuno lint` で確かめます（[コマンドの仕様](../specs/commands.md#cuno-lint)）。
 - `cuno lint` は `--release` を受け付けません。解析は常に dev プロファイルの設定で行います。
 
 ## 解析のチェックを選ぶ
 
-どのチェックを使うかは、`[lint] preset` で基本の組を選ぶだけです（[開発ツールの仕様](../specs/dev-tools.md#lint)）。
+使うチェックは、`[lint] preset` で基本の組を選び、そこから調整します（[開発ツールの仕様](../specs/dev-tools.md#lint)）。
 
 | `preset` | チェック |
 |---|---|
@@ -124,7 +122,7 @@ C:\work\app\src\nul.cpp:1:22: warning: use nullptr [modernize-use-nullptr]
 | `recommended`（既定） | バグの疑い（`bugprone-*`）、静的解析（`clang-analyzer-*`）、性能（`performance-*`）、意見の分かれないモダン化（`modernize-use-nullptr` など）。誤検知の少ないもの |
 | `strict` | `recommended` に加えて、可読性（`readability-*`）、C++ Core Guidelines（`cppcoreguidelines-*`）、モダン化の残り |
 
-preset のチェックは、指摘があっても警告で、終了コードは 0 です。特定のチェックを外したい、あるいはエラーにしたいときは、`allow`、`warn`、`deny` に名前を書きます（[開発ツールの仕様](../specs/dev-tools.md#allow--warn--deny)）。
+preset のチェックは、指摘があっても警告で、終了コードは 0 です。特定のチェックを外すか、エラーにするには、`allow`、`warn`、`deny` に名前を書きます（[開発ツールの仕様](../specs/dev-tools.md#allow--warn--deny)）。
 
 ```toml
 [lint]
@@ -137,7 +135,7 @@ exclude = ["third_party/**"]
 
 - 名前は clang-tidy のチェックの名前で、`modernize-*` のように `*` も使えます。チェックの一覧は [clang-tidy のチェック](https://clang.llvm.org/extra/clang-tidy/checks/list.html) にあります。
 - 同じチェックがいくつかに当てはまるときは、具体的な名前がワイルドカードより、`deny` が `warn` より、`warn` が `allow` より優先します。
-- 使っている clang-tidy が知らない名前を書くと、警告が出ます。綴りの誤りにすぐ気づけます（[コマンドの仕様](../specs/commands.md#cuno-lint)）。
+- 使っている clang-tidy が知らない名前を書くと、警告が出るので、綴りの誤りが分かります（[コマンドの仕様](../specs/commands.md#cuno-lint)）。
 
 チェックのオプションは、`[lint.check-options.<チェック名>]` に clang-tidy の名前のまま書きます（[開発ツールの仕様](../specs/dev-tools.md#check-options)）。
 
@@ -149,15 +147,15 @@ FunctionCase = "lower_case"
 
 ## CI で使う
 
-CI に入れるのは、この 2 行です。
+CI では、次の 2 つを実行します。
 
 ```sh
 cuno fmt --check   # 整形されていなければ終了コード 1
 cuno lint          # deny のチェックに指摘があれば終了コード 1
 ```
 
-あるチェックの指摘で CI を止めたいときは、そのチェックを `deny` に書きます。preset のチェックのままでは警告で、CI は止まりません（[開発ツールの仕様](../specs/dev-tools.md#終了コード)）。
+あるチェックの指摘で CI を止めるには、そのチェックを `deny` に書きます。preset のチェックのままでは警告で、CI は止まりません（[開発ツールの仕様](../specs/dev-tools.md#終了コード)）。
 
 ## 予定
 
-- チームで決める lint のルール（スタイルガイドの preset、C/C++ の版ごとの推奨、関数や構文の禁止）: 予定（M14、#496）。
+- チームで決める lint のルール（スタイルガイドの preset、C/C++ の規格のバージョンごとの推奨、関数や構文の禁止）: 予定（M14、#496）。

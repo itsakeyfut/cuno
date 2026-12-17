@@ -1,12 +1,12 @@
 # はじめに
 
-このページでは、cuno を入れて、最初のプログラムを作り、ビルドして実行し、テストするところまでを案内します。使うコマンドは `cuno new`、`cuno run`、`cuno test` の 3 つだけです。
+このページでは、cuno を入れて、最初のプログラムを作り、ビルドして実行し、テストするところまでを案内します。使うコマンドは `cuno new`、`cuno run`、`cuno test` の 3 つです。
 
 ## cuno とは
 
 cuno は、C と C++ のビルド・実行・テスト・整形・静的解析を、1 つの `Cuno.toml` から行うツールです。MSVC、Clang、GCC のどれを使っても、同じ `Cuno.toml` から同じ意味のフラグを作ります。CMake や Ninja は要らず、cuno が自分でコンパイラを呼びます（[コンセプト](../concept.md)、[ビルドの仕様](../specs/build.md#ビルドエンジン)）。
 
-CMake で始めるときは、`CMakeLists.txt` を書き、構成してからビルドし、できたものを探して実行していたはずです。
+CMake では、`CMakeLists.txt` を書き、構成してからビルドし、できたものを探して実行します。
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -38,7 +38,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/itsakeyfut/cuno/release
 
 - cuno は `~/.cuno/bin`（Windows では `%USERPROFILE%\.cuno\bin`）に入り、`PATH` に足されます。新しく開いた端末から `cuno` が使えます（[配布の仕様](../specs/distribution.md#管理ディレクトリ)）。
 - Rust を使っているなら、`cargo install --locked cuno` でも入ります（[配布の仕様](../specs/distribution.md#インストール方法)）。
-- 新しい版にしたいときは、`cuno self update` を実行するだけです。`cargo install` で入れたものは、もう一度 `cargo install --locked cuno` で上げます（[コマンドの仕様](../specs/commands.md#cuno-self-update)）。
+- cuno を新しいバージョンにするには、`cuno self update` を実行します。`cargo install` で入れたものは、もう一度 `cargo install --locked cuno` で上げます（[コマンドの仕様](../specs/commands.md#cuno-self-update)）。
 
 cuno はコンパイラを含みません。Windows では Visual Studio か LLVM（入れ方は [コンパイラとツールチェーン](compilers.md)）、Linux では GCC か Clang、macOS では Apple Clang（Xcode の Command Line Tools）か LLVM の Clang を入れておきます（[ツールチェーンの仕様](../specs/toolchain.md#対象コンパイラ)）。
 
@@ -69,7 +69,7 @@ hello/
     └── calc.h
 ```
 
-`Cuno.toml` に書かれているのは、パッケージの名前と版、C++ の規格だけです（[コマンドの仕様](../specs/commands.md#生成するもの)）。
+`Cuno.toml` に書かれているのは、パッケージの名前とバージョン、C++ の規格だけです（[コマンドの仕様](../specs/commands.md#生成するもの)）。
 
 ```toml
 [package]
@@ -88,10 +88,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(hello src/main.cpp src/calc.cpp)
 ```
 
-cuno では、ソースを `Cuno.toml` に並べる必要はありません。`src/main.cpp` が `main` のあるファイル（エントリファイル）で、`src/` のほかのソースはパッケージ本体として一緒にビルドされます。ファイルを足したら、`src/` に置くだけです（[プロジェクト構成の仕様](../specs/project-layout.md)）。
+cuno では、ソースを `Cuno.toml` に並べる必要はありません。`src/main.cpp` が `main` のあるファイル（エントリファイル）で、`src/` のほかのソースはパッケージ本体として一緒にビルドされます。ファイルを足すときは、`src/` に置きます（[プロジェクト構成の仕様](../specs/project-layout.md)）。
 
-- C で始めたいときは `cuno new hello --std c17` です。`src/main.c` と `src/calc.c` ができます（[コマンドの仕様](../specs/commands.md#cuno-new-パス)）。
-- いまあるディレクトリをパッケージにしたいときは `cuno init` です（[コマンドの仕様](../specs/commands.md#cuno-init-パス)）。
+- C のパッケージは `cuno new hello --std c17` で作ります。`src/main.c` と `src/calc.c` ができます（[コマンドの仕様](../specs/commands.md#cuno-new-パス)）。
+- いまあるディレクトリをパッケージにするには `cuno init` を使います（[コマンドの仕様](../specs/commands.md#cuno-init-パス)）。
 
 ## ビルドして実行する
 
@@ -108,9 +108,7 @@ cuno run
 1 + 2 = 3
 ```
 
-これだけです。
-
-- `Compiling` の行に、使ったコンパイラとその版が出ます。コンパイラを選ばなければ、Windows では MSVC、Linux では GCC、macOS では Apple Clang が選ばれます（[ツールチェーンの仕様](../specs/toolchain.md#選択)）。
+- `Compiling` の行に、使ったコンパイラとそのバージョンが出ます。コンパイラを選ばなければ、Windows では MSVC、Linux では GCC、macOS では Apple Clang が選ばれます（[ツールチェーンの仕様](../specs/toolchain.md#選択)）。
 - できたものは `target/` に置かれます。ビルドだけなら `cuno build`、最適化したビルドなら `cuno run --release` です（[コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)）。
 
 ## テストする
@@ -136,7 +134,7 @@ test result: ok. 1 passed; 0 failed; 0 skipped; finished in 0.01s
 
 ## 次に読むもの
 
-- [コンパイラとツールチェーン](compilers.md): Clang や GCC に切り替えたいときは。
+- [コンパイラとツールチェーン](compilers.md): Clang や GCC への切り替えかた。
 - [テスト](testing.md): テストの書き方と実行のしかた。
 - [ほかのツールからの移行](migration.md): CMake や Visual Studio でしていたことを、cuno でどうするか。
 
