@@ -23,7 +23,7 @@ NVCC（CUDA）は未実装。
 - OS: Windows 11
 - コンパイラ: **MSVC** と **Clang（clang-cl を含む）**
 
-Windows では、GCC として MinGW-w64（ビルド対象は `x86_64-w64-mingw32`）に対応する。MinGW は MSVC のツールセットを使わず、自分のランタイムで動くため、Visual Studio がなくても使える。
+Windows では、GCC として MinGW-w64（ターゲットは `x86_64-w64-mingw32`）に対応する。MinGW は MSVC のツールセットを使わず、自分のランタイムで動くため、Visual Studio がなくても使える。
 
 - 理由: cuno 自体は Windows のまま、コンパイラだけを増やせる。
 
@@ -33,11 +33,11 @@ Linux の GCC は [Linux](#linux) で扱う。
 
 OS は Linux x86_64。コンパイラは **GCC** と **Clang**。
 
-`PATH` から、C は `gcc` / `clang`、C++ は `g++` / `clang++` の名前で探す。`gcc-13` や `clang-18` のような版付きの名前は探さない。別の場所や版のものは `[toolchain.paths]` で指定する。
+`PATH` から、C は `gcc` / `clang`、C++ は `g++` / `clang++` の名前で探す。`gcc-13` や `clang-18` のようなバージョン付きの名前は探さない。別の場所やバージョンのものは `[toolchain.paths]` で指定する。
 
-- 理由: 版付きの名前をすべて探すと、どれを選ぶかの規則が増え、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。
+- 理由: バージョン付きの名前をすべて探すと、どれを選ぶかの規則が増え、同じ `Cuno.toml` でもマシンの入れ方によって選ばれるものが変わる。
 
-ビルド対象はコンパイラの既定（ホストの `x86_64-unknown-linux-gnu`）で、cuno は `--target` を渡さない。MSVC のツールセットも Visual Studio も要らない。C++ の標準ライブラリはコンパイラの既定（GCC・Clang とも、ふつうは libstdc++）。
+ターゲットはコンパイラの既定（ホストの `x86_64-unknown-linux-gnu`）で、cuno は `--target` を渡さない。MSVC のツールセットも Visual Studio も要らない。C++ の標準ライブラリはコンパイラの既定（GCC・Clang とも、ふつうは libstdc++）。
 
 GCC は、`-dumpmachine` が x86_64 の Linux（glibc）を示すもの（`x86_64-` で始まり、`-linux-gnu` か `-linux` で終わるもの。Debian 系の `x86_64-linux-gnu`、GCC 自身の `x86_64-pc-linux-gnu`、Fedora 系の `x86_64-redhat-linux` など）だけを使う。ほかのもの（MinGW の `x86_64-w64-mingw32` など）は、Windows で UCRT でない GCC と同じく、理由を添えて候補から外す。
 
@@ -82,11 +82,11 @@ GCC を見つけるときに読むもの（「MinGW（GCC）」）のうち、C 
 
 OS は macOS arm64（Apple シリコン）。コンパイラは **Apple Clang**（`apple-clang`）と **LLVM の Clang**（`clang`）。自動選択の既定は `apple-clang`。
 
-Apple Clang は、LLVM の Clang を元に Apple が Xcode とともに出している別のコンパイラとして扱う。版の番号は Xcode に合わせた Apple のもので（Apple clang 16 は LLVM 17 におおよそ当たる）、使える機能も LLVM の版と 1 対 1 に対応しない。
+Apple Clang は、LLVM の Clang を元に Apple が Xcode とともに出している別のコンパイラとして扱う。バージョンの番号は Xcode に合わせた Apple のもので（Apple clang 16 は LLVM 17 におおよそ当たる）、使える機能も LLVM のバージョンと 1 対 1 に対応しない。
 
-- 理由: `[toolchain.version]` や `--compiler` で同じ `clang` の名前を使うと、LLVM の番号のつもりで書いた制約が Apple の番号で満たされ、意図と違う版で黙ってビルドしうる。名前を分ければ、書いた番号がどちらのものかが名前から読める。
+- 理由: `[toolchain.version]` や `--compiler` で同じ `clang` の名前を使うと、LLVM の番号のつもりで書いた制約が Apple の番号で満たされ、意図と違うバージョンで黙ってビルドしうる。名前を分ければ、書いた番号がどちらのものかが名前から読める。
 
-`PATH` から `clang` / `clang++` の名前で探し、`--version` の 1 行目が `Apple clang version` で始まるものを `apple-clang`、それ以外を `clang` とする。版付きの名前は Linux と同じく探さない。別の場所のものは `[toolchain.paths] apple-clang` / `clang` で指定する。macOS の `/usr/bin/clang` は Xcode か Command Line Tools の Apple Clang を指す。
+`PATH` から `clang` / `clang++` の名前で探し、`--version` の 1 行目が `Apple clang version` で始まるものを `apple-clang`、それ以外を `clang` とする。バージョン付きの名前は Linux と同じく探さない。別の場所のものは `[toolchain.paths] apple-clang` / `clang` で指定する。macOS の `/usr/bin/clang` は Xcode か Command Line Tools の Apple Clang を指す。
 
 - 既定のターゲット（`--version` の `Target:` の行）が arm64 の macOS（`arm64-apple-darwin` か `arm64-apple-macosx` で始まるもの）でないものは、Linux と同じく理由を添えて候補から外す。cuno は `--target` を渡さない。
 - どちらの Clang にも、`xcrun --show-sdk-path` が示す SDK を、コンパイラを起動する環境の `SDKROOT` として渡す（Clang は `-isysroot` がなければ `SDKROOT` を読む）。`xcrun` は `SDKROOT` が既にあればそれに従う。SDK が見つからないときはエラー（終了コード 3）。
@@ -102,16 +102,16 @@ help: install Xcode's Command Line Tools: xcode-select --install
 
 - 理由: エディタの clangd や手で起動した clang-tidy は cuno の環境を持たないので、`SDKROOT` を渡さなければ別の SDK を読むか、SDK を見つけられない。
 
-動く最低の macOS の版（deployment target）は指定せず、コンパイラの既定（`MACOSX_DEPLOYMENT_TARGET` があればそれ、なければ SDK とビルドするマシンの版から決まる）に任せる。
+動く最低の macOS のバージョン（deployment target）は指定せず、コンパイラの既定（`MACOSX_DEPLOYMENT_TARGET` があればそれ、なければ SDK とビルドするマシンのバージョンから決まる）に任せる。
 
 コマンドの同一性には、次のものを入れる（[ビルドの仕様](build.md#変更の判定)）。
 
 - コンパイラの `--version` の 1 行目
-  - 理由: Apple Clang は、版の番号を変えずに中身を更新する（Apple clang 16.0.0 のまま `clang-1600.0.26.3` から `.6` まで）。1 行目にはビルド番号が入る。
-- `SDKROOT`、`xcrun --show-sdk-version` が示す SDK の版、ドライバが示すヘッダのディレクトリ
-  - 理由: `xcrun --show-sdk-path` は版の付かないパス（`MacOSX.sdk`）を返すので、パスだけでは SDK の更新が分からない。
+  - 理由: Apple Clang は、バージョンの番号を変えずに中身を更新する（Apple clang 16.0.0 のまま `clang-1600.0.26.3` から `.6` まで）。1 行目にはビルド番号が入る。
+- `SDKROOT`、`xcrun --show-sdk-version` が示す SDK のバージョン、ドライバが示すヘッダのディレクトリ
+  - 理由: `xcrun --show-sdk-path` はバージョンの付かないパス（`MacOSX.sdk`）を返すので、パスだけでは SDK の更新が分からない。
 - `MACOSX_DEPLOYMENT_TARGET`
-  - 理由: 変えると、プログラムが動く最低の macOS の版と、使えるライブラリの機能が変わる。
+  - 理由: 変えると、プログラムが動く最低の macOS のバージョンと、使えるライブラリの機能が変わる。
 
 コンパイラが見つからないときの `help:` は、`apple-clang` では Xcode の Command Line Tools（`xcode-select --install`）、`clang` と clang-format・clang-tidy では Homebrew の LLVM（`brew install llvm`）を入れて、その `bin`（`$(brew --prefix llvm)/bin`）を `PATH` に足すよう案内する。
 
@@ -176,13 +176,13 @@ C++20 の指定を受け付けるものとする。
 | GCC | 10 以降 |
 | Apple Clang | 16 以降（Xcode 16 以降） |
 
-理由: Clang を 17 以降とするのは、cuno が対応する Clang の最も古い版として、すべての OS で共通の下限を置くため。17 は VS 2022 17.10〜17.12 の標準ライブラリ（MSVC STL）が要求する版で、それ以前の Clang を対象に含めない。また、GNU 形式の `clang` で C ランタイムの種類を指定する `-fms-runtime-lib` は Clang 16 以降でしか使えない（指定しないと既定が静的ランタイムになり、`runtime = "dynamic"` の既定と食い違う）。17 は下限であり、Windows では下の確認でさらに上がりうる。
+理由: Clang を 17 以降とするのは、cuno が対応する Clang の最も古いバージョンとして、すべての OS で共通の下限を置くため。17 は VS 2022 17.10〜17.12 の標準ライブラリ（MSVC STL）が要求するバージョンで、それ以前の Clang を対象に含めない。また、GNU 形式の `clang` で C ランタイムの種類を指定する `-fms-runtime-lib` は Clang 16 以降でしか使えない（指定しないと既定が静的ランタイムになり、`runtime = "dynamic"` の既定と食い違う）。17 は下限であり、Windows では下の確認でさらに上がりうる。
 
 Apple Clang を 16 以降とするのは、LLVM の Clang の下限（17）にそろえるため。Apple Clang 15 は LLVM 16 相当で、C++23 を指定しても `__cplusplus` が `202101L` になり、LLVM の Clang の `202302L` と食い違う。
 
 **Windows では、MSVC 標準ライブラリ（MSVC STL）が受け付ける Clang であることも条件とする。** MSVC STL は自分の下限より古い Clang をエラー（STL1000）にし、その下限は Visual Studio の更新とともに上がる。固定の数値では表せないため、cuno は標準ライブラリ自身に確かめる。
 
-- 理由: ヘッダの条件式を読んだり、MSVC の版ごとの対応表を cuno が持ったりすると、新しい Visual Studio で書き方や版が変わったときに、使えない組み合わせを「問題なし」と判定しうる。試しのコンパイルは数十ミリ秒で、標準ライブラリの答えそのものを使える。
+- 理由: ヘッダの条件式を読んだり、MSVC のバージョンごとの対応表を cuno が持ったりすると、新しい Visual Studio で書き方やバージョンが変わったときに、使えない組み合わせを「問題なし」と判定しうる。試しのコンパイルは数十ミリ秒で、標準ライブラリの結果そのものを使える。
 
 下限の例（MSVC STL の `yvals_core.h`）:
 
@@ -205,7 +205,7 @@ Apple Clang を 16 以降とするのは、LLVM の Clang の下限（17）に�
 
 - 理由: `flags` の相対パスがビルドと同じ意味になるように。
 
-**判定**: 終了コードが 0 でなく、標準出力・標準エラーのどちらかに `STL1000:` があれば、その組み合わせは使えない。必要な Clang の版は、標準ライブラリのメッセージ `expected Clang <バージョン> or newer` の `<バージョン>` から取り、そのままの形で示す（`22` のことも `17.0.0` のこともある）。取り出せなければ、標準ライブラリのメッセージをそのまま `help:` に出す。
+**判定**: 終了コードが 0 でなく、標準出力・標準エラーのどちらかに `STL1000:` があれば、その組み合わせは使えない。必要な Clang のバージョンは、標準ライブラリのメッセージ `expected Clang <バージョン> or newer` の `<バージョン>` から取り、そのままの形で示す（`22` のことも `17.0.0` のこともある）。取り出せなければ、標準ライブラリのメッセージをそのまま `help:` に出す。
 
 **判定できない場合**: STL1000 以外の理由で失敗したとき（ヘッダが見つからない、他の STL エラー等）、または 30 秒以内に終わらないときは、組み合わせの可否を判定できない。通ったとは扱わず、環境の問題としてコンパイラの出力を示す（終了コードは下と同じ）。
 
@@ -217,7 +217,7 @@ Apple Clang を 16 以降とするのは、LLVM の Clang の下限（17）に�
 
 プロジェクトの `.clang-tidy` は読ませない。STL1000 は clang-tidy では標準出力に出る。判定は上と同じ。
 
-compile_commands.json と違い、`--` の後のコマンドにはコンパイラのプログラム名がない。そのため、cl 形式のコマンド（MSVC、clang-cl）は `--driver-mode=cl` を付けて clang-cl のものとして読ませ、MSVC を選んだときはターゲット `x86_64-pc-windows-msvc` も渡す（cl の条件はターゲットを名指ししないため）。
+compile_commands.json と違い、`--` の後のコマンドにはコンパイラのプログラム名がない。そのため、cl 形式のコマンド（MSVC、clang-cl）は `--driver-mode=cl` を付けて clang-cl のものとして読ませ、MSVC を選んだときはターゲット `x86_64-pc-windows-msvc` も渡す（cl の条件はターゲットを指定しないため）。
 
 **どこで確認するか**:
 
@@ -229,7 +229,7 @@ compile_commands.json と違い、`--` の後のコマンドにはコンパイ�
 
 確認は、パッケージの言語が C++ のものごとに、その設定で行う。パッケージ自身（C++ のとき）と、コンパイルされる依存（依存の依存を含み、ヘッダだけのライブラリを除く）のうち C++ のものそれぞれ。言語が C のパッケージが持つ `.cpp` は、この確認の対象にならない。
 
-- 理由: 依存のソースはその依存の設定（`[build]` のフラグや定義を含む）でコンパイルされるため、別のパッケージの設定で確かめると、ビルドと違う答えになる。
+- 理由: 依存のソースはその依存の設定（`[build]` のフラグや定義を含む）でコンパイルされるため、別のパッケージの設定で確かめると、ビルドと違う結果になる。
 
 `cuno check` と `cuno lint` は依存をコンパイルしないので、依存の設定での確認は行わない。ただし、両方ともレシピの依存はビルドする（[依存ライブラリの仕様](dependencies.md#ビルド)）ので、レシピの依存はビルド系コマンドと同じく確かめる。
 
@@ -265,7 +265,7 @@ cuno 内部および `Cuno.toml` の `[toolchain.version]`、出力メッセー�
 
 コンパイラ系統ごとの差（検出、`Cuno.toml` 設定からフラグへの翻訳、依存ヘッダ情報の取得、診断出力の解釈）を **1 つのインターフェースの背後に閉じ込める**。
 
-コンパイラの種類は 1 つの列挙（`CompilerKind`）で表し、種類ごとの答えは、すべての種類を名指しする `match` に書く。新しいコンパイラは、種類を 1 つ足すと、答えるべき箇所がコンパイルエラーとして挙がる。他の開発者による追加を想定し、手順を下に書く。
+コンパイラの種類は 1 つの列挙（`CompilerKind`）で表し、種類ごとの決め方は、すべての種類を名前で指定する `match` に書く。新しいコンパイラは、種類を 1 つ足すと、決めるべき箇所がコンパイルエラーとして挙がる。他の開発者による追加を想定し、手順を下に書く。
 
 `Cuno.toml` の `[build]` 設定（例: `warnings-as-errors = true`）を各系統のフラグ（`-Werror` / `/WX`）に翻訳する。
 
@@ -275,26 +275,26 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
 
 - 理由: 種類を足すと 3 から 6 の `match` がまとめてコンパイルエラーになり、実際のコンパイラで動かすテストは、CI がそのコンパイラを入れていなければ CI で失敗するため、それぞれの中では分けられない。
 
-1. **仕様を先に書く。** この文書に、探す場所と順、版の読み方、選ぶ条件、最低バージョンを書く。
+1. **仕様を先に書く。** この文書に、探す場所と順、バージョンの読み方、選ぶ条件、最低バージョンを書く。
    - [ビルドの仕様](build.md#設定とフラグの対応) の表すべてに列を足し、どのフラグも実際のコンパイラで確かめる。
-   - 表が答えない設定（ランタイムの選び方、`check` の方式、LTO）は、理由とともに書く。
+   - 表が決めない設定（ランタイムの選び方、`check` の方式、LTO）は、理由とともに書く。
 2. **検出**（`cuno-toolchain`）。そのコンパイラの検出のモジュール（GCC は `gcc.rs`）を作る。
    - 探す順: `[toolchain.paths]` の設定、`PATH`、配布物の標準の場所。同じファイルは 1 つにまとめる。
-   - 版、プレリリースか、ビルド対象、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、コンパイラに渡さない環境変数を取り除く。[内部構成の仕様](architecture.md) の「子プログラムの環境」）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
+   - バージョン、プレリリースか、ターゲット、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、コンパイラに渡さない環境変数を取り除く。[内部構成の仕様](architecture.md) の「子プログラムの環境」）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
    - 使うときだけ探す。そのコンパイラを選んだとき（`cuno-build` の `toolchain::ready`）と `cuno doctor` で呼び、ほかのコンパイラのビルドや `fmt`・`lint` では起動しない。
    - `[toolchain.paths]` の設定は、`cuno-manifest` の `Settings` の読み出し（GCC は `Settings::gcc_path`）で読む。`config.rs` の `Tool` にそのツールがあることを確かめ、設定の表のテストに足す。
-3. **種類**（`cuno-toolchain` の `compiler.rs`）。`CompilerKind` に種類を、`CompilerKind::ALL` に同じ種類を足し、コンパイルエラーになった `match` をすべて答える。新しい系統（`Family`）、書き方（`Syntax`）、ヘッダ依存の取り方（`Dependencies`）が要るなら足す。主な答え:
+3. **種類**（`cuno-toolchain` の `compiler.rs`）。`CompilerKind` に種類を、`CompilerKind::ALL` に同じ種類を足し、コンパイルエラーになった `match` の結果をすべて書く。新しい系統（`Family`）、書き方（`Syntax`）、ヘッダ依存の取り方（`Dependencies`）が要るなら足す。主な決め方:
    - 名前、最低バージョン、MSVC のツールセットと標準ライブラリを使うか、`check` をコンパイルで行うか、リンクに使うドライバ（GCC の C++ は `g++`）。
    - `cuno-manifest` の `CompilerName` との対応と、`[toolchain.version]` の置き場所（`Constraints::slot`）。
 4. **選択**（`select.rs`）。`Found` に検出の結果を足し、`copy_of` で選ぶ条件を書く。
-   - `[toolchain.paths]` に書いたものはそれだけを使い、使えなければ設定を名指ししたエラーにする。
+   - `[toolchain.paths]` に書いたものはそれだけを使い、使えなければ設定の名前を示したエラーにする。
    - 見つからないとき、使えるものがないときの `help:` に、入れ方を書く（`error.rs`）。
    - MSVC のツールセットを使わないコンパイラなら、Visual Studio が見つからなくてもビルドが止まらないこと（`toolchain::ready`）と、`cuno doctor` がそれを問題にしないことを確かめる。
 5. **環境**（`prepare.rs`）。起動に要る環境を作る。
    - そのコンパイラが自分で読む環境変数は、コンパイラに渡さない環境変数の一覧（`cuno-core` の `Child::Compiler`）に足して取り除く。
    - コマンドの識別（変更の判定）に要るもの、つまり標準ヘッダのディレクトリ（`Prepared::include_dirs`）と、全プログラムにリンクするランタイムのファイルを、`Prepared` に持たせる。[ビルドの仕様](build.md#変更の判定) の、同じ名前のファイルの出現を見逃さないため。
-6. **フラグ**（`flags/`）。`compile.rs`、`link.rs` の各行と、`library_files`（リンカが探すライブラリのファイル名を、探す順に）、色の指定、ヘッダ依存のファイル、規格を受け付ける版（`check_edition`）。
-   - clang 系のツールに渡すコマンド（`clang_tools.rs`）には、ビルド対象と、ビルドが見る版のマクロ（GCC は `-fgnuc-version`。どの版をどのマクロで伝えるかは、`ToolContext::of` の、系統ごとの `match` に答える）を書く。
+6. **フラグ**（`flags/`）。`compile.rs`、`link.rs` の各行と、`library_files`（リンカが探すライブラリのファイル名を、探す順に）、色の指定、ヘッダ依存のファイル、規格を受け付けるバージョン（`check_edition`）。
+   - clang 系のツールに渡すコマンド（`clang_tools.rs`）には、ターゲットと、ビルドが見るバージョンのマクロ（GCC は `-fgnuc-version`。どのバージョンをどのマクロで伝えるかは、`ToolContext::of` の、系統ごとの `match` で決める）を書く。
    - MSVC の標準ライブラリを使わないコンパイラでは、clang-tidy の標準ライブラリの確認（`toolchain::tidy_compile`）を行わない。
 7. **テストのランタイム**（`cuno-build` の `headers/cuno/`）。テストの登録がそのコンパイラで動くか（`constructor` 属性か、MSVC の `.CRT$XCU` か）、通常ビルドがランタイムなしでリンクできるか、`long double` などの表示、そのコンパイラが知らない `#pragma` を確かめる。
 8. **テスト。**
@@ -324,13 +324,13 @@ Visual Studio / Build Tools が見つからない場合は、Clang を選んで�
 
 - 理由: `vcvars64.bat` の実行は 1 回あたり約 1.75 秒かかり、その出力はコンソールのコードページ（日本語版 Windows では CP932）で、正しく復号しないと日本語のパスで黙って壊れる。組み立ては 10 ミリ秒程度で、文字コードの問題がない。ディレクトリの構成は Visual Studio 2017 から変わっておらず、cuno のテストが `vcvars64.bat` の結果と照合して、構成の変化を CI で検出する。
 
-Windows SDK の場所: レジストリの `HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots` の `KitsRoot10`、次に `%ProgramFiles(x86)%\Windows Kits\10` の順に探し、使える版がある最初の場所を使う（レジストリの値が古く、そこに SDK が残っていない場合があるため）。絶対パスでない場所は探さない。
+Windows SDK の場所: レジストリの `HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots` の `KitsRoot10`、次に `%ProgramFiles(x86)%\Windows Kits\10` の順に探し、使えるバージョンがある最初の場所を使う（レジストリの値が古く、そこに SDK が残っていない場合があるため）。絶対パスでない場所は探さない。
 
-Windows SDK の版: `Include\<バージョン>` のうち、`um\windows.h`、`ucrt\stdio.h`、`Lib\<バージョン>\um\x64`、`Lib\<バージョン>\ucrt\x64` がすべてあるものの最新（版は数値として比べ、数値でない名前のディレクトリは版として扱わない）。
+Windows SDK のバージョン: `Include\<バージョン>` のうち、`um\windows.h`、`ucrt\stdio.h`、`Lib\<バージョン>\um\x64`、`Lib\<バージョン>\ucrt\x64` がすべてあるものの最新（バージョンは数値として比べ、数値でない名前のディレクトリはバージョンとして扱わない）。
 
-- 理由: 一部だけ入った版を選ぶと、後でヘッダやライブラリが見つからないエラーになるため。
+- 理由: 一部だけ入ったバージョンを選ぶと、後でヘッダやライブラリが見つからないエラーになるため。
 
-組み立てる値（`<MSVC>` は MSVC のツールセットのディレクトリ、`<SDK>` は SDK の場所、`<バージョン>` は SDK の版）:
+組み立てる値（`<MSVC>` は MSVC のツールセットのディレクトリ、`<SDK>` は SDK の場所、`<バージョン>` は SDK のバージョン）:
 
 | 変数 | 値 |
 |---|---|
@@ -359,7 +359,7 @@ help: write the flags in Cuno.toml
 ```
 
 - 理由: これらはコマンドラインに現れずにフラグを足すため、`Cuno.toml` と違うフラグで黙ってビルドし、成功と報告することになる（例: `_CL_=-DNDEBUG` で dev プロファイルにも `NDEBUG` が定義される）。`-v` の表示にも出ない。エラーにしないのは、全体に `CL=/MP` などを設定している利用者が、cuno を使うたびに消さずに済むように。
-- 理由: LLVM の検出から取り除くのは、`CCC_OVERRIDE_OPTIONS` が `--version` と `/?` の出力（ビルド対象・版・cl 形式かどうか）を変え、使える clang を使えないと判定してしまうため。
+- 理由: LLVM の検出から取り除くのは、`CCC_OVERRIDE_OPTIONS` が `--version` と `/?` の出力（ターゲット・バージョン・cl 形式かどうか）を変え、使える clang を使えないと判定してしまうため。
 
 `SOURCE_DATE_EPOCH`（GCC と Clang が `__DATE__`・`__TIME__` をその時刻にする）は渡す。
 
@@ -378,7 +378,7 @@ Windows SDK が見つからない場合はエラー（終了コード 3）にし
 
 ### Windows の Clang は MSVC 互換で動かす
 
-`clang` / `clang-cl` とも、ビルド対象は `x86_64-pc-windows-msvc`（MSVC と同じ ABI）。MSVC でビルドしたライブラリと混ぜてリンクできる。
+`clang` / `clang-cl` とも、ターゲットは `x86_64-pc-windows-msvc`（MSVC と同じ ABI）。MSVC でビルドしたライブラリと混ぜてリンクできる。
 
 MinGW 系の Clang は対象外。
 
@@ -420,7 +420,7 @@ PATH、Visual Studio のインストール先（vswhere）、LLVM の標準イ�
 
 - 理由: vswhere は Visual Studio 2017 以降と Build Tools に必ず付き、インストール先を正しく知っている唯一の方法。`-utf8 -format json` で、コンソールのコードページ（日本語版 Windows では CP932）に左右されずに読める。
 
-各インストールの MSVC ツールセットは、`VC\Tools\MSVC\<バージョン>` のうち `bin\Hostx64\x64\cl.exe` があるもの。既定のツールセットは `VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt` に書かれた版。
+各インストールの MSVC ツールセットは、`VC\Tools\MSVC\<バージョン>` のうち `bin\Hostx64\x64\cl.exe` があるもの。既定のツールセットは `VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt` に書かれたバージョン。
 
 **cl.exe のバージョンは、cl.exe を引数なしで実行し、その表示の最初の `<数>.<数>.<数>` から読む。** ツールセットのフォルダ名（例: `14.52.37025`）は cl.exe のバージョン（例: `19.52.37029`）と一致しないので使わない。
 
@@ -488,7 +488,7 @@ GCC（`gcc` と `g++`）を、次の順に探し、見つかったものをす�
 
 - バージョン: `-dumpfullversion` の表示（`14.2.0`）。
 - プレリリースか: `--version` の 1 行目が `experimental` または `prerelease` を含むか。
-- ビルド対象: `-dumpmachine` の表示（`x86_64-w64-mingw32`）。
+- ターゲット: `-dumpmachine` の表示（`x86_64-w64-mingw32`）。
 - C ランタイムが UCRT か: MinGW-w64 のヘッダー `_mingw.h` を読んだ後のマクロに `_UCRT` があるか（`-dM -E -include _mingw.h` で空の入力を前処理した表示）。`_UCRT` はコンパイラが定義するのではなく、`_mingw.h` が定義する。
 
 理由: `--version` の 1 行目の最初の数字は、配布元が付けた名前の中の数字（`gcc (Buildroot 2023.02.1) 12.3.0` の `2023.02.1`）のことがある。`-v` の `gcc version` の行は、言語の設定によって訳される。
@@ -509,15 +509,15 @@ GCC は、その GCC のあるディレクトリを `PATH` の先頭に加えた
 
 - 理由: 前処理できない GCC はビルドもできない。MSVCRT として扱うと、UCRT の GCC を入れている利用者に、UCRT の GCC を入れるよう案内してしまう。
 
-`--version` の 1 行目が `clang version` を含むもの（`gcc -> clang` のリンクなど、`gcc` という名前の Clang）は GCC ではないものとして、`it is clang, not gcc` という理由を添えて候補から外す。`-dumpfullversion` の答えによらない。
+`--version` の 1 行目が `clang version` を含むもの（`gcc -> clang` のシンボリックリンクなど、`gcc` という名前の Clang）は GCC ではないものとして、`it is clang, not gcc` という理由を添えて候補から外す。`-dumpfullversion` の応答によらない。
 
 - 理由: `gcc` という名前の Clang は `-dumpfullversion` に何も表示しない（Ubuntu の Clang 18。`no input files` と出して成功で終わる）ので、そのままでは「バージョンを表示しない」と、事実と違う理由で外すことになる。表示したとしても、それは Clang のバージョンで、GCC として選ぶと GCC 用のフラグで Clang を動かす。
 
-複数見つかった場合にどれを使うかは、LLVM と同じく「選択」が決める。選ぶのは、実行でき、プレリリースでなく、ビルド対象が `x86_64-w64-mingw32` で、C ランタイムが UCRT のもののうち、バージョンの条件を満たす最新のもの。
+複数見つかった場合にどれを使うかは、LLVM と同じく「選択」が決める。選ぶのは、実行でき、プレリリースでなく、ターゲットが `x86_64-w64-mingw32` で、C ランタイムが UCRT のもののうち、バージョンの条件を満たす最新のもの。
 
 C ランタイムが MSVCRT の GCC（MSYS2 の mingw64、古い配布物など）は使わない。それしか見つからない場合はエラー（終了コード 3）にし、UCRT の GCC（MSYS2 の ucrt64）を入れるよう案内する。
 
-- 理由: UCRT は Windows 10 以降の標準の C ランタイムで、MSVC も使う。MSVCRT の GCC と UCRT の GCC は同じビルド対象を名乗るため、区別せずに新しいものを選ぶと、どちらのランタイムの実行ファイルができるかが、その時に入っている GCC 次第になる。
+- 理由: UCRT は Windows 10 以降の標準の C ランタイムで、MSVC も使う。MSVCRT の GCC と UCRT の GCC は同じターゲットを名乗るため、区別せずに新しいものを選ぶと、どちらのランタイムの実行ファイルができるかが、その時に入っている GCC 次第になる。
 
 GCC を探すのは、GCC を使うとき（GCC を選ぶとき、`cuno doctor`）だけ。MSVC や Clang でのビルド、`cuno fmt`、`cuno lint` では GCC を起動しない。
 
@@ -590,7 +590,7 @@ GCC は MSVC のツールセットを使わないため、GCC を選んでも Vi
 
 プロジェクトの外（`cuno doctor` をプロジェクトの外で実行した場合など）では、プロジェクトの層（`.cuno/config.toml` と `Cuno.toml` の `[toolchain]`）がないので、`--compiler` → `CUNO_COMPILER` → ユーザー単位の config → 自動選択 の順で選ぶ。
 
-- 理由: 新しいプロジェクトで `cuno build` したときに使われるコンパイラと一致させるため。自動選択だけを見ると、ユーザー単位の config で clang を選んでいる人に MSVC を診断して「問題なし」と答え、その後のビルドが失敗しうる。
+- 理由: 新しいプロジェクトで `cuno build` したときに使われるコンパイラと一致させるため。自動選択だけを見ると、ユーザー単位の config で clang を選んでいる人に MSVC を診断して「問題なし」と返し、その後のビルドが失敗しうる。
 
 知らないコンパイラの名前が選ばれた場合はエラー（終了コード 3）。警告して別のコンパイラでビルドすることはしない。
 
@@ -624,12 +624,12 @@ rust-toolchain.toml のような別ファイルは作らない（設定ファイ
 
 ## クロスコンパイル
 
-クロスコンパイルは未実装。今はビルド対象が常にビルドするマシンと同じで、`--target` オプションは予約のみ（[コマンドの仕様](commands.md)）。次の形を考えている。
+クロスコンパイルは未実装。今はターゲットが常にビルドするマシンと同じで、`--target` オプションは予約のみ（[コマンドの仕様](commands.md)）。次の形を考えている。
 
-- `--target <ビルド対象環境>` で指定する。名前は Rust / LLVM の表記に合わせる（例: `x86_64-pc-windows-msvc`、`aarch64-linux-android`、`wasm32-unknown-emscripten`）。
+- `--target <ターゲット>` で指定する。名前は Rust / LLVM の表記に合わせる（例: `x86_64-pc-windows-msvc`、`aarch64-linux-android`、`wasm32-unknown-emscripten`）。
 - 各環境のツール（Android NDK、Emscripten 等）の場所は `.cuno/config.toml` に書くか、自動検出する。
 - ビルドスクリプト（未実装）は Lua で書くため、ビルドするマシン用のコンパイラは要らない。
 
 ## 未決
 
-- 対応するビルド対象環境の一覧と、各環境のツールの検出方法
+- 対応するターゲットの一覧と、各環境のツールの検出方法

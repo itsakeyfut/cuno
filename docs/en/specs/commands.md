@@ -559,9 +559,9 @@ With `--fix`, sources are analyzed one at a time. A finding it fixed is shown bu
 
 | Source not fixed | Warning |
 |---|---|
-| A source that is a link to a file | ``warning: `src/x.cpp` is a link; cuno lint --fix leaves it`` |
+| A source that is a symbolic link to a file | ``warning: `src/x.cpp` is a link; cuno lint --fix leaves it`` |
 | A source whose fix would reach a file outside the package (such as a declaration in an `include-dirs` header) | ``warning: `src/main.cpp` is not fixed: a fix would change `C:\vend\v.h`, which is not the package's`` |
-| A source whose fix would reach a link inside the package (a header that is a link, for example), since the link may lead outside the project | ``warning: `src/main.cpp` is not fixed: a fix would change `C:\proj\include\v.h`, which is a link cuno does not write through`` |
+| A source whose fix would reach a symbolic link inside the package (a header that is a symbolic link, for example), since the symbolic link may lead outside the project | ``warning: `src/main.cpp` is not fixed: a fix would change `C:\proj\include\v.h`, which is a link cuno does not write through`` |
 
 - Reason: allowing a fix that reaches a file outside the package would rewrite third-party headers in `include-dirs`.
 
@@ -887,7 +887,7 @@ If the cuno home or `<cuno home>\bin` is a link (a junction, a symbolic link), n
 error: refusing to remove <path>: it is a link; remove it and what it leads to by hand
 ```
 
-- Reason: following a link would remove files outside the cuno home.
+- Reason: following a symbolic link would remove files outside the cuno home.
 
 Before removing, it shows what it will remove, one line each, and asks `Continue? [y/N]` (standard error). `y` or `yes`, in any case, goes on; anything else ends with nothing removed (exit code 0).
 
@@ -899,7 +899,7 @@ Before removing, it shows what it will remove, one line each, and asks `Continue
   help: pass -y to remove without asking
   ```
 
-Reason: so that it never waits for an answer that cannot come.
+Reason: so that it never waits for a response that cannot come.
 
 By how cuno was installed:
 
@@ -988,7 +988,7 @@ If `--path` depends on the drive (`/x`, `C:x`), it is the same error as `cuno ne
 error: the path is `<path>`, which depends on the current drive
 ```
 
-`cuno add <name>` with only a name (`<name>@<condition>` may be written too) adds from the recipe index ([Dependencies specification](dependencies.md#using-existing-libraries-through-recipes)). Without a condition, it writes the newest version (pre-releases left out; one named with `@` can be used) as `<name> = "<version>"` (as in Cargo, meaning that version or a compatible later one); with `@<condition>`, it writes that condition. The newest version is chosen from the upstream tags for an `[upstream]` recipe (asked at that moment; if it has `verified`, within the same major version as that), and from the versions listed in the recipe for a `[[version]]` recipe. If no upstream version meets the condition, it is an error (exit code 3).
+`cuno add <name>` with only a name (`<name>@<condition>` may be written too) adds from the recipe index ([Dependencies specification](dependencies.md#using-existing-libraries-through-recipes)). Without a condition, it writes the newest version (pre-releases left out; one specified with `@` can be used) as `<name> = "<version>"` (as in Cargo, meaning that version or a compatible later one); with `@<condition>`, it writes that condition. The newest version is chosen from the upstream tags for an `[upstream]` recipe (asked at that moment; if it has `verified`, within the same major version as that), and from the versions listed in the recipe for a `[[version]]` recipe. If no upstream version meets the condition, it is an error (exit code 3).
 
 A name the index does not have, or a condition no version meets, is the same error as written in `Cuno.toml` (exit code 3), and nothing is written. It prints the following line.
 
@@ -1178,7 +1178,7 @@ The solution is named after the package for a package, and after the root direct
   - Reason: cuno alone decides the build flags, so nothing is ever built with settings that differ from `Cuno.toml`. The `.vcxproj` files are in the output directory and are not committed, so they can hold paths of that machine.
 - A project is named after its executable (a package without executables, after the package). When that name is the same as another project's (including a difference in case only, because on Windows that is the same file), it becomes `<package>-<executable>`, and if that collides too, `-2`, `-3`, ... is appended.
 - A package with executables gets one project per executable, and the debugger (F5) starts that profile's executable with the package root as the working directory. A package without executables (a library only) gets one build-only project.
-- For IntelliSense, each project carries the same include paths (including the directories of the files that custom rules make), definitions and standard as that package's MSVC compilation. They are made from the same settings as `compile_commands.json`. However, for a package whose rules cannot be planned (a rule's program is not found, a dependency's rules are not allowed, and so on), they are written without the directories the rules write to, and cuno warns with the reason (as with `cuno metadata`, so that the solution is not lost for a reason unrelated to the sources). Sources and headers are listed as files of the project. The files listed are the package's code files that `cuno fmt` handles ([Project layout specification](project-layout.md#where-the-packages-code-lives)); what is not read (links to directories, other packages) is warned about, as `cuno fmt` does.
+- For IntelliSense, each project carries the same include paths (including the directories of the files that custom rules make), definitions and standard as that package's MSVC compilation. They are made from the same settings as `compile_commands.json`. However, for a package whose rules cannot be planned (a rule's program is not found, a dependency's rules are not allowed, and so on), they are written without the directories the rules write to, and cuno warns with the reason (as with `cuno metadata`, so that the solution is not lost for a reason unrelated to the sources). Sources and headers are listed as files of the project. The files listed are the package's code files that `cuno fmt` handles ([Project layout specification](project-layout.md#where-the-packages-code-lives)); what is not read (symbolic links to directories, other packages) is warned about, as `cuno fmt` does.
 - cuno writes only what it generated (marked as cuno's at the top). Every run rewrites the same content. When a file without the mark is already in that place, cuno does not rewrite it and warns. The `.vcxproj.user` that Visual Studio creates alongside (the user's settings, such as command-line arguments) is not rewritten.
 
   ```text
@@ -1248,7 +1248,7 @@ A status line puts a right-aligned verb (`Compiling`, `Finished`, `Running` and 
 
 cuno's own errors are shown as `error: ...`, and fixes as `help: ...`.
 
-When a cuno error quotes, as its reason, the output of a tool it started to check something (GCC not answering what cuno asked it (such as where its headers are), the MSVC standard library check giving no verdict, and so on), the error line ends with `:` and the quote starts on the next line, not indented. Trailing whitespace in the output, newlines included, is dropped first.
+When a cuno error quotes, as its reason, the output of a tool it started to check something (GCC not responding to what cuno asked it (such as where its headers are), the MSVC standard library check giving no verdict, and so on), the error line ends with `:` and the quote starts on the next line, not indented. Trailing whitespace in the output, newlines included, is dropped first.
 
 If nothing is left (the output is empty or only whitespace), the error line does not end with `:` and nothing is quoted. If what is left runs past 20 lines, the first 20 lines are shown, followed on the next line by `(and <n> more lines)` (`(and 1 more line)` when `<n>` is 1). Exactly 20 lines are shown whole.
 

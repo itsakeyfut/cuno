@@ -40,7 +40,7 @@ Git / URL / パスで使える依存は、`Cuno.toml` と `[lib]`（[プロジ�
 fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }   # Git。tag / rev / branch のどれか 1 つ（なければ既定のブランチ）
 mylib = { url = "https://example.com/mylib-1.0.zip" }                   # 圧縮ファイル（.zip / .tar.gz）
 local = { path = "../local" }                                            # ローカルのパッケージ（ロックしない）
-geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # version は、取得したパッケージの版を確かめる条件
+geom = { git = "https://github.com/example/geom.git", version = "0.3" }  # version は、取得したパッケージのバージョンを確かめる条件
 ```
 
 取得元は `git`・`url`・`path` のどれか 1 つ。2 つ以上、またはどれもないとエラー（終了コード 3）。
@@ -73,7 +73,7 @@ error: `dependencies.<依存>.<キー>` in <ファイル> holds credentials, whi
 - `git` では `help: let git supply them with a credential helper, or use an ssh:// URL and a key`、`url` では `help: download the archive and name it with file://, or use a git dependency`。
 - 理由: 取得元は `cuno tree`、`Compiling` の行、取得の失敗のエラーに表示され、コミットする `Cuno.lock` に記録される。CI のログやリポジトリに秘密が残る。
 - URL のクエリ（`?` の後）は確かめず、書いたとおり表示し記録する。
-  - 理由: クエリは秘密とは限らず（版や形式の指定もある）、拒否も伏せ字も正しい URL を壊す。期限付きの署名付き URL は、後で取得し直せないので依存には向かない。
+  - 理由: クエリは秘密とは限らず（バージョンや形式の指定もある）、拒否も伏せ字も正しい URL を壊す。期限付きの署名付き URL は、後で取得し直せないので依存には向かない。
 
 取得したパッケージの `Cuno.toml` は、`file://` の `url` を書けず、`git` は遠隔の形（`https://`、`ssh://`、`<ユーザー>@<ホスト>:<パス>`）だけを書ける。それ以外（`file://`、`C:/repo`、`\\server\share`、`repo` など、git が手元のパスとして読むもの、そして相手を確かめない `http://`・`git://`）はエラー（終了コード 3）。後から緩めるのは互換を保てるが、締めるのは保てない。
 
@@ -114,7 +114,7 @@ error: `dependencies.<依存>` in <ファイル> is <取得元>, which a fetched
 - `[toolchain.version]` は、ルートが選んだコンパイラに対して確かめ、満たさなければエラー（終了コード 3）。コンパイラの選択には使わない（選ぶのはルート）。
 
   ```text
-  error: `<依存>` needs <コンパイラ> <条件> ([toolchain.version] in <依存の Cuno.toml>), but <コンパイラ> <版> is selected
+  error: `<依存>` needs <コンパイラ> <条件> ([toolchain.version] in <依存の Cuno.toml>), but <コンパイラ> <バージョン> is selected
   ```
 
 ### 取得とキャッシュ
@@ -126,7 +126,7 @@ error: `dependencies.<依存>` in <ファイル> is <取得元>, which a fetched
 
 理由: ディレクトリの名前を短くするのは、大きなライブラリは深いディレクトリを持ち、長いパスの下では Windows の 260 文字の上限で展開に失敗する（#419 で OpenCV が失敗した）。
 
-ディレクトリの名前は先頭の桁だけなので、それぞれの横に、作ったときの完全な値（URL、コミット、SHA-256）を `<ディレクトリ>.id` に書く。使う前に照らし合わせ、違う（または `.id` がない）ものは使わずにエラー（終了コード 3）。
+ディレクトリの名前は先頭の桁だけなので、それぞれの横に、作ったときの完全な値（URL、コミット、SHA-256）を `<ディレクトリ>.id` に書く。使う前に比べ、違う（または `.id` がない）ものは使わずにエラー（終了コード 3）。
 
 ```text
 error: the cache holds something other than <値> at <ディレクトリ>
@@ -159,14 +159,14 @@ help: cuno reads .zip and .tar.gz archives
 
 展開した中に `Cuno.toml` が直下にない場合は、ただ 1 つのディレクトリの中を見る（GitHub の圧縮ファイルの形）。
 
-- Windows では、圧縮ファイルの中のシンボリックリンクを展開しない（ほかのものは展開する）。展開する前に中身を一覧し、リンクを除いて展開する（除く名前は、数がいくつでも通るようにファイルで `tar` に渡す）。次の名前のリンクは除けないので、何も展開せずにエラー（終了コード 3）。`*`・`?`・`[`・`\` を含むもの（`tar` がパターンとして読む）と、表示できる ASCII 以外の文字を含むもの（Windows の `tar` は一覧をコンソールのコードページで出し、名前のとおりに出さない）。コードページに置き換えの文字がある文字（`é` を `e` と出すなど）は見分けられず、`tar` の展開のエラーになる。Linux と macOS ではリンクも展開する。
+- Windows では、圧縮ファイルの中のシンボリックリンクを展開しない（ほかのものは展開する）。展開する前に中身を一覧し、シンボリックリンクを除いて展開する（除く名前は、数がいくつでも通るようにファイルで `tar` に渡す）。次の名前のシンボリックリンクは除けないので、何も展開せずにエラー（終了コード 3）。`*`・`?`・`[`・`\` を含むもの（`tar` がパターンとして読む）と、表示できる ASCII 以外の文字を含むもの（Windows の `tar` は一覧をコンソールのコードページで出し、名前のとおりに出さない）。コードページに置き換えの文字がある文字（`é` を `e` と出すなど）は見分けられず、`tar` の展開のエラーになる。Linux と macOS ではシンボリックリンクも展開する。
 
   ```text
   error: <URL> holds the link <名前>, which cuno cannot leave out on Windows
   help: cuno cannot use this archive on Windows
   ```
 
-  - 理由: Windows の `tar` は、権限がないとシンボリックリンクを作れず、展開のすべてを失敗にする。ライブラリに関係のないリンク（tinygltf の `attic/` の中など）で、そのライブラリが使えなくなる。飛ばしたリンクをライブラリが使っていれば、そのファイルがないというコンパイルのエラーになる。
+  - 理由: Windows の `tar` は、権限がないとシンボリックリンクを作れず、展開のすべてを失敗にする。ライブラリに関係のないシンボリックリンク（tinygltf の `attic/` の中など）で、そのライブラリが使えなくなる。飛ばしたシンボリックリンクをライブラリが使っていれば、そのファイルがないというコンパイルのエラーになる。
 - `tar` には、その動きを変える環境変数（`TAR_READER_OPTIONS` など）を渡さない。`tar` は、`..` や絶対パスで展開先の外に書くものを拒む（既定の動き）。
 - Linux の `unzip` にも、その動きを変える環境変数（`UNZIP`・`UNZIPOPT`・`ZIPINFO`・`ZIPINFOOPT`）を渡さない。展開する前に中身の名前を一覧し、`..` や絶対パス、ドライブで展開先の外を指す名前があれば、何も展開せずにエラー（終了コード 3）。
 
@@ -285,9 +285,9 @@ sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 レシピの依存は、`version` と、取得したソースの `sha256`、レシピを引いたインデックス `index` を記録する。値は cuno のレシピインデックスを指す `"cuno"` で、`[index] path` の手元のインデックスを使っても同じ。
 
-- 理由: どのインデックスから引いたかはマシンごとの設定で、記録に入れるとマシンごとに `Cuno.lock` が書き換わり、`--locked` が失敗する。ソースは `sha256` が固定する。インデックスの版は cuno の版で、記録しない（下の「インデックスとレシピ」）。
+- 理由: どのインデックスから引いたかはマシンごとの設定で、記録に入れるとマシンごとに `Cuno.lock` が書き換わり、`--locked` が失敗する。ソースは `sha256` が固定する。インデックスのバージョンは cuno のバージョンで、記録しない（下の「インデックスとレシピ」）。
 
-インストール済みのものを使う依存（`system = true`）は、見つけた版の `version` と `system = true` を記録する（下の「システムライブラリ（Vulkan SDK 等）」）。features は記録しない（下の「features（条件付き機能）」）。
+インストール済みのものを使う依存（`system = true`）は、見つけたバージョンの `version` と `system = true` を記録する（下の「システムライブラリ（Vulkan SDK 等）」）。features は記録しない（下の「features（条件付き機能）」）。
 
 Git の土台（[設定ファイルの仕様](manifest.md#共有する土台base)）は、`[base]` の表に `git`、`tag`・`rev`・`branch` のうち書いたもの、使った `commit` を記録する。依存の解決で `Cuno.lock` を書き直しても、この記録は残す。
 
@@ -300,7 +300,7 @@ Git の土台（[設定ファイルの仕様](manifest.md#共有する土台base
 `version` が cuno の知るものより新しければエラー（終了コード 3）。消すようには案内しない。
 
 ```text
-error: Cuno.lock was written by a newer cuno (version <版> of the format)
+error: Cuno.lock was written by a newer cuno (version <バージョン> of the format)
 help: update cuno with cuno self update
 ```
 
@@ -322,8 +322,8 @@ help: update cuno with cuno self update
 - 書き換えたときは、変わったパッケージごとに次の 1 行目（消したものは 2 行目）を、ビルドの表示（`Compiling`）の前に表示する。
 
   ```text
-       Locking <名前> v<版>
-      Removing <名前> v<版>
+       Locking <名前> v<バージョン>
+      Removing <名前> v<バージョン>
   ```
 
 - 表示はどれも状態の行で、`-q` では出さない。
@@ -384,7 +384,7 @@ error: `dependencies.<依存>` in <ファイル> points at <パス>, which has n
 ```
 
 ```text
-error: `dependencies.<依存>` in <ファイル> needs <条件>, but `<依存>` is <版>
+error: `dependencies.<依存>` in <ファイル> needs <条件>, but `<依存>` is <バージョン>
 ```
 
 記録と合わないものは、`Cuno.lock` を書き換えずにエラー（終了コード 3）にする。
@@ -402,7 +402,7 @@ error: `dependencies.<依存>` in <ファイル> needs <条件>, but `<依存>` 
   error: commit <commit> of <url> is not in the repository any more
   ```
 
-理由: 記録と違うものを黙って使うと、記録した版と違うコードで成功と報告する。
+理由: 記録と違うものを黙って使うと、記録したバージョンと違うコードで成功と報告する。
 
 ### 解決
 
@@ -446,11 +446,11 @@ error: `dependencies.<依存>` in <ファイル> cannot be in one build with `<�
 
 依存のコンパイルには、次の設定を使う。
 
-- 依存自身の `Cuno.toml` から: `[package]` の `c-std`・`cxx-std`、`[build]`・`[platform.<OS>.build]`（OS はルートのビルド対象）・`[build.<コンパイラ>]`（ルートが選んだコンパイラ）の `defines`・`include-dirs`・`warnings`・`warnings-as-errors`・`flags`・`links`・`lib-dirs`・`link-flags`、`[lib]`。
+- 依存自身の `Cuno.toml` から: `[package]` の `c-std`・`cxx-std`、`[build]`・`[platform.<OS>.build]`（OS はルートのターゲット）・`[build.<コンパイラ>]`（ルートが選んだコンパイラ）の `defines`・`include-dirs`・`warnings`・`warnings-as-errors`・`flags`・`links`・`lib-dirs`・`link-flags`、`[lib]`。
 - ルートから: コンパイラ、プロファイル（`opt-level`・`debug-info`・`debug-assertions`・`lto`）、`runtime`・`exceptions`・`rtti`。
   - 理由: これらはバイナリの互換性を決める。依存ごとに違うと、リンクできないか、黙って誤動作する（#419）。
 - ルートの `defines`・`include-dirs`・`flags` などは、依存には渡さない。依存と共有したい定義は、ワークスペースのプロファイル（`[workspace.profile.<名前>.build]`）に書く。依存がルートと同じワークスペースのメンバーなら、それはその依存の層でもあるので、依存のビルドにも重なる（[設定ファイルの仕様](manifest.md#受け継ぐ設定)）。ワークスペースの外の依存には重ならない。
-- 依存が、使う層のどこかで `runtime`・`exceptions`・`rtti` にルートと違う値を書いていれば、無視したことを警告する。比べるのは、依存とルートそれぞれの、プロファイルの外の層（`[build]` と、ルートのビルド対象の `[platform.<OS>.build]`）で決まる値（ルートが書いていなければ既定値）。ルートが `[profile.<名前>.build]` で変える値とは比べない。
+- 依存が、使う層のどこかで `runtime`・`exceptions`・`rtti` にルートと違う値を書いていれば、無視したことを警告する。比べるのは、依存とルートそれぞれの、プロファイルの外の層（`[build]` と、ルートのターゲットの `[platform.<OS>.build]`）で決まる値（ルートが書いていなければ既定値）。ルートが `[profile.<名前>.build]` で変える値とは比べない。
 
   ```text
   warning: <依存> sets `<キー> = <依存の値>`, which the build of <ルート> overrides with <ルートの値>
@@ -541,61 +541,61 @@ ffmpeg = { version = "7.1", link = "dynamic" }   # リンク方式（static / dy
 
 ### 書き方
 
-`Cuno.toml` には名前と版の条件（と features）だけを書く。取得元の URL やビルドの方法は書かない。
+`Cuno.toml` には名前とバージョンの条件（と features）だけを書く。取得元の URL やビルドの方法は書かない。
 
 ```toml
 [dependencies]
 sdl3 = "3.4"
 ```
 
-取得元とビルドの方法はインデックスのレシピから引き、選んだ版とソースのチェックサムを `Cuno.lock` に記録する。
+取得元とビルドの方法はインデックスのレシピから引き、選んだバージョンとソースのチェックサムを `Cuno.lock` に記録する。
 
 ### インデックスとレシピ
 
 インデックスは、cuno のリポジトリの `crates/cuno-deps/index/` に置く（全クレートを crates.io に公開するため、埋め込むクレートの中に置く）。利用者は触らない。利用者が増えたら、別の Git リポジトリに切り離すと考えている。`Cuno.lock` にはインデックスの場所を書かず、切り離しても記録が変わらないようにする。
 
-cuno はインデックスを実行ファイルに同梱し（cuno のビルド時に埋め込む）、取得しない。インデックスの版は cuno の版で、`Cuno.lock` には書かない。新しいライブラリは cuno の更新で届く。`[upstream]` のレシピの新しい版は、上流のタグから届く（下記）。
+cuno はインデックスを実行ファイルに同梱し（cuno のビルド時に埋め込む）、取得しない。インデックスのバージョンは cuno のバージョンで、`Cuno.lock` には書かない。新しいライブラリは cuno の更新で届く。`[upstream]` のレシピの新しいバージョンは、上流のタグから届く（下記）。
 
-- 理由: インデックスを読むのにネットワークは要らず、中身は cuno 本体と同じリリースの検証を通る。ソースは `sha256`（`[upstream]` の版は `Cuno.lock` の記録）が固定し、レシピのビルドの方法が cuno の版で変わっても、ビルドのキー（下の「ビルド」）が変わるので古いビルドを使い回さない。
+- 理由: インデックスを読むのにネットワークは要らず、中身は cuno 本体と同じリリースの検証を通る。ソースは `sha256`（`[upstream]` のバージョンは `Cuno.lock` の記録）が固定し、レシピのビルドの方法が cuno のバージョンで変わっても、ビルドのキー（下の「ビルド」）が変わるので古いビルドを使い回さない。
 - `[index] path` は、同梱のインデックスの代わりに手元のディレクトリを読む。
 
-1 ライブラリ 1 ファイル（`<名前の先頭 2 文字>/<名前>.toml`）。ビルドの方法を 1 回書き、版の見つけ方を次のどちらかで書く。
+1 ライブラリ 1 ファイル（`<名前の先頭 2 文字>/<名前>.toml`）。ビルドの方法を 1 回書き、バージョンの見つけ方を次のどちらかで書く。
 
-- **タグから見つける**（`[upstream]`）: 上流の Git リポジトリ、リリースのタグの形、配布物の URL の型を書く。版はレシピに並べず、上流のタグにある版をすべて使える。
+- **タグから見つける**（`[upstream]`）: 上流の Git リポジトリ、リリースのタグの形、配布物の URL の型を書く。バージョンはレシピに並べず、上流のタグにあるバージョンをすべて使える。
 
   ```toml
   [upstream]
   git = "https://github.com/glfw/glfw"      # タグを一覧にするリポジトリ
   tag-pattern = "{version}"                 # リリースのタグの形（"v{version}"、"release-{version}" など）
   url-pattern = "https://github.com/glfw/glfw/releases/download/{tag}/glfw-{tag}.zip"
-  verified = "3.5.1"                        # 同梱の条件（下記）を確かめた版
+  verified = "3.5.1"                        # 同梱の条件（下記）を確かめたバージョン
   verified-sha256 = "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0"
   ```
 
-  - タグの一覧は `git ls-remote --tags <git>` で得る。`tag-pattern` の `{version}` の部分が版として読めるタグだけを使い、`3.4` のように 2 つの部分しかないものは `3.4.0` と読む。プレリリースの版（`3.5.0-rc1` など）は、`@` や条件で名指さない限り選ばない。`git` が空か `-` で始まれば、レシピを読むときのエラー（終了コード 3）。
-  - `url-pattern` の `{tag}` には、選んだ版のタグを、上流が書いたとおりに入れる（`3.4.0` を選べば、タグ `3.4`）。`{version}` には版を入れる。
-  - 理由: 上流が新しい版を出しても、インデックスを直さずに使える。Git のタグは、GitHub 以外のリポジトリでも、回数の制限なく一覧にできる。
-  - `verified` を書くときは、その版のアーカイブの SHA-256 を `verified-sha256` に書く（片方だけならレシピを読むときのエラー、終了コード 3）。その版を取得するときは、`Cuno.lock` に記録がなくても、この値と照らし合わせる（違えば `[[version]]` の版と同じエラー）。`Cuno.lock` がその版を別の SHA-256 で記録していても、エラー（終了コード 3）。
+  - タグの一覧は `git ls-remote --tags <git>` で得る。`tag-pattern` の `{version}` の部分がバージョンとして読めるタグだけを使い、`3.4` のように 2 つの部分しかないものは `3.4.0` と読む。プレリリースのバージョン（`3.5.0-rc1` など）は、`@` や条件で指定しない限り選ばない。`git` が空か `-` で始まれば、レシピを読むときのエラー（終了コード 3）。
+  - `url-pattern` の `{tag}` には、選んだバージョンのタグを、上流が書いたとおりに入れる（`3.4.0` を選べば、タグ `3.4`）。`{version}` にはバージョンを入れる。
+  - 理由: 上流が新しいバージョンを出しても、インデックスを直さずに使える。Git のタグは、GitHub 以外のリポジトリでも、回数の制限なく一覧にできる。
+  - `verified` を書くときは、そのバージョンのアーカイブの SHA-256 を `verified-sha256` に書く（片方だけならレシピを読むときのエラー、終了コード 3）。そのバージョンを取得するときは、`Cuno.lock` に記録がなくても、この値と比べる（違えば `[[version]]` のバージョンと同じエラー）。`Cuno.lock` がそのバージョンを別の SHA-256 で記録していても、エラー（終了コード 3）。
 
     ```text
-    error: `<名前>` v<版> is recorded in Cuno.lock with sha256 <記録>, but cuno verified it as <レシピの値>
+    error: `<名前>` v<バージョン> is recorded in Cuno.lock with sha256 <記録>, but cuno verified it as <レシピの値>
     help: run cuno update <名前> to fetch it again
     ```
 
-    - 理由: ほかの版は初めての取得の中身をそのまま記録するので、上流のアーカイブがすり替えられていても気づけない。少なくとも確かめた版は、初めての取得でも、すでに記録した後でも、すり替えを見つける。
-- **版を並べる**（`[[version]]`）: 版ごとに、上流の配布物の URL と SHA-256 を並べる。タグを付けないライブラリ（stb など）に使う。版によって設定が違うときは、その版の中で上書きする。
-  - 版の番号がないライブラリは、取り込むコミットのアーカイブを URL にし、版をそのコミットの日付（コミットした日時の UTC での日付）で `0.0.<年月日>` と書く（2026-11-19 のコミットなら `0.0.20261119`）。
-    - 理由: `0.0.x` の条件は、その版だけを意味する（Cargo と同じ）。互換の約束がないライブラリが、利用者の知らないうちに別のコミットに変わらない。日付なので、どの版が新しいかが読める。
+    - 理由: ほかのバージョンは初めての取得の中身をそのまま記録するので、上流のアーカイブがすり替えられていても気づけない。少なくとも確かめたバージョンは、初めての取得でも、すでに記録した後でも、すり替えを見つける。
+- **バージョンを並べる**（`[[version]]`）: バージョンごとに、上流の配布物の URL と SHA-256 を並べる。タグを付けないライブラリ（stb など）に使う。バージョンによって設定が違うときは、そのバージョンの中で上書きする。
+  - バージョンの番号がないライブラリは、取り込むコミットのアーカイブを URL にし、バージョンをそのコミットの日付（コミットした日時の UTC での日付）で `0.0.<年月日>` と書く（2026-11-19 のコミットなら `0.0.20261119`）。
+    - 理由: `0.0.x` の条件は、そのバージョンだけを意味する（Cargo と同じ）。互換の約束がないライブラリが、利用者の知らないうちに別のコミットに変わらない。日付なので、どのバージョンが新しいかが読める。
 
 1 つのレシピには、`[upstream]` と `[[version]]` のどちらか一方だけを書く（両方ならレシピを読むときのエラー、終了コード 3）。
 
-ソースは上流の配布物を使う。cuno はソースを預からない（預かる公開パッケージサービスは未実装）。取得したソースは SHA-256 を照らし合わせ、違えばエラー（終了コード 3）。何もビルドしない。`[upstream]` のレシピの版は、初めて取得したときの SHA-256 を `Cuno.lock` に記録し、以後はそれと照らし合わせる（`url` の依存と同じ）。
+ソースは上流の配布物を使う。cuno はソースを預からない（預かる公開パッケージサービスは未実装）。取得したソースは SHA-256 を比べ、違えばエラー（終了コード 3）。何もビルドしない。`[upstream]` のレシピのバージョンは、初めて取得したときの SHA-256 を `Cuno.lock` に記録し、以後はそれと比べる（`url` の依存と同じ）。
 
 利用者の `config.toml` の `[index] path` で、手元のディレクトリをインデックスとして使える（レシピを作って確かめるため）。
 
-版は、そのライブラリの版（`[upstream]` なら上流のタグにある版、`[[version]]` なら並べた版）のうち、依存グラフの中でそのライブラリに付いたすべての条件を満たす最も新しいもの。`Cuno.lock` の記録がすべてを満たしていれば、それを使う。すべてを満たす版がなければエラー（終了コード 3）で、条件を付けた依存を示す。
+バージョンは、そのライブラリのバージョン（`[upstream]` なら上流のタグにあるバージョン、`[[version]]` なら並べたバージョン）のうち、依存グラフの中でそのライブラリに付いたすべての条件を満たす最も新しいもの。`Cuno.lock` の記録がすべてを満たしていれば、それを使う。すべてを満たすバージョンがなければエラー（終了コード 3）で、条件を付けた依存を示す。
 
-`[upstream]` のレシピでは、上流のタグを一覧にするのは版を選ぶときと、記録した版のソースを取得し直すときだけ（`cuno add`、条件を満たす記録が `Cuno.lock` にないとき、`cuno update`、取得済みのソースがないとき）。記録が条件を満たし、ソースも取得済みなら、上流に問い合わせない。取得し直すときにタグを探すのは、上流のタグの書き方（`3.4`）が版（`3.4.0`）から決まらないため。版を選ぶ必要があるのに `--offline` なら、エラー（終了コード 3）。
+`[upstream]` のレシピでは、上流のタグを一覧にするのはバージョンを選ぶときと、記録したバージョンのソースを取得し直すときだけ（`cuno add`、条件を満たす記録が `Cuno.lock` にないとき、`cuno update`、取得済みのソースがないとき）。記録が条件を満たし、ソースも取得済みなら、上流に問い合わせない。取得し直すときにタグを探すのは、上流のタグの書き方（`3.4`）がバージョン（`3.4.0`）から決まらないため。バージョンを選ぶ必要があるのに `--offline` なら、エラー（終了コード 3）。
 
 ```text
 error: `<名前>` needs a version chosen from upstream, which --offline does not allow
@@ -617,14 +617,14 @@ help: change one of these requirements
 
 cuno に同梱するレシピは、次を満たすものにする。どのライブラリをいつ足すかは [ロードマップ](../roadmap.md#レシピの候補) に書く。
 
-- Windows と Linux で、その OS で cuno が扱うすべてのコンパイラ（Windows では MSVC・Clang・clang-cl・GCC、Linux では GCC・Clang）で、`cuno add <名前>` → `cuno run` が通る。macOS では確かめない。レシピを足す PR で、OS とコンパイラの組み合わせそれぞれで手で確かめ、`examples/` に使い方の例を 1 つ置く。`[upstream]` のレシピは、確かめた版を `verified` に、そのアーカイブの SHA-256 を `verified-sha256` に書く。それより新しい版も使えるが、確かめてはおらず、警告もしない。
-  - 確かめる版は、レシピを足す（または確かめ直す）ときの上流の最も新しいリリース（プレリリースを除く）。OS とコンパイラの組み合わせそれぞれで `cuno add <名前>@=<版>` → `cuno run` を通し、`verified-sha256` には、その版のアーカイブを `url-pattern` から取得して計算した値を書く。`verified` は cuno が確かめた版の記録で、利用者がその版を使うかどうかによらない。上流が新しい版を出しても書き換えず、確かめ直したときだけ書き換える。
-  - 理由: どのコンパイラも同じに扱う（[設計原則 5](../concept.md#5-主要コンパイラをすべて平等に扱う)）。実際のソースからのビルドは時間がかかり、ネットワークにも左右されるので、CI では走らせない。後から壊れたときや、確かめていない版がビルドできないときは、利用者の手元で読めるエラーとして見つかる。macOS は確かめない。すべてのプラットフォームを同等にサポートし続けるのは 1 人の保守では難しいので、Windows と Linux のサポートを主に強め、手元で速く確かめられる範囲で検証を回す（macOS は CI での実行が要る）。macOS で壊れていれば、同じく読めるエラーとして見つかる。
+- Windows と Linux で、その OS で cuno が扱うすべてのコンパイラ（Windows では MSVC・Clang・clang-cl・GCC、Linux では GCC・Clang）で、`cuno add <名前>` → `cuno run` が通る。macOS では確かめない。レシピを足す PR で、OS とコンパイラの組み合わせそれぞれで手で確かめ、`examples/` に使い方の例を 1 つ置く。`[upstream]` のレシピは、確かめたバージョンを `verified` に、そのアーカイブの SHA-256 を `verified-sha256` に書く。それより新しいバージョンも使えるが、確かめてはおらず、警告もしない。
+  - 確かめるバージョンは、レシピを足す（または確かめ直す）ときの上流の最も新しいリリース（プレリリースを除く）。OS とコンパイラの組み合わせそれぞれで `cuno add <名前>@=<バージョン>` → `cuno run` を通し、`verified-sha256` には、そのバージョンのアーカイブを `url-pattern` から取得して計算した値を書く。`verified` は cuno が確かめたバージョンの記録で、利用者がそのバージョンを使うかどうかによらない。上流が新しいバージョンを出しても書き換えず、確かめ直したときだけ書き換える。
+  - 理由: どのコンパイラも同じに扱う（[設計原則 5](../concept.md#5-主要コンパイラをすべて平等に扱う)）。実際のソースからのビルドは時間がかかり、ネットワークにも左右されるので、CI では走らせない。後から壊れたときや、確かめていないバージョンがビルドできないときは、利用者の手元で読めるエラーとして見つかる。macOS は確かめない。すべてのプラットフォームを同等にサポートし続けるのは 1 人の保守では難しいので、Windows と Linux のサポートを主に強め、手元で速く確かめられる範囲で検証を回す（macOS は CI での実行が要る）。macOS で壊れていれば、同じく読めるエラーとして見つかる。
 - 許容的なライセンス（MIT・BSD・Zlib・Apache-2.0・BSL-1.0 など）のものを先にする。LGPL・GPL のライブラリは、上の「リンク方式」の警告を出したうえで、足す理由を issue に書いたときだけ同梱する。
 
-レシピは、`name` がファイルの名前と同じで、`links`（リンクするライブラリ）を 1 つ以上挙げ（ヘッダだけのものは除く。下記）、同じ版を 2 度書かない。`options`（CMake の設定）には、`CMAKE_` か `CUNO_` で始まるものを書けない（大文字小文字を問わない）。ただし `CMAKE_POLICY_VERSION_MINIMUM` は書ける。そうでないレシピはエラー（終了コード 3）。
+レシピは、`name` がファイルの名前と同じで、`links`（リンクするライブラリ）を 1 つ以上挙げ（ヘッダだけのものは除く。下記）、同じバージョンを 2 度書かない。`options`（CMake の設定）には、`CMAKE_` か `CUNO_` で始まるものを書けない（大文字小文字を問わない）。ただし `CMAKE_POLICY_VERSION_MINIMUM` は書ける。そうでないレシピはエラー（終了コード 3）。
 
-- 理由: `CMAKE_` の設定はコンパイラ・フラグ・構成・インストール先を変えられ、cuno が渡したもの（下の「ビルド」）を上書きすると、パッケージと違う設定でビルドされても気づけない。`CMAKE_POLICY_VERSION_MINIMUM` は、古い CMake を求めるライブラリを CMake 4 でビルドするために要る。同じ版が 2 つあると、ビルドのたびに選ばれるものが変わりうる。
+- 理由: `CMAKE_` の設定はコンパイラ・フラグ・構成・インストール先を変えられ、cuno が渡したもの（下の「ビルド」）を上書きすると、パッケージと違う設定でビルドされても気づけない。`CMAKE_POLICY_VERSION_MINIMUM` は、古い CMake を求めるライブラリを CMake 4 でビルドするために要る。同じバージョンが 2 つあると、ビルドのたびに選ばれるものが変わりうる。
 
 ライブラリの名前が OS ごとに違うときは、`[platform.<OS>]`（`windows` / `linux` / `macos`）に `links` を書く。その OS では、トップレベルの `links` の代わりに、この表の `links` をリンクする。
 
@@ -685,7 +685,7 @@ dependencies = { glfw = "3" }
 - `links` は、ヘッダだけのレシピと同じく、その OS のシステムのライブラリを `[platform.<OS>]` にだけ書ける（ライブラリ自身は cuno がリンクする）。`kind` は `static` だけ。`options` と `[system]` は書けない。違えばレシピを読むときのエラー（終了コード 3）。
 - `defines` は、ライブラリ自身のコンパイルにだけ渡すプリプロセッサ定義（`Cuno.toml` の `[build] defines` と同じ書き方。`NAME` か `NAME=value`）。依存する側には渡さない。次のものは、レシピを読むときのエラー（終了コード 3）。`NAME` が C の識別子でないもの、値に制御文字（改行など）を含むもの（コンパイラは行の終わりで値を黙って切る）、そのライブラリの `<NAME>_API`（cuno が後から定義して上書きする）、1 つの名前に違う値を書いたもの（コンパイラは黙って後のほうを使う）。`build-system = "sources"` でないレシピは書けない。
   - 理由: tinygltf は、ファイルを読む関数を `TINYGLTF3_ENABLE_FS` を定義してコンパイルしたときだけ持つ。ヘッダの宣言は定義によらないので、依存する側に渡す必要はない。
-- `[features.<名前>]` には、CMake の設定の代わりに、その feature で足す `sources`・`include`（1 つ）・`dependencies` を書く。`dependencies` は、ほかのレシピへの依存で、名前と版の条件（`Cuno.toml` の `[dependencies]` の、版だけの書き方か、インストール済みのものを使う `{ version = "1", system = true }`。Vulkan のように、インストール済みのものしか使えないライブラリのため）。2 つの feature が同じライブラリに違う条件を書けば、レシピを読むときのエラー（終了コード 3）。有効な feature の依存は、ライブラリの依存として、ほかの依存と同じく解決し、ビルドし、`Cuno.lock` に記録する。依存のヘッダは、ライブラリ自身のコンパイルに渡す。依存する側が、その依存のヘッダ（バックエンドのヘッダが読む `<GLFW/glfw3.h>` など）を自分で使うなら、その依存を自分の `[dependencies]` にも書く（ほかの依存の依存と同じ）。
+- `[features.<名前>]` には、CMake の設定の代わりに、その feature で足す `sources`・`include`（1 つ）・`dependencies` を書く。`dependencies` は、ほかのレシピへの依存で、名前とバージョンの条件（`Cuno.toml` の `[dependencies]` の、バージョンだけの書き方か、インストール済みのものを使う `{ version = "1", system = true }`。Vulkan のように、インストール済みのものしか使えないライブラリのため）。2 つの feature が同じライブラリに違う条件を書けば、レシピを読むときのエラー（終了コード 3）。有効な feature の依存は、ライブラリの依存として、ほかの依存と同じく解決し、ビルドし、`Cuno.lock` に記録する。依存のヘッダは、ライブラリ自身のコンパイルに渡す。依存する側が、その依存のヘッダ（バックエンドのヘッダが読む `<GLFW/glfw3.h>` など）を自分で使うなら、その依存を自分の `[dependencies]` にも書く（ほかの依存の依存と同じ）。
   - 理由: バックエンドのように、使うかどうかで要るソースもほかのライブラリも変わるものを、1 つのレシピで選べる。依存を feature の中だけに書けるのは、今それを使うレシピが feature の中で使うため。
 
 エラーは次のとおり（どれも終了コード 3）。
@@ -693,34 +693,34 @@ dependencies = { glfw = "3" }
 | 場合 | メッセージ |
 |---|---|
 | レシピがない | ``error: the recipe index has no recipe for `<名前>` `` |
-| 条件を満たす版がない | ``error: the recipe index has no version of `<名前>` matching <条件>`` |
-| ソースの SHA-256 が違う | ``error: the source of `<名前>` v<版> from <URL> does not match the recipe's sha256`` |
-| ヘッダだけのレシピか `build-system = "sources"` のレシピ（feature のものを含む）の `include` のディレクトリが、展開したアーカイブにない | ``error: the source of `<名前>` v<版> has no directory <include>, which its recipe names as include`` |
-| `build-system = "sources"` のレシピの `sources` のファイルが、展開したアーカイブにない | ``error: the source of `<名前>` v<版> has no file <パス>, which its recipe lists in sources`` |
+| 条件を満たすバージョンがない | ``error: the recipe index has no version of `<名前>` matching <条件>`` |
+| ソースの SHA-256 が違う | ``error: the source of `<名前>` v<バージョン> from <URL> does not match the recipe's sha256`` |
+| ヘッダだけのレシピか `build-system = "sources"` のレシピ（feature のものを含む）の `include` のディレクトリが、展開したアーカイブにない | ``error: the source of `<名前>` v<バージョン> has no directory <include>, which its recipe names as include`` |
+| `build-system = "sources"` のレシピの `sources` のファイルが、展開したアーカイブにない | ``error: the source of `<名前>` v<バージョン> has no file <パス>, which its recipe lists in sources`` |
 
 レシピに Lua は要らない。SDL3 は CMake の設定だけで書けることを確かめた。レシピで書けないものが現れたら、Lua の逃げ道（#489）を設計する。
 
 ### ビルド
 
-ビルドシステムは CMake。CMake と Ninja は、cuno が版を固定し、初めて要るときに公式の配布物を取得して（SHA-256 を照らし合わせる）cuno home に置く。インストール済みのものは使わない。配布物は OS ごとに違い、Linux では CMake の `linux-x86_64.tar.gz` と Ninja の `ninja-linux.zip`、macOS では CMake の `macos-universal.tar.gz` と Ninja の `ninja-mac.zip` を使う。
+ビルドシステムは CMake。CMake と Ninja は、cuno がバージョンを固定し、初めて要るときに公式の配布物を取得して（SHA-256 を比べる）cuno home に置く。インストール済みのものは使わない。配布物は OS ごとに違い、Linux では CMake の `linux-x86_64.tar.gz` と Ninja の `ninja-linux.zip`、macOS では CMake の `macos-universal.tar.gz` と Ninja の `ninja-mac.zip` を使う。
 
 - 取得するのは、ビルドするコマンド（`build`・`check`・`run`・`test`・`lint`）と `cuno fetch` だけ。`cuno tree` などグラフを読むだけのコマンドは取得しない。
-- 理由: マシンごとに CMake の版が違うと、同じレシピでも結果が変わる。利用者が CMake を入れる必要もない（[コンセプト](../concept.md)）。
+- 理由: マシンごとに CMake のバージョンが違うと、同じレシピでも結果が変わる。利用者が CMake を入れる必要もない（[コンセプト](../concept.md)）。
 
-パッケージと同じコンパイラ（種類と版）と同じランタイム（Windows では `/MD`・`/MT` など）でビルドする。Windows では、clang と clang-cl に cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡し、GCC は cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。
+パッケージと同じコンパイラ（種類とバージョン）と同じランタイム（Windows では `/MD`・`/MT` など）でビルドする。Windows では、clang と clang-cl に cuno のコンパイルと同じターゲット（`x86_64-pc-windows-msvc`）を渡し、GCC は cuno のリンクと同じく GCC 自身のランタイムを静的にリンクする（`-static`）。
 
-- 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別の版を読んで壊れるか起動しない（[ビルドの仕様](build.md#設定とフラグの対応)）。
+- 理由: GCC の既定では、C++ の DLL が `libstdc++-6.dll` などに依存し、実行ファイルの横にないため、ビルドは成功しても実行時に別のバージョンを読んで壊れるか起動しない（[ビルドの仕様](build.md#設定とフラグの対応)）。
 
-Windows の GCC（MinGW）では、`shared` のレシピのライブラリは、cuno の import ライブラリの名前（`lib<名前>.dll.a`）でリンクする。インストールがその名前のファイルを作らなければ、GNU の `ld` が `-l<名前>` で探す順（`<名前>.dll.a`・`lib<名前>.a`・`<名前>.lib`・`lib<名前>.lib`・`lib<名前>.dll`・`<名前>.dll`）で `lib` にある最初のものを、`lib<名前>.dll.a` として写す。どれもなければエラー（`CMake installed no ..., which the recipe's links names`）。
+Windows の GCC（MinGW）では、`shared` のレシピのライブラリは、cuno の import ライブラリの名前（`lib<名前>.dll.a`）でリンクする。インストールがその名前のファイルを作らなければ、GNU の `ld` が `-l<名前>` で探す順（`<名前>.dll.a`・`lib<名前>.a`・`<名前>.lib`・`lib<名前>.lib`・`lib<名前>.dll`・`<名前>.dll`）で `lib` にある最初のものを、`lib<名前>.dll.a` としてコピーする。どれもなければエラー（`CMake installed no ..., which the recipe's links names`）。
 
-- 理由: import ライブラリの名前はライブラリが決め、MinGW では揃っていない（GLFW は `libglfw3dll.a`）。`ld` が自分で選ぶものと同じものをリンクし、そのあとの計画（プロジェクトへの写しと、最新かどうかの判定）は名前が 1 つに決まっている今のままにする。
-- `lib<名前>.a` が静的ライブラリでも、`ld` と同じくそれを写してリンクする（`ld` も `-l<名前>` でそれを取る）。
+- 理由: import ライブラリの名前はライブラリが決め、MinGW では揃っていない（GLFW は `libglfw3dll.a`）。`ld` が自分で選ぶものと同じものをリンクし、そのあとの計画（プロジェクトへのコピーと、最新かどうかの判定）は名前が 1 つに決まっている今のままにする。
+- `lib<名前>.a` が静的ライブラリでも、`ld` と同じくそれをコピーしてリンクする（`ld` も `-l<名前>` でそれを取る）。
 
-Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[ビルドの仕様](build.md#設定とフラグの対応)）。Linux でも、cuno のビルドと同じく、静的ライブラリは位置独立なコードにし（`-fPIC`）、`runtime = "static"` なら C++ と GCC のランタイムを取り込む（`-static-libgcc -static-libstdc++`）。コンパイラは、cuno が選んだものと同じ版の C++ ドライバを使う（`clang-18` なら `clang++-18`）。
+Linux では、ターゲットも `-static` も渡さない（cuno のリンクと同じく、glibc を静的にリンクしない。[ビルドの仕様](build.md#設定とフラグの対応)）。Linux でも、cuno のビルドと同じく、静的ライブラリは位置独立なコードにし（`-fPIC`）、`runtime = "static"` なら C++ と GCC のランタイムを取り込む（`-static-libgcc -static-libstdc++`）。コンパイラは、cuno が選んだものと同じバージョンの C++ ドライバを使う（`clang-18` なら `clang++-18`）。
 
 - 理由: どれかが違うと、レシピのライブラリを共有ライブラリのパッケージにリンクできないか、cuno が選んだものと違うランタイムやコンパイラでビルドしたものを、成功と報告して使う。
 
-macOS では、Linux と同じくターゲットを渡さず、静的ライブラリは位置独立にする。CMake には、cuno のビルドと同じ SDK（`CMAKE_OSX_SYSROOT`）と arm64（`CMAKE_OSX_ARCHITECTURES`）を渡す。動く最低の macOS の版は、cuno のビルドと同じくコンパイラの既定に任せる（[ツールチェーンの仕様](toolchain.md#macos)）。`runtime = "static"` は、cuno のビルドと同じく macOS ではエラー。`shared` のレシピの `.dylib` は、CMake の既定の `@rpath/` の install name のまま、実行ファイルの横に置く。
+macOS では、Linux と同じくターゲットを渡さず、静的ライブラリは位置独立にする。CMake には、cuno のビルドと同じ SDK（`CMAKE_OSX_SYSROOT`）と arm64（`CMAKE_OSX_ARCHITECTURES`）を渡す。動く最低の macOS のバージョンは、cuno のビルドと同じくコンパイラの既定に任せる（[ツールチェーンの仕様](toolchain.md#macos)）。`runtime = "static"` は、cuno のビルドと同じく macOS ではエラー。`shared` のレシピの `.dylib` は、CMake の既定の `@rpath/` の install name のまま、実行ファイルの横に置く。
 
 - 理由: SDK と CPU を CMake の推測に任せると、cuno のビルドと違う SDK や CPU 向けに作ったものを、成功と報告して使いうる。
 
@@ -743,7 +743,7 @@ CMake（configure・ビルド・インストール）には、利用者の環境
 
 設定が変わって configure をやり直すときは、前のビルドとインストールの中身を消してから始める。
 
-- 理由: 前の版やコンパイラが置いたヘッダや DLL が残ると、今の版にないヘッダでもビルドが通る。
+- 理由: 前のバージョンやコンパイラが置いたヘッダや DLL が残ると、今のバージョンにないヘッダでもビルドが通る。
 
 `cuno check` と `cuno lint` も、レシピの依存はビルドする（ヘッダがインストールでできるため）。
 
@@ -753,7 +753,7 @@ CMake（configure・ビルド・インストール）には、利用者の環境
 
 レシピが挙げるヘッダのディレクトリ、リンクするライブラリ、DLL を依存として使う。DLL の置き場所は cuno 形式の shared の依存と同じ（上の「依存とともにビルドする」）。
 
-表示は cuno 形式の依存と同じ。取得元は `index` と示す（`Compiling <名前> v<版> (index)`、`cuno tree` も同じ）。CMake の初回の取得は `Fetching CMake <版>` の行を出す。
+表示は cuno 形式の依存と同じ。取得元は `index` と示す（`Compiling <名前> v<バージョン> (index)`、`cuno tree` も同じ）。CMake の初回の取得は `Fetching CMake <バージョン>` の行を出す。
 
 CMake の configure・ビルド・インストールのどれかが失敗すると、その出力を示し、ビルドの失敗と同じエラー（終了コード 1）。
 
@@ -763,11 +763,11 @@ error: could not compile `<名前>`
 
 CMake と Ninja を取得できなければエラー（終了コード 3）。
 
-ビルドした結果は cuno home に置き、プロジェクトをまたいで、また `cuno clean` の後も使い回す（下の「バイナリキャッシュ」）。キーは、ビルドに渡すものすべて: レシピの中身（`kind`、`links`、その版の `options`）、版、ソースの SHA-256、コンパイラの種類・場所・版と、コンパイラの環境（`INCLUDE`・`LIB`・`LIBPATH` など、ビルドの記録が比べるもの）、ランタイム、features、CMake と Ninja の版。
+ビルドした結果は cuno home に置き、プロジェクトをまたいで、また `cuno clean` の後も使い回す（下の「バイナリキャッシュ」）。キーは、ビルドに渡すものすべて: レシピの中身（`kind`、`links`、そのバージョンの `options`）、バージョン、ソースの SHA-256、コンパイラの種類・場所・バージョンと、コンパイラの環境（`INCLUDE`・`LIB`・`LIBPATH` など、ビルドの記録が比べるもの）、ランタイム、features、CMake と Ninja のバージョン。
 
 - 理由: キーに入らない設定があると、違う設定でビルドしたものを黙って使う。SDL3 の初回のビルドは約 2 分（ほとんどが CMake の configure）で、プロジェクトごとに払わせない。
-- 置き場所は `builds/<名前>-<版>-<キーの先頭 16 桁>/`（その中に `build/` と `install/`）。キーの全文をその横の `.id` に書き、違えば使わずにビルドし直す（先頭の桁が同じ別のものを使わない）。
-- ビルドするマシンが Windows のとき、ビルドするディレクトリ（`builds/<名前>-<版>-<キーの先頭 16 桁>/build`）の絶対パスが 150 文字を超えるなら、何もコンパイルする前にエラー（終了コード 3）にする。長さは UTF-16 の単位で数える。
+- 置き場所は `builds/<名前>-<バージョン>-<キーの先頭 16 桁>/`（その中に `build/` と `install/`）。キーの全文をその横の `.id` に書き、違えば使わずにビルドし直す（先頭の桁が同じ別のものを使わない）。
+- ビルドするマシンが Windows のとき、ビルドするディレクトリ（`builds/<名前>-<バージョン>-<キーの先頭 16 桁>/build`）の絶対パスが 150 文字を超えるなら、何もコンパイルする前にエラー（終了コード 3）にする。長さは UTF-16 の単位で数える。
 
   ```text
   error: the build of `<名前>` would be in <ディレクトリ>, which is <数> characters, longer than a CMake build can use
@@ -775,11 +775,11 @@ CMake と Ninja を取得できなければエラー（終了コード 3）。
   ```
 
   - 理由: CMake は、ビルドするディレクトリの下に、ライブラリのソースの置き方に応じた深さのパスを作り、オブジェクトのパスが 250 文字を超えると失敗する（SDL3 では、ディレクトリの下で最も深いもので 91 文字）。途中まで進んでから、理由の分からない形で失敗するので、ライブラリの側に 100 文字を残して先に止める。既定の cuno home なら約 70 文字。これより深いパスを作るライブラリは、CMake のエラーで失敗する。
-- プロジェクトは、cuno home のインストールを出力先ディレクトリの `recipes/<名前>/` に写して使う（ヘッダ、ライブラリ、DLL）。写す前にそこを空にする。
+- プロジェクトは、cuno home のインストールを出力先ディレクトリの `recipes/<名前>/` にコピーして使う（ヘッダ、ライブラリ、DLL）。コピーする前にそこを空にする。
 - 同じものを 2 つの cuno が同時にビルドしようとすると、後のものは先のものが終わるまで待つ。待つ間は次の行を出す。
 
   ```text
-  Waiting for <名前> v<版>, which another cuno is building
+  Waiting for <名前> v<バージョン>, which another cuno is building
   ```
 
 ## features（条件付き機能）
@@ -798,7 +798,7 @@ sdl3 = { version = "3.2", features = ["audio", "vulkan"] }
 SDL_VULKAN = "ON"
 ```
 
-- 書ける設定は `[options]` と同じ（`CMAKE_`・`CUNO_` で始まるものは書けない）。有効な feature の設定を、`[options]` と版ごとの `options` の後に重ねる。
+- 書ける設定は `[options]` と同じ（`CMAKE_`・`CUNO_` で始まるものは書けない）。有効な feature の設定を、`[options]` とバージョンごとの `options` の後に重ねる。
 - 2 つの feature が同じ設定に違う値を書くレシピは、読むときにエラー（終了コード 3）。両方を有効にしたときの値が決まらないため。
 
 `features` は、レシピインデックスの依存（`version` だけで書いたもの）にだけ書ける。`path`・`git`・`url` の依存に書くとエラー（終了コード 3）。
@@ -814,7 +814,7 @@ feature のないレシピでは、`help:` の行は `help: it has none`。
 
 グラフの中で、同じライブラリに複数のパッケージが features を求めたときは、そのすべて（和）を有効にして 1 回ビルドする。
 
-- 理由: ライブラリは 1 つの版を 1 回ビルドする（上の「バージョン」）。feature は機能を足すものなので、求めていない feature が入っても、求めたパッケージは動く。
+- 理由: ライブラリは 1 つのバージョンを 1 回ビルドする（上の「バージョン」）。feature は機能を足すものなので、求めていない feature が入っても、求めたパッケージは動く。
 
 既定で有効な feature（Cargo の `default`）はない。依存の `default-features` は、まだ使えないものとしてエラー。
 
@@ -845,19 +845,19 @@ vulkan = { version = "1.4", system = true }   # インストール済みのも�
 env = "VULKAN_SDK"     # インストール先を示す環境変数
 include = "Include"    # ヘッダのディレクトリ（インストール先からの相対パス）
 lib = "Lib"            # ライブラリのディレクトリ（同じ）
-version = "directory"  # 版の読み方
+version = "directory"  # バージョンの読み方
 ```
 
 `version` の値:
 
 | 値 | 意味 |
 |---|---|
-| `directory` | インストール先のディレクトリの名前の、先頭の 3 つの数を版とする（`C:\VulkanSDK\1.4.341.1` なら `1.4.341`） |
-| `header` | ヘッダの中のマクロの値を版とする。ヘッダとマクロは `version-header`（`include` の中のパス）と `version-macro` に書く。値は `1.4.341` の形の文字列か、Vulkan の `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` の形（最初の引数を除く 3 つを版とする）。引数がマクロの名前なら、同じヘッダのその `#define` の数を読む。コメントの中の `#define` は読まず、同じマクロが 2 回以上定義されていれば（`#if` の枝ごとの定義など）どれとも決めずに読めないものとする。読めなければ、下の「版を読めない」エラー |
+| `directory` | インストール先のディレクトリの名前の、先頭の 3 つの数をバージョンとする（`C:\VulkanSDK\1.4.341.1` なら `1.4.341`） |
+| `header` | ヘッダの中のマクロの値をバージョンとする。ヘッダとマクロは `version-header`（`include` の中のパス）と `version-macro` に書く。値は `1.4.341` の形の文字列か、Vulkan の `VK_MAKE_API_VERSION(0, 1, 4, VK_HEADER_VERSION)` の形（最初の引数を除く 3 つをバージョンとする）。引数がマクロの名前なら、同じヘッダのその `#define` の数を読む。コメントの中の `#define` は読まず、同じマクロが 2 回以上定義されていれば（`#if` の枝ごとの定義など）どれとも決めずに読めないものとする。読めなければ、下の「バージョンを読めない」エラー |
 
-- 理由: `header` を設けるのは、Linux ではディストリビューションのパッケージが `/usr` に入れ、版を名前に持つディレクトリがないため。ヘッダはどの入れ方でもあり、版を書いている。
+- 理由: `header` を設けるのは、Linux ではディストリビューションのパッケージが `/usr` に入れ、バージョンを名前に持つディレクトリがないため。ヘッダはどの入れ方でもあり、バージョンを書いている。
 
-リンクするライブラリは `links`（ソースビルドと同じ）。DLL は写さない（ドライバや OS が置いたものを読む）。
+リンクするライブラリは `links`（ソースビルドと同じ）。DLL はコピーしない（ドライバや OS が置いたものを読む）。
 
 `system = true` で使うときは、次のとおり。
 
@@ -870,15 +870,15 @@ version = "directory"  # 版の読み方
 
   指すディレクトリがないときは、`error:` の行は ``..., but <環境変数> names <パス>, which does not exist`` になる。
 
-- 版を読めないか、`version` の条件を満たさなければエラー（終了コード 3）。
+- バージョンを読めないか、`version` の条件を満たさなければエラー（終了コード 3）。
 
   ```text
-  error: the installed `<名前>` at <パス> is <版>, which does not meet <条件>
+  error: the installed `<名前>` at <パス> is <バージョン>, which does not meet <条件>
   ```
 
   読めないときは ``error: cannot read the version of the installed `<名前>` from <パス>``。
 
-- `Cuno.lock` には、インストール済みを使うことと、見つけた版を記録する。版が変われば `Cuno.lock` も変わる（`--locked` ではエラー）。
+- `Cuno.lock` には、インストール済みを使うことと、見つけたバージョンを記録する。バージョンが変われば `Cuno.lock` も変わる（`--locked` ではエラー）。
 - インストール先のパスはコンパイルとリンクのコマンドに現れ、ヘッダとライブラリはビルドの記録が比べるので、別のインストールに替えればビルドし直す。
   - 理由: インストール先がビルドの判定に入らないと、SDK を替えても前のビルドを使い、成功と報告する。
 - `cuno tree` は `vulkan v1.4.341 (system)` と示す。
@@ -898,7 +898,7 @@ help: write <名前> = { version = "<条件>", system = true }
 ```
 
 - 理由: `Cuno.toml` を読めば、マシンに入っているものに頼っていると分かるように。
-- `cuno add <名前>` は、このレシピでは、インストール済みの版で `<名前> = { version = "<版>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
+- `cuno add <名前>` は、このレシピでは、インストール済みのバージョンで `<名前> = { version = "<バージョン>", system = true }` を書く。インストールされていなければ、上の `system = true` のエラーと同じ。
 
 レシピは、OS ごとに見つけ方を変えられる。`[system.linux]` のように OS の名前（`windows` / `linux` / `macos`）の表を書けば、その OS ではそれを使う。OS の表がなければ `[system]` を使う。
 
@@ -918,7 +918,7 @@ macOS と Linux では、環境変数で指したインストール済みのラ�
 
 `/usr/include` はコンパイラが最初から探す場所なので、ヘッダのディレクトリとしてコンパイルのコマンドに渡さない（渡すと、C++ の標準ライブラリのヘッダが壊れる）。
 
-版の読み方（`version`）も OS の表に書け、Vulkan は Linux と macOS では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む（macOS の Vulkan SDK の `VULKAN_SDK` は `<版>/macOS` を指し、版がディレクトリの名前にないため）。
+バージョンの読み方（`version`）も OS の表に書け、Vulkan は Linux と macOS では `header` で `vulkan/vulkan_core.h` の `VK_HEADER_VERSION_COMPLETE` を読む（macOS の Vulkan SDK の `VULKAN_SDK` は `<バージョン>/macOS` を指し、バージョンがディレクトリの名前にないため）。
 
 `[system]` の `env` は空にできない。`include` と `lib` は、インストール先の中を指す相対パス（空・絶対パス・`..` を含むものは書けない）。違えばレシピを読むときのエラー（終了コード 3）。
 
@@ -929,7 +929,7 @@ error: <変数> is `<値>`, which depends on the current drive
 help: set <変数> to an absolute path, or a path relative to the current directory
 ```
 
-- 理由: ほかのパス（`CUNO_TARGET_DIR` など）と同じ扱いにする。黙って読むと、そのドライブの今のディレクトリにある別の版の SDK を使い、ビルドは成功したと報告する。
+- 理由: ほかのパス（`CUNO_TARGET_DIR` など）と同じ扱いにする。黙って読むと、そのドライブの今のディレクトリにある別のバージョンの SDK を使い、ビルドは成功したと報告する。
 
 インストール先に `include` か `lib` のディレクトリがなければエラー（終了コード 3）。
 
@@ -938,7 +938,7 @@ error: the installed `<名前>` at <パス> has no <ディレクトリ>
 help: set <環境変数> to where <名前> is installed
 ```
 
-版は、数字だけの 3 つ以上の部分（`.` で区切る）から読む。`v1.4.341`、`1.4`、`1.2.3-rc1` などからは読めない。
+バージョンは、数字だけの 3 つ以上の部分（`.` で区切る）から読む。`v1.4.341`、`1.4`、`1.2.3-rc1` などからは読めない。
 
 `system = true` の依存には `features` を書けない（エラー、終了コード 3）。インストール済みのものは、そのビルドの設定を選べないため。
 
@@ -951,11 +951,11 @@ help: write system = true in both, or in neither
 
 - 理由: ライブラリは 1 つ（上の「バージョン」）。どちらかに黙って揃えると、先に見つけた依存によって結果が変わる。
 
-インストール済みのものは、それを使うすべての依存の `version` の条件を満たさなければならない。満たさない依存があれば、その依存の位置で、上の ``error: the installed `<名前>` at <パス> is <版>, which does not meet <条件>``。
+インストール済みのものは、それを使うすべての依存の `version` の条件を満たさなければならない。満たさない依存があれば、その依存の位置で、上の ``error: the installed `<名前>` at <パス> is <バージョン>, which does not meet <条件>``。
 
 ## vendor（依存をリポジトリに置く）
 
-`cuno vendor` は、取得する依存のソースをプロジェクトの `vendor/` に写し、プロジェクトの `.cuno/config.toml` に `[vendor] dir = "vendor"` を書く（[コマンドの仕様](commands.md#cuno-vendor)）。`vendor/`・`.cuno/config.toml`・`Cuno.lock` をコミットすれば、ほかのマシンでも依存を取得せずにビルドできる。
+`cuno vendor` は、取得する依存のソースをプロジェクトの `vendor/` にコピーし、プロジェクトの `.cuno/config.toml` に `[vendor] dir = "vendor"` を書く（[コマンドの仕様](commands.md#cuno-vendor)）。`vendor/`・`.cuno/config.toml`・`Cuno.lock` をコミットすれば、ほかのマシンでも依存を取得せずにビルドできる。
 
 - `.cuno/config.toml` が Git に無視されていれば（`cuno new` の `.gitignore` は `.cuno/` を無視する）、警告する。Git がなければ確かめない。確かめる git は取得と同じ扱いで動かす（上の「取得とキャッシュ」）。
 
@@ -964,23 +964,23 @@ help: write system = true in both, or in neither
   help: commit it with git add -f .cuno/config.toml
   ```
 
-写すもの: `git`・`url` の cuno 形式のパッケージと、レシピからビルドするライブラリのソース。`vendor/<名前>-<版>/` に置く。`path` の依存とインストール済みのもの（`system = true`）は写さない。CMake と Ninja は写さない（それぞれのマシンの cuno home に置く。`cuno fetch` で取得できる）。
+コピーするもの: `git`・`url` の cuno 形式のパッケージと、レシピからビルドするライブラリのソース。`vendor/<名前>-<バージョン>/` に置く。`path` の依存とインストール済みのもの（`system = true`）はコピーしない。CMake と Ninja はコピーしない（それぞれのマシンの cuno home に置く。`cuno fetch` で取得できる）。
 
 - 理由: リポジトリを小さく保ち、OS に依らない形にする。ツールはマシンごとに一度取得すれば足りる。
-- ソースの中の `.git`・`.gitignore`・`.gitattributes` は写さない。`vendor/.gitattributes` に `* -text` を書き、Git に改行を変換させない。
-  - 理由: 写したソースの Git の設定が利用者のリポジトリの中で効き、ファイルがコミットされなかったり、改行が変わって書き換えと見なされたりする。ビルドには使わない。
-- シンボリックリンクやジャンクションを含むソースは写さずエラー（終了コード 3）。
+- ソースの中の `.git`・`.gitignore`・`.gitattributes` はコピーしない。`vendor/.gitattributes` に `* -text` を書き、Git に改行を変換させない。
+  - 理由: コピーしたソースの Git の設定が利用者のリポジトリの中で効き、ファイルがコミットされなかったり、改行が変わって書き換えと見なされたりする。ビルドには使わない。
+- シンボリックリンクやジャンクションを含むソースはコピーせずエラー（終了コード 3）。
 
   ```text
   error: cannot vendor <パス>, which is a link
   ```
 
-`[vendor] dir` が設定されていれば、ビルド系コマンドは依存を取得せず、`Cuno.lock` が記録する版を `vendor/<名前>-<版>/` から使う。`Cuno.lock` はそのまま使う（`vendor/` の中身とは照らし合わせない）。
+`[vendor] dir` が設定されていれば、ビルド系コマンドは依存を取得せず、`Cuno.lock` が記録するバージョンを `vendor/<名前>-<バージョン>/` から使う。`Cuno.lock` はそのまま使う（`vendor/` の中身とは比べない）。
 
 - そこにない依存はエラー（終了コード 3）。`Cuno.lock` に書いたとおりの記録がなければ、`error:` の行は ``error: `<名前>` is not in vendor/ as Cuno.toml writes it`` になる。
 
   ```text
-  error: `<名前>` v<版> is not in vendor/
+  error: `<名前>` v<バージョン> is not in vendor/
   help: run cuno vendor to copy it
   ```
 
@@ -990,24 +990,24 @@ help: write system = true in both, or in neither
 
 - 理由: vendor したコードに手を入れるのはよくあることで、それを拒むと、`path` の依存に書き換えることを強いる。
 
-`cuno vendor` をもう一度実行すると、`Cuno.lock` のとおりに写し直す。版が同じでも取得元（コミット、SHA-256）が変わっていれば写し直す。
+`cuno vendor` をもう一度実行すると、`Cuno.lock` のとおりにコピーし直す。バージョンが同じでも取得元（コミット、SHA-256）が変わっていればコピーし直す。
 
-- 書き換えられた写しがあれば、何も取得せず何も上書きせずにエラー（終了コード 3）。
+- 書き換えられたコピーがあれば、何も取得せず何も上書きせずにエラー（終了コード 3）。
 
   ```text
-  error: vendor/<名前>-<版> has changes cuno vendor would overwrite
-  help: move the changes elsewhere, or remove vendor/<名前>-<版>
+  error: vendor/<名前>-<バージョン> has changes cuno vendor would overwrite
+  help: move the changes elsewhere, or remove vendor/<名前>-<バージョン>
   ```
 
-- `vendor/` の中の、cuno vendor が写したのでないディレクトリ（記録のないもの）には触らずエラー（終了コード 3）。
+- `vendor/` の中の、cuno vendor がコピーしたのでないディレクトリ（記録のないもの）には触らずエラー（終了コード 3）。
 
   ```text
   error: vendor/<名前> was not made by cuno vendor
   help: move it out of vendor/
   ```
 
-- 写しは一時的な名前で作り終えてから置き換え、使われなくなった写しはすべて写し終えてから消す。途中で失敗しても、作りかけの写しは残さない。
-- 書き換えは、写したときに `vendor/<名前>-<版>/.cuno-vendor` に記録した取得元と、各ファイルのパスと SHA-256 と比べて見つける（足したファイル、消したファイルも書き換え）。
+- コピーは一時的な名前で作り終えてから置き換え、使われなくなったコピーはすべてコピーし終えてから消す。途中で失敗しても、作りかけのコピーは残さない。
+- 書き換えは、コピーしたときに `vendor/<名前>-<バージョン>/.cuno-vendor` に記録した取得元と、各ファイルのパスと SHA-256 と比べて見つける（足したファイル、消したファイルも書き換え）。
   - 理由: 使われなくなった依存は元のソースが手元にないことがあり、取得し直して比べることができない。
 
 ## バイナリキャッシュ
@@ -1019,5 +1019,5 @@ help: write system = true in both, or in neither
 
 - Git の取得を、`git` コマンドから Rust の git ライブラリ（Cargo の libgit2 に当たるもの）に替えるか。git のない環境や、cuno が認証を扱う必要が出たときに決める
 - ライセンス警告の判定ルール
-- インデックスを切り離した後の取得・更新と、レシピの形式の版
+- インデックスを切り離した後の取得・更新と、レシピの形式のバージョン
 - cuno home にたまったレシピのビルド（`builds/`）を消す手段

@@ -182,7 +182,7 @@ Apple Clang must be 16 or later to match the floor of LLVM Clang (17). Apple Cla
 
 **On Windows, the Clang must also be accepted by the MSVC standard library (MSVC STL).** The MSVC STL errors out (STL1000) on a Clang older than its own floor, and that floor rises as Visual Studio is updated. It cannot be expressed as a fixed number, so cuno asks the standard library itself.
 
-- Reason: reading the header's condition, or keeping a table of MSVC versions in cuno, could judge an unusable pairing as fine once a new Visual Studio changes how the header is written or which version it requires. The probe compile takes tens of milliseconds and uses the standard library's own answer.
+- Reason: reading the header's condition, or keeping a table of MSVC versions in cuno, could judge an unusable pairing as fine once a new Visual Studio changes how the header is written or which version it requires. The probe compile takes tens of milliseconds and uses the standard library's own result.
 
 Examples of the floor (MSVC STL's `yvals_core.h`):
 
@@ -217,7 +217,7 @@ Method: clang-tidy analyzes the same file with `--checks=-*,readability-braces-a
 
 The project's `.clang-tidy` is not read. clang-tidy reports STL1000 on stdout. The verdict is as above.
 
-Unlike compile_commands.json, the command after `--` has no compiler program name. So a cl-style command (MSVC, clang-cl) is given `--driver-mode=cl` to be read as a clang-cl command, and when MSVC is selected the target `x86_64-pc-windows-msvc` is passed too (cl's conditions do not name a target).
+Unlike compile_commands.json, the command after `--` has no compiler program name. So a cl-style command (MSVC, clang-cl) is given `--driver-mode=cl` to be read as a clang-cl command, and when MSVC is selected the target `x86_64-pc-windows-msvc` is passed too (cl's conditions do not specify a target).
 
 **Where it is checked**:
 
@@ -229,7 +229,7 @@ Unlike compile_commands.json, the command after `--` has no compiler program nam
 
 The check is made for each package whose language is C++, with that package's settings: the package itself (when it is C++), and each compiled dependency that is C++ (dependencies of dependencies included, header-only libraries excepted). The `.cpp` files of a package whose language is C are not covered by this check.
 
-- Reason: a dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different answer from the build.
+- Reason: a dependency's sources are compiled with its own settings (the flags and defines of its `[build]` included), so checking with another package's settings would give a different result from the build.
 
 `cuno check` and `cuno lint` compile no dependency, so they make no check with a dependency's settings. Both still build the dependencies from the recipe index ([Dependencies specification](dependencies.md#building)), so those are checked as the build commands check them.
 
@@ -265,7 +265,7 @@ Inside cuno, in `[toolchain.version]` of `Cuno.toml`, and in output messages, MS
 
 Differences between compiler families (detection, translating `Cuno.toml` settings into flags, obtaining header dependency information, parsing diagnostic output) are **confined behind a single interface**.
 
-The kinds of compiler are one enumeration (`CompilerKind`), and each kind's answers are written in `match`es that name every kind. Adding a kind makes every place that must answer for it a compile error. Since additions by other developers are expected, the steps are written below.
+The kinds of compiler are one enumeration (`CompilerKind`), and how each kind is handled is decided in `match`es that name every kind. Adding a kind makes every place that must decide for it a compile error. Since additions by other developers are expected, the steps are written below.
 
 `[build]` settings in `Cuno.toml` (e.g. `warnings-as-errors = true`) are translated into each family's flags (`-Werror` / `/WX`).
 
@@ -277,13 +277,13 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
 
 1. **Write the spec first.** In this document, write where it is looked for and in what order, how its version is read, the conditions for choosing it, and its minimum version.
    - Add a column to every table in [Build specification](build.md#settings-and-flags), and check every flag against the real compiler.
-   - What the tables do not answer (how the runtime is chosen, how `check` works, LTO) is written with its reasons.
+   - What the tables do not decide (how the runtime is chosen, how `check` works, LTO) is written with its reasons.
 2. **Detection** (`cuno-toolchain`). Make a detection module for the compiler (GCC's is `gcc.rs`).
    - The search order: the `[toolchain.paths]` setting, `PATH`, then the distribution's standard places. The same file is listed once.
    - Read what choosing it needs, such as its version, whether it is a pre-release, its target and its runtime, from output that no language setting changes (GCC's `-dumpfullversion`, `-dumpmachine`). Run it in the environment the build gives it (GCC with its own directory added to `PATH`, and the variables a compiler is not given removed; [Internal structure specification](architecture.md), "Environment of a child program"), and in a working directory where it reads none of the project's files.
    - Look for it only when it is used: when it is chosen (`toolchain::ready` in `cuno-build`) and in `cuno doctor`. Builds with other compilers, `fmt` and `lint` do not start it.
    - The `[toolchain.paths]` setting is read through an accessor on `Settings` in `cuno-manifest` (GCC's is `Settings::gcc_path`). Check that `Tool` in `config.rs` has the tool, and add it to the settings table's test.
-3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and answer every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main answers:
+3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and write the result of every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main decisions:
    - Its name, its minimum version, whether it uses the MSVC toolset and the MSVC standard library, whether `check` compiles, and the driver it links with (`g++` for GCC's C++).
    - Its mapping to `CompilerName` in `cuno-manifest`, and where its `[toolchain.version]` lives (`Constraints::slot`).
 4. **Selection** (`select.rs`). Add the detection results to `Found`, and write the conditions for choosing a copy in `copy_of`.
@@ -294,7 +294,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
    - Add the environment variables it reads for itself to the list of variables a compiler is not given (`Child::Compiler` in `cuno-core`), so they are left out.
    - Give `Prepared` what identifies its commands for deciding what changed: its standard header directories (`Prepared::include_dirs`) and the runtime files it links into every program, so that a file of the same name appearing is not missed ([Build specification](build.md#deciding-what-changed)).
 6. **Flags** (`flags/`). Every row in `compile.rs` and `link.rs`, plus `library_files` (the file names its linker tries for a library, in the order it tries them), the color flags, the header dependency file, and the versions that accept each standard (`check_edition`).
-   - The command given to clang-based tools (`clang_tools.rs`) names the target and the version macro the build sees (`-fgnuc-version` for GCC; which version is told through which macro is answered in the per-family `match` of `ToolContext::of`).
+   - The command given to clang-based tools (`clang_tools.rs`) names the target and the version macro the build sees (`-fgnuc-version` for GCC; which version is told through which macro is decided in the per-family `match` of `ToolContext::of`).
    - For a compiler that does not use the MSVC standard library, clang-tidy's standard library check (`toolchain::tidy_compile`) is not made.
 7. **The test runtime** (`headers/cuno/` in `cuno-build`). Check that tests register with it (the `constructor` attribute, or MSVC's `.CRT$XCU`), that a normal build links without the runtime, that values such as a `long double` are shown right, and any `#pragma` it does not know.
 8. **Tests.**
@@ -509,7 +509,7 @@ A GCC whose preprocessing (`-dM -E`) fails is treated as one that cannot run, no
 
 - Reason: a GCC that cannot preprocess cannot build either. Treating it as MSVCRT would tell a user who has a UCRT GCC installed to install a UCRT GCC.
 
-One whose `--version` first line contains `clang version` (a Clang named `gcc`, such as a `gcc -> clang` link) is not GCC, and is left out with the reason `it is clang, not gcc`, whatever it answers to `-dumpfullversion`.
+One whose `--version` first line contains `clang version` (a Clang named `gcc`, such as a `gcc -> clang` symbolic link) is not GCC, and is left out with the reason `it is clang, not gcc`, whatever its response to `-dumpfullversion`.
 
 - Reason: a Clang named `gcc` prints nothing for `-dumpfullversion` (Ubuntu's Clang 18 prints `no input files` and exits with success), so it would otherwise be left out as printing no version, which is not what is wrong. Even if it printed one, that would be Clang's version, and selecting it as GCC would run Clang with GCC's flags.
 
@@ -590,7 +590,7 @@ Settings decided by the project (`Cuno.toml`) take precedence over personal glob
 
 Outside a project (for example when `cuno doctor` runs outside one), there are no project layers (`.cuno/config.toml` and `[toolchain]` in `Cuno.toml`), so the compiler is chosen in the order `--compiler` → `CUNO_COMPILER` → user-level config → automatic selection.
 
-- Reason: to match the compiler a `cuno build` in a new project would use. Looking only at automatic selection could diagnose MSVC for a user whose user-level config selects clang, answer "no problem", and leave the following build to fail.
+- Reason: to match the compiler a `cuno build` in a new project would use. Looking only at automatic selection could diagnose MSVC for a user whose user-level config selects clang, return "no problem", and leave the following build to fail.
 
 If a compiler name cuno does not know is selected, it is an error (exit code 3). cuno does not warn and build with another compiler.
 

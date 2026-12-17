@@ -68,7 +68,7 @@ exceptions = true          # C++ の例外を使うか（true / false）
 rtti = true                # C++ の RTTI を使うか（true / false）
 precompiled-header = ""    # プリコンパイルヘッダ（任意）
 unity = false              # ユニティビルドを使うか（true / false）
-unity-exclude = []         # ユニティビルドの束に含めないソースのパターン
+unity-exclude = []         # ユニティビルドでまとめないソースのパターン
 
 [build.msvc]               # コンパイラごとの生フラグ（msvc / clang / clang-cl / gcc）
 flags = []
@@ -121,7 +121,7 @@ lto = false
 **エラーにする**（終了コード 3）: 無視すると、利用者の意図と違うものが黙ってビルドされるもの。
 
 - `[lib] sources`
-- `.cuno/config.toml` の `[target.<ビルド対象環境>]`、`--target`
+- `.cuno/config.toml` の `[target.<ターゲット>]`、`--target`
 - `[dependencies]` の `link`・`default-features`・`optional`・`package`
   - 理由: `package` は依存の名前を変え、`optional` は依存を使うかを変える。無視すると、書いたものと違うパッケージを使ったり、使わないはずの依存をリンクしたりする。
 
@@ -232,7 +232,7 @@ msvc = ">=19.29"     # cl.exe のバージョン（VS の製品バージョン�
 clang = ">=17"
 ```
 
-- キー: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang`。`apple-clang` の版は Apple の番号（Xcode に合わせたもの）で、`clang` の LLVM の番号とは別（[ツールチェーンの仕様](toolchain.md#macos)）。
+- キー: `msvc` / `clang` / `clang-cl` / `gcc` / `apple-clang`。`apple-clang` のバージョンは Apple の番号（Xcode に合わせたもの）で、`clang` の LLVM の番号とは別（[ツールチェーンの仕様](toolchain.md#macos)）。
 - 値: 比較演算子 `>=` / `>` / `<=` / `<` / `=` とバージョンの組。カンマ区切りで複数の条件を組み合わせられる（例: `">=17, <19"`）。
 - 照合は**書かれた桁まで**比較する。`"=19.40"` は `19.40.33811` に一致し、`">=17"` は `17.0.6` に一致する。
 - 書かれていないコンパイラには制約をかけない。最低バージョンは [ツールチェーンの仕様](toolchain.md) に従う。
@@ -263,7 +263,7 @@ clang = ">=17"
 | `rtti` | `true` | C++ の RTTI を使うか（C では無視） |
 | `precompiled-header` | なし | プリコンパイルヘッダとして扱うヘッダのパス（パッケージのルートから。[ビルドの仕様](build.md#ビルド設定)） |
 | `unity` | `false` | ユニティビルドを使うか（[ビルドの仕様](build.md#ビルド設定)） |
-| `unity-exclude` | `[]` | ユニティビルドの束に含めないソースのパターン（パッケージのルートからのパス） |
+| `unity-exclude` | `[]` | ユニティビルドでまとめないソースのパターン（パッケージのルートからのパス） |
 | `target-dir` | `target/` | 出力先（[ビルドの仕様](build.md)、下記） |
 
 `links` には名前だけを書く。cuno が各コンパイラの形式に変換する（[ビルドの仕様](build.md#設定とフラグの対応)）。ライブラリのあるディレクトリは `lib-dirs` に書く。
@@ -346,7 +346,7 @@ links = ["d3d12", "dxgi"]
 | `android` | Android 向けのビルドのとき |
 | `wasm` | WebAssembly 向けのビルドのとき |
 
-- 「どの OS 向けか」はビルド対象環境で判定する（ビルドするマシンの OS ではない）。
+- 「どの OS 向けか」はターゲットで判定する（ビルドするマシンの OS ではない）。
 - Rust の `cfg(...)` のような条件式は使わない。名前付きの表だけにする。
   - 理由: 条件式は読みにくくなる。
 
@@ -440,7 +440,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 | `tag` / `rev` / `branch` | `git` で取り出すもの。どれか 1 つ。なければ既定のブランチ |
 | `url` | 圧縮ファイル（.zip / .tar.gz）の URL |
 | `path` | ローカルのパッケージ。この `Cuno.toml` のディレクトリからの相対パスか、絶対パス |
-| `version` | 取得したパッケージの版が満たすべき条件 |
+| `version` | 取得したパッケージのバージョンが満たすべき条件 |
 | `allow-build` | その依存のカスタムルール（[ビルドの仕様](build.md#カスタムルール)）を実行してよいか（`true` / `false`）。既定は `false`（下記） |
 
 - `git`・`url`・`path` のどれか 1 つが要る。
@@ -610,7 +610,7 @@ sdl3 = { workspace = true }
 ### 共有するもの
 
 - 出力先は、ワークスペースのルートの `target/` 1 つ（`.cuno/config.toml` の `target-dir` で変えられる）。メンバーの中で実行しても同じ。2 つのメンバーの実行ファイルが同じ名前ならエラー（終了コード 3）。
-- `Cuno.lock` は、ワークスペースのルートに 1 つ。全メンバーの依存を 1 つのグラフとして解決し、同じライブラリは 1 つの版にそろう（[依存ライブラリの仕様](dependencies.md#解決)）。
+- `Cuno.lock` は、ワークスペースのルートに 1 つ。全メンバーの依存を 1 つのグラフとして解決し、同じライブラリは 1 つのバージョンにそろう（[依存ライブラリの仕様](dependencies.md#解決)）。
   - メンバーは、パッケージ 1 つのときのルートと同じく、出どころのない項目として並べる。ワークスペース自体は記録しない。
   - 依存は、コマンドの対象にかかわらず全メンバーの分を解決する。レシピのビルドに使うツール（CMake・Ninja）の取得とライセンスの警告（[依存ライブラリの仕様](dependencies.md#ビルド)）は、コマンドの対象のメンバーとその依存の分だけ行う。
     - 理由: ビルドしないメンバーのためにネットワークへ出たり、関係のない警告を出したりしない。
@@ -620,7 +620,7 @@ sdl3 = { workspace = true }
   - 理由: 同じ出力先に違う設定でビルドした依存を置くと、どちらかのメンバーが違う設定の依存とリンクされる。
 - ワークスペースのメンバーは 1 つのコンパイラを使う。メンバーごとに選ばれるコンパイラ（[ツールチェーンの仕様](toolchain.md)）が違えば、どのメンバーをビルドするかにかかわらず、コンパイラを使うコマンドはエラー（終了コード 3）で、メンバーとコンパイラを示す。
   - 理由: ルートの `compile_commands.json` は、どのメンバーをビルドしても全メンバーを 1 つのコンパイラのコマンドで記述する。メンバーごとに違えば、`-p` で選んだメンバーのコンパイラで他のメンバーが書かれ、エディタが違うコマンドで解析する。2 つのメンバーが同じパスの出力（同じ名前の実行ファイルなど）を作るときもエラー（終了コード 3）。依存はそれを使うパッケージの profile の設定でもビルドされるので、共有する依存がメンバーごとに違う設定でビルドされることになるときも、同じくエラー（終了コード 3）で、その依存を示す。
-- `compile_commands.json` は、ワークスペースのルートに 1 つ。どのメンバーをビルドしても、全メンバーのソースを載せる。メンバーの中に `compile_commands.json` があれば（以前の版が書いたものなど）、エディタはそれをルートのものより先に読むので、消すよう警告する。cuno は消さない。
+- `compile_commands.json` は、ワークスペースのルートに 1 つ。どのメンバーをビルドしても、全メンバーのソースを載せる。メンバーの中に `compile_commands.json` があれば（以前のバージョンが書いたものなど）、エディタはそれをルートのものより先に読むので、消すよう警告する。cuno は消さない。
 - `.cuno/config.toml` は、ワークスペースのルートのものを読む。メンバーの中の `.cuno/config.toml` は読まない。
 - メンバーのカスタムルール（[ビルドの仕様](build.md#カスタムルール)）は、`allow-build` なしで実行する。メンバーは利用者自身のパッケージのため。
 
@@ -681,7 +681,7 @@ sdl3 = { workspace = true }
 `[workspace.package]` の値は、メンバーが `<キー>.workspace = true` と書いたキーだけ受け継ぐ。書けるキーは `version`・`c-std`・`cxx-std`・`license`。
 
 - メンバーが受け継ぐと書いたキーがワークスペースにない、または書けるキー以外ならエラー（終了コード 3）。
-- 理由: 版や規格はパッケージごとに違いうるので、受け継ぐことをメンバーに書かせる。
+- 理由: バージョンや規格はパッケージごとに違いうるので、受け継ぐことをメンバーに書かせる。
 
 ### `[workspace.dependencies]`
 
@@ -783,7 +783,7 @@ cuno の環境変数（`CUNO_HOME`・`CUNO_COMPILER`・`CUNO_TARGET_DIR`）は�
 
 - 理由: `[build.<compiler>]` の生フラグだけでも、コンパイラにプラグインを読ませるなどして任意のコードを実行させられる。ビルドする時点で、そのプロジェクトはすでに信用されている。
 - 理由: ツールのパスだけを制限しても安全にはならず、リポジトリに LLVM を同梱するプロジェクトが使えなくなる。
-- `cuno doctor` と `cuno toolchain` も、その場所のビルドが選ぶものを示すために、同じ設定でツールを実行して版を調べる。
+- `cuno doctor` と `cuno toolchain` も、その場所のビルドが選ぶものを示すために、同じ設定でツールを実行してバージョンを調べる。
   - 理由: プロジェクトの層を外すと、示すものが実際のビルドと食い違う。
 - `cuno lint` は、ビルドと同じコンパイラと `Cuno.toml` のフラグで解析する（[開発ツールの仕様](dev-tools.md)）。
   - 理由: ツールの場所だけをビルドと変えると、ビルドとは別のコンパイラで解析した結果を示すことになる。フラグを渡す時点で信用していることも変わらない。
@@ -808,7 +808,7 @@ warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is c
 warning: cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there
 ```
 
-- 理由: IDE やエディタの拡張は、フォルダーを開いただけで `cuno metadata` を実行することがある。利用者が設定を確かめる前に、プロジェクトが名指すものを実行しない。コンパイラの版を調べるには、そのコンパイラを実行する必要がある。
+- 理由: IDE やエディタの拡張は、フォルダーを開いただけで `cuno metadata` を実行することがある。利用者が設定を確かめる前に、プロジェクトが指定するものを実行しない。コンパイラのバージョンを調べるには、そのコンパイラを実行する必要がある。
 
 ビルド系コマンドの信用にも例外があり、プロジェクトに置かれた層の `target-dir` はプロジェクトの中に限る（[ビルドの仕様](build.md#出力先ディレクトリ)）。`cuno clean` は何も実行せずに出力先を削除するため、ビルドとは別の扱いにする。
 
@@ -828,7 +828,7 @@ clang = "C:/LLVM/bin/clang.exe"
 clang-format = "C:/LLVM/bin/clang-format.exe"
 clang-tidy = "C:/LLVM/bin/clang-tidy.exe"
 
-[target.aarch64-linux-android] # ビルド対象環境ごとの設定
+[target.aarch64-linux-android] # ターゲットごとの設定
 ndk = "C:/Android/ndk/27.0"
 
 [term]
@@ -839,7 +839,7 @@ verbose = false                # 詳しく表示するか（true / false）
 path = "D:/recipes"            # 手元のディレクトリをインデックスとして使う
 
 [vendor]                       # vendor した依存（プロジェクト単位の config のみ）
-dir = "vendor"                 # cuno vendor が写したソースの場所
+dir = "vendor"                 # cuno vendor がコピーしたソースの場所
 
 [alias]                        # コマンドの別名
 b = "build"
@@ -863,7 +863,7 @@ rr = "run --release"
 |---|---|---|
 | `compiler` | なし | このマシンで使うコンパイラ。値は `Cuno.toml` の `compiler` と同じ |
 
-プロジェクト単位の `compiler` は `Cuno.toml` より優先し、ユーザー単位の `compiler` は `Cuno.toml` より劣後する（[ツールチェーンの仕様](toolchain.md)）。
+プロジェクト単位の `compiler` は `Cuno.toml` より優先し、ユーザー単位の `compiler` は `Cuno.toml` より優先度が低い（[ツールチェーンの仕様](toolchain.md)）。
 
 #### `[toolchain.paths]`
 
@@ -877,15 +877,15 @@ rr = "run --release"
 
 `clang` / `clang-cl` / `gcc` / `clang-format` / `clang-tidy` / `sccache` / `ccache` には、実行ファイルのパスを書く。
 
-#### `[target.<ビルド対象環境>]`
+#### `[target.<ターゲット>]`
 
-クロスコンパイル用。ビルド対象環境ごとに、必要なツールの場所などを書く（例: Android の `ndk`、WebAssembly の `emsdk`）。未実装で、書くとエラーにする（上の「未実装の項目」）。全項目は未決。
+クロスコンパイル用。ターゲットごとに、必要なツールの場所などを書く（例: Android の `ndk`、WebAssembly の `emsdk`）。未実装で、書くとエラーにする（上の「未実装の項目」）。全項目は未決。
 
 #### `[term]`
 
 | 項目 | 既定値 | 説明 |
 |---|---|---|
-| `color` | `"auto"` | 色付け。値は `--color` と同じ。`--color` より劣後し、環境変数 `NO_COLOR` より優先する（[コマンドの仕様](commands.md#全コマンドで使えるもの)） |
+| `color` | `"auto"` | 色付け。値は `--color` と同じ。`--color` より優先度が低く、環境変数 `NO_COLOR` より優先する（[コマンドの仕様](commands.md#全コマンドで使えるもの)） |
 | `verbose` | `false` | 詳しく表示するか |
 
 `verbose`:
@@ -911,7 +911,7 @@ rr = "run --release"
 
 | 項目 | 既定値 | 説明 |
 |---|---|---|
-| `dir` | なし | `cuno vendor` が依存のソースを写したディレクトリ。あれば依存を取得せず、ここから使う（[依存ライブラリの仕様](dependencies.md#vendor依存をリポジトリに置く)） |
+| `dir` | なし | `cuno vendor` が依存のソースをコピーしたディレクトリ。あれば依存を取得せず、ここから使う（[依存ライブラリの仕様](dependencies.md#vendor依存をリポジトリに置く)） |
 
 プロジェクト単位の `.cuno/config.toml` だけに書ける。ユーザー単位の config に書くと、知らないキーと同じく警告して無視する。
 
@@ -951,5 +951,5 @@ rr = ["run", "--release", "--bin", "my app"]   # 空白を含む引数はリス�
 
 ## 未決
 
-- `[target.<ビルド対象環境>]` の全項目
+- `[target.<ターゲット>]` の全項目
 - ワークスペースの `members` にパターン（`*`）を書けるようにするか

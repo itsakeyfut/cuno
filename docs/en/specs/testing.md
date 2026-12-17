@@ -77,7 +77,7 @@ cuno_test("add works") {
 | `cuno_expect_crash("text")` | Expects the process to terminate abnormally from this point on (see "Tests that expect a crash" below) |
 | `cuno_check(expr)` / `cuno_require(expr)` | Whether the expression is true. check continues, require aborts |
 | `cuno_check_false(expr)` / `cuno_require_false(expr)` | Whether the expression is false |
-| `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge(a, b)` | Comparisons. Display the values of both sides on failure (`cuno_require_` versions also exist). Strings are compared by content, and C++ types with that type's operators (see "Comparing and displaying values" below) |
+| `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge(a, b)` | Comparisons. Display the values of both sides on failure (counterparts starting with `cuno_require_` also exist). Strings are compared by content, and C++ types with that type's operators (see "Comparing and displaying values" below) |
 | `cuno_check_approx(a, b, tolerance)` | Floating-point comparison |
 | `cuno_info(...)` | Supplementary information displayed together with a failure |
 | `cuno_skip(reason)` | Marks the test as skipped |

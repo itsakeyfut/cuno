@@ -25,7 +25,7 @@ A file whose first line is not that mark (such as a `.clang-format` the user wro
 warning: kept the hand-written `.clang-format`; remove it to have cuno write it from Cuno.toml
 ```
 
-- Reason: in an existing repository managed with git, silently overwriting would lose the user's file. Writing through a link would rewrite a file outside the project.
+- Reason: in an existing repository managed with git, silently overwriting would lose the user's file. Writing through a symbolic link would rewrite a file outside the project.
 
 When the content has not changed, the file is not rewritten (so the editor does not have to reload its settings).
 
@@ -75,13 +75,13 @@ A value that cannot be read as a pattern (such as `***`) is an error (exit code 
 
 - Reason: if fmt and lint decided their targets differently, the same file could be analyzed by one and not formatted by the other. Looking only at fixed directories, a file placed outside `src/` would be used by `build` and `lint` yet pass `fmt --check` unformatted. It would also go against not enforcing a layout (design principle 3 in [concept](../concept.md)).
 
-`cuno fmt` does not rewrite a link to a file (a symbolic link). It leaves it out of its targets and prints the following warning.
+`cuno fmt` does not rewrite a symbolic link to a file. It leaves it out of its targets and prints the following warning.
 
 ```text
 warning: `src/x.cpp` is a link; cuno fmt leaves it
 ```
 
-- Reason: a link can point outside the project, and writing through it would silently rewrite a file that is not the user's. The build uses a link as a source ([Project layout specification](project-layout.md#source-collection-and-linking)), but only reads it and never writes it.
+- Reason: a symbolic link can point outside the project, and writing through it would silently rewrite a file that is not the user's. The build uses a symbolic link as a source ([Project layout specification](project-layout.md#source-collection-and-linking)), but only reads it and never writes it.
 
 A hard link cannot be told apart by its path. Because `cuno fmt` replaces a file rather than rewriting it, the link is broken and the file under the other name keeps its old content.
 

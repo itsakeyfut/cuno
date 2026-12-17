@@ -159,14 +159,14 @@ help: cuno reads .zip and .tar.gz archives
 
 If the extracted contents have no `Cuno.toml` at the top level, cuno looks inside their only directory (the shape of GitHub's archives).
 
-- On Windows, the symbolic links an archive holds are not extracted (everything else is). The archive's contents are listed before extracting, and it is extracted without the links (the names left out are handed to `tar` in a file, so that any number of them works). A link with one of the following names cannot be left out, so nothing is extracted and it is an error (exit code 3): one holding `*`, `?`, `[` or `\` (which `tar` reads as a pattern), and one holding a character outside printable ASCII (Windows' `tar` lists in the console's code page, not as the name is). A character the code page has a substitute for (`é` listed as `e`, for instance) cannot be told apart, and becomes `tar`'s extraction error. On Linux and macOS, links are extracted too.
+- On Windows, the symbolic links an archive holds are not extracted (everything else is). The archive's contents are listed before extracting, and it is extracted without the symbolic links (the names left out are handed to `tar` in a file, so that any number of them works). A symbolic link with one of the following names cannot be left out, so nothing is extracted and it is an error (exit code 3): one holding `*`, `?`, `[` or `\` (which `tar` reads as a pattern), and one holding a character outside printable ASCII (Windows' `tar` lists in the console's code page, not as the name is). A character the code page has a substitute for (`é` listed as `e`, for instance) cannot be told apart, and becomes `tar`'s extraction error. On Linux and macOS, symbolic links are extracted too.
 
   ```text
   error: <URL> holds the link <name>, which cuno cannot leave out on Windows
   help: cuno cannot use this archive on Windows
   ```
 
-  - Reason: Windows' `tar` cannot create a symbolic link without the privilege to, and fails the whole extraction. A link that has nothing to do with the library (such as one inside tinygltf's `attic/`) would make the library unusable. If the library uses a link that was skipped, compiling it fails, saying the file is missing.
+  - Reason: Windows' `tar` cannot create a symbolic link without the privilege to, and fails the whole extraction. A symbolic link that has nothing to do with the library (such as one inside tinygltf's `attic/`) would make the library unusable. If the library uses a symbolic link that was skipped, compiling it fails, saying the file is missing.
 - `tar` is passed none of the environment variables that change its behavior (`TAR_READER_OPTIONS` and so on). `tar` refuses entries that would be written outside the target through `..` or an absolute path (its default behavior).
 - Linux's `unzip` is likewise passed none of the environment variables that change its behavior (`UNZIP`, `UNZIPOPT`, `ZIPINFO`, `ZIPINFOOPT`). Before extracting, cuno lists the names inside; if any name points outside the target through `..`, an absolute path or a drive, nothing is extracted and it is an error (exit code 3).
 
@@ -572,7 +572,7 @@ One file per library (`<first two characters of the name>/<name>.toml`). How to 
   verified-sha256 = "ea79bc5feffc254c87291980c2d0bce9acebb68c4983b79f961dcd2cb8a611a0"
   ```
 
-  - The tags are listed with `git ls-remote --tags <git>`. Only tags whose `{version}` part of `tag-pattern` reads as a version are used, and one with only two parts, such as `3.4`, is read as `3.4.0`. A pre-release version (`3.5.0-rc1` and so on) is not chosen unless named with `@` or a requirement. A `git` that is empty or starts with `-` is an error when the recipe is read (exit code 3).
+  - The tags are listed with `git ls-remote --tags <git>`. Only tags whose `{version}` part of `tag-pattern` reads as a version are used, and one with only two parts, such as `3.4`, is read as `3.4.0`. A pre-release version (`3.5.0-rc1` and so on) is not chosen unless specified with `@` or a requirement. A `git` that is empty or starts with `-` is an error when the recipe is read (exit code 3).
   - `{tag}` in `url-pattern` is filled with the chosen version's tag, exactly as upstream wrote it (choosing `3.4.0` gives the tag `3.4`). `{version}` is filled with the version.
   - Reason: a new upstream release can be used without changing the index. Git tags can be listed for repositories outside GitHub too, with no rate limit.
   - A recipe that writes `verified` writes that version's archive's SHA-256 in `verified-sha256` (only one of the two is an error when the recipe is read, exit code 3). When that version is fetched, it is checked against this value even with nothing recorded in `Cuno.lock` (if it differs, it is the same error as for a `[[version]]` version). If `Cuno.lock` records that version with a different SHA-256, it is an error too (exit code 3).
