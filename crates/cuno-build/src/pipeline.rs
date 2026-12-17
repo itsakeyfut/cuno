@@ -1513,13 +1513,14 @@ fn plan_dependency(
     let inputs = link_inputs(dependency, built, request);
     inputs.add_to(&mut link.build);
     // A match, so adding a kind requires deciding what a dependent links.
+    // A library holding C++ counts as C++ for the dependent's link, static
+    // or shared: the C++ driver brings what a shared library cannot link
+    // itself, such as clang's sanitizer runtime for C++
+    // (`docs/en/specs/build.md`, "Linking").
+    let holds_cxx = sources.body.iter().any(|s| s.lang == Lang::Cxx);
     let (library, cxx) = match dependency.manifest.lib.as_ref().map(|lib| lib.kind) {
-        Some(LibKind::Static) => (
-            Some(Library::Static(name)),
-            sources.body.iter().any(|s| s.lang == Lang::Cxx),
-        ),
-        // A DLL is linked with the C++ runtime it needs.
-        Some(LibKind::Shared) => (Some(Library::Shared(name)), false),
+        Some(LibKind::Static) => (Some(Library::Static(name)), holds_cxx),
+        Some(LibKind::Shared) => (Some(Library::Shared(name)), holds_cxx),
         Some(LibKind::HeaderOnly) | None => (None, false),
     };
     let offset = graph.steps.len();
@@ -3046,6 +3047,68 @@ pub(crate) mod tests {
                 link.args
             );
         }
+    }
+
+    /// A C package that links a shared library holding C++, cuno's own or
+    /// a recipe's, links with the C++ driver; one whose shared libraries
+    /// hold only C keeps the C driver (`docs/en/specs/build.md`,
+    /// "Linking"). Under clang's sanitizers only the C++ driver brings
+    /// the runtime's C++ part.
+    ///
+    /// Mutations:
+    /// - in `plan_dependency`, count a shared library as C++ never;
+    /// - in `plan_recipe`, count a shared recipe library as C++ never;
+    /// - count every shared library as C++.
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_c_package_links_a_shared_cxx_library_with_the_cxx_driver() {
+        let driver = |own_cxx: bool, recipe_cxx: bool| -> String {
+            let (root, manifest) = package_with("c-std = \"c17\"\n", &[]);
+            std::fs::remove_file(root.path().join("src/main.cpp")).unwrap();
+            std::fs::write(
+                root.path().join("src/main.c"),
+                "int main(void) { return 0; }\n",
+            )
+            .unwrap();
+            let mut app = ResolvedPackage::new(root.path(), manifest);
+            let source = if own_cxx { "geo.cpp" } else { "geo.c" };
+            let (dir, geo) = package_with("[lib]\nkind = \"shared\"\n", &[source]);
+            std::fs::remove_file(dir.path().join("src/main.cpp")).unwrap();
+            let mut geo = ResolvedPackage::new(dir.path(), geo);
+            geo.manifest.package.name = "geo".into();
+            app.dependencies.push(std::sync::Arc::new(geo));
+            let (recipes, mini) = package_with("[lib]\nkind = \"shared\"\n", &[]);
+            let mut mini = ResolvedPackage::new(recipes.path(), mini);
+            mini.manifest.package.name = "mini".into();
+            if !recipe_cxx {
+                mini.manifest.package.lang = cuno_manifest::Lang::C;
+            }
+            mini.kind = PackageKind::Recipe(Box::new(RecipeBuild {
+                source: recipes.path().join("source"),
+                editable: false,
+                dir: recipes.path().join("recipes/mini"),
+                builds: recipes.path().join("builds"),
+                options: Default::default(),
+                links: vec!["mini".to_owned()],
+                features: Vec::new(),
+                cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
+                ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
+            }));
+            app.dependencies.push(std::sync::Arc::new(mini));
+            let planned = planned_for(&app, Target::native(HostOs::Linux).unwrap());
+            let link = (planned.graph.steps.iter())
+                .find(|s| matches!(&s.kind, StepKind::Link { .. }))
+                .unwrap();
+            link.program
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(driver(true, false), "clang++.exe", "cuno's own C++ library");
+        assert_eq!(driver(false, true), "clang++.exe", "a C++ recipe");
+        assert_eq!(driver(false, false), "clang.exe", "C libraries only");
     }
 
     /// A package depending on a shared recipe library `mini`, its two

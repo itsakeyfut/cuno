@@ -592,15 +592,17 @@ pub(crate) fn plan_recipe(
             installed
         };
     }
+    // A recipe holds C++ unless it declares C. Its library counts as C++
+    // for the dependent's link whether static or shared: the C++ driver
+    // brings what a shared library cannot link itself, such as clang's
+    // sanitizer runtime for C++ (`docs/en/specs/build.md`, "Linking").
+    let cxx = dependency.manifest.package.lang == cuno_manifest::Lang::Cxx;
     for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
             package: name.clone(),
-            // A DLL already links the C++ runtime it needs; a static
-            // library may contain C++, and only GCC's link has to be told
-            // so.
             library: DependencyLibrary {
                 file: copied(file),
-                cxx: !shared,
+                cxx,
             },
             step: copy_step,
         });
