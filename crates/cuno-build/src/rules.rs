@@ -291,7 +291,9 @@ fn inputs(
     let mut all = Vec::new();
     for glob in &rule.inputs {
         let found = matches(glob, root, target_dir, case)?;
-        if found.is_empty() {
+        // A pattern matching nothing is a mistyped one, unless the rule says
+        // its sources may not exist yet (build.md, "Custom rules").
+        if found.is_empty() && !rule.allow_empty {
             return Err(rule_error(
                 rule,
                 format!("`{glob}` in `inputs` of the rule matches no file"),

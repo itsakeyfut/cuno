@@ -168,6 +168,9 @@ pub struct Rule {
     pub command: Vec<Template>,
     /// `outputs`, paths from the rule's output directory.
     pub outputs: Vec<Template>,
+    /// `allow-empty`: its inputs may match no file, and then it runs
+    /// nothing (`docs/en/specs/build.md`, "Custom rules").
+    pub allow_empty: bool,
     /// Where it is written, for an error found when the build is planned.
     pub location: Location,
 }
@@ -322,6 +325,7 @@ mod tests {
             inputs: vec![Glob::parse("*.x").unwrap()],
             command: args.iter().map(|a| Template::parse(a).unwrap()).collect(),
             outputs: vec![Template::parse("{stem}.y").unwrap()],
+            allow_empty: false,
             location: Location {
                 file: "Cuno.toml".into(),
                 line: 1,

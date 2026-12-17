@@ -1212,3 +1212,42 @@ fn a_dependency_s_generated_files_are_searched_where_it_is() {
         run.stderr
     );
 }
+
+/// A rule with `allow-empty = true` whose patterns match no file builds and
+/// runs nothing, and runs once a file it matches appears; the same rule
+/// without it is refused, naming the pattern (`build.md`, "Custom rules",
+/// "Errors").
+///
+/// Mutation: drop the error for every rule; ignore `allow-empty`; this
+/// test fails.
+#[test]
+fn a_rule_may_be_written_before_its_sources() {
+    if compiler().is_none() {
+        return;
+    }
+    let rule = |extra: &str| {
+        format!(
+            "[[build.rule]]\ninputs = [\"shaders/cs/*.hlsl\"]\n\
+             command = [\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"]\noutputs = [\"{{stem}}.cso\"]\n{extra}"
+        )
+    };
+    let p = project(&rule("allow-empty = true\n"), MAIN);
+    let run = build(&p);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(runs(&p).is_empty());
+    std::fs::create_dir_all(p.path().join("shaders/cs")).unwrap();
+    std::fs::write(p.path().join("shaders/cs/blur.hlsl"), "x").unwrap();
+    let run = build(&p);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(runs(&p), ["shaders/cs/blur.hlsl"]);
+
+    let strict = project(&rule(""), MAIN);
+    let run = build(&strict);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("`shaders/cs/*.hlsl` in `inputs` of the rule matches no file"),
+        "{}",
+        run.stderr
+    );
+}
