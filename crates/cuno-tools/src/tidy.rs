@@ -24,14 +24,14 @@ pub const MARKER: &str =
 const RECOMMENDED: &[&str] = &[
     "bugprone-*",
     "-bugprone-easily-swappable-parameters",
-    // Any static object of a standard type that allocates is a finding
-    // (`static const std::string`), and a throw there stops the program
-    // at start-up (`dev-tools.md`, "Contents of the presets").
+    // Any static object of a standard type that allocates is reported
+    // (`static const std::string`), and a throw there stops the program at
+    // start-up (`dev-tools.md`, "Contents of the presets").
     "-bugprone-throwing-static-initialization",
-    // With exceptions on (the default), any `main` that prints is a finding:
-    // the stream may throw. An exception that escapes stops the program
-    // loudly; `warn` puts the check back (`dev-tools.md`, "Contents of the
-    // presets").
+    // With exceptions on (the default), any `main` that prints is reported,
+    // because the stream may throw. An exception that escapes stops the
+    // program loudly anyway; `warn` turns the check back on
+    // (`dev-tools.md`, "Contents of the presets").
     "-bugprone-exception-escape",
     "clang-analyzer-*",
     "performance-*",
@@ -51,8 +51,9 @@ const STRICT: &[&str] = &[
     "-readability-identifier-length",
 ];
 
-/// clang-tidy's `Checks` and `WarningsAsErrors` for `lint`, each a list of globs that clang-tidy applies in order, the last
-/// that matches a check deciding it.
+/// clang-tidy's `Checks` and `WarningsAsErrors` for `lint`, each a list of
+/// globs that clang-tidy applies in order: the last glob that matches a
+/// check decides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TidyConfig {
     /// Which checks run.
@@ -62,12 +63,12 @@ pub struct TidyConfig {
 }
 
 /// The configuration for `lint` (`dev-tools.md`, "allow / warn / deny"),
-/// ordered so that clang-tidy's last-match-wins gives the spec's
+/// ordered so that clang-tidy's last-match-wins rule gives the spec's
 /// precedence: the preset's checks; the user's wildcards, broadest first;
-/// the preset's exclusions, which only a name brings back; the user's
-/// names. At each rank `allow`, then `warn`, then `deny`, so the stronger
-/// wins. C++-only checks in a C package are left to clang-tidy, which does
-/// not run them on C.
+/// the preset's exclusions, which only a plain name can turn back on; the
+/// user's names. Within each rank `allow` comes first, then `warn`, then
+/// `deny`, so the stronger wins. C++-only checks in a C package are left to
+/// clang-tidy, which does not run them on C.
 pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
     let preset: Vec<&str> = match lint.preset {
         LintPreset::None => Vec::new(),
@@ -78,7 +79,7 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
         preset.into_iter().partition(|g| g.starts_with('-'));
 
     // Every user pattern with its rank: wildcards by the length before `*`
-    // (narrower later), names last; then allow < warn < deny.
+    // (narrower later), plain names last; then allow < warn < deny.
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum List {
         Allow,
@@ -127,9 +128,9 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
     }
 }
 
-/// `.clang-tidy` for `lint`. With an empty
-/// `HeaderFilterRegex`, clang-tidy reports no header's findings unless
-/// asked on its command line: `cuno lint` asks, and keeps the package's.
+/// `.clang-tidy` for `lint`. With an empty `HeaderFilterRegex`, clang-tidy
+/// reports no findings in headers unless its command line asks for them;
+/// `cuno lint` asks, and keeps the package's own.
 pub fn clang_tidy_file(lint: &Lint) -> String {
     let config = clang_tidy_config(lint);
     let mut text = format!(
@@ -137,9 +138,9 @@ pub fn clang_tidy_file(lint: &Lint) -> String {
         config.checks.join(","),
         config.warnings_as_errors.join(","),
     );
-    // Each check's options, in name order so the same `Cuno.toml` writes
-    // the same file; a value single-quoted, its `'` doubled, as YAML reads
-    // it (`docs/en/specs/dev-tools.md`, "check-options").
+    // Each check's options, in name order so the same `Cuno.toml` always
+    // writes the same file. A value is single-quoted with its `'` doubled,
+    // as YAML reads it (`docs/en/specs/dev-tools.md`, "check-options").
     let options: Vec<_> = lint
         .check_options
         .iter()
@@ -163,8 +164,8 @@ pub fn any_check(config: &TidyConfig) -> bool {
     config.checks.iter().any(|glob| !glob.starts_with('-'))
 }
 
-/// The names in `lint`'s lists that match no check in `known`, with the
-/// list each is in: a misspelt `deny` would otherwise do nothing, silently.
+/// The names in `lint`'s lists that match no check in `known`, each with
+/// its list: a misspelt `deny` entry would otherwise silently do nothing.
 pub fn unknown_names<'a>(lint: &'a Lint, known: &[String]) -> Vec<(&'static str, &'a str)> {
     let mut unknown = Vec::new();
     for (list, names) in [
@@ -173,8 +174,8 @@ pub fn unknown_names<'a>(lint: &'a Lint, known: &[String]) -> Vec<(&'static str,
         ("lint.deny", &lint.deny),
     ] {
         for name in names {
-            // The compiler's own warnings, which `--list-checks` does not
-            // list, are checks all the same.
+            // The compiler's own warnings are checks too, though
+            // `--list-checks` does not list them.
             if name.starts_with("clang-diagnostic-") {
                 continue;
             }
@@ -228,9 +229,9 @@ pub struct ClangTidy<'a> {
     pub env: &'a Env,
     /// How many sources at once (one under `fix`).
     pub jobs: usize,
-    /// `--fix`: fix the sources themselves, headers left alone.
+    /// `--fix`: fix the sources themselves, leaving headers alone.
     pub fix: bool,
-    /// Where `--fix` writes the fixes it looks at first.
+    /// Where `--fix` first exports the fixes, so cuno can check them.
     pub scratch: &'a Path,
 }
 
@@ -244,12 +245,12 @@ pub struct Linted {
     pub warnings: usize,
     /// How many are errors (`deny`, or a compile error).
     pub errors: usize,
-    /// How many `--fix` fixed; neither warnings nor errors any more.
+    /// How many `--fix` fixed; these are no longer warnings or errors.
     pub fixed: usize,
-    /// Sources clang-tidy could not analyse, with why.
+    /// Sources clang-tidy could not analyse, with the reason.
     pub failed: Vec<(PathBuf, String)>,
-    /// Under `--fix`, sources left unfixed because a fix would change the
-    /// file given, which cuno may not write, and why
+    /// Under `--fix`, sources left unfixed because a fix would change a
+    /// file cuno may not write, with the reason
     /// ([`crate::write::Refusal`]).
     pub not_fixed: Vec<(PathBuf, PathBuf, String)>,
 }
@@ -312,9 +313,9 @@ pub fn lint(
         let mut explained = false;
         for finding in findings(&output.stdout) {
             let path = tool.root.join(&finding.path);
-            // A compile error is shown wherever it is: the source could not
-            // be analysed. Another file's other findings are not the
-            // package's, though they may be why clang-tidy failed.
+            // A compile error is shown wherever it is, since the source
+            // could not be analysed. Other findings in another file are not
+            // the package's, though they may explain why clang-tidy failed.
             let compile_error = finding.error && finding.check.contains("clang-diagnostic-");
             if !compile_error && !ours(&path) {
                 explained |= finding.error;
@@ -335,7 +336,7 @@ pub fn lint(
             }
             linted.shown.extend_from_slice(&finding.text);
         }
-        // A failure no error finding explains is never a pass.
+        // A failure that no error finding explains is never a pass.
         if !output.success && !explained && unwritten.is_none() {
             let said = stderr
                 .lines()
@@ -347,8 +348,8 @@ pub fn lint(
     linted
 }
 
-/// One source's analysis, and under `--fix` a file outside the package a
-/// fix would have changed, when one did and nothing was fixed.
+/// One source's analysis, and under `--fix` the file outside the package a
+/// fix would have changed, when there was one and nothing was fixed.
 struct Run {
     output: std::io::Result<cuno_toolchain::Output>,
     foreign: Option<(PathBuf, String)>,
@@ -357,18 +358,18 @@ struct Run {
 /// How clang-tidy is run on a source.
 #[derive(Clone, Copy)]
 enum Mode<'a> {
-    /// Findings shown, headers' included.
+    /// Findings shown, including those in headers.
     Show,
-    /// The fixes written to the file given, nothing changed.
+    /// The fixes exported to the given file, with nothing changed.
     Export(&'a Path),
     /// The fixes applied.
     Fix,
 }
 
-/// `--fix` for one source: the fixes clang-tidy would make are looked at
-/// first, and applied only when every one is in the package's files; a fix
-/// to a declaration in another package's header would otherwise rewrite
-/// that header.
+/// `--fix` for one source: the fixes clang-tidy would make are exported and
+/// checked first, and applied only when every one is in the package's
+/// files. Otherwise a fix to a declaration in another package's header
+/// would rewrite that header.
 fn fix_one(
     i: usize,
     source: &Path,
@@ -383,8 +384,8 @@ fn fix_one(
         .unwrap_or_default();
     let _ = std::fs::remove_file(&exported);
     // Every file a fix would change must be one cuno may write: the
-    // package's, a file, not a link (`write::code`); the first that is not
-    // is named, with why.
+    // package's, a file, not a link (`write::code`). The first that is not
+    // is named, with the reason.
     let refused = targets.iter().find_map(|t| {
         crate::write::code(&tool.root.join(t), ours)
             .err()
@@ -446,7 +447,7 @@ fn run_one(
 ) -> std::io::Result<cuno_toolchain::Output> {
     let config = format!("--config-file={}", tool.config.display());
     let database = format!("-p={}", tool.root.display());
-    // Fixing, no header's finding is shown: headers are not fixed.
+    // When fixing, no finding in a header is shown: headers are not fixed.
     let headers = match mode {
         Mode::Show => "--header-filter=.*",
         Mode::Export(_) | Mode::Fix => "--header-filter=^$",
@@ -508,8 +509,8 @@ fn findings(stdout: &[u8]) -> Vec<Finding> {
 }
 
 /// The path and severity of a line that starts a finding:
-/// `path:line:column: warning: ...` or `... error: ...`, at the start of
-/// the line: an excerpt of code, indented, never starts one.
+/// `path:line:column: warning: ...` or `... error: ...` at the start of the
+/// line. An excerpt of code is indented, so it never starts one.
 fn finding_head(line: &str) -> Option<(PathBuf, bool)> {
     if line.starts_with(char::is_whitespace) {
         return None;
@@ -532,7 +533,7 @@ fn finding_head(line: &str) -> Option<(PathBuf, bool)> {
 /// clang-tidy's tallies and advice, which `cuno lint` does not show.
 fn summary(line: &str) -> bool {
     // clang-tidy prints these at the start of a line; an excerpt of code is
-    // indented, whatever it says.
+    // indented, whatever its text.
     if line.starts_with(char::is_whitespace) {
         return false;
     }
@@ -557,8 +558,8 @@ mod tests {
             .lint
     }
 
-    /// A clang-tidy that prints `stdout` and succeeds or not, whatever it is
-    /// asked.
+    /// A fake clang-tidy that prints `stdout` and succeeds or fails,
+    /// whatever the arguments.
     struct Answers {
         stdout: &'static str,
         success: bool,
@@ -609,11 +610,16 @@ Suppressed 4 warnings (4 in non-user code).
 ";
 
     /// Each finding is kept with its lines, counted by severity, shown once
-    /// though two sources print it, and dropped outside the package;
-    /// clang-tidy's tallies are not shown.
+    /// even when two sources print it, and dropped when it is outside the
+    /// package; clang-tidy's tallies are not shown.
     ///
-    /// Mutation: keep a summary line, keep another package's finding, show
-    /// a repeat, or count an error as a warning; this test fails.
+    /// Mutations:
+    /// - keep a summary line
+    /// - keep another package's finding
+    /// - show a repeat
+    /// - count an error as a warning
+    ///
+    /// Each makes this test fail.
     #[test]
     fn findings_are_kept_once_and_only_the_package_s() {
         let linted = analyse(
@@ -634,13 +640,17 @@ Suppressed 4 warnings (4 in non-user code).
     }
 
     /// A compile error is shown and counted in any file, the package's or
-    /// not; another file's deny finding is not shown, but explains why
-    /// clang-tidy failed; an indented excerpt that reads like a finding, or
+    /// not. Another file's deny finding is not shown, but explains why
+    /// clang-tidy failed. An indented excerpt that looks like a finding, or
     /// like a tally, is part of the finding above it.
     ///
-    /// Mutation: drop a foreign compile error, let a dropped one explain a
-    /// failure, take an indented line for a finding, or drop an indented
-    /// line ending in "generated."; this test fails.
+    /// Mutations:
+    /// - drop a foreign compile error
+    /// - let a dropped finding explain a failure
+    /// - take an indented line for a finding
+    /// - drop an indented line ending in "generated."
+    ///
+    /// Each makes this test fail.
     #[test]
     fn compile_errors_count_anywhere_and_excerpts_stay_whole() {
         let linted = analyse(
@@ -679,8 +689,8 @@ Suppressed 4 warnings (4 in non-user code).
         assert!(linted.failed.is_empty(), "{:?}", linted.failed);
     }
 
-    /// The files exported fixes would change are every replacement's path,
-    /// unquoted as LLVM writes it.
+    /// The files the exported fixes would change are every replacement's
+    /// path, unquoted as LLVM writes it.
     ///
     /// Mutation: read the diagnostic's own path, or leave quotes in; this
     /// test fails.
@@ -743,7 +753,8 @@ Diagnostics:
         );
     }
 
-    /// No check on is `preset = "none"` with nothing written.
+    /// A configuration with no check turned on is `preset = "none"` with
+    /// nothing written.
     ///
     /// Mutation: count a negation as a check; this test fails.
     #[test]
@@ -821,9 +832,10 @@ Diagnostics:
         }
     }
 
-    /// The spec's precedence, judged by clang-tidy's last-match-wins over
-    /// what is emitted: a specific name beats a wildcard, and at the same
-    /// specificity deny beats warn beats allow.
+    /// The spec's precedence, checked by applying clang-tidy's
+    /// last-match-wins rule to what is emitted: a specific name beats a
+    /// wildcard, and at the same specificity deny beats warn, which beats
+    /// allow.
     ///
     /// Mutation: emit specific names before wildcards, or warn after deny,
     /// or allow after warn; this test fails.
@@ -859,9 +871,9 @@ Diagnostics:
         assert_eq!(judge(&c, "performance-for-range-copy"), (true, true));
     }
 
-    /// Between wildcards the narrower wins, at any list; a check the preset
-    /// excluded comes back only by its name, never by a wildcard
-    /// (`dev-tools.md`, "allow / warn / deny").
+    /// Between wildcards the narrower wins, whichever list it is in. A
+    /// check the preset excluded can be turned back on only by its name,
+    /// never by a wildcard (`dev-tools.md`, "allow / warn / deny").
     ///
     /// Mutation: rank wildcards equally, put the broader one last, or emit
     /// the preset's exclusions before the user's wildcards; this test fails.
@@ -927,12 +939,16 @@ warn = [\"bugprone-easily-swappable-parameters\"]
     }
 
     /// `[lint.check-options]` reaches the file as `CheckOptions`, each
-    /// value as the text clang-tidy reads, quoted, a `'` in it doubled; with
-    /// none written there is no `CheckOptions` key.
+    /// value as the text clang-tidy reads, quoted, with a `'` in it
+    /// doubled. With no options written, there is no `CheckOptions` key.
     ///
-    /// Mutation: leave the options out, write a value unquoted or with its
-    /// `'` kept single, or write `CheckOptions:` for a check with no option;
-    /// this test fails.
+    /// Mutations:
+    /// - leave the options out
+    /// - write a value unquoted
+    /// - keep a `'` in a value single
+    /// - write `CheckOptions:` for a check with no option
+    ///
+    /// Each makes this test fail.
     #[test]
     fn check_options_reach_the_file() {
         let text = clang_tidy_file(&lint(
@@ -954,14 +970,14 @@ warn = [\"bugprone-easily-swappable-parameters\"]
             "{text}"
         );
         assert!(!clang_tidy_file(&lint("")).contains("CheckOptions"));
-        // A check with no option: a bare `CheckOptions:` is a file
-        // clang-tidy refuses.
+        // A check with no option: clang-tidy refuses a file with a bare
+        // `CheckOptions:`.
         let text = clang_tidy_file(&lint("[lint.check-options.abc]\n"));
         assert!(!text.contains("CheckOptions"), "{text}");
     }
 
-    /// A runner whose clang-tidy exports one fix, to `file`, and finds
-    /// nothing to show.
+    /// A runner whose clang-tidy exports one fix, to `file`, and has no
+    /// findings to show.
     #[cfg(windows)]
     struct Exports {
         file: String,
@@ -998,9 +1014,9 @@ warn = [\"bugprone-easily-swappable-parameters\"]
     }
 
     /// Under `--fix`, a source whose fix would change a file cuno may not
-    /// write is left unfixed, and the reason given is the file's own: a
-    /// link in the package is named as a link, a file outside it as not the
-    /// package's (`commands.md`, "`cuno lint`").
+    /// write is left unfixed, with the reason that applies to that file: a
+    /// link in the package is reported as a link, and a file outside the
+    /// package as not the package's (`commands.md`, "`cuno lint`").
     ///
     /// Mutation: ask only whether the file is the package's, or drop the
     /// reason; this test fails.

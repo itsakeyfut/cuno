@@ -1,9 +1,9 @@
 //! `cuno toolchain list` and `cuno toolchain default <compiler>`: the
-//! compilers cuno detects, and the user's default among them. Selection's
-//! answers come from `cuno_toolchain::select`, as `cuno doctor`'s do; this
+//! compilers cuno detects, and the user's default among them. Selection
+//! results come from `cuno_toolchain::select`, as `cuno doctor`'s do; this
 //! module only lays them out and writes the default. See
-//! `docs/en/specs/commands.md`, "`cuno toolchain list`" and "`cuno toolchain
-//! default <compiler>`".
+//! `docs/en/specs/commands.md`, "`cuno toolchain list`" and "`cuno
+//! toolchain default <compiler>`".
 
 use std::io::Write;
 use std::path::Path;
@@ -16,23 +16,24 @@ use cuno_toolchain::prepare::Detected;
 use cuno_toolchain::select::{self, Availability, Choices, Constraints, Source};
 use cuno_toolchain::{HostOs, SystemRunner, ToolchainError, Version};
 
-// Named apart from this module, which is the command of the same name.
+// Imported under another name, since this module is the command of the same
+// name.
 use cuno_build::toolchain as ready;
 
 use crate::build::boxed;
 
 /// One line of the list: a compiler or tool, and what selecting it would
-/// use, or why nothing.
+/// use, or why nothing can be used.
 #[derive(Debug, PartialEq, Eq)]
 struct Row {
     name: &'static str,
     detail: Detail,
     /// `(selected: …)` or `(would be selected: …)`, on the line of the
-    /// compiler selection picks.
+    /// compiler that selection picks.
     note: Option<String>,
 }
 
-/// What a line says after the name.
+/// What a line shows after the name.
 #[derive(Debug, PartialEq, Eq)]
 enum Detail {
     /// The copy selecting it would use: its version and executable.
@@ -90,7 +91,7 @@ fn render(rows: &[Row], terminal: bool) -> String {
 }
 
 /// The list's lines for what `detected` found, with the compiler `choices`
-/// selects marked, and the error when no layer's name is one cuno can
+/// selects marked, and the error when no layer names a compiler cuno can
 /// select (the list is made all the same).
 fn rows(
     choices: &Choices,
@@ -104,7 +105,7 @@ fn rows(
         Err(error) => (None, Some(error)),
     };
     let found = detected.found(msvc_path);
-    // Every kind, none excepted; and a Visual Studio in `[toolchain.paths]
+    // Every kind, with no exception; a Visual Studio in `[toolchain.paths]
     // msvc` that cannot be used is listed as such on cl's line rather than
     // left out, since nothing else here reports it.
     let survey = select::survey(detected, found, None, false, host);
@@ -126,10 +127,10 @@ fn rows(
         if let Some((wanted, source)) = wanted
             && wanted == kind
         {
-            // The survey judges with cuno's minimum alone; the compiler in
-            // use is also held to `[toolchain.version]`, so its line is
-            // selection's own answer (commands.md, "`cuno toolchain
-            // list`").
+            // The survey checks only cuno's minimum version; the compiler
+            // in use is also checked against `[toolchain.version]`, so its
+            // line shows selection's own result (commands.md, "`cuno
+            // toolchain list`").
             match select::select(choices, found, constraints, host) {
                 Ok(selected) => {
                     detail = Detail::copy(&selected.version, &selected.executable);
@@ -138,8 +139,9 @@ fn rows(
                 Err(error) => {
                     detail = match error {
                         ToolchainError::CompilerNotFound { .. } => Detail::not_found(),
-                        // For cl, no Visual Studio is no cl; a Clang that
-                        // borrows the toolset is there and cannot be used.
+                        // For cl, without Visual Studio there is no cl; a
+                        // Clang that borrows the toolset is found but
+                        // cannot be used.
                         ToolchainError::NoVisualStudio if !kind.borrows_msvc_toolset() => {
                             Detail::not_found()
                         }
@@ -197,7 +199,7 @@ pub fn list(
     if let Some(error) = unknown {
         shell.warning(&error);
     }
-    // A list nobody reads (a closed pipe) is no failure of cuno's.
+    // A list nobody reads (a closed pipe) is not a failure of cuno's.
     let _ = out.write_all(render(&rows, terminal).as_bytes());
     let _ = out.flush();
     Ok(0)
@@ -213,8 +215,8 @@ pub fn default(
     host: HostOs,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    // The name is judged as `--compiler` would judge it, before anything is
-    // written.
+    // The name is checked as `--compiler` would check it, before anything
+    // is written.
     let asked = Choices {
         cli: Some(name.to_owned()),
         ..Choices::default()
@@ -228,8 +230,8 @@ pub fn default(
         format!("[toolchain] compiler = \"{name}\" in {}", path.display()),
     );
 
-    // What selects here with the new default in the user's layer: only the
-    // layers above it can choose another.
+    // The compiler selected here with the new default in the user's layer:
+    // only the layers above it can choose another.
     let mut here = settings.compiler.clone();
     here.user = Some(name.to_owned());
     match here.kind(host) {
@@ -241,8 +243,9 @@ pub fn default(
         Err(error) => shell.warning(format!("{name} is the default, but here {error}")),
     }
 
-    // Whether this machine can build with it, as a build would judge;
-    // GCC is run to be found, so only when it is the default.
+    // Whether this machine can build with it, as a build would check. GCC
+    // has to be run to be found, so it is checked only when it is the
+    // default.
     let runner = SystemRunner::new();
     let detected = ready::detect(Some(settings), env, host, &runner, kind.found_by_running());
     let found = detected.found(settings.msvc_path());
@@ -323,12 +326,18 @@ mod tests {
         (render(&rows, false), unknown)
     }
 
-    /// Each line gives its own copy's version and path, each tool its own,
-    /// and only the compiler selection picks is marked, with why.
+    /// Each line shows its own copy's version and path, each tool its own,
+    /// and only the compiler that selection picks is marked, with the
+    /// reason.
     ///
-    /// Mutation: give a line another copy's path or version (clang-tidy
-    /// clang-format's, say), drop the path, mark another line, or search
-    /// GCC's copies for nothing; this test fails.
+    /// Mutations:
+    /// - give a line another copy's path or version (clang-tidy given
+    ///   clang-format's, say)
+    /// - drop the path
+    /// - mark another line
+    /// - search GCC's copies for nothing
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_line_names_its_own_copy_and_the_selected_is_marked() {
         let detected = detected(Some(vec![gcc("C:/msys64/ucrt64/bin/gcc.exe", "16.2.0")]));
@@ -346,9 +355,9 @@ mod tests {
         );
     }
 
-    /// The compiler selection would pick, when it cannot be used, says why
-    /// on its line and that it is the one that would be selected; GCC not
-    /// searched at all is not found.
+    /// When the compiler selection would pick cannot be used, its line says
+    /// why and that it is the one that would be selected. GCC that was not
+    /// searched for at all is reported as not found.
     ///
     /// Mutation: mark it `selected`, leave the note out, or call a missing
     /// GCC unusable; this test fails.
@@ -446,10 +455,10 @@ mod tests {
         );
     }
 
-    /// A path and a reason cuno did not write are printed escaped on a
-    /// terminal, where a directory named with an escape sequence or a bidi
-    /// control cannot rewrite it, and as they are into a pipe or a file
-    /// (`commands.md`, "Format").
+    /// A path and a reason that cuno did not write are printed escaped on a
+    /// terminal, so a directory name holding an escape sequence or a bidi
+    /// control cannot rewrite the screen. Into a pipe or a file they are
+    /// printed unchanged (`commands.md`, "Format").
     ///
     /// Mutation: pass the path or the reason to the output as it is on a
     /// terminal, or escape it elsewhere; this test fails.

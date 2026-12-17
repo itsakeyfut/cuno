@@ -87,7 +87,8 @@ pub fn in_temp(
 
 /// The temporary directory cannot hold a scratch directory: the variable
 /// that names it (`TMP` and `TEMP` on Windows, `TMPDIR` elsewhere) names one
-/// that does not exist or cannot be written. Every command says it alike.
+/// that does not exist or cannot be written. Every command reports it in
+/// the same words.
 #[derive(Debug)]
 pub struct TempError {
     /// The host, whose variable the help names.
@@ -96,7 +97,7 @@ pub struct TempError {
     pub dir: PathBuf,
     /// What it was for (`check clang`, `format`).
     pub purpose: String,
-    /// Why, as the system said.
+    /// Why, as the system reported it.
     pub reason: String,
 }
 
@@ -173,8 +174,9 @@ mod tests {
         assert!(left.join("theirs").is_file());
     }
 
-    /// A missing temporary directory is a setup problem that says what the
-    /// directory was for and how to fix it, and is not created.
+    /// A missing temporary directory is reported as a setup problem that
+    /// names what the directory was for and how to fix it, and it is not
+    /// created.
     ///
     /// Mutation: create the parent with `create_dir_all`, or drop the help;
     /// this test fails.

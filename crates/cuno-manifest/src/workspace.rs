@@ -51,8 +51,8 @@ impl Workspace {
     }
 }
 
-/// `path` as messages show it from `cwd`: `.` for `cwd` itself, which
-/// `shown_path` gives as nothing.
+/// `path` as messages show it from `cwd`: `.` for `cwd` itself, for which
+/// `shown_path` returns an empty path.
 fn shown(path: &Path, cwd: &Path) -> String {
     let shown = shown_path(path, cwd);
     if shown.as_os_str().is_empty() {
@@ -101,7 +101,7 @@ struct Listed {
     inherited: Inherited,
 }
 
-/// `dir`'s `Cuno.toml` read as a workspace root, with every member read:
+/// Reads `dir`'s `Cuno.toml` as a workspace root, along with every member;
 /// `None` when it holds no `[workspace]`. `cwd` decides how files are shown.
 /// The keys of `[workspace]` this release does not read are warned about
 /// as unknown, as any unknown key is.
@@ -235,7 +235,8 @@ fn around(
                 })?;
                 let shown = shown_path(&file, cwd);
                 let Some((listed, _)) = listed(&text, &shown, dir, case, None)? else {
-                    // A package's: a package may sit inside another.
+                    // A package's `Cuno.toml`, not a workspace's: a package
+                    // may sit inside another.
                     continue;
                 };
                 if listed
@@ -276,10 +277,11 @@ fn around(
     Ok(None)
 }
 
-/// Reads `project`'s `Cuno.toml`, with what `workspace` gives it when it is
-/// one of its members, recognised by its directory (`docs/en/specs/manifest.md`,
-/// "Inherited settings"). Every package cuno reads is read here, so none
-/// can be read without asking which workspace it is in. `cwd` decides how
+/// Reads `project`'s `Cuno.toml`, applying what `workspace` gives it when
+/// the project is one of its members, recognised by its directory
+/// (`docs/en/specs/manifest.md`, "Inherited settings"). Every package cuno
+/// reads is read here, so no package can be read without checking which
+/// workspace it is in. `cwd` decides how
 /// the file is shown in messages.
 pub fn load_package(
     project: &Project,
@@ -323,9 +325,9 @@ pub fn parse_package(
     }
 }
 
-/// `text`, the `Cuno.toml` in `root` that messages call `file`, as a
-/// workspace root lists its members and exclusions, with the warnings of
-/// its unknown keys: `None` when it holds no `[workspace]`.
+/// Reads `text`, the `Cuno.toml` in `root` that messages call `file`, as a
+/// workspace root: its members and exclusions, with warnings for its
+/// unknown keys. `None` when it holds no `[workspace]`.
 fn listed(
     text: &str,
     file: &Path,
@@ -384,8 +386,9 @@ fn listed(
         }
         Ok(dirs)
     };
-    // A profile for every member is `[workspace.profile]`; one here would
-    // apply to none (`docs/en/specs/manifest.md`, "Inherited settings").
+    // A profile shared by every member is written as `[workspace.profile]`;
+    // a `[profile]` here would apply to no package
+    // (`docs/en/specs/manifest.md`, "Inherited settings").
     if raw.profile.is_some() {
         return Err(doc.error(
             "profile",
@@ -428,7 +431,7 @@ fn listed(
     )))
 }
 
-/// `text`, a `Cuno.toml` that messages call `file` in `root`, when it holds
+/// Whether `text`, a `Cuno.toml` in `root` that messages call `file`, holds
 /// `[workspace]`.
 fn listed_in(
     text: &str,
@@ -612,9 +615,14 @@ mod tests {
     /// own, `exclude` kept apart with the root. An excluded package gets
     /// none of it (`manifest.md`, "Inherited settings").
     ///
-    /// Mutation: leave the workspace's layer out, put it above the
-    /// member's, resolve its paths from the member, override a member's
-    /// value with the workspace's, or replace a list; this test fails.
+    /// Mutations:
+    /// - leave the workspace's layer out
+    /// - put it above the member's
+    /// - resolve its paths from the member
+    /// - override a member's value with the workspace's
+    /// - replace a list
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_member_inherits_the_workspace_s_tables() {
         use crate::{CompilerName, Os, Profile};
@@ -838,11 +846,11 @@ mod tests {
         }
     }
 
-    /// A member's profile of a workspace profile's name is laid over it
-    /// value by value, its `inherits` the workspace's; a member's own
-    /// profile may inherit the workspace's; and the member's `.build` layer
-    /// lies above the workspace profile's (`manifest.md`, "Inherited
-    /// settings").
+    /// A member's profile with the same name as a workspace profile is laid
+    /// over it value by value, and takes its `inherits` from the
+    /// workspace's. A member's own profile may inherit the workspace's, and
+    /// the member's `.build` layer lies above the workspace profile's
+    /// (`manifest.md`, "Inherited settings").
     ///
     /// Mutation: take any one of `opt-level`, `debug-info`,
     /// `debug-assertions` or `lto` from the member alone, leave the
@@ -891,9 +899,13 @@ mod tests {
     /// still warned about as unused (`dependencies.md`, "Building together
     /// with dependencies").
     ///
-    /// Mutation: warn of the workspace's profiles, stop warning of the
-    /// member's own, give an outside dependency the layer whole or nothing
-    /// of it; this test fails.
+    /// Mutations:
+    /// - warn of the workspace's profiles
+    /// - stop warning of the member's own
+    /// - give an outside dependency the layer whole
+    /// - give an outside dependency nothing of the layer
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_workspace_profile_reaches_a_member_dependency_and_only_compatibility_outside() {
         let (_dir, [engine, game, outside]) = profiled(
@@ -921,8 +933,9 @@ mod tests {
     }
 
     /// `inherits` on `dev` or `release` is refused in a member even where the
-    /// workspace writes that profile; a member's name that differs only in
-    /// case from the workspace's names both files; and an error in
+    /// workspace writes that profile; a member's profile name that differs
+    /// only in case from a workspace profile's is an error naming both
+    /// files; and an error in
     /// `[workspace.profile]` names `workspace.profile.<name>`
     /// (`build.md`, "Profiles").
     ///
@@ -1176,18 +1189,19 @@ mod tests {
         let game = load("game");
         assert_eq!(game.version.to_string(), "0.1.0");
         assert_eq!((game.cxx_std, game.license), (None, None));
-        // A standard taken decides the language as one written does.
+        // A standard taken from the workspace decides the language, as a
+        // written one does.
         let tool = load("tool");
         assert_eq!(tool.c_std.map(|s| s.as_str()), Some("c11"));
         assert_eq!(tool.lang, crate::Lang::C);
         assert_eq!(tool.license.as_deref(), Some("MIT"));
     }
 
-    /// Each way of asking wrongly is an error at the member's key naming
-    /// it and the file: a key that cannot be taken, one the workspace does
-    /// not set, a package in no workspace, `workspace = false`, another
-    /// key beside `workspace`; and a `[workspace.package]` value that is
-    /// not one is refused at its place in the root's file
+    /// Each wrong `<key>.workspace` is an error at the member's key, naming
+    /// the key and the file: a key that cannot be taken, one the workspace
+    /// does not set, a package in no workspace, `workspace = false`, another
+    /// key beside `workspace`. A `[workspace.package]` value that is not
+    /// valid is rejected at its place in the root's file
     /// (`manifest.md`, "Inherited settings").
     ///
     /// Mutation: accept any of these; this test fails.
@@ -1206,7 +1220,8 @@ mod tests {
             ]);
             read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err()
         };
-        // `[package]` and `name` come first: the line of the key asked for.
+        // `line` is the line of the key that asks for the workspace's value;
+        // `[package]` and `name` come first.
         for (root, engine, says, help, line) in [
             (
                 "[workspace.package]\nversion = \"1.0.0\"\n",
@@ -1466,9 +1481,10 @@ mod tests {
         );
     }
 
-    /// A member's `allow-build` is its own word, `true` or `false`, over
-    /// the workspace's; features it adds are located at its entry and the
-    /// entry itself at the workspace's, named as the workspace's table
+    /// A member's `allow-build`, `true` or `false`, overrides the
+    /// workspace's. Features the member adds are located at its own entry,
+    /// and the entry itself at the workspace's, named as the workspace's
+    /// table
     /// (`manifest.md`, "`[workspace.dependencies]`").
     ///
     /// Mutation: let the workspace's `allow-build = true` win, locate the
@@ -1501,9 +1517,13 @@ mod tests {
     /// name the workspace lacks names the root's `Cuno.toml`
     /// (`manifest.md`, "`[workspace.dependencies]`").
     ///
-    /// Mutation: accept a feature that is not a name, an `allow-build`
-    /// that is not a boolean, report a workspace entry as a member's, or
-    /// name the root's directory; this test fails.
+    /// Mutations:
+    /// - accept a feature that is not a name
+    /// - accept an `allow-build` that is not a boolean
+    /// - report a workspace entry as a member's
+    /// - name the root's directory
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_a_taken_dependency_s_values_must_be() {
         let refused = |root: &str, engine: &str| {
@@ -1560,11 +1580,11 @@ mod tests {
         );
     }
 
-    /// A package's base is its lowest layer, a workspace's below the
-    /// workspace's own tables: each in the 8-layer order, values written
-    /// above winning, lists following the base's; its compiler a choice of
-    /// its own (`manifest.md`, "Shared base (`[base]`)", "Inherited
-    /// settings").
+    /// A package's base is its lowest layer, and a workspace's base lies
+    /// below the workspace's own tables. Each follows the 8-layer order:
+    /// values written above win, and lists follow the base's. The base's
+    /// compiler is a choice of its own (`manifest.md`, "Shared base
+    /// (`[base]`)", "Inherited settings").
     ///
     /// Mutation: ignore the base, put it above the workspace's or the
     /// package's tables, or read its compiler as the workspace's; this test
@@ -1641,7 +1661,8 @@ mod tests {
         assert_eq!(engine.workspace_compiler, None);
     }
 
-    /// What a base and the `[base]` naming it refuse, each at its place:
+    /// What a base and the `[base]` naming it reject, each reported at its
+    /// place:
     /// another table, a key holding a path, a rule, `git` (not yet), `git`
     /// with `path`, `tag` without `git`, no source, a member's own `[base]`
     /// (`manifest.md`, "Shared base (`[base]`)").
@@ -1800,10 +1821,11 @@ mod tests {
         assert_eq!(m.lint.warn, ["bugprone-*", "cert-*"]);
     }
 
-    /// A base is shown from where cuno runs, a `..` leaving the package's
-    /// directory kept, and a warning about a key inside it names it; an
-    /// empty `path`, a directory, a file that is not there, and `rev`,
-    /// `branch` or `file` without `git` are each named
+    /// A base's path is shown relative to where cuno runs, keeping a `..`
+    /// that leaves the package's directory, and a warning about a key inside
+    /// the base names the base. An empty `path`, a directory, a file that is
+    /// not there, and `rev`, `branch` or `file` without `git` are each
+    /// reported
     /// (`manifest.md`, "Shared base (`[base]`)").
     ///
     /// Mutation: drop a leading `..` from the shown path, drop the base's
@@ -1893,8 +1915,8 @@ mod tests {
         }
     }
 
-    /// What a test gives for a base from Git: always one file, and the
-    /// reference it was asked for.
+    /// A test's source of a base from Git: always returns one file, and
+    /// records the reference it was asked for.
     struct Given(PathBuf, std::cell::RefCell<Option<crate::GitReference>>);
 
     impl BaseFiles for Given {
@@ -1904,10 +1926,11 @@ mod tests {
         }
     }
 
-    /// A base from Git is read through what is given for it, with the
-    /// reference written; its `file` must stay in the repository, at most
-    /// one of `tag`, `rev` and `branch` is written, and a value git would
-    /// read as an option is refused (`manifest.md`, "Where it can point").
+    /// A base from Git is read from the file its source returns, asked for
+    /// with the reference written. Its `file` must stay in the repository,
+    /// at most one of `tag`, `rev` and `branch` may be written, and a value
+    /// git would read as an option is rejected (`manifest.md`, "Where it can
+    /// point").
     ///
     /// Mutation: read a Git base without asking, or accept any of these;
     /// this test fails.
@@ -1959,8 +1982,8 @@ mod tests {
         }
     }
 
-    /// What a test gives that must not be asked: a membership check reads
-    /// no base.
+    /// A test's source of bases that panics when asked: a membership check
+    /// reads no base.
     struct Unasked;
 
     impl BaseFiles for Unasked {
@@ -1969,16 +1992,21 @@ mod tests {
         }
     }
 
-    /// A base from Git is asked for by its file, `cuno-base.toml` unless
-    /// written; what is given is read with its warnings and named as the
-    /// base's file; an error from giving it is located at `[base] git`; a
-    /// tag or branch git would read as an option is refused; and finding
-    /// out whether a package is in a workspace asks for no base
-    /// (`manifest.md`, "Shared base (`[base]`)").
+    /// A base from Git is requested by its file, `cuno-base.toml` unless
+    /// another is written. The returned file is read with its warnings and
+    /// named as the base's file. An error from fetching it is located at
+    /// `[base] git`. A tag or branch git would read as an option is
+    /// rejected. Checking whether a package is in a workspace requests no
+    /// base (`manifest.md`, "Shared base (`[base]`)").
     ///
-    /// Mutation: ask for another file, drop the base's warnings or file,
-    /// leave an error unlocated, accept such a tag or branch, or read a
-    /// base to check membership; this test fails.
+    /// Mutations:
+    /// - ask for another file
+    /// - drop the base's warnings or file
+    /// - leave an error unlocated
+    /// - accept such a tag or branch
+    /// - read a base to check membership
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_git_base_is_asked_for_and_named() {
         struct Asked(PathBuf, std::cell::RefCell<Option<PathBuf>>);

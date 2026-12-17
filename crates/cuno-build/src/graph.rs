@@ -49,8 +49,8 @@ pub enum StepKind {
         lib: String,
     },
     /// Links the package's shared library from the body's objects; its
-    /// output is the library, and where the target has an import library
-    /// it writes `import` too, without which it is not done.
+    /// output is the library. Where the target has import libraries it also
+    /// writes `import`, and is not done until it has.
     LinkShared {
         /// The library's name: the package's.
         lib: String,
@@ -87,21 +87,21 @@ pub enum StepKind {
     /// installs. It runs without the variables that would change what CMake
     /// builds, and what it prints is shown only when it fails.
     Recipe {
-        /// The other libraries it installs; with its output, removed before
-        /// it runs, so one left from an earlier build never counts as this
-        /// one's.
+        /// The other libraries it installs. They are removed before it
+        /// runs, with its output, so one left from an earlier build never
+        /// counts as this one's.
         also: Vec<PathBuf>,
         /// Directories removed whole before it runs: the configure's build
         /// and install directories, so nothing an earlier configuration
         /// left, a header or a DLL, is used as this one's.
         clean: Vec<PathBuf>,
         /// For each library the step leaves that the install may name
-        /// otherwise, the files standing in for it, in the order GNU `ld`
+        /// differently, the files standing in for it, in the order GNU `ld`
         /// searches for `-l<name>`: the first the install wrote is copied
         /// to the library's name. Only Windows GCC's shared libraries have
         /// any (`docs/en/specs/dependencies.md`, "Building").
         stand_ins: Vec<(PathBuf, Vec<PathBuf>)>,
-        /// What the progress line says of it: its recipe's name and which
+        /// How the progress line shows it: its recipe's name and which
         /// stage it is; `None` for a step not shown there, the copy into
         /// the project (`docs/en/specs/dependencies.md`, "Fetching and the
         /// cache").
@@ -118,7 +118,7 @@ pub struct RecipeProgress {
     pub stage: RecipeStage,
 }
 
-/// The stages of a recipe's build the progress line tells apart.
+/// The stages of a recipe's build that the progress line distinguishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecipeStage {
     /// CMake's configure.
@@ -180,7 +180,7 @@ pub struct Step {
     /// and its headers: a compile's source, and the libraries of `links`
     /// a link finds in `lib-dirs` (`build.md`, "Deciding what changed").
     pub reads: Vec<PathBuf>,
-    /// The directories cuno tells the tool to search, where a user's file
+    /// The directories cuno gives the tool to search, where a user's file
     /// can appear: a compile's include directories (cuno's own, then
     /// `include-dirs`), a link's `lib-dirs` (`build.md`, "Deciding what
     /// changed").
@@ -193,12 +193,13 @@ pub struct Step {
     /// compiler color its diagnostics: part of neither the command a step
     /// is judged by nor `compile_commands.json` (`commands.md`, "Format").
     pub color: Vec<OsString>,
-    /// Whether cuno asks this step's program for color when it colors:
-    /// only then can its saved output hold color cuno asked for, to be
-    /// taken out when it is shown without color; any other step's is a
-    /// project's text, shown escaped (`commands.md`, "Format").
+    /// Whether cuno requests color from this step's program when cuno's own
+    /// output is colored. Only then can the step's saved output contain
+    /// color that cuno requested, which is removed when it is shown without
+    /// color; any other step's output is the project's text, shown escaped
+    /// (`commands.md`, "Format").
     pub takes_color: bool,
-    /// Arguments put after `args`, saying where a compile writes the
+    /// Arguments put after `args`, telling a compile where to write the
     /// headers it read (`dependency_args`): part of the command a step runs
     /// and is judged by, and not of `compile_commands.json`, since they are
     /// the build's own bookkeeping rather than what a source means. Empty
@@ -239,8 +240,8 @@ pub struct Graph {
 
 impl Graph {
     /// `other`'s steps after these, each step's `after` shifted so it still
-    /// names the steps it waited for: how one build joins the plans of its
-    /// product sets.
+    /// names the steps it waited for. This is how one build joins the plans
+    /// of its product sets.
     pub fn append(&mut self, other: Graph) {
         let offset = self.steps.len();
         self.steps.extend(other.steps.into_iter().map(|mut step| {
@@ -297,8 +298,8 @@ pub enum Products<'a> {
         /// cuno's own framework, its registrations alone
         /// (`cuno/test_registry.c`) under another, whose `main` runs them.
         tests_runtime: &'a Path,
-        /// The framework's own sources cuno compiles, for one of headers
-        /// alone (doctest).
+        /// The framework's own sources cuno compiles, for a header-only
+        /// framework (doctest).
         framework_sources: Option<&'a FrameworkSources>,
     },
     /// The benchmark executables (`testing.md`, "Benchmarks"): each file of
@@ -312,7 +313,7 @@ pub enum Products<'a> {
         runtime: &'a Path,
     },
     /// What `compile_commands.json` describes: the test build's sources
-    /// but for the runtime, and the entry files, compiled and never linked
+    /// except the runtime, and the entry files, compiled and never linked
     /// (`build.md`, "Output"). Always compiled, into the test layout. The
     /// files of `benches/` are described too, as the test build's sources
     /// are (`build.md`, "Output").
@@ -342,8 +343,8 @@ pub struct Plan<'a> {
     pub sources: &'a Sources,
     /// What is made from them.
     pub products: Products<'a>,
-    /// Where outputs go: the profile's layout, whose program or test
-    /// variant [`plan`] takes as the products say.
+    /// Where outputs go: the profile's layout, from which [`plan`] takes
+    /// the program or the test variant, as the products require.
     pub layout: &'a Layout,
     /// The compiler.
     pub kind: CompilerKind,
@@ -355,8 +356,8 @@ pub struct Plan<'a> {
     pub compile: SettingsFor<'a>,
     /// The settings every link uses.
     pub link: (&'a BuildSettings, &'a ProfileSettings),
-    /// Whether cuno colors its output, and so asks Clang to color its
-    /// diagnostics.
+    /// Whether cuno colors its output, and so passes Clang the flags that
+    /// color its diagnostics.
     pub color: bool,
     /// The libraries of the packages this one depends on, in link order,
     /// which every link takes after its own objects
@@ -423,8 +424,9 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
         return None;
     }
     // MSVC's test build of C gives each source its own `CUNO_TEST_UNIT`
-    // (`cuno_toolchain::flags`), which a PCH, made with one, would warn of
-    // in every other (C4651); there the header is only force-included.
+    // (`cuno_toolchain::flags`). A PCH made with one value would cause a
+    // warning (C4651) in every other source, so there the header is only
+    // force-included.
     let per_source = p.kind == CompilerKind::Msvc && lang == Lang::C && purpose.test;
     let made = purpose.mode == Mode::Compile
         && !per_source
@@ -453,9 +455,9 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
             // unit, which cl warns of (C4206) when the header only defines
             // macros.
             written = Some("typedef int cuno_precompiled_header_;\n".to_owned());
-            // Not clang's `<name>.pch`: written by `/Fp`, it is no step's
-            // output, so clang's step, named alike, would take it for its
-            // own after a build with cl.
+            // Not clang's `<name>.pch`: written by `/Fp`, it is not any
+            // step's output, so clang's step, which uses that name, would
+            // take it for its own after a build with cl.
             (
                 stub,
                 PathBuf::from(object),
@@ -535,7 +537,8 @@ pub fn unity_files(p: &Plan<'_>) -> Vec<UnityFile> {
     let Some(exclude) = p.unity else {
         return Vec::new();
     };
-    // A match, so a new kind of products has to say whether it is batched.
+    // A match, so adding a kind of products requires deciding whether it is
+    // batched.
     let mode = match p.products {
         Products::Programs { mode, .. } => mode,
         // The body the benchmarks link is the program build's, batched
@@ -593,7 +596,7 @@ fn excludes(p: &Plan<'_>, exclude: &cuno_manifest::UnityExclude, source: &Path) 
 }
 
 /// Whether `p` compiles its body in unity batches, so that its
-/// `unity-exclude` patterns are asked: a program build with a unity build
+/// `unity-exclude` patterns apply: a program build with a unity build
 /// on.
 pub fn batches(p: &Plan<'_>) -> bool {
     p.unity.is_some()
@@ -673,7 +676,7 @@ pub fn purpose(p: &Plan<'_>) -> Purpose {
 /// (`project-layout.md`, "Linking rules"); in [`Mode::Check`], one check per
 /// source instead, each with its stamp where the object would be, and no
 /// links (`commands.md`, "`cuno build` / `cuno check`"). For the tests and
-/// compile_commands.json, as [`Products`] says.
+/// compile_commands.json, as [`Products`] describes.
 pub fn plan(p: &Plan<'_>) -> Graph {
     // Decided here, once, from the products, so the layout and the
     // settings cannot be for another build than the one planned.
@@ -692,7 +695,8 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     let pch = pch_files(p, purpose);
     // The step making the PCH, which every source of its language waits
     // for, once it is planned; and whether the step now planned is that
-    // one. Cells, as `compile` reads them and plans the PCH's step too.
+    // one. Cells, because `compile` reads them and also plans the PCH's
+    // step.
     let pch_step: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     let making_pch = std::cell::Cell::new(false);
     let mut compile = |source: &Source, object: Option<PathBuf>| -> usize {
@@ -867,8 +871,8 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 .iter()
                 .map(|b| compile(&b.entry, None))
                 .collect();
-            // A match rather than an `if`, so a new mode has to say whether
-            // it links.
+            // A match rather than an `if`, so adding a mode requires
+            // deciding whether it links.
             match mode {
                 Mode::Compile => {}
                 Mode::Check => return Graph { steps },
@@ -1077,7 +1081,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 kind: StepKind::Archive {
                     lib: name.to_owned(),
                 },
-                // Which tools sit beside the driver is asked of the disk:
+                // Which tools sit beside the driver is checked on disk:
                 // a Linux Clang's own `llvm-ar`, where there is one.
                 program: archiver(layout.target(), p.kind, p.program, &|path| path.is_file()),
                 args: archive_args(layout.target(), p.kind, &objects, &from_root(&file)),
@@ -1096,7 +1100,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         }
         // The DLL beside the executables, where Windows looks for it; the
         // import library and the PDB, where the target has them, in `lib/`,
-        // apart from the PDB an executable of the same name writes
+        // separate from the PDB an executable of the same name writes
         // (`project-layout.md`, "Libraries").
         Some(Library::Shared(name)) => {
             let files = shared_library_files(layout.target(), p.kind, name);
@@ -1171,7 +1175,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             lto_object: &from_root(&layout.lto_object(p.package, &exe)),
             run_dirs: p.run_dirs,
             sanitizer_dir: sanitizer_dir.as_deref(),
-            // A test executable counts its lines when the profile asks
+            // A test executable counts its lines when the profile enables it
             // (testing.md, "Coverage").
             coverage: purpose.test && p.link.1.coverage,
         };
@@ -1500,9 +1504,15 @@ mod tests {
     /// their objects in the body's order and nothing else, run with the
     /// archiver beside the driver into `lib/`; a check archives nothing.
     ///
-    /// Mutation: wait for no compile, take the entry files' objects, reverse
-    /// the objects, run the driver, put the library beside the executables,
-    /// or archive in a check; this test fails.
+    /// Mutations:
+    /// - wait for no compile
+    /// - take the entry files' objects
+    /// - reverse the objects
+    /// - run the driver
+    /// - put the library beside the executables
+    /// - archive in a check
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_static_library_archives_the_body_after_it_compiles() {
         let graph = planned_with(
@@ -1574,10 +1584,16 @@ mod tests {
     /// `lib/`, relinked when a library of `links` changes, as an
     /// executable is; the package's executables write no import library.
     ///
-    /// Mutation: wait for no compile, put the DLL in `lib/` or the import
-    /// library or PDB beside the executables, archive instead, link with
-    /// `gcc`, leave `links` out of what it reads and searches, or leave
-    /// the executables writing an import library; this test fails.
+    /// Mutations:
+    /// - wait for no compile
+    /// - put the DLL in `lib/`, or the import library or PDB beside the
+    ///   executables
+    /// - archive instead
+    /// - link with `gcc`
+    /// - leave `links` out of what it reads and searches
+    /// - leave the executables writing an import library
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_shared_library_links_the_body_into_a_dll() {
         let graph = planned_with(
@@ -1662,8 +1678,8 @@ mod tests {
     }
 
     /// A macOS link with LTO and debug information keeps its LTO object
-    /// beside the package's objects, named after what it links: each
-    /// executable and the shared library their own (`docs/en/specs/build.md`,
+    /// beside the package's objects, named after what it links, so each
+    /// executable and the shared library has its own (`docs/en/specs/build.md`,
     /// "Linking").
     ///
     /// Mutation: in `plan`, give either link another package's or another
@@ -1713,7 +1729,7 @@ mod tests {
     /// For a Linux target, on any host, a static library is
     /// `lib/lib<name>.a` and a shared one `lib<name>.so` beside the
     /// executables, linked with no import library (`docs/en/specs/build.md`,
-    /// "Output"). Clang, whose Windows names differ from both.
+    /// "Output"). The test uses Clang, whose Windows names differ from both.
     ///
     /// Mutation: in `plan`, pass a Windows target to `static_library_file`
     /// or `shared_library_files`; this test fails.
@@ -1772,9 +1788,13 @@ mod tests {
     /// executable links its own entry's object and every body object, after
     /// those compiles, with its own subsystem.
     ///
-    /// Mutation: compile a body source per executable, link a bin without the
-    /// body or with another bin's entry, compile in the package's language, or
-    /// order a link before its compiles; this test fails.
+    /// Mutations:
+    /// - compile a body source per executable
+    /// - link a bin without the body or with another bin's entry
+    /// - compile in the package's language
+    /// - order a link before its compiles
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_source_compiles_once_and_each_bin_links_its_own() {
         let g = graph(CompilerKind::Msvc);
@@ -1829,8 +1849,8 @@ mod tests {
         }
     }
 
-    /// Only cl.exe echoes the source's file name, so only its compiles say
-    /// which line to drop.
+    /// Only cl.exe echoes the source's file name, so only its compiles
+    /// specify a line to drop.
     ///
     /// Mutation: drop a line for clang or clang-cl, give links an echo, or
     /// name the path instead of the file; this test fails.
@@ -1851,9 +1871,13 @@ mod tests {
     /// named by the dependency arguments that come after everything else, and
     /// reads its source; a link has no header file.
     ///
-    /// Mutation: share one dependency file between compiles, put the
-    /// dependency arguments before the user's flags, give a link a header
-    /// file, or leave the source out of what a compile reads; this test fails.
+    /// Mutations:
+    /// - share one dependency file between compiles
+    /// - put the dependency arguments before the user's flags
+    /// - give a link a header file
+    /// - leave the source out of what a compile reads
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_compile_names_its_own_header_file() {
         for kind in [
@@ -1933,7 +1957,7 @@ mod tests {
     ///
     /// Mutation: search by name across every directory first, or try
     /// `<lib>.lib` before `lib<lib>.a`; this test fails. (The whole order is
-    /// held by `a_library_is_the_files_its_linker_tries` in cuno-toolchain.)
+    /// guarded by `a_library_is_the_files_its_linker_tries` in cuno-toolchain.)
     #[test]
     fn gcc_reads_a_library_as_its_ld_searches() {
         let root = tempfile::tempdir().unwrap();
@@ -2008,15 +2032,15 @@ mod tests {
     }
 
     /// On Windows, GCC and the Clangs are given the objects, the executable
-    /// and `lib-dirs` inside the project written from its root, where the
+    /// and `lib-dirs` inside the project relative to its root, where the
     /// step runs: GCC's assembler and linker cannot open a path that is not
-    /// ASCII, and LLVM's linker cannot write one holding `%`, and the root's
-    /// may be either. What is outside stays as it is, MSVC gets absolute
+    /// ASCII, LLVM's linker cannot write one holding `%`, and the root's own
+    /// path may be either. What is outside stays as it is, MSVC gets absolute
     /// paths, and the records keep absolute paths.
     ///
     /// Mutation: give GCC or a Clang an absolute object, executable or
-    /// library directory, give MSVC or Apple Clang a relative one, or record a relative
-    /// output; this test fails.
+    /// library directory, give MSVC or Apple Clang a relative one, or record
+    /// a relative output; this test fails.
     #[test]
     fn gcc_s_and_the_clangs_paths_are_named_from_the_root() {
         let layout = Layout::new(
@@ -2113,7 +2137,7 @@ mod tests {
                 }
             }
             // Outside the root, a path stays as it is; the records keep the
-            // full paths, under the layout's root `C:/p`, either way. Asked
+            // full paths, under the layout's root `C:/p`, either way. Checked
             // as that prefix, not with `is_absolute`: a Linux host does not
             // read `C:/p` as absolute.
             assert!(args.iter().any(|a| a.contains("D:/elsewhere")), "{kind:?}");
@@ -2126,10 +2150,10 @@ mod tests {
 
     /// GCC building for Linux is given every path as the records hold it,
     /// as every other compiler is: its tools open any path, so nothing is
-    /// written from the root, neither a compile's object nor what a link
-    /// or an archive opens.
+    /// made relative to the root, neither a compile's object nor what a
+    /// link or an archive opens.
     ///
-    /// Mutation: in `plan`, ask `needs_ascii_paths` of a Windows target
+    /// Mutation: in `plan`, call `needs_ascii_paths` with a Windows target
     /// for the compiles or for the links; this test fails.
     #[test]
     fn gcc_building_for_linux_is_given_paths_as_they_are() {
@@ -2169,9 +2193,13 @@ mod tests {
     /// plan's GCC version reaches the link, so GCC 16 links `libstdc++exp`
     /// for C++.
     ///
-    /// Mutation: link C++ with `gcc`, C with `g++`, look for one name only,
-    /// or hand the link a fixed GCC 13 instead of the plan's version; this
-    /// test fails.
+    /// Mutations:
+    /// - link C++ with `gcc`
+    /// - link C with `g++`
+    /// - look for one name only
+    /// - hand the link a fixed GCC 13 instead of the plan's version
+    ///
+    /// Each makes this test fail.
     #[test]
     fn gcc_links_cxx_with_g_plus_plus_and_looks_for_every_name() {
         let layout = Layout::new(
@@ -2322,8 +2350,8 @@ mod tests {
         assert_eq!(last.looked_for, [PathBuf::from("kernel32.lib")]);
     }
 
-    /// With color, a compile by clang or clang-cl gets the color flags apart
-    /// from its arguments, which stay as without color; MSVC and links get
+    /// With color, a compile by clang or clang-cl gets the color flags
+    /// separately from its arguments, which stay as without color; MSVC and links get
     /// none (`commands.md`, "Format").
     ///
     /// Mutation: give MSVC or a link the flags, put them among the
@@ -2393,9 +2421,13 @@ mod tests {
     /// the build's own compile steps, and nothing is linked
     /// (`docs/en/specs/build.md`, "Always-on flags").
     ///
-    /// Mutation: keep the compile switch or the object, give the checks the
-    /// objects' paths, keep the links, or let MSVC check with `/Zs` or with
-    /// steps other than the build's; this test fails.
+    /// Mutations:
+    /// - keep the compile switch or the object
+    /// - give the checks the objects' paths
+    /// - keep the links
+    /// - let MSVC check with `/Zs` or with steps other than the build's
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_check_checks_every_source_and_links_nothing() {
         let check = planned(CompilerKind::Msvc, Mode::Check);
@@ -2573,22 +2605,27 @@ mod tests {
         }
     }
 
-    /// A program's unity build takes the body under `src/` by language, in
-    /// path order, eight to a file under `obj/<package>/unity/` named after
-    /// a hash of its text, which includes each source as spelled; the
-    /// entry, an excluded source (matched without regard to case on
-    /// Windows) and a source outside `src/` such as a rule's compile alone;
-    /// each batch's step reads the sources it holds; a test build, a check
-    /// and `compile_commands.json` describe each source as written;
-    /// without one, nothing is batched (`docs/en/specs/build.md`, "Build
-    /// settings").
+    /// A program's unity build batches the body under `src/` by language,
+    /// in path order, eight sources to a file under `obj/<package>/unity/`.
+    /// Each file is named after a hash of its text, which includes each
+    /// source as spelled. The entry, an excluded source (matched without
+    /// regard to case on Windows) and a source outside `src/`, such as a
+    /// rule's output, compile alone. Each batch's step reads the sources it
+    /// holds. A test build, a check and `compile_commands.json` describe
+    /// each source as written, and without a unity build nothing is batched
+    /// (`docs/en/specs/build.md`, "Build settings").
     ///
-    /// Mutation: change the batch size, mix the languages, batch the
-    /// entry, an excluded or a generated source, match the exclusion by
-    /// case, name a batch by its place rather than its text, respell its
-    /// includes, leave the batch's sources out of what it reads, or batch
-    /// for a test build, a check or `compile_commands.json`; this test
-    /// fails.
+    /// Mutations:
+    /// - change the batch size
+    /// - mix the languages
+    /// - batch the entry, an excluded or a generated source
+    /// - match the exclusion by case
+    /// - name a batch by its place rather than its text
+    /// - respell its includes
+    /// - leave the batch's sources out of what it reads
+    /// - batch for a test build, a check or `compile_commands.json`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn unity_batches_are_eight_by_path_per_language() {
         // Spelled with the host's separator, which a batch keeps.
@@ -2761,10 +2798,15 @@ mod tests {
     /// `compile_commands.json` and a check that does not compile only
     /// force-include it (`docs/en/specs/build.md`, "Build settings").
     ///
-    /// Mutation: plan no PCH step, let a source of its language not wait
-    /// for it, give it to a C source, leave cl's object out of the links,
-    /// share it with the test build, or use it for `compile_commands.json`
-    /// or a check; this test fails.
+    /// Mutations:
+    /// - plan no PCH step
+    /// - let a source of its language not wait for it
+    /// - give it to a C source
+    /// - leave cl's object out of the links
+    /// - share it with the test build
+    /// - use it for `compile_commands.json` or a check
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_pch_is_made_first_and_used_by_its_language() {
         let mut sources = sources();
@@ -2885,7 +2927,7 @@ mod tests {
                 },
             ] {
                 // A compiler that checks by compiling uses the PCH in a check,
-                // as the spec says; only the others are asked here.
+                // as the spec specifies; only the others are tested here.
                 if kind.checks_by_compiling() && matches!(products, Products::Programs { .. }) {
                     continue;
                 }
@@ -2914,15 +2956,21 @@ mod tests {
     /// no source of the header's language, such as a header-only library;
     /// none for MSVC's test build of C, whose sources each define their
     /// own `CUNO_TEST_UNIT`; never given to cuno's test runtime or the
-    /// framework sources it compiles; made from
-    /// `pch.c` for a C package on cl; and GCC's file is kept per header
-    /// (`docs/en/specs/build.md`, "Build settings").
+    /// framework sources it compiles; made from `pch.c` for a C package on
+    /// cl; and GCC's file is kept per header (`docs/en/specs/build.md`,
+    /// "Build settings").
     ///
-    /// Mutation: make a PCH no source takes, use it in MSVC's test build of
-    /// C, give the runtime or a framework's sources the header, compile
-    /// those as C, link doctest's main beside cuno's or its implementation
-    /// into either executable not at all, make cl's C PCH from `pch.cpp`,
-    /// or put two headers' GCC files in one directory; this test fails.
+    /// Mutations:
+    /// - make a PCH no source takes
+    /// - use it in MSVC's test build of C
+    /// - give the runtime or a framework's sources the header
+    /// - compile those as C
+    /// - link doctest's main beside cuno's, or link its implementation into
+    ///   neither executable
+    /// - make cl's C PCH from `pch.cpp`
+    /// - put two headers' GCC files in one directory
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_pch_is_made_only_where_a_source_takes_it() {
         let target = Target::native(HostOs::Windows).unwrap();
@@ -3212,8 +3260,13 @@ mod tests {
     /// sources under `tests/` with `CUNO_TEST`, in the test layout, and
     /// leaves out cuno's runtime, the entry files and every link.
     ///
-    /// Mutation: check the tests without `CUNO_TEST`, in the program's
-    /// layout, with the runtime, or with links; this test fails.
+    /// Mutations: check the tests
+    /// - without `CUNO_TEST`
+    /// - in the program's layout
+    /// - with the runtime
+    /// - with links
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_check_of_the_tests_checks_the_test_build_and_links_nothing() {
         let sources = test_sources();
@@ -3272,12 +3325,18 @@ mod tests {
     /// runtime, each into its own place as a console program
     /// (`project-layout.md`, "Linking rules"; `build.md`, "Output directory").
     ///
-    /// Mutation: compile an entry file, compile the body twice, leave out
-    /// the helpers, the body or the runtime from a link, give a helper an
-    /// executable of its own, link a test file into the in-source tests,
-    /// take the first test file for every `tests/` executable, compile the
-    /// runtime as C++, link a test executable as a Windows program, or put
-    /// one anywhere but `test/<package>/bin/`; this test fails.
+    /// Mutations:
+    /// - compile an entry file
+    /// - compile the body twice
+    /// - leave out the helpers, the body or the runtime from a link
+    /// - give a helper an executable of its own
+    /// - link a test file into the in-source tests
+    /// - take the first test file for every `tests/` executable
+    /// - compile the runtime as C++
+    /// - link a test executable as a Windows program
+    /// - put one anywhere but `test/<package>/bin/`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_test_build_links_each_test_executable_as_the_spec_says() {
         let mut sources = test_sources();

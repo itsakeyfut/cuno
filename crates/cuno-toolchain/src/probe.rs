@@ -1,7 +1,7 @@
 //! The standard library probe: whether the MSVC standard library accepts
-//! the selected Clang, and clang-tidy, asked by compiling a file that
+//! the selected Clang and clang-tidy, found out by compiling a file that
 //! includes `<yvals_core.h>` (`docs/en/specs/toolchain.md`, "Minimum
-//! compiler versions"). Selection decides which compiler; this asks
+//! compiler versions"). Selection decides which compiler; this checks
 //! whether it can build here.
 
 use std::ffi::{OsStr, OsString};
@@ -20,12 +20,12 @@ use crate::{Runner, Target, ToolchainError, Version};
 pub struct ProbeInputs<'a> {
     /// A directory outside the project to write the probe file in.
     pub scratch: &'a Path,
-    /// The compile input for a C++ source: the probe compiles C++, so a C
-    /// package's is made with `Lang::Cxx` and a C++ standard, or a C
-    /// standard switch would be rejected. [`check`] is given the build's and
-    /// runs it in check mode, [`check_tidy`] compile_commands.json's and
-    /// runs it compiled, as that file plans it; each sets the mode itself,
-    /// whatever `input.mode` says.
+    /// The compile input for a C++ source. The probe compiles C++, so a C
+    /// package's input is made with `Lang::Cxx` and a C++ standard; a C
+    /// standard switch would be rejected. [`check`] is given the build's
+    /// input and runs it in check mode. [`check_tidy`] is given
+    /// compile_commands.json's and runs it in compile mode, as that file
+    /// plans it. Each sets the mode itself, whatever `input.mode` says.
     pub input: &'a CompileInput<'a>,
     /// Where the compiler runs: the project root, as for the build, so a
     /// relative path in the project's flags or include directories means
@@ -34,7 +34,7 @@ pub struct ProbeInputs<'a> {
     pub cwd: &'a Path,
 }
 
-/// Whether [`check`] asks anything of `selected` building for `target`:
+/// Whether [`check`] applies to `selected` building for `target`:
 /// only an LLVM compiler using the MSVC standard library is checked; GCC
 /// brings its own, and on Linux Clang takes the compiler's default
 /// ([`CompilerKind::uses_msvc_stl`](crate::compiler::CompilerKind::uses_msvc_stl)).
@@ -48,7 +48,7 @@ pub fn applies(selected: &Selected, target: Target) -> bool {
 }
 
 /// Whether the selected compiler can build here: on Windows a Clang must be
-/// accepted by the MSVC standard library, which is asked directly by
+/// accepted by the MSVC standard library, which is checked directly by
 /// syntax-checking a file that includes `<yvals_core.h>` (`toolchain.md`,
 /// "Minimum compiler versions"). `env` is the resolved Windows environment.
 /// The one check `cuno doctor` and the build commands share.
@@ -82,15 +82,16 @@ fn check_command(inputs: &ProbeInputs<'_>, probe: &Path) -> Vec<OsString> {
     compile_args(&input, probe, None)
 }
 
-/// Whether `tidy` is accepted by the MSVC standard library: the same probe
-/// as [`check`], analysed by clang-tidy with one harmless check enabled
-/// (with none it stops without analysing) and, after `--`, the command
-/// compile_commands.json would hold for it without the source, which
-/// clang-tidy is given as its file: `inputs.input` compiled, as the file
-/// is planned (`dev`, `CUNO_TEST`), and read as Clang-based tools read it,
-/// with `context` ([`for_clang_tools`]). That is what `cuno lint` runs
-/// clang-tidy with (`toolchain.md`, "Minimum compiler versions"). The
-/// project's `.clang-tidy` is not read.
+/// Whether `tidy` is accepted by the MSVC standard library. clang-tidy
+/// analyses the same probe file as [`check`], with one harmless check
+/// enabled (with none it stops without analysing). After `--` it is given
+/// the command compile_commands.json would hold for the file, without the
+/// source, which clang-tidy already has as its file. That command is
+/// `inputs.input` in compile mode, as the file is planned (`dev`,
+/// `CUNO_TEST`), rewritten for Clang-based tools with `context`
+/// ([`for_clang_tools`]). It is the command `cuno lint` runs clang-tidy
+/// with (`toolchain.md`, "Minimum compiler versions"). The project's
+/// `.clang-tidy` is not read.
 pub fn check_tidy(
     tidy: &LlvmChoice,
     env: &Env,
@@ -211,7 +212,8 @@ mod tests {
         }
     }
 
-    /// A runner that answers the probe and records the arguments.
+    /// A runner that returns a canned result for the probe and records the
+    /// arguments.
     struct Answers {
         ok: bool,
         stdout: &'static str,
@@ -336,10 +338,16 @@ mod tests {
         args.into_iter().map(|a| a.into_string().unwrap()).collect()
     }
 
-    /// Mutation: treat a failed or timed-out probe as passing, call any
-    /// failure STL1000, read only stdout, lose the version the library asks
-    /// for, the compiler, its version or the library's message, keep the
-    /// probe file, or swallow why it could not run; this test fails.
+    /// Mutations:
+    /// - treat a failed or timed-out probe as passing
+    /// - call any failure STL1000
+    /// - read only stdout
+    /// - lose the version the library asks for, the compiler, its version
+    ///   or the library's message
+    /// - keep the probe file
+    /// - swallow why it could not run
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_probe_verdict_follows_the_standard_library() {
         let root = tempfile::tempdir().unwrap();
@@ -410,10 +418,14 @@ mod tests {
     /// file, with the target named once. MSVC, and a Clang with no MSVC
     /// toolset, are not probed, and every probe file has its own name.
     ///
-    /// Mutation: add a switch or the target of the probe's own, drop the
-    /// build's flags, probe in the mode it is handed, probe MSVC or a Clang
-    /// without an MSVC toolset, or name every probe file alike; this test
-    /// fails.
+    /// Mutations:
+    /// - add a switch or a target of the probe's own
+    /// - drop the build's flags
+    /// - probe in the mode it is handed
+    /// - probe MSVC, or a Clang without an MSVC toolset
+    /// - give every probe file the same name
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_probe_runs_the_builds_command_in_check_mode() {
         let root = tempfile::tempdir().unwrap();
@@ -480,7 +492,7 @@ mod tests {
     /// A Clang building for Linux is not probed, toolset or not: it takes
     /// the compiler's own standard library, which has no `<yvals_core.h>`.
     ///
-    /// Mutation: say Linux Clang uses the MSVC standard library (or probe
+    /// Mutation: report that Linux Clang uses the MSVC standard library (or probe
     /// an LLVM compiler whatever its target); this test fails.
     #[test]
     fn a_linux_clang_is_not_probed() {
@@ -504,19 +516,25 @@ mod tests {
         assert_eq!(*never.calls.borrow(), 0);
     }
 
-    /// clang-tidy is asked about the probe file, with one check, no
+    /// clang-tidy is run on the probe file with one check, no
     /// configuration, and after `--` the same check-mode command (whatever
-    /// mode it is handed) without the file: in cl's mode for a cl-syntax compiler, with the target
-    /// named once (an MSVC compile's flags carry none).
+    /// mode it is handed) without the file: in cl's mode for a cl-syntax
+    /// compiler, with the target named once (an MSVC compile's flags carry
+    /// none).
     ///
-    /// Mutation: read only stderr (clang-tidy reports STL1000 on stdout),
-    /// name the compiler instead of clang-tidy, leave out the one check or
-    /// `--`, give the command before `--` or with the file again, put
-    /// cl-style flags through clang-tidy without `--driver-mode=cl` (or
-    /// GNU-style ones with it), name the target twice or not at all for
-    /// MSVC, run the command in the mode it is handed rather than compiled
-    /// as compile_commands.json plans it, or leave out the include
-    /// directories or the MSVC version it is given; this test fails.
+    /// Mutations:
+    /// - read only stderr (clang-tidy reports STL1000 on stdout)
+    /// - name the compiler instead of clang-tidy
+    /// - leave out the one check, or `--`
+    /// - give the command before `--`, or with the file again
+    /// - put cl-style flags through clang-tidy without `--driver-mode=cl`
+    ///   (or GNU-style ones with it)
+    /// - name the target twice, or not at all, for MSVC
+    /// - run the command in the mode it is handed rather than compiled as
+    ///   compile_commands.json plans it
+    /// - leave out the include directories or the MSVC version it is given
+    ///
+    /// Each makes this test fail.
     #[test]
     fn clang_tidy_is_asked_the_standard_librarys_verdict() {
         let root = tempfile::tempdir().unwrap();
@@ -613,8 +631,8 @@ mod tests {
     /// clang-cl's own: `cxx-std = "c++23"` reaches clang-tidy as C++23
     /// (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
     ///
-    /// Mutation: give clang-tidy the command without the clang-cl reading;
-    /// this test fails.
+    /// Mutation: give clang-tidy the command without rewriting it for
+    /// clang-cl; this test fails.
     #[test]
     fn clang_tidy_reads_an_msvc_standard_as_clang_cl_does() {
         let root = tempfile::tempdir().unwrap();
@@ -647,7 +665,8 @@ mod tests {
     /// With MSVC selected and `lto` on, clang-tidy is not given `/GL`,
     /// which clang-cl reports as unused when it only analyses.
     ///
-    /// Mutation: keep `/GL` in the clang-cl reading; this test fails.
+    /// Mutation: keep `/GL` when rewriting the command for clang-cl; this
+    /// test fails.
     #[test]
     fn clang_tidy_is_not_given_link_time_optimization() {
         let root = tempfile::tempdir().unwrap();

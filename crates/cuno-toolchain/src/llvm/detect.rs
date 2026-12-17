@@ -113,13 +113,13 @@ pub struct LlvmTool {
     pub tool: Tool,
     /// The executable.
     pub path: PathBuf,
-    /// What `--version` told about it.
+    /// What `--version` reported about it.
     pub probe: Probe,
     /// Where it was found.
     pub origin: Origin,
 }
 
-/// What running a tool with `--version` told.
+/// What running a tool with `--version` reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Probe {
     /// It ran and printed a version.
@@ -243,9 +243,10 @@ pub fn find_llvm_tools(
 
 /// Whether the configured file `path` is `tool` and not another LLVM tool
 /// (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl / clang-format /
-/// clang-tidy)"): its `--version` names the kind, and clang and clang-cl,
-/// one program whose mode follows its file name, are told apart by how
-/// `/?` answers. One that cannot run is left to the probe, which says so.
+/// clang-tidy)"): its `--version` names the kind. clang and clang-cl are
+/// one program whose mode follows its file name, so they are told apart
+/// by how each responds to `/?`. A file that cannot run is left to the
+/// probe, which reports it.
 fn identity(
     tool: Tool,
     version: Option<&crate::Output>,
@@ -262,7 +263,7 @@ fn identity(
     } else if text.trim_start().starts_with("Apple clang version") {
         Tool::AppleClang
     } else if text.contains("clang version") {
-        // clang-cl answers `/?` with its option list; clang takes it for a
+        // clang-cl prints its option list for `/?`; clang takes it for a
         // file and fails.
         let cl = run
             .run(path, &[OsStr::new("/?")], env)
@@ -290,7 +291,7 @@ fn probe(path: &Path, run: &dyn Runner, env: &Env) -> Probe {
     probe_of(run.run(path, &[OsStr::new("--version")], env).ok().as_ref())
 }
 
-/// What a `--version` run told, as [`probe`] reads it; `None` for one that
+/// What a `--version` run reported, as [`probe`] reads it; `None` for one that
 /// could not be started.
 fn probe_of(output: Option<&crate::Output>) -> Probe {
     let Some(output) = output.filter(|o| o.success) else {
@@ -330,8 +331,8 @@ mod tests {
     use crate::Output;
     use cuno_core::NameCase;
 
-    /// Answers `--version` with the version encoded in the file's parent
-    /// directory name (`.../v22/clang.exe` answers `clang version 22.0.0`).
+    /// Prints, for `--version`, the version encoded in the file's parent
+    /// directory name (`.../v22/clang.exe` prints `clang version 22.0.0`).
     struct ByDir;
 
     impl Runner for ByDir {
@@ -414,8 +415,9 @@ mod tests {
             clang: Some(r.join("cfg/v23/clang.exe")),
             ..Default::default()
         };
-        // The fake answers by directory name; give the installer and VS
-        // copies recognisable versions by their own directory names.
+        // The fake reads the version from the directory name; give the
+        // installer and VS copies recognisable versions by their own
+        // directory names.
         let found = find_llvm_tools(
             &env(r, &["onpath/v20"]),
             HostOs::Windows,
@@ -587,7 +589,7 @@ mod tests {
         assert_eq!(tools, looked_for);
     }
 
-    /// Answers as each real LLVM tool does, by its file name: what
+    /// Responds as each real LLVM tool does, by its file name: what
     /// `--version` prints, and for clang-cl alone, `/?` succeeding with its
     /// option list.
     struct ByName;
@@ -710,7 +712,7 @@ mod tests {
     }
 
     /// A configured tool's `--version` is run once, for what it is and for
-    /// its version, so a tool slow to answer is waited for once.
+    /// its version, so a tool slow to respond is waited for once.
     ///
     /// Mutation: run `--version` again for the probe; this test fails.
     #[test]
@@ -739,7 +741,7 @@ mod tests {
         assert_eq!(counting.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
-    /// A runner that answers every `--version` with the same output.
+    /// A runner that returns the same output for every `--version`.
     struct Says(bool, &'static str);
     impl Runner for Says {
         fn run(&self, _p: &Path, _a: &[&OsStr], _e: &Env) -> std::io::Result<Output> {

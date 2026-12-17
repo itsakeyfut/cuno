@@ -1,8 +1,9 @@
-//! Running test executables and reporting their results: each test in a
-//! process of its own, up to `jobs` at once, its output captured and shown
-//! for failures (or always, with `--nocapture`), the report printed as the
-//! tests finish. See `docs/en/specs/testing.md`, "Execution" and "Output".
-//! Building them is `cuno-build`'s (`docs/en/specs/architecture.md`).
+//! Running test executables and reporting their results: each test runs in
+//! its own process, up to `jobs` at once, with its output captured and
+//! shown for failures (or always, with `--nocapture`), and the report is
+//! printed as the tests finish. See `docs/en/specs/testing.md`, "Execution"
+//! and "Output". Building them is done by `cuno-build`
+//! (`docs/en/specs/architecture.md`).
 
 pub mod bench;
 pub mod coverage;
@@ -91,18 +92,19 @@ impl Launcher for SystemLauncher {
 pub struct TestExecutable {
     /// Where it is.
     pub path: PathBuf,
-    /// The integration test (a file under `tests/`) it is made from, if it
-    /// is one: it runs only the tests placed there, and must place one
-    /// (`testing.md`, "Execution", "Output"). `None` for the sources' tests.
+    /// The integration test (a file under `tests/`) it is built from, if it
+    /// is one: it runs only the tests placed there, and must place at least
+    /// one (`testing.md`, "Execution", "Output"). `None` for the sources'
+    /// tests.
     pub tests_file: Option<PathBuf>,
     /// The framework its tests are written with: always cuno's own for the
     /// sources' tests, whatever `[test] framework` names for `tests/`
     /// (`testing.md`, "Policy: A + B").
     pub framework: Framework,
     /// Whether it is one of the two executables of a `tests/` file under
-    /// another framework, the framework's or cuno's beside it: either may
-    /// have no test of the file, though not both (`testing.md`,
-    /// "Requirements for B").
+    /// another framework: the framework's, or cuno's beside it. Either may
+    /// have no test of the file, but not both (`testing.md`, "Requirements
+    /// for B").
     pub beside: bool,
 }
 
@@ -114,7 +116,7 @@ pub struct TestRun<'a> {
     pub filter: Option<&'a str>,
     /// Show every test's output, not only a failed one's.
     pub nocapture: bool,
-    /// How many tests run at once; zero is taken as one.
+    /// How many tests run at once; zero is treated as one.
     pub jobs: usize,
     /// How long one test may run before it is stopped and fails, `None`
     /// for no limit (`testing.md`, "Execution").
@@ -123,11 +125,11 @@ pub struct TestRun<'a> {
     pub fail_fast: bool,
     /// `[test] isolation = "batch"`: run several tests in one process.
     pub batch: bool,
-    /// The project's root: where tests run, what places in failures are
+    /// The project's root: where tests run, what paths in failures are
     /// shown relative to, and where `tests/` is.
     pub root: &'a Path,
-    /// The package whose tests these are, each test's `classname` in the
-    /// JUnit report.
+    /// The package whose tests these are, used as each test's `classname`
+    /// in the JUnit report.
     pub package: &'a str,
     /// The current directory, which executables' paths are shown relative to,
     /// as `cuno run` shows its executable (`commands.md`, "`cuno test
@@ -135,8 +137,8 @@ pub struct TestRun<'a> {
     pub cwd: &'a Path,
     /// The environment the tests get, as cuno was given it.
     pub env: &'a Env,
-    /// A directory of cuno's in which the run makes a directory of its own
-    /// for the result files, removed when it ends, so two runs sharing it
+    /// A cuno directory in which the run creates its own directory for the
+    /// result files, removed when the run ends, so two runs sharing it
     /// never read each other's results.
     pub scratch: &'a Path,
     /// How the host compares names.
@@ -144,14 +146,15 @@ pub struct TestRun<'a> {
     /// What starts the executables.
     pub launcher: &'a dyn Launcher,
     /// The name of the directory under `root` that holds the integration
-    /// tests: the build's, which owns the layout.
+    /// tests, given by the build, which owns the layout.
     pub tests_dir: &'a str,
     /// The command the run's own directory in `scratch` is named after
-    /// (`cuno_core::scratch::Scratch::new`): the build's, which measured
-    /// it.
+    /// (`cuno_core::scratch::Scratch::new`), given by the build, which
+    /// measured its length.
     pub scratch_command: &'a str,
     /// The name of the file the `position`th test of the `index`th
-    /// executable writes its result to: the build's, which measured it.
+    /// executable writes its result to, given by the build, which measured
+    /// its length.
     pub result_file: fn(usize, usize) -> String,
 }
 
@@ -168,20 +171,21 @@ pub struct Summary {
     pub unlisted: usize,
     /// Tests not started, as `--fail-fast` stopped the run.
     pub not_run: usize,
-    /// Whether `--fail-fast` stopped the run: nothing after it is to run.
+    /// Whether `--fail-fast` stopped the run: nothing after this point is
+    /// to run.
     pub stopped: bool,
-    /// Whether the stop left something of this run unrun, tests or
-    /// executables: what `--fail-fast`'s note is said for (`testing.md`,
+    /// Whether the stop left any tests or executables of this run unrun;
+    /// the `--fail-fast` note is printed only then (`testing.md`,
     /// "Execution").
     pub left: bool,
-    /// Each executable's tests as the JUnit report tells them
+    /// Each executable's tests as the JUnit report records them
     /// (`testing.md`, "JUnit report").
     pub suites: Vec<junit::Suite>,
 }
 
 impl Summary {
-    /// Whether everything that was to run ran and passed: what `cuno test`
-    /// turns into exit code 0 (`commands.md`, "`cuno test [filter]`").
+    /// Whether everything that was meant to run ran and passed: `cuno test`
+    /// turns this into exit code 0 (`commands.md`, "`cuno test [filter]`").
     pub fn succeeded(&self) -> bool {
         self.failed == 0 && self.unlisted == 0
     }
@@ -195,7 +199,7 @@ enum Verdict {
     /// It expected a crash and got it, ending this way (`testing.md`,
     /// "Tests that expect a crash").
     Crashed(String),
-    /// It skipped itself with no failed check before, for this reason.
+    /// It skipped itself, with no failed check before, for this reason.
     Skipped(String),
     /// Anything else: a failed check, a crash or an early exit, a result
     /// cuno cannot read, or a process that failed after reporting success.
@@ -208,15 +212,15 @@ struct Outcome {
     name: String,
     /// What its process printed and how it ended.
     output: ProcessOutput,
-    /// What its result file said.
+    /// What its result file reported.
     report: Report,
     /// The verdict on it.
     verdict: Verdict,
-    /// Why it failed, when its report does not say: it did not finish, or
-    /// its file could not be read.
+    /// Why it failed, when its report does not explain it: it did not
+    /// finish, or its file could not be read.
     note: Option<String>,
     /// How it ended, when it ended without reporting a result: a crash, as
-    /// the JUnit report's `error` tells it.
+    /// the JUnit report's `error` records it.
     unfinished: Option<String>,
     /// How long it took, in seconds.
     seconds: f64,
@@ -242,8 +246,8 @@ impl ListFailure {
     }
 }
 
-/// Runs every executable's tests, printing what `testing.md`, "Output",
-/// shows, and returns how it went.
+/// Runs every executable's tests, printing the output described in
+/// `testing.md`, "Output", and returns how the run went.
 pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     let mut summary = Summary::default();
     let results = match own_directory(r.scratch, r.scratch_command) {
@@ -255,7 +259,8 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
             );
             shell.error(&message);
             summary.unlisted = r.executables.len();
-            // None of them ran: each says so in the JUnit report.
+            // None of them ran: each is reported as such in the JUnit
+            // report.
             summary.suites = (r.executables.iter())
                 .map(|exe| junit::Suite {
                     name: suite_name(exe),
@@ -292,8 +297,8 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
                 run_executable(r, results.path(), index, &names, shell, &mut summary);
             }
             Err(failure) => {
-                // Its error is the file's: no second one for having no
-                // test listed.
+                // Its error is reported as the file's error, without a
+                // second one for having no test listed.
                 if let (true, Some(file)) = (exe.beside, exe.tests_file.as_deref()) {
                     match covered.iter_mut().find(|(f, _)| *f == file) {
                         Some((_, any)) => *any = true,
@@ -318,19 +323,20 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
         }
     }
     if summary.left {
-        // Executables were left unrun: whether a file has a test of its own
-        // cannot be told from those that ran.
+        // Executables were left unrun, so whether a file has a test of its
+        // own cannot be determined from those that ran.
         covered.clear();
     }
-    // A file neither of whose executables has a test of it: none of its
-    // tests could have run (`testing.md`, "Output").
+    // A file for which neither executable has a test: none of its tests
+    // could have run (`testing.md`, "Output").
     for (file, _) in covered.into_iter().filter(|(_, any)| !any) {
         let error = select::ListError::NoTest {
             file: select::shown(&file.to_string_lossy(), r.root, r.case),
         };
         summary.unlisted += 1;
-        // Its executables listed nothing of it, and ran nothing for it: an
-        // error in the JUnit report too, under the file's first executable.
+        // Its executables listed none of its tests and ran nothing for it:
+        // also an error in the JUnit report, under the file's first
+        // executable.
         if let Some(exe) = (r.executables.iter()).find(|e| e.tests_file.as_deref() == Some(file)) {
             let name = suite_name(exe);
             match summary.suites.iter_mut().find(|s| s.name == name) {
@@ -349,8 +355,8 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
     summary
 }
 
-/// A new directory in `scratch`, the output directory's place for them,
-/// that no other run uses, removed when dropped.
+/// A new directory in `scratch` (the output directory's area for them) that
+/// no other run uses, removed when dropped.
 pub(crate) fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
     std::fs::create_dir_all(scratch)?;
     Scratch::new(scratch, command).map_err(|(_, e)| e)
@@ -360,7 +366,7 @@ pub(crate) fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch
 pub(crate) const TIMEOUT_HELP: &str =
     "raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>";
 
-/// A time limit as a sentence says it: `60 seconds`, `1 second`.
+/// A time limit as written in a sentence: `60 seconds`, `1 second`.
 pub(crate) fn seconds(limit: Option<Duration>) -> String {
     let n = limit.map_or(0, |l| l.as_secs());
     if n == 1 {
@@ -370,15 +376,16 @@ pub(crate) fn seconds(limit: Option<Duration>) -> String {
     }
 }
 
-/// A time limit as JUnit's error type says it: `60s`.
+/// A time limit as written in JUnit's error type: `60s`.
 fn short_seconds(limit: Option<Duration>) -> String {
     format!("{}s", limit.map_or(0, |l| l.as_secs()))
 }
 
-/// How a process ended as a person reads it: a Windows crash code, which
-/// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
-/// searched for, then its name when cuno names it; a signal by its number,
-/// then its name when cuno names it (`testing.md`, "Output").
+/// How a process ended, in a readable form. A Windows crash code, which
+/// comes out negative, is shown in hexadecimal (`0xC0000005`), as it is
+/// documented and searched for, then its name when cuno knows it. A signal
+/// is shown by its number, then its name when cuno knows it (`testing.md`,
+/// "Output").
 pub(crate) fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
     match (code, signal) {
         (None, Some(n)) => match cuno_core::program::signal_name(n) {
@@ -395,8 +402,8 @@ pub(crate) fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
 }
 
 /// How `output`'s process ended, as the end of a sentence about it: "ended
-/// with exit code 3", or "was killed by signal 6, SIGABRT", the verb chosen
-/// for the wording [`how_ended`] gives each case.
+/// with exit code 3", or "was killed by signal 6, SIGABRT", with the verb
+/// chosen to fit the wording [`how_ended`] gives each case.
 pub(crate) fn ended_with(output: &ProcessOutput) -> String {
     let how = how_ended(output.code, output.signal);
     match output.code {
@@ -405,8 +412,8 @@ pub(crate) fn ended_with(output: &ProcessOutput) -> String {
     }
 }
 
-/// A process's output, ended with a line break if it did not end with one,
-/// so the report's next line starts on a line of its own.
+/// A process's output, with a line break appended if it did not end with
+/// one, so the report's next line starts on a line of its own.
 pub(crate) fn raw_lines(shell: &mut Shell, bytes: &[u8]) {
     shell.raw(bytes);
     if bytes.last().is_some_and(|&b| b != b'\n') {
@@ -446,8 +453,8 @@ fn list(
             output: Some(output),
         });
     }
-    // A list that is not there is not an empty list: taking it as one
-    // would report success for tests that never ran.
+    // A missing list is not an empty list: treating it as one would report
+    // success for tests that never ran.
     let text = read_text(&file).map_err(|e| ListFailure {
         message: format!("{path} wrote no list of its tests that cuno can read: {e}"),
         help: None,
@@ -498,10 +505,10 @@ fn run_executable(
     let mut failures: Vec<Outcome> = Vec::new();
     let mut cases: Vec<junit::Case> = Vec::new();
     let (mut passed, mut failed, mut skipped) = (0, 0, 0);
-    // At least one worker, and none idle.
+    // At least one worker, and no more workers than tests.
     let workers = r.jobs.max(1).min(names.len().max(1));
     // Set once a test has failed under `--fail-fast`: no worker takes
-    // another, and those running finish (`testing.md`, "Execution").
+    // another test, and those running finish (`testing.md`, "Execution").
     let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -522,8 +529,8 @@ fn run_executable(
                         }
                         _ => run_group(r, exe, results, index, &group, stop),
                     };
-                    // Set by the worker that saw it, before it could take
-                    // another.
+                    // Set by the worker that saw the failure, before it
+                    // could take another test.
                     if r.fail_fast && outcomes.iter().any(|o| o.verdict == Verdict::Failed) {
                         stop.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -534,9 +541,9 @@ fn run_executable(
             });
         }
         drop(sender);
-        // Printed here alone, one test at a time, so outputs never mix.
+        // Printed only here, one test at a time, so outputs never mix.
         for outcome in receiver {
-            // The verdict word alone is colored (`testing.md`, "Output").
+            // Only the verdict word is colored (`testing.md`, "Output").
             let status = match &outcome.verdict {
                 Verdict::Passed => shell.styled(Style::Good, "ok"),
                 Verdict::Crashed(how) => format!("{} ({how})", shell.styled(Style::Good, "ok")),
@@ -576,9 +583,10 @@ fn run_executable(
                 shell.raw(format!("info: {info}\n").as_bytes());
             }
             if let Some(note) = &outcome.note {
-                // cuno's words, holding the executable's path and an OS
-                // error: escaped as a message is (`commands.md`, "Format"),
-                // a line at a time (a time limit's note has a help line).
+                // cuno's own message, holding the executable's path and an
+                // OS error: escaped as a message is (`commands.md`,
+                // "Format"), one line at a time (a time limit's note has a
+                // help line).
                 for line in note.lines() {
                     shell.text(line);
                     shell.raw(b"\n");
@@ -596,7 +604,8 @@ fn run_executable(
     } else {
         shell.styled(Style::Bad, "FAILED")
     };
-    // Tests `--fail-fast` left unstarted: said, and counted as neither.
+    // Tests `--fail-fast` left unstarted: reported, and counted as neither
+    // passed nor failed.
     let not_run = names.len() - (passed + failed + skipped);
     let not_run_part = if not_run > 0 {
         format!(" {not_run} not run;")
@@ -631,9 +640,9 @@ fn suite_name(exe: &TestExecutable) -> String {
     )
 }
 
-/// `outcome` as the JUnit report tells it (`testing.md`, "JUnit report"):
-/// a failure's details as the terminal shows them below its name, its
-/// output aside and kept for a failure alone.
+/// `outcome` as the JUnit report records it (`testing.md`, "JUnit report"):
+/// a failure's details as the terminal shows them below its name, with the
+/// output kept separately and only for a failure.
 fn junit_case(r: &TestRun<'_>, outcome: &Outcome) -> junit::Case {
     let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let (result, keep_output) = match (&outcome.verdict, &outcome.unfinished) {
@@ -643,7 +652,8 @@ fn junit_case(r: &TestRun<'_>, outcome: &Outcome) -> junit::Case {
             junit::CaseResult::Errored {
                 kind: how.clone(),
                 message: if outcome.output.timed_out {
-                    // The note's first line: the help is the terminal's.
+                    // The note's first line only: the help is for the
+                    // terminal.
                     (outcome.note.as_deref().and_then(|n| n.lines().next()))
                         .unwrap_or_default()
                         .to_owned()
@@ -695,15 +705,16 @@ struct ToRun {
 /// model: running tests together").
 const MOST_TOGETHER: usize = 64;
 
-/// The most characters a group's names may take together: a command line
-/// on Windows holds 32,767, and a group's names are on it.
+/// The most characters a group's names may take together: a command line on
+/// Windows holds 32,767, and a group's names are on it.
 const MOST_NAME_LENGTH: usize = 8_000;
 
-/// `names` as the processes to run them in, by their first test's place:
-/// each alone, or under `batch` in at least as many groups as `jobs` (as
-/// many as there are tests, when fewer), the tests shared out as evenly as
-/// can be, at most [`MOST_TOGETHER`] to a group and [`MOST_NAME_LENGTH`] of
-/// names; a test whose name the framework cannot list with others runs
+/// Splits `names` into the processes to run them in, ordered by their first
+/// test's place. Without `batch`, each test runs alone. Under `batch`,
+/// there are at least as many groups as `jobs` (as many as there are tests,
+/// when fewer), with the tests shared out as evenly as possible, at most
+/// [`MOST_TOGETHER`] tests and [`MOST_NAME_LENGTH`] characters of names to
+/// a group. A test whose name the framework cannot list with others runs
 /// alone (`testing.md`, "Execution model: running tests together").
 fn groups(
     names: &[ToRun],
@@ -749,13 +760,14 @@ fn groups(
     groups
 }
 
-/// Runs `group` of `exe` in one process, its results in the file of its
-/// first test, and judges each by its part of that file. When the process
-/// ends with anything but 0 (a failure, a crash, past its limit of the
-/// per-test limit times the group's size), every test of the group runs
-/// again alone, its verdict and output its own; a test the file does not
-/// report (one after a `cuno_skip`, which ends the process) runs again
-/// alone too (`testing.md`, "Execution model: running tests together").
+/// Runs `group` of `exe` in one process, with its results in the file of
+/// its first test, and judges each test by its part of that file. When the
+/// process ends with anything but 0 (a failure, a crash, or running past a
+/// limit of the per-test limit times the group's size), every test of the
+/// group runs again alone, so its verdict and output are its own. A test
+/// the file does not report (one after a `cuno_skip`, which ends the
+/// process) also runs again alone (`testing.md`, "Execution model: running
+/// tests together").
 fn run_group(
     r: &TestRun<'_>,
     exe: &TestExecutable,
@@ -774,10 +786,11 @@ fn run_group(
         .map(|limit| limit.saturating_mul(u32::try_from(group.len()).unwrap_or(u32::MAX)));
     let ran = r.launcher.launch(&exe.path, &args, &env, r.root, limit);
     let text = result_text(&file);
-    // The file is the first test's too, were it to run alone.
+    // The file is also the one the first test would use if it ran alone.
     let _ = std::fs::remove_file(&file);
-    // A test run again alone, unless `--fail-fast` has stopped the run:
-    // one a stop leaves out is a test not run (`testing.md`, "Execution").
+    // Each test runs again alone, unless `--fail-fast` has stopped the run:
+    // a test the stop leaves out counts as not run (`testing.md`,
+    // "Execution").
     let alone = |position: usize, test: &ToRun| {
         if r.fail_fast && stop.load(std::sync::atomic::Ordering::SeqCst) {
             return None;
@@ -805,8 +818,8 @@ fn run_group(
     let seconds = started.elapsed().as_secs_f64() / group.len() as f64;
     let mut outcomes = Vec::with_capacity(group.len());
     for (i, (position, test)) in group.iter().enumerate() {
-        // The group's output goes with its last test, shown under
-        // `--nocapture` after the group's tests.
+        // The group's output is attached to its last test, so under
+        // `--nocapture` it is shown after the group's tests.
         let shown = if i + 1 == group.len() {
             output.clone()
         } else {
@@ -825,9 +838,9 @@ fn run_group(
     outcomes
 }
 
-/// Runs `test` of `exe` alone, its result in `file`, and judges it by that
-/// file (`testing.md`, "Contract between cuno and test executables"),
-/// timing it.
+/// Runs `test` of `exe` alone, with its result in `file`, judges it by that
+/// file (`testing.md`, "Contract between cuno and test executables"), and
+/// times it.
 fn run_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) -> Outcome {
     let started = Instant::now();
     let mut outcome = judge_test(r, exe, file, test);
@@ -857,7 +870,7 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
         }
     };
     // Stopped by its time limit, whatever it reported or declared: a stop
-    // by cuno is not a crash it expected (`testing.md`, "Execution").
+    // by cuno is not the crash it expected (`testing.md`, "Execution").
     if output.timed_out {
         return Outcome {
             name: name.to_owned(),
@@ -875,20 +888,20 @@ fn judge_test(r: &TestRun<'_>, exe: &TestExecutable, file: &Path, test: &ToRun) 
     judge(exe, name, output, result_text(file), false)
 }
 
-/// What a result file holds: `None` when there is none, a test that did not
-/// finish; an `Err` note when it cannot be read.
+/// What a result file holds: `None` when there is none, meaning the test
+/// did not finish; an `Err` note when it cannot be read.
 fn result_text(file: &Path) -> Result<Option<String>, String> {
     match read_text(file) {
         Ok(text) => Ok(Some(text)),
-        // No file is a test that did not finish, which the report says.
+        // No file means the test did not finish, which the report states.
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("cannot read the test's result: {e}")),
     }
 }
 
 /// The verdict on test `name`, from how its process ended (`output`) and
-/// what its result file holds (`text`), shared with others that ran with it
-/// when `together`.
+/// what its result file holds (`text`); with `together`, the file is shared
+/// with the other tests that ran with it.
 fn judge(
     exe: &TestExecutable,
     name: &str,
@@ -907,10 +920,11 @@ fn judge(
         Err(note) => (no_report(), Some(note)),
     };
     let ending = how_ended(output.code, output.signal);
-    // A test that declared it expects to stop is judged by that
+    // A test that declared it expects to crash is judged on that basis
     // (`testing.md`, "Tests that expect a crash").
     if let Some(text) = report.crash.clone() {
-        // Only a result that was read holds a declaration: no note here.
+        // Only a result that was read holds a declaration, so there is no
+        // note here.
         let (verdict, note) = crash_verdict(&report, &output, &text, ending);
         return Outcome {
             name: name.to_owned(),
@@ -935,8 +949,8 @@ fn judge(
         // A skip after a failed check fails (testing.md, "Contract between
         // cuno and test executables").
         (_, false, None) => (Verdict::Failed, None),
-        // Reported as finished, yet its process failed after: a crash on
-        // the way out is a failure too.
+        // Reported as finished, but its process failed afterwards: a crash
+        // on the way out is a failure too.
         (_, true, None) if !exe.framework.ended_cleanly(&report, output.code) => (
             Verdict::Failed,
             Some(format!(
@@ -959,12 +973,12 @@ fn judge(
 }
 
 /// The verdict on a test that declared it expects a crash with `text` in
-/// its standard error (`testing.md`, "Tests that expect a crash"): it
-/// passes when its process then ended abnormally, that is without
-/// reporting a result and with an exit code other than 0, with no failed
-/// check, and `text` (empty or not) is in what it wrote to standard error,
-/// a CRLF read as LF. Having declared it, the test had started. `ending`
-/// says how it ended.
+/// its standard error (`testing.md`, "Tests that expect a crash"). It
+/// passes when its process then ended abnormally (without reporting a
+/// result and with an exit code other than 0), with no failed check, and
+/// `text` (empty or not) appears in what it wrote to standard error, with
+/// CRLF read as LF. Since it declared the crash, the test had started.
+/// `ending` is how it ended.
 fn crash_verdict(
     report: &Report,
     output: &ProcessOutput,
@@ -1021,9 +1035,9 @@ fn crlf_as_lf(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The text of a file a test executable wrote. Read leniently: on Windows a
-/// framework may write a test's name in the ANSI code page, which is not
-/// the test's verdict to pay for.
+/// The text of a file a test executable wrote, read leniently: on Windows a
+/// framework may write a test's name in the ANSI code page, and that should
+/// not change the test's verdict.
 pub(crate) fn read_text(file: &Path) -> io::Result<String> {
     std::fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -1034,7 +1048,7 @@ fn with_vars(env: &Env, vars: Vec<(&'static str, OsString)>) -> Env {
         .fold(env.clone(), |env, (name, value)| env.with(name, value))
 }
 
-/// The report of a test whose result file said nothing usable: no failed
+/// The report of a test whose result file held nothing usable: no failed
 /// check, and not finished.
 fn no_report() -> Report {
     Report {
@@ -1072,8 +1086,8 @@ mod tests {
     /// A launcher that plays scripts instead of starting processes.
     #[derive(Default)]
     struct Fake {
-        /// Per executable path: its `--list` records, or `Err` for an exit
-        /// code to end listing with.
+        /// Per executable path: its `--list` records, or `Err` with the
+        /// exit code the listing ends with.
         lists: HashMap<PathBuf, Result<String, i32>>,
         /// Executables that list with exit code 0 and write no file.
         no_list_file: Vec<PathBuf>,
@@ -1146,10 +1160,10 @@ mod tests {
             std::thread::sleep(self.hold);
             self.running.fetch_sub(1, Ordering::SeqCst);
             self.results.lock().unwrap().push(result.clone());
-            // Several `--exact`: run together, as cuno's runtime does, each
-            // test's records after its `start`; a script that ends early
-            // (a skip) leaves the rest unreported; the process fails when
-            // any did.
+            // Several `--exact`: run together, as cuno's runtime does, with
+            // each test's records after its `start`. A script that ends
+            // early (a skip) leaves the rest unreported, and the process
+            // fails when any test did.
             if args.len() > 2 {
                 let mut text = String::new();
                 let mut code = Some(0);
@@ -1190,7 +1204,7 @@ mod tests {
         }
     }
 
-    /// What a shell wrote.
+    /// What a shell has written.
     #[derive(Clone, Default)]
     struct Captured(Arc<Mutex<Vec<u8>>>);
 
@@ -1222,8 +1236,8 @@ mod tests {
         }
     }
 
-    /// Runs `exes` with `fake`, returning the summary and what was printed,
-    /// the timing replaced with `T`.
+    /// Runs `exes` with `fake` and returns the summary and what was
+    /// printed, with the timing replaced by `T`.
     fn run_with(
         fake: &Fake,
         exes: &[TestExecutable],
@@ -1263,7 +1277,7 @@ mod tests {
                 env: &env,
                 scratch,
                 case: NameCase::Insensitive,
-                // Stand-ins: the build's own are given by `cuno test`.
+                // Stand-ins: `cuno test` passes the build's own values.
                 tests_dir: "tests",
                 scratch_command: "test",
                 result_file: |index, position| format!("result-{index}-{position}.txt"),
@@ -1292,15 +1306,19 @@ mod tests {
         }
     }
 
-    /// Under `--fail-fast`, no test starts after one has failed: the rest
-    /// are counted as not run, neither passed nor failed, kept out of the
-    /// JUnit report, and the executables after it do not run; the run ends
-    /// with a note. A test running beside the failing one still finishes
-    /// and is reported (`testing.md`, "Execution").
+    /// Under `--fail-fast`, no test starts after one has failed. The rest
+    /// are counted as not run, neither passed nor failed, and kept out of
+    /// the JUnit report, and the executables after it do not run; the run
+    /// ends with a note. A test running beside the failing one still
+    /// finishes and is reported (`testing.md`, "Execution").
     ///
-    /// Mutation: keep starting tests after a failure; count tests not run
-    /// as passed; run the later executables; leave out the note or the
-    /// count; this test fails.
+    /// Mutations:
+    /// - keep starting tests after a failure
+    /// - count tests not run as passed
+    /// - run the later executables
+    /// - leave out the note or the count
+    ///
+    /// Each makes this test fail.
     #[test]
     fn fail_fast_starts_nothing_after_a_failure() {
         let failing = Script {
@@ -1365,8 +1383,8 @@ mod tests {
         assert!(out.contains("test beside ... ok"), "{out}");
         assert_eq!(summary.failed, 1);
         assert_eq!(summary.passed + summary.failed + summary.not_run, 4);
-        // The last test of an executable failing: what follows still does
-        // not run, and the stop left something.
+        // The last test of an executable fails: what follows still does not
+        // run, and the stop left something unrun.
         let mut fake = Fake {
             fail_fast: true,
             ..Fake::default()
@@ -1401,7 +1419,7 @@ mod tests {
         let (summary, _) = run_with(&fake, &[exe("C:/p/a.exe")], 1, false, None);
         assert_eq!((summary.stopped, summary.left), (true, false));
         // A `tests/` file whose second executable the stop left unrun is
-        // not called one with no test: it may hold them.
+        // not reported as having no test: that executable may hold them.
         let beside = |path: &str| TestExecutable {
             path: PathBuf::from(path),
             tests_file: Some(PathBuf::from("C:/p/tests/x.cpp")),
@@ -1452,16 +1470,20 @@ mod tests {
         assert!(!out.contains("not run") && !out.contains("note:"), "{out}");
     }
 
-    /// Under `batch`, tests run in groups of the tests divided by the jobs,
-    /// one process each, each judged by its part of the group's file; a
-    /// group that fails runs every test of it again alone, so a failure's
-    /// verdict and output are its own; a test a group left unreported (after
-    /// a skip ended the process) runs again alone (`testing.md`, "Execution
-    /// model: running tests together").
+    /// Under `batch`, tests run in groups sized by dividing the tests by
+    /// the jobs, one process per group, and each test is judged by its part
+    /// of the group's file. In a group that fails, every test runs again
+    /// alone, so a failure's verdict and output are its own. A test a group
+    /// left unreported (after a skip ended the process) runs again alone
+    /// (`testing.md`, "Execution model: running tests together").
     ///
-    /// Mutation: run each test alone; take a failing group's verdicts; drop
-    /// the rerun of an unreported test; size groups otherwise; this test
-    /// fails.
+    /// Mutations:
+    /// - run each test alone
+    /// - take a failing group's verdicts
+    /// - drop the rerun of an unreported test
+    /// - size groups differently
+    ///
+    /// Each makes this test fail.
     #[test]
     fn batch_runs_tests_together_and_alone_only_when_needed() {
         let launches = |fake: &Fake| fake.results.lock().unwrap().len();
@@ -1479,8 +1501,8 @@ mod tests {
         let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 2, false, None);
         assert_eq!((summary.passed, summary.failed), (6, 0), "{out}");
         assert_eq!(launches(&fake), 2, "{out}");
-        // A failure in a group: its tests run again alone, the failure's
-        // output its own.
+        // A failure in a group: its tests run again alone, so the failure's
+        // output is its own.
         fake.tests.insert(
             "b".into(),
             Script {
@@ -1515,13 +1537,17 @@ mod tests {
     }
 
     /// Groups: at least as many as the jobs (as many as the tests, when
-    /// fewer), shared out evenly, at most 64 tests and 8,000 characters of
-    /// names to one; a name the framework cannot list with others alone;
-    /// each test alone without `batch`.
+    /// fewer), shared out evenly, with at most 64 tests and 8,000
+    /// characters of names to a group. A name the framework cannot list
+    /// with others runs alone, and without `batch` each test runs alone.
     ///
-    /// Mutation: size groups by the tests over the jobs rounded up; change
-    /// the cap; drop the length cap; put a GoogleTest name with `:` in a
-    /// group; this test fails.
+    /// Mutations:
+    /// - size groups by the tests divided by the jobs, rounded up
+    /// - change the cap
+    /// - drop the length cap
+    /// - put a GoogleTest name with `:` in a group
+    ///
+    /// Each makes this test fail.
     #[test]
     fn groups_share_tests_out_over_the_jobs() {
         let tests = |names: Vec<String>| -> Vec<ToRun> {
@@ -1554,15 +1580,20 @@ mod tests {
 
     /// Under `batch`: the group's limit is the per-test limit times its
     /// size; a passing group's output is shown once, under `--nocapture`;
-    /// each test's time is its share of the group's; the group's results
-    /// go to its first test's file, removed before that test runs again
-    /// alone, so a test that then writes nothing is one that did not
-    /// finish; and `--fail-fast` stops the alone runs too.
+    /// each test's time is its share of the group's; the group's results go
+    /// to its first test's file, which is removed before that test runs
+    /// again alone, so a test that then writes nothing counts as not
+    /// finished; and `--fail-fast` also stops the runs of tests alone.
     ///
-    /// Mutation: give a group the per-test limit; show its output with
-    /// every test; give each test the group's whole time; leave the group's
-    /// file; keep running a failed group's tests alone after a failure
-    /// under `--fail-fast`; this test fails.
+    /// Mutations:
+    /// - give a group the per-test limit
+    /// - show its output with every test
+    /// - give each test the group's whole time
+    /// - leave the group's file in place
+    /// - keep running a failed group's tests alone after a failure under
+    ///   `--fail-fast`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_group_s_limit_output_time_and_file() {
         let mut fake = Fake {
@@ -1585,8 +1616,9 @@ mod tests {
         );
         let case = &summary.suites[0].cases[0];
         assert!(case.seconds < 0.075, "{}", case.seconds);
-        // The group's file is its first test's; that test crashing alone
-        // reads as one that did not finish, not as the group's records.
+        // The group's file belongs to its first test; when that test
+        // crashes alone, it reads as one that did not finish, not as the
+        // group's records.
         let mut fake = Fake {
             batch: true,
             ..Fake::default()
@@ -1657,15 +1689,15 @@ mod tests {
     }
 
     /// A test stopped by its time limit fails with the limit and how to
-    /// raise it, as an `error` in JUnit, even when it had declared a crash;
-    /// the next test still runs; every launch, listing included, is given
+    /// raise it, as an `error` in JUnit, even when it had declared a crash.
+    /// The next test still runs. Every launch, listing included, is given
     /// the run's limit (`testing.md`, "Execution").
     ///
     /// Mutation: ignore `timed_out`; judge a declared crash before it; give
     /// a launch no limit; this test fails.
     #[test]
     fn a_test_past_its_limit_fails_and_says_so() {
-        // A limit of one second reads in the singular.
+        // A limit of one second is written in the singular.
         let mut fake = Fake {
             timeout: Some(Duration::from_secs(1)),
             ..Fake::default()
@@ -1725,10 +1757,10 @@ mod tests {
     }
 
     /// A test that declared a crash (`crash` record) passes on an abnormal
-    /// end with its text in standard error, a CRLF there read as LF, and
-    /// shows how it ended. One that stopped before declaring is an ordinary
-    /// test that crashed, and fails; so does one that never started (no
-    /// result file), however it ended.
+    /// end with its text in standard error, with CRLF there read as LF, and
+    /// the report shows how it ended. A test that stopped before declaring
+    /// is an ordinary test that crashed, and fails; so does one that never
+    /// started (no result file), however it ended.
     ///
     /// Mutation: search standard error as written, take a stop with no
     /// declaration for the expected one, or report the crash it expected as
@@ -1790,13 +1822,18 @@ mod tests {
         assert_eq!(two.result, junit::CaseResult::Passed);
     }
 
-    /// With color, each verdict word takes its color, in the test lines and
-    /// the result line, and nothing else does: not a test's name, not a
-    /// skip's reason. Without, no escape is written at all.
+    /// With color, each verdict word gets its color, in the test lines and
+    /// the result line, and nothing else is colored: not a test's name, not
+    /// a skip's reason. Without color, no escape sequence is written at
+    /// all.
     ///
-    /// Mutation: color a name, a reason or the `failures:` header; drop the
-    /// color from `FAILED`, or from either result line; give a skip with no
-    /// reason another color; or color without color; this test fails.
+    /// Mutations:
+    /// - color a name, a reason or the `failures:` header
+    /// - drop the color from `FAILED`, or from either result line
+    /// - give a skip with no reason another color
+    /// - write color when color is off
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_the_verdicts_are_colored() {
         let mut fake = Fake::default();
@@ -1852,12 +1889,12 @@ mod tests {
                 "{line:?} in {colored:?}"
             );
         }
-        // Nothing else is colored but the `Running` status: six words,
+        // Nothing else is colored except the `Running` status: six words,
         // each opened and reset.
         assert_eq!(colored.matches('\x1b').count(), 12, "{colored:?}");
         let (_, plain) = run_with(&fake, &exes, 1, false, None);
         assert!(!plain.contains('\x1b'), "{plain:?}");
-        // A run where all passed: its result line is green.
+        // A run where all tests passed: its result line is green.
         let mut passed = Fake::default();
         passed
             .lists
@@ -1877,14 +1914,18 @@ mod tests {
         assert!(green.lines().any(|l| l == line), "{green:?}");
     }
 
-    /// The report reads as `testing.md`, "Output", shows: the `Running`
+    /// The report matches what `testing.md`, "Output", shows: the `Running`
     /// line, the count, a line per test, the failures with their places
     /// relative to the root, their `info` and output, and the result line.
     /// A passing test's output is not shown.
     ///
-    /// Mutation: change any line's wording, show a passing test's output,
-    /// leave a failure's output out, or show places as spelled; this test
-    /// fails.
+    /// Mutations:
+    /// - change any line's wording
+    /// - show a passing test's output
+    /// - leave a failure's output out
+    /// - show places as spelled
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_report_reads_as_the_spec_shows() {
         let mut fake = Fake::default();
@@ -1955,9 +1996,10 @@ mod tests {
         assert!(!summary.succeeded());
     }
 
-    /// A test that ends without a result (a crash) fails alone, with its
-    /// exit code shown; one that reports no failure but then fails its
-    /// process fails too; one that skips after a failure fails.
+    /// A test that ends without a result (a crash) fails on its own, with
+    /// its exit code shown. A test that reports no failure but whose
+    /// process then fails also fails, and so does one that skips after a
+    /// failure.
     ///
     /// Mutation: trust the exit code over a missing result, a passing
     /// result over a failing exit code, or a skip over a failure; this test
@@ -2038,7 +2080,8 @@ mod tests {
 
     /// Each test writes its result to the file the run names for its
     /// executable and its place, in a directory named after the run's
-    /// command: both as given, since the build measured those names.
+    /// command. Both names are used as given, since the build measured
+    /// them.
     ///
     /// Mutation: name the file or the directory otherwise, or swap the
     /// executable and the place; this test fails.
@@ -2094,8 +2137,8 @@ mod tests {
         }
     }
 
-    /// With `--nocapture` every test's output follows its own line, whole,
-    /// even when tests run in parallel.
+    /// With `--nocapture`, every test's output follows its own line, in
+    /// full, even when tests run in parallel.
     ///
     /// Mutation: print output as it arrives, show only failures' under
     /// `--nocapture`, or show it again under the failures; this test
@@ -2129,12 +2172,18 @@ mod tests {
         }
     }
 
-    /// An executable whose list cannot be taken is an error with its
-    /// output, counted, and the next executable still runs; one made from
-    /// `tests/` runs only the tests placed there; the filter applies.
+    /// An executable whose test list cannot be read is an error with its
+    /// output, and is counted, and the next executable still runs. One
+    /// built from `tests/` runs only the tests placed there. The filter
+    /// applies.
     ///
-    /// Mutation: stop at the first unlisted executable, drop its output,
-    /// skip the selection, or ignore the filter; this test fails.
+    /// Mutations:
+    /// - stop at the first unlisted executable
+    /// - drop its output
+    /// - skip the selection
+    /// - ignore the filter
+    ///
+    /// Each makes this test fail.
     #[test]
     fn listing_selects_what_runs() {
         let mut fake = Fake::default();
@@ -2224,14 +2273,17 @@ mod tests {
     }
 
     /// A `tests/` file's two executables under another framework: the file
-    /// is refused only when neither lists a test of it, and one that cannot
-    /// be listed is that file's one error, not followed by a second for
+    /// is refused only when neither lists a test of it. An executable that
+    /// cannot be listed is that file's only error, with no second error for
     /// having no test listed (`testing.md`, "Requirements for B").
     ///
-    /// Mutation: refuse a file one of whose executables has its tests,
-    /// accept one that neither has, add the no-test error after a listing
-    /// that failed, or leave that error out of the JUnit report; this test
-    /// fails.
+    /// Mutations:
+    /// - refuse a file one of whose executables has its tests
+    /// - accept a file neither executable has tests for
+    /// - add the no-test error after a listing that failed
+    /// - leave that error out of the JUnit report
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_tests_file_of_two_executables_is_refused_only_when_both_are_empty() {
         let pair = |name: &str| {
@@ -2251,7 +2303,7 @@ mod tests {
             ]
         };
         let mut fake = Fake::default();
-        // `half`: its tests in the second executable alone.
+        // `half`: its tests are only in the second executable.
         fake.lists
             .insert(PathBuf::from("C:/p/tests-half.exe"), Ok(String::new()));
         fake.lists.insert(
@@ -2289,7 +2341,8 @@ mod tests {
             "{text}"
         );
         assert_eq!((summary.passed, summary.unlisted), (1, 2), "{text}");
-        // The JUnit report says so too, rather than a suite that ran nothing.
+        // The JUnit report also records this, rather than a suite that ran
+        // nothing.
         let none = summary
             .suites
             .iter()
@@ -2330,8 +2383,8 @@ mod tests {
         assert_eq!(text.matches("said once").count(), 1, "{text}");
     }
 
-    /// A result file cuno cannot read fails the test, saying so, rather
-    /// than passing it.
+    /// A result file cuno cannot read fails the test, with a message saying
+    /// so, rather than passing it.
     ///
     /// Mutation: pass a test whose file cannot be read; this test fails.
     #[test]
@@ -2356,14 +2409,18 @@ mod tests {
     }
 
     /// An executable that lists with no file, or cannot be started, is an
-    /// error naming it as the report shows it, and is counted; the help of
-    /// a list cuno refuses is printed; the totals add up across every
-    /// executable, and a run with every test passing ends `ok`.
+    /// error naming it as the report shows it, and is counted. The help of
+    /// a list cuno refuses is printed. The totals add up across every
+    /// executable, and a run where every test passes ends with `ok`.
     ///
-    /// Mutation: take a missing list as an empty one (zero tests, success),
-    /// drop the help, assign rather than add a count, print `FAILED` for a
-    /// passing run, or leave an unlisted executable out of the JUnit
-    /// report; this test fails.
+    /// Mutations:
+    /// - treat a missing list as an empty one (zero tests, success)
+    /// - drop the help
+    /// - assign a count rather than add to it
+    /// - print `FAILED` for a passing run
+    /// - leave an unlisted executable out of the JUnit report
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_executable_counts() {
         let mut fake = Fake::default();
@@ -2423,7 +2480,7 @@ mod tests {
         );
     }
 
-    /// Results go in a directory of the run's own, removed after it: a run
+    /// Results go in the run's own directory, removed after the run. A run
     /// in a scratch directory another run used never reads that run's
     /// results, so a test that reports nothing fails rather than passing on
     /// a result left behind.
@@ -2474,13 +2531,13 @@ mod tests {
         assert_eq!(left, [std::ffi::OsString::from("result-0-0.txt")]);
     }
 
-    /// A test killed by a signal before it reported is failed, with the
-    /// signal and, on Linux, its name; one killed after reporting success
-    /// is failed too; an executable killed while listing is named with the
-    /// signal (`testing.md`, "Output").
+    /// A test killed by a signal before it reported fails, with the signal
+    /// and, on Linux, its name. One killed after reporting success fails
+    /// too. An executable killed while listing is named with the signal
+    /// (`testing.md`, "Output").
     ///
-    /// Mutation: count a test with no exit code as passed, drop the
-    /// signal from the note, or say "ended with" for it; this test fails.
+    /// Mutation: count a test with no exit code as passed, drop the signal
+    /// from the note, or write "ended with" for it; this test fails.
     #[test]
     fn a_test_killed_by_a_signal_fails_naming_it() {
         // Named on Linux and macOS, each by its own numbers.
@@ -2535,16 +2592,21 @@ mod tests {
         );
     }
 
-    /// Output that does not end with a line break is ended with one, so the
-    /// report's next line starts on its own; a Windows crash code is shown
-    /// in hexadecimal, with its name when cuno names it; a test that cannot
-    /// be started fails saying so; a skip with no reason reads `skipped`;
-    /// zero jobs runs one at a time.
+    /// Output that does not end with a line break gets one, so the report's
+    /// next line starts on its own line. A Windows crash code is shown in
+    /// hexadecimal, with its name when cuno knows it. A test that cannot be
+    /// started fails with a message saying so. A skip with no reason reads
+    /// `skipped`. Zero jobs runs one test at a time.
     ///
-    /// Mutation: print output as it came, show a crash code in decimal,
-    /// drop a crash code's name or name one cuno does not, drop the note of
-    /// a test that cannot start or write its path raw, print `skipped ()`,
-    /// or start no worker for zero jobs; this test fails.
+    /// Mutations:
+    /// - print output as it came
+    /// - show a crash code in decimal
+    /// - drop a crash code's name, or name one cuno does not know
+    /// - drop the note of a test that cannot start, or write its path raw
+    /// - print `skipped ()`
+    /// - start no worker for zero jobs
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_report_stays_readable() {
         let mut fake = Fake::default();
@@ -2589,7 +2651,7 @@ mod tests {
             ),
             "{text}"
         );
-        // A crash code cuno does not name is the code alone.
+        // A crash code cuno has no name for is shown as the code alone.
         assert_eq!(how_ended(Some(-2), None), "exit code 0xFFFFFFFE");
         assert!(text.contains("test quiet skip ... skipped\n"), "{text}");
 
@@ -2609,8 +2671,9 @@ mod tests {
             text.contains("---- t ----\ncannot run app.exe: gone\n"),
             "{text}"
         );
-        // The path in that note is a value cuno did not write: escaped, as
-        // the `Running` line shows it (`commands.md`, "Format").
+        // The path in that note is a value cuno did not write, so it is
+        // escaped, as the `Running` line shows it (`commands.md`,
+        // "Format").
         fake.lists
             .insert(PathBuf::from("C:/p/a\u{202e}b.exe"), Ok(listing(&["t"])));
         let (_, text) = run_with(&fake, &[exe("C:/p/a\u{202e}b.exe")], 1, false, None);
@@ -2621,9 +2684,8 @@ mod tests {
         assert!(!text.contains('\u{202e}'), "{text:?}");
     }
 
-    /// The system launcher gives a process exactly the environment it is
-    /// handed and the directory it is told, and reports its exit code and
-    /// both streams.
+    /// The system launcher gives a process exactly the environment and the
+    /// directory it is given, and reports its exit code and both streams.
     ///
     /// Mutation: let the process inherit cuno's environment, run it
     /// elsewhere, or drop its exit code or stderr; this test fails.

@@ -103,7 +103,7 @@ pub fn from_depfile(text: &str) -> Option<Vec<PathBuf>> {
     )
 }
 
-/// `path` as the compiler, running in `cwd`, meant it.
+/// Resolves `path` as the compiler, running in `cwd`, meant it.
 pub fn resolve(cwd: &Path, path: PathBuf) -> PathBuf {
     if path.is_absolute() {
         path
@@ -155,8 +155,8 @@ mod tests {
     }
 
     /// clang's dependency file: the target is skipped, an escaped space stays
-    /// in its path, a continued line goes on, a drive's colon is not the
-    /// target's, and other backslashes are separators.
+    /// in its path, a continued line goes on, a drive letter's colon is not
+    /// taken for the target's, and other backslashes are separators.
     ///
     /// Mutation: split at an escaped space, keep the target, or stop at a
     /// continuation; this test fails.
@@ -208,8 +208,8 @@ mod tests {
         assert_eq!(json.file(), Path::new("a.json"));
     }
 
-    /// A relative path is the compiler's working directory's; an absolute
-    /// one is kept.
+    /// A relative path is resolved against the compiler's working
+    /// directory; an absolute one is kept.
     ///
     /// Mutation: keep a relative path as it is; this test fails.
     #[test]

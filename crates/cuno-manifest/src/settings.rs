@@ -1,9 +1,9 @@
-//! One resolution of every setting from every layer, in the precedence
+//! Resolves every setting once, from every layer. The precedence, highest
+//! first, is: command line, environment, `.cuno/config.toml`, `Cuno.toml`,
+//! the user-level `config.toml`, defaults
 //! (`docs/en/specs/manifest.md`, ".cuno/config.toml";
 //! `docs/en/specs/manifest.md`, "Two levels of settings";
-//! `docs/en/specs/build.md`, "Output directory") gives:
-//! command line, environment, `.cuno/config.toml`, `Cuno.toml`, the
-//! user-level `config.toml`, defaults.
+//! `docs/en/specs/build.md`, "Output directory").
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -35,7 +35,7 @@ pub struct Inputs<'a> {
     /// How many processors the machine has, which the binary reads: the
     /// number of jobs when no layer sets one.
     pub cores: NonZeroU32,
-    /// What gives the file of a base from Git the project names
+    /// The source of the file for a base from Git that the project names
     /// (`docs/en/specs/manifest.md`, "Fetching and recording").
     pub bases: &'a dyn BaseFiles,
 }
@@ -79,11 +79,11 @@ pub struct ResolvedPackage {
 
 /// What kind of package a resolved package is. The readers that decide by
 /// kind (which headers are the user's, whether a package has sources to
-/// scan, how a dependency is planned) match on it, so a new kind has to
-/// say what they do with it. The others ask only whether CMake builds it
-/// from a recipe, through [`PackageKind::recipe`]: a new kind that also
-/// installs a tree (`lib/`, `bin/`) has to be checked against those by
-/// hand, as the compiler will not.
+/// scan, how a dependency is planned) match on it, so a new kind does not
+/// compile until each of them handles it. The others ask only whether
+/// CMake builds it from a recipe, through [`PackageKind::recipe`]: a new
+/// kind that also installs a tree (`lib/`, `bin/`) has to be checked
+/// against those by hand, as the compiler will not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackageKind {
     /// A package cuno builds from its `Cuno.toml` and its sources.
@@ -363,7 +363,7 @@ pub struct Term {
     pub verbose: bool,
 }
 
-/// The cuno home, its error as a configuration error.
+/// The cuno home, with its error converted to a configuration error.
 fn home_dir(env: &Env, host: HostOs) -> Result<PathBuf, ConfigError> {
     cuno_home(env, host).map_err(|e| ConfigError {
         message: e.to_string(),
@@ -435,7 +435,8 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         },
         None => None,
     };
-    // Where the project's own files are: the workspace's root in one.
+    // Where the project's own files are: the workspace's root when the
+    // project is in a workspace.
     let project_root: Option<PathBuf> = workspace
         .as_ref()
         .map(|w| w.root.clone())
@@ -734,14 +735,15 @@ const DEFAULT_RUNTIME: Runtime = Runtime::Dynamic;
 const DEFAULT_EXCEPTIONS: bool = true;
 const DEFAULT_RTTI: bool = true;
 
-/// What `cuno fmt` says when it drops the clang-format a project names.
+/// The warning `cuno fmt` shows when it drops the clang-format a project
+/// names.
 pub const PROJECT_CLANG_FORMAT_IGNORED: &str = "cuno fmt does not run the clang-format .cuno/config.toml names; it is chosen as if that line were not there";
 
 impl Settings {
     /// These settings with the user's `[toolchain.paths]` alone, as `cuno
     /// fmt` takes them: a formatting check runs on changes nobody has read
     /// yet, so it runs no tool a project names (`manifest.md`, "A project's
-    /// settings and trust"). Also says whether a clang-format the project
+    /// settings and trust"). Also returns whether a clang-format the project
     /// names was dropped, which `cuno fmt` warns about; the same file
     /// spelled another way (in another case, where `case` ignores it) is not
     /// another clang-format.
@@ -779,10 +781,11 @@ impl Manifest {
     /// of its own that differs from the root's in a layer the build uses,
     /// and for each profile it has.
     pub fn as_dependency_of(mut self, root: &Manifest, os: Os) -> (Manifest, Vec<String>) {
-        // Every field named, so that a field added to `Manifest` does not
-        // compile until it says whether a dependency's build takes it as
-        // written or from the root: one that holds build settings and passed
-        // through would let a dependency choose its own C runtime unseen.
+        // Every field is named, so that a field added to `Manifest` does not
+        // compile until this match decides whether a dependency's build
+        // takes it as written or from the root. A field holding build
+        // settings that passed through unchecked would let a dependency
+        // choose its own C runtime without anyone seeing it.
         let Manifest {
             // As written: what the package is, and what it builds.
             package: _,
@@ -812,9 +815,9 @@ impl Manifest {
             platform: _,
             profile_build: _,
             profiles: _,
-            // Its own written profiles are warned about below; its
+            // Its own written profiles are warned about below. Its
             // workspace's profile layer is taken below, only within the
-            // root's workspace; where its workspace is, as written.
+            // root's workspace. Where its workspace is stays as written.
             written_profiles: _,
             workspace_profile_build: _,
             workspace_root: _,
@@ -883,8 +886,8 @@ impl Manifest {
         // The root's profiles, and of its profile build tables only what
         // decides binary compatibility. A member of the root's workspace
         // takes that workspace's profile layer whole, as a member, so its
-        // code reads a header's macros as the others do; any other
-        // dependency only what decides binary compatibility
+        // code reads a header's macros as the others do. Any other
+        // dependency takes only what decides binary compatibility
         // (`docs/en/specs/manifest.md`, "Inherited settings").
         let same_workspace =
             self.workspace_root.is_some() && self.workspace_root == root.workspace_root;
@@ -1040,13 +1043,14 @@ impl Manifest {
         layers
     }
 
-    /// `profile` and the profiles it inherits, the built-in one it ends at
-    /// first and `profile` last: the order their settings are laid on one
-    /// another (`build.md`, "Profiles"). Reading the manifest refused a
-    /// chain that does not end; a profile the manifest lacks panics, so the
-    /// caller asks [`Manifest::has_profile`] first.
+    /// `profile` and the profiles it inherits, from the built-in profile the
+    /// chain ends at to `profile` itself: the order in which their settings
+    /// are layered (`build.md`, "Profiles"). Reading the manifest already
+    /// rejected a chain that does not end. A profile the manifest lacks
+    /// panics, so the caller checks [`Manifest::has_profile`] first.
     pub fn lineage(&self, profile: Profile) -> Vec<Profile> {
-        // Read as `dev` otherwise: success with the wrong flags.
+        // Otherwise it would be read as `dev`: a success with the wrong
+        // flags.
         assert!(
             self.has_profile(profile),
             "{} has no profile `{}`",
@@ -1199,9 +1203,9 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         rules,
         // Its precompiled header is its own, as are its sources.
         precompiled_header,
-        // So is whether its body is compiled in batches: the root's `unity`
-        // decides nothing of a dependency's, as its batches change nothing
-        // a dependent links against.
+        // So is whether its sources are compiled in batches: the root's
+        // `unity` has no effect on a dependency, since its batches change
+        // nothing a dependent links against.
         unity,
         unity_exclude,
     }
@@ -1211,8 +1215,8 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
 mod tests {
     use std::path::Path;
 
-    /// The machine's processors, as the tests pretend them: a number no
-    /// layer in them writes, so a test can tell it came from here.
+    /// The processor count the tests use: a number no layer in them writes,
+    /// so a test can tell that a value came from here.
     const CORES: NonZeroU32 = NonZeroU32::new(3).unwrap();
 
     use cuno_core::NameCase;
@@ -1359,8 +1363,8 @@ mod tests {
     /// fails.
     #[test]
     fn each_output_directory_level_beats_every_level_below_it() {
-        // Highest first. Each level gives its own name; whichever wins tells
-        // which level won.
+        // Highest first. Each level writes a different directory name, so
+        // the result shows which level won.
         let levels = ["cli", "env", "local", "manifest", "user"];
         for top in 0..=levels.len() {
             let f = Fixture::new();
@@ -1424,10 +1428,14 @@ mod tests {
         assert_eq!(settings.target_dir.as_path(), f.root.join("out"));
     }
 
-    /// Mutation: swap the precedence of `jobs`, `color`, `verbose` or a tool
-    /// path, merge `[toolchain.paths]` as a whole table instead of per tool,
-    /// change a default, let the processors win over a layer's `jobs`, or
-    /// set `user_paths` from the merged paths; this test fails.
+    /// Mutations:
+    /// - swap the precedence of `jobs`, `color`, `verbose` or a tool path
+    /// - merge `[toolchain.paths]` as a whole table instead of per tool
+    /// - change a default
+    /// - let the processors win over a layer's `jobs`
+    /// - set `user_paths` from the merged paths
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_other_settings_follow_the_same_order() {
         let f = Fixture::new();
@@ -1451,7 +1459,8 @@ mod tests {
         assert_eq!(llvm.clang_cl, None);
         assert_eq!(s.msvc_path(), Some(f.home.join("vs").as_path()));
         assert_eq!(s.gcc_path(), Some(f.home.join("user-gcc").as_path()));
-        // What cuno fmt uses: the user's alone, the project's clang absent.
+        // What cuno fmt uses: the user's paths alone, without the project's
+        // clang.
         assert_eq!(
             s.user_paths.get(&Tool::Clang),
             Some(&f.home.join("user-clang"))
@@ -1597,10 +1606,13 @@ mod tests {
     ///
     /// A name may hold `-` and `_`.
     ///
-    /// Mutation: lay only the profile's own table, refuse `-` or `_` in a
-    /// name, take `dev`'s defaults
-    /// for a chain ending at `release`, or lay the build tables in the
-    /// other order; this test fails.
+    /// Mutations:
+    /// - lay only the profile's own table
+    /// - refuse `-` or `_` in a name
+    /// - take `dev`'s defaults for a chain ending at `release`
+    /// - lay the build tables in the other order
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_custom_profile_lays_its_chain_in_order() {
         let m = manifest(
@@ -1643,9 +1655,14 @@ mod tests {
     /// layer that names one winning; `""`, the default as written, names
     /// none; a dependency's is its own (`build.md`, "Build settings").
     ///
-    /// Mutation: read it from another directory, let an earlier layer win,
-    /// take `""` for a path, let a later `""` leave an earlier header on,
-    /// or give a dependency the root's; this test fails.
+    /// Mutations:
+    /// - read it from another directory
+    /// - let an earlier layer win
+    /// - take `""` for a path
+    /// - let a later `""` leave an earlier header on
+    /// - give a dependency the root's
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_precompiled_header_follows_the_layers() {
         let m = manifest(
@@ -1681,9 +1698,13 @@ mod tests {
     /// what every layer's `unity-exclude` lists; off, it has nothing to
     /// leave out (`build.md`, "Build settings").
     ///
-    /// Mutation: take only `[build]`'s `unity` or its `unity-exclude`, let
-    /// a later `unity = false` lose, read `unity` for another OS or
-    /// profile, or give a dependency the root's or none; this test fails.
+    /// Mutations:
+    /// - take only `[build]`'s `unity` or its `unity-exclude`
+    /// - let a later `unity = false` lose
+    /// - read `unity` for another OS or profile
+    /// - give a dependency the root's or none
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_unity_build_follows_the_layers() {
         let m = manifest(
@@ -1742,8 +1763,9 @@ mod tests {
     }
 
     /// `sanitize` names its sanitizers, layers as other profile keys do,
-    /// and a later layer's `[]` clears what an earlier one asked for; a
-    /// value that is none is refused, naming the key and what it may be
+    /// and a later layer's `[]` clears what an earlier one asked for. A
+    /// value that is not a known sanitizer is rejected, naming the key and
+    /// what it may be
     /// (`manifest.md`, "`[profile.<name>]`").
     ///
     /// Mutation: ignore `sanitize`, take an inherited one over the
@@ -1790,12 +1812,16 @@ mod tests {
     /// A dependency's `runtime`, `exceptions` and `rtti` are compared with
     /// the root's, or the defaults where the root sets none, in the layers
     /// a build for the OS it targets uses, `[platform.<os>.build]` over
-    /// `[build]`; the root's values are put in every layer, a platform layer
-    /// only the root has included.
+    /// `[build]`. The root's values are put in every layer, including a
+    /// platform layer only the root has.
     ///
-    /// Mutation: compare in another OS's layers, take `[build]` over the
-    /// platform layer for any of the three, change a default, or leave out
-    /// a platform layer only the root has; this test fails.
+    /// Mutations:
+    /// - compare in another OS's layers
+    /// - take `[build]` over the platform layer for any of the three
+    /// - change a default
+    /// - leave out a platform layer only the root has
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_dependency_s_build_takes_the_root_s_compatibility() {
         let root = manifest(
@@ -1917,9 +1943,14 @@ mod tests {
         assert_eq!(kinds(m.layers(Os::Windows, None, None)), ["B", "W"]);
     }
 
-    /// Mutation: override a list instead of appending it, append a single value
-    /// instead of overriding it, take the layers in another order, take another
-    /// compiler's flags, or change a default; this test fails.
+    /// Mutations:
+    /// - override a list instead of appending it
+    /// - append a single value instead of overriding it
+    /// - take the layers in another order
+    /// - take another compiler's flags
+    /// - change a default
+    ///
+    /// Each makes this test fail.
     #[test]
     fn build_settings_are_layered_in_the_documented_order() {
         let m = layered();
@@ -2175,7 +2206,7 @@ mod tests {
         assert_eq!(s.target_dir.as_path(), f.outside.join("from-user"));
         std::fs::remove_file(f.home.join("config.toml")).unwrap();
 
-        // The command line names itself in the refusal.
+        // The error names the command line as the source.
         let shared = CliSettings {
             target_dir: Some(PathBuf::from(r"\\?\UNC\server")),
             ..Default::default()
@@ -2246,12 +2277,12 @@ mod tests {
     }
 
     /// For `cuno fmt` the user's tool paths replace the merged ones, and a
-    /// clang-format the project names is said to be dropped, unless it is
+    /// clang-format the project names is reported as dropped, unless it is
     /// the user's own spelled in another case where case is ignored, or no
     /// layer names one.
     ///
     /// Mutation: keep the project's paths, compare the paths as written,
-    /// or say nothing of a dropped one; this test fails.
+    /// or not report a dropped one; this test fails.
     #[test]
     fn fmt_takes_the_user_s_tool_paths_alone() {
         let f = Fixture::new();
@@ -2545,11 +2576,15 @@ mod tests {
     /// files are, winning or not: a user config naming a directory above the
     /// project is refused with its file and line, and so is `CUNO_TARGET_DIR`
     /// at the root when the command line wins. An empty `target-dir` in
-    /// `Cuno.toml` says it is empty.
+    /// `Cuno.toml` is reported as empty.
     ///
-    /// Mutation: check only the project's files, skip the environment when the
-    /// command line is given, name no file for the user config, or let an
-    /// empty `Cuno.toml` value fall through to the root check; this test fails.
+    /// Mutations:
+    /// - check only the project's files
+    /// - skip the environment when the command line is given
+    /// - name no file for the user config
+    /// - let an empty `Cuno.toml` value fall through to the root check
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_users_layers_are_checked_too() {
         let f = Fixture::new();

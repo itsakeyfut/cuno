@@ -4,7 +4,7 @@
 use cuno_manifest::{LibKind, ResolvedPackage};
 
 /// A dependency whose license asks something of a program distributed with
-/// it, or cannot be read: its name, its license, and which.
+/// it, or cannot be read: its name, its license, and which of these applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LicenseWarning {
     /// The dependency.
@@ -58,7 +58,8 @@ impl LicenseWarning {
     }
 }
 
-/// The warnings `root`'s dependencies, direct or not, give, in build order.
+/// The warnings for `root`'s dependencies, direct and indirect, in build
+/// order.
 pub fn license_warnings(root: &ResolvedPackage) -> Vec<LicenseWarning> {
     root.dependencies_in_build_order()
         .into_iter()
@@ -66,8 +67,8 @@ pub fn license_warnings(root: &ResolvedPackage) -> Vec<LicenseWarning> {
             let license = dependency.manifest.package.license.as_ref()?;
             let statically =
                 (dependency.manifest.lib.as_ref()).is_some_and(|lib| lib.kind == LibKind::Static);
-            // One cuno cannot read is said to be, not passed over: it may
-            // be a GPL miswritten.
+            // A license cuno cannot read is warned about rather than skipped:
+            // it may be a misspelled GPL.
             let kind = match verdict(license, statically) {
                 None => LicenseWarningKind::Unreadable,
                 Some(Verdict::Free) => return None,
@@ -106,13 +107,15 @@ const DEPRECATED_WITH_EXCEPTION: [&str; 7] = [
     "GPL-3.0-WITH-GCC-EXCEPTION",
 ];
 
-/// How deep parentheses may nest before an expression is not read.
+/// How deep parentheses may nest; a more deeply nested expression is not
+/// read.
 const DEPTH: usize = 64;
 
 /// What the SPDX `expression` asks of a program linking the library
-/// (`statically` or not): with `OR` the least of the choices, as one may
-/// choose it, with `AND` the most; an identifier `WITH` an exception, or a
-/// deprecated one naming its exception, asks nothing. `None` when it
+/// (`statically` or not). With `OR`, the least of the choices, since the
+/// user may pick it; with `AND`, the most. An identifier `WITH` an
+/// exception, or a deprecated one naming its exception, asks nothing.
+/// `None` when it
 /// cannot be read (`docs/en/specs/dependencies.md`, "Linking").
 fn verdict(expression: &str, statically: bool) -> Option<Verdict> {
     let spaced = expression.replace('(', " ( ").replace(')', " ) ");
@@ -148,7 +151,7 @@ fn term(tokens: &[&str], at: &mut usize, statically: bool, depth: usize) -> Opti
     let token = *tokens.get(*at)?;
     *at += 1;
     if token == "(" {
-        // A bound, rather than recursion as deep as the text asks.
+        // Nesting is bounded, rather than recursing as deep as the text goes.
         if depth >= DEPTH {
             return None;
         }
@@ -192,11 +195,17 @@ mod tests {
     /// What each SPDX expression asks of a program, choice by choice
     /// (`docs/en/specs/dependencies.md`, "Linking").
     ///
-    /// Mutation: let one `OR` choice decide, treat `AND` as a choice,
-    /// judge LGPL and GPL apart, ignore `WITH` or a deprecated exception
-    /// identifier (or take any `-with-` for one), compare in case, accept a
-    /// character no identifier holds,
-    /// or recurse without a bound; this test fails or crashes.
+    /// Mutations:
+    /// - let one `OR` choice decide
+    /// - treat `AND` as a choice
+    /// - judge LGPL and GPL alike
+    /// - ignore `WITH` or a deprecated exception identifier (or take any
+    ///   `-with-` for one)
+    /// - compare case-sensitively
+    /// - accept a character no identifier holds
+    /// - recurse without a bound
+    ///
+    /// Each makes this test fail or crash.
     #[test]
     fn a_license_is_judged_choice_by_choice() {
         use Verdict::{Free, Gpl, Lgpl};

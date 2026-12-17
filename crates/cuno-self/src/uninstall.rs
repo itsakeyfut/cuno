@@ -48,7 +48,7 @@ function Remove-PathEntry([string]$path, [string]$dir) {
 "#;
 
 /// Reads and writes `Path` under `HKCU\Environment`, keeping the value's
-/// type, then tells running programs of the change.
+/// type, then notifies running programs of the change.
 const PATH_MAIN: &str = r#"
 $ErrorActionPreference = 'Stop'
 $key = Get-Item -LiteralPath 'HKCU:\Environment'
@@ -101,14 +101,14 @@ pub struct RegistryPath {
     pub env: Env,
 }
 
-/// `<cuno home>\bin from PATH`, as the question and the report say it.
+/// `<cuno home>\bin from PATH`, as the prompt and the report show it.
 fn path_entry(cuno_home: &Path) -> String {
     format!("{} from PATH", cuno_home.join("bin").display())
 }
 
 impl PathSetup for RegistryPath {
-    /// The entry, whether or not the registry holds it: it is not read
-    /// before the answer.
+    /// The entry, whether or not the registry holds it: the registry is
+    /// not read before the user answers.
     fn planned(&self, cuno_home: &Path) -> Vec<String> {
         vec![path_entry(cuno_home)]
     }
@@ -168,7 +168,7 @@ fn env_line(cuno_home: &Path) -> String {
     format!(". \"{}/env\"", cuno_home.display())
 }
 
-/// The line out of `file`, as the question and the report say it.
+/// The line out of `file`, as the prompt and the report show it.
 fn line_from(cuno_home: &Path, file: &Path) -> String {
     format!(
         "the line that reads {}/env from {}",
@@ -178,7 +178,7 @@ fn line_from(cuno_home: &Path, file: &Path) -> String {
 }
 
 /// `content` without each line exactly equal to `line`, every other byte
-/// kept; `None` when no line is.
+/// kept; `None` when no line matches.
 fn without_line(content: &[u8], line: &[u8]) -> Option<Vec<u8>> {
     let mut kept = Vec::with_capacity(content.len());
     let mut found = false;
@@ -225,8 +225,8 @@ impl PathSetup for ProfileLines {
             }
         }
         for (file, _) in &changes {
-            // Opened without truncating: this only asks whether it may be
-            // written.
+            // Opened without truncating: this only checks whether it may
+            // be written.
             std::fs::OpenOptions::new()
                 .write(true)
                 .open(file)
@@ -337,7 +337,7 @@ pub fn undoes_path(method: Method, host: HostOs) -> bool {
 }
 
 /// Removes the cuno `home`. What put it on `PATH` goes first when
-/// [`undoes_path`] says so. Then, for a cuno its installer placed at `exe`
+/// [`undoes_path`] returns true. Then, for a cuno its installer placed at `exe`
 /// on Windows, everything but `exe` itself, since a running executable
 /// cannot be deleted there; otherwise the whole home, a Linux `exe` in it
 /// included. Anything else that cannot be removed is an error naming it.
@@ -469,7 +469,7 @@ mod tests {
     use std::cell::RefCell;
 
     /// What put cuno on `PATH`, recording each home it was asked to undo
-    /// for; `present` says it held something.
+    /// for; `present` is whether it held something.
     #[derive(Default)]
     struct FakePath {
         removed: RefCell<Vec<PathBuf>>,
@@ -520,8 +520,13 @@ mod tests {
     /// goes, and everything but the running `cuno.exe`, the copy left aside
     /// included; nothing beside the home is touched.
     ///
-    /// Mutation: keep `cuno.exe.old`, remove the running exe, skip `PATH`,
-    /// or remove the home's parent's entries; this test fails.
+    /// Mutations:
+    /// - keep `cuno.exe.old`
+    /// - remove the running exe
+    /// - skip `PATH`
+    /// - remove the home's parent's entries
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_installers_cuno_leaves_only_itself() {
         let (parent, home, exe) = home();
@@ -588,7 +593,7 @@ mod tests {
     }
 
     /// For cargo's cuno, or one elsewhere, on Windows: the whole home goes,
-    /// and the registry's `PATH` is not asked; one running from inside the
+    /// and the registry's `PATH` is not touched; one running from inside the
     /// home is refused, on any system, with nothing undone.
     ///
     /// Mutation: edit `PATH` for them on Windows, keep part of the home, or
@@ -689,8 +694,8 @@ mod tests {
         (user_home, cuno_home, line)
     }
 
-    /// The line `install.sh` added to `file`, as the question and the
-    /// report say it.
+    /// The line `install.sh` added to `file`, as the prompt and the
+    /// report show it.
     fn said(cuno_home: &Path, file: &Path) -> String {
         format!(
             "the line that reads {}/env from {}",
@@ -706,10 +711,15 @@ mod tests {
     /// start-up file that does not exist, is left as it was. The question
     /// and the report name each file in the spec's words.
     ///
-    /// Mutation: leave the installer's line in place; remove any line that
-    /// contains `<home>/env` rather than one equal to the whole line; drop
-    /// the bytes after a last line with no line break; drop a name from
-    /// `START_UP_FILES`; or create a missing start-up file; this test fails.
+    /// Mutations:
+    /// - leave the installer's line in place
+    /// - remove any line that contains `<home>/env` rather than one equal to
+    ///   the whole line
+    /// - drop the bytes after a last line with no line break
+    /// - drop a name from `START_UP_FILES`
+    /// - create a missing start-up file
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_the_installers_line_goes_from_the_start_up_files() {
         let similar =
@@ -859,8 +869,9 @@ mod tests {
         );
     }
 
-    /// The registry's entry is asked about and reported as `<home>\bin
-    /// from PATH`, without reading the registry before the answer.
+    /// The registry's entry is named in the question and reported as
+    /// `<home>\bin from PATH`, without reading the registry before the user
+    /// answers.
     ///
     /// Mutation: name the home rather than its `bin`, or reword the line;
     /// this test fails.
@@ -1155,8 +1166,8 @@ mod tests {
     /// report an entry regardless; this test fails.
     #[test]
     fn path_goes_first_and_its_failure_removes_nothing() {
-        /// A `PATH` that answers `answer`, noting whether the home still held
-        /// its settings when asked.
+        /// A `PATH` setup that fails when `fail` is set, recording whether
+        /// the home still held its settings when `remove` was called.
         struct Watching<'a> {
             home: &'a Path,
             fail: bool,

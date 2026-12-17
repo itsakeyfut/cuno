@@ -22,8 +22,8 @@ const COMPILERS: &[(&str, Compiler)] = &[
     ("apple-clang", Compiler::AppleClang),
 ];
 
-/// The compiler a test runs on when what it tests is no compiler's: the
-/// host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
+/// The compiler a test runs on when what it tests does not depend on the
+/// compiler: the host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
 #[cfg(windows)]
 const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
 #[cfg(target_os = "linux")]
@@ -106,9 +106,13 @@ fn output(project: &Project) -> String {
 /// `Finished` line; editing a header read through another header
 /// recompiles exactly the two sources that read it, and relinks.
 ///
-/// Mutation: record only the headers a source includes directly, rebuild
-/// everything, relink nothing, or print `Compiling` when nothing runs;
-/// this test fails.
+/// Mutations:
+/// - record only the headers a source includes directly
+/// - rebuild everything
+/// - relink nothing
+/// - print `Compiling` when nothing runs
+///
+/// Each of these makes this test fail.
 #[test]
 fn only_what_a_change_reaches_is_rebuilt() {
     for &(name, compiler) in COMPILERS {
@@ -878,9 +882,13 @@ fn pch_package() -> Project {
 /// change; `compile_commands.json` force-includes the header and uses no
 /// PCH (`docs/en/specs/build.md`, "Build settings").
 ///
-/// Mutation: leave the header out of a source, rebuild the PCH or its
-/// users when nothing changed, keep a user built from the old PCH, or
-/// write the PCH's flags into `compile_commands.json`; this test fails.
+/// Mutations:
+/// - leave the header out of a source
+/// - rebuild the PCH or its users when nothing changed
+/// - keep a user built from the old PCH
+/// - write the PCH's flags into `compile_commands.json`
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_pch_build_runs_and_rebuilds_what_its_header_reaches() {
     for &(name, compiler) in COMPILERS {

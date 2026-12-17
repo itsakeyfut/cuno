@@ -54,9 +54,9 @@ pub fn shown_path(file: &Path, cwd: &Path) -> PathBuf {
     file.strip_prefix(cwd).unwrap_or(file).to_owned()
 }
 
-/// The line after a message that says where it is, ` --> file:line:col`,
-/// when it is in a file: a message's own text is one line
-/// (`docs/en/specs/commands.md`, "Format").
+/// The location line shown after a message about a place in a file,
+/// ` --> file:line:col`. The location goes on its own line because a
+/// message's text is one line (`docs/en/specs/commands.md`, "Format").
 fn located(location: &Option<Location>) -> Vec<String> {
     location
         .iter()
@@ -64,16 +64,17 @@ fn located(location: &Option<Location>) -> Vec<String> {
         .collect()
 }
 
-/// Something in a configuration file cuno reads past.
+/// A problem in a configuration file that cuno reports and then continues
+/// past.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigWarning {
     /// What is wrong.
     pub message: String,
     /// Where, when it is in a file.
     pub location: Option<Location>,
-    /// For an unknown key close to a known one, the key meant: a
-    /// misspelling, an error in a file the user can fix
-    /// ([`refuse_misspelt`]) and only a warning in one they cannot
+    /// For an unknown key close to a known one, the known key that was
+    /// probably meant. Such a misspelling is an error in a file the user
+    /// can fix ([`refuse_misspelt`]) and only a warning in one they cannot
     /// (`docs/en/specs/manifest.md`, "Unknown keys").
     pub meant: Option<String>,
 }
@@ -101,8 +102,9 @@ impl ConfigWarning {
     }
 }
 
-/// The first of `warnings` that is a misspelt key, as the error it is in a
-/// file the user can fix (`docs/en/specs/manifest.md`, "Unknown keys").
+/// Returns the first of `warnings` that is a misspelt key as an error,
+/// because a misspelling in a file the user can fix is an error
+/// (`docs/en/specs/manifest.md`, "Unknown keys").
 pub fn refuse_misspelt(warnings: &[ConfigWarning]) -> Result<(), ConfigError> {
     match warnings.iter().find(|w| w.meant.is_some()) {
         Some(w) => Err(ConfigError {
@@ -140,7 +142,7 @@ impl fmt::Display for ConfigError {
 }
 
 impl ConfigError {
-    /// The error for `file` that `e` kept cuno from rewriting
+    /// The error reported when `e` prevented cuno from rewriting `file`
     /// (`docs/en/specs/commands.md`, "`cuno add`").
     pub fn unrewritten(file: &std::path::Path, e: cuno_core::rewrite::RewriteError) -> Self {
         let (reason, help) = match e {
@@ -181,10 +183,14 @@ impl CunoError for ConfigError {
 mod tests {
     use super::*;
 
-    /// Mutation: count lines or columns from 0, count columns in bytes, count
-    /// a byte order mark as a column, slice
-    /// inside a character or past the end, or drop the location line; this
-    /// test fails.
+    /// Mutations:
+    /// - count lines or columns from 0
+    /// - count columns in bytes
+    /// - count a byte order mark as a column
+    /// - slice inside a character or past the end
+    /// - drop the location line
+    ///
+    /// Each makes this test fail.
     #[test]
     fn messages_point_at_the_line_and_column() {
         let text = "[build]\nwanings = \"all\"\n  é = 1\n";

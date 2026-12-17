@@ -57,8 +57,8 @@ pub(crate) fn recipe_home(
         format!("links {}", recipe.links.join(" ")),
     ];
     key.extend((recipe.options.iter()).map(|(k, v)| format!("option {k}={v}")));
-    // Their settings are among the options; a feature that sets none, or
-    // what is set already, still names another build.
+    // Their settings are among the options; a feature that sets nothing, or
+    // sets what is already set, still gives a different build key.
     key.extend((recipe.features.iter()).map(|feature| format!("feature {feature}")));
     key.push(format!("version {}", package.version));
     // The archive's SHA-256 is in the source's directory name.
@@ -71,8 +71,8 @@ pub(crate) fn recipe_home(
         "runtime {:?}",
         recipe_runtime(tool, profile, target, dependency)
     ));
-    // The root package's sanitizers, which the build is given: a line only
-    // where there are any, so a build without keeps its key.
+    // The root package's sanitizers, which the build is given. The line is
+    // added only when there are any, so a build without them keeps its key.
     if sanitize.any() {
         key.push(format!("sanitize {}", sanitize.names().join(",")));
     }
@@ -102,8 +102,8 @@ pub(crate) fn recipe_runtime(
         .runtime
 }
 
-/// Makes `dir`'s `.id` say `key`: a directory made for another key whose
-/// first digits are the same is emptied first, so nothing of it is used.
+/// Writes `key` to `dir`'s `.id`. A directory made for another key with the
+/// same first digits is emptied first, so nothing in it is reused.
 /// Called with `dir` held, so it never empties one another cuno is building
 /// in; the `.id` is written whole through a file beside it, so another cuno
 /// never reads half of it.
@@ -122,8 +122,8 @@ pub(crate) fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError>
     {
         return Err(unwritable(dir, e));
     }
-    // One left as a directory, by hand or by accident, would be refused for
-    // ever.
+    // A `.id` that is a directory, made by hand or by accident, would make
+    // every later write fail, so it is removed.
     if id.is_dir() {
         std::fs::remove_dir_all(&id).map_err(|e| unwritable(&id, e))?;
     }
@@ -138,9 +138,10 @@ pub(crate) fn claim_recipe_home(dir: &Path, key: &str) -> Result<(), BuildError>
 }
 
 /// Holds the cuno-home build of every recipe `package` uses until the
-/// guards are dropped, so two cunos never build one at once; one another
-/// cuno holds is waited for, saying so (`docs/en/specs/dependencies.md`,
-/// "Building"). Held, each is then claimed for its key. They are taken in
+/// guards are dropped, so two cunos never build one at once. A build that
+/// another cuno holds is waited for, with a message saying so
+/// (`docs/en/specs/dependencies.md`, "Building"). Once held, each is
+/// claimed for its key. They are taken in
 /// the order of their directories' names, the same in every cuno, so two
 /// cunos each holding one never wait for each other.
 pub(crate) fn hold_recipe_homes(
@@ -150,8 +151,9 @@ pub(crate) fn hold_recipe_homes(
     target: Target,
     shell: &mut Shell,
 ) -> Result<Vec<std::fs::File>, BuildError> {
-    // Every package's at once, each held once: a recipe two members of a
-    // workspace use is one home, which a second hold would wait on forever.
+    // Every package's recipes at once, each held once: a recipe two members
+    // of a workspace use has one home, and a second hold on it would wait
+    // forever.
     let mut homes: Vec<(PathBuf, String, &cuno_manifest::Package)> = (packages.iter())
         .flat_map(|package| {
             // The package's own sanitizers, which its recipes are built
@@ -231,7 +233,7 @@ pub(crate) fn show_progress(
     }
 }
 
-/// `runtime` refused for `target` where it cannot be had: `static` on
+/// Refuses `runtime` for `target` where it is not available: `static` on
 /// macOS, whose C runtime and libc++ are the system's shared libraries
 /// (`docs/en/specs/build.md`, "Linking").
 pub(crate) fn static_runtime_available(target: Target, runtime: Runtime) -> Result<(), BuildError> {
@@ -287,7 +289,7 @@ endif()\n";
     std::fs::write(&own, TEXT).map_err(|e| unwritable(&own, e))?;
     if let Err(e) = std::fs::rename(&own, &path) {
         let _ = std::fs::remove_file(&own);
-        // Another cuno put it there first, as it is.
+        // Another cuno wrote it first, with the same content.
         if !std::fs::read_to_string(&path).is_ok_and(|text| text == TEXT) {
             return Err(unwritable(&path, e));
         }
@@ -317,7 +319,7 @@ fn sanitizer_dir(
 /// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
 /// The configure starts afresh whenever it runs, so a cache another
 /// compiler left is never reused.
-// The host and the target travel apart (`cuno_toolchain::Target`).
+// The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_recipe(
     tool: &Toolchain<'_>,
@@ -368,11 +370,11 @@ pub(crate) fn plan_recipe(
         define("CMAKE_C_COMPILER", &compiler.c),
         define("CMAKE_CXX_COMPILER", &compiler.cxx),
         define("CMAKE_BUILD_TYPE", &"RelWithDebInfo"),
-        // Honoured whatever minimum version the library asks for.
+        // Applies whatever minimum CMake version the library declares.
         define("CMAKE_POLICY_DEFAULT_CMP0091", &"NEW"),
         define("CMAKE_INSTALL_PREFIX", &install),
-        // On the command line a step is judged by, so a new compiler at the
-        // same path builds the library again.
+        // Part of the command line that decides whether the step is up to
+        // date, so a new compiler at the same path builds the library again.
         define("CUNO_COMPILER_VERSION", &tool.selected.version.to_string()),
         // Packages registered on the machine are not the recipe's
         // (`docs/en/specs/dependencies.md`, "Building").
@@ -389,8 +391,8 @@ pub(crate) fn plan_recipe(
     if compiler.position_independent {
         args.push(define("CMAKE_POSITION_INDEPENDENT_CODE", &"ON"));
     }
-    // On macOS the SDK and CPU cuno's own build uses, named rather than
-    // left to CMake's defaults (`dependencies.md`, "Building"). `SDKROOT`
+    // On macOS, the SDK and CPU that cuno's own build uses, given
+    // explicitly rather than left to CMake's defaults (`dependencies.md`, "Building"). `SDKROOT`
     // is always set for a macOS build: the toolchain stops without an SDK.
     if let Some(architectures) = compiler.osx_architectures {
         args.push(define("CMAKE_OSX_ARCHITECTURES", &architectures));
@@ -430,8 +432,8 @@ pub(crate) fn plan_recipe(
             ));
         }
     }
-    // The recipe's own, which may not name what cuno sets above (`recipe`
-    // refuses them).
+    // The recipe's own options, which may not set what cuno sets above
+    // (`recipe` refuses them).
     args.extend((recipe.options.iter()).map(|(key, value)| define(key, value)));
     let shown = |stage| {
         Some(crate::graph::RecipeProgress {
@@ -496,9 +498,9 @@ pub(crate) fn plan_recipe(
         .next()
         .expect("a recipe links at least one library");
     let also: Vec<PathBuf> = libraries.collect();
-    // A MinGW import library the install named otherwise is taken as `ld`
-    // would take it for `-l<name>`, a static archive `lib<name>.a`
-    // included, as `ld` takes one (`docs/en/specs/dependencies.md`,
+    // A MinGW import library that the install named differently is found
+    // as `ld` finds one for `-l<name>`, a static archive `lib<name>.a`
+    // included (`docs/en/specs/dependencies.md`,
     // "Building").
     let stand_ins: Vec<(PathBuf, Vec<PathBuf>)> =
         if shared && kind.finds_import_library_by_several_names(target) {
@@ -565,9 +567,10 @@ pub(crate) fn plan_recipe(
     // shared library is the file linked, which the copy already makes.
     if recipe.editable && shared && target.os() == TargetOs::Windows {
         // The DLLs an earlier install left, by their own names, which a
-        // library may give otherwise than its links (GLFW's `glfw3.dll`
-        // beside `glfw3dll.lib`); before any install, the names the links
-        // give, which are missing and so make the copy run.
+        // library may name differently from its import libraries (GLFW's
+        // `glfw3.dll` beside `glfw3dll.lib`). Before any install, the names
+        // the import libraries give, which are missing and so make the copy
+        // run.
         let bin = install.join("bin");
         let mut installed: Vec<PathBuf> = std::fs::read_dir(&bin)
             .map(|entries| {
@@ -594,8 +597,9 @@ pub(crate) fn plan_recipe(
     for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
             package: name.clone(),
-            // A DLL took in the C++ runtime it needs; a static library may
-            // hold C++, which only GCC's link has to be told.
+            // A DLL already links the C++ runtime it needs; a static
+            // library may contain C++, and only GCC's link has to be told
+            // so.
             library: DependencyLibrary {
                 file: copied(file),
                 cxx: !shared,
@@ -665,8 +669,8 @@ pub(crate) fn place_recipe_shared_libraries(
     Ok(())
 }
 
-/// `from` copied to `to`, keeping its time, unless a file of the same size
-/// and time is there already: how a recipe's shared libraries and a rule's
+/// Copies `from` to `to`, keeping its time, unless a file of the same size
+/// and time is there already. This is how a recipe's shared libraries and a rule's
 /// outputs are put beside the executables (`docs/en/specs/build.md`,
 /// "Output", "Custom rules").
 pub(crate) fn place_copy(from: &Path, to: &Path) -> Result<(), BuildError> {
@@ -757,13 +761,17 @@ mod tests {
 
     /// The progress line a recipe's steps give: `configure` when its
     /// configure starts, `build` when its build starts, Ninja's count and
-    /// `install` from that step's lines (not the configure's), gone once
-    /// built; a failed configure leaves too (`docs/en/specs/dependencies.md`,
-    /// "Fetching and the cache").
+    /// `install` from that step's lines (not the configure's). The recipe
+    /// is removed from the line once built, or once its configure fails
+    /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
     ///
-    /// Mutation: name the configure `build`, read the configure's lines,
-    /// keep a recipe whose configure failed, or keep one built; this test
-    /// fails.
+    /// Mutations:
+    /// - name the configure `build`
+    /// - read the configure's lines
+    /// - keep a recipe whose configure failed
+    /// - keep one built
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_recipe_s_steps_move_its_progress() {
         use crate::graph::{RecipeProgress, RecipeStage};
@@ -862,7 +870,7 @@ mod tests {
     }
 
     /// A recipe's build in the cuno home whose claim cannot be written is
-    /// the cuno home's error, naming the file that could not be written
+    /// reported as the cuno home's error, naming the file that could not be written
     /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
     ///
     /// Mutation: give the claim its own error again, or name the build's
@@ -871,7 +879,7 @@ mod tests {
     fn a_claim_that_cannot_be_written_names_its_file_in_the_cuno_home() {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("x");
-        // Where the claim is written first, taken by a directory.
+        // A directory occupies the path the claim is first written to.
         let written = home.path().join(format!("x.id.tmp-{}", std::process::id()));
         std::fs::create_dir(&written).unwrap();
         let refused = claim_recipe_home(&dir, "key").unwrap_err();
@@ -988,9 +996,9 @@ mod tests {
         assert_eq!(std::fs::metadata(&to).unwrap().modified().unwrap(), new);
     }
 
-    /// Holding a package's recipes claims the home its build plans, the
-    /// package's own sanitizers in its key: one held for another key would
-    /// leave the planned home unheld while two cunos build it.
+    /// Holding a package's recipes claims the home its build plans, with the
+    /// package's own sanitizers in its key. Holding one for another key
+    /// would leave the planned home unheld while two cunos build it.
     ///
     /// Mutation: hold with no sanitizers, or with another package's; this
     /// test fails.
@@ -1045,7 +1053,7 @@ mod tests {
     /// (`docs/en/specs/dependencies.md`, "Building").
     ///
     /// Mutation: hold every package's recipes without dropping repeats;
-    /// this test fails, the hold cut short by its timeout.
+    /// this test fails when its timeout cuts the hold short.
     #[test]
     fn a_recipe_two_members_share_is_held_once() {
         let (recipes, mini) = package_with("[lib]\nkind = \"static\"\n", &[]);
@@ -1150,7 +1158,7 @@ mod tests {
             )
         };
         let (home, text) = key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe);
-        // The root's sanitizers name another build; without any, the key
+        // The root's sanitizers give another build key; without any, the key
         // has no line for them, so a build from before keeps its own.
         assert!(!text.contains("sanitize"), "{text}");
         let package = ResolvedPackage::new(dir.path(), manifest(""));
@@ -1320,7 +1328,7 @@ mod tests {
     }
 
     /// `runtime = "static"` is refused on macOS, in the spec's words
-    /// (`build.md`, "Linking"), and taken on Windows and Linux.
+    /// (`build.md`, "Linking"), and accepted on Windows and Linux.
     ///
     /// Mutation: let it through on macOS, or refuse it elsewhere; this
     /// test fails.

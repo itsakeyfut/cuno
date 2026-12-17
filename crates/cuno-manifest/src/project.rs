@@ -25,8 +25,8 @@ pub enum ManifestIn {
 }
 
 impl ManifestIn {
-    /// The name of the file it found, as on disk: what a message about the
-    /// directory's own package names.
+    /// The name of the file found, as spelled on disk. Messages about the
+    /// directory's own package use this name.
     pub fn file_name(&self) -> Option<String> {
         match self {
             ManifestIn::Found(path) | ManifestIn::WrongCase(path) => {
@@ -37,12 +37,12 @@ impl ManifestIn {
     }
 }
 
-/// The manifest `dir` holds, its file system telling names apart as `case`
-/// says (`docs/en/specs/manifest.md`, "File layout"). Where names differ by
-/// case, the directory is listed and its names compared exactly, so a name
+/// The manifest in `dir`; `case` says whether its file system tells names
+/// apart by case (`docs/en/specs/manifest.md`, "File layout"). Where it
+/// does, the directory is listed and its names compared exactly, so a name
 /// in another case is told apart from the manifest's even when the file
-/// system at hand would open either; a directory that cannot be listed is
-/// asked for `Cuno.toml` itself, as it was before.
+/// system at hand would open either. A directory that cannot be listed is
+/// checked for `Cuno.toml` directly.
 pub fn manifest_in(dir: &Path, case: NameCase) -> ManifestIn {
     let exact = dir.join(MANIFEST);
     let opened = || {
@@ -116,10 +116,10 @@ impl Project {
 
 /// The nearest of `cwd` and its ancestors that holds a `Cuno.toml` file, or
 /// `None` outside any project (not an error: `cuno doctor` and `cuno new`
-/// run there). A manifest named in another case on the way stops the search with an
-/// error rather than letting a project above it be used (`case`: how the
-/// host's file system tells names apart). `cwd` is passed in by the binary,
-/// which alone reads the process.
+/// run there). A manifest named in another case on the way up stops the
+/// search with an error, rather than letting a project above it be used.
+/// `case` says how the host's file system tells names apart. `cwd` is
+/// passed in by the binary, which alone reads the process.
 pub fn find_project(cwd: &Path, case: NameCase) -> Result<Option<Project>, ConfigError> {
     for dir in cwd.ancestors() {
         match manifest_in(dir, case) {
@@ -296,7 +296,7 @@ mod tests {
     }
 
     /// Any other case of the name stops the search, naming the file as it
-    /// is; a directory named `Cuno.toml` is no manifest.
+    /// is. A directory named `Cuno.toml` is not a manifest.
     ///
     /// Mutation: recognise only `cuno.toml`, name the file `cuno.toml`
     /// whatever its case, or count a directory; this test fails.

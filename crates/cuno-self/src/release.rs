@@ -94,7 +94,7 @@ impl fmt::Display for Version {
 /// The machine is not checked: cuno is released for one per system, and
 /// install.sh refuses any other before a cuno is placed there.
 /// `.github/workflows/release.yml` packs them under the same names.
-/// Any other system has none: [`SelfError::NoRelease`].
+/// Any other system has no archive: [`SelfError::NoRelease`].
 pub fn archive_name(version: &str, host: HostOs) -> Result<String, SelfError> {
     match host {
         HostOs::Windows => Ok(format!("cuno-{version}-x86_64-pc-windows-msvc.zip")),
@@ -195,17 +195,22 @@ mod tests {
             .join("\n")
     }
 
-    /// The Linux build reaches the release: it builds for musl, uploads the
-    /// tar.gz, its `.sha256` and `install.sh` under a name the release's
-    /// download takes, merged with the Windows files, the release waits for
+    /// The Linux build reaches the release. It builds for musl and uploads
+    /// the tar.gz, its `.sha256` and `install.sh` under a name the release's
+    /// download takes, merged with the Windows files. The release waits for
     /// it, and its files are attested as the zip's are. A rename or a line
     /// lost in one job alone is found here, not after a release ships
     /// without the Linux archive.
     ///
-    /// Mutation: drop `binary-linux` from the release's `needs`, rename its
-    /// upload, drop `merge-multiple`, drop install.sh or the `.sha256` from
-    /// the upload, drop a Linux file from `subject-path`, or build without
-    /// the musl target; this test fails.
+    /// Mutations:
+    /// - drop `binary-linux` from the release's `needs`
+    /// - rename its upload
+    /// - drop `merge-multiple`
+    /// - drop install.sh or the `.sha256` from the upload
+    /// - drop a Linux file from `subject-path`
+    /// - build without the musl target
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_linux_job_is_wired_into_the_release() {
         let workflow =
@@ -244,7 +249,7 @@ mod tests {
                 "{file} not uploaded"
             );
         }
-        // The download takes every upload whose name begins so, into one
+        // The download takes every upload whose name has that prefix, into one
         // directory: `release-binary-linux` is one of them.
         let download = release
             .split("actions/download-artifact@")
@@ -270,18 +275,25 @@ mod tests {
         }
     }
 
-    /// The macOS build reaches the release as the Linux one does: arm64,
-    /// on a Mac, its tar.gz and `.sha256` uploaded under a name the
-    /// release's download takes (`release-binary*`, merged, attested as
-    /// `dist/*.tar.gz`, which the Linux test holds), and the release waits
-    /// for it.
+    /// The macOS build reaches the release as the Linux one does. It builds
+    /// for arm64 on a Mac and uploads its tar.gz and `.sha256` under a name
+    /// the release's download takes (`release-binary*`, merged, attested as
+    /// `dist/*.tar.gz`, which the Linux test checks). The release waits for
+    /// it.
     ///
-    /// Mutation: drop `binary-macos` from the release's `needs` (wherever
-    /// it stands in the list), drop its own `needs: check-version`, rename
-    /// its upload, drop the `.sha256` from it or write it under another name
-    /// or with another algorithm, pack the archive without cuno, copy
-    /// another build's binary, build for another target, or run it off
-    /// macOS; this test fails.
+    /// Mutations:
+    /// - drop `binary-macos` from the release's `needs` (wherever it stands
+    ///   in the list)
+    /// - drop its own `needs: check-version`
+    /// - rename its upload
+    /// - drop the `.sha256` from it, or write it under another name or with
+    ///   another algorithm
+    /// - pack the archive without cuno
+    /// - copy another build's binary
+    /// - build for another target
+    /// - run it off macOS
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_macos_job_is_wired_into_the_release() {
         let workflow =
@@ -332,9 +344,13 @@ mod tests {
     /// below its own final release (`distribution.md`, "Versioning
     /// policy").
     ///
-    /// Mutation: compare versions as strings, order a candidate above its
-    /// final, accept a prefix, another pre-release, `rc.0` or a leading
-    /// zero, or drop the `-rc` form; this test fails.
+    /// Mutations:
+    /// - compare versions as strings
+    /// - order a candidate above its final release
+    /// - accept a prefix, another pre-release, `rc.0` or a leading zero
+    /// - drop the `-rc` form
+    ///
+    /// Each makes this test fail.
     #[test]
     fn versions_are_finals_and_candidates_ordered_by_number() {
         let v = |s| Version::parse(s).unwrap();
@@ -371,7 +387,7 @@ mod tests {
         }
     }
 
-    /// A fetch that answers one redirect.
+    /// A fetch that returns one redirect.
     struct Redirect(Option<String>);
 
     impl Fetch for Redirect {
@@ -386,8 +402,13 @@ mod tests {
 
     /// The version is the tag the latest-release address redirects to.
     ///
-    /// Mutation: keep the `v`, read another segment, accept no redirect, or
-    /// accept a release candidate; this test fails.
+    /// Mutations:
+    /// - keep the `v`
+    /// - read another segment
+    /// - accept no redirect
+    /// - accept a release candidate
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_latest_version_is_the_redirects_tag() {
         let latest = |to: Option<&str>| latest(&Redirect(to.map(str::to_owned)), "https://r");

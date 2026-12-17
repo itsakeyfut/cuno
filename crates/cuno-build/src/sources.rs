@@ -57,7 +57,7 @@ pub struct CodeFile {
     pub lang: Lang,
 }
 
-/// The package's code, and what was passed over while finding it.
+/// The package's code, and what was skipped while finding it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// The files, sorted, each once.
@@ -185,8 +185,8 @@ pub fn code_files(
     // `vendor/` too.
     let mut bin_dirs: Vec<PathBuf> = Vec::new();
     let code_places: Vec<Place> = dirs.iter().map(|d| Place::of(d, case)).collect();
-    // As classification refuses it: an entry file outside the project
-    // would have fmt rewrite files that are not the package's.
+    // Refused, as classification refuses it: an entry file outside the
+    // project would have fmt rewrite files that are not the package's.
     for bin in manifest.bins.iter().flatten() {
         let (path, place) = checked_bin_path(&root, (&root_place, &src_place), bin, case)?;
         if !code_places.iter().any(|dir| place.within(dir))
@@ -252,9 +252,9 @@ pub fn language(path: &Path) -> Option<Lang> {
 
 /// Every source under `src/` of the package at `root`, entry files and body
 /// alike, as [`classify`] collects them, with its errors: `src/` holding its
-/// own Cuno.toml, or a directory in it that cannot be read. What `cuno init`
-/// asks to decide whether the directory already holds a program, before
-/// there is a manifest that says what an entry file is
+/// own Cuno.toml, or a directory in it that cannot be read. `cuno init`
+/// calls this to decide whether the directory already holds a program,
+/// before there is a manifest that defines what an entry file is
 /// (`docs/en/specs/commands.md`, "`cuno init [path]`").
 pub fn sources_in_src(
     root: &Path,
@@ -352,7 +352,7 @@ pub fn classify(
         (direct, helpers)
     };
 
-    // Each path is resolved once: resolving asks the file system.
+    // Each path is resolved once: resolving queries the file system.
     found.sort_by_cached_key(|p| case.fold(p.as_os_str()));
     let found: Vec<(PathBuf, Place)> = found
         .into_iter()
@@ -362,8 +362,9 @@ pub fn classify(
         })
         .collect();
     let in_dir = |p: &Place, dir: &Place| p.parent().is_some_and(|parent| parent.same(dir));
-    // A source the file system names `src/main.*`, compared as a place so
-    // that a name it holds is spelled as it spells it.
+    // A source the file system finds as `src/main.*`, compared as a place
+    // so that a name spelled in another case still matches where the file
+    // system treats it as the same file.
     let is_main = |path: &Path, place: &Place| {
         in_dir(place, &src_place)
             && path.extension().is_some_and(|ext| {
@@ -486,11 +487,11 @@ pub fn classify(
     })
 }
 
-/// The sources the build accepts of the package at `root`: [`classify`]'s,
+/// The sources of the package at `root` that the build accepts: [`classify`]'s,
 /// its executables' names checked ([`check_executable_names`]), and its
 /// body, with `generated` (what its rules make) added, checked
 /// ([`check_body`]). The build, compile_commands.json and `cuno metadata`
-/// all ask this, so none of them describes a package another refuses
+/// all call this, so none of them describes a package that another refuses
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
 pub fn accepted(
     root: &Path,
@@ -509,14 +510,14 @@ pub fn accepted(
 /// Refuses a library body its kind cannot use: any source in a
 /// header-only library, none in a static or shared one (`project-layout.md`,
 /// "Libraries"). `body` is the classified body with what the package's
-/// rules generate added, which is why [`classify`] does not ask this itself
+/// rules generate added, which is why [`classify`] does not check this itself
 /// (`build.md`, "Custom rules", "What is done with the files made").
 pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(), BuildError> {
     let root = paths::lexical(root);
-    // Nothing of the body would reach a package that depends on a library
-    // of headers alone (`project-layout.md`, "Libraries"). The classified
-    // body is in path order and comes first, so the first is the first by
-    // path of the package's own, or else the first a rule made.
+    // None of the body would reach a package that depends on a header-only
+    // library (`project-layout.md`, "Libraries"). The classified body is in
+    // path order and comes first, so the source named is the package's own
+    // first by path, or else the first one a rule made.
     if let Some(lib) = &manifest.lib
         && lib.kind == LibKind::HeaderOnly
         && let Some(first) = body.first()
@@ -525,8 +526,8 @@ pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(
             source: shown(&root, &first.path),
         });
     }
-    // A library of nothing: lib.exe and llvm-lib make no archive, `ar` an
-    // empty one, and cl makes no import library, each reported as success
+    // A library with no sources: lib.exe and llvm-lib make no archive, `ar`
+    // makes an empty one, and cl makes no import library, each reported as success
     // (`project-layout.md`, "Libraries").
     if let Some(lib) = &manifest.lib
         && matches!(lib.kind, LibKind::Static | LibKind::Shared)
@@ -544,8 +545,8 @@ pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(
 /// ([`crate::layout::profile_dir_named`]): on Linux the executable would
 /// be that directory's path, and a project must not build on one system
 /// and fail on another (`project-layout.md`, "Entry files and package
-/// body"). Asked of the package whose executables are built, not of its
-/// dependencies, whose executables are not.
+/// body"). Checked for the package whose executables are built, not for
+/// its dependencies, whose executables are not built.
 pub fn check_executable_names(root: &Path, bins: &[Bin]) -> Result<(), BuildError> {
     let root = paths::lexical(root);
     for bin in bins {
@@ -580,9 +581,9 @@ pub struct TestExecutable {
 
 /// The test executables of `package`, whose sources at `root` are
 /// `sources`: one for its in-source tests, then one per source directly
-/// under `tests/`. Two of one name, compared without case on a Windows
-/// `host`, are an error naming both: one link would overwrite the other
-/// and its tests never run (`build.md`, "Output directory").
+/// under `tests/`. Two with the same name, compared without case on a
+/// Windows `host`, are an error naming both: one link would overwrite the
+/// other and its tests would never run (`build.md`, "Output directory").
 pub fn test_executables(
     root: &Path,
     package: &str,
@@ -698,11 +699,11 @@ struct Walk<'a> {
     keep: Keep,
 }
 
-/// `bin`'s path, lexical, and where it leads, once it is known to be the
-/// package's to read: inside the project (`root`, or `src/`, which is the
+/// `bin`'s lexical path and where it leads, once it is known to belong to
+/// the package: inside the project (`root`, or `src/`, which is the
 /// project's own even when it is a link leading out of it; the two given
 /// as `places`), and in no other package. [`classify`], for the build, and
-/// [`code_files`], for fmt and lint, both ask here, so a check added later
+/// [`code_files`], for fmt and lint, both call this, so a check added later
 /// holds for the build, fmt and lint alike (`project-layout.md`, "Entry
 /// files and package body").
 fn checked_bin_path(
@@ -850,9 +851,9 @@ impl Walk<'_> {
     }
 }
 
-/// The name of the manifest `dir` holds, as on disk, when it is a
-/// package's: one named in another case on a file system that tells names
-/// apart included, as finding the project judges it
+/// The name of the manifest in `dir`, as on disk, when `dir` is a package.
+/// On a case-sensitive file system this includes a manifest named in
+/// another case, as finding the project treats it
 /// (`docs/en/specs/manifest.md`, "File layout").
 fn manifest_name(dir: &Path, case: NameCase) -> Option<String> {
     cuno_manifest::manifest_in(dir, case).file_name()
@@ -907,7 +908,7 @@ mod tests {
     ///
     /// Mutation: take headers or subdirectories' files; keep the order the
     /// directory gives; let two files of one stem through, or name them
-    /// otherwise; this test fails.
+    /// differently; this test fails.
     #[test]
     fn benches_are_the_files_directly_in_benches() {
         let (_dir, root, _) = project(
@@ -983,9 +984,13 @@ mod tests {
     /// source directly in `src/bin/` named after its stem, and the body is the
     /// rest of `src/`, each source in the language of its extension.
     ///
-    /// Mutation: leave `src/main.*` or anything under `src/bin/` in the body,
-    /// detect `src/bin/` recursively, name a bin after its directory, or give
-    /// a source the package's language; this test fails.
+    /// Mutations:
+    /// - leave `src/main.*` or anything under `src/bin/` in the body
+    /// - detect `src/bin/` recursively
+    /// - name a bin after its directory
+    /// - give a source the package's language
+    ///
+    /// Each makes this test fail.
     #[test]
     fn without_bin_the_default_and_src_bin_are_the_executables() {
         let (_d, root, m) = project(
@@ -1089,9 +1094,13 @@ mod tests {
     /// and nothing else, a `.h` in the package's language
     /// (`project-layout.md`, "Where the package's code lives").
     ///
-    /// Mutation: leave out a directory, the `[[bin]]` directory or an
-    /// extension, keep a file of another kind, read a `.h` as C++ in a C
-    /// package, or list a file twice; this test fails.
+    /// Mutations:
+    /// - leave out a directory, the `[[bin]]` directory or an extension
+    /// - keep a file of another kind
+    /// - read a `.h` as C++ in a C package
+    /// - list a file twice
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_code_is_every_c_and_cpp_file_where_the_package_keeps_it() {
         let (_d, root, m) = project(
@@ -1269,7 +1278,7 @@ path = \"main.cpp\"
     }
 
     /// Where names differ by case, a lowercase `cuno.toml` marks another
-    /// package too, as finding the project judges it: its code is not
+    /// package too, as finding the project treats it: its code is not
     /// gathered as this package's (`manifest.md`, "File layout").
     ///
     /// Mutation: look only for `Cuno.toml` at a package's boundary; this
@@ -1293,9 +1302,9 @@ path = \"main.cpp\"
         assert_eq!(got, ["main.cpp"]);
     }
 
-    /// Two `[[bin]] path`s in one directory bring its files once.
+    /// Two `[[bin]] path`s in one directory list its files once.
     ///
-    /// Mutation: list a file reached twice twice; this test fails.
+    /// Mutation: list a file twice when it is reached twice; this test fails.
     #[test]
     fn the_code_lists_each_file_once() {
         let (_d, root, m) = project(
@@ -1371,9 +1380,13 @@ path = \"tools/b.cpp\"
     /// refused, naming the first by path, while its entry files and tests
     /// are not the body.
     ///
-    /// Mutation: refuse `[lib]` with no executable, accept an empty static
-    /// or shared body, accept a header-only body, or name the last source; this test
-    /// fails.
+    /// Mutations:
+    /// - refuse `[lib]` with no executable
+    /// - accept an empty static or shared body
+    /// - accept a header-only body
+    /// - name the last source
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_library_needs_no_executable_and_header_only_has_no_body() {
         let classified = |extra: &str, files: &[&str]| {
@@ -1554,8 +1567,8 @@ path = \"tools/b.cpp\"
     /// directory spelled in another case is still skipped.
     ///
     /// Mutation: compare any of these paths with case; this test fails.
-    // Windows only: it needs a file system that does not tell case apart,
-    // as Windows' do and Linux's do not.
+    // Windows only: it needs a case-insensitive file system, as Windows'
+    // are and Linux's are not.
     #[cfg(windows)]
     #[test]
     fn one_file_is_one_source_in_any_case() {
@@ -1817,7 +1830,8 @@ path = \"tools/b.cpp\"
         for error in &errors {
             assert_eq!(error.exit_class(), ExitClass::Setup, "{error}");
         }
-        // A library's layout; their helps are held where they are refused.
+        // A library's layout errors; their help texts are tested where they
+        // are refused.
         for error in [
             BuildError::HeaderOnlyBody {
                 source: "src/a.cpp".into(),
@@ -1898,8 +1912,8 @@ path = \"tools/b.cpp\"
     /// body (`project-layout.md`, "Source collection and linking").
     ///
     /// Mutation: compare the entry file's name with case; this test fails.
-    // Windows only: it needs a file system that does not tell case apart,
-    // as Windows' do and Linux's do not.
+    // Windows only: it needs a case-insensitive file system, as Windows'
+    // are and Linux's are not.
     #[cfg(windows)]
     #[test]
     fn an_unlisted_main_in_another_case_is_warned_about() {
@@ -2033,14 +2047,6 @@ path = \"src/main.cpp\"
         exes.iter().map(|e| e.name.as_str()).collect()
     }
 
-    /// The in-source tests are named after the package and each source
-    /// under `tests/` after its stem behind `tests-`; two of one name are
-    /// an error naming both, without regard to case on Windows (`build.md`,
-    /// "Output directory").
-    ///
-    /// Mutation: drop the `tests-` prefix, skip the duplicate check, compare
-    /// names with case on Windows or without it elsewhere, or show the
-    /// in-source tests as anything but `src/`; this test fails.
     /// Under another framework, each file under `tests/` makes cuno's own
     /// executable too, `tests-<stem>-cuno`, and a file whose own name is
     /// that clashes with it (`docs/en/specs/testing.md`, "Requirements for
@@ -2079,6 +2085,18 @@ path = \"src/main.cpp\"
         ));
     }
 
+    /// The in-source tests are named after the package and each source
+    /// under `tests/` after its stem behind `tests-`; two with the same
+    /// name are an error naming both, without regard to case on Windows
+    /// (`build.md`, "Output directory").
+    ///
+    /// Mutations:
+    /// - drop the `tests-` prefix
+    /// - skip the duplicate check
+    /// - compare names with case on Windows or without it elsewhere
+    /// - show the in-source tests as anything but `src/`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn test_executables_are_named_and_never_share_a_name() {
         let root = Path::new("C:/p");
@@ -2186,13 +2204,17 @@ path = \"src/main.cpp\"
 
     /// A package under `src/` or `tests/` that the package names as a
     /// `path` dependency, written through `..` (and on Windows in another
-    /// case), is not
-    /// warned about and not compiled as the package's own code; a package
-    /// that only holds a dependency is warned about as before.
+    /// case), is not warned about and not compiled as the package's own
+    /// code; a package that only holds a dependency is warned about as
+    /// before.
     ///
-    /// Mutation: walk into a dependency when classifying, compare its path
-    /// as written, recognise it under `src/` only, or let a package that
-    /// holds a dependency go unwarned; this test fails.
+    /// Mutations:
+    /// - walk into a dependency when classifying
+    /// - compare its path as written
+    /// - recognise it under `src/` only
+    /// - let a package that holds a dependency go unwarned
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_nested_dependency_is_left_out_without_a_warning() {
         // Only Windows' file systems find `Vend` as `vend`.
@@ -2234,8 +2256,8 @@ path = \"src/main.cpp\"
     }
 
     /// A directory under `src/` or `tests/` with its own `Cuno.toml` is
-    /// another package: the build does not compile it, and says so once
-    /// for each (`project-layout.md`, "Source collection and linking").
+    /// another package: the build does not compile it, and reports this
+    /// once for each (`project-layout.md`, "Source collection and linking").
     ///
     /// Mutation: walk into such a directory when classifying, or drop the
     /// warning; this test fails.
@@ -2314,7 +2336,7 @@ path = \"src/main.cpp\"
     /// by fmt and lint alike, rather than built by one and skipped by the
     /// others (`project-layout.md`, "Entry files and package body").
     ///
-    /// Mutation: drop the check from `checked_bin_path`, which both ask, or
+    /// Mutation: drop the check from `checked_bin_path`, which both call, or
     /// look only at the entry file's own directory; this test fails.
     #[test]
     fn an_entry_file_in_another_package_is_an_error() {

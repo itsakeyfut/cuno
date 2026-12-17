@@ -1,5 +1,5 @@
-//! Updating and uninstalling cuno itself: telling how it was installed, the
-//! latest release, downloading it and checking it against its SHA-256 (with
+//! Updating and uninstalling cuno itself: determining how it was installed,
+//! finding the latest release, downloading it and checking it against its SHA-256 (with
 //! `cuno-fetch`), and replacing the running executable. See
 //! `docs/en/specs/distribution.md`, "Downloads" and "Self-update", and
 //! `docs/en/specs/commands.md`, "`cuno self update`".
@@ -40,9 +40,9 @@ pub fn install_command(host: HostOs) -> Option<&'static str> {
     }
 }
 
-/// Why cuno cannot update or uninstall itself. Every one is a setup
-/// problem (exit code 3), nothing being wrong with the user's code, but
-/// [`SelfError::NoAnswer`], a usage error (exit code 2).
+/// Why cuno cannot update or uninstall itself. Every variant is a setup
+/// problem (exit code 3), since nothing is wrong with the user's code,
+/// except [`SelfError::NoAnswer`], which is a usage error (exit code 2).
 #[derive(Debug, PartialEq, Eq)]
 pub enum SelfError {
     /// The path of the running executable cannot be found.
@@ -102,7 +102,7 @@ pub enum SelfError {
         archive: String,
         /// The executable's name in it (`cuno.exe`, `cuno`).
         exe: &'static str,
-        /// What `tar` said, or why it could not run.
+        /// What `tar` reported, or why it could not run.
         reason: String,
     },
     /// The new `cuno.exe` cannot be put in place.
@@ -142,7 +142,7 @@ pub enum SelfError {
     },
     /// The user's `PATH` cannot be read or written.
     PathEdit {
-        /// What PowerShell said.
+        /// What PowerShell reported.
         reason: String,
     },
     /// The process that removes what is left cannot be started.
@@ -298,8 +298,8 @@ mod tests {
     use super::*;
 
     /// A failed download or hash from `cuno-fetch` reads as it always has in
-    /// `cuno self update`: each maps to the variant that says the same, and
-    /// is a setup problem.
+    /// `cuno self update`: each maps to the variant with the same meaning,
+    /// and is a setup problem.
     ///
     /// Mutation: map a `FetchError` to another `SelfError`; this test fails.
     #[test]
@@ -329,8 +329,8 @@ mod tests {
         }
     }
 
-    /// The two refusals a script meets say what to run instead, as the spec
-    /// words them, and every error is exit code 3.
+    /// The two refusals a script can run into tell the user what to run
+    /// instead, in the spec's words, and every error is exit code 3.
     ///
     /// Mutation: drop either help, or classify one as another exit class;
     /// this test fails.
@@ -386,9 +386,13 @@ mod tests {
     /// and any other system; Linux and macOS share the shell installer, and
     /// a system cuno is not released for has none to point to.
     ///
-    /// Mutation: give Linux `cuno.exe`, or Windows `cuno`, leave macOS
-    /// without the shell installer, or point another system to either
-    /// installer; this test fails.
+    /// Mutations:
+    /// - give Linux `cuno.exe`
+    /// - give Windows `cuno`
+    /// - leave macOS without the shell installer
+    /// - point another system to either installer
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_executable_is_named_for_the_host() {
         assert_eq!(executable(HostOs::Windows), "cuno.exe");
@@ -409,9 +413,13 @@ mod tests {
     /// Every error's message as the user reads it, each exit code 3, and
     /// the curl and tar help naming where each comes from.
     ///
-    /// Mutation: reword any message, classify any variant otherwise, drop
-    /// the curl or tar help, or give one system's curl help to the other;
-    /// this test fails.
+    /// Mutations:
+    /// - reword any message
+    /// - classify any variant otherwise
+    /// - drop the curl or tar help
+    /// - give one system's curl help to the other
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_error_reads_as_the_spec_words_it() {
         let p = PathBuf::from;
@@ -572,7 +580,7 @@ mod tests {
             .help(),
             None
         );
-        // Asking with nobody to answer is a usage error.
+        // Prompting when standard input is not a terminal is a usage error.
         assert_eq!(
             SelfError::NoAnswer.to_string(),
             "cuno self uninstall asks before deleting, and standard input is not a terminal"

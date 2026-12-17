@@ -47,9 +47,9 @@ typedef struct cuno_test_value {
         long double f;
         const volatile void *p;
         struct {
-            /* The text's bytes; `width` of them to a unit: 1 for `char`
-             * and `char8_t`, 2 or 4 for C++'s wider characters, negative
-             * for a signed `wchar_t`, whose units order as signed. */
+            /* The text's bytes, `width` bytes per unit: 1 for `char` and
+             * `char8_t`, 2 or 4 for C++'s wider characters, negative for a
+             * signed `wchar_t`, whose units compare as signed. */
             const char *data;
             size_t size;
             int width;
@@ -57,17 +57,17 @@ typedef struct cuno_test_value {
     } as;
 } cuno_test_value;
 
-/* One registration, in static storage the test's own macro places, so the
- * runtime allocates nothing for it (testing.md, "Common rules"). `next` is
- * the runtime's. */
+/* One registration, in static storage allocated by the test's macro, so
+ * the runtime allocates nothing for it (testing.md, "Common rules"). The
+ * runtime owns `next`. */
 typedef struct cuno_test_entry {
     const char *name;
     const char *file;
     int line;
     void (*run)(void *);
     struct cuno_test_entry *next;
-    /* Whether `--exact` chose it: the runtime's, so that choosing several
-     * allocates nothing. */
+    /* Whether `--exact` selected it. The runtime sets it here, so that
+     * selecting several tests allocates nothing. */
     int chosen;
 } cuno_test_entry;
 
@@ -81,7 +81,7 @@ void cuno_test_values_failed(const char *file, int line, const char *what, const
 void cuno_test_info(const char *text);
 void cuno_test_infof(const char *format, ...);
 void cuno_test_skip(const char *reason);
-/* A value travels by pointer, never by value: passing or returning a union
+/* A value is passed by pointer, never by value: passing or returning a union
  * holding a `long double` by value makes GCC note on Linux that its ABI
  * changed in GCC 4.4 (-Wpsabi), which no pragma silences. */
 void cuno_test_format(const cuno_test_value *value, char *buffer, size_t size);
@@ -103,11 +103,11 @@ void cuno_test_truth(int value, int expected, const char *expression, const char
 }
 #endif
 
-/* What a comparison takes, chosen by the two sides' types without any
- * standard C++ header, whose cost would be every test file's
- * (docs/en/specs/testing.md, "Comparing and displaying values"): text by its
- * characters, numbers, enums and pointers as the runtime compares them, and
- * any other type through its own operator. */
+/* How a comparison treats its operands, chosen by the two sides' types
+ * without any standard C++ header, which every test file would pay for
+ * (docs/en/specs/testing.md, "Comparing and displaying values"): text is
+ * compared by its characters, numbers, enums and pointers as the runtime
+ * compares them, and any other type through its own operator. */
 #ifdef __cplusplus
 /* Values of a type cuno cannot show are shown through its operator<< where
  * <ostream> was included before this header; the markers are the standard
@@ -174,13 +174,13 @@ CUNO_TEST_CHAR(char8_t, 2)
 #endif
 CUNO_TEST_CHAR(char16_t, 3)
 CUNO_TEST_CHAR(char32_t, 4)
-/* Not where wchar_t is another name for unsigned short (MSVC's
- * /Zc:wchar_t-): every unsigned short pointer would be text then. */
+/* Left out where wchar_t is another name for unsigned short (MSVC's
+ * /Zc:wchar_t-): otherwise every unsigned short pointer would be text. */
 #if !defined(_MSC_VER) || defined(_NATIVE_WCHAR_T_DEFINED)
 CUNO_TEST_CHAR(wchar_t, 5)
 #endif
 #undef CUNO_TEST_CHAR
-/* What a value is text of: the character type of a pointer or an array
+/* The character type of a value's text: that of a pointer or an array
  * (ending in a zero), or of a string type's data() (with size() and
  * length(), as std::basic_string and std::basic_string_view have, which a
  * std::vector does not); void for anything else. */
@@ -221,13 +221,14 @@ template <class C> inline size_t cuno_test_units_in(const C *data, size_t most) 
 template <class T> inline void cuno_test_text_of(cuno_test_value *r, const T &v) {
     typedef typename cuno_test_unit<T>::type unit;
     r->kind = CUNO_TEST_TEXT;
-    /* `wchar_t` orders as C++ orders it, signed where it is (Linux's);
-     * `char` orders as unsigned, as std::char_traits<char> does. */
+    /* `wchar_t` compares as C++ compares it, signed where it is signed
+     * (Linux); `char` compares as unsigned, as std::char_traits<char>
+     * does. */
     r->as.t.width = cuno_test_char<unit>::width *
                     (cuno_test_char<unit>::id == 5 && unit(-1) < unit(0) ? -1 : 1);
     if constexpr (__is_class(T)) {
-        /* A string type has no null: an empty one (a default
-         * std::string_view's data() is null) is "". */
+        /* A string type is never treated as null: an empty one is ""
+         * (a default std::string_view's data() is null). */
         size_t size = v.size();
         r->as.t.data = size == 0 ? "" : static_cast<const char *>(static_cast<const void *>(v.data()));
         r->as.t.size = size;
@@ -242,8 +243,8 @@ template <class T> inline void cuno_test_text_of(cuno_test_value *r, const T &v)
         r->as.t.size = CUNO_TEST_TEXT_ENDS;
     }
 }
-/* A number, an enum or a pointer: what cuno_test_value_of takes, a scoped
- * enum included as its underlying value. */
+/* A number, an enum or a pointer: the types cuno_test_value_of accepts. A
+ * scoped enum is accepted too, as its underlying value. */
 template <class T, class = void> struct cuno_test_is_number {
     static const bool value = __is_enum(T);
 };
@@ -296,9 +297,10 @@ struct cuno_test_has_shift<T, typename cuno_test_void<decltype(cuno_test_declval
     static const bool value = true;
 };
 #endif
-/* `v` as a failure shows it, in `buffer`. `Shows` is CUNO_TEST_SHOWS where
- * the comparison was written, so a file with <ostream> and one without
- * instantiate different functions rather than two of one. */
+/* Writes `v` into `buffer` as a failure shows it. `Shows` is the value of
+ * CUNO_TEST_SHOWS where the comparison was written, so a file with
+ * <ostream> and one without instantiate different functions, rather than
+ * two different definitions of one function. */
 template <int Shows, class T> inline void cuno_test_show(const T &v, char *buffer, size_t size) {
     if constexpr (cuno_test_is_text<T>::value) {
         cuno_test_value value;
@@ -394,9 +396,9 @@ inline void cuno_test_compare_of(cuno_test_how<Op, Shows>, const A &a, const B &
         }
     }
 }
-/* An approximation's argument as a long double, cast where it is a
- * parameter: a cast of a long double prvalue (1.0L, a call) is what GCC's
- * -Wuseless-cast calls useless, and one through a reference is not. */
+/* Converts an approximation's argument to long double by casting a
+ * parameter: GCC's -Wuseless-cast flags a cast of a long double prvalue
+ * (1.0L, a call), but not a cast through a reference. */
 template <class T> inline long double cuno_test_widen(const T &v) {
     return static_cast<long double>(v);
 }
@@ -420,9 +422,9 @@ static inline const cuno_test_value *cuno_test_text(cuno_test_value *r, const ch
     return r;
 }
 /* A float or a double widened to long double by a cast, not by passing it
- * to cuno_test_float, so -Wdouble-promotion has nothing to say: Clang warns
- * of a double too where long double is wider, as on Linux, though not on
- * Windows, where the two are the same. */
+ * to cuno_test_float, so -Wdouble-promotion does not warn. Clang would also
+ * warn about a double where long double is wider, as on Linux, though not
+ * on Windows, where the two are the same. */
 #define CUNO_TEST_WIDEN(name, type)                                                            \
     static inline const cuno_test_value *cuno_test_##name(cuno_test_value *r, type v) {        \
         return cuno_test_float(r, (long double)v);                                             \
@@ -430,12 +432,13 @@ static inline const cuno_test_value *cuno_test_text(cuno_test_value *r, const ch
 CUNO_TEST_WIDEN(float_f, float)
 CUNO_TEST_WIDEN(float_d, double)
 #undef CUNO_TEST_WIDEN
-/* An approximation's argument as a long double, cast where it is a
- * parameter: a cast of a call (fi()) is GCC's -Wbad-function-cast, and a
- * float or double passed as a long double is -Wdouble-promotion. Chosen
- * as CUNO_TEST_VALUE chooses, so an enum is its integer type; any other
- * arithmetic type (__int128, _Float16) is passed as a long double, as the
- * cast before this took it. */
+/* Converts an approximation's argument to long double by casting a
+ * parameter: casting a call (fi()) directly triggers GCC's
+ * -Wbad-function-cast, and passing a float or double as a long double
+ * triggers -Wdouble-promotion. The function is selected as CUNO_TEST_VALUE
+ * selects, so an enum is passed as its integer type. Any other arithmetic
+ * type (__int128, _Float16) is passed as a long double, as a direct cast
+ * would convert it. */
 #define CUNO_TEST_WIDE_FROM(name, type)                                                        \
     static inline long double cuno_test_wide_##name(type v) { return (long double)v; }
 CUNO_TEST_WIDE_FROM(f, float)
@@ -468,8 +471,9 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
  * Chosen by the type of `1 ? (x) : (x)` rather than of x: the conditional
  * promotes an enum to its integer type, which MSVC's _Generic otherwise
  * matches with no integer type at all. It is not evaluated. Its two
- * branches are the same on purpose, so clang-tidy's bugprone-branch-clone
- * is told so where it would otherwise flag every caller. */
+ * branches are the same on purpose, so a NOLINT comment silences
+ * clang-tidy's bugprone-branch-clone, which would otherwise flag every
+ * caller. */
 #define CUNO_TEST_VALUE(x)                                                                     \
     _Generic(1 ? (x) : (x), /* NOLINT(bugprone-branch-clone) */                                \
         _Bool: cuno_test_unsigned,                                                             \
@@ -500,7 +504,7 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
  * nothing refers to it, so with /GL and /LTCG the linker would otherwise
  * drop it, and the test with it (testing.md, "Common rules").
  *
- * A test's name is a string, which cannot name anything, so every name a
+ * A test's name is a string, which cannot be an identifier, so every name a
  * test defines is made from __COUNTER__ (`id`), unique in the translation
  * unit, so tests made by one macro on one line, or in a file included at
  * the same line, each get their own. `id` is expanded once, in cuno_test,
@@ -515,9 +519,9 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
  * The MSVC C pointer's external name must also differ between files, so it
  * carries CUNO_TEST_UNIT, which cuno defines for each C file of a test
  * build it compiles with MSVC (only MSVC's C takes this branch: clang-cl,
- * Clang and GCC use the constructor attribute). Without it the header
- * stops rather than fall back to a name two files could share, which would
- * not link, or to selectany, which would drop a test silently. */
+ * Clang and GCC use the constructor attribute). Without it the header stops
+ * with an error rather than fall back to a name two files could share,
+ * which would not link, or to selectany, which would drop a test silently. */
 #define CUNO_TEST_CAT2(a, b) a##b
 #define CUNO_TEST_CAT(a, b) CUNO_TEST_CAT2(a, b)
 #define CUNO_TEST_STR2(x) #x
@@ -532,8 +536,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define CUNO_TEST_COUNTER_QUIET
 #define CUNO_TEST_COUNTER_LOUD
 #endif
-/* `call` registers test `id` with the runtime (cuno_test_register),
- * made at the program's start. */
+/* `call` registers test `id` with the runtime (cuno_test_register); it is
+ * called at the program's start. */
 #if defined(__cplusplus)
 #define CUNO_TEST_REGISTER(id, call)                                                           \
     static const int CUNO_TEST_CAT(cuno_test_registered_, id) = (call, 0);
@@ -561,7 +565,8 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #endif
 
 #ifdef CUNO_TEST
-/* nullptr where it is had: a 0 there is -Wzero-as-null-pointer-constant. */
+/* nullptr where it exists: a 0 there triggers
+ * -Wzero-as-null-pointer-constant. */
 #if defined(__cplusplus)
 #define CUNO_TEST_NULL nullptr
 #else

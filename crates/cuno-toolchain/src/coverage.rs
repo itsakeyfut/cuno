@@ -71,14 +71,15 @@ pub fn coverage_refusal(
 const MICROSOFT_CONSOLE: &str =
     "Common7/IDE/Extensions/Microsoft/CodeCoverage.Console/Microsoft.CodeCoverage.Console.exe";
 
-/// The coverage tools for `kind`, whose executable is `executable`: an
-/// LLVM's and GCC's beside it (GCC's `gcov` named as `gcc` is, so
-/// `gcc-13`'s is `gcov-13`), Apple Clang's from `xcrun` when they are not
-/// beside it, and MSVC's in the Visual Studio `cl.exe` belongs to. `real` is
-/// where `executable` leads, if it is a link: looked beside as well, as a
-/// Linux distribution's `/usr/bin/clang` leads to its LLVM's own directory,
-/// where its `llvm-cov` is. `exists` says whether a file is there and
-/// `xcrun` finds a tool by name, both asked of the system by the caller.
+/// The coverage tools for `kind`, whose executable is `executable`. An
+/// LLVM's and GCC's are beside it (GCC's `gcov` is named the way `gcc` is,
+/// so `gcc-13`'s is `gcov-13`); Apple Clang's come from `xcrun` when they
+/// are not beside it; MSVC's are in the Visual Studio that `cl.exe` belongs
+/// to. `real` is the target of `executable` if it is a link, and the tools
+/// are looked for beside it as well: a Linux distribution's
+/// `/usr/bin/clang` links into its LLVM's own directory, where its
+/// `llvm-cov` is. `exists` reports whether a file is there and `xcrun`
+/// finds a tool by name; the caller queries the system for both.
 pub fn coverage_tools(
     kind: CompilerKind,
     executable: &Path,
@@ -90,7 +91,7 @@ pub fn coverage_tools(
     for at in std::iter::once(executable).chain(real.filter(|r| *r != executable)) {
         match tools_beside(kind, at, exists, xcrun) {
             Ok(tools) => return Ok(tools),
-            // The first's missing tool is the one named.
+            // The error names the missing tool of the first place looked in.
             Err(missing) => {
                 if let Err(None) = found {
                     found = Err(Some(missing));
@@ -212,14 +213,19 @@ mod tests {
 
     /// Each compiler's tools are found where it keeps them: an LLVM's beside
     /// the driver, Apple Clang's from `xcrun` when not beside it, GCC's
-    /// `gcov` named as its `gcc` is, MSVC's in the Visual Studio `cl.exe`
-    /// belongs to; and a tool missing names itself and the compiler.
+    /// `gcov` named the way its `gcc` is, MSVC's in the Visual Studio that
+    /// `cl.exe` belongs to. A missing tool is reported with its name and the
+    /// compiler's.
     ///
-    /// Mutation: look beside the link alone, not where it leads; look for
-    /// `gcov` whatever `gcc` is named; replace the first `gcc` of a name;
-    /// look for no plain `gcov` after the named one; ask `xcrun` for a
-    /// clang that is not Apple's; look for MSVC's tool beside `cl.exe`;
-    /// this test fails.
+    /// Mutations:
+    /// - look beside the link alone, not where it leads
+    /// - look for `gcov` whatever `gcc` is named
+    /// - replace the first `gcc` of a name
+    /// - look for no plain `gcov` after the named one
+    /// - ask `xcrun` for a clang that is not Apple's
+    /// - look for MSVC's tool beside `cl.exe`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn coverage_tools_are_found_where_each_compiler_keeps_them() {
         let there = |files: &'static [&'static str]| {
@@ -257,8 +263,8 @@ mod tests {
             ),
             ("clang", "llvm-cov", Path::new("/usr/bin/clang"))
         );
-        // A link leading to its LLVM's directory: looked for there too,
-        // and named as the compiler that was selected when missing.
+        // A link into its LLVM's directory: the tools are looked for there
+        // too, and a missing one is reported against the selected compiler.
         let llvm = there(&[
             "/usr/lib/llvm-18/bin/llvm-profdata",
             "/usr/lib/llvm-18/bin/llvm-cov",

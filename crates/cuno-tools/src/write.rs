@@ -1,6 +1,7 @@
-//! The one answer to "may cuno write this file": every command that writes
-//! in the project asks here, so a rule found missing in one writer (a link
-//! written through, a hand-written file overwritten) is added once.
+//! The single place that decides whether cuno may write a file. Every
+//! command that writes in the project asks here, so a rule found missing in
+//! one writer (a link written through, a hand-written file overwritten) is
+//! added once.
 
 use std::fmt;
 use std::io;

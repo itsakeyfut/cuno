@@ -86,7 +86,8 @@ pub struct ResolveOptions<'a> {
     /// Records to use as if `Cuno.lock` held them: what `cuno add` fetched
     /// to learn a package's name, so that it is not fetched twice.
     pub prefetched: &'a [(String, LockedSource)],
-    /// What gives the file of a base from Git a package read names
+    /// What provides the file of a base from Git that a package being read
+    /// names
     /// (`docs/en/specs/manifest.md`, "Fetching and recording").
     pub bases: &'a dyn cuno_manifest::BaseFiles,
     /// The directory `[index] path` names, read in place of the index
@@ -111,7 +112,7 @@ pub enum Forget {
     Nothing,
     /// Every record.
     Everything,
-    /// The record of this dependency of the root's, and of every package
+    /// The record of this dependency of the root, and of every package
     /// reached through it.
     Below(String),
 }
@@ -121,7 +122,7 @@ pub enum Forget {
 pub struct Resolved {
     /// The root, with its dependencies.
     pub root: ResolvedPackage,
-    /// What resolving warns about: settings of a dependency's the root
+    /// What resolving warns about: settings of a dependency that the root
     /// overrides.
     pub warnings: Vec<ConfigWarning>,
     /// The graph as `Cuno.lock` records it.
@@ -231,8 +232,8 @@ pub fn identify(
             quoted: Vec::new(),
         });
     }
-    // A member of a workspace is read with what it gives it
-    // (`docs/en/specs/manifest.md`, "Inherited settings").
+    // A member of a workspace is read with the settings its workspace
+    // gives it (`docs/en/specs/manifest.md`, "Inherited settings").
     let workspace = member_of(&dir, options.cwd, options.case, options.bases)?;
     let manifest = load_package(
         &Project { root: dir },
@@ -257,8 +258,8 @@ fn inside(path: Option<&str>) -> String {
 
 /// The version `cuno add <name>` writes for `name` from the recipe index
 /// `options` reads (the bundled one unless `[index] path` names one): the
-/// newest meeting `requirement`, or the newest; an error as resolving would
-/// give for a name or requirement the index has nothing for
+/// newest meeting `requirement`, or the newest; or the error resolving
+/// would give for a name or requirement the index has nothing for
 /// (`docs/en/specs/commands.md`, "`cuno add`").
 pub fn index_version(
     name: &str,
@@ -314,10 +315,10 @@ pub fn index_version(
         recipe.versions = upstream.versions(&upstream_tags(name, upstream, options)?);
     }
     let upstream = recipe.upstream.as_ref().map(|u| u.git.as_str());
-    // Without a condition, an `[upstream]` recipe's newest is taken within
-    // its verified release's major version: a new major one is built with
-    // settings written for the old (`docs/en/specs/commands.md`, "`cuno
-    // add`").
+    // Without a condition, an `[upstream]` recipe's newest version is taken
+    // within its verified release's major version: a new major version would
+    // be built with settings written for the old one
+    // (`docs/en/specs/commands.md`, "`cuno add`").
     let any = match recipe.upstream.as_ref().and_then(|u| u.verified.as_ref()) {
         Some(verified) => semver::VersionReq {
             comparators: vec![semver::Comparator {
@@ -469,7 +470,7 @@ fn with_test_framework(
 }
 
 /// `root` with its dependencies resolved, each with its own, and the
-/// warnings resolving gave: the settings of a dependency's that the root
+/// warnings resolving gave: the settings of a dependency that the root
 /// overrides (`docs/en/specs/dependencies.md`, "Building together with
 /// dependencies"). A Git dependency recorded in `Cuno.lock` as it is
 /// written is used at the recorded commit; any other is fetched, and the
@@ -501,9 +502,10 @@ pub fn resolve(
 }
 
 /// Every member of the workspace at `workspace_root` resolved together, so
-/// that its one `Cuno.lock` there records them all: each member as the root
-/// of a single package is recorded, with no source, and the packages they
-/// use once (`docs/en/specs/manifest.md`, "What is shared"). A package two
+/// that its one `Cuno.lock` there records them all: each member is
+/// recorded as the root of a single package would be, with no source, and
+/// each package the members use is recorded once
+/// (`docs/en/specs/manifest.md`, "What is shared"). A package two
 /// members resolve differently is an error. What comes back is every
 /// member, in the order given, with its dependencies, and the whole lock.
 pub fn resolve_workspace(
@@ -660,9 +662,9 @@ fn resolve_graph(
                 None => return Err(e),
             },
         };
-        // Features asked of a library built without them, all those of
-        // the pass at once: built again with them (`dependencies.md`,
-        // "features (conditional features)").
+        // Features asked of a library that was built without them, collected
+        // over the whole pass: the library is built again with them
+        // (`dependencies.md`, "features (conditional features)").
         if !resolver.asked.is_empty() {
             for (name, features) in std::mem::take(&mut resolver.asked) {
                 feature_pins.entry(name).or_default().extend(features);
@@ -735,9 +737,9 @@ fn resolver<'a>(
 }
 
 /// The error for the first of `dependency`'s features that `name`'s recipe
-/// lacks, where those features are written: a member's entry for those it
-/// adds to its workspace's (`dependencies.md`, "features (conditional
-/// features)"; `manifest.md`, "`[workspace.dependencies]`").
+/// lacks, reported where those features are written: at a member's entry
+/// for those it adds to its workspace's (`dependencies.md`, "features
+/// (conditional features)"; `manifest.md`, "`[workspace.dependencies]`").
 fn unknown_feature(
     name: &str,
     recipe: &recipe::Recipe,
@@ -757,7 +759,7 @@ fn unknown_feature(
     ))
 }
 
-/// Why a pass of [`resolve`] stops for another: a library from the index
+/// Why a pass of [`resolve`] stops and another starts: a library from the index
 /// is to be pinned to what meets every package that reached it.
 enum Restart {
     /// A version meeting every requirement on it.
@@ -823,7 +825,7 @@ fn unfetched() -> Sha256Digest {
     Sha256Digest::parse(&"0".repeat(64)).expect("64 hexadecimal digits are a SHA-256")
 }
 
-/// `name` and every package `lock` says is reached through it.
+/// `name` and every package that `lock` records as reached through it.
 fn reached(lock: Option<&Lock>, name: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut next = vec![name.to_owned()];
@@ -839,10 +841,11 @@ fn reached(lock: Option<&Lock>, name: &str) -> BTreeSet<String> {
 }
 
 /// Writes `new` as `root`'s `Cuno.lock` where it differs from `old`, as
-/// `options.lock` allows: no file for a package without dependencies that
-/// has none. Returns a status line for each package that changed: when
-/// records were forgotten (`cuno update`), `Updating` with the previous
-/// and new record, otherwise `Locking`; `Removing` for one gone.
+/// `options.lock` allows; a package without dependencies that has no lock
+/// gets no file. Returns a status line for each package that changed:
+/// when records were forgotten (`cuno update`), `Updating` with the
+/// previous and new record, otherwise `Locking`; `Removing` for a package
+/// that is gone.
 fn write_lock(
     dir: &Path,
     nothing_used: bool,
@@ -907,7 +910,7 @@ fn write_lock(
 /// Writes `lock` as the `Cuno.lock` beside the `Cuno.toml` in `root`.
 pub fn write_lockfile(root: &Path, lock: &Lock, cwd: &Path) -> Result<(), ConfigError> {
     let file = root.join(LOCKFILE);
-    // A base recorded in the file is kept by a lock that does not say.
+    // A base recorded in the file is kept when the new lock records none.
     let kept;
     let lock = match (&lock.base, lock::read(root, cwd)) {
         (None, Ok(Some((old, _)))) if old.base.is_some() => {
@@ -1000,8 +1003,8 @@ struct Done {
 struct Resolver<'a> {
     root_name: String,
     root_dir: PathBuf,
-    /// Where the lock is kept, which a path is recorded from: the root's
-    /// directory, or its workspace's.
+    /// Where the lock is kept, and the directory paths are recorded relative
+    /// to: the root's directory, or its workspace's.
     lock_dir: PathBuf,
     root_manifest: Manifest,
     options: &'a ResolveOptions<'a>,
@@ -1066,9 +1069,9 @@ impl Resolver<'_> {
                     "rename one of the packages",
                 ));
             }
-            // A fetched package's own Cuno.toml is somebody else's: it
-            // reaches no file of this machine, nor a share, which Windows
-            // would sign in to (`dependencies.md`, "Writing
+            // A fetched package's own Cuno.toml was written by somebody
+            // else: it may not reach a file on this machine, nor a share,
+            // which Windows would sign in to (`dependencies.md`, "Writing
             // `[dependencies]`").
             if origin.fetched.is_some() && names_local_source(&dependency.source) {
                 return Err(entry.error(
@@ -1108,8 +1111,8 @@ impl Resolver<'_> {
                     // One index, so one recipe; the versions are checked
                     // below.
                     (DependencySource::Index, DependencySource::Index) => true,
-                    // Listed, so a new kind of source has to say what it is
-                    // the same as.
+                    // Every kind is listed, so that a new kind of source must
+                    // state what it is the same as.
                     (
                         DependencySource::Path(_),
                         DependencySource::Git { .. }
@@ -1266,8 +1269,9 @@ impl Resolver<'_> {
                     ));
                 }
                 // A member of a workspace, this one's or another's, is read
-                // with what it gives it, as when it is built there
-                // (`docs/en/specs/manifest.md`, "Inherited settings").
+                // with the settings its workspace gives it, as when it is
+                // built there (`docs/en/specs/manifest.md`, "Inherited
+                // settings").
                 let workspace = member_of(
                     &dir,
                     self.options.cwd,
@@ -1389,8 +1393,8 @@ impl Resolver<'_> {
                 };
                 let inside = slashed(&inside);
                 let path_in = (!inside.is_empty()).then(|| inside.clone());
-                // A match, so a new fetched source has to say how a path
-                // inside it is recorded.
+                // A `match`, so that a new kind of fetched source must state
+                // how a path inside it is recorded.
                 let source = match &origin.source {
                     LockedSource::Git {
                         url,
@@ -1764,7 +1768,7 @@ impl Resolver<'_> {
         resolved.kind = PackageKind::Recipe(Box::new(build));
         let origin = Origin {
             source: LockedSource::Index {
-                // Not where the index is, which is the machine's
+                // Not the index's location, which belongs to this machine
                 // (`dependencies.md`, "`Cuno.lock`").
                 index: CUNO_INDEX.to_owned(),
                 sha256: archived.sha256,
@@ -1774,10 +1778,10 @@ impl Resolver<'_> {
         Ok((resolved, origin))
     }
 
-    /// An `[upstream]` recipe's versions: the one `Cuno.lock` records
-    /// alone, when it meets `requirement` and no earlier pass pinned
-    /// another, so that upstream is not asked; else every release
-    /// upstream's tags name, the recorded one with its SHA-256. With no
+    /// An `[upstream]` recipe's versions: only the one `Cuno.lock` records,
+    /// when it meets `requirement` and no earlier pass pinned another, so
+    /// that upstream is not asked; otherwise every release upstream's tags
+    /// name, the recorded one with its SHA-256. With no
     /// `requirement` (a conflict being reported) they are always listed,
     /// so that the error weighs every release. A recorded digest that is
     /// not the verified release's is an error (`dependencies.md`, "The
@@ -1815,8 +1819,8 @@ impl Resolver<'_> {
             && requirement.is_some_and(|r| r.matches(version))
             && self.pins.get(name).is_none_or(|pin| pin == version)
         {
-            // The tag is its pattern's spelling of the version, which only
-            // a fetch needs to be upstream's own (`fetch_release`).
+            // The tag here is the version spelled by the tag pattern; only a
+            // fetch needs upstream's actual tag (`fetch_release`).
             let tag = upstream
                 .tag_pattern
                 .replace("{version}", &version.to_string());
@@ -1925,7 +1929,7 @@ impl Resolver<'_> {
             .fetch_archive(&Wanted { name, url: &url }, Some(expected), shell)
     }
 
-    /// The library `name` v`version`'s recipe lists the sources of, from
+    /// The library whose sources the recipe of `name` v`version` lists, from
     /// `archived`, with `features` on: a static library cuno compiles as it
     /// does a package of its own format, whose manifest it writes with the
     /// features' dependencies, and whose headers are the recipe's include
@@ -2000,8 +2004,8 @@ impl Resolver<'_> {
             });
         }
         let mut manifest = parse_manifest(&text, &root.join(MANIFEST), &root)?.value;
-        // The manifest is cuno's, on no disk: what goes wrong with a
-        // dependency a feature brings is shown at the entry that turned the
+        // The manifest is written by cuno and is not on disk: a problem with
+        // a dependency a feature brings is shown at the entry that turned the
         // feature on.
         for dependency in manifest.dependencies.values_mut() {
             dependency.location = at.clone();
@@ -2015,7 +2019,7 @@ impl Resolver<'_> {
         if !recipe.links.is_empty() {
             manifest.build.links = Some(recipe.links.clone());
         }
-        // Its own compiles alone: a dependency's `[build] defines` reach
+        // For its own compiles only: a dependency's `[build] defines` reach
         // no dependent (`dependencies.md`, "Building together with
         // dependencies").
         if !listed.defines.is_empty() {
@@ -2190,8 +2194,8 @@ kind = \"header-only\"
                 help,
             ));
         };
-        // The name and version make a path: only as a package's name and a
-        // version may, not reaching out of vendor/ by a lock written so.
+        // The name and version become a path, so they must be a valid package
+        // name and version: a crafted lock cannot reach outside vendor/.
         if !cuno_manifest::valid_package_name(name)
             || semver::Version::parse(&locked.version).is_err()
         {
@@ -2225,8 +2229,8 @@ kind = \"header-only\"
     }
 
     /// `entry`'s library as installed, as `recipe`'s `[system]` says to
-    /// find it: a header-only package whose headers, libraries and the
-    /// directory they are in its dependents use (`dependencies.md`,
+    /// find it: a header-only package whose dependents use its headers, its
+    /// libraries and the directory they are in (`dependencies.md`,
     /// "System libraries (Vulkan SDK, etc.)").
     fn system_package(
         &mut self,
@@ -2453,9 +2457,9 @@ fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// `name` lower-cased with `-` as `_`: two names alike in this make one
-/// `<NAME>_API` and, on Windows, one directory (`dependencies.md`,
-/// "Resolution").
+/// `name` lower-cased with `-` as `_`: two names that are equal in this
+/// form make the same `<NAME>_API` and, on Windows, the same directory
+/// (`dependencies.md`, "Resolution").
 fn fold_name(name: &str) -> String {
     name.to_ascii_lowercase().replace('-', "_")
 }
@@ -2469,14 +2473,14 @@ fn warning(message: String) -> ConfigWarning {
     }
 }
 
-/// A resolution error: exit code 3, as every error in a package's
+/// A resolution error: exit code 3, like every error in a package's
 /// dependencies, at the entry that `location` names.
 fn error(location: Option<&Location>, message: String, help: impl Into<String>) -> ConfigError {
     let help = help.into();
     ConfigError {
         message,
         location: location.cloned(),
-        // An empty one is none: no bare `help:` line.
+        // An empty help is dropped, so no bare `help:` line is printed.
         help: (!help.is_empty()).then_some(help),
         quoted: Vec::new(),
     }
@@ -2551,13 +2555,18 @@ mod tests {
         .0
     }
 
-    /// The framework `[test]` names joins the package's dependencies as
-    /// its recipe at the checked version, for the test build alone; one
-    /// the package lists itself is left as written, and cuno's own adds
-    /// nothing (`docs/en/specs/testing.md`, "Requirements for B").
+    /// The framework `[test]` names is added to the package's dependencies
+    /// as its recipe at the checked version, for the test build alone. One
+    /// the package lists itself is left as written, and cuno's own framework
+    /// adds nothing (`docs/en/specs/testing.md`, "Requirements for B").
     ///
-    /// Mutation: add nothing, overwrite the package's own entry, ask for
-    /// any version, or mark it for every build; this test fails.
+    /// Mutations:
+    /// - add nothing
+    /// - overwrite the package's own entry
+    /// - ask for any version
+    /// - mark it for every build
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_test_framework_joins_the_dependencies_for_the_tests() {
         let dir = tempfile::tempdir().unwrap();
@@ -2617,7 +2626,8 @@ mod tests {
         assert!(package("").is_empty());
     }
 
-    /// Resolves `root` with the cuno home `dir/home`, and what it printed.
+    /// Resolves `root` with the cuno home `dir/home`, and returns what it
+    /// printed.
     fn resolve_with(
         root: ResolvedPackage,
         dir: &Path,
@@ -2796,9 +2806,11 @@ mod tests {
     }
 
     /// A workspace's members resolve together into one `Cuno.lock` at its
-    /// root: each member recorded as a root is, a member another uses by
-    /// path once, and a package outside the members by its path from the
-    /// workspace's root; every member comes back with its dependencies (`docs/en/specs/manifest.md`, "What is shared").
+    /// root. Each member is recorded as a root would be, a member that
+    /// another member uses by path is recorded once, and a package outside
+    /// the members is recorded by its path from the workspace's root. Every
+    /// member comes back with its dependencies (`docs/en/specs/manifest.md`,
+    /// "What is shared").
     ///
     /// Mutation: write the lock in the member, record a path from the
     /// member, or record a member used by path as a path dependency; this
@@ -2886,8 +2898,9 @@ mod tests {
         assert!(!ws.join("game").join(LOCKFILE).exists());
     }
 
-    /// A source on this machine or a share is told from one on a server: a
-    /// `file://` URL in any case, and a repository git reads as a path.
+    /// A source on this machine or on a share is told apart from one on a
+    /// server: a `file://` URL in any case, and a repository git reads as a
+    /// path.
     ///
     /// Mutation: refuse a remote form, accept a value outside them (an
     /// unauthenticated `git://` or `http://` among them), or take `C:` for a
@@ -2971,14 +2984,18 @@ mod tests {
         assert_eq!(app.dependencies_in_build_order().len(), 2);
     }
 
-    /// Each refusal of "Resolution" and of how a dependency is written: an
+    /// Each refusal in "Resolution" and in how a dependency is written is an
     /// error naming the entry and the `Cuno.toml` it is written in, at its
     /// line, with a help.
     ///
-    /// Mutation: drop any one check, check a `version` only on the first
-    /// visit, fold names without lower-casing them, or compare a name with
-    /// the packages found so far but not those on the way to it; the row
-    /// for it fails.
+    /// Mutations:
+    /// - drop any one check
+    /// - check a `version` only on the first visit
+    /// - fold names without lower-casing them
+    /// - compare a name with the packages found so far but not those on the
+    ///   way to it
+    ///
+    /// Each makes the row for it fail.
     // Written for Windows (its paths, names or programs); runs on
     // Linux once #614 rewrites it.
     #[cfg(windows)]
@@ -3019,8 +3036,8 @@ mod tests {
                 ],
                 "`dependencies.fmt` in app\\Cuno.toml needs ^2, but `fmt` is 1.0.0",
             ),
-            // The second package to ask for `c` asks for a version it is
-            // not: `b` resolves it first.
+            // The second package to ask for `c` requires a version other
+            // than the one `b` already resolved it to.
             (
                 &[
                     (
@@ -3077,7 +3094,8 @@ mod tests {
                 ],
                 "`dependencies.fmt` in app\\Cuno.toml cannot be in one build with `Fmt`",
             ),
-            // One a dependency of the other: the first is still on the way.
+            // One is a dependency of the other: the first is still on the
+            // path being walked.
             (
                 &[
                     ("app", &app("[dependencies]\na-b = { path = \"../x\" }\n")),
@@ -3147,10 +3165,15 @@ mod tests {
     /// differs from the root's, in a layer the build uses, and each profile
     /// it has, are warned about, and nothing else.
     ///
-    /// Mutation: keep the dependency's value in `[build]` or a platform
-    /// layer, leave a root's platform layer out, keep its profiles, warn
-    /// about an unused layer or a value the same as the root's, leave a
-    /// warning out, or word one otherwise; this test fails.
+    /// Mutations:
+    /// - keep the dependency's value in `[build]` or a platform layer
+    /// - leave a root's platform layer out
+    /// - keep the dependency's profiles
+    /// - warn about an unused layer or a value the same as the root's
+    /// - leave a warning out
+    /// - word a warning otherwise
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_root_decides_binary_compatibility() {
         let dir = packages(&[
@@ -3214,10 +3237,13 @@ mod tests {
     /// The variable named the installation, so the package is loaded from
     /// its `lib` at run time.
     ///
-    /// Mutation: in `system_package`, link the recipe's `links` in place
-    /// of the OS table's, leave the found `lib_dirs` off its manifest,
-    /// leave its headers out, or leave its run directories off the
-    /// package; this test fails.
+    /// Mutations, in `system_package`:
+    /// - link the recipe's `links` in place of the OS table's
+    /// - leave the found `lib_dirs` off its manifest
+    /// - leave its headers out
+    /// - leave its run directories off the package
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_installed_library_s_package_links_what_its_os_table_says() {
         let dir = packages(&[(

@@ -21,11 +21,12 @@ pub struct WrittenDependency {
 /// "`cuno add`").
 const SOURCE_KEYS: &[&str] = &["git", "tag", "rev", "branch", "url", "path"];
 
-/// `text`, a `Cuno.toml` read from `file`, with `name` set to `dependency`
-/// at the end of `[dependencies]` (made if missing). When `name` is already
-/// there, its source keys are replaced where it stands, in whatever form it
-/// is written, and its other keys kept, `version` replaced only when
-/// `dependency` has one. Also returns whether it was there.
+/// Returns `text`, a `Cuno.toml` read from `file`, with `name` set to
+/// `dependency` at the end of `[dependencies]` (created if missing). When
+/// `name` is already there, its source keys are replaced in place, in
+/// whatever form the entry is written. Its other keys are kept, and
+/// `version` is replaced only when `dependency` has one. Also returns
+/// whether `name` was already there.
 pub fn set_dependency(
     text: &str,
     file: &Path,
@@ -70,7 +71,8 @@ pub fn set_dependency(
                 }
             }
             // An inline entry holds no comment inside it, so its spacing
-            // is put back to the plain form a removed key otherwise breaks.
+            // is reset to the plain form; removing a key would otherwise
+            // leave the spacing broken.
             if let Some(inline) = table.get_mut(name).and_then(|i| i.as_inline_table_mut()) {
                 inline.fmt();
             }
@@ -100,8 +102,8 @@ fn written(key: &str, value: &str) -> toml_edit::Value {
     }
 }
 
-/// `text`, a `.cuno/config.toml` read from `file`, saying vendored
-/// dependencies are in `dir`, its other lines and comments kept
+/// Returns `text`, a `.cuno/config.toml` read from `file`, with
+/// `[vendor] dir` set to `dir` and its other lines and comments kept
 /// (`docs/en/specs/commands.md`, "`cuno vendor`").
 pub fn set_vendor_dir(text: &str, file: &Path, dir: &str) -> Result<String, ConfigError> {
     let (text, ()) = edit(text, file, "vendor", |table| {
@@ -120,9 +122,9 @@ pub fn set_vendor_dir(text: &str, file: &Path, dir: &str) -> Result<String, Conf
     Ok(text)
 }
 
-/// `text`, a `Cuno.toml` read from `file`, without the dependencies
-/// `names`. Any of them not in `[dependencies]` is an error, and then none
-/// is removed.
+/// Returns `text`, a `Cuno.toml` read from `file`, without the
+/// dependencies `names`. If any of them is not in `[dependencies]`, this
+/// is an error and none is removed.
 pub fn remove_dependencies(
     text: &str,
     file: &Path,
@@ -144,9 +146,9 @@ pub fn remove_dependencies(
     .map(|(text, ())| text)
 }
 
-/// `table` without the keys `names`, a comment above a removed key kept
-/// above the key after it: the editor keeps such a comment as part of the
-/// key it stands above.
+/// Removes the keys `names` from `table`. A comment above a removed key is
+/// moved to the key after it, because the editor stores such a comment as
+/// part of the key below it.
 fn remove_keeping_comments(table: &mut dyn toml_edit::TableLike, names: &[&str]) {
     let order: Vec<String> = table.iter().map(|(k, _)| k.to_owned()).collect();
     let mut carried = String::new();
@@ -173,10 +175,10 @@ fn remove_keeping_comments(table: &mut dyn toml_edit::TableLike, names: &[&str])
     }
 }
 
-/// `text` with `change` applied to its table `name` (`[dependencies]`),
-/// written as a table or inline, and written back as the file was written:
-/// its byte order mark kept, and `\r\n` where most of its lines end so,
-/// since the editor writes `\n`.
+/// Returns `text` with `change` applied to its table `name`
+/// (`[dependencies]`), whether written as a table or inline. The result
+/// keeps the file's byte order mark, and uses `\r\n` when most of its lines
+/// end that way, since the editor writes `\n`.
 fn edit<T>(
     text: &str,
     file: &Path,
@@ -211,9 +213,9 @@ fn edit<T>(
         )));
     };
     let result = change(table)?;
-    // An inline `dependencies` holds no comment, so its spacing can be put
-    // back to the plain form, which an entry added at its end otherwise
-    // breaks.
+    // An inline `dependencies` holds no comment, so its spacing can be
+    // reset to the plain form; adding an entry at its end would otherwise
+    // leave the spacing broken.
     if let Some(inline) = dependencies.as_inline_table_mut() {
         inline.fmt();
     }
@@ -261,9 +263,14 @@ mod tests {
     /// when missing; one already there is replaced where it stands; the
     /// rest of the file, its comments, order, line endings and mark, stay.
     ///
-    /// Mutation: drop a comment, write `\n` into a CRLF file, lose the
-    /// mark, add a second entry for a name already there, or append rather
-    /// than replace in place; this test fails.
+    /// Mutations:
+    /// - drop a comment
+    /// - write `\n` into a CRLF file
+    /// - lose the mark
+    /// - add a second entry for a name already there
+    /// - append rather than replace in place
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_dependency_is_set_keeping_the_rest() {
         let file = Path::new("Cuno.toml");
@@ -304,9 +311,13 @@ mod tests {
     /// them unless a new one is given: as a sub-table, inline, or inside an
     /// inline `dependencies = { … }`.
     ///
-    /// Mutation: replace the whole entry, drop a key that is not a source,
-    /// keep an old source key, or refuse an inline `dependencies`; this
-    /// test fails.
+    /// Mutations:
+    /// - replace the whole entry
+    /// - drop a key that is not a source
+    /// - keep an old source key
+    /// - refuse an inline `dependencies`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_entry_already_there_keeps_its_form() {
         let file = Path::new("Cuno.toml");

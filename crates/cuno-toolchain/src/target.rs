@@ -1,5 +1,5 @@
-//! The system a build makes programs for, received as a value as the host
-//! is, so that each system's output is tested on any machine
+//! The system a build makes programs for. Like the host, it is passed in
+//! as a value, so that each system's output can be tested on any machine
 //! (`docs/en/specs/architecture.md`, "Dependencies between crates"). The
 //! host decides how tools are found and names compared; the target decides
 //! what the build writes.
@@ -9,7 +9,7 @@ use crate::{HostOs, ToolchainError};
 
 /// An operating system cuno builds programs for. Every fact about the
 /// files a build writes is a `match` on it, so a new system cannot be
-/// added without answering each.
+/// added without deciding each one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetOs {
     /// Windows, with the MSVC ABI or MinGW's.
@@ -101,13 +101,13 @@ impl Target {
     }
 }
 
-/// The triple named for `kind`'s compiles on `target`, to the LLVM drivers
-/// (clang, clang-cl) as `--target` and to the Clang-based tools reading a
-/// command, or `None` where none is named and the driver and the tools
-/// build for their own default. cl is never given one: its value is the
-/// one a tool reading a cl command is told after `--`. Windows GCC's value
-/// is also the `-dumpmachine` text selection requires of a GCC
-/// (`select::gcc_release`).
+/// The target triple for compiles by `kind` on `target`. It is passed to
+/// the LLVM drivers (clang, clang-cl) as `--target` and to the Clang-based
+/// tools that read a compile command. `None` means no triple is passed,
+/// and the driver and the tools build for their own default. cl itself is
+/// never given a triple; its value is passed after `--` to a tool that
+/// reads a cl command. Windows GCC's value is also the `-dumpmachine`
+/// output that selection requires of a GCC (`select::gcc_release`).
 ///
 /// On Windows every compiler builds for an ABI the driver might not take
 /// by default: cl and the LLVM drivers for the MSVC ABI, so the objects
@@ -116,7 +116,7 @@ impl Target {
 /// (`docs/en/specs/build.md`, "Settings and flags" and "Output"). On Linux
 /// and macOS the target is the compiler's default, the host's, and cuno
 /// passes no `--target` (`docs/en/specs/toolchain.md`, "Linux",
-/// "macOS"). Apple Clang is not available on Windows; it would be told
+/// "macOS"). Apple Clang is not available on Windows; it would be given
 /// the LLVM drivers' value.
 pub fn triple(target: Target, kind: CompilerKind) -> Option<&'static str> {
     match target.os {

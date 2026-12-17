@@ -148,7 +148,7 @@ fn milestones_released() -> Vec<u32> {
 }
 
 /// No guide calls something planned in a milestone whose release is out:
-/// once it is released, the page says it as what cuno does
+/// once it is released, the page describes it as what cuno does
 /// (the page template in docs/en/guides/README.md).
 ///
 /// Mutation: write `Planned (M8, #535)` in `docs/en/guides/testing.md`, or

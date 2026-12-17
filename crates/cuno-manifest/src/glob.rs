@@ -23,7 +23,7 @@ enum Segment {
 }
 
 impl Glob {
-    /// Reads `written`, or says why it is not a pattern.
+    /// Parses `written`, or returns why it is not a valid pattern.
     pub fn parse(written: &str) -> Result<Glob, String> {
         if written.is_empty() {
             return Err("it is empty".to_owned());
@@ -60,10 +60,10 @@ impl Glob {
         })
     }
 
-    /// The directories every match lies under: the leading names with no
-    /// `*` or `?`, the last name aside, joined by `/` (`shaders` for
-    /// `shaders/**/*.glsl`; empty for `*.glsl`). A search for matches need
-    /// look nowhere else.
+    /// The directory every match lies under: the leading names that contain
+    /// no `*` or `?`, excluding the last name, joined by `/` (`shaders` for
+    /// `shaders/**/*.glsl`; empty for `*.glsl`). A search for matches only
+    /// needs to look there.
     pub fn base(&self) -> String {
         let leading = &self.segments[..self.segments.len() - 1];
         leading
@@ -77,7 +77,7 @@ impl Glob {
     }
 
     /// Whether `relative`, a path from the project root with `/` between
-    /// its names, matches; without regard to case where `case` says so.
+    /// its names, matches. Case is ignored when `case` says to ignore it.
     pub fn matches(&self, relative: &str, case: NameCase) -> bool {
         let names: Vec<String> = relative.split('/').map(|name| fold(name, case)).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -104,9 +104,9 @@ fn fold(name: &str, case: NameCase) -> String {
     case.fold(name.as_ref()).to_string_lossy().into_owned()
 }
 
-/// Whether `segments` match `names` exactly; a table over both, so a
-/// pattern of many `**` takes time in proportion to its length times the
-/// path's, never more.
+/// Whether `segments` match `names` exactly. It fills a table over both,
+/// so a pattern with many `**` takes time proportional to its length times
+/// the path's length, never more.
 fn match_segments(segments: &[Segment], names: &[&str]) -> bool {
     // `can[j]`: the segments so far match the first `j` names.
     let mut can = vec![false; names.len() + 1];
@@ -115,7 +115,7 @@ fn match_segments(segments: &[Segment], names: &[&str]) -> bool {
         let mut next = vec![false; names.len() + 1];
         for j in 0..=names.len() {
             next[j] = match segment {
-                // Zero names, or one more than a match one shorter.
+                // `**` matches zero names, or one more than a shorter match.
                 Segment::Any => can[j] || (j > 0 && next[j - 1]),
                 Segment::Name(pattern) => j > 0 && can[j - 1] && match_name(pattern, names[j - 1]),
             };
@@ -125,7 +125,8 @@ fn match_segments(segments: &[Segment], names: &[&str]) -> bool {
     can[names.len()]
 }
 
-/// `*` and `?` within one name, by the same kind of table.
+/// Whether `name` matches `pattern`, with `*` and `?` inside one name,
+/// using the same kind of table.
 fn match_name(pattern: &str, name: &str) -> bool {
     let name: Vec<char> = name.chars().collect();
     let mut can = vec![false; name.len() + 1];
@@ -155,9 +156,13 @@ mod tests {
     /// `*` stays within one name, `**` crosses any number of directories,
     /// `?` is one character, and the whole path has to match.
     ///
-    /// Mutation: let `*` cross `/`, make `**` need at least one directory,
-    /// let `?` match nothing, or match a prefix of the path; this test
-    /// fails.
+    /// Mutations:
+    /// - let `*` cross `/`
+    /// - make `**` need at least one directory
+    /// - let `?` match nothing
+    /// - match a prefix of the path
+    ///
+    /// Each makes this test fail.
     #[test]
     fn patterns_match_as_the_spec_says() {
         let s = NameCase::Sensitive;
@@ -175,7 +180,7 @@ mod tests {
         assert!(!glob("src").matches("src/main.cpp", s));
     }
 
-    /// A pattern of many `**` and `*` against a deep path is answered at
+    /// A pattern of many `**` and `*` against a deep path is matched at
     /// once, not by trying every split.
     ///
     /// Mutation: match by trying every split (backtracking); this test does
@@ -198,7 +203,8 @@ mod tests {
         assert!(!glob("Third_Party/**").matches("third_party/x.c", NameCase::Sensitive));
     }
 
-    /// What cannot be read as a pattern is refused, saying why.
+    /// A string that cannot be parsed as a pattern is rejected with the
+    /// reason.
     ///
     /// Mutation: accept any of these; this test fails.
     #[test]

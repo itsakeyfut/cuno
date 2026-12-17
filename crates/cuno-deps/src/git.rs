@@ -31,15 +31,15 @@ const SETTINGS: &[&str] = &[
     "core.eol=lf",
 ];
 
-/// The user's `git`, run never asking for input: a credential prompt fails
-/// instead of waiting.
+/// The user's `git`, run so that it never asks for input: a credential
+/// prompt fails instead of waiting.
 pub struct Git<'a> {
     program: PathBuf,
     env: Env,
     runner: &'a dyn Runner,
 }
 
-/// A git command that failed: what it was, and what git said.
+/// A git command that failed: what it was, and what git printed.
 #[derive(Debug)]
 pub struct GitFailure {
     /// The command, for the message.
@@ -78,8 +78,8 @@ pub fn every_branch_and_tag() -> Vec<String> {
 }
 
 impl<'a> Git<'a> {
-    /// The `git` on `env`'s `PATH` that `host` can run, if any, found as
-    /// every program on `PATH` is (`docs/en/specs/toolchain.md`,
+    /// The `git` on `env`'s `PATH` that `host` can run, if any, found the
+    /// same way as every other program on `PATH` (`docs/en/specs/toolchain.md`,
     /// "Detection").
     pub fn find(env: &Env, host: cuno_core::HostOs, runner: &'a dyn Runner) -> Option<Git<'a>> {
         let program = env.find_program(&host.program_names("git"), host)?;
@@ -96,7 +96,7 @@ impl<'a> Git<'a> {
 
     /// `git init --quiet` in `dir`, making it a repository of its own: for
     /// `cuno new` and `cuno init` (`docs/en/specs/commands.md`, "`cuno new
-    /// <path>`"), run as every other git cuno runs.
+    /// <path>`"), run the same way as every other git command cuno runs.
     pub fn init(&self, dir: &Path) -> Result<(), GitFailure> {
         self.run(dir, &[OsStr::new("init"), OsStr::new("--quiet")])
             .map(drop)
@@ -271,8 +271,8 @@ mod tests {
 
     use super::*;
 
-    /// A runner that records each command line and answers as git would
-    /// for `rev-parse`.
+    /// A runner that records each command line and returns what git would
+    /// print for `rev-parse`.
     #[derive(Default)]
     struct Recording(RefCell<Vec<Vec<OsString>>>);
 
@@ -306,9 +306,9 @@ mod tests {
     /// digits that cannot start with `-`, so one a fetched
     /// package wrote is never read as an option such as `--upload-pack`
     /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`"). The
-    /// values start with `-` to say so; `Cuno.toml`'s reader refuses such a
-    /// value before it gets here, which is why this is checked here and not
-    /// through it.
+    /// test's values start with `-` to show this. `Cuno.toml`'s reader
+    /// refuses such a value before it reaches this code, so the check is
+    /// made here rather than through the reader.
     ///
     /// Mutation: remove any one `--` or `--end-of-options` in this file, or
     /// put `--end-of-options` back into the checkout (which git 2.43
@@ -366,13 +366,13 @@ mod tests {
         }
     }
 
-    /// `ignores` answers what git's `check-ignore` says: a file the
+    /// `ignores` returns what git's `check-ignore` reports: a file the
     /// `.gitignore` names is ignored, one it does not name is not, and
     /// outside any repository nothing is (`docs/en/specs/dependencies.md`,
     /// "vendor (dependencies kept in the repository)"). Skipped when git
     /// is not on `PATH`.
     ///
-    /// Mutation: answer true whatever git's exit code, or false whatever it
+    /// Mutation: return true whatever git's exit code, or false whatever it
     /// is; this test fails.
     #[test]
     fn ignores_answers_as_git_does() {

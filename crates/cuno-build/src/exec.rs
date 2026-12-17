@@ -35,8 +35,8 @@ pub trait Spawner: Sync {
     /// [`Spawner::run`], calling `on_line` on the calling thread with each
     /// line of standard output, its newline included, as it is written,
     /// for a step whose progress is shown while it runs. The whole output
-    /// is still returned. By default, `run` with nothing heard until it
-    /// ends.
+    /// is still returned. The default calls `run`, so no line is reported
+    /// until the step ends.
     fn run_streaming(
         &self,
         step: &Step,
@@ -72,8 +72,8 @@ fn command(step: &Step, cwd: &Path) -> Command {
         }
         Some(_) => {
             let file = response_path(step);
-            // Named from where the step runs when it is below it, as the
-            // other paths a GCC step is given are.
+            // Relative to where the step runs when it is below it, as the
+            // other paths given to a GCC step are.
             let named = file.strip_prefix(cwd).unwrap_or(&file);
             let mut at = std::ffi::OsString::from("@");
             at.push(named);
@@ -83,10 +83,11 @@ fn command(step: &Step, cwd: &Path) -> Command {
     command
 }
 
-/// `args` written as a response file read with `quoting`, on one line,
-/// since cl and clang-cl give `/link` only the rest of its own line:
-/// Windows' rules in UTF-16 with a byte-order mark, which MSVC's tools and
-/// LLVM's read whatever the code page, or GNU's in UTF-8
+/// The bytes of a response file holding `args`, quoted by the `quoting`
+/// rules. The arguments are on one line, since cl and clang-cl pass to
+/// `/link` only the rest of its own line. Windows' rules are written in
+/// UTF-16 with a byte-order mark, which MSVC's and LLVM's tools read
+/// whatever the code page; GNU's are written in UTF-8
 /// (`docs/en/specs/build.md`, "Response files").
 pub fn response_file<'a>(
     args: impl Iterator<Item = &'a std::ffi::OsString>,
@@ -125,9 +126,9 @@ pub fn response_file<'a>(
     }
 }
 
-/// `arg` as Windows' command-line rules read it back: as it is when it
-/// holds no space, tab or quote, else in quotes, a quote and the
-/// backslashes before it escaped with a backslash each.
+/// `arg` quoted so that Windows' command-line rules read it back unchanged:
+/// as it is when it holds no space, tab or quote, else in quotes, with a
+/// quote and the backslashes before it each escaped with a backslash.
 fn windows_quoted(arg: &[u16], out: &mut Vec<u16>) {
     let [quote, backslash, space, tab] = (*b"\"\\ \t").map(u16::from);
     if !arg.is_empty() && !arg.iter().any(|&c| c == quote || c == space || c == tab) {
@@ -151,13 +152,14 @@ fn windows_quoted(arg: &[u16], out: &mut Vec<u16>) {
         out.push(c);
         backslashes = 0;
     }
-    // Before the closing quote, so none escapes it.
+    // Trailing backslashes are doubled before the closing quote, so none
+    // of them escapes it.
     out.extend(std::iter::repeat_n(backslash, backslashes * 2));
     out.push(quote);
 }
 
-/// `arg` as GNU's rules read it back: in quotes, each backslash and quote
-/// escaped with a backslash.
+/// `arg` quoted so that GNU's rules read it back unchanged: in quotes, each
+/// backslash and quote escaped with a backslash.
 fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
     let [quote, backslash] = (*b"\"\\").map(u16::from);
     out.push(quote);
@@ -185,7 +187,8 @@ impl Spawner for SystemSpawner {
         })
     }
 
-    // The process is made as `run` makes it, but for its piped output.
+    // The process is set up as `run` sets it up, except that its output is
+    // piped.
     fn run_streaming(
         &self,
         step: &Step,
@@ -221,7 +224,7 @@ impl Spawner for SystemSpawner {
                     on_line(&line);
                     out.append(&mut line);
                 }
-                // Not left running unwaited for.
+                // Killed and waited for, so it is not left running.
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -246,16 +249,16 @@ pub enum Event<'a> {
     /// A step finished, with what it printed.
     Finished(&'a Step, &'a Output),
     /// A step was up to date, and printed something when it last
-    /// succeeded: that, to be shown again (`docs/en/specs/commands.md`,
+    /// succeeded, which is to be shown again (`docs/en/specs/commands.md`,
     /// "Format"). Never preceded by `Started`.
     Replayed(&'a Step, &'a [u8]),
-    /// A line a running step wrote to standard output, heard while it
+    /// A line a running step wrote to standard output, received while it
     /// runs, for one whose progress is shown (`docs/en/specs/dependencies.md`,
     /// "Fetching and the cache"). Its output is still in `Finished`.
     Line(&'a Step, &'a [u8]),
     /// A step that succeeded read an input dated in the future, so it was
     /// left unrecorded and runs again (`docs/en/specs/build.md`, "Deciding
-    /// what changed"). Heard after the step's `Finished`.
+    /// what changed"). Reported after the step's `Finished`.
     DatedAhead(&'a Path),
 }
 
@@ -275,7 +278,7 @@ enum State {
 enum Report {
     /// It is not up to date and is starting.
     Starting,
-    /// It wrote a line, heard while it runs.
+    /// It wrote a line, received while it runs.
     Line(Vec<u8>),
     /// It ran, and was left unrecorded for the files dated in the future
     /// given, if any.
@@ -290,7 +293,7 @@ enum Report {
 /// skipped when it is up to date (a link's inputs are the objects, so it
 /// runs when one of them changed) (`docs/en/specs/build.md`, "Deciding what changed"), and recorded when
 /// it succeeds. After a failure no step starts; the steps running are
-/// waited for. `on` hears every start and finish, on this thread, so a
+/// waited for. `on` receives every start and finish, on this thread, so a
 /// step's output is shown whole when it ends.
 pub fn execute(
     graph: &Graph,
@@ -326,8 +329,8 @@ pub fn execute(
                         .filter(|&&a| is_an_input(&graph.steps[a].kind))
                         .map(|&a| graph.steps[a].output.as_path())
                         .collect();
-                    // What the rules it waited for wrote: finished before it
-                    // started, though an input only where it was read.
+                    // What the rules it waited for wrote: finished before this
+                    // step started, though each is an input only if it was read.
                     let ruled: Vec<&Path> = step
                         .after
                         .iter()
@@ -401,8 +404,8 @@ pub fn execute(
                 Report::UpToDate(saved) => {
                     running -= 1;
                     state[i] = State::Done;
-                    // What it printed last time, without the color it
-                    // was asked for then when none is asked for now
+                    // What it printed last time, with the color requested
+                    // then removed when no color is requested now
                     // (`docs/en/specs/commands.md`, "Format").
                     if !saved.is_empty() {
                         let saved = if step.color.is_empty() && step.takes_color {
@@ -438,11 +441,11 @@ pub fn execute(
 
 /// How Ninja starts each line it prints while a recipe builds: the edges
 /// done and the total, which [`ninja_stage`] reads. Set for the step
-/// whatever the user's `NINJA_STATUS` says, so the count is always in the
-/// form read.
+/// whatever the user's `NINJA_STATUS` is, so the count is always in the
+/// form [`ninja_stage`] reads.
 const NINJA_STATUS: &str = "[%f/%t] ";
 
-/// What a line of a recipe's build and install says of its progress:
+/// The progress that a line of a recipe's build and install reports:
 /// `build <done>/<total>` from Ninja's status, `install` once CMake
 /// installs; `None` for any other line.
 pub fn ninja_stage(line: &[u8]) -> Option<String> {
@@ -462,7 +465,8 @@ pub fn ninja_stage(line: &[u8]) -> Option<String> {
 /// Runs `step` and, with `records`, records it when it succeeds, as
 /// having read what it [`Step::reads`], the outputs of the steps it
 /// `waited` for, and every header its compiler named; with the files dated
-/// in the future that kept it unrecorded. What it read of `ruled`, the
+/// in the future that kept it unrecorded, which it returns. What it read of
+/// `ruled`, the
 /// outputs of the rules it waited for, is recorded as the waited-for
 /// outputs are, with no margin: this build wrote them before the step
 /// started, so a rule that just ran does not leave the step unrecorded
@@ -510,8 +514,8 @@ fn perform(
             .iter()
             .cloned()
             .chain(headers.into_iter().map(|h| deps::resolve(cwd, h)));
-        // By name first, so each read meets only the outputs of its name,
-        // however many rules and headers there are.
+        // By name first, so each file read is compared only with the
+        // outputs of the same name, however many rules and headers there are.
         let mut by_name: std::collections::HashMap<String, Vec<&Path>> =
             std::collections::HashMap::new();
         for &path in ruled {
@@ -537,8 +541,8 @@ fn perform(
     (output, Vec::new())
 }
 
-/// Runs one step, the directories of what it writes made first. A step that cannot
-/// start fails with why on its standard error.
+/// Runs one step, after making the directories of what it writes. A step
+/// that cannot start fails, with the reason on its standard error.
 fn run(
     step: &Step,
     (env, rule_env): (&Env, &Env),
@@ -558,15 +562,16 @@ fn run(
             return failed(format!("could not create {}: {e}", dir.display()));
         }
     }
-    // A match, so a new kind of step has to say what it starts without
-    // (`docs/en/specs/build.md`, "Building a library"). An archive starts
-    // from none, on every compiler: `ar` adds to the file that is there, so a
-    // removed source's object would stay in the library; lib.exe and
-    // llvm-lib rewrite it anyway. A DLL's link starts with no import library:
-    // cl makes none for a DLL that exports nothing, and would leave the last
-    // one there as if it were this one's. A rule starts with none of its
-    // outputs, so one it did not write this time is never taken for one it
-    // did (`docs/en/specs/build.md`, "Custom rules").
+    // A match, so adding a kind of step requires deciding which old outputs
+    // are removed before it starts (`docs/en/specs/build.md`, "Building a
+    // library"). An old archive is removed, on every compiler: `ar` adds
+    // to the file that is there, so a removed source's object would stay in
+    // the library; lib.exe and llvm-lib rewrite it anyway. A DLL's link
+    // starts with no import library: cl makes none for a DLL that exports
+    // nothing, and would leave the last one there as if it were this one's.
+    // A rule starts with none of its outputs, so one it did not write this
+    // time is never taken for one it did (`docs/en/specs/build.md`, "Custom
+    // rules").
     let stale: Vec<&Path> = match &step.kind {
         StepKind::Archive { .. } => vec![step.output.as_path()],
         StepKind::LinkShared { import, .. } => import.as_deref().into_iter().collect(),
@@ -617,8 +622,8 @@ fn run(
         | StepKind::Link { .. }
         | StepKind::Archive { .. }
         | StepKind::LinkShared { .. } => env,
-        // As its program was found (`docs/en/specs/build.md`, "Custom
-        // rules").
+        // The environment its program was found in (`docs/en/specs/build.md`,
+        // "Custom rules").
         StepKind::Rule { .. } => rule_env,
     };
     let output = match &step.kind {
@@ -635,8 +640,9 @@ fn run(
         _ => spawner.run(step, env, cwd),
     }
     .unwrap_or_else(|e| failed(format!("could not run {}: {e}", step.program.display())));
-    // A rule's later commands, each once the one before succeeded, their
-    // output after its own; the first that fails fails the step
+    // A rule's later commands run in turn, each once the one before
+    // succeeded, and their output follows the first command's. The first
+    // that fails fails the step
     // (`docs/en/specs/build.md`, "Custom rules", "Several commands").
     let output = match &step.kind {
         StepKind::Rule { then, .. } if output.success && !then.is_empty() => {
@@ -664,20 +670,20 @@ fn run(
         }
         _ => output,
     };
-    // A match rather than an `if`, so a new kind of step has to say whether
-    // it needs a stamp.
+    // A match rather than an `if`, so adding a kind of step requires
+    // deciding whether it needs a stamp.
     match step.kind {
         // A check writes no object, only its header file; the stamp is the
         // output its record is judged by, as an object is for a compile.
-        // CMake's progress is noise once it worked, and kept it would be
-        // shown again on every build that does not run it; its failure is
+        // CMake's progress is noise once it succeeded, and if kept it would
+        // be shown again on every build that skips the step; its failure is
         // shown whole (`docs/en/specs/dependencies.md`, "Building").
         StepKind::Recipe {
             ref also,
             ref stand_ins,
             ..
         } if output.success => {
-            // A library the install named otherwise, as `ld` would find it;
+            // A library the install named differently, found as `ld` would find it;
             // one the install wrote under cuno's name is kept as it is.
             for (expected, others) in stand_ins {
                 if !expected.is_file()
@@ -726,8 +732,8 @@ fn run(
             }
         }
         // cl's link makes no import library for a DLL that exports nothing,
-        // and says nothing about it; the one before was removed above, so
-        // none here is none from this link (`project-layout.md`,
+        // and does not report it. The previous one was removed above, so a
+        // missing import library here means this link made none (`project-layout.md`,
         // "Libraries"). What the link printed is kept. A link that failed
         // keeps its own error.
         StepKind::LinkShared {
@@ -747,7 +753,7 @@ fn run(
             return output;
         }
         // A rule that succeeded without writing an output it declares has
-        // not done what `Cuno.toml` says (`build.md`, "Custom rules").
+        // not done what `Cuno.toml` declares (`build.md`, "Custom rules").
         StepKind::Rule {
             ref input,
             ref also,
@@ -828,8 +834,9 @@ fn without_echo(step: &Step, output: Output) -> Output {
 
 /// `output` without the line link.exe prints on every DLL it links, that it
 /// made the import library and its `.exp`: the build's own bookkeeping,
-/// shown in the console's language. Known by the two file names in it,
-/// which are ASCII as package names are; only from a link that succeeded.
+/// shown in the console's language. The line is recognised by the two file
+/// names in it, which are ASCII as package names are, and removed only from
+/// a link that succeeded.
 fn without_import_notice(step: &Step, mut output: Output) -> Output {
     let StepKind::LinkShared {
         import: Some(import),
@@ -892,9 +899,13 @@ mod tests {
     /// and quote escaped) in UTF-8 (`docs/en/specs/build.md`, "Response
     /// files").
     ///
-    /// Mutation: GNU-quote for Windows, leave a Windows backslash before a
-    /// quote single, drop the byte-order mark, or write one argument to a
-    /// line; this test fails.
+    /// Mutations:
+    /// - GNU-quote for Windows
+    /// - leave a Windows backslash before a quote single
+    /// - drop the byte-order mark
+    /// - write one argument to a line
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_response_file_is_quoted_as_its_tool_reads_it() {
         let args: Vec<std::ffi::OsString> = [
@@ -1067,13 +1078,18 @@ mod tests {
         );
     }
 
-    /// A line of a recipe's build reads as Ninja's count, in the form
-    /// `NINJA_STATUS` asks for, or as the install starting; any other line
-    /// says nothing (`docs/en/specs/dependencies.md`, "Fetching and the
+    /// A line of a recipe's build is read as Ninja's count, in the form set
+    /// through `NINJA_STATUS`, or as the install starting; any other line
+    /// gives no stage (`docs/en/specs/dependencies.md`, "Fetching and the
     /// cache").
     ///
-    /// Mutation: misread the count, miss the install, read another line
-    /// as a stage, or give `NINJA_STATUS` another form; this test fails.
+    /// Mutations:
+    /// - misread the count
+    /// - miss the install
+    /// - read another line as a stage
+    /// - give `NINJA_STATUS` another form
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_build_line_reads_as_its_stage() {
         let status = format!("{}Building C object src/a.c.obj\n", NINJA_STATUS)
@@ -1100,7 +1116,7 @@ mod tests {
         }
     }
 
-    /// The streaming spawner hears each line of standard output as it is
+    /// The streaming spawner receives each line of standard output as it is
     /// written, and still hands back the whole output and the exit status.
     ///
     /// Mutation: call `on_line` with nothing, or keep only the last line;
@@ -1132,7 +1148,7 @@ mod tests {
         );
     }
 
-    /// A recipe step whose install named the import library otherwise
+    /// A recipe step whose install named the import library differently
     /// leaves the expected one as a copy of the first stand-in the install
     /// wrote, in the order given (`ld`'s); with none written it fails,
     /// naming the library (`docs/en/specs/dependencies.md`, "Building").
@@ -1275,12 +1291,18 @@ mod tests {
     }
 
     /// link.exe's line on the import library and `.exp` of a DLL it linked
-    /// is not shown (told by both file names, whatever the language);
-    /// other lines are, one naming only one of them too, and nothing is
-    /// hidden from a link that failed or from another kind of step.
+    /// is not shown (it is recognised by both file names, whatever the
+    /// language). Other lines are shown, including one that names only one
+    /// of the files, and nothing is hidden from a link that failed or from
+    /// another kind of step.
     ///
-    /// Mutation: hide nothing, hide every line, hide a line naming either
-    /// file, or hide it from a failed link; this test fails.
+    /// Mutations:
+    /// - hide nothing
+    /// - hide every line
+    /// - hide a line naming either file
+    /// - hide it from a failed link
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_import_library_notice_is_not_shown() {
         let step = |kind| Step {
@@ -1450,7 +1472,7 @@ mod tests {
     }
 
     /// After a failure nothing new starts, the steps already running are
-    /// waited for and heard, and the failure is returned.
+    /// waited for and reported, and the failure is returned.
     ///
     /// Mutation: keep starting steps after a failure, stop listening to the
     /// running ones, or report success; this test fails.
@@ -1507,7 +1529,7 @@ mod tests {
         assert_eq!(stdout(None, "main.cpp\r\n"), b"main.cpp\r\n");
     }
 
-    /// A step that cannot start fails with why, rather than stopping the run.
+    /// A step that cannot start fails with the reason, rather than stopping the run.
     ///
     /// Mutation: report it as success, or lose the reason; this test fails.
     #[test]
@@ -1789,9 +1811,13 @@ mod tests {
     /// size is one the records do not see (`build.md`, "Deciding what
     /// changed"), and the test would then depend on the clock.
     ///
-    /// Mutation: record a failed step, skip forgetting the record before a
-    /// run, leave the headers or the source out of what is recorded, or take
-    /// a relative header from the directory cuno runs in; this test fails.
+    /// Mutations:
+    /// - record a failed step
+    /// - skip forgetting the record before a run
+    /// - leave the headers or the source out of what is recorded
+    /// - take a relative header from the directory cuno runs in
+    ///
+    /// Each makes this test fail.
     #[test]
     fn records_skip_what_succeeded_and_rerun_what_changed_or_failed() {
         let (root, graph, spawner) = compile_case(Box::new(|| {}));

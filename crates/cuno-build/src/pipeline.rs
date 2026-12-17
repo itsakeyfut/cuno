@@ -30,17 +30,17 @@ use crate::state::Records;
 use crate::toolchain::ReadyFor;
 
 /// Writes compile_commands.json in `dir` for `packages`, as every build
-/// writes it, without building: a workspace's members, every one whatever
-/// is built, each laid out from `dir`, the workspace's root where its steps
-/// run; or the one package, at its root (`docs/en/specs/manifest.md`, "What
-/// is shared"). Returns the sources it holds commands for, each path once,
-/// in the plans' order: what `cuno lint` analyses
-/// (`docs/en/specs/dev-tools.md`), so lint can never analyse fewer sources
-/// than the file describes. `members` are the workspace's members, by
+/// writes it, without building. `packages` is either a workspace's members,
+/// all of them whatever is built, each laid out from `dir`, the workspace's
+/// root where the steps run; or the one package, at its root
+/// (`docs/en/specs/manifest.md`, "What is shared"). Returns the sources it
+/// holds commands for, each path once, in the plans' order: what `cuno
+/// lint` analyses (`docs/en/specs/dev-tools.md`), so lint can never analyse
+/// fewer sources than the file describes. `members` are the workspace's members, by
 /// directory, whose rules run without `allow-build`. The outer error is a
-/// package's layout, the inner one the write, which the caller reports as
-/// it decides.
-// The host and the target travel apart (`cuno_toolchain::Target`).
+/// problem with a package's layout; the inner one is the write's failure,
+/// which the caller reports as it chooses.
+// The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn write_compile_commands(
     packages: &[&ResolvedPackage],
@@ -56,8 +56,8 @@ pub fn write_compile_commands(
     let mut editors = Graph::default();
     let in_workspace = packages.iter().any(|p| p.root() != dir);
     for package in packages {
-        // In a workspace a problem is one member's: named, as the members'
-        // file cannot be written without it.
+        // In a workspace a problem belongs to one member, which is named,
+        // as the members' file cannot be written without it.
         let named = |error: BuildError| match in_workspace {
             true => BuildError::InMember {
                 package: package.manifest.package.name.clone(),
@@ -66,7 +66,7 @@ pub fn write_compile_commands(
             false => error,
         };
         // Described with the dev profile (build.md, "Output"), its
-        // sanitizers refused as a build of it would.
+        // sanitizers refused as a build with it would refuse them.
         refuse_sanitizers(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, &tool.rule_env, members)
             .map_err(named)?;
@@ -99,8 +99,8 @@ pub fn write_compile_commands(
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
 }
 
-/// An error when `manifest`'s `profile` asks for a sanitizer `kind`
-/// cannot give a program for `target` (`docs/en/specs/build.md`,
+/// An error when `manifest`'s `profile` enables a sanitizer that `kind`
+/// cannot provide for a program built for `target` (`docs/en/specs/build.md`,
 /// "Sanitizers"): every command that compiles with the profile refuses it
 /// alike, the editors' files included.
 fn refuse_sanitizers(
@@ -121,7 +121,7 @@ fn refuse_sanitizers(
     }
     // LLVM's UndefinedBehaviorSanitizer for C++ on Windows is built for the
     // static C runtime alone: C++ code checked by it, the package's or a
-    // dependency's (a recipe's is C++ unless it says otherwise), does not
+    // dependency's (a recipe's is C++ unless it declares otherwise), does not
     // link to the C runtime's DLL, unless AddressSanitizer's DLL brings it
     // along.
     let runtime = (manifest.build_settings(
@@ -166,11 +166,11 @@ pub fn editor_rules<'p>(
     dev_rules(package, target_dir, host, target, env, members).map(EditorRules)
 }
 
-/// What an editor is told `package` compiles `lang` with for `kind`: the
+/// The settings an editor is told `package` compiles `lang` with for `kind`: the
 /// dev build's settings, whatever is built (`editor_settings`), the
 /// directories its and its dependencies' `rules` write into (none where
 /// they could not be planned), and what only an editor needs.
-/// compile_commands.json and `cuno ide vs` both ask this, so neither tells
+/// compile_commands.json and `cuno ide vs` both call this, so neither gives
 /// an editor less than the other (`docs/en/specs/commands.md`, "`cuno ide
 /// vs`").
 pub fn editor_compile(
@@ -201,7 +201,7 @@ pub fn editor_compile(
     settings
 }
 
-/// What the dev build's rules make of `package` that is a C or C++ source,
+/// The C or C++ sources that the dev build's rules make for `package`,
 /// part of its body (`docs/en/specs/build.md`, "Custom rules"), as
 /// compile_commands.json counts it; planned, not run. A rule that cannot be
 /// planned, or a dependency's rules that are not allowed, is an error, as
@@ -228,7 +228,7 @@ pub fn dev_generated_sources(
 /// It refuses a dependency's rules that are not allowed and removes what
 /// no rule makes any more, as a build does; a rule that fails is
 /// [`BuildError::Failed`], naming its package, its output already printed.
-// The host and the target travel apart (`cuno_toolchain::Target`).
+// The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn run_rules(
     package: &ResolvedPackage,
@@ -291,12 +291,12 @@ pub fn run_rules(
     )
 }
 
-/// What compile_commands.json describes of `package`, from the sources the
-/// build accepts, what its rules make among them, with the same settings whatever is built (`editor_settings`),
-/// laid out from `runs_in`, where the build's steps run. Its precompiled
-/// header has to be there, as for a build (`docs/en/specs/build.md`,
-/// "Build settings").
-// The host and the target travel apart (`cuno_toolchain::Target`).
+/// What compile_commands.json describes of `package`: the sources the
+/// build accepts, what its rules make among them, with the same settings
+/// whatever is built (`editor_settings`), laid out from `runs_in`, where
+/// the build's steps run. Its precompiled header has to be there, as for a
+/// build (`docs/en/specs/build.md`, "Build settings").
+// The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn editor_graph(
     package: &ResolvedPackage,
@@ -321,7 +321,7 @@ fn editor_graph(
             tool.env,
         )
     };
-    // Never linked; the plan takes link settings all the same.
+    // Never linked; the plan takes link settings anyway.
     let link = for_editors(
         manifest.package.lang,
         Purpose {
@@ -363,8 +363,8 @@ fn editor_graph(
 fn described(editors: &Graph) -> Vec<PathBuf> {
     let mut described: Vec<PathBuf> = Vec::new();
     for step in &editors.steps {
-        // Every kind answers, so a new kind of step that compiles a source
-        // cannot be left out of what lint analyses unnoticed.
+        // A match over every kind, so a new kind of step that compiles a
+        // source cannot be left out of what lint analyses unnoticed.
         let source = match &step.kind {
             StepKind::Compile { source } | StepKind::Check { source } => source,
             StepKind::Link { .. }
@@ -470,9 +470,10 @@ pub struct Request<'a> {
 
 /// What [`run_graph`] runs a graph for.
 struct GraphRun<'a, 't> {
-    /// The packages built, the members of a workspace or the one project:
-    /// their lines, the package named when no step is to blame (the
-    /// first), and the dependencies whose lines and recipe homes there are.
+    /// The packages built, the members of a workspace or the one project.
+    /// They give the packages' lines, the package named when no step is to
+    /// blame (the first), and the dependencies that have lines and recipe
+    /// homes.
     packages: &'a [&'a ResolvedPackage],
     /// Where the steps run: the workspace's root, or the project's
     /// (`docs/en/specs/manifest.md`, "What is shared").
@@ -482,8 +483,8 @@ struct GraphRun<'a, 't> {
     /// keep the field although nothing reads it. The steps write at the
     /// paths their layout gave them (`build.md`, "Output directory").
     _claimed: &'a layout::Claimed,
-    /// The compiler, named on the project's line, and what the build
-    /// records judge steps by.
+    /// The compiler, named on the project's line and used by the build
+    /// records to judge steps.
     tool: &'a Toolchain<'t>,
     /// The profile whose recipe homes are held.
     profile: Profile,
@@ -503,8 +504,8 @@ struct GraphRun<'a, 't> {
 }
 
 /// Runs a planned graph as every command that builds does: marks the
-/// output directory cuno's (one it cannot mark is only one `cuno clean`
-/// refuses), judges steps by the build records, holds the recipe homes in
+/// output directory cuno's (a directory it cannot mark only makes `cuno
+/// clean` refuse it), judges steps by the build records, holds the recipe homes in
 /// cuno home until it is done (`dependencies.md`, "Building"), and shows
 /// what runs under each package's line ([`PackageLines`]). A step that
 /// fails is [`BuildError::Failed`], naming its package.
@@ -551,8 +552,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
 /// `cuno check`").
 fn fails_as_link(kind: &StepKind) -> bool {
     match kind {
-        // A match, so a new kind has to say whether its failure is a
-        // link's (`architecture.md`, "Crate layout"). Making a library is
+        // A match, so adding a kind requires deciding whether its failure
+        // is a link failure (`architecture.md`, "Crate layout"). Making a library is
         // the library's link.
         StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => true,
         // CMake's failure reads "could not compile", as a recipe's build
@@ -566,7 +567,7 @@ fn fails_as_link(kind: &StepKind) -> bool {
 
 /// What a running graph shows of its steps: each package's line, printed
 /// when its first step starts, so a package with nothing to do shows none;
-/// the output of each step under it; and once a file per run, a header
+/// the output of each step under it; and, once per file per run, a header
 /// dated in the future (`docs/en/specs/commands.md`, "`cuno build` /
 /// `cuno check`"; `build.md`, "Deciding what changed").
 struct PackageLines {
@@ -576,7 +577,7 @@ struct PackageLines {
     lines: std::collections::BTreeMap<String, String>,
     announced: std::collections::BTreeSet<String>,
     /// What up-to-date steps printed last time, each with whether cuno
-    /// asked its compiler for color, held under its package until that
+    /// requested color from its compiler, held under its package until that
     /// package's line is printed, so it reads as the package's own.
     held: Vec<(String, bool, Vec<u8>)>,
     dated_ahead: std::collections::BTreeSet<PathBuf>,
@@ -656,8 +657,8 @@ impl PackageLines {
                     }
                 }
             }
-            // Color passes only from a step whose compiler cuno asked for
-            // it (commands.md, "Format").
+            // Color passes through only from a step whose compiler cuno
+            // asked for color (commands.md, "Format").
             Event::Finished(step, output) => {
                 let asked = !step.color.is_empty();
                 shell.tool_output(&output.stdout, asked);
@@ -675,7 +676,7 @@ impl PackageLines {
                         .push((step.package.clone(), asked, saved.to_vec()));
                 }
             }
-            // Once a file per run, though every step that reads it is left
+            // Once per file per run, though every step that reads it is left
             // unrecorded (build.md, "Deciding what changed"). A header's
             // path is as its compiler spelled it, so it is shown as the
             // file system names it.
@@ -726,9 +727,9 @@ pub struct BuiltBench {
     pub file: PathBuf,
 }
 
-/// A test executable a build made: where
-/// [`crate::sources::TestExecutable`] says what one is made from, this says
-/// where it ended up, for the command that runs it.
+/// A test executable a build made. [`crate::sources::TestExecutable`]
+/// describes what one is made from; this records where it ended up, for
+/// the command that runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltTest {
     /// Its name (`docs/en/specs/build.md`, "Output directory").
@@ -772,8 +773,8 @@ struct Planned {
 /// Plans `request` without running any of it: classifies the sources,
 /// refuses what the compiler's tools could not open, chooses `--bin`, plans
 /// every product set into one graph, and refuses a path Windows cannot
-/// hold. Only the sources' warnings reach `shell`. Kept apart from running,
-/// so the graph can be had without building (`architecture.md`, "Crate
+/// hold. Only the sources' warnings reach `shell`. Kept separate from
+/// running, so the graph is available without building (`architecture.md`, "Crate
 /// layout").
 fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError> {
     let Request {
@@ -788,7 +789,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    // A sanitizer the compiler cannot give is refused before anything is
+    // A sanitizer the compiler cannot provide is refused before anything is
     // built, rather than left out of a build that then claims to have it
     // (`build.md`, "Sanitizers").
     refuse_sanitizers(tool.selected.kind, target, package, profile)?;
@@ -893,7 +894,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
     static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or
-    // two test executables of one name cost nothing.
+    // two test executables with the same name cost nothing.
     let (mode, exe) = match goal {
         Goal::Build | Goal::Test | Goal::Bench => (Mode::Compile, None),
         Goal::Check { .. } => (Mode::Check, None),
@@ -925,8 +926,8 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     };
     let bench_runtime = bundled.join("cuno").join("bench_main.c");
     // The static library made from the body, named after the package
-    // (`project-layout.md`, "Libraries"). A match, so a new kind has to say
-    // what it makes.
+    // (`project-layout.md`, "Libraries"). A match, so adding a kind
+    // requires deciding what it makes.
     let library = manifest.lib.as_ref().and_then(|lib| match lib.kind {
         LibKind::Static => Some(Library::Static(package)),
         LibKind::Shared => Some(Library::Shared(package)),
@@ -934,9 +935,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     });
     let program_products = Products::Programs { mode, library };
     // The in-source tests are cuno's own under every framework; the
-    // executables of `tests/` take the runtime the framework asks for: a
-    // match, so a framework the manifest accepts has to say what its tests
-    // link (`testing.md`, "Policy: A + B", "Requirements for B").
+    // executables of `tests/` take the runtime the framework requires. A
+    // match, so adding a framework the manifest accepts requires deciding
+    // what its tests link (`testing.md`, "Policy: A + B", "Requirements for B").
     let runtime = bundled.join("cuno").join("test_main.c");
     let tests_runtime = match manifest.test.framework {
         cuno_manifest::Framework::Cuno => runtime.clone(),
@@ -944,7 +945,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         | cuno_manifest::Framework::Catch2
         | cuno_manifest::Framework::Doctest => bundled.join("cuno").join("test_registry.c"),
     };
-    // A framework of headers alone is compiled from cuno's sources: doctest's
+    // A header-only framework is compiled from cuno's sources: doctest's
     // implementation and its main.
     let framework_sources = match manifest.test.framework {
         cuno_manifest::Framework::Cuno
@@ -962,7 +963,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         framework_sources: framework_sources.as_ref(),
         mode,
     };
-    // A match, so a new goal has to say what it makes.
+    // A match, so adding a goal requires deciding what it makes.
     let products: Vec<Products<'_>> = match goal {
         Goal::Build | Goal::Run { .. } => vec![program_products],
         Goal::Check { programs, tests } => {
@@ -1013,7 +1014,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // A check compiles no dependency, as their headers are all it reads,
     // except a recipe's: its headers are what its install writes, so a
     // check builds it as a build would (`dependencies.md`, "Building").
-    // The test framework is the test build's alone: a build of the program
+    // The test framework belongs to the test build alone: a build of the program
     // neither builds nor links it (`testing.md`, "Requirements for B").
     let tests_built = match goal {
         Goal::Test | Goal::Check { tests: true, .. } => true,
@@ -1042,7 +1043,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // cannot find it (`build.md`, "Custom rules").
     crate::rules::remove_orphans(&gen_dir, &rule_steps, host.name_case())?;
     let rules_start = graph.steps.len();
-    // Cloned: the compiles' settings still read whether there are any.
+    // Cloned: the compiles' settings still check whether there are any.
     graph.steps.extend(rule_steps.iter().cloned());
     let mut rule_indices: Vec<usize> = (rules_start..graph.steps.len()).collect();
     rule_indices.extend(ran.waits_for(request.package));
@@ -1085,9 +1086,9 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         make_links_wait(&mut graph, offset, &inputs.waits);
         make_compiles_wait(&mut graph, offset, &rule_indices);
     }
-    // The package's own patterns are its own to warn of; the workspace's,
-    // matched against every member's sources, are the workspace's
-    // (`build.md`, "Build settings").
+    // The package warns about its own patterns here; the workspace's
+    // patterns, matched against every member's sources, are warned about
+    // for the workspace (`build.md`, "Build settings").
     let (unmatched_workspace, own): (Vec<_>, Vec<_>) =
         (unmatched.clone().into_iter().flatten()).partition(|e| e.workspace_root.is_some());
     for exclude in own {
@@ -1184,8 +1185,9 @@ struct LinkInputs {
     links: Vec<String>,
     lib_dirs: Vec<PathBuf>,
     /// Where the installed libraries among them are loaded from, each
-    /// once, which a macOS or Linux link records as rpaths (`docs/en/specs/dependencies.md`, "System
-    /// libraries (Vulkan SDK, etc.)").
+    /// once, which a macOS or Linux link records as rpaths
+    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)").
     run_dirs: Vec<PathBuf>,
 }
 
@@ -1305,11 +1307,12 @@ fn precompiled_header(
 
 /// Readies what `plan`'s precompiled header is made from. A step that
 /// made cl's PCH whose `.pch` is gone is made to run again: `/Fp` writes it
-/// beside the step's output, the object, whose record alone would leave
-/// the step done and every user failing to open it. And the file cuno
-/// writes for the step, where it writes one, is written: its text is fixed
-/// for its name, so it is dated long ago, as one written just before its
-/// step would be too new for the step to be recorded (`state.rs`,
+/// beside the step's output, the object, so the record alone would leave
+/// the step done while every source using the PCH fails to open it. The
+/// file cuno writes for the step, where it writes one, is also written
+/// here. Its text is fixed for its name, so it is dated long ago, since one
+/// written just before its step would be too new for the step to be
+/// recorded (`state.rs`,
 /// `SETTLE`).
 fn write_pch_stub(files: &graph::PchFiles) -> Result<(), BuildError> {
     if files.made && files.output != files.pch && !files.pch.is_file() {
@@ -1345,7 +1348,7 @@ fn write_pch_stub(files: &graph::PchFiles) -> Result<(), BuildError> {
 /// removes those of the directory it no longer plans
 /// (`docs/en/specs/build.md`, "Build settings").
 fn write_unity_files(dir: &Path, files: &[graph::UnityFile]) -> Result<(), BuildError> {
-    // A batch no longer planned goes, with what its step left beside it,
+    // A batch no longer planned is removed, with what its step left beside it,
     // so the directory holds only the batches this build compiles.
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -1365,12 +1368,12 @@ fn write_unity_files(dir: &Path, files: &[graph::UnityFile]) -> Result<(), Build
     }
     for file in files {
         let text = file.text();
-        // Named after its text, a batch that is there holds it already;
-        // read anyway, so one left half written is written again.
+        // A batch is named after its text, so one already there holds that
+        // text; it is read anyway, so one left half written is written again.
         if std::fs::read_to_string(&file.path).is_ok_and(|held| held == text) {
             continue;
         }
-        // Dated as its newest source, so it is no fresher than what it
+        // Dated as its newest source, so it is not newer than what it
         // holds: written just before its step, it would otherwise be too new
         // to record, and the batch would compile again on the next build.
         // Safe because a batch's name is a hash of its text: a file of one
@@ -1445,8 +1448,8 @@ fn plan_dependency(
     let tool = &request.toolchain;
     let name = &dependency.manifest.package.name;
     let mut sources = if !scanned {
-        // A library its recipe lists the sources of is those alone, each
-        // a C or C++ source, which `recipe::read` checked.
+        // A library whose recipe lists its sources is built from those
+        // alone, each a C or C++ source, which `recipe::read` checked.
         let listed = match &dependency.kind {
             PackageKind::Listed(listed) => listed.sources.as_slice(),
             _ => &[],
@@ -1511,7 +1514,7 @@ fn plan_dependency(
     );
     let inputs = link_inputs(dependency, built, request);
     inputs.add_to(&mut link.build);
-    // A match, so a new kind has to say what a dependent links.
+    // A match, so adding a kind requires deciding what a dependent links.
     let (library, cxx) = match dependency.manifest.lib.as_ref().map(|lib| lib.kind) {
         Some(LibKind::Static) => (
             Some(Library::Static(name)),
@@ -1594,7 +1597,7 @@ fn plan_dependency(
 /// plan. [`Graph::append`] keeps an earlier plan's indices as they are.
 fn make_links_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
     for step in graph.steps.iter_mut().skip(offset) {
-        // A match, so a new kind has to say whether it links.
+        // A match, so adding a kind requires deciding whether it links.
         match step.kind {
             StepKind::Link { .. } | StepKind::LinkShared { .. } => {
                 step.after.extend_from_slice(steps);
@@ -1613,7 +1616,8 @@ fn make_links_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
 /// on, whose outputs it may include.
 fn make_compiles_wait(graph: &mut Graph, offset: usize, steps: &[usize]) {
     for step in graph.steps.iter_mut().skip(offset) {
-        // A match, so a new kind has to say whether it reads what rules make.
+        // A match, so adding a kind requires deciding whether it reads what
+        // rules make.
         match step.kind {
             StepKind::Compile { .. } | StepKind::Check { .. } => {
                 step.after.extend_from_slice(steps);
@@ -1642,7 +1646,7 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 /// "What is shared"). Every request shares the output directory, the
 /// profile, the toolchain and where its steps run. compile_commands.json
 /// describes `described`: every member of the workspace, whatever is built.
-/// What each built comes back in their order.
+/// Returns what each one built, in the order of `requests`.
 pub fn build_members(
     requests: &[Request<'_>],
     described: &[&ResolvedPackage],
@@ -1668,12 +1672,12 @@ pub fn build_members(
     for request in requests {
         plans.push(plan(request, shell)?);
     }
-    // A workspace's pattern is warned of when it matched no member's
-    // sources, which only a build of every member can tell
+    // A workspace's pattern is warned about when it matched no member's
+    // sources, which only a build of every member can determine
     // (`build.md`, "Build settings").
     let every_member = !first.members.is_empty() && requests.len() == first.members.len();
     // A member that batches nothing has nothing for them to match; a
-    // build in which none batches has nothing to tell.
+    // build in which none batches has nothing to report.
     let unmatched: Vec<_> = (plans.iter())
         .filter_map(|p| p.unmatched_workspace.clone())
         .collect();
@@ -1847,11 +1851,11 @@ pub fn build_members(
         .collect())
 }
 
-/// `other`'s steps added to `graph`, except one that a step of `graph`
-/// already is, making the same output, which `made` records: that one, a
-/// dependency another member planned too, is the kept step, and what
-/// waited on it waits on that. A different step making the same output,
-/// two members' executables of one name, is an error
+/// Adds `other`'s steps to `graph`, except a step `graph` already has,
+/// making the same output, which `made` records. That step, a dependency
+/// another member planned too, is kept, and what waited on the duplicate
+/// waits on it. A different step making the same output, such as two
+/// members' executables with the same name, is an error
 /// (`docs/en/specs/manifest.md`, "What is shared").
 fn join(
     graph: &mut Graph,
@@ -1866,7 +1870,7 @@ fn join(
         if let Some(&kept) = made.get(&step.output) {
             let kept_step = &graph.steps[kept];
             if *kept_step != step {
-                // One package's step, planned otherwise for another member:
+                // One package's step, planned differently for another member:
                 // a dependency they share, built with each root's profile.
                 if kept_step.package == step.package {
                     return Err(BuildError::BuiltDifferently {
@@ -1891,7 +1895,7 @@ fn join(
 
 /// Refuses members built together that would build a dependency they share
 /// with different `runtime`, `exceptions` or `rtti`: a dependency is built
-/// with its root's, and once (`docs/en/specs/manifest.md`, "What is
+/// once, with its root's settings (`docs/en/specs/manifest.md`, "What is
 /// shared").
 fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
     for (i, a) in requests.iter().enumerate() {
@@ -1919,7 +1923,8 @@ fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
             else {
                 continue;
             };
-            // As `Cuno.toml` writes the value, or that it is not written.
+            // The value as written in `Cuno.toml`, or `unset` when it is not
+            // written.
             fn shown<T: std::fmt::Debug>(value: Option<T>) -> String {
                 value.map_or_else(|| "unset".to_owned(), |v| format!("{v:?}").to_lowercase())
             }
@@ -1987,8 +1992,9 @@ fn longest_scratch(layout: &Layout) -> PathBuf {
 
 /// The longest path among `outputs`, the records kept beside each, the
 /// longest partial file a record is written to in each one's directory,
-/// and a test run's longest `scratch` file that is over 259 characters (UTF-16
-/// units), the most Windows holds whatever `LongPathsEnabled` says
+/// and a test run's longest `scratch` file that is over 259 characters
+/// (UTF-16 units), the longest path Windows holds whatever
+/// `LongPathsEnabled` is set to
 /// (`build.md`, "Output directory"); `None` when everything fits. A
 /// directory's own limit, 247, needs no check: a record is its output's
 /// name with 12 characters added, so with the separator and at least one
@@ -2092,9 +2098,6 @@ fn command_line(step: &Step) -> String {
         .join(" ")
 }
 
-// Crate-visible so recipe.rs's tests share these fixtures (`package`,
-// `clang`, `Screen` and the Unix recipe fixtures) rather than copy them.
-// Recipe tests that check what `plan` makes of a recipe stay here.
 /// The `Finished` line's bracket, `[optimized + debuginfo]` and the like,
 /// for the packages built together: `None` when they differ in it
 /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
@@ -2111,6 +2114,9 @@ fn bracket(settings: &[ProfileSettings]) -> Option<String> {
     settings.iter().all(|s| of(s) == first).then_some(first)
 }
 
+// Crate-visible so recipe.rs's tests share these fixtures (`package`,
+// `clang`, `Screen` and the Unix recipe fixtures) rather than copy them.
+// Recipe tests that check what `plan` makes of a recipe stay here.
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2136,7 +2142,7 @@ pub(crate) mod tests {
             bracket(&[dev]).as_deref(),
             Some("[unoptimized + debuginfo]")
         );
-        // `lto` is not shown, so it does not part them.
+        // `lto` is not shown, so it does not make them differ.
         assert_eq!(
             bracket(&[dev, of(OptLevel::O0, true, true)]).as_deref(),
             Some("[unoptimized + debuginfo]")
@@ -2291,11 +2297,11 @@ pub(crate) mod tests {
     }
 
     /// In a workspace a member's steps run in the workspace's root, so the
-    /// paths GCC is given are written from there, the member's directory
+    /// paths GCC is given are relative to there, the member's directory
     /// first (`docs/en/specs/manifest.md`, "What is shared").
     ///
     /// Mutation: lay a member out from its own root whatever `runs_in`
-    /// says; this test fails.
+    /// is; this test fails.
     #[test]
     fn a_member_s_paths_are_written_from_the_workspace_s_root() {
         let (root, manifest) = package();
@@ -2414,10 +2420,10 @@ pub(crate) mod tests {
     }
 
     /// Making a program or a library fails as a link; compiling, checking,
-    /// a rule and a recipe's build fail as a compile. Every kind is asked.
+    /// a rule and a recipe's build fail as a compile. Every kind is covered.
     ///
-    /// Mutation: answer a compile for a shared library's link, or a link
-    /// for a recipe; this test fails.
+    /// Mutation: report a shared library's link as a compile, or a recipe
+    /// as a link; this test fails.
     #[test]
     fn which_failures_read_as_a_link() {
         let path = PathBuf::new;
@@ -2458,12 +2464,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Output replayed from a step whose compiler cuno asked for color keeps
-    /// its color when cuno colors; any other step's is a project's text,
-    /// shown escaped (`commands.md`, "Format").
+    /// Output replayed from a step whose compiler cuno requested color from
+    /// keeps its color when cuno colors; any other step's output is the
+    /// project's text, shown escaped (`commands.md`, "Format").
     ///
-    /// Mutation: replay every step's output as asked for color, or none;
-    /// this test fails.
+    /// Mutation: replay every step's output as if color had been
+    /// requested, or none; this test fails.
     #[test]
     fn replayed_color_passes_only_from_a_step_asked_for_it() {
         let screen = Screen::default();
@@ -2782,10 +2788,15 @@ pub(crate) mod tests {
     /// another compiler (Clang, MSVC, clang-cl), on Linux, or for a static
     /// recipe, none (`docs/en/specs/dependencies.md`, "Building").
     ///
-    /// Mutation: give no stand-ins to GCC, give them to another compiler,
-    /// to Linux or to a static recipe, look in another directory, change
-    /// their order, name only the first library's, or give a recipe's steps
-    /// another package; this test fails.
+    /// Mutations:
+    /// - give no stand-ins to GCC
+    /// - give them to another compiler, to Linux or to a static recipe
+    /// - look in another directory
+    /// - change their order
+    /// - name only the first library's
+    /// - give a recipe's steps another package
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_mingw_recipe_names_what_stands_in_for_its_import_library() {
         let windows = Target::native(HostOs::Windows).unwrap();
@@ -2884,14 +2895,19 @@ pub(crate) mod tests {
 
     /// On Windows an editable recipe's copy reads the DLLs its install
     /// left, by their own names and in order, so an edit that changes only
-    /// a DLL's body copies it again: a DLL named otherwise than its link
-    /// (GLFW's `glfw3.dll` for `glfw3dll`) is read, not the name the link
-    /// would give, and only DLLs, of either case. On Linux, where the
-    /// shared library is the file linked, it reads none.
+    /// a DLL's body copies it again. A DLL named differently from its
+    /// import library (GLFW's `glfw3.dll` for `glfw3dll`) is read under its
+    /// own name, not the name the import library would give, and only DLLs
+    /// are read, of either case. On Linux, where the shared library is the
+    /// file linked, it reads none.
     ///
-    /// Mutation: read the names the links give whatever was installed,
-    /// read every file or only lower-case `.dll`, leave them unsorted, or
-    /// read on Linux; this test fails.
+    /// Mutations:
+    /// - read the names the links give whatever was installed
+    /// - read every file, or only lower-case `.dll`
+    /// - leave them unsorted
+    /// - read on Linux
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_editable_recipe_s_copy_reads_the_dlls_its_install_left() {
         let windows = Target::native(HostOs::Windows).unwrap();
@@ -2925,7 +2941,7 @@ pub(crate) mod tests {
         assert!(before[0].ends_with("bin/g3dll.dll"), "{before:?}");
         let bin = before[0].parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&bin).unwrap();
-        // Beside a file that is no DLL; NTFS lists `b.dll` before `C.DLL`,
+        // Beside a file that is not a DLL; NTFS lists `b.dll` before `C.DLL`,
         // which sort the other way by their bytes.
         for file in ["b.dll", "C.DLL", "g3.pdb"] {
             std::fs::write(bin.join(file), "x").unwrap();
@@ -3083,7 +3099,7 @@ pub(crate) mod tests {
         time
     }
 
-    /// A recipe built for a Linux target tells CMake no compiler target:
+    /// A recipe built for a Linux target gives CMake no compiler target:
     /// the compiler's default is the one cuno builds for, where a Windows
     /// target's Clang is told the MSVC one.
     ///
@@ -3134,21 +3150,25 @@ pub(crate) mod tests {
     /// directories `cuno_deps` set on it, each once though two libraries
     /// of one SDK share one; a package's own `lib-dirs` are not
     /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
-    /// etc.)"). Which packages have run directories is `cuno_deps`'s
-    /// (`an_installed_library_s_package_links_what_its_os_table_says`), and
-    /// how each format's link records them is `flags::link`'s
+    /// etc.)"). Which packages have run directories is tested in
+    /// `cuno_deps` (`an_installed_library_s_package_links_what_its_os_table_says`),
+    /// and how each format's link records them in `flags::link`
     /// (`a_link_records_where_installed_libraries_are`); the plan here is
     /// for macOS, and Linux's takes the same.
     ///
-    /// Mutation: in `link_inputs`, take every dependency's `lib-dirs`
-    /// instead, none, or record a directory twice; give the shared
-    /// library's link (`graph::plan`) or a dependency's (`plan_dependency`)
-    /// no run directories; this test fails.
+    /// Mutations:
+    /// - in `link_inputs`, take every dependency's `lib-dirs` instead
+    /// - in `link_inputs`, take none
+    /// - in `link_inputs`, record a directory twice
+    /// - give the shared library's link (`graph::plan`) or a dependency's
+    ///   (`plan_dependency`) no run directories
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_link_records_only_installed_libraries_run_dirs() {
         let (root, manifest) = package_with("[lib]\nkind = \"shared\"\n", &["body.cpp"]);
         // An installed library has run directories, as `cuno_deps` gives
-        // one a variable named; the others have `lib-dirs` alone.
+        // one that names a variable; the others have `lib-dirs` alone.
         let dependency = |name: &str, lib: &str, installed: bool| {
             let (dir, mut found) = package_with("[lib]\nkind = \"header-only\"\n", &[]);
             found.package.name = name.into();
@@ -3208,7 +3228,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A recipe built for macOS tells CMake arm64 and the SDK the build's
+    /// A recipe built for macOS passes CMake arm64 and the SDK the build's
     /// environment names, a path with a space kept as one argument; other
     /// targets name neither (`docs/en/specs/dependencies.md`, "Building").
     ///
@@ -3449,7 +3469,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Steps run as many at once as `jobs` says, and no more.
+    /// As many steps run at once as `jobs` allows, and no more.
     ///
     /// Mutation: run the graph with one job whatever was asked, or ignore
     /// the limit; this test fails.
@@ -3472,9 +3492,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Without `-q`, a build says what it builds with, each command under
-    /// `-v`, and how long the whole command took; with `-q` it says none of
-    /// it, `-v` or not (`commands.md`, "Output").
+    /// Without `-q`, a build reports what it builds with, each command
+    /// under `-v`, and how long the whole command took; with `-q` it reports
+    /// none of it, `-v` or not (`commands.md`, "Output").
     ///
     /// Mutation: drop or change the first status line, show `Running` under
     /// `-q`, or time the Finished line from anything but the command's
@@ -3553,14 +3573,17 @@ pub(crate) mod tests {
     }
 
     /// `cuno test`'s build makes the in-source tests' executable and one per
-    /// source under `tests/`, in their own place, and says where; it
+    /// source under `tests/`, in their own place, and reports where; it
     /// compiles everything with `CUNO_TEST`, the entry file not at all, and
     /// nothing of the program's (`build.md`, "Output directory").
     ///
-    /// Mutation: plan the programs for `Goal::Test`, compile a test source
-    /// without `CUNO_TEST` or the body twice, report no executables or
-    /// another path, or drop the `tests/` file from what one is made from;
-    /// this test fails.
+    /// Mutations:
+    /// - plan the programs for `Goal::Test`
+    /// - compile a test source without `CUNO_TEST`, or the body twice
+    /// - report no executables, or another path
+    /// - drop the `tests/` file from what one is made from
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_test_build_makes_and_names_the_test_executables() {
         let (root, manifest) = package_with("", &["a.cpp"]);
@@ -3804,7 +3827,7 @@ defines = [\"X=1\"]
         }
     }
 
-    /// Two test executables of one name stop the build before anything
+    /// Two test executables with the same name stop the build before anything
     /// runs or is written (`build.md`, "Output directory").
     ///
     /// Mutation: name the test executables after the build has run, or not
@@ -3860,7 +3883,8 @@ defines = [\"X=1\"]
     /// writes: the partial file beside the shortest object it can have, a
     /// one-letter package's source at the project root, is longer. So the
     /// path-length check is decided by the partial files, and no build
-    /// can tell whether the scratch file was measured; this holds that.
+    /// can show whether the scratch file was measured; this test guards
+    /// that assumption.
     ///
     /// Mutation: make the scratch file's longest name, or the result
     /// file's, one character longer, or the partial file's name one

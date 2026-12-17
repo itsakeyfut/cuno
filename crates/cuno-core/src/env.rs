@@ -107,8 +107,8 @@ impl Env {
         Env::from_pairs(std::env::vars_os(), NameCase::host())
     }
 
-    /// An environment holding exactly `pairs`, with names compared as `case`
-    /// says; a later pair replaces an earlier one with the same name.
+    /// An environment holding exactly `pairs`, with names compared according
+    /// to `case`; a later pair replaces an earlier one with the same name.
     pub fn from_pairs(
         pairs: impl IntoIterator<Item = (OsString, OsString)>,
         case: NameCase,
@@ -159,7 +159,8 @@ impl Env {
     /// them, so none is listed twice, and only absolute ones are kept, as
     /// [`Env::search_dirs`] keeps: an empty or relative one would put the
     /// rule's working directory, the project, before the rest. With no
-    /// `first`, as it is (`docs/en/specs/build.md`, "Custom rules").
+    /// `first`, the environment is returned unchanged
+    /// (`docs/en/specs/build.md`, "Custom rules").
     pub fn with_path_first(&self, first: Option<&OsStr>) -> Env {
         let Some(first) = first else {
             return self.clone();
@@ -168,9 +169,9 @@ impl Env {
             .get("PATH")
             .map(|p| std::env::split_paths(p).collect())
             .unwrap_or_default();
-        // Each entry is resolved once: comparing every pair as `paths::same`
-        // does asks the file system twice per pair, which with a PATH of
-        // eighty entries cost every command over half a second.
+        // Each entry is resolved once. Comparing every pair with
+        // `paths::same` queries the file system twice per pair; with a PATH
+        // of eighty entries that added over half a second to every command.
         let mut dirs: Vec<std::path::PathBuf> = Vec::new();
         let mut places: Vec<crate::paths::Place> = Vec::new();
         for dir in std::env::split_paths(first).chain(own) {
@@ -228,14 +229,20 @@ mod tests {
     use super::*;
 
     /// A rule's `PATH` holds the user's entries first, then those the
-    /// compiler's environment added, each once, a twin in another case once
-    /// where names fold, two where they do not; empty and relative entries
-    /// left out; with no user `PATH`, the environment is as it was
-    /// (`docs/en/specs/build.md`, "Custom rules").
+    /// compiler's environment added, each listed once. Two entries that
+    /// differ only in case are one entry where names fold and two where they
+    /// do not. Empty and relative entries are left out. With no user `PATH`,
+    /// the environment is unchanged (`docs/en/specs/build.md`, "Custom
+    /// rules").
     ///
-    /// Mutation: keep the environment's own order, list a directory twice,
-    /// compare entries by their spelling or always without case, or keep an
-    /// empty or relative entry; this test fails.
+    /// Mutations:
+    /// - keep the environment's own order
+    /// - list a directory twice
+    /// - compare entries by their spelling
+    /// - compare entries always without case
+    /// - keep an empty or relative entry
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_user_s_path_comes_first_and_each_entry_once() {
         let dir = |n: &str| std::env::temp_dir().join(n);
@@ -384,16 +391,21 @@ mod tests {
         assert_eq!(NameCase::host(), expected);
     }
 
-    /// The program is the first file of the names, in the first absolute
-    /// `PATH` directory that has one the host can run: off Windows a file
-    /// without the execute permission is passed over for the one after it,
-    /// and on Windows any file will do (`docs/en/specs/toolchain.md`,
-    /// "Detection").
+    /// The program found is in the first absolute `PATH` directory that
+    /// holds a file of one of the names that the host can run; within that
+    /// directory the names are tried in order. Off Windows a file without
+    /// the execute permission is skipped for the next one; on Windows any
+    /// file will do (`docs/en/specs/toolchain.md`, "Detection").
     ///
-    /// Mutation: take the last match, try the directories in each name's
-    /// order rather than the names in each directory's, or let `can_run`
-    /// accept a directory; this test fails on every host. Drop the execute
-    /// check in `can_run`; it fails on Unix, where that check exists.
+    /// Mutations:
+    /// - take the last match
+    /// - try the directories in each name's order rather than the names in
+    ///   each directory's
+    /// - let `can_run` accept a directory
+    /// - drop the execute check in `can_run`
+    ///
+    /// Each makes this test fail; the last one only on Unix, where that
+    /// check exists.
     #[test]
     fn a_program_is_the_first_runnable_file_on_path() {
         use crate::HostOs;
@@ -413,7 +425,7 @@ mod tests {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         };
-        // A directory with a program's name is no program.
+        // A directory with a program's name is not a program.
         std::fs::create_dir(first.join("tool")).unwrap();
         runnable_file(&second.join("tool"));
         std::fs::write(plain.join("git"), "").unwrap();

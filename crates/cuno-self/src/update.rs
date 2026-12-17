@@ -13,7 +13,7 @@ use crate::install::Method;
 use crate::release::{self, Version};
 use cuno_fetch::Fetch;
 
-/// What the latest release is to the running cuno.
+/// How the latest release compares with the running cuno.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Check {
     /// It is the running version, or older: nothing to do. cuno never goes
@@ -183,7 +183,7 @@ fn staged(exe: &Path) -> PathBuf {
 /// beside `exe`, then `exe` renamed aside and the copy renamed into its
 /// place: a run stopped part way leaves `exe` missing only between the two
 /// renames. If the second fails, `exe` is renamed back, and if that fails
-/// too the error says where the previous cuno is.
+/// too the error reports where the previous cuno is.
 pub fn replace(exe: &Path, new: &Path) -> Result<(), SelfError> {
     let aside = renamed_aside(exe);
     let staged = staged(exe);
@@ -354,15 +354,18 @@ mod tests {
         (home, exe)
     }
 
-    /// Up to date, or newer than the latest, is unchanged and downloads
-    /// nothing; an older cuno learns of the newer release. A cuno its
-    /// installer did not place is refused before anything is asked of the
-    /// network, pointing to the platform's installer.
+    /// A cuno that is up to date, or newer than the latest release, is left
+    /// unchanged and downloads nothing; an older cuno is told of the newer
+    /// release. A cuno its installer did not place is refused before any
+    /// network request, with a help pointing to the platform's installer.
     ///
-    /// Mutation: invert or loosen the comparison (so a newer build would go
-    /// back), compare without the candidate part, look up the release
-    /// before checking the method, or drop the platform from the refusal;
-    /// this test fails.
+    /// Mutations:
+    /// - invert or loosen the comparison (so a newer build would go back)
+    /// - compare without the candidate part
+    /// - look up the release before checking the install method
+    /// - drop the platform from the refusal
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_an_older_installed_cuno_is_updated() {
         let exe = Path::new(r"C:\h\bin\cuno.exe");

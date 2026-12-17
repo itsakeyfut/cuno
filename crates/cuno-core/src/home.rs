@@ -55,7 +55,7 @@ pub enum HomeError {
     NotAbsolute {
         /// `CUNO_HOME` as set.
         path: PathBuf,
-        /// The system, which decides what absolute takes.
+        /// The system, which decides what counts as absolute.
         host: HostOs,
     },
 }
@@ -159,8 +159,8 @@ mod tests {
     }
 
     /// On Linux, and any system but Windows, the home is under `HOME`
-    /// alone: a `USERPROFILE` beside it is not taken, nor serves without
-    /// it (`distribution.md`, "cuno home directory": `~/.cuno`).
+    /// alone: `USERPROFILE` is ignored, whether `HOME` is set or not
+    /// (`distribution.md`, "cuno home directory": `~/.cuno`).
     ///
     /// Mutation: read `USERPROFILE` before `HOME` off Windows, or fall back
     /// to it there; this test fails.
@@ -220,12 +220,16 @@ mod tests {
         );
     }
 
-    /// No home at all is a setup problem, naming the variables the system
-    /// reads: Linux is not told of `USERPROFILE`.
+    /// No home at all is a setup problem. The error names the variables the
+    /// system reads; on Linux it does not mention `USERPROFILE`.
     ///
-    /// Mutation: fall back to some directory instead of failing, give the
-    /// error another exit class or no help, or name `USERPROFILE` off
-    /// Windows; this test fails.
+    /// Mutations:
+    /// - fall back to some directory instead of failing
+    /// - give the error another exit class
+    /// - give the error no help
+    /// - name `USERPROFILE` off Windows
+    ///
+    /// Each makes this test fail.
     #[test]
     fn no_home_at_all_is_a_setup_problem_saying_what_to_set() {
         let err = cuno_home(&env(&[("HOME", "")]), HostOs::Windows).unwrap_err();

@@ -1,8 +1,8 @@
 //! A compile as the Clang-based tools read it: compile_commands.json, which
 //! clangd and `cuno lint` read, and `cuno doctor`'s clang-tidy check, which
-//! is to judge what `cuno lint` will run. Both build the command here: only
-//! [`for_clang_tools`] makes a [`ToolCommand`], so the two cannot come to
-//! give a tool different arguments, as they did before (`docs/en/specs/
+//! checks what `cuno lint` will run. Both build the command here: only
+//! [`for_clang_tools`] makes a [`ToolCommand`], so the two cannot drift
+//! apart and give a tool different arguments, as they once did (`docs/en/specs/
 //! build.md`, "Output"; `docs/en/specs/toolchain.md`, "Minimum compiler
 //! versions").
 
@@ -44,12 +44,12 @@ impl<'a> ToolContext<'a> {
     /// On Windows a tool is told `include`: an MSVC toolset's headers are
     /// in an environment the tool may not run in, and MinGW's are where a
     /// tool reading for the MSVC ABI would not look. On Linux a `clang` or
-    /// `gcc` command is told none, and GCC's version is not written
-    /// (`docs/en/specs/build.md`, "Output"): the tool finds the system
-    /// headers as the Clang driver does, and the driver's own list, which
-    /// the build's records still get to see a header appear, would put its
-    /// builtin headers behind the tool's. Claiming GCC's version makes
-    /// clang read glibc's and libstdc++'s headers as GCC does, which it
+    /// `gcc` command is given no include directories, and GCC's version is
+    /// not written (`docs/en/specs/build.md`, "Output"). The tool finds the
+    /// system headers as the Clang driver does. The driver's own list (which
+    /// the build still records, to notice a header appearing) would put the
+    /// driver's builtin headers behind the tool's. Claiming GCC's version
+    /// makes clang read glibc's and libstdc++'s headers as GCC does, which it
     /// cannot (`__malloc__` with arguments in `<stdio.h>`).
     pub fn of(selected: &'a Selected, include: &'a [PathBuf], target: Target) -> ToolContext<'a> {
         let (include, gnuc) = match (target.os(), selected.kind.family()) {
@@ -71,8 +71,8 @@ impl<'a> ToolContext<'a> {
 }
 
 /// One compile as a Clang-based tool reads it. Only [`for_clang_tools`]
-/// makes one, so compile_commands.json and doctor's check cannot come to
-/// build it differently.
+/// makes one, so compile_commands.json and doctor's check cannot build it
+/// differently.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolCommand {
     args: Vec<OsString>,
@@ -89,13 +89,13 @@ impl ToolCommand {
         &self.args
     }
 
-    /// The arguments as given after `--`, where there is no program: a
+    /// The arguments as given after `--`, where there is no program. A
     /// cl-style command is read as clang-cl's only with `--driver-mode=cl`,
-    /// and cl's own flags name no target, so MSVC's gets the one it builds
-    /// for, where there is one ([`triple`](crate::triple)). An LLVM
-    /// driver's flags already name it. The source is among
-    /// them; a tool given its file before `--` is given it once only if the
-    /// caller leaves it out here.
+    /// and cl's own flags name no target, so an MSVC command gets the target
+    /// it builds for, where there is one ([`triple`](crate::triple)). An LLVM
+    /// driver's flags already name it. The source is among the arguments; a
+    /// caller that gives the tool the source before `--` must leave it out
+    /// here, or the tool gets it twice.
     pub fn after_double_dash(&self) -> Vec<OsString> {
         let mut out = Vec::new();
         match self.kind.syntax() {
@@ -113,16 +113,19 @@ impl ToolCommand {
 }
 
 /// `args`, a compile's arguments for `context.kind` from
-/// [`compile_args`](super::compile_args), as the Clang-based tools must see
-/// them to analyse what the compiler builds: `/c` written `-c`, and for cl
-/// a standard switch clang-cl does not know written as its own and `/GL`
-/// left out, as clang-cl reads a cl command; `INCLUDE` after the tool's own
-/// headers (`/imsvc`, or for clang `-nostdlibinc` and then `-idirafter`, as
-/// clang would otherwise search the environment's headers first), written
-/// before the compile's arguments so a user's own `-idirafter` is searched
-/// after it, as in the build; and the MSVC version, so a tool run anywhere
-/// sees what the build saw. Why each is written so is in
-/// `docs/en/specs/build.md`, "Output".
+/// [`compile_args`](super::compile_args), rewritten so that the Clang-based
+/// tools analyse what the compiler builds:
+/// - `/c` is written `-c`. For cl, a standard switch clang-cl does not
+///   know is written as clang-cl's own, and `/GL` is left out.
+/// - `INCLUDE` goes after the tool's own headers (`/imsvc`, or for clang
+///   `-nostdlibinc` and then `-idirafter`, since clang would otherwise
+///   search the environment's headers first). It is written before the
+///   compile's arguments, so a user's own `-idirafter` is searched after
+///   it, as in the build.
+/// - The MSVC version is added, so a tool run anywhere sees what the
+///   build saw.
+///
+/// The reasons for each are in `docs/en/specs/build.md`, "Output".
 pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolCommand {
     let kind = context.kind;
     let mut include: Vec<OsString> = Vec::new();
@@ -172,9 +175,9 @@ pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolComma
         | CompilerKind::AppleClang => {}
     }
     // A tool reading `gcc`'s command learns no target from its name, and
-    // on Windows reads MinGW's headers as the MSVC ABI's otherwise
-    // (build.md, "Output"). On Linux there is none to name: the tool's
-    // default is GCC's.
+    // on Windows would otherwise read MinGW's headers as the MSVC ABI's
+    // (build.md, "Output"). On Linux no target is named: the tool's default
+    // is GCC's.
     match kind.family() {
         Family::Gnu => {
             if let Some(switch) = target_switch(context.target, kind) {
@@ -187,8 +190,8 @@ pub fn for_clang_tools(context: ToolContext<'_>, args: &[OsString]) -> ToolComma
     if let Some(version) = context.msvc {
         out.push(format!("-fms-compatibility-version={version}").into());
     }
-    // Clang otherwise claims GCC 4.2.1, and `#if __GNUC__ >= 10` would read
-    // otherwise than the build.
+    // Clang otherwise claims GCC 4.2.1, and `#if __GNUC__ >= 10` would
+    // evaluate differently than in the build.
     if let Some(version) = context.gnuc {
         out.push(format!("-fgnuc-version={version}").into());
     }
@@ -219,7 +222,7 @@ mod tests {
     /// Each compiler's tools are told the version macros its builds see,
     /// read from the selection: GCC's version as `__GNUC__`, and the cl
     /// version of the toolset a compiler builds with as `_MSC_VER`. Every
-    /// kind is asked, with and without a toolset.
+    /// kind is tested, with and without a toolset.
     ///
     /// Mutation: give GCC no version, or give a compiler other than GCC
     /// one, or drop or misread the toolset's version; this test fails.
@@ -281,12 +284,18 @@ mod tests {
     /// environment's are not searched first, then the MSVC version when
     /// there is a toolset (`docs/en/specs/build.md`, "Output").
     ///
-    /// Mutation: give clang `/imsvc` or `-isystem`, give a cl-style driver
-    /// `-idirafter` or `-nostdlibinc`, leave `-nostdlibinc` out for clang or
-    /// give it without include directories, drop a directory, change their
-    /// order, write them after the compile's arguments (a user's
-    /// `-idirafter` is then searched first), or leave out the version or
-    /// add one without a toolset; this test fails.
+    /// Mutations:
+    /// - give clang `/imsvc` or `-isystem`
+    /// - give a cl-style driver `-idirafter` or `-nostdlibinc`
+    /// - leave `-nostdlibinc` out for clang, or give it without include
+    ///   directories
+    /// - drop a directory
+    /// - change their order
+    /// - write them after the compile's arguments (a user's `-idirafter` is
+    ///   then searched first)
+    /// - leave out the version, or add one without a toolset
+    ///
+    /// Each makes this test fail.
     #[test]
     fn include_and_version_follow_the_driver() {
         let include = [
@@ -387,13 +396,17 @@ mod tests {
         );
     }
 
-    /// After `--`, a cl-style command is read as clang-cl's and MSVC's
-    /// names its target; clang's names its own (`docs/en/specs/
-    /// toolchain.md`, "Minimum compiler versions").
+    /// After `--`, a cl-style command is read as clang-cl's, and an MSVC
+    /// command gets its target named; a clang command already names its own
+    /// (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
     ///
-    /// Mutation: leave out `--driver-mode=cl` for MSVC or clang-cl, give it
-    /// to clang, leave out the target for MSVC or add it for an LLVM
-    /// driver, or put them after the arguments; this test fails.
+    /// Mutations:
+    /// - leave out `--driver-mode=cl` for MSVC or clang-cl
+    /// - give `--driver-mode=cl` to clang
+    /// - leave out the target for MSVC, or add it for an LLVM driver
+    /// - put them after the arguments
+    ///
+    /// Each makes this test fail.
     #[test]
     fn after_double_dash_names_the_driver_and_target_a_program_would() {
         let expected: [(CompilerKind, &[&str]); 4] = [
@@ -425,9 +438,13 @@ mod tests {
     /// read MinGW's headers as the MSVC ABI's, and would claim GCC 4.2.1
     /// (`docs/en/specs/build.md`, "Output").
     ///
-    /// Mutation: leave the target or the version out, write the target for
-    /// another driver, or write GCC's directories otherwise than clang's;
-    /// this test fails.
+    /// Mutations:
+    /// - leave the target out
+    /// - leave the version out
+    /// - write the target for another driver
+    /// - write GCC's directories in another form than clang's
+    ///
+    /// Each makes this test fail.
     #[test]
     fn gcc_s_command_names_its_target() {
         let include = [PathBuf::from("C:/m/include")];
@@ -469,8 +486,8 @@ mod tests {
     /// and nothing more: no target, no include directories and no
     /// `-nostdlibinc`, whatever the environment gave, and no
     /// `-fgnuc-version`, so clang finds GCC's headers itself and reads them
-    /// as clang; cl gets no target after `--`. On Windows every compiler
-    /// tells its include directories, and GCC its version.
+    /// as clang; cl gets no target after `--`. On Windows every compiler's
+    /// command carries its include directories, and GCC's its version.
     ///
     /// Mutation: write the include list for a Linux GCC (or a Linux Clang),
     /// write GCC's version or any target on Linux, or drop the include

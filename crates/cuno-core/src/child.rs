@@ -1,8 +1,8 @@
-//! What a program cuno runs is not given of the environment cuno received,
-//! decided for every kind of program in one `match`
+//! Which variables of cuno's own environment each program cuno runs does
+//! not inherit, decided for every kind of program in one `match`
 //! (`docs/en/specs/architecture.md`, "What goes in `cuno-core`", its
-//! "Environment of a child program" row). A kind added without an answer
-//! does not compile.
+//! "Environment of a child program" row). A new kind does not compile until
+//! its variables are decided.
 //!
 //! What a caller *sets* for a program (`GIT_TERMINAL_PROMPT`, `LC_ALL` for a
 //! compiler whose output cuno reads, a toolset's `INCLUDE`) stays with the
@@ -16,8 +16,8 @@ use crate::Env;
 pub enum Child {
     /// A compiler or linker, in the build and in its detection alike.
     Compiler,
-    /// CMake building a recipe: what a compiler is not given, since CMake
-    /// runs the compilers, and what CMake itself reads. The caller passes
+    /// CMake building a recipe. It loses what a compiler loses, since CMake
+    /// runs the compilers, and also what CMake itself reads. The caller passes
     /// the compiler's prepared environment; what preparing it set (a
     /// toolset's `INCLUDE`, `SDKROOT`) must survive this, which
     /// cuno-toolchain's tests hold.
@@ -34,7 +34,7 @@ pub enum Child {
 /// left out that cuno warns about.
 #[derive(Clone, Debug)]
 pub struct ChildEnv {
-    /// `env` without what `child` is not given.
+    /// `env` with the variables `child` must not inherit removed.
     pub env: Env,
     /// The left-out variables that were set and are warned about, in the
     /// order [`Child::warned`] lists them.
@@ -133,9 +133,9 @@ const DEVELOPER_PROMPT_VARIABLES: &[&str] = &[
     "UCRTVersion",
 ];
 
-/// Variables CMake reads besides those [`package_search`] tells, each of
-/// which would make a recipe build something other than `Cuno.toml` asks
-/// for: flags it starts from, another compiler, another install prefix
+/// Variables CMake reads besides the families [`package_search`] matches.
+/// Each would make a recipe build something other than what `Cuno.toml`
+/// asks for: flags it starts from, another compiler, another install prefix
 /// (`docs/en/specs/dependencies.md`, "Building").
 const CMAKE_READS: &[&str] = &[
     "CC",
@@ -425,10 +425,14 @@ mod tests {
     /// and without each other variable CMake reads; the rest are kept
     /// (`docs/en/specs/dependencies.md`, "Building").
     ///
-    /// Mutation: keep `CMAKE_*`, `ASM*`, `*_ROOT`, `*_DIR` or `PKG_CONFIG*`,
-    /// compare their case, or drop any row of `CMAKE_READS`; this test
-    /// fails. Removing a name ending `InstallDir` (no `_` before `Dir`),
-    /// as `VCToolsInstallDir` does, fails it too.
+    /// Mutations:
+    /// - keep `CMAKE_*`, `ASM*`, `*_ROOT`, `*_DIR` or `PKG_CONFIG*`
+    /// - compare their names case-sensitively
+    /// - drop any row of `CMAKE_READS`
+    /// - remove a name ending `InstallDir` (no `_` before `Dir`), as
+    ///   `VCToolsInstallDir` does
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_recipe_build_runs_without_the_user_s_cmake_settings() {
         let removed = [

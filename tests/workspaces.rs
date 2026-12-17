@@ -160,10 +160,14 @@ fn three() -> Project {
 /// `cuno test` runs every member's tests (`docs/en/specs/manifest.md`,
 /// "Locating the workspace and choosing targets", "What is shared").
 ///
-/// Mutation: build only the first member at the root, compile `engine`
-/// once per member, run a member `-p` did not name, test only one
-/// member, or keep one member's suites alone in the JUnit report; this
-/// test fails.
+/// Mutations:
+/// - build only the first member at the root
+/// - compile `engine` once per member
+/// - run a member `-p` did not name
+/// - test only one member
+/// - keep one member's suites alone in the JUnit report
+///
+/// Each of these makes this test fail.
 #[test]
 fn the_root_builds_every_member_once() {
     let Some(name) = compiler() else { return };
@@ -389,9 +393,13 @@ fn a_dependency_built_two_ways_is_named() {
 /// `cuno test` though another's pass, and `cuno clean` at the root removes
 /// the workspace's output (`docs/en/specs/manifest.md`, "What is shared").
 ///
-/// Mutation: run the program where cuno ran, count `-p editor -p editor`
-/// as two members, let the last member's tests decide the exit code, or
-/// refuse `cuno clean` at the root; this test fails.
+/// Mutations:
+/// - run the program where cuno ran
+/// - count `-p editor -p editor` as two members
+/// - let the last member's tests decide the exit code
+/// - refuse `cuno clean` at the root
+///
+/// Each of these makes this test fail.
 #[test]
 fn members_run_and_test_in_their_own_root() {
     let Some(name) = compiler() else { return };
@@ -1154,11 +1162,15 @@ fn a_member_s_missing_precompiled_header_is_named_when_compile_commands_is_writt
 /// to match, and a check or a test build batches nothing, so warns of
 /// none.
 ///
-/// Mutation: match the workspace's patterns from the member's root, warn
-/// of a pattern that matched, leave out either warning, warn of the
-/// workspace's with `-p` or twice, let a member that does not batch keep
-/// it from being warned of, or warn in a check or a test build; this test
-/// fails.
+/// Mutations:
+/// - match the workspace's patterns from the member's root
+/// - warn of a pattern that matched
+/// - leave out either warning
+/// - warn of the workspace's with `-p`, or twice
+/// - let a member that does not batch keep it from being warned of
+/// - warn in a check or a test build
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_workspace_s_unity_exclude_is_matched_from_its_root_and_warned_when_it_matches_nothing() {
     let Some(name) = compiler() else { return };
@@ -1399,10 +1411,15 @@ fn a_member_adds_to_a_workspace_profile_and_a_root_profile_is_refused() {
 /// stays a warning naming its file (`docs/en/specs/manifest.md`, "Unknown
 /// keys").
 ///
-/// Mutation: drop the members' warnings, take every unknown key for a
-/// warning, suggest nothing, show a warning read twice twice, compare no
-/// OS names, or place an error at its table rather than its key; this
-/// test fails.
+/// Mutations:
+/// - drop the members' warnings
+/// - take every unknown key for a warning
+/// - suggest nothing
+/// - show a warning that was read twice two times
+/// - compare no OS names
+/// - place an error at its table rather than its key
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_misspelt_key_is_an_error_in_every_file_read() {
     let package = |name: &str, extra: &str| {

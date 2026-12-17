@@ -1,7 +1,7 @@
-//! The `cuno` binary: collects what only the process has, hands it to
-//! `cuno_cli::run`, and ends the process with the code that returns. Nothing
-//! else goes in `src/` (`docs/en/specs/architecture.md`, "What goes in `src/`
-//! and `cuno-cli`").
+//! The `cuno` binary: collects what only the process has, passes it to
+//! `cuno_cli::run`, and exits with the code that function returns. Nothing
+//! else goes in `src/` (`docs/en/specs/architecture.md`, "What goes in
+//! `src/` and `cuno-cli`").
 
 use std::io::IsTerminal;
 
@@ -17,7 +17,7 @@ fn main() {
         host: cuno_cli::HostOs::current(),
         temp: std::env::temp_dir(),
         exe: std::env::current_exe().map_err(|e| e.to_string()),
-        // The default number of jobs; 1 where the system cannot say.
+        // The default number of jobs; 1 when the system does not report it.
         cores: std::thread::available_parallelism().map_or(std::num::NonZeroU32::MIN, |n| {
             std::num::NonZeroU32::try_from(n).unwrap_or(std::num::NonZeroU32::MAX)
         }),
@@ -76,9 +76,9 @@ fn stderr_width() -> Option<usize> {
 }
 
 /// On Ctrl+C, `SIGTERM` or `SIGHUP`, ends the tests that are running before
-/// cuno exits: each runs in a process group of its own, which the terminal's
+/// cuno exits: each runs in its own process group, which the terminal's
 /// Ctrl+C does not reach (`docs/en/specs/testing.md`, "Execution"). Exits
-/// as a process ended by the signal reports it, 128 and the signal.
+/// with 128 plus the signal number, as a process ended by that signal does.
 #[cfg(unix)]
 fn end_tests_when_stopped() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};

@@ -19,15 +19,15 @@ pub(crate) struct Doc<'a> {
 }
 
 impl<'a> Doc<'a> {
-    /// Parses `text`, or the syntax error with its position.
+    /// Parses `text`, or returns the syntax error with its position.
     pub fn parse(text: &'a str, file: &'a Path) -> Result<Doc<'a>, ConfigError> {
         let table = DeTable::parse(text).map_err(|e| toml_error(text, file, &e))?;
         Ok(Doc { text, file, table })
     }
 
-    /// The file as `T`, and the dotted path of every key `T` has no place
-    /// for, in file order. A value of the wrong type is an error at its
-    /// position.
+    /// Deserializes the file as `T`, and returns the dotted path of every
+    /// key `T` has no field for, in file order. A value of the wrong type is
+    /// an error at its position.
     pub fn deserialize<T: DeserializeOwned>(&self) -> Result<(T, Vec<String>), ConfigError> {
         let de = toml::de::Deserializer::parse(self.text)
             .map_err(|e| toml_error(self.text, self.file, &e))?;
@@ -45,7 +45,8 @@ impl<'a> Doc<'a> {
 
     /// Where the key at the dotted `path` is written (`bin.0.name` for the
     /// first `[[bin]]`'s `name`; a key that is not bare is quoted, as
-    /// [`key`] writes it), or the start of the file when it is not.
+    /// [`key`] writes it), or the start of the file when the key is not
+    /// written.
     pub fn locate(&self, path: &str) -> Location {
         let offset = self.key_offset(path).unwrap_or(0);
         Location::at(self.file, self.text, offset)
@@ -104,12 +105,13 @@ impl<'a> Doc<'a> {
         )
     }
 
-    /// The warnings for `unknown`, the keys nothing read: one close to a
-    /// key its table knows, which `keys` gives for a table's path, is a
-    /// misspelling and names the key meant, which makes it an error where
-    /// the file is the user's ([`crate::refuse_misspelt`]); one close to
-    /// none, which a newer cuno may know, is only a warning
-    /// (`docs/en/specs/manifest.md`, "Unknown keys").
+    /// The warnings for `unknown`, the keys nothing read. `keys` gives the
+    /// keys a table knows, by the table's path. An unknown key close to a
+    /// known one is a misspelling: its warning names the key meant, which
+    /// makes it an error when the file is the user's
+    /// ([`crate::refuse_misspelt`]). A key close to none may be known to a
+    /// newer cuno, so it is only a warning (`docs/en/specs/manifest.md`,
+    /// "Unknown keys").
     pub fn unknowns(
         &self,
         unknown: &[String],
@@ -135,9 +137,9 @@ impl<'a> Doc<'a> {
     }
 }
 
-/// The keys a struct deriving `Deserialize` reads, as serde names them:
-/// what a misspelt key in its table is compared with, taken from the
-/// struct so that it cannot fall behind a key added to it.
+/// The keys a struct deriving `Deserialize` reads, as serde names them.
+/// A misspelt key in its table is compared with these. They are taken from
+/// the struct so that the list cannot fall behind a key added to it.
 pub(crate) fn fields_of<T: DeserializeOwned>() -> Vec<&'static str> {
     use serde::de::{self, Visitor};
 
@@ -154,8 +156,8 @@ pub(crate) fn fields_of<T: DeserializeOwned>() -> Vec<&'static str> {
             Found(None)
         }
     }
-    /// Answers only the question a derived struct asks first, with its
-    /// field names.
+    /// A deserializer that handles only the first call a derived struct
+    /// makes, `deserialize_struct`, and returns its field names.
     struct Probe;
     impl<'de> de::Deserializer<'de> for Probe {
         type Error = Found;
@@ -190,8 +192,9 @@ pub(crate) fn fields_of<T: DeserializeOwned>() -> Vec<&'static str> {
 pub(crate) fn closest<'k>(written: &str, known: &[&'k str]) -> Option<&'k str> {
     // A key its table knows by that very name is one this file may not
     // write (`index.path` outside the user's own config), not a
-    // misspelling; nor is a key of three characters or fewer, which one
-    // edit takes to too many words (`lb` to `lib`, `rtt` to `rtti`).
+    // misspelling. Nor is a key of three characters or fewer, since one
+    // edit turns it into too many other words (`lb` to `lib`, `rtt` to
+    // `rtti`).
     let length = written.chars().count();
     if known.contains(&written) || length < 4 {
         return None;
@@ -200,9 +203,9 @@ pub(crate) fn closest<'k>(written: &str, known: &[&'k str]) -> Option<&'k str> {
     let written = written.to_lowercase();
     (known.iter())
         .map(|k| (k, k.to_lowercase()))
-        // One that begins the other is another word, which a newer cuno
-        // may add (`libs` beside `lib`, `tests` beside `test`), not a
-        // misspelling.
+        // When one key is a prefix of the other, they are different words
+        // that a newer cuno may add (`libs` beside `lib`, `tests` beside
+        // `test`), not a misspelling.
         .filter(|(_, k)| {
             *k == written || (!written.starts_with(k.as_str()) && !k.starts_with(written.as_str()))
         })
@@ -257,7 +260,7 @@ fn dotted(parts: &[String]) -> String {
     parts.iter().map(|p| key(p)).collect::<Vec<_>>().join(".")
 }
 
-/// The parts of a dotted path [`dotted`] wrote.
+/// The parts of a dotted path written by [`dotted`].
 fn split(path: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut chars = path.chars().peekable();
@@ -323,16 +326,22 @@ fn toml_error(text: &str, file: &Path, error: &toml::de::Error) -> ConfigError {
 mod tests {
     use super::*;
 
-    /// A key of four or five characters one edit from a known one is its
-    /// misspelling, a longer key two edits from one, case aside. A key of
-    /// three characters or fewer is not, nor one that begins a known key or
-    /// that a known key begins (a newer cuno's `tests` beside `test`), nor
-    /// one its table knows itself (`docs/en/specs/manifest.md`, "Unknown
-    /// keys").
+    /// Ignoring case, a key of four or five characters one edit from a
+    /// known key is a misspelling of it, and so is a longer key two edits
+    /// from one. These are not misspellings: a key of three characters or
+    /// fewer, a key that is a prefix of a known key or has one as a prefix
+    /// (a newer cuno's `tests` beside `test`), and a key its table knows
+    /// itself (`docs/en/specs/manifest.md`, "Unknown keys").
     ///
-    /// Mutation: count a swap as two edits, compare with case, take one
-    /// threshold for every length, match a short key, match a key a known
-    /// one begins, or suggest a key for itself; this test fails.
+    /// Mutations:
+    /// - count a swap as two edits
+    /// - compare with case
+    /// - use one threshold for every length
+    /// - match a short key
+    /// - match a key a known one begins
+    /// - suggest a key for itself
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_key_is_a_misspelling_of_the_nearest_close_one() {
         let known = [

@@ -1,7 +1,7 @@
 //! The operating system cuno runs on, received as a value so that every
 //! platform's branch is tested on any machine (`docs/en/specs/architecture.md`,
 //! "Dependencies between crates"). One type for every crate: a match on it
-//! that does not say what a new host does fails to compile.
+//! that does not handle a new host fails to compile.
 
 use std::path::Path;
 
@@ -17,8 +17,8 @@ pub enum HostOs {
     Linux,
     /// macOS (`docs/en/specs/toolchain.md`, "macOS").
     Macos,
-    /// Any other system, by the name Rust gives it (`macos`), so that what
-    /// cuno cannot do there yet can say where it is.
+    /// Any other system, by the name Rust gives it (`macos`), so that an
+    /// error about what cuno cannot do there yet can name the system.
     Other(&'static str),
 }
 
@@ -85,7 +85,7 @@ impl HostOs {
     /// any execute permission bit set, so that a file that merely has the
     /// name (a non-executable `git` early on `PATH`) does not hide the real
     /// one later on it, as a shell would not let it. On Windows any file:
-    /// there is no such permission. A directory never is
+    /// there is no such permission. A directory never counts
     /// (`docs/en/specs/toolchain.md`, "Detection").
     ///
     /// The host is cuno's own machine, never a cross-compiling target.
@@ -102,10 +102,11 @@ impl HostOs {
     }
 }
 
-/// Whether any of the file's execute permission bits is set: whose they
-/// are is not asked, so a file only another user may run counts
-/// (`docs/en/specs/toolchain.md`, "Detection"). On a file system with no
-/// such permission (a Unix host's case tested on Windows), any file.
+/// Whether any of the file's execute permission bits is set. Which user
+/// they belong to is not checked, so a file only another user may run
+/// counts (`docs/en/specs/toolchain.md`, "Detection"). On a file system
+/// with no such permission (a Unix host's case tested on Windows), any file
+/// counts.
 #[cfg(unix)]
 fn has_execute_permission(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -130,7 +131,7 @@ mod tests {
     }
 
     /// Windows and macOS compare names without regard to case; Linux and
-    /// any other host with it.
+    /// any other host compare them case-sensitively.
     ///
     /// Mutation: make `HostOs::Other(_)` or Linux case-insensitive, or
     /// Windows or macOS case-sensitive; this test fails.

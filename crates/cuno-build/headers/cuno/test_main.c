@@ -62,9 +62,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* What formats a long double, and a user's `cuno_info`, which may hold
- * one. MinGW's is the x87's 80 bits, which the UCRT's printf family reads
- * as a 64-bit double; MinGW's own reads it whole. */
+/* The printf that formats a long double, and a user's `cuno_info`, which
+ * may contain one. MinGW's long double is the x87's 80 bits, which the
+ * UCRT's printf family reads as a 64-bit double; MinGW's own printf reads
+ * it whole. */
 #if defined(__MINGW32__)
 #define cuno_test_snprintf_ld __mingw_snprintf
 #define cuno_test_vsnprintf __mingw_vsnprintf
@@ -74,7 +75,7 @@
 #endif
 
 #ifdef _WIN32
-/* A project may define it already, which would otherwise redefine it. */
+/* The project may already define it; the guard avoids a redefinition. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -96,20 +97,20 @@ static int cuno_test_failed;
 #else
 /* No cuno test runs in an executable without cuno's main (another
  * framework's), and nothing here writes a result (testing.md,
- * "Requirements for B"). The flag is never set, but read at run time: a
- * constant would let an optimiser, cl's across files under /GL and /LTCG
- * among them, call the code after every check in the package's own tests
- * unreachable (C4702), a warning in the user's files. */
+ * "Requirements for B"). The flag is never set, but it is read at run time.
+ * A constant would let an optimiser (cl's across files under /GL and /LTCG
+ * among them) treat the code after every check in the package's own tests
+ * as unreachable and warn about it (C4702) in the user's files. */
 static volatile int cuno_test_none;
 #define CUNO_TEST_RUNNING (cuno_test_none != 0)
 #endif
 
 /* Ends the process when `macro` runs with no cuno test running: from
  * another framework's test, a static initialiser or a program of the
- * user's, where there is nowhere to write a result. Said on standard error,
- * so the misuse is loud on every C runtime rather than lost or a silent
- * stop (testing.md, "Common rules", "Calls outside a test"). `file` is
- * NULL where the macro has no place. */
+ * user's, where there is nowhere to write a result. The misuse is reported
+ * on standard error, so it is visible on every C runtime rather than lost
+ * or a silent stop (testing.md, "Common rules", "Calls outside a test").
+ * `file` is NULL where the macro has no place. */
 static void cuno_test_running(const char *macro, const char *file, int line) {
     if (CUNO_TEST_RUNNING) {
         return;
@@ -134,15 +135,15 @@ static int cuno_test_after(const cuno_test_entry *a, const cuno_test_entry *b) {
     return order > 0 || (order == 0 && a->line >= b->line);
 }
 
-/* `entry` is the registration's own static storage, which cuno_test
- * places: linking it allocates nothing before `main` (testing.md, "Common
+/* `entry` is the registration's own static storage, allocated by
+ * cuno_test, so linking it allocates nothing before `main` (testing.md, "Common
  * rules", "Bundled runtime"). */
 void cuno_test_register(cuno_test_entry *entry) {
     /* Kept in order of file, then line, after any registered at the same
-     * place: compilers run a file's initialisers in different orders (GCC
-     * runs its constructors last first), and the list is the same on all.
-     * One that sorts at or after the last is appended at once, as cl and
-     * Clang register a file's tests in order. */
+     * place. Compilers run a file's initialisers in different orders (GCC
+     * runs its constructors in reverse), and this keeps the list the same
+     * on all of them. An entry that sorts at or after the last one is
+     * appended directly, as cl and Clang register a file's tests in order. */
     if (cuno_test_tail == NULL || cuno_test_after(entry, cuno_test_tail)) {
         if (cuno_test_tail == NULL) {
             cuno_test_head = entry;
@@ -256,7 +257,6 @@ void cuno_test_infof(const char *format, ...) {
     cuno_test_info(text);
 }
 
-/* A text's size, measured where it ends at its '\0'. */
 /* Unit `i` of a text, as a number: a byte, or a C++ wide character of 2
  * or 4 bytes, unsigned unless its width is negative (a signed wchar_t). */
 static long long cuno_test_unit_at(const cuno_test_value *value, size_t i) {
@@ -400,8 +400,8 @@ enum { CUNO_TEST_BELOW, CUNO_TEST_SAME, CUNO_TEST_ABOVE, CUNO_TEST_UNORDERED };
  * unordered with everything, so that only `ne` holds for it. */
 static int cuno_test_order(const cuno_test_value *a, const cuno_test_value *b) {
     if (a->kind == CUNO_TEST_TEXT && b->kind == CUNO_TEST_TEXT) {
-        /* By the bytes, then the length; a null text equals only another,
-         * and is not read. */
+        /* By the bytes, then the length; a null text equals only another
+         * null text, and is not read. */
         size_t m;
         size_t n;
         size_t i;
@@ -638,10 +638,10 @@ static int cuno_test_main(int argc, char **argv, void (*release)(int, char **)) 
         if (release != NULL) {
             release(argc, argv);
         }
-        /* Several run in turn in this one process, each's records after a
-         * `start` naming it (testing.md, "Execution model: running tests
-         * together"); a failed require or a skip ends the process, and
-         * cuno runs those after it again on their own. */
+        /* Several tests run in turn in this one process, each test's
+         * records after a `start` record naming it (testing.md, "Execution
+         * model: running tests together"); a failed require or a skip ends
+         * the process, and cuno runs those after it again on their own. */
         for (entry = cuno_test_head; entry != NULL; entry = entry->next) {
             if (!entry->chosen) {
                 continue;
@@ -664,8 +664,8 @@ static int cuno_test_main(int argc, char **argv, void (*release)(int, char **)) 
  * compiled in: char arguments are in the code page, which may not hold
  * them. The entry point is `main` all the same, not `wmain`: a `main` of the
  * user's linked in by mistake (a file under tests/ with one) is then a
- * duplicate the linker refuses, rather than an entry point it prefers and
- * the tests never running. */
+ * duplicate the linker refuses, rather than an entry point the linker
+ * prefers, with the tests never running. */
 #include <shellapi.h>
 /* The debug C runtime (`/MDd`, `/MTd`) reports through a window of its own. */
 #if defined(_MSC_VER) && defined(_DEBUG)

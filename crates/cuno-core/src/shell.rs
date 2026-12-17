@@ -73,7 +73,7 @@ pub struct Shell {
     verbosity: Verbosity,
     /// The terminal's width in columns, which a progress line is cut to.
     width: usize,
-    /// What the progress line says, when there is one to show.
+    /// The progress line's text, when there is one to show.
     drawn: Option<String>,
     /// Whether that line is on screen now, so only a line that is gets
     /// cleared: clearing one that is not would erase what was written in
@@ -86,8 +86,8 @@ pub struct Shell {
 
 impl Shell {
     /// A shell writing to `out`. `choice` is the color choice the user gave,
-    /// or `None` when they gave none; `out_is_terminal` says whether `out` is
-    /// a terminal.
+    /// or `None` when they gave none; `out_is_terminal` is true when `out`
+    /// is a terminal.
     ///
     /// With no choice given, `NO_COLOR` (set to anything, including empty)
     /// means no color, and otherwise color follows the terminal. A choice the
@@ -126,8 +126,8 @@ impl Shell {
         }
     }
 
-    /// Applies `-q` or `-v`, once, before anything is written. Quiet, a
-    /// [`Shell::status`] line writes nothing, and errors, warnings, help and
+    /// Applies `-q` or `-v`, once, before anything is written. When quiet,
+    /// [`Shell::status`] writes nothing, and errors, warnings, help and
     /// other programs' output are written as before
     /// (`docs/en/specs/commands.md`, "Available for all commands").
     pub fn set_verbosity(&mut self, verbosity: Verbosity) {
@@ -135,7 +135,7 @@ impl Shell {
     }
 
     /// The width of the terminal `out` writes to, in columns, when it can
-    /// be told; 80 when not, or when told 0.
+    /// be determined; 80 when it cannot, or when the reported width is 0.
     pub fn set_width(&mut self, width: Option<usize>) {
         self.width = width.filter(|&w| w > 0).unwrap_or(80);
     }
@@ -337,8 +337,9 @@ impl Shell {
     /// written as it was produced, not decoded, so text in the console's
     /// code page reaches the console as such, but with the control
     /// characters it holds shown escaped. Its color sequences pass only when
-    /// `asked`, cuno having asked that tool for color; any other tool's
-    /// are a project's text (`docs/en/specs/commands.md`, "Format").
+    /// `asked`, meaning cuno asked that tool for color; any other tool's
+    /// color sequences are treated as the project's text and escaped
+    /// (`docs/en/specs/commands.md`, "Format").
     pub fn tool_output(&mut self, bytes: &[u8], asked: bool) {
         let shown = escaped(bytes, asked && self.color);
         self.raw(&shown);
@@ -386,7 +387,7 @@ pub enum Style {
 /// `bytes`, another program's output, with every C0 control character and
 /// DEL written as `\xNN`, except a newline, a tab, a CR right before a
 /// newline, and, when `color`, a color sequence ([`color_sequence`]).
-/// Judged byte by byte, so text in a code page such as CP932, whose
+/// Checked byte by byte, so text in a code page such as CP932, whose
 /// two-byte characters never use these bytes, passes unchanged
 /// (`docs/en/specs/commands.md`, "Format").
 fn escaped(bytes: &[u8], color: bool) -> Vec<u8> {
@@ -437,12 +438,12 @@ pub fn without_color(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// How long the color sequence `bytes` starts with is, or 0 when it starts
-/// with none. A color sequence is what Clang and GCC write when cuno asks
+/// The length of the color sequence `bytes` starts with, or 0 when it does
+/// not start with one. A color sequence is what Clang and GCC write when cuno asks
 /// them for color: an SGR (`ESC [`, codes, `m`) whose codes only style
 /// text that is shown (bold, italic, underline, a foreground color, a
 /// reset), or GCC's erase to the end of the line (`ESC [ K`). Codes that
-/// hide text (conceal, reverse, blink, a background color) make it no
+/// hide text (conceal, reverse, blink, a background color) mean it is not a
 /// color sequence (`docs/en/specs/commands.md`, "Format").
 fn color_sequence(bytes: &[u8]) -> usize {
     if bytes.get(1) != Some(&b'[') {
@@ -510,9 +511,9 @@ const HIDDEN: [char; 29] = [
 
 /// Text that came from outside cuno, such as a path a project chose or a
 /// license a dependency wrote, in data cuno prints to standard output. It
-/// is written only through [`OutsideText::shown`], which asks whether the
-/// output is a terminal, so a printer that holds one cannot forget to
-/// decide (`docs/en/specs/commands.md`, "Format").
+/// is written only through [`OutsideText::shown`], which takes whether the
+/// output is a terminal as an argument, so code that prints one cannot
+/// skip that decision (`docs/en/specs/commands.md`, "Format").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutsideText(String);
 
@@ -530,8 +531,9 @@ impl From<&str> for OutsideText {
 
 impl OutsideText {
     /// The text as it is written to an output that is a `terminal` or not:
-    /// escaped as [`escaped_text`] does on a terminal, so it cannot rewrite
-    /// it, and as it is elsewhere, for the tool that reads it.
+    /// escaped as [`escaped_text`] does on a terminal, so it cannot alter
+    /// the terminal's display, and as it is elsewhere, for the tool that
+    /// reads it.
     pub fn shown(&self, terminal: bool) -> Cow<'_, str> {
         if terminal {
             escaped_text(&self.0)
@@ -659,8 +661,13 @@ mod tests {
     /// `None`; off a terminal or quiet, nothing of it is written
     /// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
     ///
-    /// Mutation: draw off a terminal or under `-q`, skip the clear before a
-    /// line, skip drawing it again, or not cut it; this test fails.
+    /// Mutations:
+    /// - draw off a terminal or under `-q`
+    /// - skip the clear before a line
+    /// - skip drawing it again
+    /// - do not cut it
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_progress_line_is_drawn_on_a_terminal_only() {
         let (mut sh, out) = shell(Some(ColorChoice::Never), &[], true);
@@ -719,15 +726,20 @@ mod tests {
     }
 
     /// `[term] verbose` makes a shell verbose only when the command line
-    /// said neither `-q` nor `-v`: `-q` wins over it, and it never makes a
+    /// gave neither `-q` nor `-v`: `-q` wins over it, and it never makes a
     /// shell less verbose (`docs/en/specs/commands.md`, "Available for all
     /// commands").
     ///
-    /// Mutation: start a new shell verbose, let `[term] verbose` override
-    /// `-q`, ignore it, or let `false` quiet a `-v`; this test fails.
+    /// Mutations:
+    /// - start a new shell verbose
+    /// - let `[term] verbose` override `-q`
+    /// - ignore `[term] verbose`
+    /// - let `false` quiet a `-v`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn configured_verbose_ranks_below_the_command_line() {
-        // A new shell is neither quiet nor verbose until told.
+        // A new shell is neither quiet nor verbose until configured.
         let (fresh, _) = shell(Some(ColorChoice::Never), &[], false);
         assert!(!fresh.verbose());
         for (given, configured, verbose, quiet) in [
@@ -849,9 +861,14 @@ main.cpp(1): note
     /// background) or moves the cursor is shown escaped, as is anything
     /// when color is not asked for.
     ///
-    /// Mutation: keep every SGR, keep every `ESC [` sequence, accept a `?`
-    /// in the codes, drop GCC's `ESC [ K`, or keep color when not asked;
-    /// this test fails.
+    /// Mutations:
+    /// - keep every SGR
+    /// - keep every `ESC [` sequence
+    /// - accept a `?` in the codes
+    /// - drop GCC's `ESC [ K`
+    /// - keep color when not asked
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_color_that_shows_text_passes() {
         for kept in [
@@ -900,9 +917,9 @@ main.cpp(1): note
         assert_eq!(without_color(b"lone \x1b here"), b"lone \x1b here");
     }
 
-    /// cuno's own lines show a value's control characters escaped, C1
-    /// included, newlines and CRs too, as a message's text is one line;
-    /// keep tabs, show DEL as `\x7f`, and still paint the label.
+    /// cuno's own lines show a value's control characters escaped, C1,
+    /// newlines and CRs included, since a message's text is one line. Tabs
+    /// are kept, DEL is shown as `\x7f`, and the label is still colored.
     ///
     /// Mutation: write the message of an error or a status line as it is,
     /// keep a newline or a CR, or show DEL as `\u{7f}`; this test fails.
@@ -920,9 +937,9 @@ main.cpp(1): note
         );
     }
 
-    /// An error is shown in one way: its message, each detail line, then
-    /// each help, as an error or as a warning; a warning of a message and
-    /// its lines, and a quoted tool's output, the same way.
+    /// An error is shown the same way as an error or as a warning: its
+    /// message, each detail line, then each help. A warning with its own
+    /// lines, and a message quoting a tool's output, follow the same layout.
     ///
     /// Mutation: drop the detail lines or a help from `report`, print the
     /// warning's detail before it, or put a quoted tool's whole output in

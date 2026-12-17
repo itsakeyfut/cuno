@@ -97,8 +97,8 @@ pub struct ListedDependency {
 }
 
 /// The release of an `[upstream]` recipe built on every OS and compiler,
-/// and its archive's SHA-256, which that release is held to even before
-/// `Cuno.lock` records it.
+/// and its archive's SHA-256, which that release is checked against even
+/// before `Cuno.lock` records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verified {
     /// `verified`.
@@ -133,7 +133,8 @@ impl Upstream {
 
     /// The releases `tags` name, one per version: where two tags name
     /// one version (`3.4` and `3.4.0`), the first listed. Their SHA-256
-    /// is not known until fetched, but for the verified release's.
+    /// is not known until they are fetched, except for the verified
+    /// release's.
     pub fn versions(&self, tags: &[String]) -> Vec<RecipeVersion> {
         let mut versions: Vec<RecipeVersion> = Vec::new();
         for tag in tags {
@@ -276,8 +277,8 @@ struct RawVersion {
 
 /// The one setting of CMake's own a recipe may give: building a library
 /// that asks for a CMake older than 3.5, which CMake 4 otherwise refuses.
-/// Every other `CMAKE_*`, and cuno's `CUNO_*`, is what cuno sets for the
-/// package's compiler and runtime, or would change them
+/// Every other `CMAKE_*` setting, and cuno's `CUNO_*`, is either set by
+/// cuno for the package's compiler and runtime or would change them
 /// (`docs/en/specs/dependencies.md`, "The index and recipes").
 const OPEN_CMAKE_SETTINGS: &[&str] = &["CMAKE_POLICY_VERSION_MINIMUM"];
 
@@ -346,7 +347,8 @@ pub fn read(index: Option<&Path>, name: &str, host: HostOs) -> Result<Option<Rec
 }
 
 /// The recipe `text` holds, with its `[system]` as it is on `host`, or
-/// what is wrong with it, said after its file.
+/// what is wrong with it, as text that follows the file's name in the
+/// error.
 fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     let raw: RawRecipe =
         toml::from_str(text).map_err(|e| format!("is not a recipe: {}", e.message()))?;
@@ -373,7 +375,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     }
     let mut listed = None;
     if kind == LibKind::HeaderOnly {
-        // Nothing is built, so nothing of a build may be said; what it
+        // Nothing is built, so no build setting may be written; what it
         // links is a system library an OS needs, in `[platform.<OS>]`.
         let written = [
             ("build-system", raw.build_system.is_some()),
@@ -429,7 +431,8 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             .map_err(|e| format!("has version \"{}\", which is not a version: {e}", v.version))?;
         let sha256 = Sha256Digest::parse(&v.sha256)
             .ok_or_else(|| format!("has a sha256 for {version} that is not a SHA-256"))?;
-        // Two would let one build choose one and the next the other.
+        // With two, one build could choose one and the next build the
+        // other.
         if versions.iter().any(|known| known.version == version) {
             return Err(format!("has version {version} more than once"));
         }
@@ -443,7 +446,8 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
             options: v.options,
         });
     }
-    // One way of finding versions, so which is used is never a question.
+    // Only one way of finding versions, so which one is used is never in
+    // doubt.
     if raw.upstream.is_some() && !versions.is_empty() {
         return Err("has both [upstream] and [[version]]".to_owned());
     }
@@ -476,7 +480,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         }
         features
     };
-    // With both on, the value would not be decided.
+    // With both features on, the value would be ambiguous.
     for (a, settings) in &features {
         for (b, others) in
             features.range::<String, _>((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded))
@@ -592,8 +596,8 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
         }
         features.insert(name.clone(), feature);
     }
-    // One library a feature asks for is written once in the manifest
-    // cuno writes, so every feature asks for it alike.
+    // A library a feature asks for is written once in the manifest
+    // cuno writes, so every feature must ask for it the same way.
     let mut asked: BTreeMap<&String, (&String, &ListedDependency)> = BTreeMap::new();
     for (name, feature) in &features {
         for (dependency, wanted) in &feature.dependencies {
@@ -606,8 +610,8 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
             }
         }
     }
-    // Spelled apart only by case, two sources are one file on Windows,
-    // compiled twice into one object.
+    // Two sources whose names differ only by case are one file on
+    // Windows, compiled twice into the same object.
     let all: Vec<&String> = (sources.iter())
         .chain(features.values().flat_map(|f| &f.sources))
         .collect();
@@ -633,19 +637,21 @@ fn listed_of(raw: &RawRecipe, kind: LibKind) -> Result<Listed, String> {
                 "defines \"{define}\", whose name is not a C identifier"
             ));
         }
-        // A compiler stops a value at a line's end, and says nothing.
+        // A compiler silently cuts a value off at a line's end.
         if define.chars().any(char::is_control) {
             return Err(format!(
                 "defines {define:?}, whose value holds a control character"
             ));
         }
-        // cuno defines it itself, after these, and would win.
+        // cuno defines it itself after these, so its definition would take
+        // precedence.
         if name == cuno_manifest::api_macro(&raw.name) {
             return Err(format!(
                 "defines {name}, which cuno defines for every library"
             ));
         }
-        // The compiler takes the last, and only some say so.
+        // The compiler uses the last definition, and only some compilers
+        // warn about it.
         let named = |d: &String| d.split_once('=').map_or(d.as_str(), |(n, _)| n) == name;
         if let Some(other) = defines[..i].iter().find(|d| named(d) && *d != define) {
             return Err(format!(
@@ -679,8 +685,8 @@ fn check_sources(sources: &[String], at: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A feature's dependency `value`, or why it is not one it may write: a
-/// requirement, or a table of one and `system = true`.
+/// A feature's dependency `value`, or why the feature may not write it:
+/// a requirement, or a table of one and `system = true`.
 fn dependency_of(value: &toml::Value) -> Result<ListedDependency, String> {
     let (requirement, system) = match value {
         toml::Value::String(requirement) => (requirement.as_str(), false),
@@ -709,7 +715,7 @@ fn dependency_of(value: &toml::Value) -> Result<ListedDependency, String> {
     })
 }
 
-/// The `[upstream]` `raw` writes, or what is wrong with it.
+/// The `[upstream]` table `raw` holds, or what is wrong with it.
 fn upstream_of(raw: RawUpstream) -> Result<Upstream, String> {
     // Passed to git as a repository, never read as one of its options.
     if raw.git.is_empty() || raw.git.starts_with('-') {
@@ -841,8 +847,8 @@ fn system_on(system: RawSystem, links: &[String], host: HostOs) -> Result<System
     Ok(own.unwrap_or(common))
 }
 
-/// `table`, every key of it given, as a [`System`], or what is wrong with
-/// it, the table named `name`.
+/// `table`, with every key given, as a [`System`], or what is wrong with
+/// it; errors name the table `name`.
 fn checked(table: RawSystemOs, name: &str, links: &[String]) -> Result<System, String> {
     let given = |v: Option<String>| v.unwrap_or_default();
     let (env, include, lib) = (given(table.env), given(table.include), given(table.lib));
@@ -982,8 +988,8 @@ mod tests {
 
     const SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-    /// The recipe `text` holds, read on Windows: what does not turn on the
-    /// host.
+    /// The recipe `text` holds, read on Windows, for the tests whose result
+    /// does not depend on the host.
     fn parse(text: &str) -> Result<Recipe, String> {
         super::parse(text, HostOs::Windows)
     }
@@ -1042,9 +1048,13 @@ mod tests {
     /// pattern gives, with the digest checked by hand
     /// (`docs/en/specs/dependencies.md`, "The index and recipes").
     ///
-    /// Mutation: drop `verified` from any of them, write one their tag
-    /// pattern cannot spell, change its digest from the one checked by
-    /// hand, or read four-part tags; this test fails.
+    /// Mutations:
+    /// - drop `verified` from any of them
+    /// - write a `verified` their tag pattern cannot spell
+    /// - change its digest from the one checked by hand
+    /// - read four-part tags
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_bundled_recipe_names_its_verified_release() {
         for (name, verified, tag, sha256) in [
@@ -1129,9 +1139,14 @@ mod tests {
     ///
     /// It links libm on Linux, where a C program does not get it otherwise.
     ///
-    /// Mutation: version it `2026.11.19`, change its commit, digest or
-    /// license, include another directory, drop its `[platform.linux]` or
-    /// give macOS one; this test fails.
+    /// Mutations:
+    /// - version it `2026.11.19`
+    /// - change its commit, digest or license
+    /// - include another directory
+    /// - drop its `[platform.linux]`
+    /// - give macOS a `[platform.macos]`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_bundled_stb_is_one_commit_by_its_date() {
         let recipe = read(None, "stb", HostOs::Windows).unwrap().unwrap();
@@ -1217,7 +1232,7 @@ mod tests {
     }
 
     /// The newest version meeting the requirement is chosen, unless the
-    /// locked one meets it; one that meets none gives none.
+    /// locked one meets it; a requirement no version meets gives none.
     ///
     /// Mutation: take the first or the oldest, or ignore the locked one;
     /// this test fails.
@@ -1247,13 +1262,18 @@ mod tests {
     }
 
     /// A feature's settings are laid over the recipe's and the version's
-    /// when it is on, and only then; one may not set what cuno sets, and two
-    /// may not set one option to different values, though to the same one
-    /// they may (`docs/en/specs/dependencies.md`, "features (conditional features)").
+    /// when it is on, and only then. A feature may not set what cuno sets,
+    /// and two features may not set one option to different values, though
+    /// they may set it to the same value (`docs/en/specs/dependencies.md`,
+    /// "features (conditional features)").
     ///
-    /// Mutation: lay the features under the version's options, apply one
-    /// that is off, accept `CMAKE_*` in a feature, or let two features
-    /// disagree; this test fails.
+    /// Mutations:
+    /// - lay the features under the version's options
+    /// - apply a feature that is off
+    /// - accept `CMAKE_*` in a feature
+    /// - let two features disagree
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_feature_s_settings_are_laid_over_when_it_is_on() {
         let base = "name = \"mini\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"mini\"]\n\n[options]\nA = \"1\"\n";
@@ -1294,14 +1314,19 @@ mod tests {
     }
 
     /// A header-only recipe names the directory of its headers inside the
-    /// archive, `.` for its top, and nothing a build would use; each of
-    /// those it writes, and an `include` leaving the archive, is refused
-    /// by name (`docs/en/specs/dependencies.md`, "The index and recipes").
+    /// archive, `.` for its top, and nothing a build would use. Each key a
+    /// build would use that it writes, and an `include` leaving the archive,
+    /// is refused by name (`docs/en/specs/dependencies.md`, "The index and
+    /// recipes").
     ///
-    /// Mutation: accept a header-only recipe with `build-system`, `links`,
-    /// `options`, `features`, `[system]` or no `include`; accept an empty,
-    /// absolute or `..` include; refuse `.`; or read `include` as `None`;
-    /// this test fails.
+    /// Mutations:
+    /// - accept a header-only recipe with `build-system`, `links`,
+    ///   `options`, `features`, `[system]` or no `include`
+    /// - accept an empty, absolute or `..` include
+    /// - refuse `.`
+    /// - read `include` as `None`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_header_only_recipe_names_its_headers_and_nothing_to_build() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
@@ -1536,13 +1561,13 @@ mod tests {
         }
     }
 
-    /// `defines`, each a C identifier with or without a value, are read on
-    /// a recipe of listed sources alone: one CMake builds or a header-only
-    /// one is refused for writing them, and so is a name that is not an
-    /// identifier, a value with a control character, the library's
-    /// `<NAME>_API`, and one name given two values; one written twice
-    /// alike is taken (`docs/en/specs/dependencies.md`, "The index and
-    /// recipes").
+    /// `defines`, each a C identifier with or without a value, are read only
+    /// on a recipe of listed sources. A recipe CMake builds, or a header-only
+    /// one, is refused for writing them. Also refused are a name that is not
+    /// an identifier, a value with a control character, the library's
+    /// `<NAME>_API`, and one name given two values; a name written twice with
+    /// the same value is accepted (`docs/en/specs/dependencies.md`, "The
+    /// index and recipes").
     ///
     /// Mutation: accept `defines` on another recipe, drop them while
     /// reading, or skip any of the checks; this test fails.
@@ -1598,11 +1623,15 @@ mod tests {
     /// mistyped `links` or another key, or one on a header-only recipe is
     /// refused (`docs/en/specs/dependencies.md`, "The index and recipes").
     ///
-    /// Mutation: ignore the table, take one OS's for another's or on every
-    /// OS, give it to `[system]`, accept another OS's name, an empty
-    /// `links` or another key, ignore it on a header-only recipe, or skip
-    /// the OS-name or empty-`links` check for a header-only recipe; this
-    /// test fails.
+    /// Mutations:
+    /// - ignore the table
+    /// - take one OS's table for another's, or on every OS
+    /// - give it to `[system]`
+    /// - accept another OS's name, an empty `links` or another key
+    /// - ignore it on a header-only recipe
+    /// - skip the OS-name or empty-`links` check for a header-only recipe
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_platform_table_links_on_its_os_and_is_checked() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
@@ -1677,10 +1706,15 @@ mod tests {
     /// with the tag as upstream wrote it (`docs/en/specs/dependencies.md`,
     /// "The index and recipes").
     ///
-    /// Mutation: read `3.4` as nothing, accept a sign in a two-part
-    /// version, ignore the text after `{version}`, fill `{tag}` with the
-    /// version, keep the second tag naming one version, or give the
-    /// verified release no digest; this test fails.
+    /// Mutations:
+    /// - read `3.4` as nothing
+    /// - accept a sign in a two-part version
+    /// - ignore the text after `{version}`
+    /// - fill `{tag}` with the version
+    /// - keep the second tag naming one version
+    /// - give the verified release no digest
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_upstream_reads_its_tags() {
         let recipe = format!(
@@ -1828,12 +1862,18 @@ mod tests {
     }
 
     /// A key the recipe format lacks, another build system or kind, and a
-    /// bad digest are refused, each saying what.
+    /// bad digest are refused, each with an error saying what is wrong.
     ///
-    /// Mutation: accept unknown keys (in a version too), another build
-    /// system or none, an unknown kind, `include` on a recipe that builds,
-    /// no `links`, a version twice, or an option cuno sets, in any case or
-    /// under a version; this test fails.
+    /// Mutations:
+    /// - accept unknown keys (in a version too)
+    /// - accept another build system, or none
+    /// - accept an unknown kind
+    /// - accept `include` on a recipe that builds
+    /// - accept no `links`
+    /// - accept a version twice
+    /// - accept an option cuno sets, in any case or under a version
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_a_recipe_cannot_hold_is_refused() {
         const V: &str = "\n[[version]]\nversion = \"1.0.0\"\nurl = \"u\"\nsha256 = \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n";
@@ -1951,10 +1991,10 @@ mod tests {
          [system]\nenv = \"SDK\"\ninclude = \"Include\"\nlib = \"Lib\"\nversion = \"directory\"\n";
 
     /// On Linux a recipe's `[system.linux]` replaces what it writes of
-    /// `[system]`, `links` included, and keeps the rest; on Windows it is
-    /// not read, and `[system.windows]` is, as `[system.macos]` is on macOS;
-    /// a host no table names takes
-    /// `[system]` (`docs/en/specs/dependencies.md`, "System libraries
+    /// `[system]`, `links` included, and keeps the rest. On Windows it is
+    /// not read and `[system.windows]` is; on macOS `[system.macos]` is
+    /// read. A host no table names takes `[system]`
+    /// (`docs/en/specs/dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     ///
     /// Mutation: ignore the OS table (take `[system]` on every host), take
@@ -2008,9 +2048,14 @@ mod tests {
     /// header directory, and `version-macro`, a C identifier; an OS table
     /// is checked on every host, and may not empty `links`.
     ///
-    /// Mutation: accept a `header` without `version-macro` or without
-    /// `version-header`, an absolute or `..` header, a macro that is not
-    /// an identifier, or check only the host's table; this test fails.
+    /// Mutations:
+    /// - accept a `header` without `version-macro`
+    /// - accept a `header` without `version-header`
+    /// - accept an absolute or `..` header
+    /// - accept a macro that is not an identifier
+    /// - check only the host's table
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_header_version_names_its_header_and_macro() {
         let with = |table: &str| super::parse(&format!("{SYSTEM_BASE}{table}"), HostOs::Windows);

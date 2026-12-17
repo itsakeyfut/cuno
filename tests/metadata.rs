@@ -246,9 +246,14 @@ fn metadata_names_each_kind_of_library_s_file() {
 /// described, its library alone; `-p` narrows the members, and a member's
 /// directory gives the workspace's root.
 ///
-/// Mutation: leave out a member or a dependency, list a dependency before
-/// what it depends on, describe a dependency's programs, ignore `-p`, or
-/// drop a dependency's version; this test fails.
+/// Mutations:
+/// - leave out a member or a dependency
+/// - list a dependency before what it depends on
+/// - describe a dependency's programs
+/// - ignore `-p`
+/// - drop a dependency's version
+///
+/// Each of these makes this test fail.
 #[test]
 fn metadata_describes_a_workspace_and_its_dependencies() {
     let p = Project::new()
@@ -468,8 +473,8 @@ fn metadata_has_no_compiler_where_members_differ() {
 }
 
 /// The tools a project's own `.cuno/config.toml` names are not run: the
-/// compiler is chosen as if those lines were not there, and that is said
-/// (`docs/en/specs/manifest.md`, "A project's settings and trust").
+/// compiler is chosen as if those lines were not there, and a warning says
+/// so (`docs/en/specs/manifest.md`, "A project's settings and trust").
 ///
 /// Mutation: choose with the project's tools; this test fails.
 #[test]

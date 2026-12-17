@@ -415,11 +415,15 @@ fn configuration_warnings_come_first() {
 
 /// `[toolchain.version]` and `[toolchain.paths]` decide what is diagnosed,
 /// as they decide what a build uses. When a configured LLVM path has no
-/// file, nothing was looked for, so no Clang is said to be missing.
+/// file, nothing was looked for, so no Clang is reported missing.
 ///
-/// Mutation: pass doctor's selection no constraints, no LLVM paths or no
-/// MSVC path, or print `Info clang not found` after the configured path
-/// failed; this test fails.
+/// Mutations:
+/// - pass doctor's selection no constraints
+/// - pass it no LLVM paths
+/// - pass it no MSVC path
+/// - print `Info clang not found` after the configured path failed
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn the_toolchain_settings_constrain_the_selection() {
@@ -643,8 +647,13 @@ const STL1000: &str =
 /// flags even when MSVC is selected, and a rejection is a problem with the
 /// version to install.
 ///
-/// Mutation: skip clang-tidy's check, run it only for Clang, give it no
-/// `src`, or report it as the compiler; this test fails.
+/// Mutations:
+/// - skip clang-tidy's check
+/// - run it only for Clang
+/// - give it no `src`
+/// - report it as the compiler
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn clang_tidy_is_checked_against_the_standard_library() {
@@ -714,9 +723,9 @@ fn missing_llvm_tools_are_problems_and_missing_compilers_are_not() {
 
 /// A batch file standing in for an LLVM tool: it prints `version` (the
 /// lines `--version` would) and exits with `code`, whatever it is asked;
-/// but asked `/?`, it answers as the real tool does, clang-cl with its
-/// option list and the others by failing, so cuno takes it for the tool its
-/// file name says (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl /
+/// but given `/?`, it responds as the real tool does (clang-cl prints its
+/// option list, the others fail), so cuno takes it for the tool its file
+/// name names (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl /
 /// clang-format / clang-tidy)").
 fn fake_tool(version: &str, code: i32) -> String {
     let lines: String = version.lines().map(|l| format!("echo {l}\r\n")).collect();
@@ -1027,7 +1036,7 @@ fn without_llvm(empty: &Path, extra: Option<&Path>) -> Command {
 
 /// A compiler that is found but cannot be used, and is not the one asked
 /// for, is listed as `not usable` with the reason, not as `not found`, and
-/// is no problem.
+/// is not reported as a problem.
 ///
 /// Mutation: list it as `not found`, or count it as a problem; this test
 /// fails.
@@ -1443,10 +1452,13 @@ fn recording_tidy(version: &str) -> String {
 /// MSVC version (`docs/en/specs/toolchain.md`, "Minimum compiler
 /// versions"); and runs it in the resolved environment, as the build runs.
 ///
-/// Mutation: build doctor's check from the build's settings (no
-/// `CUNO_TEST`), or without the include directories or the version
-/// compile_commands.json writes, or run clang-tidy without the resolved
-/// environment; this test fails.
+/// Mutations:
+/// - build doctor's check from the build's settings (no `CUNO_TEST`)
+/// - build it without the include directories
+/// - build it without the version compile_commands.json writes
+/// - run clang-tidy without the resolved environment
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn clang_tidy_is_checked_on_compile_commands_json_s_command() {
@@ -1577,13 +1589,18 @@ fn a_configured_gcc_with_no_file_is_a_problem_whatever_is_diagnosed() {
 
 /// `cuno doctor` on Linux selects GCC with nothing named and names Clang
 /// as the other compiler, and with `--compiler clang` the reverse, each
-/// with its version and nothing of Windows: no Visual Studio, Windows SDK
+/// with its version and nothing Windows-specific: no Visual Studio, Windows SDK
 /// or standard library lines, and no msvc or clang-cl. clang-format and
 /// clang-tidy, which this machine may not have, are left out of what is
 /// compared.
 ///
-/// Mutation: give msvc or clang-cl an `Info` line on Linux, or report a
-/// Windows SDK or an MSVC toolset there; this test fails.
+/// Mutations:
+/// - give msvc an `Info` line on Linux
+/// - give clang-cl an `Info` line on Linux
+/// - report a Windows SDK there
+/// - report an MSVC toolset there
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(target_os = "linux")]
 fn doctor_names_gcc_and_clang_and_nothing_of_windows() {

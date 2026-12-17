@@ -1,8 +1,8 @@
 //! The compilers cuno can build with, and every fact about one that the rest
-//! of the crate branches on. Each fact is answered here by a match that
-//! names every compiler, so a new one does not compile until each is
-//! answered for it (`docs/en/specs/toolchain.md`, "Compiler abstraction").
-//! Elsewhere, code asks these questions rather than comparing kinds.
+//! of the crate branches on. Each fact is decided here by a match that
+//! names every compiler, so a new compiler does not compile until each fact
+//! is decided for it (`docs/en/specs/toolchain.md`, "Compiler abstraction").
+//! Elsewhere, code calls these methods rather than comparing kinds.
 
 use std::path::{Path, PathBuf};
 
@@ -48,7 +48,7 @@ pub enum Family {
     Gnu,
 }
 
-/// How a compiler says which headers a compile read
+/// How a compiler reports which headers a compile read
 /// (`docs/en/specs/build.md`, "Incremental and parallel builds").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dependencies {
@@ -103,8 +103,8 @@ impl CompilerKind {
     /// Whether finding it means running it, so that it is looked for only
     /// when it is wanted (`docs/en/specs/toolchain.md`, "MinGW (GCC)"):
     /// each GCC copy on `PATH` is run to learn what it is. The others are
-    /// found by their files. A new compiler must answer here before
-    /// detection can be asked for it.
+    /// found by their files. A new compiler must be handled here before
+    /// detection can look for it.
     pub fn found_by_running(self) -> bool {
         match self {
             CompilerKind::Gcc => true,
@@ -119,7 +119,7 @@ impl CompilerKind {
     /// Apple Clang; on Linux only GCC and Clang; on macOS only Apple Clang
     /// and Clang. The others are refused when selected
     /// (`docs/en/specs/toolchain.md`, "Linux", "macOS"). A new
-    /// compiler must answer here before it can be selected.
+    /// compiler must be handled here before it can be selected.
     pub fn builds_for(self, target: Target) -> bool {
         match target.os() {
             TargetOs::Windows => match self {
@@ -147,7 +147,7 @@ impl CompilerKind {
     /// MSVC ABI and borrow its toolset; elsewhere none does (cl and clang-cl
     /// are not available there, [`CompilerKind::builds_for`]). MinGW's GCC
     /// brings its own headers, libraries and runtime. A new compiler must
-    /// answer here before it can be selected.
+    /// be handled here before it can be selected.
     pub fn uses_msvc_toolset(self, host: HostOs) -> bool {
         match self {
             CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::ClangCl => {
@@ -170,9 +170,9 @@ impl CompilerKind {
 
     /// Whether it builds for `target` against the MSVC standard library,
     /// whose switches (`_HAS_EXCEPTIONS`) cuno sets and whose verdict on a
-    /// Clang it asks (`<yvals_core.h>`): on Windows cl and the Clangs do,
-    /// MinGW's GCC uses libstdc++; on Linux none does, every compiler
-    /// taking its own default library (`docs/en/specs/build.md`, "Settings
+    /// Clang it checks (`<yvals_core.h>`). On Windows cl and the Clangs do,
+    /// and MinGW's GCC uses libstdc++. On Linux none does; every compiler
+    /// takes its own default library (`docs/en/specs/build.md`, "Settings
     /// and flags"; `docs/en/specs/toolchain.md`, "Linux").
     pub fn uses_msvc_stl(self, target: Target) -> bool {
         match target.os() {
@@ -188,8 +188,9 @@ impl CompilerKind {
     /// root, where the steps run, when inside it: for GCC on Windows, whose
     /// assembler and linker need ASCII ([`Self::needs_ascii_paths`]), and
     /// for clang and clang-cl on Windows, whose lld-link and llvm-lib cannot
-    /// write into a directory holding `%`, so one above the project drops
-    /// out (`docs/en/specs/toolchain.md`, "Linker").
+    /// write into a directory holding `%`; naming from the root keeps a
+    /// directory above the project out of the path
+    /// (`docs/en/specs/toolchain.md`, "Linker").
     pub fn names_outputs_from_root(self, target: Target) -> bool {
         self.needs_ascii_paths(target) || self.writes_with_llvm(target)
     }
@@ -241,7 +242,7 @@ impl CompilerKind {
 
     /// Whether its linker finds a shared library's import library for
     /// `target` by several names, so that a recipe's install may name it
-    /// otherwise than cuno links it, and the build puts the one the linker
+    /// differently than cuno links it, and the build puts the one the linker
     /// would take for `-l<name>` in its place (the recipe's stand-ins):
     /// MinGW's `ld` accepts seven names ([`crate::flags::library_files`]);
     /// the MSVC ABI's linkers take `<name>.lib` only, and Linux and macOS
@@ -259,10 +260,11 @@ impl CompilerKind {
         }
     }
 
-    /// The C++ driver beside `program`, named as `program` is: GCC's `gcc`
-    /// read `g++` (`gcc-13` gives `g++-13`, `gcc.exe` `g++.exe`), Clang's
-    /// `clang` read `clang++` (`clang-18` gives `clang++-18`), every other
-    /// driver itself. The C++ link takes it where `program` adds no C++
+    /// The C++ driver beside `program`, named the way `program` is: for GCC,
+    /// `gcc` replaced by `g++` (`gcc-13` gives `g++-13`, `gcc.exe` gives
+    /// `g++.exe`); for Clang, `clang` replaced by `clang++` (`clang-18` gives
+    /// `clang++-18`); for every other driver, the driver itself. The C++
+    /// link uses it where `program` adds no C++
     /// standard library ([`CompilerKind::link_driver`]), and a recipe's
     /// CMake is told it as its C++ compiler on every target, so both name
     /// the C++ driver of the version cuno chose (`docs/en/specs/build.md`,
@@ -280,7 +282,7 @@ impl CompilerKind {
                 // GCC's, whose C++ library the objects were not built for.
                 Some(rest) => program.with_file_name(format!("g++{rest}")),
                 // A name that does not start with `gcc` (a cross
-                // compiler's `x86_64-w64-mingw32-gcc`) says no suffix to
+                // compiler's `x86_64-w64-mingw32-gcc`) has no suffix to
                 // keep: the plain `g++` beside it, with its extension.
                 None => {
                     let mut name = std::ffi::OsString::from("g++");
@@ -308,12 +310,12 @@ impl CompilerKind {
     }
 
     /// The driver that links objects compiled by `program` for `target`,
-    /// when any is C++ (`cxx`): GCC's `gcc` adds no C++ standard library,
-    /// so C++ links with its [`CompilerKind::cxx_driver`], `g++`; and on
-    /// Linux and macOS Clang's `clang` (Apple's too) none either, so C++
-    /// links with its `clang++` (`docs/en/specs/build.md`, "Linking"). Every other
-    /// driver links both languages: on Windows the objects name the MSVC
-    /// standard library themselves.
+    /// when any is C++ (`cxx`). GCC's `gcc` adds no C++ standard library,
+    /// so C++ links with its [`CompilerKind::cxx_driver`], `g++`. On Linux
+    /// and macOS Clang's `clang` (Apple's too) adds none either, so C++
+    /// links with its `clang++` (`docs/en/specs/build.md`, "Linking"). Every
+    /// other driver links both languages: on Windows the objects name the
+    /// MSVC standard library themselves.
     pub fn link_driver(self, target: Target, program: &Path, cxx: bool) -> PathBuf {
         // Clang's `clang` adds no C++ standard library outside the MSVC ABI,
         // the only ABI cuno's Clang builds COFF for.
@@ -361,7 +363,7 @@ impl CompilerKind {
         }
     }
 
-    /// How it says which headers a compile read.
+    /// How it reports which headers a compile read.
     pub fn dependencies(self) -> Dependencies {
         match self {
             CompilerKind::Msvc => Dependencies::SourceDependencies,
@@ -403,7 +405,7 @@ impl CompilerKind {
                 minor: 0,
                 patch: 0,
             },
-            // Apple's numbers: Xcode 16, LLVM 17's equal (`toolchain.md`,
+            // Apple's numbering: Xcode 16, equivalent to LLVM 17 (`toolchain.md`,
             // "Minimum compiler versions").
             CompilerKind::AppleClang => Version {
                 major: 16,
@@ -441,9 +443,9 @@ mod tests {
     use super::*;
 
     /// On Windows every kind but GCC uses an MSVC toolset, and none does
-    /// elsewhere. Every kind is asked, so a new one is too.
+    /// elsewhere. Every kind is tested, so a new one will be too.
     ///
-    /// Mutation: answer false for clang on Windows, true elsewhere, or true
+    /// Mutation: return false for clang on Windows, true elsewhere, or true
     /// for GCC; this test fails.
     #[test]
     fn which_kinds_use_an_msvc_toolset() {
@@ -458,15 +460,16 @@ mod tests {
         }
     }
 
-    /// Every compiler builds for Windows; only GCC and Clang build for
-    /// Linux.
-    ///
     /// Every compiler but Apple Clang builds for Windows; GCC and Clang for
     /// Linux; Apple Clang and Clang for macOS.
     ///
-    /// Mutation: let cl or clang-cl build for Linux or macOS, GCC for
-    /// macOS, Apple Clang anywhere but macOS, or refuse one of the others;
-    /// this test fails.
+    /// Mutations:
+    /// - let cl or clang-cl build for Linux or macOS
+    /// - let GCC build for macOS
+    /// - let Apple Clang build anywhere but macOS
+    /// - refuse one of the others
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_gcc_and_clang_build_for_linux() {
         let builds = |target| -> Vec<bool> {
@@ -481,7 +484,7 @@ mod tests {
         assert_eq!(builds(macos), [false, true, false, false, true]);
     }
 
-    /// Mutation: answer true for clang, clang-cl or GCC, or false for MSVC;
+    /// Mutation: return true for clang, clang-cl or GCC, or false for MSVC;
     /// this test fails.
     #[test]
     fn only_cl_echoes_the_source_name() {
@@ -494,7 +497,7 @@ mod tests {
     /// cl and GCC check by compiling, as their checks alone miss what code
     /// generation raises; the LLVM drivers check syntax.
     ///
-    /// Mutation: change the answer for any compiler; this test fails.
+    /// Mutation: change the result for any compiler; this test fails.
     #[test]
     fn cl_and_gcc_check_by_compiling() {
         let by_compiling: Vec<bool> = CompilerKind::ALL
@@ -609,10 +612,10 @@ mod tests {
     }
 
     /// Only MinGW's GCC may find a shared library's import library under
-    /// another name, and only on Windows. Every kind and target is asked,
-    /// so a new one is too.
+    /// another name, and only on Windows. Every kind and target is tested,
+    /// so a new one will be too.
     ///
-    /// Mutation: answer true for Clang on Windows, or for GCC on Linux or
+    /// Mutation: return true for Clang on Windows, or for GCC on Linux or
     /// macOS; this test fails.
     #[test]
     fn only_mingw_finds_an_import_library_by_several_names() {
@@ -630,7 +633,7 @@ mod tests {
     }
 
     /// MSVC and both Clangs write a PDB on Windows, GCC does not, and
-    /// nothing does off Windows. Every kind and target is asked.
+    /// nothing does off Windows. Every kind and target is tested.
     ///
     /// Mutation: make Clang on Windows false, or any kind on Linux or macOS
     /// true; this test fails.
@@ -649,7 +652,7 @@ mod tests {
 
     /// Only MinGW's GCC opens paths in the ANSI code page.
     ///
-    /// Mutation: change the answer for any compiler on Windows; this test
+    /// Mutation: change the result for any compiler on Windows; this test
     /// fails.
     #[test]
     fn only_gcc_needs_ascii_paths() {
@@ -660,10 +663,10 @@ mod tests {
         assert_eq!(ascii, [false, false, false, true, false]);
     }
 
-    /// On Windows the Clangs' links and libraries are LLVM's, which cannot
-    /// write into a directory holding `%`, and so are named from the root
-    /// with GCC's;
-    /// MSVC's are not, and nothing is off Windows.
+    /// On Windows the Clangs' links and libraries are written by LLVM's
+    /// tools, which cannot write into a directory holding `%`, so they are
+    /// named from the root, as GCC's are. MSVC's are not, and nothing is
+    /// off Windows.
     ///
     /// Mutation: make another compiler LLVM's writer, leave a Clang out, or
     /// stop naming GCC's or the Clangs' outputs from the root; this test
@@ -705,7 +708,7 @@ mod tests {
         assert_eq!(ascii, [false, false, false, false, false]);
     }
 
-    /// Mutation: say any compiler but GCC does not use the MSVC standard
+    /// Mutation: claim any compiler but GCC does not use the MSVC standard
     /// library on Windows, or that GCC does; this test fails.
     #[test]
     fn only_gcc_brings_its_own_standard_library() {
@@ -719,7 +722,7 @@ mod tests {
     /// On Linux no compiler builds against the MSVC standard library, so
     /// Clang there gets no `_HAS_EXCEPTIONS` and no `<yvals_core.h>` probe.
     ///
-    /// Mutation: say Linux Clang (or any Linux compiler) uses the MSVC
+    /// Mutation: claim Linux Clang (or any Linux compiler) uses the MSVC
     /// standard library; this test fails.
     #[test]
     fn no_linux_compiler_uses_the_msvc_standard_library() {
@@ -730,7 +733,7 @@ mod tests {
         assert_eq!(msvc_stl, [false, false, false, false, false]);
     }
 
-    /// Mutation: say cl or GCC borrows a toolset, or a Clang does not; this
+    /// Mutation: claim cl or GCC borrows a toolset, or a Clang does not; this
     /// test fails.
     #[test]
     fn only_the_clangs_borrow_an_msvc_toolset() {
@@ -750,7 +753,7 @@ mod tests {
         );
     }
 
-    /// Mutation: change any answer for any compiler; this test fails.
+    /// Mutation: change any result for any compiler; this test fails.
     #[test]
     fn each_compiler_answers_its_properties() {
         let answers: Vec<_> = CompilerKind::ALL

@@ -17,7 +17,7 @@ use crate::{ResolveOptions, shown_source};
 /// line, then each file's SHA-256 and its path inside it, `/`-separated.
 pub const RECORD: &str = ".cuno-vendor";
 
-/// What a copy is being made under until it is put in place.
+/// The temporary name a copy is made under until it is put in place.
 const PARTIAL: &str = ".cuno-partial";
 
 /// The Git files of a copied source, which would take effect in the user's
@@ -91,7 +91,7 @@ pub fn vendor(
 }
 
 /// Makes `dir` hold `copies` and nothing else of cuno vendor's, returning
-/// how each copy made is shown. Nothing is written until every copy there
+/// the line shown for each copy made. Nothing is written until every copy there
 /// is known to be as it was made; a copy is made under a temporary name and
 /// then put in place, and the copies no longer used are removed last.
 fn sync(dir: &Path, copies: &[Copy]) -> Result<Vec<String>, ConfigError> {
@@ -128,8 +128,9 @@ fn sync(dir: &Path, copies: &[Copy]) -> Result<Vec<String>, ConfigError> {
     Ok(made)
 }
 
-/// `copy`'s files at `to`, with the record: every file of the source but
-/// Git's own, and the top-level record of a source that is itself a copy.
+/// Writes `copy`'s files at `to`, with the record: every file of the
+/// source except Git's own, and the top-level record of a source that is
+/// itself a copy.
 fn make(copy: &Copy, to: &Path) -> Result<(), ConfigError> {
     if to.exists() {
         std::fs::remove_dir_all(to).map_err(|e| write_error(to, &e))?;
@@ -153,7 +154,8 @@ fn tree(from: &Path, to: &Path, at: &Path, record: &mut Vec<String>) -> Result<(
         }
         let source = entry.path();
         let kind = entry.file_type().map_err(|e| read_error(&source, &e))?;
-        // A junction too: what it points at is not the source's.
+        // A junction is refused too: what it points at is not part of the
+        // source.
         if kind.is_symlink() {
             return Err(plain(format!(
                 "cannot vendor {}, which is a link",
@@ -181,10 +183,10 @@ fn line(file: &Path, inside: &Path) -> Result<String, ConfigError> {
 }
 
 /// The copies in `dir`, each by its name with the source it was made from,
-/// all as cuno vendor made them; the first that is not, edited or not made
-/// by cuno vendor, is an error that names it. A copy left half-made by an
-/// interrupted run is removed. Checked before anything is fetched, so an
-/// edit is told of offline too.
+/// all as cuno vendor made them. The first copy that is not (it was edited,
+/// or cuno vendor did not make it) is an error that names it. A copy left
+/// half-made by an interrupted run is removed. This is checked before
+/// anything is fetched, so an edit is reported offline too.
 pub fn unedited(dir: &Path) -> Result<BTreeMap<String, String>, ConfigError> {
     let mut present = BTreeMap::new();
     if !dir.is_dir() {
@@ -243,7 +245,7 @@ pub fn unedited(dir: &Path) -> Result<BTreeMap<String, String>, ConfigError> {
     Ok(present)
 }
 
-/// The record's lines for the files under `dir`, but the record itself.
+/// The record's lines for the files under `dir`, except the record itself.
 fn walk(dir: &Path, at: &Path, out: &mut Vec<String>) -> Result<(), ConfigError> {
     for entry in std::fs::read_dir(dir).map_err(|e| read_error(dir, &e))? {
         let entry = entry.map_err(|e| read_error(dir, &e))?;
@@ -300,17 +302,22 @@ mod tests {
         }
     }
 
-    /// A copy holds the source's files but Git's, with a record of them and
+    /// A copy holds the source's files except Git's, with a record of them and
     /// their source, and `vendor/` keeps Git from converting line endings;
     /// a rerun with the same source copies nothing, a changed source is
     /// copied anew, an unused copy is removed, and a half-made copy left by
     /// an interrupted run is cleared (`docs/en/specs/dependencies.md`,
     /// "vendor (dependencies kept in the repository)").
     ///
-    /// Mutation: copy `.git`, `.gitignore` or `.gitattributes`, leave the
-    /// source out of the record, copy again when nothing changed, keep a
-    /// copy whose source changed, keep an unused copy, or leave a partial
-    /// one; this test fails.
+    /// Mutations:
+    /// - copy `.git`, `.gitignore` or `.gitattributes`
+    /// - leave the source out of the record
+    /// - copy again when nothing changed
+    /// - keep a copy whose source changed
+    /// - keep an unused copy
+    /// - leave a partial copy
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_copy_follows_its_source_and_nothing_else() {
         let root = tempfile::tempdir().unwrap();
@@ -355,9 +362,13 @@ mod tests {
     /// link in it are each refused, and nothing in `vendor/` changes; a
     /// record with CRLF line endings still reads.
     ///
-    /// Mutation: take an edited copy, or one with no record, as unedited,
-    /// follow a link, remove an unused copy before the copies are made, or
-    /// read a CRLF record as edited; this test fails.
+    /// Mutations:
+    /// - take an edited copy, or one with no record, as unedited
+    /// - follow a link
+    /// - remove an unused copy before the copies are made
+    /// - read a CRLF record as edited
+    ///
+    /// Each makes this test fail.
     // Written for Windows (its paths, names or programs); runs on
     // Linux once #614 rewrites it.
     #[cfg(windows)]

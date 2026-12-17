@@ -158,7 +158,7 @@ fn fix_fixes_the_source() {
 
 /// `--fix` never rewrites a file outside the package: a source whose fix
 /// would also change a declaration in an `include-dirs` header is left
-/// unfixed and said to be; a compile error in such a header is shown and
+/// unfixed and reported as unfixed; a compile error in such a header is shown and
 /// fails the run.
 ///
 /// Mutation: apply fixes without looking where they go, or drop a foreign
@@ -370,9 +370,13 @@ fn lint_refuses_target_as_the_build_commands_do() {
 /// directory for analysing comes after those checks, so a missing
 /// temporary directory never reaches it.
 ///
-/// Mutation: name lint's directories `cuno-build-`, run the build's
-/// check before compiling for lint, drop the help, or give Linux the
-/// Windows help (`TMP` and `TEMP`); this test fails.
+/// Mutations:
+/// - name lint's directories `cuno-build-`
+/// - run the build's check before compiling for lint
+/// - drop the help
+/// - give Linux the Windows help (`TMP` and `TEMP`)
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_missing_temporary_directory_stops_lint_with_the_shared_help() {
     for compiler in compilers() {

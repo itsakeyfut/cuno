@@ -177,9 +177,13 @@ fn triggered(trigger: &str, args: &[&str], extra: &[(&str, &str)]) -> Run {
 /// stderr is not a terminal and no `--color` was given, and the process exits
 /// with the error's class (3 for a setup problem).
 ///
-/// Mutation: drop the `std::process::exit` call in `main`, print the help
-/// before the error in `report`, make `Env::from_process` return an empty
-/// environment, or pass `true` as the terminal flag; this test fails.
+/// Mutations:
+/// - drop the `std::process::exit` call in `main`
+/// - print the help before the error in `report`
+/// - make `Env::from_process` return an empty environment
+/// - pass `true` as the terminal flag
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_error_exits_with_its_class_and_prints_error_and_help() {
     triggered("setup-error", &[], &[]).assert(

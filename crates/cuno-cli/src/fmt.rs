@@ -16,11 +16,12 @@ use cuno_tools::targets::{self, Targets, relative};
 
 use crate::build::{boxed, chosen_members, in_project_or_workspace};
 
-/// Formats the code of the packages around `cwd`, a workspace's members as
-/// `packages` (`-p`) or where it ran chooses, each with its own `[fmt]`, or
-/// with `check` only says which files are not formatted; returns the exit
-/// code: 1 when `check` found one, else 0. No compiler is detected or
-/// selected, only clang-format (`dev-tools.md`, "Target files").
+/// Formats the code of the packages around `cwd`: the workspace members in
+/// `packages` (`-p`), or those selected by the directory cuno runs in, each
+/// with its own `[fmt]`. With `check`, only reports which files are not
+/// formatted. Returns the exit code: 1 when `check` found an unformatted
+/// file, else 0. No compiler is detected or selected, only clang-format
+/// (`dev-tools.md`, "Target files").
 #[allow(clippy::too_many_arguments)]
 pub fn fmt(
     check: bool,
@@ -41,8 +42,8 @@ pub fn fmt(
     // are written.
     settings.members = crate::members_as_written(&settings, env, host, cwd)?;
     let chosen = chosen_members(&settings, packages)?;
-    // Files are named from the workspace's root in one, from the package's
-    // otherwise.
+    // Paths are shown relative to the workspace root in a workspace, and
+    // relative to the package root otherwise.
     let base = settings
         .workspace
         .as_ref()
@@ -132,7 +133,7 @@ pub fn fmt(
         }
         return Ok(i32::from(failed || !changed.is_empty()));
     }
-    // Said even when another file failed: these were rewritten.
+    // Reported even when another file failed, since these were rewritten.
     let noun = if changed.len() == 1 { "file" } else { "files" };
     shell.status("Formatted", format!("{} {noun}", changed.len()));
     Ok(i32::from(failed))

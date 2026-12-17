@@ -28,9 +28,14 @@ fn built() -> Project {
 /// `cuno clean` removes the whole output directory and counts the files;
 /// a second run finds none; `-q` says nothing.
 ///
-/// Mutation: leave the directory, count directories or only the top level,
-/// fail on a directory that is not there, or print under `-q`; this test
-/// fails.
+/// Mutations:
+/// - leave the directory
+/// - count directories
+/// - count only the top level
+/// - fail on a directory that is not there
+/// - print under `-q`
+///
+/// Each of these makes this test fail.
 #[test]
 fn clean_removes_the_output_directory() {
     let project = built();

@@ -84,10 +84,15 @@ support::per_compiler! {
     /// was removed; with the executable removed too, `cuno build`, `cuno
     /// check` and `cuno test` succeed and `cuno run` has nothing to run.
     ///
-    /// Mutation: plan no archive, rerun it on every build, leave `ar`'s old
-    /// archive in place, leave `MY_LIB_API` undefined or the public headers
-    /// off the include path, or refuse a package with `[lib]` and no
-    /// executable; this test fails.
+    /// Mutations:
+    /// - plan no archive
+    /// - rerun it on every build
+    /// - leave `ar`'s old archive in place
+    /// - leave `MY_LIB_API` undefined
+    /// - leave the public headers off the include path
+    /// - refuse a package with `[lib]` and no executable
+    ///
+    /// Each of these makes this test fail.
     a_static_library_builds_beside_its_program = static_library,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -172,9 +177,13 @@ support::per_compiler! {
     /// and an empty `<NAME>_API`; a body source in it is refused, as is a
     /// static library with no body source (exit code 3).
     ///
-    /// Mutation: archive a header-only library, give its macro a value,
-    /// accept a body source in it, or accept an empty static body; this
-    /// test fails.
+    /// Mutations:
+    /// - archive a header-only library
+    /// - give its macro a value
+    /// - accept a body source in it
+    /// - accept an empty static body
+    ///
+    /// Each of these makes this test fail.
     a_header_only_library_makes_nothing = header_only,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -352,12 +361,19 @@ support::per_compiler! {
     /// A link that fails shows its own error. A program package whose
     /// `link-flags` ask for an import library gets it, on every compiler.
     ///
-    /// Mutation: plan no DLL, put it in `lib/`, leave `<NAME>_API` empty for
-    /// shared, drop the import-library flag, judge the step by the DLL alone,
-    /// show link.exe's line, accept a DLL with no import library, call a
-    /// failed link one that exports nothing, drop what that link printed,
-    /// or tell every executable to write no import library; this test
-    /// fails.
+    /// Mutations:
+    /// - plan no DLL
+    /// - put it in `lib/`
+    /// - leave `<NAME>_API` empty for shared
+    /// - drop the import-library flag
+    /// - judge the step by the DLL alone
+    /// - show link.exe's line
+    /// - accept a DLL with no import library
+    /// - report a failed link as one that exports nothing
+    /// - drop what that link printed
+    /// - tell every executable to write no import library
+    ///
+    /// Each of these makes this test fail.
     a_shared_library_builds_a_dll_and_its_import_library = shared_library,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -445,9 +461,9 @@ fn shared_library(name: &str, compiler: Compiler) {
         let header = p.path().join("include/my-lib/add.h");
         let text = std::fs::read_to_string(&header).unwrap();
         std::fs::write(&header, text.replace("MY_LIB_API ", "")).unwrap();
-        // A flag link.exe warns about and ignores, so the link has
-        // something of its own to say (LNK4044); with no executable, only
-        // the DLL's link says it.
+        // A flag link.exe warns about and ignores, so the link prints a
+        // warning of its own (LNK4044); with no executable, only the DLL's
+        // link prints it.
         std::fs::remove_file(p.path().join("src/main.cpp")).unwrap();
         let manifest = std::fs::read_to_string(p.path().join("Cuno.toml")).unwrap();
         std::fs::write(
@@ -563,11 +579,14 @@ support::per_compiler! {
     /// without `<NAME>_API` is not exported; one with it is
     /// (`docs/en/specs/build.md`, "Output" and "Linking").
     ///
-    /// Mutation: drop the executable's `-Wl,-rpath,$ORIGIN`, the shared
-    /// library's `-soname` or its rpath, give the test executables `""`
-    /// for the profile's directory, drop `-fvisibility=hidden`, or put the
-    /// profile's directory on the tests' `PATH` as on Windows; this test
-    /// fails.
+    /// Mutations:
+    /// - drop the executable's `-Wl,-rpath,$ORIGIN`
+    /// - drop the shared library's `-soname` or its rpath
+    /// - give the test executables `""` for the profile's directory
+    /// - drop `-fvisibility=hidden`
+    /// - put the profile's directory on the tests' `PATH` as on Windows
+    ///
+    /// Each of these makes this test fail.
     a_linux_shared_library_is_found_beside_its_programs = linux_shared_library,
     [clang = Clang, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }

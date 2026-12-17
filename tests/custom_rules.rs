@@ -387,9 +387,13 @@ fn off_windows_a_program_that_cannot_run_is_passed_over() {
 /// and the rule runs before them. The rule takes 1.5 s, so a compile that
 /// did not wait for it would start first and miss the header.
 ///
-/// Mutation: leave the generated-files directory off the include path, let
-/// a compile or a check start before the package's rules, or plan no rules
-/// for a check; this test fails.
+/// Mutations:
+/// - leave the generated-files directory off the include path
+/// - let a compile start before the package's rules
+/// - let a check start before the package's rules
+/// - plan no rules for a check
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_generated_header_is_found_by_the_package_sources() {
     let Some(name) = compiler() else { return };
@@ -659,9 +663,14 @@ fn generating_project() -> Project {
 /// directory is outside the project, where their objects are named from
 /// the generated-files directory.
 ///
-/// Mutation: leave generated sources out of the body, out of a release
-/// build or a check, leave out a rule's second output or a C one, or add
-/// them to compile_commands.json's sources twice; this test fails.
+/// Mutations:
+/// - leave generated sources out of the body
+/// - leave them out of a release build or a check
+/// - leave out a rule's second output
+/// - leave out a rule's C output
+/// - add them to compile_commands.json's sources twice
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_generated_source_is_compiled_with_the_package() {
     let Some(name) = compiler() else { return };

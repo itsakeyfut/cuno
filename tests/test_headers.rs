@@ -635,9 +635,13 @@ cuno_test("twice doubles") { cuno_check_eq(twice(2), 4); }
 /// from their own places. `--exact` runs the first registration, here the
 /// one that passes.
 ///
-/// Mutation: list each name once, drop a field from the `test` record,
-/// write another api than `macro` or another unit than 0, or run the last
-/// registration of a name; this test fails.
+/// Mutations:
+/// - list each name once
+/// - drop a field from the `test` record
+/// - write another api than `macro`, or another unit than 0
+/// - run the last registration of a name
+///
+/// Each of these makes this test fail.
 #[test]
 fn every_registration_is_listed_with_its_place() {
     for &compiler in COMPILERS {
@@ -954,9 +958,12 @@ fn a_normal_build_compiles_no_test() {
 /// compiles to nothing that needs the runtime (testing.md, "Tests that
 /// expect a crash", "Common rules").
 ///
-/// Mutation: write no record or another text, pass the text through an
-/// old-style cast, or leave `cuno_expect_crash` undefined without
-/// `CUNO_TEST`; this test fails.
+/// Mutations:
+/// - write no record, or another text
+/// - pass the text through an old-style cast
+/// - leave `cuno_expect_crash` undefined without `CUNO_TEST`
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_crash_test_registers_and_builds_cleanly() {
     let source = |name: &str| {
@@ -2200,10 +2207,15 @@ cuno_test("cxx_require_ge") { cuno_require_ge(1, 2); cuno_check(false); }
 /// `require` fails on its own operator and ends the test, in C++20 and
 /// C++23 (testing.md, "Writing tests: macro API").
 ///
-/// Mutation: give `signed char`, `short` or `long` the unsigned kind, or
-/// `unsigned long` the signed kind (where `long` is 64 bits), among C++'s
-/// `cuno_test_value_of` overloads; point any of `cuno_require_lt`, `_le`,
-/// `_gt`, `_ge` at another operator, or make it go on; this test fails.
+/// Mutations:
+/// - among C++'s `cuno_test_value_of` overloads, give `signed char`, `short`
+///   or `long` the unsigned kind
+/// - among the same overloads, give `unsigned long` the signed kind (where
+///   `long` is 64 bits)
+/// - point any of `cuno_require_lt`, `_le`, `_gt`, `_ge` at another operator
+/// - make any of them go on after failing
+///
+/// Each of these makes this test fail.
 #[test]
 fn cxx_value_types_and_ordering_requires_report_exactly() {
     let ulong_max = if cfg!(windows) {
@@ -2810,9 +2822,12 @@ fn the_c_approximation_widens_without_warnings() {
 /// digits a `float` would lose, and C++ widens the same. Every check here
 /// holds only if that is so, so the test passes with nothing failed.
 ///
-/// Mutation: route `unsigned long long` to the signed helper, `int` or
-/// `long long` to the unsigned one, or `double` through `float`, in C's
-/// `CUNO_TEST_WIDE`; this test fails.
+/// Mutations: in C's `CUNO_TEST_WIDE`,
+/// - route `unsigned long long` to the signed helper
+/// - route `int` or `long long` to the unsigned one
+/// - route `double` through `float`
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_approximation_compares_each_type_s_own_value() {
     const C: &str = "#include <cuno/test.h>\n#include <limits.h>\n\n\
@@ -2913,8 +2928,14 @@ fn the_promised_warning_flags_are_the_spec_s() {
 /// A"). The roadmap and the changelog, which record what each milestone
 /// and release delivered, still may.
 ///
-/// Mutation: write `#include <cuno/test.hpp>` back into a template, an
-/// example, a guide, the README or `cuno new`'s source; this test fails.
+/// Mutations: write `#include <cuno/test.hpp>` back into
+/// - a template
+/// - an example
+/// - a guide
+/// - the README
+/// - `cuno new`'s source
+///
+/// Each of these makes this test fail.
 #[test]
 fn the_cxx20_api_is_named_nowhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -9,14 +9,15 @@ use crate::compiler::CompilerKind;
 use crate::{Target, TargetOs};
 
 /// The tool that makes a static library for `target` from objects
-/// compiled by `program`: on Windows the toolset's `lib.exe` beside cl,
+/// compiled by `program`. On Windows: the toolset's `lib.exe` beside cl,
 /// LLVM's `llvm-lib` beside either Clang (which builds for the MSVC ABI),
-/// and the `ar` beside GCC; on Linux the `ar` beside GCC, and the
-/// `llvm-ar` beside Clang, named with the driver's version suffix
-/// (`clang-22` gives `llvm-ar-22`), or where `exists` finds no such file
-/// the `ar` beside it, or else `ar` on `PATH` (`docs/en/specs/build.md`,
-/// "Building a library"). Taken from beside the driver, so it is the copy
-/// of the toolchain the compile used, whichever copy was chosen.
+/// and the `ar` beside GCC. On Linux: the `ar` beside GCC, and for Clang
+/// the `llvm-ar` beside it, named with the driver's version suffix
+/// (`clang-22` gives `llvm-ar-22`); when `exists` finds no such file, the
+/// `ar` beside Clang, or else `ar` on `PATH` (`docs/en/specs/build.md`,
+/// "Building a library"). The tool is taken from beside the driver, so it
+/// belongs to the same copy of the toolchain as the compiler that was
+/// chosen.
 pub fn archiver(
     target: Target,
     kind: CompilerKind,
@@ -156,9 +157,13 @@ mod tests {
     /// Each compiler's tool, file name and arguments, as the table in
     /// build.md, "Building a library", gives them.
     ///
-    /// Mutation: give clang `lib.exe` or GCC `<name>.lib`, give llvm-lib
-    /// `/NOLOGO` or lib.exe none, or put the objects before the output; this
-    /// test fails.
+    /// Mutations:
+    /// - give clang `lib.exe`
+    /// - give GCC `<name>.lib`
+    /// - give llvm-lib `/NOLOGO`, or give lib.exe no `/NOLOGO`
+    /// - put the objects before the output
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_compiler_archives_with_the_tool_beside_it() {
         let objects = [PathBuf::from("a.obj"), PathBuf::from("b.obj")];

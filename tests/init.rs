@@ -14,8 +14,8 @@ const GITIGNORE: &str = "# What cuno makes, which is not edited by hand: the bui
                          # Visual Studio (cuno ide vs).\n\
                          target/\n.cuno/\ncompile_commands.json\n.clang-format\n.clang-tidy\n/*.sln\n";
 
-/// The compiler a test builds with when what it tests is no compiler's:
-/// the host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
+/// The compiler a test builds with when what it tests does not depend on
+/// the compiler: the host's own, MSVC on Windows, GCC on Linux and Apple Clang on macOS.
 #[cfg(windows)]
 const HOST: (&str, Compiler) = ("msvc", Compiler::Msvc);
 #[cfg(target_os = "linux")]
@@ -158,8 +158,13 @@ fn programs_in_src_bin_or_a_capitalised_src_are_enough() {
 /// A directory with no sources gets `cuno new`'s sample; sources in
 /// `target/`, in a hidden directory or in another package do not count.
 ///
-/// Mutation: write only `Cuno.toml` there, or look in `target/`, in a
-/// hidden directory, or in another package; this test fails.
+/// Mutations:
+/// - write only `Cuno.toml` there
+/// - look in `target/`
+/// - look in a hidden directory
+/// - look in another package
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_directory_with_no_sources_of_its_own_gets_the_sample() {
     let p = Project::new()
@@ -189,9 +194,13 @@ fn a_directory_with_no_sources_of_its_own_gets_the_sample() {
 /// `target` deeper down is an ordinary directory (`docs/en/specs/commands.md`,
 /// "`cuno init [path]`").
 ///
-/// Mutation: look in `src/` by a walk that skips hidden directories, compare
-/// `target` as written, skip `target` at any depth, or follow links outside
-/// `src/`; this test fails.
+/// Mutations:
+/// - look in `src/` by a walk that skips hidden directories
+/// - compare `target` as written
+/// - skip `target` at any depth
+/// - follow links outside `src/`
+///
+/// Each of these makes this test fail.
 #[test]
 fn inside_src_init_sees_what_the_build_sees() {
     let hidden = Project::new().file("src/.gen/helper.c", "");
@@ -544,8 +553,13 @@ fn the_builds_own_refusals_stop_it() {
 /// gains only cuno's lines it lacked, in its own line ending; one that has
 /// them all, spaces around them or not, is left as it is.
 ///
-/// Mutation: write the template over it, add every line, add them with LF,
-/// or compare lines with their spaces; this test fails.
+/// Mutations:
+/// - write the template over it
+/// - add every line
+/// - add them with LF
+/// - compare lines with their spaces
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_existing_gitignore_gains_only_the_missing_lines() {
     let p = Project::new()
@@ -580,10 +594,14 @@ fn an_existing_gitignore_gains_only_the_missing_lines() {
 /// writing nothing. (The build is checked with MSVC alone: which compiler
 /// builds the library is the build's own tests' concern.)
 ///
-/// Mutation: drop `--lib` in `cuno init`, still require an executable,
-/// refuse an entry file beside the library, skip the `.gitignore` with
-/// `--lib`, or write the sample beside sources outside `src/`; this test
-/// fails.
+/// Mutations:
+/// - drop `--lib` in `cuno init`
+/// - still require an executable
+/// - refuse an entry file beside the library
+/// - skip the `.gitignore` with `--lib`
+/// - write the sample beside sources outside `src/`
+///
+/// Each of these makes this test fail.
 #[test]
 fn lib_makes_a_library_package_or_a_manifest_for_one() {
     if require(HOST.1, Language::C, "x.c", "x.exe").is_none() {

@@ -1,7 +1,7 @@
 //! `cuno metadata`: the project, or the workspace, as versioned JSON, for
 //! IDEs, editors and other tools (`docs/en/specs/commands.md`, "`cuno
-//! metadata`"). The `cuno ide` commands read the same [`Metadata`], so
-//! what they name is what this reports.
+//! metadata`"). The `cuno ide` commands read the same [`Metadata`], so what
+//! they name matches what this reports.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -18,8 +18,8 @@ use serde::Serialize;
 use crate::CunoError;
 use crate::build::{boxed, in_project_or_workspace};
 
-/// The version of the format: raised when a field changes its meaning or
-/// goes, not when one is added.
+/// The version of the format: raised when a field changes its meaning or is
+/// removed, not when one is added.
 pub(crate) const FORMAT_VERSION: u32 = 1;
 
 /// The project as `cuno metadata` reports it.
@@ -31,10 +31,10 @@ pub(crate) struct Metadata {
     pub workspace_root: Option<String>,
     /// The output directory.
     pub target_directory: String,
-    /// The compiler a build selects, when one can be.
+    /// The compiler a build selects, when one can be selected.
     pub compiler: Option<Compiler>,
-    /// The members the command acts on, then every dependency, a
-    /// dependency's own before it.
+    /// The members the command acts on, then every dependency, each
+    /// dependency's own dependencies before it.
     pub packages: Vec<Package>,
 }
 
@@ -90,9 +90,9 @@ fn shown(path: &Path) -> String {
 /// package's custom ones (`docs/en/specs/commands.md`, "`cuno metadata`").
 const PROFILES: [(&str, Profile); 2] = [("dev", Profile::DEV), ("release", Profile::RELEASE)];
 
-/// The metadata of `settings`'s project, the members `packages` names in a
-/// workspace, with the compiler `compiler` would be (`None` when none can
-/// be selected).
+/// The metadata of `settings`'s project: in a workspace, of the members
+/// `packages` names. The compiler is the one `compiler` would select
+/// (`None` when none can be selected).
 pub(crate) fn describe(
     settings: &Settings,
     packages: &[String],
@@ -157,7 +157,8 @@ fn source_of(settings: &Settings, name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Every dependency of `package` not yet `seen`, its own first, into `out`.
+/// Pushes every dependency of `package` not yet `seen` into `out`, its own
+/// dependencies first.
 fn dependencies_of(
     settings: &Settings,
     package: &ResolvedPackage,
@@ -189,12 +190,12 @@ fn dependencies_of(
     Ok(())
 }
 
-/// `resolved` described: a member's programs, library and tests, a
-/// dependency's library alone, even one that is a member of the workspace
-/// (`commands.md`, "`cuno metadata`"). A member, given with the `env` its
-/// rules are planned in, whose sources the build would refuse
-/// (`cuno_build::sources::accepted`) has no targets, and the reason goes
-/// to `warnings`.
+/// `resolved` described: a member's programs, library and tests, and only
+/// the library of a dependency, even one that is a member of the workspace
+/// (`commands.md`, "`cuno metadata`"). A member whose sources the build
+/// would refuse (`cuno_build::sources::accepted`), checked with the `env`
+/// its rules are planned in, has no targets, and the reason goes to
+/// `warnings`.
 fn package(
     settings: &Settings,
     resolved: &ResolvedPackage,
@@ -211,14 +212,15 @@ fn package(
         |profile| Layout::new(&settings.target_dir, profile, resolved.root(), host, target);
     let mut targets = Vec::new();
     let sources = if let Some(env) = member {
-        // An editor wants the shape most while the package is half made.
+        // An editor needs the package's shape most while the package is
+        // half written.
         let members: Vec<_> = (settings.members.iter())
             .map(|m| m.root().to_owned())
             .collect();
         // Rules that cannot be planned here (a program not on an editor's
-        // PATH, a dependency's rules not allowed) leave what they make
-        // uncounted, not the package's shape lost; the build refuses them
-        // (`commands.md`, "`cuno metadata`").
+        // PATH, a dependency's rules not allowed) leave their outputs out
+        // of the count; the package's shape is still reported. The build
+        // refuses such rules (`commands.md`, "`cuno metadata`").
         let generated = cuno_build::pipeline::dev_generated_sources(
             resolved,
             &settings.target_dir,
@@ -327,8 +329,9 @@ fn package(
     })
 }
 
-/// A library's target: its file in each profile, which the compiler's kind
-/// names; none for one of headers alone, or when no compiler is known.
+/// A library's target: its file in each profile, named according to the
+/// compiler's kind; none for a header-only library, or when no compiler is
+/// known.
 fn library(
     name: &str,
     lib: LibKind,
@@ -339,7 +342,7 @@ fn library(
 ) -> TargetInfo {
     // cuno names the files of what it compiles itself; a library CMake
     // builds is named by its recipe's `links`, and an installed one is not
-    // cuno's at all.
+    // built by cuno at all.
     let compiled = match package {
         PackageKind::Sources | PackageKind::Listed(_) => true,
         PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => false,
@@ -374,9 +377,9 @@ fn library(
 
 /// The compiler a build would select, chosen without the tools the
 /// project's own layer names (`manifest.md`, "A project's settings and
-/// trust"): the one every member selects, `None` when none can be, or
-/// when members select different ones, which the build refuses and
-/// `warnings` says as it does.
+/// trust"): the one every member selects. `None` when none can be selected,
+/// or when members select different ones; the build refuses that, and
+/// `warnings` reports it the same way.
 pub(crate) fn selected(
     settings: &Settings,
     env: &Env,
@@ -386,9 +389,9 @@ pub(crate) fn selected(
     let runner = cuno_toolchain::SystemRunner::new();
     let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, true);
     let found = detected.found(settings.msvc_path());
-    // Every member, as a workspace uses one compiler whichever is built
-    // (`manifest.md`, "What is shared"); a workspace of none asks of its
-    // settings alone.
+    // Every member is checked, as a workspace uses one compiler whichever
+    // member is built (`manifest.md`, "What is shared"); a workspace with
+    // no members is checked against its own settings.
     let packages: Vec<&ResolvedPackage> = if settings.workspace.is_some() {
         settings.members.iter().collect()
     } else {
@@ -409,7 +412,7 @@ pub(crate) fn selected(
         let choices = cuno_build::toolchain::member_choices(settings, package);
         match cuno_toolchain::select::select(&choices, found, &package.manifest.constraints, host) {
             Ok(selected) => selections.push((package.manifest.package.name.clone(), selected)),
-            // Members before it that differ are still said.
+            // Members before it that differ are still reported.
             Err(_) => {
                 failed = true;
                 break;
@@ -426,13 +429,13 @@ pub(crate) fn selected(
     selections.into_iter().next().map(|(_, s)| s)
 }
 
-/// What `cuno metadata` says when it leaves out the tools the project's
+/// What `cuno metadata` reports when it leaves out the tools the project's
 /// own layer names (`manifest.md`, "A project's settings and trust").
 pub(crate) const PROJECT_TOOLS_IGNORED: &str = "cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there";
 
-/// `text` written to `out`. A reader that stops early (`| head`) is no
-/// failure of cuno's; any other write that fails leaves a tool waiting for
-/// JSON with none, and is an error (`commands.md`, "`cuno metadata`").
+/// Writes `text` to `out`. A reader that stops early (`| head`) is not a
+/// failure of cuno's. Any other failed write leaves a tool waiting for JSON
+/// that never comes, so it is an error (`commands.md`, "`cuno metadata`").
 fn written(out: &mut dyn Write, text: &str) -> Result<(), crate::build::CommandError> {
     match writeln!(out, "{text}").and_then(|()| out.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
@@ -446,7 +449,8 @@ fn written(out: &mut dyn Write, text: &str) -> Result<(), crate::build::CommandE
 }
 
 /// `cuno metadata`: the JSON on `out`.
-// Each argument answers its own question; a struct would only rename them.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn metadata(
     fetching: crate::Fetching,
@@ -512,8 +516,8 @@ mod tests {
         }
     }
 
-    /// A reader that closed early is no failure; any other write that
-    /// fails is one, saying why (`docs/en/specs/commands.md`, "`cuno
+    /// A reader that closed early is not a failure; any other failed write
+    /// is one, and the error says why (`docs/en/specs/commands.md`, "`cuno
     /// metadata`").
     ///
     /// Mutation: ignore every write error, or none; this test fails.

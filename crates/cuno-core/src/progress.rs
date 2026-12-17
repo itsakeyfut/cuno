@@ -81,10 +81,16 @@ mod tests {
     use super::*;
 
     /// Everything in progress is listed, builds then downloads, each in the
-    /// order it started; one done leaves; nothing left is no line.
+    /// order it started. A finished entry is removed, and when nothing is
+    /// left there is no line.
     ///
-    /// Mutation: list only the last, drop the `; ` join, keep one done, or
-    /// give a line for nothing; this test fails.
+    /// Mutations:
+    /// - list only the last entry
+    /// - drop the `; ` join
+    /// - keep a finished entry
+    /// - return a line when nothing is in progress
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_line_lists_everything_in_progress() {
         let mut progress = Progress::default();

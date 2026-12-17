@@ -1,8 +1,9 @@
 //! The identifier a Git source is recorded by, checked and lower-cased once
 //! where it is read, so that the lock, the cache's directory names and its
 //! `.id` files see one spelling (`docs/en/specs/dependencies.md`,
-//! "`Cuno.lock`"). An archive's is `cuno_fetch::Sha256Digest`. Neither has
-//! a constructor but its parse: a new one would let another spelling in.
+//! "`Cuno.lock`"). An archive's identifier is `cuno_fetch::Sha256Digest`.
+//! Neither type has a constructor other than its parse function: another
+//! constructor would let another spelling in.
 
 use std::fmt;
 
@@ -23,7 +24,7 @@ impl CommitId {
     }
 
     /// The first 12 digits, which name a checkout's directory in the cache
-    /// and show it in `cuno tree` and `cuno update`
+    /// and identify the checkout in `cuno tree` and `cuno update`
     /// (`docs/en/specs/dependencies.md`, "Fetching and the cache";
     /// `docs/en/specs/commands.md`, "`cuno tree`").
     pub fn short(&self) -> &str {

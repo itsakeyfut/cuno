@@ -38,12 +38,12 @@ pub struct VsInstallation {
     pub complete: bool,
     /// The usable MSVC toolsets it contains, newest cl.exe first.
     pub toolsets: Vec<MsvcToolset>,
-    /// Toolset directories whose cl.exe could not tell its version; left out
+    /// Toolset directories whose cl.exe did not report its version; left out
     /// of `toolsets` so that one broken toolset does not hide the others.
     pub unusable_toolsets: Vec<PathBuf>,
     /// The toolset directory name Visual Studio marks as its default, if it
-    /// says. Not checked against `toolsets`: a stale file can name one that
-    /// is not there.
+    /// names one. Not checked against `toolsets`: a stale file can name one
+    /// that is not there.
     pub default_toolset: Option<String>,
 }
 
@@ -136,8 +136,8 @@ pub fn find_installations(
         });
     }
     if installations.is_empty() {
-        // Toolsets were there but none could tell its version: say which,
-        // rather than that Visual Studio is missing.
+        // Toolsets were there but none reported its version: report which,
+        // rather than reporting that Visual Studio is missing.
         return Err(match first_unusable {
             Some(dir) => ToolchainError::ClVersionUnknown { path: cl_in(&dir) },
             None => ToolchainError::NoVisualStudio,
@@ -196,7 +196,7 @@ fn parse_vswhere(stdout: &[u8]) -> Result<Vec<Found>, ToolchainError> {
 
 /// The toolsets of one installation, newest cl.exe first (ties by directory
 /// name, so the order does not depend on the file system), and the toolset
-/// directories whose cl.exe could not tell its version. A directory without
+/// directories whose cl.exe did not report its version. A directory without
 /// cl.exe is not a toolset and is not listed at all.
 fn toolsets_in(
     installation: &Path,
@@ -245,8 +245,8 @@ fn cl_version(cl: &Path, run: &dyn Runner, cl_env: &Env) -> Option<Version> {
 mod tests {
     use super::*;
 
-    /// Mutation: take another ancestor of the toolset directory, or name a
-    /// directory too short to be one as nothing; this test fails.
+    /// Mutation: take another ancestor of the toolset directory, or return
+    /// an empty path for a directory too short to be one; this test fails.
     #[test]
     fn a_toolset_names_its_installation() {
         let toolset = MsvcToolset {
@@ -258,8 +258,8 @@ mod tests {
             },
         };
         assert_eq!(toolset.install_dir(), Path::new("C:/VS/2022"));
-        // Too short to be a toolset directory: named as itself rather than
-        // as nothing.
+        // Too short to be a toolset directory: returned as itself rather than
+        // as an empty path.
         let short = MsvcToolset {
             dir: Path::new("C:/x").to_owned(),
             ..toolset
@@ -277,7 +277,8 @@ mod tests {
         env: Vec<String>,
     }
 
-    /// Answers vswhere and cl.exe from canned output, and records what ran.
+    /// Stands in for vswhere and cl.exe with canned output, and records what
+    /// ran.
     #[derive(Default)]
     struct Fake {
         answers: HashMap<String, Output>,
@@ -441,7 +442,7 @@ mod tests {
         assert!(found[0].prerelease && !found[0].complete, "{found:?}");
     }
 
-    /// cl's version is asked in the environment the build gives a compiler
+    /// cl's version is read in the environment the build gives a compiler
     /// (`docs/en/specs/architecture.md`, "What goes in `cuno-core`"):
     /// without `CL` and `_CL_`, whose `CL=/nologo` would hide the banner,
     /// and without every other variable the build leaves out.
@@ -535,7 +536,7 @@ mod tests {
         assert_eq!(toolsets[2].cl_version.to_string(), "19.44.35207");
     }
 
-    /// Mutation: abort on a toolset whose cl.exe tells no version, or keep it
+    /// Mutation: abort on a toolset whose cl.exe reports no version, or keep it
     /// among the usable ones; this test fails.
     #[test]
     fn a_broken_toolset_does_not_hide_the_others() {
@@ -554,7 +555,7 @@ mod tests {
         assert!(found.unusable_toolsets[0].ends_with("14.44.35207"));
     }
 
-    /// Mutation: report `NoVisualStudio` when toolsets exist but none tells
+    /// Mutation: report `NoVisualStudio` when toolsets exist but none reports
     /// its version; this test fails.
     #[test]
     fn only_broken_toolsets_is_named_as_such() {

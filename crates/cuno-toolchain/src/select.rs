@@ -1,7 +1,7 @@
 //! Choosing the compiler: which one the user asked for, and which installed
 //! copy satisfies the version requirements. See `docs/en/specs/toolchain.md`,
 //! "Selection" and "Version pinning". Whether the copy chosen can build here
-//! is [`crate::probe`]'s.
+//! is decided by [`crate::probe`].
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -52,7 +52,7 @@ impl fmt::Display for Source {
     }
 }
 
-/// The compiler names each layer gives, as read by whoever reads them.
+/// The compiler names each layer gives, as read by the caller.
 #[derive(Clone, Debug, Default)]
 pub struct Choices {
     /// `--compiler`.
@@ -91,7 +91,7 @@ impl Choices {
     /// Windows, GCC on Linux (`docs/en/specs/toolchain.md`, "Selection").
     /// An unknown or unsupported name is an error naming where it was
     /// given. A name of a compiler that cannot build here (`msvc` on Linux)
-    /// is answered, not refused: it is refused when selected ([`copy_of`]),
+    /// is returned, not refused: it is refused when selected ([`copy_of`]),
     /// so that `cuno new` and `cuno toolchain default` can write it
     /// (`toolchain.md`, "Linux").
     pub fn kind(&self, host: HostOs) -> Result<(CompilerKind, Source), ToolchainError> {
@@ -251,7 +251,7 @@ pub struct Constraints {
 
 impl Constraints {
     /// The constraint written for `kind`, to set: every kind has one, so a
-    /// new kind must say where its constraint lives.
+    /// new kind must define where its constraint lives.
     pub fn slot(&mut self, kind: CompilerKind) -> &mut Option<VersionReq> {
         match kind {
             CompilerKind::Msvc => &mut self.msvc,
@@ -337,8 +337,8 @@ pub fn select(
 /// its own toolset for MSVC), or why there is none: the one written in
 /// `[toolchain.paths]` when there is one, which must be usable, otherwise
 /// the newest eligible copy; cuno's minimum and `constraints` apply either
-/// way. The one answer `select` and `cuno doctor`'s `Info` lines share. A
-/// Clang is answered without Visual Studio, which `select` requires
+/// way. `select` and `cuno doctor`'s `Info` lines share this one result. A
+/// Clang is resolved without Visual Studio, which `select` requires
 /// separately. A compiler that cannot build for the host's target (`msvc`
 /// or `clang-cl` on Linux) is an error, never a reason to take another
 /// (`docs/en/specs/toolchain.md`, "Linux").
@@ -416,10 +416,10 @@ pub fn copy_of(
             }
         }
         CompilerKind::Gcc => {
-            // Selection is asked on the host, which today builds for
+            // Selection runs on the host, which today builds for
             // itself; a GCC is judged by whether it builds for that
-            // target, until a target can be named apart from the host
-            // (`--target`, `[target.<target>]`).
+            // target, until a target can be named separately from the
+            // host (`--target`, `[target.<target>]`).
             let target = Target::native(host)?;
             // As for LLVM, a configured copy is the only one used.
             if let Some(g) = found.gcc.iter().find(|g| g.origin == GccOrigin::Configured) {
@@ -447,10 +447,9 @@ pub fn copy_of(
         }
     }
     if candidates.is_empty() {
-        // GCC is Linux's default, so one missing there is most often met
-        // by somebody who has not chosen it; a Clang that selecting it
-        // would use is offered as the other way out (`toolchain.md`,
-        // "Linux").
+        // GCC is Linux's default, so a missing GCC there is most often hit
+        // by somebody who did not choose it; a Clang that selection would
+        // use is offered as the alternative (`toolchain.md`, "Linux").
         let linux_gcc = kind == CompilerKind::Gcc
             && Target::native(host).is_ok_and(|t| t.os() == TargetOs::Linux);
         let instead = (linux_gcc && copy_of(CompilerKind::Clang, found, constraints, host).is_ok())
@@ -788,8 +787,8 @@ pub fn survey(
                     error @ (ToolchainError::ConfiguredToolUnusable { .. }
                     | ToolchainError::VisualStudioNotAt { .. }),
                 ) => Availability::ConfiguredUnusable(error),
-                // cl is found through Visual Studio: none installed is cl
-                // not found.
+                // cl is found through Visual Studio: with none installed, cl
+                // is not found.
                 Err(ToolchainError::CompilerNotFound { .. } | ToolchainError::NoVisualStudio) => {
                     Availability::NotFound
                 }
@@ -886,8 +885,8 @@ mod tests {
             clang(Tool::Clang, "clang", v(22, 1, 8)),
             clang(Tool::ClangCl, "clang-cl", v(22, 1, 8)),
         ];
-        // Each level names a different compiler than the level below it;
-        // whichever wins tells which level won.
+        // Each level names a different compiler than the level below it,
+        // so the compiler selected shows which level won.
         let levels = [
             "clang", "clang-cl", "msvc", "clang", "msvc", "clang", "clang-cl",
         ];
@@ -1094,9 +1093,13 @@ mod tests {
         );
     }
 
-    /// Mutation: accept a preview, a MinGW Clang or one that reports no
-    /// target, take the last of equal versions, or give Clang another
-    /// toolset than MSVC would use; this test fails.
+    /// Mutations:
+    /// - accept a preview
+    /// - accept a MinGW Clang, or one that reports no target
+    /// - take the last of equal versions
+    /// - give Clang another toolset than MSVC would use
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_msvc_targeting_clang_releases_are_eligible() {
         let installs = [install("A", &[v(19, 52, 1)]), install("B", &[v(19, 52, 1)])];
@@ -1315,8 +1318,8 @@ mod tests {
         );
     }
 
-    /// On Linux nothing asked is GCC, by automatic selection; on a host
-    /// cuno cannot build on yet nothing asked is still an error.
+    /// On Linux, with nothing asked for, automatic selection picks GCC; on
+    /// a host cuno cannot build on yet, nothing asked for is still an error.
     ///
     /// Mutation: give Linux another default, or give the other hosts GCC;
     /// this test fails.
@@ -1331,7 +1334,7 @@ mod tests {
             matches!(&err, ToolchainError::UnsupportedCompiler { source, .. } if source == "automatic selection"),
             "{err:?}"
         );
-        // A name asked for is answered as given: `cuno new` writes it.
+        // A name asked for is returned as given: `cuno new` writes it.
         assert_eq!(
             asking("msvc").kind(HostOs::Linux).unwrap(),
             (CompilerKind::Msvc, Source::CommandLine)
@@ -1461,15 +1464,19 @@ mod tests {
         assert_eq!(clang.msvc.unwrap().cl_version, v(19, 52, 1));
     }
 
-    /// `copy_of` answers a Clang without Visual Studio (doctor's `Info`
+    /// `copy_of` resolves a Clang without Visual Studio (doctor's `Info`
     /// lines need it when Visual Studio is missing), holds every copy to
     /// cuno's minimum and to the constraints passed, and gives MSVC its own
     /// toolset; `Choices::kind` names the kind asked for even when its
     /// selection would fail.
     ///
-    /// Mutation: require Visual Studio for a Clang in `copy_of`, drop cuno's
-    /// minimum or the constraints, or make `kind` fail when selection would;
-    /// this test fails.
+    /// Mutations:
+    /// - require Visual Studio for a Clang in `copy_of`
+    /// - drop cuno's minimum
+    /// - drop the constraints
+    /// - make `kind` fail when selection would
+    ///
+    /// Each makes this test fail.
     #[test]
     fn copy_of_is_the_answer_selection_and_doctor_share() {
         let none = Constraints::default();
@@ -1533,10 +1540,14 @@ mod tests {
     /// requirements, is an error naming its own setting rather than a reason
     /// to take another. A copy configured for the other driver plays no part.
     ///
-    /// Mutation: let a newer copy found win over the configured one, fall
-    /// back to another copy when the configured one is unusable, select it
-    /// without a toolset, name another setting, or let a configured copy of
-    /// the other driver count; this test fails.
+    /// Mutations:
+    /// - let a newer copy found win over the configured one
+    /// - fall back to another copy when the configured one is unusable
+    /// - select it without a toolset
+    /// - name another setting
+    /// - let a configured copy of the other driver count
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_configured_compiler_is_the_only_one_selected() {
         let installs = [install("VS", &[v(19, 52, 1)])];
@@ -1638,7 +1649,7 @@ mod tests {
     }
 
     /// clang-format and clang-tidy below 17 are not used: a found one is
-    /// passed over for a newer, and a configured one is an error saying so
+    /// passed over for a newer one, and a configured one is an error
     /// (`dev-tools.md`, "Tool versions").
     ///
     /// Mutation: drop the minimum, or apply it to one tool only; this test
@@ -1717,10 +1728,13 @@ mod tests {
         );
     }
 
-    /// Mutation: pick the first copy rather than the newest, accept a preview
-    /// or a copy that did not run, demand an MSVC target of clang-tidy (it
-    /// prints none), or say "not found" when copies were left out; this test
-    /// fails.
+    /// Mutations:
+    /// - pick the first copy rather than the newest
+    /// - accept a preview or a copy that did not run
+    /// - demand an MSVC target of clang-tidy (it prints none)
+    /// - report "not found" when copies were left out
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_newest_release_of_a_tool_is_used() {
         let llvm = [
@@ -1791,9 +1805,15 @@ mod tests {
     /// other copy is left out with why, the reasons in the error when none
     /// is left.
     ///
-    /// Mutation: take a preview, an MSVCRT, i686 or Linux GCC, one older
-    /// than 10, the oldest, ignore `[toolchain.version] gcc`, or require
-    /// Visual Studio; this test fails.
+    /// Mutations:
+    /// - take a preview
+    /// - take an MSVCRT, i686 or Linux GCC
+    /// - take one older than 10
+    /// - take the oldest
+    /// - ignore `[toolchain.version] gcc`
+    /// - require Visual Studio
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_newest_usable_ucrt_gcc_is_chosen() {
         let mut preview = gcc_ran(v(17, 0, 0), MINGW, true);
@@ -1942,10 +1962,10 @@ mod tests {
 
     /// On Linux a GCC must build for x86_64 Linux with glibc, with or
     /// without a vendor in its triple; MinGW's is refused there, and its C
-    /// runtime is not asked. Selection on a Linux host judges by it.
+    /// runtime is not checked. Selection on a Linux host judges by it.
     ///
     /// Mutation: let Linux `gcc_release` accept a mingw triple (or any
-    /// triple), refuse Fedora's `x86_64-redhat-linux`, or ask a Linux GCC
+    /// triple), refuse Fedora's `x86_64-redhat-linux`, or check a Linux GCC
     /// for UCRT; this test fails.
     #[test]
     fn a_linux_gcc_must_build_for_linux() {
@@ -1999,8 +2019,8 @@ mod tests {
     /// On Linux a Clang must default to x86_64 Linux with glibc, as a GCC
     /// must, since cuno passes it no `--target` there: one defaulting to
     /// MinGW (a wrapper adding `--target=x86_64-w64-windows-gnu`, or a
-    /// Clang configuration file) is left out with why, and a newer one is
-    /// no reason to take it, nor is one alone.
+    /// Clang configuration file) is left out with why. It is not taken
+    /// for being newer, nor for being the only one.
     ///
     /// Mutation: skip the target check on Linux; this test fails.
     #[test]
@@ -2041,7 +2061,7 @@ mod tests {
         );
     }
 
-    /// On Linux, with no usable GCC, the error says why each copy was left
+    /// On Linux, with no usable GCC, the error reports why each copy was left
     /// out (one that is Clang as such) and offers Clang when selecting it
     /// would succeed: not when none was found, nor when the one found
     /// cannot be used.
@@ -2115,9 +2135,9 @@ mod tests {
         }
     }
 
-    /// A configured GCC that cannot be used is the user's setting being
-    /// wrong, apart from copies that are merely unusable, even when GCC is
-    /// not the compiler in use.
+    /// A configured GCC that cannot be used is reported as the user's own
+    /// setting being wrong, separately from copies that are merely unusable,
+    /// even when GCC is not the compiler in use.
     ///
     /// Mutation: map `ConfiguredToolUnusable` to `Unusable`; this test
     /// fails.

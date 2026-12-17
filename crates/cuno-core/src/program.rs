@@ -50,7 +50,7 @@ const NAMED_EXIT_CODES: [(u32, &str); 12] = [
 
 /// The name of what a program's exit `code` means, if it is one cuno
 /// names. Every named code is negative as an `i32`, as Windows' codes for
-/// a crash are. Any other code has none, `3` among them: an MSVC Debug
+/// a crash are. Any other code has no name, `3` among them: an MSVC Debug
 /// build's `abort()` ends with it, and so does `exit(3)` (`commands.md`,
 /// "`cuno run`").
 pub fn exit_code_name(code: i32) -> Option<&'static str> {
@@ -96,12 +96,13 @@ impl Termination {
 fn signal_of(status: std::process::ExitStatus) -> Termination {
     use std::os::unix::process::ExitStatusExt;
     // A process that was waited for to its end has either a code or a
-    // signal; a stopped one is never waited for here, so the 0 is not met.
+    // signal; a stopped one is never waited for here, so the 0 is never
+    // reached.
     Termination::Signaled(status.signal().unwrap_or(0))
 }
 
 /// Never called: Windows has no signals, and every status there has an
-/// exit code. Failure is the answer only so the function is total.
+/// exit code. It returns failure only so that the function is total.
 #[cfg(not(unix))]
 fn signal_of(_: std::process::ExitStatus) -> Termination {
     Termination::Exited(1)
@@ -136,7 +137,8 @@ const MACOS_SIGNALS: [(i32, &str); 9] = [
 
 /// The name of signal `n`, if cuno names it here (`commands.md`, "Exit
 /// codes"): on Linux and macOS, nine of them, each by that system's number;
-/// any other number, or another system, has none and is shown as a number.
+/// any other number, or another system, has no name and is shown as a
+/// number.
 pub fn signal_name(n: i32) -> Option<&'static str> {
     let signals: &[(i32, &str)] = if cfg!(target_os = "linux") {
         &LINUX_SIGNALS
@@ -217,7 +219,7 @@ pub fn output_within(
     };
     let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
     let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    // A limit past what the clock can hold is no limit.
+    // A limit beyond what the clock can represent means no limit.
     let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
     let mut timed_out = false;
     let status = loop {
@@ -398,8 +400,9 @@ mod tests {
         }
     }
 
-    /// Past its limit a program is stopped, and says so, at once rather
-    /// than when it would have ended; one within it runs to its end.
+    /// Past its limit a program is stopped and reported as timed out, at
+    /// once rather than when it would have ended; one within its limit runs
+    /// to its end.
     ///
     /// Mutation: never stop at the deadline, or report every program as
     /// timed out; this test fails.
@@ -426,7 +429,7 @@ mod tests {
 
     /// A program that ends leaving behind a program it started, holding its
     /// output open, is not waited on: what it left is ended with it, and
-    /// what it wrote is kept. A limit too far for the clock is no limit.
+    /// what it wrote is kept. A limit too far for the clock means no limit.
     ///
     /// Mutation: wait for the output without ending what is left; drop what
     /// was read when the pipe stays open; add the limit to the clock
@@ -468,9 +471,9 @@ mod tests {
     use crate::NameCase;
     use std::ffi::OsStr;
 
-    /// Each code in the spec's table is named as it says; any other, `3`,
-    /// Ctrl+C's `0xC000013A`, `-1`, or a code one bit away from a named
-    /// one, is not.
+    /// Each code in the spec's table gets the name the table gives it. Any
+    /// other code (`3`, Ctrl+C's `0xC000013A`, `-1`, or a code one bit away
+    /// from a named one) gets no name.
     ///
     /// Mutation: drop or rename an entry, name `3`, or match codes on fewer
     /// bits; this test fails.
@@ -532,9 +535,13 @@ mod tests {
     /// that system's number (`SIGBUS` is 7 on Linux, 10 on macOS), and no
     /// other number is; elsewhere none is named.
     ///
-    /// Mutation: drop, rename or renumber an entry, name another number,
-    /// give macOS Linux's numbers, or name signals elsewhere; this test
-    /// fails.
+    /// Mutations:
+    /// - drop, rename or renumber an entry
+    /// - name another number
+    /// - give macOS Linux's numbers
+    /// - name signals on another system
+    ///
+    /// Each makes this test fail.
     #[test]
     fn linux_and_macos_name_nine_signals() {
         let bus = if cfg!(target_os = "macos") { 10 } else { 7 };

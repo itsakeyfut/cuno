@@ -35,9 +35,14 @@ fn package() -> Project {
 /// 1; `cuno fmt` formats those and only those, counts them, and writes
 /// `.clang-format`; afterwards both find nothing to do.
 ///
-/// Mutation: ignore `exclude`, leave out the `[[bin]]` directory, write
-/// under `--check`, exit 0 with an unformatted file, or count unchanged
-/// files; this test fails.
+/// Mutations:
+/// - ignore `exclude`
+/// - leave out the `[[bin]]` directory
+/// - write under `--check`
+/// - exit 0 with an unformatted file
+/// - count unchanged files
+///
+/// Each of these makes this test fail.
 #[test]
 fn fmt_formats_the_package_s_code_and_check_names_what_is_not() {
     if require_llvm_tool("clang-format").is_none() {

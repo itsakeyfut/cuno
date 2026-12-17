@@ -42,7 +42,7 @@
 #include <string.h>
 
 #ifdef _WIN32
-/* A project may define it already, which would otherwise redefine it. */
+/* The project may already define it; the guard avoids a redefinition. */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -114,8 +114,8 @@ static void cuno_bench_end_record(void) {
     fflush(cuno_bench_out);
 }
 
-/* Where the benchmark running is: not yet in its loop, settling the count,
- * writing samples, past its loop, or left it early. */
+/* The state of the running benchmark: not yet in its loop, settling the
+ * count, writing samples, past its loop, or left its loop early. */
 enum {
     CUNO_BENCH_BEFORE,
     CUNO_BENCH_SETTLING,
@@ -129,14 +129,14 @@ static int cuno_bench_written;
 static double cuno_bench_started;
 /* Set when the benchmark entered a second loop. */
 static int cuno_bench_loops;
-/* Whether the loop's body ran out the iterations the sample asked for. */
+/* Whether the loop's body ran all the iterations the sample requested. */
 static int cuno_bench_whole;
 
 void cuno_bench_ran(void) { cuno_bench_whole = 1; }
 
 size_t cuno_bench_next(void) {
     double ended = cuno_bench_now();
-    /* A sample left early (`break`) measured fewer iterations than it says. */
+    /* A sample left early (`break`) ran fewer iterations than it records. */
     if ((cuno_bench_state == CUNO_BENCH_SETTLING || cuno_bench_state == CUNO_BENCH_SAMPLING) &&
         !cuno_bench_whole) {
         cuno_bench_state = CUNO_BENCH_BROKEN;
@@ -253,8 +253,8 @@ static int cuno_bench_main(int argc, char **argv) {
 }
 
 #ifdef _WIN32
-/* The arguments as UTF-16, converted to UTF-8, the encoding names are
- * compiled in, as the test runtime reads them. */
+/* Reads the arguments as UTF-16 and converts them to UTF-8, the encoding
+ * that names are compiled in, as the test runtime does. */
 #include <shellapi.h>
 #if defined(_MSC_VER)
 #pragma comment(lib, "shell32")
