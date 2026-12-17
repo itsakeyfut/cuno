@@ -708,6 +708,8 @@ pub struct BuiltBench {
     pub name: String,
     /// Where it is.
     pub path: PathBuf,
+    /// The file of `benches/` it is made from.
+    pub file: PathBuf,
 }
 
 /// A test executable a build made: where
@@ -1775,6 +1777,7 @@ pub fn build_members(
                 .map(|bench| BuiltBench {
                     path: layout.bench_exe(package, &bench.name),
                     name: bench.name,
+                    file: bench.file.path,
                 })
                 .collect();
             Built {

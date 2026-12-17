@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cuno_core::{Env, Shell, Style};
+use cuno_core::{Env, NameCase, Shell, Style};
 
 use crate::{
     Launcher, ProcessOutput, TIMEOUT_HELP, ended_with, own_directory, raw_lines, read_text, seconds,
@@ -17,10 +17,19 @@ use crate::{
 /// to (the contract in `cuno/bench_main.c`).
 const RESULT_VAR: &str = "CUNO_BENCH_RESULT";
 
+/// A benchmark executable to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BenchExecutable {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The file of `benches/` it is made from.
+    pub file: PathBuf,
+}
+
 /// What one `cuno bench` run of a package's benchmark executables is given.
 pub struct BenchRun<'a> {
     /// The executables, in the order to run them.
-    pub executables: &'a [PathBuf],
+    pub executables: &'a [BenchExecutable],
     /// Run only the benchmarks whose names contain this.
     pub filter: Option<&'a str>,
     /// How long one benchmark may run before it is stopped and fails, `None`
@@ -40,6 +49,8 @@ pub struct BenchRun<'a> {
     pub scratch_command: &'a str,
     /// What starts the executables.
     pub launcher: &'a dyn Launcher,
+    /// How the host compares names, for places shown from the root.
+    pub case: NameCase,
 }
 
 /// How a run went.
@@ -165,7 +176,9 @@ pub fn run(r: &BenchRun<'_>, shell: &mut Shell) -> BenchSummary {
         }
     };
     for (index, exe) in r.executables.iter().enumerate() {
-        let shown = cuno_core::program::shown(exe, r.cwd).display().to_string();
+        let shown = cuno_core::program::shown(&exe.path, r.cwd)
+            .display()
+            .to_string();
         shell.status("Running", format!("`{shown}`"));
         let names = match list(r, results.path(), index, exe, &shown) {
             Ok(names) => names,
@@ -186,7 +199,7 @@ pub fn run(r: &BenchRun<'_>, shell: &mut Shell) -> BenchSummary {
             r,
             results.path(),
             index,
-            exe,
+            &exe.path,
             &shown,
             &names,
             shell,
@@ -200,14 +213,19 @@ pub fn run(r: &BenchRun<'_>, shell: &mut Shell) -> BenchSummary {
 /// A listing that failed: what to say, the process's output, and help.
 type ListFailure = (String, Option<ProcessOutput>, Option<&'static str>);
 
-/// The names of `exe`'s benchmarks the filter keeps, in name order.
+/// The names of `bench`'s benchmarks the filter keeps, in name order. A
+/// file that registers none, and two benchmarks of one name, are failures
+/// of the listing, as for tests: the first would report success for
+/// nothing measured, and `--exact` would run only one of the two
+/// (`testing.md`, "Benchmarks").
 fn list(
     r: &BenchRun<'_>,
     results: &Path,
     index: usize,
-    exe: &Path,
+    bench: &BenchExecutable,
     shown: &str,
 ) -> Result<Vec<String>, ListFailure> {
+    let exe = bench.path.as_path();
     let file = results.join(format!("list-{index}.txt"));
     let env = r.env.with(RESULT_VAR, file.clone().into_os_string());
     let args: Vec<OsString> = vec!["--list".into()];
@@ -238,15 +256,42 @@ fn list(
             None,
         )
     })?;
-    let mut names: Vec<String> = text
+    // Each registration: its name and where it is, as shown.
+    let registered: Vec<(String, String)> = text
         .lines()
         .map(crate::record::fields)
         .filter(|f| f.first().map(String::as_str) == Some("bench"))
-        .filter_map(|f| f.get(1).cloned())
+        .filter_map(|f| {
+            let place = format!(
+                "{}:{}",
+                crate::select::shown(f.get(2)?, r.root, r.case),
+                f.get(3)?
+            );
+            Some((f.get(1)?.clone(), place))
+        })
+        .collect();
+    if registered.is_empty() {
+        let file = crate::select::shown(&bench.file.to_string_lossy(), r.root, r.case);
+        return Err((
+            format!("`{file}` registers no benchmark"),
+            None,
+            Some("write its benchmarks with cuno_bench from cuno/bench.h"),
+        ));
+    }
+    for (i, (name, place)) in registered.iter().enumerate() {
+        if let Some((_, first)) = registered[..i].iter().find(|(n, _)| n == name) {
+            return Err((
+                format!("two benchmarks are named `{name}`: {first} and {place}"),
+                None,
+                Some("rename one of them"),
+            ));
+        }
+    }
+    let mut names: Vec<String> = (registered.into_iter())
+        .map(|(name, _)| name)
         .filter(|name| r.filter.is_none_or(|filter| name.contains(filter)))
         .collect();
     names.sort();
-    names.dedup();
     Ok(names)
 }
 

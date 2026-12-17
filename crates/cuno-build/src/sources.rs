@@ -906,7 +906,8 @@ mod tests {
     /// and two files of one stem are an error naming both.
     ///
     /// Mutation: take headers or subdirectories' files; keep the order the
-    /// directory gives; let two files of one stem through; this test fails.
+    /// directory gives; let two files of one stem through, or name them
+    /// otherwise; this test fails.
     #[test]
     fn benches_are_the_files_directly_in_benches() {
         let (_dir, root, _) = project(
@@ -932,16 +933,15 @@ mod tests {
                 .is_empty()
         );
         let (_twice, twice, _) = project("c", "", &["benches/a.c", "benches/a.cpp"]);
-        match bench_executables(&twice, HostOs::current()) {
-            Err(BuildError::DuplicateBenchName { name, sources }) => {
-                assert_eq!(name, "benches-a");
-                assert_eq!(
-                    sources,
-                    ["benches/a.c".to_owned(), "benches/a.cpp".to_owned()]
-                );
-            }
-            other => panic!("{other:?}"),
-        }
+        let error = bench_executables(&twice, HostOs::current()).unwrap_err();
+        assert_eq!(
+            (error.to_string(), cuno_core::CunoError::help(&error)),
+            (
+                "two benchmark executables are named `benches-a`: benches/a.c and benches/a.cpp"
+                    .to_owned(),
+                Some("rename one of the files in benches/".to_owned())
+            )
+        );
     }
 
     /// A project at a temporary root with `files` (each empty) and a

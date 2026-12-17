@@ -681,10 +681,12 @@ pub fn build(
                 }
                 cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
             };
-            let executables: Vec<PathBuf> = built
-                .bench_executables
+            let executables: Vec<cuno_test::bench::BenchExecutable> = (built.bench_executables)
                 .into_iter()
-                .map(|b| b.path)
+                .map(|b| cuno_test::bench::BenchExecutable {
+                    path: b.path,
+                    file: b.file,
+                })
                 .collect();
             let summary = cuno_test::bench::run(
                 &cuno_test::bench::BenchRun {
@@ -699,6 +701,7 @@ pub fn build(
                     scratch: &layout.bench_dir(),
                     scratch_command: cuno_build::pipeline::BENCH_SCRATCH_COMMAND,
                     launcher: &cuno_test::SystemLauncher,
+                    case: host.name_case(),
                 },
                 shell,
             );

@@ -444,12 +444,23 @@ cuno_bench("parse small") {
 | Macro | Purpose |
 |---|---|
 | `cuno_bench("name")` | Defines one benchmark. The rules for the name are the same as for `cuno_test` |
-| `cuno_bench_loop { ... }` | Measures its body, repeated as many times as cuno decides. The setup and cleanup outside it are not measured. Write exactly one per benchmark. Do not `break` or `return` inside it |
-| `cuno_bench_keep(value)` | Marks the value as used, so that optimization does not remove the computation. In C, an integer, floating-point number or pointer; in C++, any type |
+| `cuno_bench_loop { ... }` | Measures its body, repeated as many times as cuno decides. The setup and cleanup outside it are not measured. Write exactly one per benchmark. A `break` or `return` inside it fails the benchmark |
+| `cuno_bench_keep(value)` | Marks the value as used, so that optimization does not remove the computation. In C, an integer, floating-point number or pointer (with MSVC's C, pass a function pointer converted to `uintptr_t`); in C++, any type. A value holding a comma (`P{x, 1}`) can be written as it is |
 
 - Written the same way in C and C++. As with tests, the macros are lowercase and prefixed with `cuno_` (for the reasons in "Writing tests: macro API" above).
 - Only the C/C++ files directly under `benches/` are covered. Benchmarks written in `src/` and other benchmark frameworks are not handled.
-- A benchmark with no `cuno_bench_loop`, or with two or more, fails (so that no time is shown for something that measured nothing).
+- A benchmark with no `cuno_bench_loop`, with two or more, or one that leaves its loop early, fails (so that no time is shown for something that measured nothing, or for a count it got wrong).
+- A file in `benches/` that registers no benchmark, and two benchmarks of the same name in one file, are shown with `error:` as an executable whose list cannot be taken (exit code 1): the first would report success having measured nothing, and only one of the second would run.
+
+  ```text
+  error: `benches/parse.c` registers no benchmark
+  help: write its benchmarks with cuno_bench from cuno/bench.h
+  ```
+
+  ```text
+  error: two benchmarks are named `parse`: benches/parse.c:4 and benches/parse.c:12
+  help: rename one of them
+  ```
 
 **Build**: one executable is made for each file in `benches/`, linked with the package body (without entry files), its dependencies and cuno's runtime library (`cuno/bench_main.c`). The package body used is the one compiled with the same settings as the program build (`CUNO_TEST` is not defined).
 

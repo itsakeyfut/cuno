@@ -42,7 +42,10 @@
 #include <string.h>
 
 #ifdef _WIN32
+/* A project may define it already, which would otherwise redefine it. */
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #else
 #include <time.h>
@@ -112,17 +115,34 @@ static void cuno_bench_end_record(void) {
 }
 
 /* Where the benchmark running is: not yet in its loop, settling the count,
- * writing samples, or past its loop. */
-enum { CUNO_BENCH_BEFORE, CUNO_BENCH_SETTLING, CUNO_BENCH_SAMPLING, CUNO_BENCH_AFTER };
+ * writing samples, past its loop, or left it early. */
+enum {
+    CUNO_BENCH_BEFORE,
+    CUNO_BENCH_SETTLING,
+    CUNO_BENCH_SAMPLING,
+    CUNO_BENCH_AFTER,
+    CUNO_BENCH_BROKEN
+};
 static int cuno_bench_state;
 static size_t cuno_bench_count;
 static int cuno_bench_written;
 static double cuno_bench_started;
 /* Set when the benchmark entered a second loop. */
 static int cuno_bench_loops;
+/* Whether the loop's body ran out the iterations the sample asked for. */
+static int cuno_bench_whole;
+
+void cuno_bench_ran(void) { cuno_bench_whole = 1; }
 
 size_t cuno_bench_next(void) {
     double ended = cuno_bench_now();
+    /* A sample left early (`break`) measured fewer iterations than it says. */
+    if ((cuno_bench_state == CUNO_BENCH_SETTLING || cuno_bench_state == CUNO_BENCH_SAMPLING) &&
+        !cuno_bench_whole) {
+        cuno_bench_state = CUNO_BENCH_BROKEN;
+        return 0;
+    }
+    cuno_bench_whole = 0;
     switch (cuno_bench_state) {
     case CUNO_BENCH_BEFORE:
         cuno_bench_state = CUNO_BENCH_SETTLING;
@@ -149,6 +169,8 @@ size_t cuno_bench_next(void) {
         }
         break;
     }
+    case CUNO_BENCH_BROKEN:
+        return 0;
     default:
         /* A second cuno_bench_loop: nothing more is measured. */
         cuno_bench_loops = 1;
