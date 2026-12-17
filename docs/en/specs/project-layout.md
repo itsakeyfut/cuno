@@ -116,9 +116,9 @@ On Windows, file and directory names are handled without regard to case. `src/Ma
 
 - Reason: counting the same file twice under two spellings would put an entry file in the package body as well, compiling it twice and defining `main` twice.
 
-Whether two paths are the same place is decided by where the file system gets to. Links (symbolic links, junctions) and short names (8.3 format) are treated as the place they lead to. A file or directory that does not exist yet is the place reached by following the part that exists and continuing with the rest as written.
+Whether two paths are the same place is decided by where the file system gets to. Symbolic links, junctions and short names (8.3 format) are treated as the place they lead to. A file or directory that does not exist yet is the place reached by following the part that exists and continuing with the rest as written.
 
-- Reason: comparing spellings alone would judge an output directory that points outside through a link inside the project to be "inside".
+- Reason: comparing spellings alone would judge an output directory that points outside through a symbolic link inside the project to be "inside".
 
 This judgement is the same everywhere cuno uses it (classifying sources, whether the output directory is inside the project, Visual Studio locations).
 
@@ -130,15 +130,15 @@ The part that exists in the file system is compared as the file system spells it
 
 Paths passed to compilers and paths displayed stay as written. Where they lead is used only for comparing.
 
-When `src/` itself is a link, `src/` and everything in it are treated as inside the project even if it leads outside (classifying sources, where object files go, checking a `[[bin]]` `path`). A link to a directory inside `src/` is still not read, as below. The same holds for `tests/`.
+When `src/` itself is a symbolic link, `src/` and everything in it are treated as inside the project even if it leads outside (classifying sources, where object files go, checking a `[[bin]]` `path`). A symbolic link to a directory inside `src/` is still not read, as below. The same holds for `tests/`.
 
-- Reason: so that a setup that links shared sources in as `src/` builds as it is.
+- Reason: so that a setup that brings shared sources in as `src/` through a symbolic link builds as it is.
 
-An object file's place is decided by where the source's directory leads and where the source file's name sits. A source file that is itself a link pointing outside the project is still compiled as a source in `src/`. A `[[bin]]` `path` naming a link to a file outside the project, on the other hand, is an error, since the entry file is outside the project.
+An object file's place is decided by where the source's directory leads and where the source file's name sits. A source file that is itself a symbolic link pointing outside the project is still compiled as a source in `src/`. A `[[bin]]` `path` naming a symbolic link to a file outside the project, on the other hand, is an error, since the entry file is outside the project.
 
-A link to a directory inside `src/` or `tests/` (a symbolic link or a junction) is not read, and cuno warns about it.
+A symbolic link or junction to a directory inside `src/` or `tests/` is not read, and cuno warns about it.
 
-- Reason: a link cycle would never let the search end, and files outside the project would silently join the package body.
+- Reason: a symbolic link cycle would never let the search end, and files outside the project would silently join the package body.
 
 A directory inside `src/` or `tests/` with its own `Cuno.toml` is another package: cuno does not read it and prints the following warning. The build, `cuno fmt` and `cuno lint` all treat it the same way ([Where the package's code lives](#where-the-packages-code-lives)).
 
@@ -171,7 +171,7 @@ The following are excluded.
 - Reason: `include-dirs` often points at third-party headers (`third_party/include` and the like), and formatting them would rewrite files that do not belong to the user.
 - Reason: `include-dirs` can be added in `[platform.<OS>.build]` / `[profile.<name>.build]`, so deciding its value needs the compiler and profile selected, whereas `cuno fmt` must work without a compiler.
 
-When a place is itself a link (a symbolic link or a junction), it is followed as `src/` and `tests/` are, and what is in it is treated as the package's. A link to a directory inside a place is not read, and cuno warns about it ([Source collection and linking](#source-collection-and-linking)).
+When a place is itself a symbolic link or a junction, it is followed as `src/` and `tests/` are, and what is in it is treated as the package's. A symbolic link to a directory inside a place is not read, and cuno warns about it ([Source collection and linking](#source-collection-and-linking)).
 
 These places are decided by directories alone, not by the selected compiler, profile or target.
 
@@ -214,7 +214,7 @@ Dependents are given these directories only (not `src/`). The public headers are
 
 `public-headers` names directories under the package root, as paths relative to the root. `[]` means no public headers.
 
-When the path as written, with `.` and `..` resolved, is the root itself (`.`, `""`, `include/..` and so on), outside the root (`../x`, `a/../..` and so on), or absolute, reading `Cuno.toml` is an error (exit code 3). Links are not followed.
+When the path as written, with `.` and `..` resolved, is the root itself (`.`, `""`, `include/..` and so on), outside the root (`../x`, `a/../..` and so on), or absolute, reading `Cuno.toml` is an error (exit code 3). Symbolic links are not followed.
 
 ```text
 error: `lib.public-headers` names "<path>" in Cuno.toml, which is not a directory under the package

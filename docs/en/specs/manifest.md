@@ -68,7 +68,7 @@ exceptions = true          # Whether to use C++ exceptions (true / false)
 rtti = true                # Whether to use C++ RTTI (true / false)
 precompiled-header = ""    # Precompiled header (optional)
 unity = false              # Whether to use a unity build (true / false)
-unity-exclude = []         # Patterns of sources left out of the unity build's batches
+unity-exclude = []         # Patterns of sources the unity build does not combine
 
 [build.msvc]               # Per-compiler raw flags (msvc / clang / clang-cl / gcc)
 flags = []
@@ -263,7 +263,7 @@ Values of `compiler`:
 | `rtti` | `true` | Whether to use C++ RTTI (ignored for C) |
 | `precompiled-header` | none | Path of the header to treat as the precompiled header (from the package root; [Build specification](build.md#build-settings)) |
 | `unity` | `false` | Whether to use a unity build ([Build specification](build.md#build-settings)) |
-| `unity-exclude` | `[]` | Patterns of sources left out of the unity build's batches (paths from the package root) |
+| `unity-exclude` | `[]` | Patterns of sources the unity build does not combine (paths from the package root) |
 | `target-dir` | `target/` | Output directory ([Build specification](build.md), below) |
 
 Write just the name in `links`; cuno converts it to each compiler's form ([Build specification](build.md#settings-and-flags)). The library's directory goes in `lib-dirs`.
@@ -808,7 +808,7 @@ warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is c
 warning: cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there
 ```
 
-- Reason: an IDE or editor extension may run `cuno metadata` merely because a folder was opened. Nothing the project names is run before the user has checked its settings. Finding a compiler's version requires running that compiler.
+- Reason: an IDE or editor extension may run `cuno metadata` merely because a folder was opened. Nothing the project specifies is run before the user has checked its settings. Finding a compiler's version requires running that compiler.
 
 The build commands' trust has an exception too: `target-dir` in a layer kept in the project is limited to the project ([Build specification](build.md#output-directory)). `cuno clean` deletes the output directory without running anything, so it is treated apart from building.
 

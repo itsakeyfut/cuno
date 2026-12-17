@@ -214,7 +214,7 @@ We think whether to release 1.0 should be considered once production adoption is
   - A file other than `CHANGELOG.md` differs between the final release's commit and the last release candidate's tag, except that `Cargo.toml` and `Cargo.lock` may differ by the release candidate's version (`"x.y.z-rc.n"`) written as the final release's (`"x.y.z"`) and nothing else.
     - Reason: a fix taken in after the last release candidate must not reach a final release untried.
 - Tags starting with `v` that are not of the form `v<x.y.z>` or `v<x.y.z>-rc.<n>` are not counted as released versions. A tag of that form with a part longer than nine digits, though, makes the run fail without publishing anything, so that no released version is overlooked.
-- A final release is made the latest release only when it is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
+- A final release is made the latest release only when its version is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
   - Reason: the one-liner installs the latest release, so if a patch version of an older release line became the latest, new installs would get the older release line. Unless told otherwise, GitHub makes a newly created release the latest.
 - Publishing to crates.io does not run the build scripts or procedural macros of cuno's crates and their dependencies while holding the publishing credentials.
   - The build is checked first, in a separate job that holds no credentials.
@@ -226,7 +226,7 @@ We think whether to release 1.0 should be considered once production adoption is
     - Reason: a final release that adds a crate is rare, and every final release runs only after the owner approves it. A check in the workflow against a forgotten token would also stop a final release with no new crate whenever crates.io cannot be asked.
 - After a final release, the owner brings its `CHANGELOG.md` section back to `main` through a PR. If the version is higher than every final release already released, the version number is brought back too.
   - Release candidate numbers and release candidate headings do not go into `main`.
-  - Between releases, `main` holds the number of the highest final release released.
+  - Between releases, `main` holds the version number of the highest final release released.
 
 ## Accepting contributions
 

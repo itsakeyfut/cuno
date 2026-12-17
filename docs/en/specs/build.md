@@ -733,7 +733,7 @@ A value whose plain form would point somewhere else is an error (exit code 3), b
 - A `.` or `..` component
 - A name ending in `.` or a space
 - A name containing `/`
-- A device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`; matched without regard to case against the part before the first `.`, so the same with an extension)
+- A device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`; compared without regard to case on the part before the first `.`, so the same with an extension)
 - A drive with no root (`\\?\C:`; the plain `C:` is that drive's current directory)
 - A share with no server or no share name (`\\?\UNC\<server>`; in plain form it becomes a path on the current drive)
 - A `\\?\` path that is neither a drive nor a share (`\\?\GLOBALROOT\…`, for example)
