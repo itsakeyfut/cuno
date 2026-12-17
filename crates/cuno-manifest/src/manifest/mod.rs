@@ -1130,6 +1130,7 @@ struct RawRule {
     commands: Option<Vec<Vec<String>>>,
     outputs: Option<Vec<String>>,
     allow_empty: Option<bool>,
+    beside_executables: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -2923,6 +2924,7 @@ impl Check<'_> {
                 commands: parsed_commands.into_iter().map(|(_, c)| c).collect(),
                 outputs,
                 allow_empty: raw.allow_empty.unwrap_or(false),
+                beside_executables: raw.beside_executables.unwrap_or(false),
                 location: self.doc.locate(&at),
             });
         }
@@ -4600,8 +4602,9 @@ indent-width = 2
         assert!(two.contains("uses `{out}` and has 2 outputs"), "{two}");
     }
 
-    /// `allow-empty` is read as written, `false` when it is not; a value
-    /// that is not a boolean is refused (`build.md`, "Custom rules").
+    /// `allow-empty` and `beside-executables` are read as written, `false`
+    /// when they are not; a value that is not a boolean is refused
+    /// (`build.md`, "Custom rules").
     ///
     /// Mutation: read it as `true` whatever is written, or ignore it; this
     /// test fails.
@@ -4618,6 +4621,16 @@ indent-width = 2
         assert!(allow("allow-empty = true\n").unwrap());
         assert!(!allow("allow-empty = false\n").unwrap());
         assert!(allow("allow-empty = \"yes\"\n").is_err());
+        let beside = |extra: &str| {
+            read(&with(&format!(
+                "[[build.rule]]\ninputs = [\"*.x\"]\ncommand = [\"t\", \"{{in}}\"]\n\
+                 outputs = [\"{{stem}}.y\"]\n{extra}"
+            )))
+            .map(|m| m.value.build.rules[0].beside_executables)
+        };
+        assert!(!beside("").unwrap());
+        assert!(beside("beside-executables = true\n").unwrap());
+        assert!(beside("beside-executables = 1\n").is_err());
     }
 
     /// Every case the spec makes an error when the settings are read is

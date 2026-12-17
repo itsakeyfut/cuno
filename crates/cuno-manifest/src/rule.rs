@@ -173,6 +173,9 @@ pub struct Rule {
     /// `allow-empty`: its inputs may match no file, and then it runs
     /// nothing (`docs/en/specs/build.md`, "Custom rules").
     pub allow_empty: bool,
+    /// `beside-executables`: its outputs are copied beside the executables
+    /// the build makes (`docs/en/specs/build.md`, "Custom rules").
+    pub beside_executables: bool,
     /// Where it is written, for an error found when the build is planned.
     pub location: Location,
 }
@@ -327,6 +330,7 @@ mod tests {
             commands: vec![args.iter().map(|a| Template::parse(a).unwrap()).collect()],
             outputs: vec![Template::parse("{stem}.y").unwrap()],
             allow_empty: false,
+            beside_executables: false,
             location: Location {
                 file: "Cuno.toml".into(),
                 line: 1,

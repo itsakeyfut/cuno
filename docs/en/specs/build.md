@@ -461,6 +461,7 @@ outputs = ["{stem}.pb.h", "{stem}.pb.cc"]                # C++ sources are compi
 | `outputs` | An array of the files made for each input. Paths from the rule's generated-files directory (below), with no `..` and not absolute |
 | `commands` | Instead of `command`, an array of the commands to run, in order ("Several commands" below). Write only one of `command` and `commands` |
 | `allow-empty` | When `true`, a pattern in `inputs` may match no file ("Errors" below). Defaults to `false` |
+| `beside-executables` | When `true`, the files made are copied beside the executables ("Copying beside the executables" below). Defaults to `false` |
 
 `command` runs **once per input**, in the project root. Its environment is the build's (with MSVC, the one from `vcvars64.bat`), except that `PATH` lists the `PATH` cuno was started with first, and the directories the compiler's environment added after it, leaving out empty and relative entries (so that nothing in the project is searched first). A program given by name alone is searched for in this order too.
 
@@ -508,6 +509,28 @@ Those that are paths (`{in}`, `{out}`, `{gendir}`, `{depfile}`) are relative to 
   - It also counts as a source of the body in the checks on a library's body ([Project layout specification](project-layout.md#libraries)). A `static` / `shared` library whose only sources are generated ones can be built, and a rule of a `header-only` library that makes a C/C++ source is an error.
 - The generated-files directory is added to the include path of the package's compiles, and, for a library, of the compiles of the packages that use it.
 - Anything else (`.spv`, say) is only made.
+
+**Copying beside the executables**: after the build, the outputs of a rule with `beside-executables = true` are copied beside the executables cuno makes, keeping their paths relative to the generated-files directory. A program that reads them from where its own executable is finds them under `cuno run`, when started directly, and when the whole output directory is copied elsewhere (the sources need not know how cuno's output directory is laid out).
+
+| Build | Copied to |
+|---|---|
+| Programs (`build`, `run`) | The executable's directory (`target/<profile name>/`; `shaders/a.spv` goes to `target/release/shaders/a.spv`) |
+| Tests (`test`) | `target/<profile name>/test/<package name>/bin/` |
+| Benchmarks (`bench`) | `target/<profile name>/bench/<package name>/bin/` |
+
+- As with DLLs, a file is not copied when one of the same size and modification time is already where it would go.
+- The outputs of a permitted dependency's rules ("A dependency's rules" below) are also copied beside the executables of the package that uses it.
+- Files copied by an earlier build that are no longer made are removed. The list of copied files is written to `.cuno-beside-<package name>` in the directory copied to, and the next build removes the files in that list that it no longer copies.
+  - Reason: left there, a shader that is no longer made would still be read by the program, and it would work where it is and fail in a fresh checkout (the same reason stale files are removed from the generated-files directory).
+- `check` and `lint` make no executables, so they copy nothing.
+- When outputs of two packages (two workspace members, or a package and a dependency) would land on the same path in the same directory, it is an error when the build is planned (exit code 3).
+
+  ```text
+  error: `shaders/a.spv` would be placed beside the executables by both `game` and `editor`
+  help: give the outputs of one of their rules another path
+  ```
+
+- Reason (beside the executables): passing the absolute path of the generated-files directory to the program with a define works on that machine, but the path is embedded in the executable, and the files are not found once it is moved or distributed. Beside the executables, as with DLLs, it works even when copied together with the output directory.
 
 **Order**: the package's rule steps finish before any compile of the package. No order is set between rules (one rule's output cannot be another's input: `inputs` never match the output directory).
 

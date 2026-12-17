@@ -1189,6 +1189,7 @@ mod tests {
                         )
                     })
                     .collect(),
+                beside: false,
                 dir: case.input.clone(),
             },
             program: PathBuf::from("p"),

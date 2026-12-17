@@ -1728,6 +1728,37 @@ pub fn build_members(
         Mode::Compile => "Compiling",
         Mode::Check => "Checking",
     };
+    // What rules copy beside the executables, and where: settled now, so
+    // two packages placing one path stop the build before anything runs
+    // (`build.md`, "Custom rules", `beside-executables`). A check makes no
+    // executable, and so copies nothing.
+    let beside_targets: Vec<(PathBuf, Vec<String>)> = match mode {
+        Mode::Check => Vec::new(),
+        Mode::Compile => requests
+            .iter()
+            .filter_map(|request| {
+                let name = &request.package.manifest.package.name;
+                let layout = Layout::new(target_dir, profile, request.package.root(), host, target);
+                let dir = match request.goal {
+                    Goal::Build | Goal::Run { .. } => layout.profile_dir().to_owned(),
+                    Goal::Test => layout.for_tests().test_dir().join(name).join("bin"),
+                    Goal::Bench => layout.bench_dir().join(name).join("bin"),
+                    Goal::Check { .. } => return None,
+                };
+                let packages = std::iter::once(name.clone())
+                    .chain(
+                        (request.package.dependencies_in_build_order().into_iter())
+                            .map(|d| d.manifest.package.name.clone()),
+                    )
+                    .collect();
+                Some((dir, packages))
+            })
+            .collect(),
+    };
+    let gen_dir = |package: &str| {
+        Layout::new(target_dir, profile, first.package.root(), host, target).gen_dir(package)
+    };
+    let placements = crate::beside::placements(&graph, &beside_targets, &gen_dir)?;
     let packages: Vec<&ResolvedPackage> = requests.iter().map(|r| r.package).collect();
     run_graph(
         &GraphRun {
@@ -1756,6 +1787,8 @@ pub fn build_members(
             &Layout::new(target_dir, profile, request.package.root(), host, target),
         )?;
     }
+    crate::beside::place(&placements)?;
+    crate::beside::place(&crate::beside::emptied(&beside_targets, &placements))?;
 
     let settings: Vec<ProfileSettings> = (requests.iter())
         .map(|r| r.package.manifest.profile_settings(profile))
@@ -2394,6 +2427,7 @@ pub(crate) mod tests {
                     input: path(),
                     also: Vec::new(),
                     then: Vec::new(),
+                    beside: false,
                     dir: path(),
                 },
                 false,
