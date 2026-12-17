@@ -592,17 +592,17 @@ pub(crate) fn plan_recipe(
             installed
         };
     }
-    // A recipe holds C++ unless it declares C. Its library counts as C++
-    // for the dependent's link whether static or shared: the C++ driver
-    // brings what a shared library cannot link itself, such as clang's
-    // sanitizer runtime for C++ (`docs/en/specs/build.md`, "Linking").
-    let cxx = dependency.manifest.package.lang == cuno_manifest::Lang::Cxx;
+    // A recipe CMake builds does not declare its language, so its library,
+    // static or shared, may hold C++ and counts as C++ for the dependent's
+    // link: the C++ driver brings what a shared library cannot link
+    // itself, such as clang's sanitizer runtime for C++
+    // (`docs/en/specs/build.md`, "Linking").
     for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
             package: name.clone(),
             library: DependencyLibrary {
                 file: copied(file),
-                cxx,
+                cxx: true,
             },
             step: copy_step,
         });
