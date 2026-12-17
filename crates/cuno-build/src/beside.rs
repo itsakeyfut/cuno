@@ -4,15 +4,23 @@
 //! build is planned, and copied once it has run, with what an earlier build
 //! copied and this one does not removed.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::BuildError;
 use crate::graph::{Graph, StepKind};
 
+/// What every list's name starts with, and what nothing copied may start
+/// with: the files cuno keeps beside the executables for itself.
+const LIST_PREFIX: &str = ".cuno-beside-";
+
+/// The directories cuno keeps in a profile's directory, where nothing
+/// copied may go (`build.md`, "Output directory").
+const CUNO_DIRS: [&str; 6] = ["obj", "gen", "lib", "test", "bench", "coverage"];
+
 /// The name of the list of what one package copied into one directory.
 fn list_name(package: &str) -> String {
-    format!(".cuno-beside-{package}")
+    format!("{LIST_PREFIX}{package}")
 }
 
 /// What one package's rules copy into one directory of executables.
@@ -27,11 +35,20 @@ pub(crate) struct Placement {
     pub files: Vec<(String, PathBuf)>,
 }
 
+/// Whether `relative`, a path a placement copies to, is cuno's own: a list,
+/// a file cuno keeps there, or inside one of its directories.
+fn is_cunos(relative: &str) -> bool {
+    let first = relative.split('/').next().unwrap_or(relative);
+    first.starts_with(".cuno") || CUNO_DIRS.iter().any(|d| first.eq_ignore_ascii_case(d))
+}
+
 /// What `graph`'s rule steps marked `beside-executables` copy into each
 /// directory: `targets` gives, for each directory, the packages whose rules
 /// it takes (a member's own, and its allowed dependencies'), and
-/// `gen_dir` the output directory of a package's rules. Two packages placing
-/// one path in one directory are refused, before anything runs.
+/// `gen_dir` the output directory of a package's rules. Refused before
+/// anything runs: two packages placing one path in one directory, and a
+/// path that is a file the build itself makes there (an executable, a DLL)
+/// or one cuno keeps for itself.
 pub(crate) fn placements(
     graph: &Graph,
     targets: &[(PathBuf, Vec<String>)],
@@ -60,48 +77,42 @@ pub(crate) fn placements(
                 .push((relative, output.clone()));
         }
     }
-    // The members of a workspace share the directory of the programs:
-    // each directory's packages together, each once, so two members placing
-    // one path there are seen.
-    let mut by_dir: Vec<(&PathBuf, Vec<&String>)> = Vec::new();
-    for (dir, packages) in targets {
-        let at = match by_dir.iter().position(|(d, _)| *d == dir) {
-            Some(at) => at,
-            None => {
-                by_dir.push((dir, Vec::new()));
-                by_dir.len() - 1
-            }
-        };
-        for package in packages {
-            if !by_dir[at].1.contains(&package) {
-                by_dir[at].1.push(package);
-            }
-        }
-    }
+    // What the build writes, which a copy would replace.
+    let written: BTreeSet<String> = (graph.steps.iter())
+        .flat_map(|s| std::iter::once(&s.output).chain(s.kind.also_required()))
+        .map(|p| p.to_string_lossy().to_lowercase())
+        .collect();
     let mut out = Vec::new();
-    for (dir, packages) in by_dir {
+    for (dir, packages) in by_dir(targets) {
         // Who places each path in this directory, so a second is refused.
-        let mut placed: BTreeMap<String, &str> = BTreeMap::new();
+        let mut placed: BTreeMap<&str, &str> = BTreeMap::new();
         for package in packages {
-            let Some(files) = made.get(package.as_str()) else {
+            let Some(files) = made.get(package) else {
                 continue;
             };
             for (relative, _) in files {
-                match placed.get(relative) {
+                let over = dir.join(relative).to_string_lossy().to_lowercase();
+                if is_cunos(relative) || written.contains(&over) {
+                    return Err(BuildError::PlacedOverCuno {
+                        path: relative.clone(),
+                        package: package.to_owned(),
+                    });
+                }
+                match placed.get(relative.as_str()) {
                     Some(first) if *first != package => {
                         return Err(BuildError::PlacedTwice {
                             path: relative.clone(),
-                            packages: [(*first).to_owned(), package.clone()],
+                            packages: [(*first).to_owned(), package.to_owned()],
                         });
                     }
                     _ => {
-                        placed.insert(relative.clone(), package);
+                        placed.insert(relative, package);
                     }
                 }
             }
             out.push(Placement {
                 dir: dir.clone(),
-                package: package.clone(),
+                package: package.to_owned(),
                 files: files.clone(),
             });
         }
@@ -109,69 +120,196 @@ pub(crate) fn placements(
     Ok(out)
 }
 
-/// The files `placement`'s package copied into its directory before, as
-/// its list says: none when there is no list.
-fn listed(placement: &Placement) -> Vec<String> {
-    std::fs::read_to_string(placement.dir.join(list_name(&placement.package)))
-        .map(|text| text.lines().map(str::to_owned).collect())
+/// `targets` by directory, each directory once with its packages each
+/// once: the members of a workspace share the directory of the programs.
+fn by_dir(targets: &[(PathBuf, Vec<String>)]) -> Vec<(&PathBuf, Vec<&str>)> {
+    let mut out: Vec<(&PathBuf, Vec<&str>)> = Vec::new();
+    for (dir, packages) in targets {
+        let at = match out.iter().position(|(d, _)| *d == dir) {
+            Some(at) => at,
+            None => {
+                out.push((dir, Vec::new()));
+                out.len() - 1
+            }
+        };
+        for package in packages {
+            if !out[at].1.contains(&package.as_str()) {
+                out[at].1.push(package);
+            }
+        }
+    }
+    out
+}
+
+/// The entries of a list that can name a copy: a path below the directory
+/// (no `..`, no root, not empty). Anything else, a list written by hand or
+/// damaged, is passed over rather than followed out of the directory.
+fn listed(list: &Path) -> Vec<String> {
+    let below = |entry: &str| {
+        !entry.is_empty()
+            && Path::new(entry)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+    };
+    std::fs::read_to_string(list)
+        .map(|text| {
+            text.lines()
+                .filter(|l| below(l))
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
-/// Copies every placement's files, removes what its package copied before
-/// and does not now, and writes its list of what it copied; a directory
-/// whose package copies nothing and copied nothing is left alone.
-pub(crate) fn place(placements: &[Placement]) -> Result<(), BuildError> {
-    for placement in placements {
-        let before = listed(placement);
-        let now: Vec<&str> = placement.files.iter().map(|(r, _)| r.as_str()).collect();
-        for stale in before.iter().filter(|r| !now.contains(&r.as_str())) {
-            let file = placement.dir.join(stale);
-            if let Err(e) = std::fs::remove_file(&file)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(BuildError::NotPlaced {
-                    file: file.display().to_string(),
-                    reason: e.to_string(),
-                });
+/// Copies every placement's files into the directories of `targets`, after
+/// removing in each what an earlier build copied and none copies now: by a
+/// package placing there, one that is a target of the directory but places
+/// nothing now, or one `known` no longer knows (renamed, or a dependency
+/// dropped); a package `known` knows that this build did not target keeps
+/// its copies. Each placing package's list is written anew; a list of
+/// nothing is removed.
+pub(crate) fn place(
+    targets: &[(PathBuf, Vec<String>)],
+    placements: &[Placement],
+    known: &dyn Fn(&str) -> bool,
+) -> Result<(), BuildError> {
+    let not_placed = |file: &Path, e: std::io::Error| BuildError::NotPlaced {
+        file: file.display().to_string(),
+        reason: e.to_string(),
+    };
+    for (dir, packages) in by_dir(targets) {
+        let here: Vec<&Placement> = placements.iter().filter(|p| &p.dir == dir).collect();
+        let copied: BTreeSet<&str> = (here.iter())
+            .flat_map(|p| p.files.iter().map(|(r, _)| r.as_str()))
+            .collect();
+        // Every list in the directory, by its package.
+        let lists: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let package = name.strip_prefix(LIST_PREFIX)?.to_owned();
+                Some((package, entry.path()))
+            })
+            .collect();
+        for (package, list) in &lists {
+            let targeted = packages.contains(&package.as_str());
+            if !targeted && known(package) {
+                continue;
+            }
+            for stale in listed(list).iter().filter(|r| !copied.contains(r.as_str())) {
+                let file = dir.join(stale);
+                // Only a file: a directory named there is not cuno's copy.
+                if file.is_file() {
+                    std::fs::remove_file(&file).map_err(|e| not_placed(&file, e))?;
+                }
+            }
+            let places = here.iter().any(|p| &p.package == package);
+            if !places && let Err(e) = std::fs::remove_file(list) {
+                return Err(not_placed(list, e));
             }
         }
-        for (relative, from) in &placement.files {
-            crate::recipe::place_copy(from, &placement.dir.join(relative))?;
-        }
-        let list = placement.dir.join(list_name(&placement.package));
-        let text: String = now.iter().map(|r| format!("{r}\n")).collect();
-        if !(text.is_empty() && before.is_empty()) {
-            std::fs::create_dir_all(&placement.dir)
+        for placement in here {
+            for (relative, from) in &placement.files {
+                crate::recipe::place_copy(from, &dir.join(relative))?;
+            }
+            let list = dir.join(list_name(&placement.package));
+            let text: String = (placement.files.iter())
+                .map(|(r, _)| format!("{r}\n"))
+                .collect();
+            std::fs::create_dir_all(dir)
                 .and_then(|()| std::fs::write(&list, text))
-                .map_err(|e| BuildError::NotPlaced {
-                    file: list.display().to_string(),
-                    reason: e.to_string(),
-                })?;
+                .map_err(|e| not_placed(&list, e))?;
         }
     }
     Ok(())
 }
 
-/// The packages of `targets` whose placements are planned for a directory
-/// but who copy nothing there now: their earlier copies are still removed.
-pub(crate) fn emptied(
-    targets: &[(PathBuf, Vec<String>)],
-    placements: &[Placement],
-) -> Vec<Placement> {
-    let mut out = Vec::new();
-    for (dir, packages) in targets {
-        for package in packages {
-            let planned = placements
-                .iter()
-                .any(|p| &p.dir == dir && &p.package == package);
-            if !planned && dir.join(list_name(package)).is_file() {
-                out.push(Placement {
-                    dir: dir.clone(),
-                    package: package.clone(),
-                    files: Vec::new(),
-                });
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
-    out
+
+    /// A list entry that leaves the directory, or names nothing, is passed
+    /// over: a list written by hand cannot make cuno remove a file outside
+    /// it.
+    ///
+    /// Mutation: follow every entry; this test fails.
+    #[test]
+    fn a_list_names_only_files_below_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join(list_name("app"));
+        write(
+            &list,
+            "data/x.txt\n\n../victim.txt\n..\\victim.txt\n/abs.txt\nC:/abs.txt\n",
+        );
+        assert_eq!(listed(&list), ["data/x.txt"]);
+    }
+
+    /// A path moved from one package's rules to another's is copied by the
+    /// second and not then removed as the first's stale copy; a file cuno
+    /// did not list is left alone; a list of a package the project no
+    /// longer has is followed and removed, and one of a package not built
+    /// this time kept.
+    ///
+    /// Mutation: remove what no list names; keep an unknown package's
+    /// list; drop a known package's copies not built this time; this test
+    /// fails. (Removing a path another package now copies, before copying,
+    /// is undone by the copy that follows.)
+    #[test]
+    fn copies_follow_their_lists_and_no_further() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let made = dir.path().join("made.txt");
+        write(&made, "new");
+        write(&out.join("data/x.txt"), "old");
+        write(&out.join(list_name("b")), "data/x.txt\n");
+        write(&out.join("mine.txt"), "user's");
+        write(&out.join("gone/y.txt"), "dropped");
+        write(&out.join(list_name("dropped")), "gone/y.txt\n");
+        write(&out.join("kept/z.txt"), "other member");
+        write(&out.join(list_name("other")), "kept/z.txt\n");
+        let targets = vec![(out.clone(), vec!["a".to_owned(), "b".to_owned()])];
+        let placements = vec![Placement {
+            dir: out.clone(),
+            package: "a".to_owned(),
+            files: vec![("data/x.txt".to_owned(), made.clone())],
+        }];
+        place(&targets, &placements, &|p| {
+            p == "a" || p == "b" || p == "other"
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(out.join("data/x.txt")).unwrap(),
+            "new"
+        );
+        assert!(out.join("mine.txt").is_file());
+        assert!(!out.join("gone/y.txt").exists());
+        assert!(!out.join(list_name("dropped")).exists());
+        assert!(!out.join(list_name("b")).exists());
+        assert!(out.join("kept/z.txt").is_file());
+        assert!(out.join(list_name("other")).is_file());
+        assert_eq!(
+            std::fs::read_to_string(out.join(list_name("a"))).unwrap(),
+            "data/x.txt\n"
+        );
+    }
+
+    /// A path that is cuno's own (a list, one of its directories) or a file
+    /// the build writes in the directory is refused, naming the package.
+    ///
+    /// Mutation: drop either check; this test fails.
+    #[test]
+    fn a_copy_cannot_replace_what_cuno_makes() {
+        assert!(is_cunos(".cuno-beside-app"));
+        assert!(is_cunos("obj/x"));
+        assert!(is_cunos("Test/x"));
+        assert!(!is_cunos("data/x.txt"));
+        assert!(!is_cunos("objects/x"));
+    }
 }

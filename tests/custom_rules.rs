@@ -1556,3 +1556,88 @@ fn two_packages_placing_one_path_are_refused() {
     );
     assert!(!p.path().join("target/debug/a").exists() || runs_in(&p.path().join("a")).is_empty());
 }
+
+/// Every output of a `beside-executables` rule is copied, and a rule
+/// without it copies nothing; an allowed dependency's rule is copied beside
+/// its user's executables; a changed output is copied again, and a copy
+/// removed by hand is put back; an output named as the program would
+/// replace it, and is refused before anything runs (`build.md`, "Custom
+/// rules").
+///
+/// Mutation: copy every rule's outputs; copy only a rule's first output;
+/// leave the dependencies' rules out; skip a copy whose time differs; leave
+/// out the check against what the build writes; this test fails.
+#[test]
+fn what_a_rule_places_beside_the_executables() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n\n\
+         [[build.rule]]\ninputs = [\"assets/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"two\", \"{in}\", \"{gendir}/data/{stem}.a\", \"{gendir}/data/{stem}.b\"]\n\
+         outputs = [\"data/{stem}.a\", \"data/{stem}.b\"]\nbeside-executables = true\n\n\
+         [[build.rule]]\ninputs = [\"other/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"other/{stem}.txt\"]\n",
+        MAIN,
+    )
+    .file("assets/x.txt", "x1")
+    .file("other/o.txt", "o")
+    .file(
+        "lib/Cuno.toml",
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n\
+         [[build.rule]]\ninputs = [\"shaders/*.txt\"]\n\
+         command = [\"tools/tool.exe\", \"copy\", \"{in}\", \"{out}\"]\noutputs = [\"shaders/{stem}.txt\"]\n\
+         beside-executables = true\n",
+    )
+    .file("lib/src/lib.cpp", "int lib_one() { return 1; }\n")
+    .file("lib/shaders/s.txt", "s");
+    std::fs::create_dir_all(p.path().join("lib/tools")).unwrap();
+    put_tool(&p.path().join("lib/tools/tool.exe"));
+    let out = p.path().join("target/debug");
+    let run = build(&p);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    for (file, text) in [
+        ("data/x.a", "x1"),
+        ("data/x.b", "x1"),
+        ("shaders/s.txt", "s"),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(out.join(file)).unwrap(),
+            text,
+            "{file}"
+        );
+    }
+    assert!(!out.join("other/o.txt").exists());
+
+    // The same length: only the time tells the copy apart.
+    rewrite(&p.path().join("assets/x.txt"), "x2", 30);
+    std::fs::remove_file(out.join("shaders/s.txt")).unwrap();
+    let again = build(&p);
+    assert_eq!(again.code, Some(0), "{}", again.stderr);
+    assert_eq!(std::fs::read_to_string(out.join("data/x.a")).unwrap(), "x2");
+    assert_eq!(
+        std::fs::read_to_string(out.join("shaders/s.txt")).unwrap(),
+        "s"
+    );
+
+    let over = project(
+        &format!(
+            "[[build.rule]]\ninputs = [\"assets/*.txt\"]\n\
+             command = [\"tools/tool.exe\", \"copy\", \"{{in}}\", \"{{out}}\"]\n\
+             outputs = [\"app{}\"]\nbeside-executables = true\n",
+            std::env::consts::EXE_SUFFIX
+        ),
+        MAIN,
+    )
+    .file("assets/x.txt", "x");
+    let run = build(&over);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "from the rules of `app` would replace a file cuno makes beside the executables"
+        ),
+        "{}",
+        run.stderr
+    );
+}

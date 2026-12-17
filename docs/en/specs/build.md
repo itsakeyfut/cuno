@@ -520,9 +520,18 @@ Those that are paths (`{in}`, `{out}`, `{gendir}`, `{depfile}`) are relative to 
 
 - As with DLLs, a file is not copied when one of the same size and modification time is already where it would go.
 - The outputs of a permitted dependency's rules ("A dependency's rules" below) are also copied beside the executables of the package that uses it.
-- Files copied by an earlier build that are no longer made are removed. The list of copied files is written to `.cuno-beside-<package name>` in the directory copied to, and the next build removes the files in that list that it no longer copies.
+- Files copied by an earlier build that are no longer made are removed. The list of copied files is written to `.cuno-beside-<package name>` in the directory copied to, and the next build, before it copies, removes the files in that list that no package copies now.
+  - The list of a package the project no longer has (renamed, or dropped from the dependencies) is followed and removed the same way. The list of a workspace member not built this time is left alone.
+  - Only a list entry that is a relative path below the directory copied to (no `..`, not absolute) and names a file is removed. Even a list edited by hand removes nothing outside the directory.
   - Reason: left there, a shader that is no longer made would still be read by the program, and it would work where it is and fail in a fresh checkout (the same reason stale files are removed from the generated-files directory).
 - `check` and `lint` make no executables, so they copy nothing.
+- When the path copied to would be a file the build makes there (an executable, a DLL) or one cuno keeps for itself (a name starting with `.cuno`, or below `obj/`, `gen/`, `lib/`, `test/`, `bench/` or `coverage/`), it is an error when the build is planned (exit code 3).
+
+  ```text
+  error: `app.exe` from the rules of `app` would replace a file cuno makes beside the executables
+  help: give the rule's output another path
+  ```
+
 - When outputs of two packages (two workspace members, or a package and a dependency) would land on the same path in the same directory, it is an error when the build is planned (exit code 3).
 
   ```text

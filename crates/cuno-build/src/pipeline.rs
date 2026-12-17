@@ -1787,8 +1787,19 @@ pub fn build_members(
             &Layout::new(target_dir, profile, request.package.root(), host, target),
         )?;
     }
-    crate::beside::place(&placements)?;
-    crate::beside::place(&crate::beside::emptied(&beside_targets, &placements))?;
+    // A package the project still has keeps its copies when it was not
+    // built this time; one it no longer has (renamed, or a dependency
+    // dropped) has them removed.
+    let known: std::collections::HashSet<String> = (described.iter().copied())
+        .chain(requests.iter().map(|r| r.package))
+        .flat_map(|p| {
+            std::iter::once(p.manifest.package.name.clone()).chain(
+                (p.dependencies_in_build_order().into_iter())
+                    .map(|d| d.manifest.package.name.clone()),
+            )
+        })
+        .collect();
+    crate::beside::place(&beside_targets, &placements, &|p| known.contains(p))?;
 
     let settings: Vec<ProfileSettings> = (requests.iter())
         .map(|r| r.package.manifest.profile_settings(profile))

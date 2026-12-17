@@ -135,6 +135,14 @@ pub enum BuildError {
         /// The two packages.
         packages: [String; 2],
     },
+    /// A rule's output placed beside the executables over a file the build
+    /// makes there, or one cuno keeps for itself.
+    PlacedOverCuno {
+        /// The path, under the directory, with `/`.
+        path: String,
+        /// The package whose rule it is.
+        package: String,
+    },
     /// Two files in `benches/` that make benchmark executables of one name.
     DuplicateBenchName {
         /// The name.
@@ -352,6 +360,10 @@ impl fmt::Display for BuildError {
                 f,
                 "`{path}` would be placed beside the executables by both `{a}` and `{b}`"
             ),
+            BuildError::PlacedOverCuno { path, package } => write!(
+                f,
+                "`{path}` from the rules of `{package}` would replace a file cuno makes beside the executables"
+            ),
             BuildError::DuplicateBenchName { name, sources } => write!(
                 f,
                 "two benchmark executables are named `{name}`: {} and {}",
@@ -453,6 +465,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateTestName { .. }
             | BuildError::DuplicateBenchName { .. }
             | BuildError::PlacedTwice { .. }
+            | BuildError::PlacedOverCuno { .. }
             | BuildError::SanitizerNotSupported { .. }
             | BuildError::UndefinedNeedsStaticRuntime { .. }
             | BuildError::Unreadable { .. }
@@ -534,6 +547,9 @@ impl CunoError for BuildError {
             }),
             BuildError::PlacedTwice { .. } => {
                 Some("give the outputs of one of their rules another path".to_owned())
+            }
+            BuildError::PlacedOverCuno { .. } => {
+                Some("give the rule's output another path".to_owned())
             }
             BuildError::DuplicateBenchName { .. } => {
                 Some("rename one of the files in benches/".to_owned())
