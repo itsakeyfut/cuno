@@ -311,8 +311,37 @@ impl Records {
     fn command(&self, step: &Step) -> u64 {
         let mut bytes = self.identity.clone();
         framed(&mut bytes, step.program.as_os_str().as_encoded_bytes());
-        for arg in step.run_args() {
-            framed(&mut bytes, arg.as_encoded_bytes());
+        match &step.kind {
+            // A rule's later commands are its command too: editing one runs
+            // the rule again (`build.md`, "Custom rules", "Deciding what
+            // changed"). Each command's arguments are counted first, so the
+            // same words split into commands otherwise (an argument `q`
+            // moved to be the next command's program) are another command.
+            StepKind::Rule { then, .. } => {
+                let args: Vec<&OsString> = step.run_args().collect();
+                framed(&mut bytes, args.len().to_string().as_bytes());
+                for arg in args {
+                    framed(&mut bytes, arg.as_encoded_bytes());
+                }
+                framed(&mut bytes, then.len().to_string().as_bytes());
+                for (program, args) in then {
+                    framed(&mut bytes, program.as_os_str().as_encoded_bytes());
+                    framed(&mut bytes, args.len().to_string().as_bytes());
+                    for arg in args {
+                        framed(&mut bytes, arg.as_encoded_bytes());
+                    }
+                }
+            }
+            StepKind::Compile { .. }
+            | StepKind::Check { .. }
+            | StepKind::Link { .. }
+            | StepKind::Archive { .. }
+            | StepKind::LinkShared { .. }
+            | StepKind::Recipe { .. } => {
+                for arg in step.run_args() {
+                    framed(&mut bytes, arg.as_encoded_bytes());
+                }
+            }
         }
         fnv(&bytes)
     }
@@ -1135,6 +1164,50 @@ mod tests {
             NameCase::Insensitive,
         );
         assert_ne!(a.command(&case.step), b.command(&case.step));
+    }
+
+    /// A rule's commands identify it apart: the same words split into
+    /// commands otherwise (`p a then q` as one command, or `p a` then `q`;
+    /// an argument moved to be the next command's), and a later command's
+    /// program alone, are another command (`build.md`, "Custom rules",
+    /// "Deciding what changed").
+    ///
+    /// Mutation: mark a later command with a word instead of counting the
+    /// arguments; leave a later command's program out; this test fails.
+    #[test]
+    fn a_rule_s_commands_identify_it_however_they_are_split() {
+        let (case, _) = recorded();
+        let rule = |args: &[&str], then: Vec<(&str, Vec<&str>)>| Step {
+            kind: StepKind::Rule {
+                input: case.input.clone(),
+                also: Vec::new(),
+                then: (then.into_iter())
+                    .map(|(p, a)| {
+                        (
+                            PathBuf::from(p),
+                            a.into_iter().map(OsString::from).collect(),
+                        )
+                    })
+                    .collect(),
+                dir: case.input.clone(),
+            },
+            program: PathBuf::from("p"),
+            args: args.iter().map(OsString::from).collect(),
+            dependency: Vec::new(),
+            ..case.step.clone()
+        };
+        let records = fresh();
+        let one = rule(&["a", "then", "q"], Vec::new());
+        let two = rule(&["a"], vec![("q", Vec::new())]);
+        assert_ne!(records.command(&one), records.command(&two));
+        let moved = rule(&["a", "b"], vec![("q", Vec::new())]);
+        let other = rule(&["a"], vec![("b", vec!["q"])]);
+        assert_ne!(records.command(&moved), records.command(&other));
+        // Counted, not only marked: `a 1 q` alone, and `a` then `q`.
+        let counted = rule(&["a", "1", "q"], Vec::new());
+        assert_ne!(records.command(&counted), records.command(&two));
+        let program = rule(&["a"], vec![("r", Vec::new())]);
+        assert_ne!(records.command(&two), records.command(&program));
     }
 
     /// An input whose time and size match the record is not read again: a

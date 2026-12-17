@@ -164,8 +164,10 @@ impl Template {
 pub struct Rule {
     /// `inputs`.
     pub inputs: Vec<Glob>,
-    /// `command`: the program, then its arguments.
-    pub command: Vec<Template>,
+    /// `command`, or each of `commands` in the order they run: the
+    /// program, then its arguments (`docs/en/specs/build.md`, "Custom
+    /// rules", "Several commands"). Never empty, nor any command in it.
+    pub commands: Vec<Vec<Template>>,
     /// `outputs`, paths from the rule's output directory.
     pub outputs: Vec<Template>,
     /// `allow-empty`: its inputs may match no file, and then it runs
@@ -176,11 +178,10 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Whether its command asks for a dependency file, which cuno then
-    /// reads after it runs.
+    /// Whether one of its commands asks for a dependency file, which cuno
+    /// then reads after they run.
     pub fn uses_depfile(&self) -> bool {
-        self.command
-            .iter()
+        (self.commands.iter().flatten())
             .any(|arg| arg.placeholders().any(|p| p == Placeholder::DepFile))
     }
 }
@@ -323,7 +324,7 @@ mod tests {
     fn a_rule_uses_a_depfile_only_when_its_command_names_one() {
         let rule = |args: &[&str]| Rule {
             inputs: vec![Glob::parse("*.x").unwrap()],
-            command: args.iter().map(|a| Template::parse(a).unwrap()).collect(),
+            commands: vec![args.iter().map(|a| Template::parse(a).unwrap()).collect()],
             outputs: vec![Template::parse("{stem}.y").unwrap()],
             allow_empty: false,
             location: Location {

@@ -67,6 +67,11 @@ pub enum StepKind {
         input: PathBuf,
         /// The rule's other outputs.
         also: Vec<PathBuf>,
+        /// The commands its `commands` lists after the first, the step's
+        /// own program and arguments: each program and its arguments, run
+        /// in order once the one before succeeded (`build.md`, "Custom
+        /// rules", "Several commands").
+        then: Vec<(PathBuf, Vec<OsString>)>,
         /// The root of the package whose rule it is, where the executor
         /// runs it in place of the graph's directory: its relative paths
         /// are written from there (`build.md`, "Custom rules", "A

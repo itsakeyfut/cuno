@@ -640,6 +640,20 @@ impl PackageLines {
                 }
                 if shell.verbose() {
                     shell.status("Running", format!("`{}`", command_line(step)));
+                    // A rule's later commands, each as it will run.
+                    if let StepKind::Rule { then, .. } = &step.kind {
+                        for (program, args) in then {
+                            let next = Step {
+                                program: program.clone(),
+                                args: args.clone(),
+                                color: Vec::new(),
+                                dependency: Vec::new(),
+                                response: None,
+                                ..step.clone()
+                            };
+                            shell.status("Running", format!("`{}`", command_line(&next)));
+                        }
+                    }
                 }
             }
             // Color passes only from a step whose compiler cuno asked for
@@ -2379,6 +2393,7 @@ pub(crate) mod tests {
                 StepKind::Rule {
                     input: path(),
                     also: Vec::new(),
+                    then: Vec::new(),
                     dir: path(),
                 },
                 false,

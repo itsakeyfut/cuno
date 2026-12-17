@@ -2,7 +2,11 @@
 //! copies `<in>` to `<out>`, and logs each run as a file of its own under
 //! `runs/` in the directory it runs in. The modes: `copy`, `slow` (waits
 //! 1.5 s first), `half` and `skip` (writes nothing), `two` (two outputs),
-//! `fail`.
+//! `fail`, `dep` (`tool dep <in> <depfile> <read>`: writes only a
+//! dependency file naming `<in>` and `<read>`, as dxc's `-MD -MF` run does),
+//! `say` (prints `said <in>` on standard output and `warned <in>` on
+//! standard error, then copies) and `name` (prints as `say` does, then
+//! writes its own program's name, `argv[0]`, as `<out>`).
 
 use std::sync::OnceLock;
 
@@ -48,6 +52,25 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "fail") == 0) { fprintf(stderr, "boom\n"); return 1; }
     if (strcmp(argv[1], "skip") == 0) return 0;
+    if (strcmp(argv[1], "say") == 0 || strcmp(argv[1], "name") == 0) {
+        printf("said %s\n", argv[2]);
+        fprintf(stderr, "warned %s\n", argv[2]);
+    }
+    if (strcmp(argv[1], "name") == 0) {
+        FILE *out = fopen(argv[3], "w");
+        if (!out) { fprintf(stderr, "cannot open\n"); return 3; }
+        fprintf(out, "%s", argv[0]);
+        fclose(out);
+        return 0;
+    }
+    if (strcmp(argv[1], "dep") == 0) {
+        if (argc < 5) return 2;
+        FILE *d = fopen(argv[3], "w");
+        if (!d) { fprintf(stderr, "cannot open\n"); return 3; }
+        fprintf(d, "x: %s %s\n", argv[2], argv[4]);
+        fclose(d);
+        return 0;
+    }
     if (strcmp(argv[1], "half") == 0) return copy(argv[2], argv[3]);
     if (strcmp(argv[1], "two") == 0) {
         int r = copy(argv[2], argv[3]);
