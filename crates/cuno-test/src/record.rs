@@ -72,13 +72,13 @@ impl fmt::Display for BadRecord {
 }
 
 /// The fields of `line`, unescaped.
-fn fields(line: &str) -> Vec<String> {
+pub(crate) fn fields(line: &str) -> Vec<String> {
     line.split('\t').map(unescape).collect()
 }
 
 /// `\\`, `\t`, `\r` and `\n` back to what they stand for. Any other escaped
 /// character stands for itself, as nothing the runtime writes needs more.
-fn unescape(field: &str) -> String {
+pub(crate) fn unescape(field: &str) -> String {
     let mut out = String::with_capacity(field.len());
     let mut chars = field.chars();
     while let Some(c) = chars.next() {

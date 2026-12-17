@@ -41,7 +41,11 @@ pub const SOURCE_DIRS: [&str; 2] = [SRC_DIR, TESTS_DIR];
 /// The directories where the package's code lives, which `cuno fmt` and
 /// `cuno lint` act on (`docs/en/specs/project-layout.md`, "Where the
 /// package's code lives").
-pub const CODE_DIRS: [&str; 4] = [SRC_DIR, TESTS_DIR, "examples", "benches"];
+pub const CODE_DIRS: [&str; 4] = [SRC_DIR, TESTS_DIR, "examples", BENCHES_DIR];
+
+/// Where a package's benchmarks are, each file directly in it an executable
+/// of its own (`docs/en/specs/testing.md`, "Benchmarks").
+pub const BENCHES_DIR: &str = "benches";
 
 /// A file of the package's code: its path, as found, and the language it is
 /// read in.
@@ -626,6 +630,60 @@ pub fn test_executables(
     Ok(exes)
 }
 
+/// A benchmark executable: one C or C++ file directly in `benches/`
+/// (`docs/en/specs/testing.md`, "Benchmarks").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BenchExecutable {
+    /// Its name, without an extension: `benches-<stem>`
+    /// (`docs/en/specs/build.md`, "Output directory").
+    pub name: String,
+    /// The file it is made from.
+    pub file: Source,
+}
+
+/// The benchmark executables of the package at `root`: one per C or C++
+/// file directly in `benches/`, in path order; none when there is no
+/// `benches/`. Two of one name (`a.c` and `a.cpp`), compared without case on
+/// a Windows `host`, are an error naming both, as one link would overwrite
+/// the other.
+pub fn bench_executables(root: &Path, host: HostOs) -> Result<Vec<BenchExecutable>, BuildError> {
+    let case = host.name_case();
+    let root = paths::lexical(root);
+    let dir = root.join(BENCHES_DIR);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let unreadable = |e: std::io::Error| BuildError::Unreadable {
+        dir: shown(&root, &dir),
+        reason: e.to_string(),
+    };
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(unreadable)? {
+        let path = entry.map_err(unreadable)?.path();
+        if let Some(lang) = language(&path).filter(|_| path.is_file()) {
+            files.push(Source { path, lang });
+        }
+    }
+    files.sort_by_cached_key(|s| case.fold(s.path.as_os_str()));
+    let mut exes: Vec<BenchExecutable> = Vec::new();
+    for file in files {
+        let stem = file
+            .path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = format!("benches-{stem}");
+        if let Some(other) = exes.iter().find(|e| case.same(&e.name, &name)) {
+            return Err(BuildError::DuplicateBenchName {
+                name,
+                sources: [shown(&root, &other.file.path), shown(&root, &file.path)],
+            });
+        }
+        exes.push(BenchExecutable { name, file });
+    }
+    Ok(exes)
+}
+
 /// The search of `src/` for sources.
 struct Walk<'a> {
     root: &'a Path,
@@ -841,6 +899,50 @@ fn shown(root: &Path, path: &Path) -> String {
 mod tests {
     use super::*;
     use cuno_toolchain::HostOs;
+
+    /// A benchmark executable for each C and C++ file directly in
+    /// `benches/`, in path order and named `benches-<stem>`: not its
+    /// headers, nor what is in its subdirectories; none without `benches/`;
+    /// and two files of one stem are an error naming both.
+    ///
+    /// Mutation: take headers or subdirectories' files; keep the order the
+    /// directory gives; let two files of one stem through, or name them
+    /// otherwise; this test fails.
+    #[test]
+    fn benches_are_the_files_directly_in_benches() {
+        let (_dir, root, _) = project(
+            "c",
+            "",
+            &[
+                "benches/b.cpp",
+                "benches/a.c",
+                "benches/a.h",
+                "benches/sub/c.c",
+            ],
+        );
+        let exes = bench_executables(&root, HostOs::current()).unwrap();
+        let named: Vec<(&str, Lang)> = exes
+            .iter()
+            .map(|e| (e.name.as_str(), e.file.lang))
+            .collect();
+        assert_eq!(named, [("benches-a", Lang::C), ("benches-b", Lang::Cxx)]);
+        let (_none, bare, _) = project("c", "", &["src/lib.c"]);
+        assert!(
+            bench_executables(&bare, HostOs::current())
+                .unwrap()
+                .is_empty()
+        );
+        let (_twice, twice, _) = project("c", "", &["benches/a.c", "benches/a.cpp"]);
+        let error = bench_executables(&twice, HostOs::current()).unwrap_err();
+        assert_eq!(
+            (error.to_string(), cuno_core::CunoError::help(&error)),
+            (
+                "two benchmark executables are named `benches-a`: benches/a.c and benches/a.cpp"
+                    .to_owned(),
+                Some("rename one of the files in benches/".to_owned())
+            )
+        );
+    }
 
     /// A project at a temporary root with `files` (each empty) and a
     /// `Cuno.toml` of `[package]` plus `extra`.

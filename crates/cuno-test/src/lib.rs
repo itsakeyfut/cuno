@@ -4,6 +4,7 @@
 //! tests finish. See `docs/en/specs/testing.md`, "Execution" and "Output".
 //! Building them is `cuno-build`'s (`docs/en/specs/architecture.md`).
 
+pub mod bench;
 pub mod coverage;
 pub mod framework;
 pub mod junit;
@@ -350,16 +351,17 @@ pub fn run(r: &TestRun<'_>, shell: &mut Shell) -> Summary {
 
 /// A new directory in `scratch`, the output directory's place for them,
 /// that no other run uses, removed when dropped.
-fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
+pub(crate) fn own_directory(scratch: &Path, command: &str) -> io::Result<Scratch> {
     std::fs::create_dir_all(scratch)?;
     Scratch::new(scratch, command).map_err(|(_, e)| e)
 }
 
 /// How to give a test more time (`testing.md`, "Execution").
-const TIMEOUT_HELP: &str = "raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>";
+pub(crate) const TIMEOUT_HELP: &str =
+    "raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>";
 
 /// A time limit as a sentence says it: `60 seconds`, `1 second`.
-fn seconds(limit: Option<Duration>) -> String {
+pub(crate) fn seconds(limit: Option<Duration>) -> String {
     let n = limit.map_or(0, |l| l.as_secs());
     if n == 1 {
         "1 second".to_owned()
@@ -377,7 +379,7 @@ fn short_seconds(limit: Option<Duration>) -> String {
 /// comes out negative, in hexadecimal (`0xC0000005`) as it is documented and
 /// searched for, then its name when cuno names it; a signal by its number,
 /// then its name when cuno names it (`testing.md`, "Output").
-fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
+pub(crate) fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
     match (code, signal) {
         (None, Some(n)) => match cuno_core::program::signal_name(n) {
             Some(name) => format!("killed by signal {n}, {name}"),
@@ -395,7 +397,7 @@ fn how_ended(code: Option<i32>, signal: Option<i32>) -> String {
 /// How `output`'s process ended, as the end of a sentence about it: "ended
 /// with exit code 3", or "was killed by signal 6, SIGABRT", the verb chosen
 /// for the wording [`how_ended`] gives each case.
-fn ended_with(output: &ProcessOutput) -> String {
+pub(crate) fn ended_with(output: &ProcessOutput) -> String {
     let how = how_ended(output.code, output.signal);
     match output.code {
         None if output.signal.is_some() => format!("was {how}"),
@@ -405,7 +407,7 @@ fn ended_with(output: &ProcessOutput) -> String {
 
 /// A process's output, ended with a line break if it did not end with one,
 /// so the report's next line starts on a line of its own.
-fn raw_lines(shell: &mut Shell, bytes: &[u8]) {
+pub(crate) fn raw_lines(shell: &mut Shell, bytes: &[u8]) {
     shell.raw(bytes);
     if bytes.last().is_some_and(|&b| b != b'\n') {
         shell.raw(b"\n");
@@ -1022,7 +1024,7 @@ fn crlf_as_lf(bytes: &[u8]) -> Vec<u8> {
 /// The text of a file a test executable wrote. Read leniently: on Windows a
 /// framework may write a test's name in the ANSI code page, which is not
 /// the test's verdict to pay for.
-fn read_text(file: &Path) -> io::Result<String> {
+pub(crate) fn read_text(file: &Path) -> io::Result<String> {
     std::fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 

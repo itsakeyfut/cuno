@@ -90,7 +90,7 @@ The command modules are limited to those in the following table. `tests/architec
 
 | Module | Commands |
 |---|---|
-| `build` | `build`, `check`, `run`, `test` |
+| `build` | `build`, `check`, `run`, `test`, `bench` |
 | `clean` | `clean` |
 | `deps` | `add`, `remove`, `update`, `tree`, `fetch` |
 | `doctor` | `doctor` |
@@ -102,7 +102,7 @@ The command modules are limited to those in the following table. `tests/architec
 | `toolchain` | `toolchain list`, `toolchain default` |
 | `self_cmd` | `self update`, `self uninstall` |
 
-- `build` holds four commands because they share one build flow, as in [Commands specification](commands.md#available-for-build-commands-build--run--check--test).
+- `build` holds five commands because they share one build flow, as in [Commands specification](commands.md#available-for-build-commands-build--run--check--test--bench).
 - Reason: when there is a place to put processing that several commands share, processing accumulates there without anyone asking which crate should answer, and rules get duplicated (the toolchain preparation shared by the build and doctor, and doctor holding a copy of the compiler selection order). Removing the shared place forces the decision of where something belongs at the time it is written. Also, because only `main.rs` reads the process, commands can be called with values alone.
 
 ## Dependencies between crates

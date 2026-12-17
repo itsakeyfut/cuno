@@ -570,7 +570,7 @@ It is placed **at the project root** (`<project>/compile_commands.json`). `cuno 
 - Reason: clangd only searches automatically in "the parent directories of the source" and their `build/` subdirectories, not inside `target/`. Placing it at the root lets clangd work with no configuration. It is a generated artifact, not a configuration file users write, so it does not conflict with the "don't add configuration files" policy.
 - Other approaches considered: placing it inside `target/` and having cuno generate `.clangd` (adds a configuration file); having users configure the location in their editor (shifts the effort to users).
 
-**Generation is independent of compilation**: cuno generates it from the build graph (the compile commands scheduled to run). Regardless of whether compilation succeeds, running any of `build` / `run` / `check` / `test` / `lint` updates it to the latest content. `fmt` does not generate it (because it works without a compiler; [Development tools specification](dev-tools.md#target-files)). `cuno lint` works even if nothing has been built yet.
+**Generation is independent of compilation**: cuno generates it from the build graph (the compile commands scheduled to run). Regardless of whether compilation succeeds, running any of `build` / `run` / `check` / `test` / `bench` / `lint` updates it to the latest content. The sources in `benches/` are listed too, with the `dev` settings. `fmt` does not generate it (because it works without a compiler; [Development tools specification](dev-tools.md#target-files)). `cuno lint` works even if nothing has been built yet.
 
 **Self-contained content**: the MSVC / Windows SDK include paths and the MSVC version in use (`-fms-compatibility-version=<cl version>`) are written explicitly.
 
@@ -630,6 +630,8 @@ The default is `target/`. Its contents are organized by target.
 - Test builds: `target/<profile name>/test/<package name>/` (below).
 - Intermediate files (objects, etc.): `target/<profile name>/obj/<package name>/`. Prevents collisions when multiple projects share the output directory.
 - Libraries (`[lib]`): `target/<profile name>/lib/`; the DLL alone in `target/<profile name>/` ([Project layout specification](project-layout.md#libraries); for their names, see "Building a library" above).
+
+Benchmark executables go in `target/<profile name>/bench/<package name>/bin/`. The objects of the sources in `benches/` are placed in the same intermediate directory as the package body's (`target/<profile name>/obj/<package name>/benches/...`), and the package body is linked from the program build's objects as they are.
 
 The output directory of test builds is `target/<profile name>/test/<package name>/`. It is kept separate so that objects built with `CUNO_TEST` defined do not mix with normal build objects. The package name is included for the same reason as for intermediate files. As with intermediate files, objects are placed by the source's position in the project (`target/debug/test/<package name>/src/calc.cpp.obj`).
 

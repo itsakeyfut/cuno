@@ -424,11 +424,70 @@ wrote target/cov/coverage/lcov.info
   - Reason: the test results have already been displayed. Failing to write the report file does not change whether the tests passed.
 - The path, like other paths on the command line, is relative to the directory where `cuno test` was run. A directory that does not exist is not made (the write fails, which is a `warning:`).
 
-## Not implemented
+## Benchmarks
 
-None of the following is implemented. We think of each taking the shape below.
+`cuno bench` ([Commands specification](commands.md#cuno-bench-filter)) builds the C/C++ files in `benches/` as benchmarks written with the bundled header `cuno/bench.h`, and times them one at a time.
 
-- **Benchmarks**: Bundle a header for `cuno bench` (like tests, written with the macro API).
+```c
+#include <cuno/bench.h>
+#include "parse.h"
+
+cuno_bench("parse small") {
+    struct input in = make_input(100);   /* not measured */
+    cuno_bench_loop {
+        cuno_bench_keep(parse(&in));     /* measured */
+    }
+    free_input(&in);
+}
+```
+
+| Macro | Purpose |
+|---|---|
+| `cuno_bench("name")` | Defines one benchmark. The rules for the name are the same as for `cuno_test` |
+| `cuno_bench_loop { ... }` | Measures its body, repeated as many times as cuno decides. The setup and cleanup outside it are not measured. Write exactly one per benchmark. A `break` or `return` inside it fails the benchmark |
+| `cuno_bench_keep(value)` | Marks the value as used, so that optimization does not remove the computation. In C, an integer, floating-point number or pointer (with MSVC's C, pass a function pointer converted to `uintptr_t`); in C++, any type. A value holding a comma (`P{x, 1}`) can be written as it is |
+
+- Written the same way in C and C++. As with tests, the macros are lowercase and prefixed with `cuno_` (for the reasons in "Writing tests: macro API" above).
+- Only the C/C++ files directly under `benches/` are covered. Benchmarks written in `src/` and other benchmark frameworks are not handled.
+- A benchmark with no `cuno_bench_loop`, with two or more, or one that leaves its loop early, fails (so that no time is shown for something that measured nothing, or for a count it got wrong).
+- A file in `benches/` that registers no benchmark, and two benchmarks of the same name in one file, are shown with `error:` as an executable whose list cannot be taken (exit code 1): the first would report success having measured nothing, and only one of the second would run.
+
+  ```text
+  error: `benches/parse.c` registers no benchmark
+  help: write its benchmarks with cuno_bench from cuno/bench.h
+  ```
+
+  ```text
+  error: two benchmarks are named `parse`: benches/parse.c:4 and benches/parse.c:12
+  help: rename one of them
+  ```
+
+**Build**: one executable is made for each file in `benches/`, linked with the package body (without entry files), its dependencies and cuno's runtime library (`cuno/bench_main.c`). The package body used is the one compiled with the same settings as the program build (`CUNO_TEST` is not defined).
+
+**Execution**: benchmarks run one at a time, each in its own process, in name order. They are not run in parallel.
+
+- Reason: running them in parallel disturbs each other's times. Separate processes keep the cache and memory state left by one benchmark from affecting the next, and a crash fails only that benchmark.
+- As with tests, listing and running a single benchmark are requested with `--list` and `--exact <name>`, and the results are received in a file.
+- The time limit is the same as for tests: `[test] timeout` (60 seconds by default) and `--timeout`.
+
+**Measurement**: taking one pass of the `cuno_bench_loop` body as one iteration, cuno doubles the iteration count until one measurement takes 1 ms or more, then takes 30 measurements with that count. It shows the median time per iteration, with half the interquartile range as the spread.
+
+- The clock is `QueryPerformanceCounter` on Windows and `CLOCK_MONOTONIC` elsewhere.
+- cuno does the calculation (the median and the interquartile range). The runtime library only writes each measurement's iteration count and time to the result file.
+
+**Output**: as with tests, everything goes to standard error.
+
+```text
+     Running `target\release\bench\calc\bin\benches-parse.exe`
+running 2 benchmarks
+bench parse large ... 98,765 ns/iter (+/- 1,203)
+bench parse small ... 1,234 ns/iter (+/- 56)
+
+bench result: ok. 2 measured; 0 failed; finished in 3.21s
+```
+
+- Times are whole nanoseconds, with a `,` every three digits.
+- A benchmark that exited abnormally or was stopped by the time limit is shown as `bench <name> ... FAILED`, and under `failures:` its reason and captured output are shown, as for tests. `bench result:` becomes `FAILED`.
 
 ## Out of scope
 
@@ -452,7 +511,3 @@ None of the following is implemented. We think of each taking the shape below.
   - In a doctest test spec, `*` and `?` in a name are wildcards and cannot be escaped (`,` and `\` are escaped). So when a `*` or `?` in a name also matches other tests' names, tests other than the one asked for also run. As with Catch2, the test fails.
   - Reason: only the crashed test fails, and the rest continue. Process isolation was Catch2's most requested issue (catchorg/Catch2#853).
 - When a file in `tests/` has neither B tests nor A tests, it is an error, as in A, so that a run in which not one test ran is not reported as a success. Having only one of the two is fine.
-
-## Open questions
-
-- Benchmark API

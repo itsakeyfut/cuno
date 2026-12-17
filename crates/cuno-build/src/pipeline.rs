@@ -330,10 +330,15 @@ fn editor_graph(
         },
     );
     let pch_header = precompiled_header(manifest, target, Profile::DEV)?;
+    // `benches/` too, which `cuno bench` builds (build.md, "Output").
+    let benches: Vec<crate::sources::Source> = crate::sources::bench_executables(root, host)?
+        .into_iter()
+        .map(|b| b.file)
+        .collect();
     Ok(graph::plan(&Plan {
         package: &manifest.package.name,
         sources,
-        products: Products::CompileCommands,
+        products: Products::CompileCommands { benches: &benches },
         // The test build's objects: what compile_commands.json describes is
         // compiled with `CUNO_TEST` (build.md, "Output").
         layout: &Layout::new(target_dir, Profile::DEV, root, host, target).running_in(runs_in),
@@ -410,6 +415,9 @@ pub enum Goal<'a> {
     /// `cuno test`'s build: the test executables, every source compiled
     /// with `CUNO_TEST` (`docs/en/specs/testing.md`, "Execution").
     Test,
+    /// `cuno bench`'s build: the benchmark executables, linked with the
+    /// program build's body (`docs/en/specs/testing.md`, "Benchmarks").
+    Bench,
 }
 
 impl Goal<'_> {
@@ -419,7 +427,7 @@ impl Goal<'_> {
     pub fn ready_for(self) -> ReadyFor {
         match self {
             Goal::Check { .. } => ReadyFor::Check,
-            Goal::Build | Goal::Run { .. } | Goal::Test => ReadyFor::Build,
+            Goal::Build | Goal::Run { .. } | Goal::Test | Goal::Bench => ReadyFor::Build,
         }
     }
 }
@@ -688,6 +696,20 @@ pub struct Built {
     /// For [`Goal::Test`], every test executable, the in-source tests'
     /// first and then one per source under `tests/` in path order.
     pub test_executables: Vec<BuiltTest>,
+    /// For [`Goal::Bench`], every benchmark executable, one per file of
+    /// `benches/` in path order.
+    pub bench_executables: Vec<BuiltBench>,
+}
+
+/// A benchmark executable a build made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltBench {
+    /// Its name (`docs/en/specs/build.md`, "Output directory").
+    pub name: String,
+    /// Where it is.
+    pub path: PathBuf,
+    /// The file of `benches/` it is made from.
+    pub file: PathBuf,
 }
 
 /// A test executable a build made: where
@@ -723,6 +745,8 @@ struct Planned {
     exe: Option<PathBuf>,
     /// The test executables planned, for `cuno test`.
     executables: Vec<sources::TestExecutable>,
+    /// The benchmark executables planned, for `cuno bench`.
+    benches: Vec<sources::BenchExecutable>,
     /// Whether this is the test build.
     test: bool,
     /// The `[workspace.build] unity-exclude` patterns that matched no
@@ -755,14 +779,14 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // (`build.md`, "Sanitizers").
     refuse_sanitizers(tool.selected.kind, target, package, profile)?;
     let test = match goal {
-        Goal::Build | Goal::Check { .. } | Goal::Run { .. } => false,
+        Goal::Build | Goal::Check { .. } | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
     };
     // Whether the test executables are needed: to build them, or to check
     // what they are made of.
     let tests_planned = match goal {
         Goal::Check { tests, .. } => tests,
-        Goal::Build | Goal::Run { .. } => false,
+        Goal::Build | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
     };
     // The package's custom rules for this build, and where they write,
@@ -850,14 +874,14 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let linking = match goal {
         Goal::Check { .. } => None,
         Goal::Build | Goal::Run { .. } => Some(linking(&sources.bins[..])),
-        Goal::Test => Some(linking(&[][..])),
+        Goal::Test | Goal::Bench => Some(linking(&[][..])),
     };
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
     static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or
     // two test executables of one name cost nothing.
     let (mode, exe) = match goal {
-        Goal::Build | Goal::Test => (Mode::Compile, None),
+        Goal::Build | Goal::Test | Goal::Bench => (Mode::Compile, None),
         Goal::Check { .. } => (Mode::Check, None),
         Goal::Run { bin } => {
             let default = manifest.package.lang.default_entry();
@@ -879,6 +903,13 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } else {
         Vec::new()
     };
+    // One executable per file of `benches/`, named before anything is
+    // built (`testing.md`, "Benchmarks").
+    let benches = match goal {
+        Goal::Bench => sources::bench_executables(root, host)?,
+        Goal::Build | Goal::Run { .. } | Goal::Check { .. } | Goal::Test => Vec::new(),
+    };
+    let bench_runtime = bundled.join("cuno").join("bench_main.c");
     // The static library made from the body, named after the package
     // (`project-layout.md`, "Libraries"). A match, so a new kind has to say
     // what it makes.
@@ -931,6 +962,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             products
         }
         Goal::Test => vec![tests_products],
+        Goal::Bench => vec![Products::Benches {
+            executables: &benches,
+            runtime: &bench_runtime,
+        }],
     };
     let mut link = compile(
         manifest.package.lang,
@@ -968,7 +1003,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // neither builds nor links it (`testing.md`, "Requirements for B").
     let tests_built = match goal {
         Goal::Test | Goal::Check { tests: true, .. } => true,
-        Goal::Build | Goal::Run { .. } | Goal::Check { tests: false, .. } => false,
+        Goal::Build | Goal::Run { .. } | Goal::Check { tests: false, .. } | Goal::Bench => false,
     };
     let for_tests_alone = |dependency: &ResolvedPackage| {
         (request.package.manifest.dependencies)
@@ -1050,7 +1085,11 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     // path Windows cannot hold stops every compiler the same way.
     // `cuno test` also writes each run's results under the test directory,
     // named once it runs; the longest those names can be stands in for them.
-    let scratch = test.then(|| longest_scratch(&layout));
+    let scratch = match goal {
+        Goal::Test => Some(longest_scratch(&layout)),
+        Goal::Bench => Some(longest_bench_scratch(&layout)),
+        Goal::Build | Goal::Run { .. } | Goal::Check { .. } => None,
+    };
     if host == HostOs::Windows
         && let Some(error) = too_long(
             graph.steps.iter().flat_map(|step| {
@@ -1090,6 +1129,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         mode,
         exe,
         executables,
+        benches,
         test,
         unmatched_workspace,
         claimed,
@@ -1667,6 +1707,7 @@ pub fn build_members(
             planned.exe,
             planned.executables,
             planned.test,
+            planned.benches,
         ));
     }
     let verb = match mode {
@@ -1717,7 +1758,7 @@ pub fn build_members(
         ),
     );
     Ok((requests.iter().zip(members))
-        .map(|(request, (layout, exe, executables, test))| {
+        .map(|(request, (layout, exe, executables, test, benches))| {
             let package = &request.package.manifest.package.name;
             // Only a test build leaves executables; a check of the tests
             // links none.
@@ -1731,9 +1772,18 @@ pub fn build_members(
                     cuno_beside: exe.cuno_beside,
                 })
                 .collect();
+            let bench_executables = benches
+                .into_iter()
+                .map(|bench| BuiltBench {
+                    path: layout.bench_exe(package, &bench.name),
+                    name: bench.name,
+                    file: bench.file.path,
+                })
+                .collect();
             Built {
                 exe,
                 test_executables,
+                bench_executables,
             }
         })
         .collect())
@@ -1860,6 +1910,16 @@ const MOST_TESTS: usize = 99_999;
 
 /// The longest result file a test run of `layout` can write, in the
 /// scratch directory it makes under the test directory.
+fn longest_bench_scratch(layout: &Layout) -> PathBuf {
+    layout
+        .bench_dir()
+        .join(cuno_core::scratch::longest_name(BENCH_SCRATCH_COMMAND))
+        .join(test_result_file(MOST_TESTS, MOST_TESTS))
+}
+
+/// The command a `cuno bench` run's scratch directory is named for.
+pub const BENCH_SCRATCH_COMMAND: &str = "bench";
+
 fn longest_scratch(layout: &Layout) -> PathBuf {
     layout
         .test_dir()

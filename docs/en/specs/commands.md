@@ -13,7 +13,7 @@ This page defines cuno's commands, their common and per-command options, the out
 | | `check` | Syntax and type check only (flags in [Build specification](build.md#settings-and-flags)). Fast, since no object files are produced (MSVC and GCC alone run the build's own compile without linking). By default checks the program's sources (the package body and entry files); `--tests` checks the test code (the package body with `CUNO_TEST` defined, and `tests/`), and `--all-targets` checks both |
 | | `clean` | Delete the output directory |
 | Test | `test` | Run tests |
-| | `bench` | Run benchmarks (not implemented) |
+| | `bench` | Run benchmarks |
 | Development tools | `fmt` | Format. `--check` only verifies that files are formatted (for CI) |
 | | `lint` | Static analysis. `--fix` applies automatic fixes |
 | | `doc` | Generate documentation (not implemented) |
@@ -63,7 +63,7 @@ A configuration file that cannot be read, or has an error, is an error (exit cod
 
 - Reason: what `cuno new` creates is a new package, and the surrounding project's settings do not belong to that package. Even if that project's settings are broken, that is no reason to stop creating the new package.
 
-### Available for build commands (`build` / `run` / `check` / `test`)
+### Available for build commands (`build` / `run` / `check` / `test` / `bench`)
 
 | Option | Description |
 |---|---|
@@ -449,6 +449,21 @@ The filter applies to every test executable alike. An executable with no matchin
 
 Exit codes: `0` when everything passes (including when the filter matches no tests). `1` if even one test fails. A test executable whose list cannot be taken ([Testing specification](testing.md#output)) also gives `1`. A build failure is also `1` ([Exit codes](#exit-codes)).
 
+### `cuno bench [filter]`
+
+| Option | Description |
+|---|---|
+| `[filter]` | Run only benchmarks whose names contain the given string |
+| `--timeout <seconds>` | Time limit for one benchmark. Takes precedence over `[test] timeout` in `Cuno.toml`. `0` means no limit |
+
+The common options for build commands (`--profile`, `--compiler`, `--target-dir`, `-j`, `-p`) are also available. The default profile is `release` (`--release` is not needed).
+
+cuno builds the benchmark executables, one per file in `benches/` ([Build specification](build.md#output-directory)), the same way as `cuno build`. Then, for each executable, a `Running` line shows the executable's path before it runs, and the results are shown in the format of [Testing specification](testing.md#benchmarks). With `-q`, the `Running` line is not printed.
+
+- Reason (`release` by default): timing unoptimized code is of little use. To measure with `dev`, choose it by writing `--profile dev`.
+
+Exit codes: `0` when everything was measured (including when the filter matches nothing, or there is no `benches/`). `1` if even one benchmark exited abnormally or was stopped by the time limit. An executable whose list cannot be taken also gives `1`. A build failure is also `1`.
+
 ### `cuno clean`
 
 | Option | Description |
@@ -528,7 +543,7 @@ Before analyzing, the rules and recipe builds that are not up to date run, as in
 
 - Reason: a warning a dependency's rule prints can be read as that package's.
 
-The sources analyzed are those with a command in compile_commands.json (the package body, entry files and the sources in `tests/`). Sources that cuno does not build, such as those in `examples/` and `benches/`, are not analyzed. A header is analyzed through the sources that include it.
+The sources analyzed are those with a command in compile_commands.json (the package body, entry files, and the sources in `tests/` and `benches/`). Sources that cuno does not build, such as those in `examples/`, are not analyzed. A header is analyzed through the sources that include it.
 
 Each file is analyzed and counted once (also when two `[[bin]]` name the same file). Files are analyzed and shown in path order (as `cuno fmt` does, without regard to case on Windows).
 
@@ -1336,4 +1351,4 @@ These flags are kept out of both the command line used to decide what changed ([
 
 ## Open questions
 
-- Options for the commands not implemented (`bench`, `doc`, `install`, `package`, `publish`, `toolchain install`)
+- Options for the commands not implemented (`doc`, `install`, `package`, `publish`, `toolchain install`)

@@ -172,6 +172,11 @@ const UNITY_DIR: &str = "unity";
 /// Where everything of the test build goes.
 const TEST_DIR: &str = "test";
 
+/// The directory of a profile holding its benchmark executables and each
+/// `cuno bench` run's results (`docs/en/specs/build.md`, "Output
+/// directory").
+const BENCH_DIR: &str = "bench";
+
 /// The paths of one profile's build under a target directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -512,6 +517,38 @@ impl Layout {
     pub fn runtime_object(&self, package: &str, file: &str) -> PathBuf {
         assert!(self.is_test(), "a runtime object from a program's layout");
         self.test_dir()
+            .join(package)
+            .join("cuno")
+            .join(format!("{file}{}", self.target.object_suffix()))
+    }
+
+    /// `<profile dir>/bench`, which holds the benchmark executables and each
+    /// `cuno bench` run's results (`docs/en/specs/build.md`, "Output
+    /// directory"). Benchmarks link the program build's objects, so a
+    /// program's layout has one.
+    pub fn bench_dir(&self) -> PathBuf {
+        assert!(
+            !self.is_test(),
+            "the benchmarks' directory from a test layout"
+        );
+        self.profile_dir.join(BENCH_DIR)
+    }
+
+    /// `bench/<package>/bin/<name>`, the benchmark executable `name` of
+    /// `package`.
+    pub fn bench_exe(&self, package: &str, name: &str) -> PathBuf {
+        let name = ascii_name(std::ffi::OsStr::new(name));
+        self.bench_dir()
+            .join(package)
+            .join("bin")
+            .join(self.executable(&name.to_string_lossy()))
+    }
+
+    /// The object of the benchmark runtime's `file` for `package`:
+    /// `bench/<package>/cuno/<file>.obj` (`.o` on Linux), apart from the
+    /// project's objects as the runtime lies outside the project.
+    pub fn bench_runtime_object(&self, package: &str, file: &str) -> PathBuf {
+        self.bench_dir()
             .join(package)
             .join("cuno")
             .join(format!("{file}{}", self.target.object_suffix()))

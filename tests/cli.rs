@@ -39,6 +39,7 @@ Commands:
   check      Check the package for errors without building it
   run        Build the package and run one of its executables
   test       Build the package's tests and run them
+  bench      Build the package's benchmarks and run them
   fmt        Format the package's code with clang-format
   lint       Analyse the package's code with clang-tidy
   clean      Remove the build's output

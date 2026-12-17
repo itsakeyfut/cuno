@@ -90,7 +90,7 @@ help: set TMPDIR to a directory that exists and can be written
 
 | モジュール | コマンド |
 |---|---|
-| `build` | `build`、`check`、`run`、`test` |
+| `build` | `build`、`check`、`run`、`test`、`bench` |
 | `clean` | `clean` |
 | `deps` | `add`、`remove`、`update`、`tree`、`fetch` |
 | `doctor` | `doctor` |
@@ -102,7 +102,7 @@ help: set TMPDIR to a directory that exists and can be written
 | `toolchain` | `toolchain list`、`toolchain default` |
 | `self_cmd` | `self update`、`self uninstall` |
 
-- `build` が 4 つのコマンドを持つのは、[コマンドの仕様](commands.md#ビルド系コマンドbuild--run--check--testで使えるもの) のとおり 1 つのビルドの流れを共有するため。
+- `build` が 5 つのコマンドを持つのは、[コマンドの仕様](commands.md#ビルド系コマンドbuild--run--check--test--benchで使えるもの) のとおり 1 つのビルドの流れを共有するため。
 - 理由: 複数のコマンドが共有する処理を置ける場所があると、どのクレートが答えるべきかを問わないまま処理が溜まり、規則が二重になる（ビルドと doctor が共有するツールチェーンの準備や、doctor がコンパイラの選択の順序を写し持っていたこと）。共有の置き場をなくし、置く場所を書く時点で決めさせる。また、`main.rs` だけがプロセスを読むことで、コマンドを値だけで呼べる。
 
 ## クレート間の依存
