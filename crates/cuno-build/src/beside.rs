@@ -248,7 +248,13 @@ mod tests {
             &list,
             "data/x.txt\n\n../victim.txt\n..\\victim.txt\n/abs.txt\nC:/abs.txt\n",
         );
-        assert_eq!(listed(&list), ["data/x.txt"]);
+        // Off Windows, `\\` and `C:` are parts of a name below the directory.
+        let expected: &[&str] = if cfg!(windows) {
+            &["data/x.txt"]
+        } else {
+            &["data/x.txt", "..\\victim.txt", "C:/abs.txt"]
+        };
+        assert_eq!(listed(&list), expected);
     }
 
     /// A path moved from one package's rules to another's is copied by the
@@ -266,7 +272,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("out");
         let made = dir.path().join("made.txt");
-        write(&made, "new");
+        // Another size than the old copy's: written at once, the two may
+        // share a time.
+        write(&made, "newer");
         write(&out.join("data/x.txt"), "old");
         write(&out.join(list_name("b")), "data/x.txt\n");
         write(&out.join("mine.txt"), "user's");
@@ -286,7 +294,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             std::fs::read_to_string(out.join("data/x.txt")).unwrap(),
-            "new"
+            "newer"
         );
         assert!(out.join("mine.txt").is_file());
         assert!(!out.join("gone/y.txt").exists());
